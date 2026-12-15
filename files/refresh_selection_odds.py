@@ -33,8 +33,21 @@ verdicts envelope before refreshing. --date only labels the fresh
 odds source (book_fresh_<date>); without it the label is book_fresh.
 --dry-run fetches and reports counts but writes nothing (neither
 verdicts nor odds cache).
+
+Snapshot coherence (14 Dec 2026 an-verifier HARD withhold): the
+refresh atomically writes events_fresh_<date>.json -- the exact
+payload markets it priced from, merged over the base events.json --
+and engine_selfcheck points --events at that snapshot, so D7/D8
+and the D2/D3 live 1X2 read the same snapshot the verdict odds
+came from. Kicked-off / inside-buffer selections become NO_BET
+(kicked_off / buffer, bucket kicked_off) before any refresh,
+validator or self-check, so dead legs never inflate the systemic
+share denominator. HTTP 429 stops the refresh queue; fixtures
+already refreshed keep their coherent snapshot entry and the rest
+keep their prior coherent entry (reuse, never a mixed comparator).
 """
 import argparse
+import copy
 import http.client
 import json
 import os
@@ -42,10 +55,11 @@ import re
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 EVENT_URL = ("https://www.sportybet.com/api/ng/factsCenter/event"
@@ -73,6 +87,11 @@ MAX_ATTEMPTS = 4
 RETRY_BACKOFF_BASE = 10.0  # F-346: slice-E flares cleared at 10s cooldown; 60s base serialised the queue
 RETRY_BACKOFF_CAP = 40.0
 FETCH_TIMEOUT = 30
+KICKOFF_BUFFER_MINUTES = 10
+# D2/D3 recompute from the live 1X2, so a batch listing refresh
+# always carries market 1 alongside the selection markets --
+# otherwise the DC/DNB price would be fresh and its 1X2 stale.
+SNAPSHOT_ALWAYS_MARKET_IDS = ("1",)
 
 _GONE_NULL_FIELDS = (
     "market", "outcome", "odds", "confidence", "value_edge",
@@ -250,6 +269,184 @@ def mark_gone(verdict):
     return verdict
 
 
+def _parse_kickoff(text):
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def convert_dead_to_no_bet(verdicts, now=None,
+                           buffer_minutes=KICKOFF_BUFFER_MINUTES):
+    """SELECTIONs kicked off / inside the booking buffer -> NO_BET.
+
+    Fixture retained, selection removed, original pick kept under
+    gated_original_pick. Past kickoff codes kicked_off; a future
+    kickoff inside the buffer codes buffer (validator R21 fails a
+    future kicked_off); both carry bucket kicked_off. Returns the
+    converted eventIds. Idempotent: NO_BETs are untouched."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    converted = []
+    for verdict in verdicts:
+        if not isinstance(verdict, dict) \
+                or verdict.get("verdict") != "SELECTION":
+            continue
+        kickoff = _parse_kickoff(verdict.get("kickoff_wat"))
+        if kickoff is None:
+            continue
+        if kickoff > now + timedelta(minutes=buffer_minutes):
+            continue
+        code = "kicked_off" if kickoff <= now else "buffer"
+        verdict["gated_original_pick"] = {
+            "market": verdict.get("market"),
+            "outcome": verdict.get("outcome"),
+            "odds": verdict.get("odds"),
+            "bookAs": verdict.get("bookAs"),
+        }
+        verdict["verdict"] = "NO_BET"
+        for key in _GONE_NULL_FIELDS:
+            verdict[key] = None
+        verdict["specifier"] = ""
+        verdict["no_bet_reason_code"] = code
+        verdict["no_bet_bucket"] = "kicked_off"
+        verdict["no_bet_reason"] = (
+            "No bet (%s): kickoff %s is %s at revised-board "
+            "assembly; fixture retained, selection removed before "
+            "validator/self-check." % (
+                code, verdict.get("kickoff_wat"),
+                "already passed" if code == "kicked_off"
+                else "inside the %d-minute booking buffer"
+                % buffer_minutes))
+        evaluated = verdict.get("evaluated_families") or {}
+        if isinstance(evaluated, dict):
+            for family in evaluated.values():
+                if isinstance(family, dict):
+                    family["selected"] = False
+        converted.append(verdict.get("eventId"))
+    return converted
+
+
+def _snapshot_market(market):
+    """One fetched market in events.json shape, prices verbatim.
+
+    The event endpoint carries outcomes as a list of
+    {desc, odds, probability}; events.json carries a desc->odds
+    dict. Conversion changes representation only -- id, name,
+    desc, specifier and every price are copied exactly."""
+    out = {k: copy.deepcopy(v) for k, v in market.items()
+           if k != "outcomes"}
+    outcomes = {}
+    probability = {}
+    inactive = []
+    raw = market.get("outcomes")
+    if isinstance(raw, dict):
+        for desc, odds in raw.items():
+            try:
+                outcomes[desc] = float(odds)
+            except (TypeError, ValueError):
+                continue
+    elif isinstance(raw, list):
+        for outcome in raw:
+            if not isinstance(outcome, dict) \
+                    or outcome.get("desc") is None:
+                continue
+            try:
+                outcomes[outcome["desc"]] = float(outcome["odds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            try:
+                probability[outcome["desc"]] = float(
+                    outcome["probability"])
+            except (KeyError, TypeError, ValueError):
+                pass
+            if outcome.get("isActive") in (0, False):
+                inactive.append(outcome["desc"])
+    out["outcomes"] = outcomes
+    if probability:
+        out["outcomes_probability"] = probability
+    out.setdefault("specifier", market.get("specifier") or "")
+    if inactive:
+        out["outcomes_inactive"] = inactive
+    return out
+
+
+def build_fresh_snapshot(base_events, payloads, verdicts=None):
+    """Events-format snapshot from the exact payloads priced from.
+
+    base_events: the run's events.json list (may be empty).
+    payloads: {eventId: (payload, retrieved_at_iso)} collected by
+    refresh/batch_refresh -- only usable payloads actually applied.
+    Each fetched market replaces the base market with the same
+    (id, specifier) verbatim; unfetched markets/fixtures keep their
+    base entry and its original retrieved_at, so every fixture's
+    snapshot timestamp truthfully matches the odds_check.checked_at
+    of the price taken from it. Fixtures with a payload but no base
+    entry are synthesised from the verdict identity fields."""
+    by_id = {}
+    order = []
+    for event in base_events or []:
+        if isinstance(event, dict) and event.get("eventId"):
+            by_id[event["eventId"]] = copy.deepcopy(event)
+            order.append(event["eventId"])
+    verdict_by_id = {v.get("eventId"): v for v in verdicts or []
+                     if isinstance(v, dict) and v.get("eventId")}
+    for event_id, (payload, retrieved_at) in (payloads or {}).items():
+        data = payload.get("data") if isinstance(payload, dict) else None
+        markets = data.get("markets") if isinstance(data, dict) else None
+        if not markets:
+            continue
+        event = by_id.get(event_id)
+        if event is None:
+            verdict = verdict_by_id.get(event_id) or {}
+            event = {"eventId": event_id,
+                     "home": verdict.get("home"),
+                     "away": verdict.get("away"),
+                     "league": verdict.get("league"),
+                     "kickoff_wat": verdict.get("kickoff_wat"),
+                     "odds": {"markets": []}}
+            by_id[event_id] = event
+            order.append(event_id)
+        odds = event.get("odds")
+        if not isinstance(odds, dict):
+            odds = {}
+            event["odds"] = odds
+        merged = {}
+        merged_order = []
+        for market in odds.get("markets") or []:
+            if not isinstance(market, dict):
+                continue
+            key = (str(market.get("id")), market.get("specifier") or "")
+            if key not in merged:
+                merged_order.append(key)
+            merged[key] = market
+        fresh_keys = []
+        for market in markets:
+            if not isinstance(market, dict) or market.get("id") is None:
+                continue
+            converted = _snapshot_market(market)
+            key = (str(converted.get("id")),
+                   converted.get("specifier") or "")
+            if key not in merged:
+                merged_order.append(key)
+            merged[key] = converted
+            fresh_keys.append("%s|%s" % key)
+        odds["markets"] = [merged[key] for key in merged_order]
+        odds["market_count"] = len(odds["markets"])
+        odds["retrieved_at"] = retrieved_at
+        odds["source"] = "book_fresh_snapshot"
+        event["snapshot_retrieved_at"] = retrieved_at
+        event["snapshot_fresh_markets"] = sorted(set(fresh_keys))
+    return [by_id[event_id] for event_id in order]
+
+
+
 def _payload_usable(payload):
     if not isinstance(payload, dict) \
             or payload.get("bizCode") not in OK_BIZ_CODES:
@@ -389,7 +586,8 @@ def _rescue_gone(verdict, payload):
 def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
-            candidate_pace=None, snapshot_id=None):
+            candidate_pace=None, force_all=False, snapshot=None,
+            skip_event_ids=None, snapshot_id=None):
     """Refresh odds in priority tiers; return counts.
 
     Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
@@ -407,17 +605,21 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     # repriced verdict carries the same snapshot_id, and a verdict
     # already stamped by this snapshot (batch tier) is not fetched
     # again. validate_board R32 fails a board whose selection
-    # prices span more than the snapshot window.
+    # prices span more than the snapshot window. Batch-refreshed
+    # fixtures are also skipped by event id (snapshot coherence).
     snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
+    skip = set(skip_event_ids or ())
     sels = [v for v in verdicts if isinstance(v, dict)
             and v.get("verdict") == "SELECTION"
+            and v.get("eventId") not in skip
             and v.get("odds_snapshot_id") != snapshot_id]
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
     # F-346: already-fresh selections (batch/inventory check inside
-    # the 2h gate) are not re-fetched per-event.
+    # the 1h gate) are not re-fetched per-event, unless force_all.
     rest = sorted((v for v in sels if not v.get("needs_odds_refresh")
-                   and ((v.get("odds_age_hours") or 99) > 1
+                   and (force_all
+                        or (v.get("odds_age_hours") or 99) > 1
                         or not (v.get("odds_check") or {}).get(
                             "checked_at"))),
                   key=_queue_priority)
@@ -445,7 +647,7 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     stats = {"selections": len(sels), "needs_odds_refresh": len(needs),
              "candidates": len(candidates), "ok": 0, "gone": 0,
              "candidate_gone": 0, "rescued": 0, "failed": 0,
-             "rate_limited": 0,
+             "rate_limited": 0, "http_429": 0, "stopped_429": False,
              "pending_needs": 0, "order": [],
              "snapshot_id": snapshot_id}
     source = "book_fresh_%s" % date if date else "book_fresh"
@@ -469,12 +671,24 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
         if isinstance(payload, dict) and payload.get(
                 "bizCode") == RATE_LIMIT_BIZ_CODE:
             stats["rate_limited"] += 1
+        if isinstance(payload, dict) and payload.get("http_status") == 429:
+            # Hard stop: no more requests to this provider in this
+            # run. Already-refreshed fixtures keep their coherent
+            # snapshot entry; the rest keep their prior entry.
+            stats["http_429"] += 1
+            stats["rate_limited"] += 1
+            stats["stopped_429"] = True
+            stats["failed"] += 1
+            break
         if not _payload_usable(payload):
             stats["failed"] += 1
             if base_pace:
                 current_pace = min(5.0, max(current_pace * 2,
                                             base_pace, 0.5))
         else:
+            if snapshot is not None and verdict.get("eventId"):
+                snapshot[verdict["eventId"]] = (
+                    payload, retrieved_at or now_fn())
             outcome = _apply_payload(verdict, payload, retrieved_at,
                                      source, now_fn,
                                      snapshot_id=snapshot_id)
@@ -540,6 +754,10 @@ def _fetch_once(event_id, urlopen_fn):
         if isinstance(body, bytes):
             body = body.decode("utf-8", "replace")
         payload = json.loads(body)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            return {"http_status": 429, "bizCode": RATE_LIMIT_BIZ_CODE}
+        return None
     except (OSError, ValueError, http.client.HTTPException):
         return None
     return payload if isinstance(payload, dict) else None
@@ -572,6 +790,8 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
     payload = None
     for attempt in range(max_attempts):
         payload = _fetch_once(event_id, urlopen_fn)
+        if payload and payload.get("http_status") == 429:
+            return payload, _now_iso()
         if payload and payload.get("bizCode") == RATE_LIMIT_BIZ_CODE:
             if attempt < max_attempts - 1:
                 sleep_fn(min(backoff_base * (attempt + 1), backoff_cap))
@@ -662,7 +882,7 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
 
 def batch_refresh(verdicts, *, date=None, include_candidates=False,
                   batch_fn=fetch_listing_batch, now_fn=_now_iso,
-                  snapshot_id=None):
+                  snapshot=None, snapshot_id=None):
     """Refresh the whole queue from listing pages; return stats.
 
     Unresolved verdicts keep needs_odds_refresh for the per-event
@@ -670,22 +890,26 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
     queue = [v for v in verdicts if isinstance(v, dict)
              and _book_as(v) and (v.get("verdict") == "SELECTION"
                                   or include_candidates)]
-    market_ids = [_book_as(v).get("market_id") for v in queue]
+    market_ids = (list(SNAPSHOT_ALWAYS_MARKET_IDS)
+                  + [_book_as(v).get("market_id") for v in queue])
     by_event, requests = batch_fn(market_ids)
     source = "book_fresh_%s" % date if date else "book_fresh"
     snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
     stats = {"batch_queue": len(queue), "batch_requests": requests,
              "batch_ok": 0, "batch_gone": 0, "batch_unresolved": 0,
-             "snapshot_id": snapshot_id}
+             "batch_ok_ids": [], "snapshot_id": snapshot_id}
     for verdict in sorted(queue, key=_queue_priority):
         got = by_event.get(verdict.get("eventId"))
         if not got or not _payload_usable(got[0]):
             stats["batch_unresolved"] += 1
             continue
+        if snapshot is not None and verdict.get("eventId"):
+            snapshot[verdict["eventId"]] = got
         outcome = _apply_payload(verdict, got[0], got[1], source, now_fn,
                                  snapshot_id=snapshot_id)
         if outcome == "ok":
             stats["batch_ok"] += 1
+            stats["batch_ok_ids"].append(verdict.get("eventId"))
         elif verdict.get("verdict") == "SELECTION":
             stats["batch_gone"] += 1
             if _rescue_gone(verdict, got[0]):
@@ -760,6 +984,30 @@ def build_parser():
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
+    parser.add_argument("--force-all", action="store_true",
+                        help="refresh every live SELECTION regardless "
+                             "of odds age (revised/midday board)")
+    parser.add_argument("--snapshot-out", default=None,
+                        help="fresh snapshot path (relative paths "
+                             "resolve inside --run-dir; default "
+                             "events_fresh_<date>.json when --date "
+                             "is given)")
+    parser.add_argument("--events-in", default="events.json",
+                        help="base events file the snapshot merges "
+                             "over (relative paths resolve inside "
+                             "--run-dir)")
+    parser.add_argument("--no-snapshot", action="store_true",
+                        help="do not write the fresh snapshot")
+    parser.add_argument("--no-dead-conversion", action="store_true",
+                        help="keep kicked-off/buffer selections "
+                             "(default: convert to NO_BET first)")
+    parser.add_argument("--buffer-minutes", type=float,
+                        default=KICKOFF_BUFFER_MINUTES,
+                        help="kickoff booking buffer for dead-leg "
+                             "conversion (default 10)")
+    parser.add_argument("--now", default=None,
+                        help="ISO timestamp for dead-leg conversion "
+                             "(default: now; tests/repro only)")
     parser.add_argument("--invalidate-priced-board", action="store_true",
                         help="rename priced artefacts (slips/checklist/"
                              "report) aside before refreshing; without "
@@ -817,13 +1065,25 @@ def main(argv=None, fetch_fn=None):
                            os.path.join(
                                run_dir,
                                "%s.pre-refresh-%s.bak" % (name, stamp)))
+    dead_converted = []
+    if not args.no_dead_conversion:
+        now = _parse_kickoff(args.now) if args.now else None
+        dead_converted = convert_dead_to_no_bet(
+            verdicts, now=now, buffer_minutes=args.buffer_minutes)
+        if dead_converted:
+            print("dead-leg conversion: %d kicked-off/buffer "
+                  "selection(s) -> NO_BET (%s)"
+                  % (len(dead_converted),
+                     ", ".join(str(e) for e in dead_converted[:5])),
+                  flush=True)
+    snapshot_payloads = {}
     snapshot_id = _new_snapshot_id()
     batch_stats = {}
     if args.batch and fetch_fn is None and not args.dry_run:
         batch_stats = batch_refresh(
             verdicts, date=args.date,
             include_candidates=args.candidates,
-            snapshot_id=snapshot_id)
+            snapshot=snapshot_payloads, snapshot_id=snapshot_id)
     if fetch_fn is None:
         fetch_fn = make_fetch_fn(run_dir, args.cache_max_age,
                                  dry_run=args.dry_run,
@@ -832,6 +1092,9 @@ def main(argv=None, fetch_fn=None):
                     include_candidates=args.candidates,
                     max_candidates=args.max_candidates,
                     candidate_pace=args.candidate_pace,
+                    force_all=args.force_all,
+                    snapshot=snapshot_payloads,
+                    skip_event_ids=batch_stats.get("batch_ok_ids"),
                     snapshot_id=snapshot_id)
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
@@ -844,13 +1107,42 @@ def main(argv=None, fetch_fn=None):
             and v.get("verdict") == "SELECTION"
             and v.get("needs_odds_refresh"))
     stats.update(batch_stats)
+    stats["dead_converted"] = len(dead_converted)
+    stats["snapshot_fixtures"] = len(snapshot_payloads)
     print("selections %d batch %s" % (stats["selections"], batch_stats),
           flush=True)
     if not args.dry_run:
+        # Snapshot first, then verdicts: a crash between the two
+        # leaves fresh prices in the snapshot with older verdicts
+        # (coherence check fails closed), never fresh verdict
+        # prices checked against a stale comparator.
+        snapshot_path = None
+        if not args.no_snapshot:
+            if args.snapshot_out:
+                snapshot_path = _resolve(run_dir, args.snapshot_out)
+            elif args.date:
+                snapshot_path = os.path.join(
+                    run_dir, "events_fresh_%s.json" % args.date)
+        if snapshot_path:
+            base_events = []
+            try:
+                base_doc = _load_json(_resolve(run_dir, args.events_in))
+                base_events = (base_doc.get("events")
+                               if isinstance(base_doc, dict)
+                               else base_doc) or []
+            except (OSError, ValueError):
+                base_events = []
+            snapshot_doc = build_fresh_snapshot(
+                base_events, snapshot_payloads, verdicts)
+            atomic_write_json(snapshot_path, snapshot_doc, indent=None)
+            print("fresh snapshot: %s (%d fixtures, %d refreshed)"
+                  % (snapshot_path, len(snapshot_doc),
+                     len(snapshot_payloads)), flush=True)
         atomic_write_json(verdicts_path, doc, indent=1)
     print("DONE refresh ok=%(ok)d gone=%(gone)d failed=%(failed)d "
           "needs=%(needs_odds_refresh)d pending=%(pending_needs)d "
-          "rate_limited=%(rate_limited)d"
+          "rate_limited=%(rate_limited)d dead=%(dead_converted)d "
+          "snapshot=%(snapshot_fixtures)d"
           "%(dry)s" % dict(stats, dry=" (dry-run)" if args.dry_run else ""),
           flush=True)
     return 3 if stats.get("pending_needs") else 0
