@@ -48,9 +48,14 @@ class Fixture(unittest.TestCase):
              "w").write("<html>f")
         self.ledger = os.path.join(root, "delivery_ledger.json")
         _write(self.ledger, {"version": 1, "entries": {}, "notices": []})
-        for artifact in ("codes_text", "report", "all_fixtures"):
+        # Slice 7: SENT records bind to the sent file fingerprint.
+        for artifact, src in (
+                ("codes_text", "main_chat_board_delivery.txt"),
+                ("report", "report.html"),
+                ("all_fixtures", f"all_fixtures_{DATE}.html")):
             delivery_ledger.record_channel_delivery(
-                self.ledger, DATE, "telegram:111", artifact, "msg")
+                self.ledger, DATE, "telegram:111", artifact, "msg",
+                source_file=os.path.join(self.run, src))
         self.crons = os.path.join(root, "runonce")
         os.makedirs(self.crons)
         for name, hhmm in (("goat-board-whatsapp", "06:10:00"),
@@ -146,10 +151,13 @@ class TestMainLedger(Fixture):
     def test_partial_main_alerts_only_missing_family(self):
         delivery_ledger.record_channel_delivery(
             self.ledger, DATE, "main:mainchat", "codes_text",
-            "presented codes [presentation_id: p1]")
+            "presented codes [presentation_id: p1]",
+            source_file=os.path.join(
+                self.run, "main_chat_board_delivery.txt"))
         delivery_ledger.record_channel_delivery(
             self.ledger, DATE, "main:mainchat", "report",
-            "presented report [presentation_id: p1]")
+            "presented report [presentation_id: p1]",
+            source_file=os.path.join(self.run, "report.html"))
         result = self.evaluate(6, 5)
         main = [m["family"]
                 for m in result["delivery_completeness"]["missing"]
@@ -180,10 +188,14 @@ class TestUnreadableLedger(Fixture):
 
 class TestReviewerGaps(Fixture):
     def test_separate_partial_presentations_do_not_complete_main(self):
-        for i, art in enumerate(("codes_text", "report", "all_fixtures")):
+        for i, (art, src) in enumerate((
+                ("codes_text", "main_chat_board_delivery.txt"),
+                ("report", "report.html"),
+                ("all_fixtures", f"all_fixtures_{DATE}.html"))):
             delivery_ledger.record_channel_delivery(
                 self.ledger, DATE, "main:mainchat", art,
-                "partial %d [presentation_id: p%d]" % (i, i))
+                "partial %d [presentation_id: p%d]" % (i, i),
+                source_file=os.path.join(self.run, src))
         result = self.evaluate(6, 5)
         main = [m for m in result["delivery_completeness"]["missing"]
                 if m["channel"].startswith("main")]

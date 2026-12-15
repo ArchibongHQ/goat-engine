@@ -159,6 +159,40 @@ def _main_package(run_dir):
     return None
 
 
+def _expected_fingerprints(run_dir, date):
+    """Slice 7: current artefact hashes completeness must match.
+
+    Keyed (channel_kind, family) because the same family is a
+    different file per channel (Telegram codes text, main package,
+    WhatsApp board attachment). Only files on disk bind; a missing
+    file is already a named gap elsewhere, never invented here."""
+    import hashlib
+    def sha(*names):
+        for name in names:
+            path = os.path.join(run_dir, name)
+            if os.path.isfile(path) and os.path.getsize(path):
+                with open(path, "rb") as fh:
+                    return hashlib.sha256(fh.read()).hexdigest()
+        return None
+    report = sha("report.html")
+    fixtures = sha("all_fixtures_%s.html" % date,
+                   "all_fixtures_withheld_%s.txt" % date)
+    wanted = {
+        ("telegram", "codes"): sha("telegram_codes_message.txt"),
+        ("telegram", "report"): report,
+        ("telegram", "all_fixtures"): fixtures,
+        ("whatsapp", "board"): report,
+        ("whatsapp", "all_fixtures"): fixtures,
+        ("whatsapp", "feeling_lucky"): sha("feeling_lucky_message.txt"),
+        ("main", "codes"): sha("main_chat_fresh_board_delivery.txt",
+                               "main_chat_second_board_delivery.txt",
+                               "main_chat_board_delivery.txt"),
+        ("main", "report"): report,
+        ("main", "all_fixtures"): fixtures,
+    }
+    return {k: v for k, v in wanted.items() if v}
+
+
 def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
                            date=None, now=None):
     """F-336 deliver-stage completeness validation, run BEFORE the
@@ -186,7 +220,9 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
         spec.loader.exec_module(mod)
         report = mod.delivery_completeness(
             ledger_path, date,
-            expected_channel_kinds=["telegram", "whatsapp"])
+            expected_channel_kinds=["telegram", "whatsapp"],
+            expected_fingerprints=_expected_fingerprints(
+                run_dir, date))
         wa_attempted = {}
         for chan, det in (report.get("channels") or {}).items():
             if mod.channel_kind(chan) == "telegram":
@@ -349,6 +385,9 @@ def _delivery_completeness(ledger_path, date, run_dir=None):
         spec.loader.exec_module(mod)
         return mod.delivery_completeness(
             ledger_path, date,
+            expected_fingerprints=(
+                _expected_fingerprints(run_dir, date)
+                if run_dir else None),
             board_generated_at=(_board_generated_at(run_dir)
                                 if run_dir else None),
             expected_channel_kinds=(
