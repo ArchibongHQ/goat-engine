@@ -1098,7 +1098,8 @@ def _entry_time(entry):
 
 def delivery_completeness(ledger_or_path, run_date,
                           board_generated_at=None,
-                          expected_channel_kinds=None):
+                          expected_channel_kinds=None,
+                          expected_fingerprints=None):
     """Same-day completeness verdict for one run date. Read-only.
 
     Per channel (chat_id in the entry key): if any board family was
@@ -1119,6 +1120,14 @@ def delivery_completeness(ledger_or_path, run_date,
     makes a wholly absent channel a named gap instead of vacuous
     ok — the 11 Dec fresh board passed completeness on second-board
     WhatsApp/main entries.
+
+    Slice 7 (15 Dec 2026) delivery truth: a withheld notice only
+    covers when it is itself fresh for this board, and when
+    ``expected_fingerprints`` names the current artefact hash for a
+    family (keyed by family, or by (channel_kind, family)), a SENT
+    entry satisfies that family only with a matching
+    ``content_sha256``. A hashless or mismatched SENT is named
+    FINGERPRINT_MISSING / FINGERPRINT_MISMATCH, never vacuous ok.
     """
     ledger = (load_ledger(ledger_or_path)
               if isinstance(ledger_or_path, (str, os.PathLike))
@@ -1136,11 +1145,15 @@ def delivery_completeness(ledger_or_path, run_date,
                                              "statuses": {},
                                              "stale_sent": set(),
                                              "presentations": {},
+                                             "fingerprint_bad": {},
                                              "withheld_sent": False})
         family = artifact_family(entry.get("artifact"))
         if str(entry.get("artifact") or "").startswith("withheld") \
                 and entry.get("status") == SENT:
-            chan["withheld_sent"] = True
+            when = _entry_time(entry)
+            if not board_generated_at or (
+                    when and when >= str(board_generated_at)):
+                chan["withheld_sent"] = True
         if family is None:
             continue
         chan["statuses"].setdefault(family, []).append(
@@ -1150,12 +1163,26 @@ def delivery_completeness(ledger_or_path, run_date,
             if board_generated_at:
                 when = _entry_time(entry)
                 fresh = bool(when and when >= str(board_generated_at))
+            want = None
+            if expected_fingerprints:
+                want = expected_fingerprints.get(
+                    (channel_kind(chat_id), family),
+                    expected_fingerprints.get(family))
+            if fresh and want:
+                got = entry.get("content_sha256")
+                if got != want:
+                    chan["fingerprint_bad"][family] = (
+                        "FINGERPRINT_MISSING" if not got
+                        else "FINGERPRINT_MISMATCH")
+                    fresh = False
             if fresh:
                 chan["sent"].add(family)
+                chan["fingerprint_bad"].pop(family, None)
                 pid = presentation_id_of(entry.get("evidence"))
                 if pid:
                     chan["presentations"].setdefault(pid, set()).add(family)
-            else:
+            elif entry.get("status") == SENT and not (
+                    want and family in chan["fingerprint_bad"]):
                 chan["stale_sent"].add(family)
     missing, detail = [], {}
     for chat_id in sorted(channels):
@@ -1164,14 +1191,15 @@ def delivery_completeness(ledger_or_path, run_date,
             "sent": sorted(chan["sent"]),
             "stale_sent": sorted(chan["stale_sent"]),
             "withheld_sent": chan["withheld_sent"],
+            "fingerprint_bad": dict(chan["fingerprint_bad"]),
             "statuses": {f: sorted(set(v))
                          for f, v in sorted(chan["statuses"].items())},
         }
         # With freshness, a channel with only stale sends is partial
         # for THIS board, not complete. Without it, withheld-only or
         # nothing-sent stays non-partial as before.
-        if not chan["sent"] and not (board_generated_at
-                                     and chan["statuses"]):
+        if not chan["sent"] and not chan["fingerprint_bad"] and not (
+                board_generated_at and chan["statuses"]):
             continue
         if chan["withheld_sent"] and not chan["sent"] \
                 and not board_generated_at:
@@ -1190,7 +1218,9 @@ def delivery_completeness(ledger_or_path, run_date,
             if family not in satisfied:
                 seen = sorted(set(chan["statuses"].get(family, [])))
                 attempted = [x for x in ATTEMPTED_STATUSES if x in seen]
-                if attempted:
+                if family in chan["fingerprint_bad"]:
+                    status = chan["fingerprint_bad"][family]
+                elif attempted:
                     # Attempted-but-unresolved always wins over a
                     # stale SENT: it must alert, never read scheduled.
                     status = attempted[0]
@@ -1214,6 +1244,7 @@ def delivery_completeness(ledger_or_path, run_date,
         kind_channels = [c for c in channels
                          if channel_kind(c) == kind]
         covered = any(channels[c]["sent"]
+                      or channels[c]["fingerprint_bad"]
                       or channels[c]["withheld_sent"]
                       for c in kind_channels)
         if not covered:
@@ -1433,6 +1464,21 @@ def _cli_completeness(args):
 
 
 def _cli_record_delivery(args):
+    # Slice 7: a WhatsApp/main board record without the sent file is
+    # a hashless claim completeness cannot verify. Refuse it; the
+    # caller records immediately after delivery with the file sent.
+    kind = channel_kind(args.channel)
+    family = artifact_family(args.artifact)
+    if kind in ("whatsapp", "main") and family in (
+            "board", "codes", "report", "all_fixtures",
+            "feeling_lucky"):
+        if not args.source_file or not os.path.isfile(
+                args.source_file) or not os.path.getsize(
+                args.source_file):
+            raise ValueError(
+                "--source-file <file sent> is REQUIRED for a "
+                "%s %s board record; hashless WhatsApp/main board "
+                "record refused" % (kind, args.artifact))
     out = record_channel_delivery(args.ledger, args.run_date, args.channel,
                                   args.artifact, args.evidence,
                                   source_file=args.source_file)

@@ -2,6 +2,7 @@
 (Peter's decision, 1 Dec 2026 ~18:03 WAT: the page IS sent on a failed
 gate, states a fix is underway, and a machine-readable event is written
 for the watcher)."""
+import hashlib
 import json
 import os
 import sys
@@ -17,7 +18,12 @@ from withheld_page import (  # noqa: E402
 
 
 def _checklist(items):
+    # Slice 7: checklist must fingerprint the board it describes.
+    fp = {k: {"file": k + ".json",
+              "sha256": hashlib.sha256(b.encode()).hexdigest()}
+          for k, b in (("verdicts", "[]"), ("slips", "{}"))}
     return {"run_dir": "2026-12-02", "version": "2",
+            "board_fingerprint": fp,
             "summary": {"PASS": 1, "FAIL": 1, "WARN": 0, "N/A": 0,
                         "PENDING": 1},
             "items": items}
@@ -77,6 +83,10 @@ class TestWithheldPageFixNote(unittest.TestCase):
 class TestEmitWithheld(unittest.TestCase):
     def _run_dir(self, items):
         d = tempfile.mkdtemp(prefix="emit_withheld_")
+        for name, body in (("verdicts.json", "[]"),
+                           ("slips.json", "{}")):
+            with open(os.path.join(d, name), "w") as f:
+                f.write(body)
         with open(os.path.join(d, "checklist.json"), "w") as f:
             json.dump(_checklist(items), f)
         return d

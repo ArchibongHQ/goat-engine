@@ -91,3 +91,13 @@ writes it. They exist so regressions cannot reach the main branch quietly.
   priority pool leg was bypassed. It runs in validate_board.py as
   R31 (stamps and classes; bypass needs the pool). Detail:
   docs/qa-gates-slice-c.md.
+
+## Delivery truth (Slice 7, 15 Dec 2026)
+
+- A stale withheld notice, a hashless SENT, or a SENT whose
+  fingerprint does not match the current artefact never reads
+  complete. WhatsApp and main board records are immediate and
+  source-file bound. A checklist without a matching board
+  fingerprint withholds. Saved cron bodies sync by
+  files/sync_saved_crons.py, dry run first, body only, live
+  frontmatter preserved. Detail: docs/delivery-truth-slice7.md.
