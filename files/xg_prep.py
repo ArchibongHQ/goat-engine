@@ -273,9 +273,21 @@ def _run_cli_chunk(cli_path, teams_file, n, sources, out_path, cache_dir,
 
 
 def _write_manifest(manifest_path, manifest):
-    """Write the prep manifest (atomic-ish: single small write)."""
-    with open(manifest_path, "w") as f:
+    """Write the prep manifest atomically (tmp sibling + os.replace).
+
+    A plain open("w") truncates the existing manifest before the new
+    JSON lands, so a concurrent reader (the morning join, or a test
+    polling for the "started" manifest) can observe an empty/partial
+    file and die on JSONDecodeError. Writing a temp file in the same
+    directory and renaming it over the manifest means readers only
+    ever see a complete old or complete new manifest.
+    """
+    tmp_path = manifest_path + ".tmp"
+    with open(tmp_path, "w") as f:
         json.dump(manifest, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, manifest_path)
 
 
 # --- D-56: kill handling -------------------------------------------------

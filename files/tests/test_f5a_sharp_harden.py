@@ -21,6 +21,7 @@ this environment and no live call is ever made:
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -131,6 +132,7 @@ class _FakeHelper:
 
     def __init__(self, test, docs):
         self.tmp = tempfile.mkdtemp(prefix="goat_fake_helper_")
+        test.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.path = os.path.join(self.tmp, "oddspapi.py")
         with open(self.path, "w") as f:
             f.write(_fake_helper_script(docs))
@@ -148,7 +150,6 @@ class _FakeHelper:
     def close(self):
         sharp.fetch_via_helper = self._real_fetch
         sharp.open_stream_via_helper = self._real_stream
-        import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 

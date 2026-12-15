@@ -277,9 +277,21 @@ if be and isinstance(be, dict):
         elos = t.get("team_elos") or []
         if elos:
             latest = sorted(elos, key=lambda e: e.get("recorded_at", ""))[-1]
-            elo_by_team[norm(t.get("name"))] = {"elo": latest.get("elo"),
-                                                "recorded_at": latest.get("recorded_at"),
-                                                "rank": t.get("rank")}
+            # Audit 14 Dec 2026: beyondELO publishes no games
+            # count -- carrying only {elo, recorded_at, rank} made
+            # the selector's n>=5 gate zero the Elo weight on
+            # 107/107 fixtures. Carry rd (rating deviation, the
+            # source's own uncertainty), is_ranked, last_match_date
+            # and the matched name so the selector can weight by
+            # rd and refuse senior ratings on youth/reserve sides.
+            elo_by_team[norm(t.get("name"))] = {
+                "elo": latest.get("elo"),
+                "recorded_at": latest.get("recorded_at"),
+                "rank": t.get("rank"),
+                "rd": t.get("rd"),
+                "is_ranked": t.get("is_ranked"),
+                "last_match_date": t.get("last_match_date"),
+                "matched_name": t.get("name")}
 print(f"  beyondELO teams indexed: {len(elo_by_team)}", flush=True)
 
 # ---------------------------------------------------------------- stage 3c: weather (Open-Meteo)

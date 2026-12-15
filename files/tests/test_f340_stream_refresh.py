@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -32,8 +33,7 @@ def _event(i):
 class _TmpDir(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.addCleanup(lambda: __import__("shutil").rmtree(
-            self.dir, ignore_errors=True))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
     def write(self, name, text):
         path = os.path.join(self.dir, name)
@@ -310,9 +310,9 @@ class MarkGoneTest(unittest.TestCase):
     def test_truthful_gate_labelling(self):
         verdict = refresh_mod.mark_gone(_selection())
         self.assertEqual(verdict["verdict"], "NO_BET")
-        self.assertEqual(verdict["no_bet_reason_code"], "odds_check_gate")
+        self.assertEqual(verdict["no_bet_reason_code"], "no_markets")
         self.assertEqual(verdict["no_bet_bucket"], "no_value")
-        self.assertIn("odds_check_gate", verdict["no_bet_reason"])
+        self.assertIn("no_markets", verdict["no_bet_reason"])
         self.assertEqual(verdict["gated_original_pick"],
                          {"market": "Over/Under", "outcome": "Over 1.5",
                           "odds": 1.80})
@@ -340,9 +340,11 @@ class RefreshTest(unittest.TestCase):
         stats = refresh_mod.refresh(
             verdicts, fetch, date="2030-01-02",
             now_fn=lambda: "2030-01-02T00:00:00Z")
+        self.assertTrue(stats.pop("snapshot_id").startswith("snap-"))
         self.assertEqual(stats, {"selections": 3, "needs_odds_refresh": 0,
                                  "candidates": 0, "ok": 1, "gone": 1,
-                                 "candidate_gone": 0, "failed": 1,
+                                 "candidate_gone": 0, "rescued": 0,
+                                 "failed": 1,
                                  "rate_limited": 0, "http_429": 0,
                                  "stopped_429": False,
                                  "pending_needs": 0,
@@ -356,7 +358,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(ok["odds_retrieved_at"], "2030-01-02T00:00:00Z")
         self.assertEqual(ok["odds_age_hours"], 0.0)
         self.assertEqual(gone["verdict"], "NO_BET")
-        self.assertEqual(gone["no_bet_reason_code"], "odds_check_gate")
+        self.assertEqual(gone["no_bet_reason_code"], "no_markets")
         # Fetch failure leaves the pick exactly as shipped.
         self.assertEqual(failed["verdict"], "SELECTION")
         self.assertEqual(failed["odds"], 1.80)
@@ -484,7 +486,7 @@ class MainTest(_TmpDir):
         self.assertEqual(code, 0)
         with open(path) as f:
             verdict = json.load(f)["verdicts"][0]
-        self.assertEqual(verdict["no_bet_reason_code"], "odds_check_gate")
+        self.assertEqual(verdict["no_bet_reason_code"], "no_markets")
         self.assertEqual(verdict["no_bet_bucket"], "no_value")
 
     def test_main_missing_verdicts_and_required_run_dir(self):

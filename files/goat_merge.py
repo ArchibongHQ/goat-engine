@@ -1564,7 +1564,8 @@ def _with_odds_check(sv, rec):
     # propagate them onto the verdict for the data-honesty gate.
     out = dict(sv)
     for key in ("odds_check", "data_100", "thin_data", "xg_kind",
-                "xg_source", "selection", "news_rows_verified"):
+                "xg_source", "selection", "runner_up",
+                "news_rows_verified"):
         if out.get(key) is None and (rec or {}).get(key) is not None:
             out[key] = (rec or {}).get(key)
     return out
@@ -1613,7 +1614,13 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
                 _orig = {"market": _mkt, "outcome": _out,
                          "family": _infer_family(_mkt, _out or ""),
                          "story": sv.get("story") or sel.get("story"),
-                         "line": sel.get("line")}
+                         "line": sel.get("line"),
+                         # Slice 8: first-pick metrics for two-picks.
+                         "odds": sv.get("odds") or sel.get("odds"),
+                         "confidence": sv.get("confidence"),
+                         "ev_value": sv.get("ev_value"),
+                         "arbitration_score": sv.get(
+                             "arbitration_score")}
                 _existing = v.get("story_pick") or {}
                 if (_existing.get("market")
                         and (_existing.get("market"), _existing.get("outcome"))
@@ -1627,15 +1634,62 @@ def propagate_story_data(verdicts, story_by_eid, events_by_id=None,
             # this, alignment knew only the single story pick.
             _ru = sv.get("runner_up") or {}
             if _ru.get("market"):
-                _ru_out = _ru.get("outcome")
+                _ru_out = _ru.get("outcome") or _ru.get("outcome_label")
                 if not _ru_out and _ru.get("line") is not None:
                     _ru_dir = (_ru.get("direction") or "over").capitalize()
                     _ru_out = "%s %g" % (_ru_dir, float(_ru["line"]))
+                if not _ru_out:
+                    # No-line raw legs (1X2/DNB/BTTS/Both Halves).
+                    _team = (_ru.get("team") or "").lower()
+                    if _ru.get("market") in ("1X2", "DNB") and _team:
+                        _ru_out = _team.capitalize()
+                    elif _ru.get("market") in (
+                            "BTTS", "Win Either Half", "Clean Sheet",
+                            "Win To Nil"):
+                        _ru_out = "Yes"
+                    elif "Both Halves" in str(_ru.get("market")):
+                        _ru_out = "No"
+                _ru_market = {"AH": "Handicap", "DNB": "Draw No Bet",
+                              "BTTS": "GG/NG"}.get(
+                                  _ru.get("market"), _ru.get("market"))
+                if _ru_market == "Team Over":
+                    _ru_market = ("Home O/U" if (
+                        _ru.get("team") or "").lower() == "home"
+                        else "Away O/U")
+                # Slice 8: carry the runner-up metrics, not just its
+                # market. Raw outer-record legs carry final_p/ev as
+                # fractions; the handoff record is already points.
+                _conf = _ru.get("confidence")
+                if _conf is None:
+                    _adj = ((_ru.get("score") or {})
+                            .get("confidence_adj"))
+                    _base = _adj if _adj is not None else _ru.get(
+                        "final_p")
+                    _conf = (round(float(_base) * 100.0, 1)
+                             if isinstance(_base, (int, float))
+                             else None)
+                _ev = _ru.get("ev_value")
+                if _ev is None and isinstance(
+                        _ru.get("ev"), (int, float)):
+                    _ev = round(float(_ru["ev"]) * 100.0, 1)
                 v["story_runner_up"] = {
-                    "market": _ru.get("market"), "outcome": _ru_out,
-                    "family": _infer_family(_ru.get("market") or "",
-                                            _ru_out or ""),
-                    "story": _ru.get("story"), "line": _ru.get("line")}
+                    "market": _ru_market, "outcome": _ru_out,
+                    "family": _ru.get("family") or _infer_family(
+                        _ru_market or "", _ru_out or ""),
+                    "story": _ru.get("story"), "line": _ru.get("line"),
+                    "specifier": _ru.get("specifier") or "",
+                    "odds": _ru.get("odds"), "confidence": _conf,
+                    "ev_value": _ev,
+                    "value_edge": _ru.get("value_edge"),
+                    "implied_prob": _ru.get("implied_prob") or (
+                        round(float(_ru["p_fair"]) * 100.0, 1)
+                        if isinstance(_ru.get("p_fair"),
+                                      (int, float)) else None),
+                    "raw_edge": _ru.get("raw_edge",
+                                        _ru.get("raw_edge_pts")),
+                    "arbitration_score": _ru.get("arbitration_score"),
+                    "direction": _ru.get("direction"),
+                    "story_aligned": True}
             counts["propagated"] += 1
         ev = (events_by_id or {}).get(v.get("eventId")) or {}
         retrieved = (ev.get("odds") or {}).get("retrieved_at")
@@ -2609,7 +2663,24 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
         story_verdict.get("market"), story_verdict.get("outcome"))
     old_pick = "%s %s" % (v.get("market") or "",
                           v.get("outcome") or "")
+    _was_under = _board_pick_is_under(v)
     if _swap_pick(v, pick, model, event, reason, counts):
+        if _was_under:
+            # Rule 17 recording: a published Under-direction pick
+            # replaced by the story bind is a pivot, exactly as on
+            # the _try_under_pivot path -- pivoted/original/count
+            # must not vanish because the story candidate was found
+            # (9 Dec five: all five bind, under_pivots read None).
+            v["pivoted"] = True
+            v["original_under_market"] = old_pick
+            v["pivot_record"] = {
+                "original_under_market": old_pick,
+                "pivot_target": "%s %s" % (pick.get("market") or "",
+                                           pick.get("outcome") or ""),
+                "pivot_target_family": v.get("market_family"),
+                "reason": reason,
+                "source": "merge-time story bind over Under pick"}
+            counts["under_pivots"] = counts.get("under_pivots", 0) + 1
         _found = bool(decision.get("story_candidate_found"))
         _set_story_flags(v, eff_verdict, _found,
                          final_story_flags, _found, reason)
@@ -2655,6 +2726,7 @@ def _apply_story_phase3(v, story_verdict, dp_list, model, event,
                              pick.get("outcome") or ""),
              "story_edge": pick_edge,
              "board_edge": board_edge,
+             "under_pivot": _was_under,
              "fell_through": fell_through})
         return "swapped"
     # A swap guard blocked it: the published pick stands, recorded
@@ -3055,8 +3127,13 @@ _D42_DEV_MARKERS = (
 
 
 def d42_exclusion_on():
-    """C-plus: thin/non-senior/no-story never exclude analysis/assignment."""
-    return False
+    """D-42 hard gate (15 Dec 2026 audit Phase 1): always on.
+
+    The env flag can no longer disable it. Scope is the standing
+    exception only: a non-senior fixture with thin data (Data < 40)
+    gets no market. Senior fixtures, rich/average non-senior
+    fixtures, and senior no-story fixtures stay analysed."""
+    return True
 
 
 def d42_classify(v):
@@ -3086,10 +3163,13 @@ def d42_data_score(v):
     """Data score 0-100 for one verdict: score_breakdown["data"] when
     present, else None. The thin_data flag is NOT a score — see
     d42_is_thin for the fallback."""
-    sb = v.get("score_breakdown") or {}
-    d = sb.get("data")
-    if isinstance(d, (int, float)) and not isinstance(d, bool):
-        return d
+    # Published score is the board's Data truth (story score);
+    # score_breakdown is its mirror, story_data_100 its source.
+    for d in (v.get("data_score_published"),
+              (v.get("score_breakdown") or {}).get("data"),
+              v.get("story_data_100")):
+        if isinstance(d, (int, float)) and not isinstance(d, bool):
+            return d
     return None
 
 
@@ -3120,8 +3200,8 @@ def d42_exclusion_code(v, has_story=True):
     cls, _why = d42_classify(v)
     if cls != "senior":
         return D42_NON_SENIOR_CODE
-    if not has_story:
-        return D42_NO_STORY_CODE
+    # Senior thin / no-story: analysed and labelled, never excluded
+    # (every-fixture doctrine; D-42 hard arm is non-senior only).
     return None
 
 
@@ -3184,6 +3264,28 @@ def apply_d42_exclusion(v, code):
             if isinstance(fam, dict) and fam.get("selected"):
                 fam["selected"] = False
     return code
+
+
+def _append_data_citations(v, story_verdict):
+    """Audit 14 Dec 2026 (dead-data wiring): the story selector's
+    data citations (Elo blend weight/basis or why not blended,
+    livescore form/position/referee, previews found/cited, weather
+    with its real retrieved_at at zero weight) reach the printed
+    rationale. Idempotent -- a citation already in the rationale is
+    not repeated. Wiring fields ride on the verdict for audit."""
+    cites = [c for c in (story_verdict.get("data_citations") or [])
+             if isinstance(c, str) and c]
+    if cites:
+        v["data_citations"] = cites
+        rat = v.get("rationale") or ""
+        fresh = [c for c in cites if c not in rat]
+        if fresh:
+            v["rationale"] = (rat.rstrip() + " " if rat.strip()
+                              else "") + " ".join(fresh)
+    for key in ("elo_w", "elo_w_basis", "previews_found",
+                "livescore_form_present"):
+        if story_verdict.get(key) is not None:
+            v[key] = story_verdict[key]
 
 
 def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
@@ -3264,14 +3366,17 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
         entry = cand_by_eid.get(eid)
         if entry is None:
             counts["no_candidates"] += 1
+            _append_data_citations(v, story_verdict)
             continue
         dp_list, model = normalise_candidates(entry)
         if not dp_list:
             counts["no_candidates"] += 1
+            _append_data_citations(v, story_verdict)
             continue
         _apply_story_to_verdict(v, story_verdict, dp_list, model,
                                 events_by_id.get(eid), decide_pick,
                                 final_story_flags, counts)
+        _append_data_citations(v, story_verdict)
     # Final picks are settled: propagate the story odds verification
     # onto matching final verdicts so R27 can fail closed on
     # unverified story odds (D-63). Early verdicts appended later in

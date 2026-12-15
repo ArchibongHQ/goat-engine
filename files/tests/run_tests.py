@@ -7,17 +7,51 @@ Usage:
 Exit code is non-zero on any failure. The pipeline cron's validation
 step runs this before booking: a failure means the gate code changed
 behaviour and the run must stop.
+
+Parallelism (14 Dec 2026 suite-gate triage): the suite grew to
+~4,200 tests / 289 modules; run sequentially it no longer fits the
+pipeline's 1,200s gate budget (14 Dec main run: killed at exit 124
+having reached only modules a-g, 2,197 ok). Modules are therefore
+sharded round-robin across worker subprocesses (default
+min(4, cpu_count); GOAT_SUITE_JOBS=1 restores the sequential run).
+Every module still runs exactly once, the MIN_TESTS_RUN /
+MAX_SKIPPED guards apply to the aggregate, and the final
+"Ran N tests in Xs" + OK/FAILED lines keep the shape
+acceptance.parse_suite_result and CI grep for. Worker logs are
+kept under tests/tmp/suite_workers/ for failure detail.
+
+Hermetic flags (14 Dec 2026): the canonical suite configuration is
+the seven rollout flags UNSET (pipeline cron rule) — flag-OFF tests
+assert legacy behaviour and flag-ON tests pin their flag internally
+(mock.patch.dict). Exported rollout flags in the caller's shell
+therefore must not contaminate the run: the runner strips them
+before discovery/workers, so the suite result is identical whether
+the caller exported them or not. No test is skipped or weakened;
+flag-ON behaviour stays covered by the tests that pin it.
 """
 import contextlib
+import glob
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import unittest
+
+ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
+                 "GOAT_PHASE3_EDGE_GATE",
+                 "GOAT_PHASE4_PRICE_BLIND_RANKING",
+                 "GOAT_PHASE5_VERIFIER_FOLDIN",
+                 "GOAT_D42_NON_SENIOR_EXCLUSION", "GOAT_PHASE7_OBJECTIVE")
+for _flag in ROLLOUT_FLAGS:
+    os.environ.pop(_flag, None)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
 
 # CI guardrails: the suite must actually run. unittest reports success
 # with zero tests run and with every test skipped, so a systematic guard
@@ -35,7 +69,8 @@ MAX_SKIPPED = 245
 # (14 Dec 2026). The suite therefore runs with TMPDIR pointed at a
 # scratch dir on workspace disk (tests/tmp/, gitignored), removed
 # when the suite ends, so a leaking test can neither fill tmpfs nor
-# leave its tree behind. GOAT_TEST_TMPDIR overrides the base dir.
+# leave its tree behind. Worker subprocesses inherit TMPDIR.
+# GOAT_TEST_TMPDIR overrides the base dir.
 _SCRATCH_PREFIX = "goat-tests-"
 _STALE_SECONDS = 6 * 3600
 
@@ -91,21 +126,123 @@ def scratch_tmp():
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-if __name__ == "__main__":
-    with scratch_tmp():
+def shard_modules(modules, jobs):
+    """Round-robin partition: every module in exactly one shard."""
+    shards = [[] for _ in range(max(1, jobs))]
+    for i, mod in enumerate(sorted(modules)):
+        shards[i % len(shards)].append(mod)
+    return [s for s in shards if s]
+
+
+def _worker(modules, result_path):
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite()
+    for mod in modules:
+        try:
+            suite.addTests(loader.loadTestsFromName(mod))
+        except Exception:
+            traceback.print_exc()
+            # A module that fails to import (CI: missing optional
+            # dependency/fixture) must surface as one error test,
+            # like unittest discover's _FailedTest, never kill the
+            # worker and lose the whole shard's result.
+            suite.addTests(loader.loadTestsFromName(
+                "unittest.loader._FailedTest"))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    payload = {
+        "testsRun": result.testsRun,
+        "failures": [str(t) for t, _ in result.failures],
+        "errors": [str(t) for t, _ in result.errors],
+        "skipped": len(result.skipped),
+        "wasSuccessful": result.wasSuccessful(),
+    }
+    with open(result_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+    return 0 if result.wasSuccessful() else 1
+
+
+def _jobs():
+    try:
+        return max(1, int(os.environ.get("GOAT_SUITE_JOBS", "")))
+    except ValueError:
+        return min(4, os.cpu_count() or 1)
+
+
+def main():
+    modules = [os.path.splitext(os.path.basename(p))[0]
+               for p in glob.glob(os.path.join(HERE, "test_*.py"))]
+    jobs = _jobs()
+    if jobs == 1:
         loader = unittest.TestLoader()
         suite = loader.discover(HERE, pattern="test_*.py")
-        runner = unittest.TextTestRunner(verbosity=2)
-        result = runner.run(suite)
-    ok = result.wasSuccessful()
-    if result.testsRun < MIN_TESTS_RUN:
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        totals = {"testsRun": result.testsRun,
+                  "failures": [str(t) for t, _ in result.failures],
+                  "errors": [str(t) for t, _ in result.errors],
+                  "skipped": len(result.skipped)}
+        elapsed = 0.0
+    else:
+        log_dir = os.path.join(HERE, "tmp", "suite_workers")
+        os.makedirs(log_dir, exist_ok=True)
+        procs = []
+        started = time.time()
+        for i, shard in enumerate(shard_modules(modules, jobs)):
+            result_path = os.path.join(log_dir, "worker_%d.json" % i)
+            log_path = os.path.join(log_dir, "worker_%d.log" % i)
+            log = open(log_path, "w", encoding="utf-8")
+            proc = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "--worker",
+                 result_path] + shard,
+                stdout=log, stderr=subprocess.STDOUT)
+            procs.append((proc, log, result_path, log_path))
+        totals = {"testsRun": 0, "failures": [], "errors": [], "skipped": 0}
+        for proc, log, result_path, log_path in procs:
+            proc.wait()
+            log.close()
+            if not os.path.exists(result_path):
+                print("ERROR: suite worker died without a result; see %s"
+                      % log_path)
+                totals["errors"].append("worker died: %s" % log_path)
+                continue
+            with open(result_path, encoding="utf-8") as f:
+                payload = json.load(f)
+            totals["testsRun"] += payload["testsRun"]
+            totals["failures"] += payload["failures"]
+            totals["errors"] += payload["errors"]
+            totals["skipped"] += payload["skipped"]
+            # Surface failure headers for CI grep; full detail in logs.
+            with open(log_path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if line.startswith(("FAIL: ", "ERROR: ")):
+                        print(line, end="")
+        elapsed = time.time() - started
+        print("suite workers: %d shards, logs in %s" % (len(procs), log_dir))
+
+    ok = not totals["failures"] and not totals["errors"]
+    if totals["testsRun"] < MIN_TESTS_RUN:
         print("FAIL: only %d tests ran (floor %d) -- "
               "discovery or guards may have skipped the suite"
-              % (result.testsRun, MIN_TESTS_RUN))
+              % (totals["testsRun"], MIN_TESTS_RUN))
         ok = False
-    if len(result.skipped) > MAX_SKIPPED:
+    if totals["skipped"] > MAX_SKIPPED:
         print("FAIL: %d tests skipped (ceiling %d) -- "
               "a guard may be over-broad"
-              % (len(result.skipped), MAX_SKIPPED))
+              % (totals["skipped"], MAX_SKIPPED))
         ok = False
-    sys.exit(0 if ok else 1)
+    if jobs > 1:
+        print("Ran %d tests in %.3fs" % (totals["testsRun"], elapsed))
+        if ok:
+            print("OK (skipped=%d)" % totals["skipped"]
+                  if totals["skipped"] else "OK")
+        else:
+            print("FAILED (failures=%d, errors=%d, skipped=%d)"
+                  % (len(totals["failures"]), len(totals["errors"]),
+                     totals["skipped"]))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--worker":
+        sys.exit(_worker(sys.argv[3:], sys.argv[2]))
+    with scratch_tmp():
+        sys.exit(main())

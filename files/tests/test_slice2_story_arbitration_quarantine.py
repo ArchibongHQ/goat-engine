@@ -1,7 +1,7 @@
 """Slice 2 P0: scored story arbitration (not first-hit), exact-by-family,
-flag consistency stamped early, unsupported board-only quarantine from
-slips, longshot cap. Board assignment stands (C-plus); quarantine is
-slip exclusion only."""
+flag consistency stamped early, unsupported-evidence labels, longshot
+cap. C-plus (F-350/F-351): labels are ranking penalty only, never
+board-only slip exclusion."""
 import os
 import sys
 import unittest
@@ -114,12 +114,14 @@ def cfg():
 
 class Quarantine(unittest.TestCase):
     def assertQuarantined(self, v, needle):
+        # C-plus (F-350/F-351): the unsupported-evidence label is
+        # recorded (quarantine_reasons) and penalty-ranks the leg;
+        # it never fences slip eligibility.
+        self.assertIn(needle, slip_builder.quarantine_reasons(v, cfg()))
         ok, reason = slip_builder.eligibility(v, cfg())
-        self.assertFalse(ok, reason)
-        self.assertIn(needle, reason)
+        self.assertTrue(ok, reason)
         ok2, reason2 = slip_eligibility.eligibility_v2(v, cfg())
-        self.assertFalse(ok2)
-        self.assertIn(needle, reason2)
+        self.assertTrue(ok2, reason2)
         self.assertTrue(slip_builder.board_only(v, cfg()))
 
     def test_clean_leg_eligible(self):
@@ -150,7 +152,7 @@ class Quarantine(unittest.TestCase):
                     rationale="Model lambda H 1.40 / A 1.10 (total 2.50)")
         self.assertQuarantined(v, "lambda_below_line")
 
-    def test_equal_lambda_board_only(self):
+    def test_equal_lambda_labelled_eligible(self):
         v = verdict(rationale="Model lambda H 1.30 / A 1.30 (total 2.60)")
         self.assertQuarantined(v, "equal_lambda")
 

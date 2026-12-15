@@ -4,6 +4,7 @@ recovery). One test per failure mode; all fixtures are temp dirs — no
 live crons, no sends, no booking."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ DATE = "2026-12-10"
 class JobsCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.run = os.path.join(self.tmp, DATE)
         os.makedirs(self.run)
         self.crons = os.path.join(self.tmp, "runonce")
@@ -49,6 +51,16 @@ class JobsCase(unittest.TestCase):
         with open(os.path.join(self.run, "booking_2026-12-10.json"), "w") as f:
             json.dump({"slips": {"xG 10": {"code": None,
                                            "error": "booking failed, not retried"}}}, f)
+        # Slice 3: delivery requires a checklist with no blocking
+        # FAIL/PENDING (cosmetic disclosed, never withholding).
+        with open(os.path.join(self.run, "checklist.json"), "w") as f:
+            json.dump({"items": [
+                {"id": "book-verify", "blocking": True,
+                 "status": "PASS"},
+                {"id": "rep-deliver", "blocking": True,
+                 "status": "PENDING"},
+                {"id": "wa-deliver", "blocking": True,
+                 "status": "PENDING"}]}, f)
         open(os.path.join(self.run, "report.html"), "w").write("<html/>\n")
         open(os.path.join(self.run, f"all_fixtures_{DATE}.html"), "w").write("<html/>\n")
 
@@ -67,12 +79,14 @@ class JobsCase(unittest.TestCase):
         self.assertIn(f"id: goat-board-whatsapp-{DATE}", text)
         self.assertIn("chat_id: 63900d8c-9e95-41f7-9cae-791f1141a763", text)
         self.assertIn("Board for Thursday 10 Dec — 3 fixtures, 2 selections, 1 no-bets.", text)
-        self.assertIn("- 3 odds: J01G9U — 5 legs @2.42", text)
-        self.assertIn("- 100 odds: TH43UT — 11 legs @56.99", text)
+        self.assertIn("- 3 odds: SportyBet code: J01G9U — Load: https://www.sportybet.com/ng/?shareCode=J01G9U — 5 legs @2.42", text)
+        self.assertIn("- 100 odds: SportyBet code: TH43UT — Load: https://www.sportybet.com/ng/?shareCode=TH43UT — 11 legs @56.99", text)
         self.assertIn("- xG 10: unbooked — no code (booking failed, not retried)", text)
         self.assertIn("Do not include the Feeling Lucky code.", text)
         fx_text = open(fx, encoding="utf-8").read()
-        self.assertIn(f"all_fixtures_{DATE}.html", fx_text)
+        self.assertIn("G.O.A.T. All Fixtures - Thursday - 10-12-2026.html", fx_text)
+        self.assertIn("G.O.A.T. Punter Report - Thursday - 10-12-2026.html", text)
+        self.assertNotIn("/report.html", text)
 
     def test_corrected_board_text_supersedes_withheld(self):
         self.assertEqual(cw.main(self.args("--corrected")), 0)
@@ -150,7 +164,7 @@ class F354DeliveryRegistration(JobsCase):
     def test_snake_case_categories_do_not_duplicate_slip_lines(self):
         self._snake_case_codes()
         lines = cw.slip_lines(self.run, DATE)
-        self.assertEqual(lines.count("- 3 odds: J01G9U — 5 legs @2.42"), 1)
+        self.assertEqual(lines.count("- 3 odds: SportyBet code: J01G9U — Load: https://www.sportybet.com/ng/?shareCode=J01G9U — 5 legs @2.42"), 1)
         self.assertFalse(any("? legs" in ln for ln in lines), lines)
         self.assertTrue(any(ln.startswith("- xG 10:") for ln in lines))
 
@@ -160,7 +174,8 @@ class F354DeliveryRegistration(JobsCase):
         self.assertTrue(os.path.exists(pkg))
         text = open(pkg, encoding="utf-8").read()
         self.assertIn("J01G9U", text)
-        self.assertIn("report.html", text)
+        self.assertIn("G.O.A.T. Punter Report - Thursday - 10-12-2026.html", text)
+        self.assertNotIn("/report.html", text)
         specs = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
         ids = [s["id"] for s in specs["jobs"]]

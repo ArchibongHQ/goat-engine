@@ -14,6 +14,7 @@ import ast
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -439,6 +440,7 @@ class TestConvertFamiliesIdempotent(unittest.TestCase):
 
     def test_dict_passthrough_and_list_conversion(self):
         td = tempfile.mkdtemp(dir=TMP)
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
         dict_form = {"verdicts": [{
             "eventId": "sr:match:1",
             "evaluated_families": {

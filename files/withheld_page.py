@@ -135,17 +135,49 @@ def gate_failure_items(items):
     """The gate-failure set (Peter's WITHHELD policy, 1 Dec 2026): every
     blocking FAIL plus every blocking PENDING (a PENDING blocking item
     stops a --final run, so it withholds just like a FAIL). Blocking
-    items first, then by id. rep-deliver is EXCLUDED: it is PENDING by
+    items first, then by id. rep-deliver and wa-deliver PENDING are EXCLUDED: they are PENDING by
     design at checklist time (the checklist runs before delivery) and
     is exempt from the --final PENDING check — listing it would put a
     spurious failure on every WITHHELD page."""
     bad = [it for it in items
            if it.get("blocking")
-           and it.get("id") != "rep-deliver"
+           and not (it.get("id") in ("rep-deliver", "wa-deliver")
+                    and it.get("status") == "PENDING")
            and it.get("status") in ("FAIL", "PENDING")]
     bad.sort(key=lambda it: (it.get("status") != "FAIL",
                              str(it.get("id", ""))))
     return bad
+
+
+def delivery_decision(items):
+    """Blocking FAIL/PENDING withholds hard; cosmetic disclosed.
+
+    Slice 3 (15 Dec 2026 audit): a revised board was delivered with
+    a blocking book-verify FAIL. Delivery entry points consult this
+    before sending: any blocking failure (rep-deliver/wa-deliver
+    PENDING exempt, they close BY delivery) means WITHHELD, no
+    delivery on any channel. Non-blocking FAIL/PENDING items are
+    cosmetic: they never withhold, but they are named in the
+    delivery disclosure, never silently dropped.
+    """
+    blocking = gate_failure_items(items or [])
+    cosmetic = [it for it in (items or [])
+                if not it.get("blocking")
+                and it.get("status") in ("FAIL", "PENDING")]
+    cosmetic.sort(key=lambda it: str(it.get("id", "")))
+    return {"withhold": bool(blocking), "blocking": blocking,
+            "cosmetic": cosmetic}
+
+
+def cosmetic_disclosure(items):
+    """One board-visible line naming cosmetic failures, or None."""
+    cosmetic = delivery_decision(items)["cosmetic"]
+    if not cosmetic:
+        return None
+    return ("Cosmetic checklist failures disclosed (non-blocking, "
+            "board not withheld for these): "
+            + "; ".join(f"{it.get('id')} {it.get('status')}"
+                        for it in cosmetic))
 
 
 def build_withheld_html(*, run_date, run_dir_name, artifact, failing,

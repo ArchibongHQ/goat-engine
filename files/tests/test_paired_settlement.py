@@ -1,4 +1,6 @@
-"""Goals-rich paired feed + shadow settlement wiring (P0-6 follow-up).
+"""Test ids use real-format Sportradar ids: short synthetic ids are quarantined from the live paired feed (15 Dec 2026 truth slice).
+
+Goals-rich paired feed + shadow settlement wiring (P0-6 follow-up).
 
 Covers: slot pairing + unpaired tails, idempotent record_pending,
 kill switch, settlement via grade lookup and via final-score totals
@@ -36,38 +38,38 @@ class TestRecordPending(unittest.TestCase):
     def test_pairs_by_slot_and_counts_unpaired(self):
         rows, uw, uwo = ps.paired_rows(
             "2026-12-14", "three_odds",
-            [_leg("sr:match:1"), _leg("sr:match:2"), _leg("sr:match:3")],
-            [_leg("sr:match:1"), _leg("sr:match:4")])
+            [_leg("sr:match:76365921"), _leg("sr:match:76365922"), _leg("sr:match:76365923")],
+            [_leg("sr:match:76365921"), _leg("sr:match:76365924")])
         self.assertEqual(len(rows), 2)
         self.assertEqual((uw, uwo), (1, 0))
-        self.assertEqual(rows[1]["with"]["eventId"], "sr:match:2")
-        self.assertEqual(rows[1]["without"]["eventId"], "sr:match:4")
+        self.assertEqual(rows[1]["with"]["eventId"], "sr:match:76365922")
+        self.assertEqual(rows[1]["without"]["eventId"], "sr:match:76365924")
         self.assertEqual(rows[0]["with"]["outcome"], "Over 1.5")
 
     def test_record_is_idempotent_per_date_category(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp)
             ps.record_pending(run, "2026-12-14", "three_odds",
-                              [_leg("sr:match:1")], [_leg("sr:match:2")])
+                              [_leg("sr:match:76365921")], [_leg("sr:match:76365922")])
             ps.record_pending(run, "2026-12-14", "goal_rush",
-                              [_leg("sr:match:1")], [_leg("sr:match:2")])
+                              [_leg("sr:match:76365921")], [_leg("sr:match:76365922")])
             ps.record_pending(run, "2026-12-14", "three_odds",
-                              [_leg("sr:match:9")], [_leg("sr:match:8")])
+                              [_leg("sr:match:76365929")], [_leg("sr:match:76365928")])
             rows = ps._read_jsonl(os.path.join(run, ps.PENDING_NAME))
             self.assertEqual(len(rows), 2)
             three = [r for r in rows if r["category"] == "three_odds"]
-            self.assertEqual(three[0]["with"]["eventId"], "sr:match:9")
+            self.assertEqual(three[0]["with"]["eventId"], "sr:match:76365929")
 
     def test_kill_switch_and_category_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp)
             self.assertIsNone(ps.record_pending(
-                run, "2026-12-14", "three_odds", [_leg("sr:match:1")],
-                [_leg("sr:match:2")],
+                run, "2026-12-14", "three_odds", [_leg("sr:match:76365921")],
+                [_leg("sr:match:76365922")],
                 env={"GOAT_PAIRED_SETTLEMENT": "0"}))
             self.assertIsNone(ps.record_pending(
-                run, "2026-12-14", "top_5", [_leg("sr:match:1")],
-                [_leg("sr:match:2")]))
+                run, "2026-12-14", "top_5", [_leg("sr:match:76365921")],
+                [_leg("sr:match:76365922")]))
             self.assertFalse(os.path.exists(
                 os.path.join(run, ps.PENDING_NAME)))
 
@@ -80,30 +82,30 @@ class TestSettleRun(unittest.TestCase):
         # slot1: both graded in scores. slot2: no result -> pending.
         ps.record_pending(
             run, "2026-12-14", "three_odds",
-            [_leg("sr:match:1", 1.30), _leg("sr:match:3", 1.40),
-             _leg("sr:match:5", 1.20)],
-            [_leg("sr:match:2", 1.25), _leg("sr:match:4", 1.50),
-             _leg("sr:match:6", 1.20)])
+            [_leg("sr:match:76365921", 1.30), _leg("sr:match:76365923", 1.40),
+             _leg("sr:match:76365925", 1.20)],
+            [_leg("sr:match:76365922", 1.25), _leg("sr:match:76365924", 1.50),
+             _leg("sr:match:76365926", 1.20)])
         _write(os.path.join(run, "scores.json"), {"picks": [
-            {"eventId": "sr:match:1", "market": "1X2", "outcome": "Home",
+            {"eventId": "sr:match:76365921", "market": "1X2", "outcome": "Home",
              "result": "2-1",
              "grade": {"outcome": "W", "profit_units": 0.8},
              "clv": {"closing_odds": 1.75}},
-            {"eventId": "sr:match:2", "market": "Over/Under",
+            {"eventId": "sr:match:76365922", "market": "Over/Under",
              "outcome": "Over 1.5", "result": "1-0",
              "grade": {"outcome": "L", "profit_units": -1.0},
              "clv": {}},
-            {"eventId": "sr:match:3", "market": "Over/Under",
+            {"eventId": "sr:match:76365923", "market": "Over/Under",
              "outcome": "Over 1.5", "result": "0-0",
              "grade": {"outcome": "L", "profit_units": -1.0},
              "clv": {}},
-            {"eventId": "sr:match:4", "market": "Over/Under",
+            {"eventId": "sr:match:76365924", "market": "Over/Under",
              "outcome": "Over 1.5", "result": "3-1",
              "grade": {"outcome": "W", "profit_units": 0.5},
              "clv": {"closing_odds": 1.45}},
         ]})
         ps._write_jsonl(os.path.join(run, "shadow_books.jsonl"), [
-            {"book": "global_argmax", "fixture_id": "sr:match:2",
+            {"book": "global_argmax", "fixture_id": "sr:match:76365922",
              "date": "2026-12-14", "status": "recorded",
              "shadow": {"market": "Over/Under", "outcome": "Over 1.5",
                         "specifier": "total=1.5", "odds": 1.25,
@@ -154,12 +156,12 @@ class TestShadowSlipsAndFlag(unittest.TestCase):
         # Same pool minus bonus: shadow legs are exactly the
         # pre-bonus accumulate legs handed in; record-only by
         # construction, no code can be minted from the record.
-        live = [_leg("sr:match:1", 1.30), _leg("sr:match:2", 1.25)]
-        without = [_leg("sr:match:1", 1.30), _leg("sr:match:3", 1.40)]
+        live = [_leg("sr:match:76365921", 1.30), _leg("sr:match:76365922", 1.25)]
+        without = [_leg("sr:match:76365921", 1.30), _leg("sr:match:76365923", 1.40)]
         rec = ps.shadow_slip_record("2026-12-14", "three_odds",
                                     live, without)
         self.assertEqual([l["eventId"] for l in rec["shadow_legs"]],
-                         ["sr:match:1", "sr:match:3"])
+                         ["sr:match:76365921", "sr:match:76365923"])
         self.assertFalse(rec["same_legs"])
         self.assertTrue(rec["record_only"])
         self.assertFalse(rec["bookable"])
@@ -178,13 +180,13 @@ class TestShadowSlipsAndFlag(unittest.TestCase):
     def test_identity_first_pairing(self):
         rows, uw, uwo = ps.paired_rows(
             "2026-12-14", "goal_rush",
-            [_leg("sr:match:2"), _leg("sr:match:1")],
-            [_leg("sr:match:1"), _leg("sr:match:3")])
+            [_leg("sr:match:76365922"), _leg("sr:match:76365921")],
+            [_leg("sr:match:76365921"), _leg("sr:match:76365923")])
         self.assertEqual((uw, uwo), (0, 0))
         by_with = {r["with"]["eventId"]: r["without"]["eventId"]
                    for r in rows}
-        self.assertEqual(by_with["sr:match:1"], "sr:match:1")
-        self.assertEqual(by_with["sr:match:2"], "sr:match:3")
+        self.assertEqual(by_with["sr:match:76365921"], "sr:match:76365921")
+        self.assertEqual(by_with["sr:match:76365922"], "sr:match:76365923")
         self.assertTrue(all(r["source"] == "live" for r in rows))
 
     def test_shadow_slip_settles_leg_by_leg(self):
@@ -192,18 +194,18 @@ class TestShadowSlipsAndFlag(unittest.TestCase):
             run = _run(tmp)
             ps.record_shadow_slip(
                 run, "2026-12-14", "three_odds",
-                [_leg("sr:match:1", 1.30), _leg("sr:match:2", 1.25)],
-                [_leg("sr:match:1", 1.30), _leg("sr:match:3", 1.40)])
+                [_leg("sr:match:76365921", 1.30), _leg("sr:match:76365922", 1.25)],
+                [_leg("sr:match:76365921", 1.30), _leg("sr:match:76365923", 1.40)])
             _write(os.path.join(run, "scores.json"), {"picks": [
-                {"eventId": "sr:match:1", "market": "Over/Under",
+                {"eventId": "sr:match:76365921", "market": "Over/Under",
                  "outcome": "Over 1.5", "result": "2-1",
                  "grade": {"outcome": "W", "profit_units": 0.30},
                  "clv": {}},
-                {"eventId": "sr:match:2", "market": "Over/Under",
+                {"eventId": "sr:match:76365922", "market": "Over/Under",
                  "outcome": "Over 1.5", "result": "1-0",
                  "grade": {"outcome": "L", "profit_units": -1.0},
                  "clv": {}},
-                {"eventId": "sr:match:3", "market": "1X2",
+                {"eventId": "sr:match:76365923", "market": "1X2",
                  "outcome": "Home", "result": "3-1",
                  "grade": {"outcome": "W", "profit_units": 0.9},
                  "clv": {}},
@@ -247,22 +249,22 @@ class TestReconstruct(unittest.TestCase):
     def test_shadow_mode_reconstruction_labelled_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp, "2026-12-13")
-            legs = [{"eventId": "sr:match:1", "market": "Over/Under",
+            legs = [{"eventId": "sr:match:76365921", "market": "Over/Under",
                      "outcome": "Over 1.5", "odds": 1.20},
-                    {"eventId": "sr:match:2", "market": "Over/Under",
+                    {"eventId": "sr:match:76365922", "market": "Over/Under",
                      "outcome": "Over 1.5", "odds": 1.25}]
             self._slips(run, "goals-rich shadow (F-352): pool 10, "
                         "bonused 3; would-be three_odds legs "
-                        "['sr:match:1', 'sr:match:9']; ranking-only",
+                        "['sr:match:76365921', 'sr:match:76365929']; ranking-only",
                         legs)
             _write(os.path.join(run, "outcome_rows.json"), {"rows": [
-                {"eventId": "sr:match:1", "market": "Over/Under",
+                {"eventId": "sr:match:76365921", "market": "Over/Under",
                  "outcome": "Over 1.5", "grade": "W",
                  "profit_units": 0.20, "result": "2-0"},
-                {"eventId": "sr:match:2", "market": "Over/Under",
+                {"eventId": "sr:match:76365922", "market": "Over/Under",
                  "outcome": "Over 1.5", "grade": "W",
                  "profit_units": 0.25, "result": "3-0"},
-                {"eventId": "sr:match:9", "market": "Away O/U",
+                {"eventId": "sr:match:76365929", "market": "Away O/U",
                  "outcome": "Over 1.5", "grade": "L",
                  "profit_units": -1.0, "result": "0-0"},
             ]})
@@ -285,8 +287,8 @@ class TestReconstruct(unittest.TestCase):
             run = _run(tmp, "2026-12-13")
             self._slips(run, "goals-rich promoted (F-352): pool 10, "
                         "bonused 2; would-be three_odds legs "
-                        "['sr:match:1']; ranking-only",
-                        [{"eventId": "sr:match:1", "odds": 1.20}])
+                        "['sr:match:76365921']; ranking-only",
+                        [{"eventId": "sr:match:76365921", "odds": 1.20}])
             out = ps.reconstruct_pairs(run, "2026-12-13")
             self.assertEqual(out["reconstructed"], 0)
             self.assertEqual(out["not_reconstructable"], 1)
@@ -296,8 +298,8 @@ class TestReconstruct(unittest.TestCase):
             run = _run(tmp, "2026-12-14")
             self._slips(run, "goals-rich promoted (F-352): pool 22, "
                         "bonused 0; would-be three_odds legs "
-                        "['sr:match:1']; ranking-only",
-                        [{"eventId": "sr:match:1", "odds": 1.20}])
+                        "['sr:match:76365921']; ranking-only",
+                        [{"eventId": "sr:match:76365921", "odds": 1.20}])
             out = ps.reconstruct_pairs(run, "2026-12-14")
             self.assertEqual(out["reconstructed"], 1)
             self.assertEqual(out["pending"], 1)

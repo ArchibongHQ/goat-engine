@@ -115,19 +115,14 @@ class TestFlagScope(unittest.TestCase):
                              ["D2", "D7"])
 
     def test_model_label_still_faces_audit_gate(self):
-        # F-305 supersedes the WEAKLY gate: WEAKLY_SUPPORTED /
-        # UNVERIFIABLE are labelled-but-eligible; NOT_SUPPORTED
-        # still excludes.
+        # C-plus (F-350/F-351): WEAKLY_SUPPORTED / UNVERIFIABLE /
+        # NOT_SUPPORTED audits are labels + ranking penalty only;
+        # none excludes a leg from slips.
         with Phase4On():
-            v = flagged(4, audit="WEAKLY_SUPPORTED")
-            ok, reason = se.eligibility_v2(v, self.cfg)
-            self.assertTrue(ok, reason)
-            v = flagged(4, audit="NOT_SUPPORTED")
-            ok, reason = se.eligibility_v2(v, self.cfg)
-            # Slice 2 P0 supersedes C-plus slip eligibility:
-            # unsupported audit is board-only, excluded from slips.
-            self.assertFalse(ok, reason)
-            self.assertIn("unsupported_audit", reason)
+            for audit in ("WEAKLY_SUPPORTED", "NOT_SUPPORTED"):
+                v = flagged(4, audit=audit)
+                ok, reason = se.eligibility_v2(v, self.cfg)
+                self.assertTrue(ok, (audit, reason))
 
     def test_selfcheck_contradicted_without_hard_code_labels_only(self):
         with Phase4On():

@@ -351,9 +351,17 @@ def data_line(verdict, odds_retrieved_at=None, delivered_at=None,
 def data_line_completeness(verdicts):
     lines = [data_line(v) for v in verdicts]
     n = len(lines) or 1
+    try:
+        import preview_search as _ps
+        preview_cov = _ps.coverage_summary(verdicts)
+    except Exception:
+        preview_cov = {}
     return {"fixtures": len(lines),
             "with_data_score": sum(1 for l in lines if l["data_score"] is not None),
             "with_previews": sum(1 for l in lines if l["previews_found"] is not None),
+            "previews_zero": preview_cov.get("zero"),
+            "previews_ge10": preview_cov.get("ge10"),
+            "preview_status_unknown": preview_cov.get("status_unknown"),
             "xg_basis_counts": dict(sorted(Counter(
                 l["xg_basis"] for l in lines).items())),
             "thin_data": sum(1 for l in lines if l["thin_data"]),

@@ -30,9 +30,9 @@ def leg(eid, league, edge=5.0, penalty=0, family="totals",
 
 
 class TestRegistry(unittest.TestCase):
-    def test_registry_loads_13_with_hash(self):
+    def test_registry_loads_measured_with_hash(self):
         reg = gr.load_registry()
-        self.assertEqual(len(reg["leagues"]), 13)
+        self.assertGreaterEqual(len(reg["leagues"]), 400)
         self.assertTrue(reg["version"])
         self.assertTrue(reg["hash"])
 
@@ -220,3 +220,58 @@ class TestSlipBuilderShadow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPriorityFirst(unittest.TestCase):
+    """Peter 15 Dec 2026: 2/3 odds + Goal Rush from priority
+    goals-rich leagues first; low/unmeasured only fill after."""
+
+    def rated(self, eid, league, country, c_hat, status="no_rate_strict_tier",
+              band="C", xg="acceptable", lam_book=2.6):
+        v = leg(eid, league, country=country, c_hat=c_hat)
+        v.update({"league_status": status, "market_band": band,
+                  "xg_band": xg, "lam_book": lam_book,
+                  "league_mean_total": 2.6, "league_over15_prior": 0.746})
+        return v
+
+    def test_unmeasured_india_behind_measured_rich(self):
+        india = self.rated("in", "IFL", "India", 82.1, band="B")
+        saudi = self.rated("sa", "Saudi Pro League", "Saudi Arabia", 80.4,
+                           band="A", lam_book=3.47)
+        ranked = gr.shadow_rank("three_odds", [india, saudi],
+                                penalty_fn=lambda v: 0)
+        self.assertEqual([v["eventId"] for v in ranked], ["sa", "in"])
+        self.assertEqual(gr.priority(india)[1], "unmeasured")
+        self.assertEqual(gr.priority(saudi)[1], "tier_b")
+
+    def test_registry_a_beats_unmeasured_high_chat(self):
+        india = self.rated("in", "IFL", "India", 95.0, band="B")
+        ered = self.rated("er", "Eredivisie", "Netherlands", 70.0)
+        ranked = gr.shadow_rank("three_odds", [india, ered],
+                                penalty_fn=lambda v: 0)
+        self.assertEqual(ranked[0]["eventId"], "er")
+
+    def test_measured_low_last_and_annotate_records_reason(self):
+        low = self.rated("lb", "Premier League", "Lebanon", 90.0)
+        # Lebanon entry arrives via history registry expansion; until
+        # then simulate measured-low fields.
+        low.update({"league_status": "usable", "league_mean_total": 2.46,
+                    "league_over15_prior": 0.662})
+        un = self.rated("in", "IFL", "India", 80.0, band="B")
+        ranked = gr.shadow_rank("three_odds", [low, un],
+                                penalty_fn=lambda v: 0)
+        self.assertEqual([v["eventId"] for v in ranked], ["in", "lb"])
+        gr.annotate("three_odds", un)
+        self.assertEqual(un["goals_rich"]["priority"], "unmeasured")
+        self.assertIn("fill", un["goals_rich"]["priority_reason"])
+
+
+class TestCountryCarry(unittest.TestCase):
+    def test_tier1_rating_carries_country(self):
+        import tier1_ratings
+        ev = {"eventId": "x", "home": "H", "away": "A",
+              "league": "Premier League", "category_name": "Lebanon",
+              "odds": {"markets": []}}
+        r = tier1_ratings.rate_fixture(ev, {}, None, None)
+        self.assertEqual(r["country"], "Lebanon")
+        self.assertEqual(gr.priority(r)[1], "measured_low")

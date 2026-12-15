@@ -387,6 +387,7 @@ class _EarlyDriverCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="phase2_d67_e2e_")
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
         cls.run_dir = os.path.join(cls.tmp, "run")
         cls.tmpdir = os.path.join(cls.tmp, "tmp")
         os.makedirs(cls.run_dir)

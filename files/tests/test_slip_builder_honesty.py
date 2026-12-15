@@ -25,7 +25,9 @@ CONFIG = os.path.join(os.path.dirname(STAGE), "slips_config.json")
 # dir. The file is byte-identical to live; same config, adapted path.
 REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
-APPROVED = ["three_odds", "hundred_odds", "thousand_odds",
+# Goal Rush joined 13 Dec 2026 (Peter 21:43 WAT, duplicate of
+# three_odds, max 50): built board flag-OFF is 13 slips.
+APPROVED = ["three_odds", "goal_rush", "hundred_odds", "thousand_odds",
             "lottery_ticket", "twenty_thousand_odds", "defensible_10",
             "match_result_10", "halves_10", "corners_10", "xg_10",
             "nonsenior", "overnight"]
@@ -66,7 +68,7 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "market_id": market_id, "specifier": "",
         "outcome": outcome, "odds": odds,
         "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": confidence, "value_edge": edge,
+        "confidence": confidence, "c_hat": 92.0, "lb_ev": 0.05, "value_edge": edge,
         "score_breakdown": {"edge": edge},
         "thin_data": thin, "early_pass_done": early,
         "pivoted": False, "original_under_market": None,

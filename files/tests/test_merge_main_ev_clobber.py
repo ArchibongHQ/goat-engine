@@ -14,6 +14,7 @@ the events map either way and write its devig record.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -78,6 +79,7 @@ def _candidates():
 class TestMergeMainEvClobber(unittest.TestCase):
     def _run_merge(self, story_first):
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         run_dir = os.path.join(tmp, "2026-12-14")
         os.makedirs(os.path.join(run_dir, "analysis_batches"))
         os.makedirs(os.path.join(run_dir, "analysis_results"))

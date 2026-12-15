@@ -1,6 +1,7 @@
 """F-328 corners coverage: indexing, all-market shadow pricing,
 line-exact validator, coverage table, record-only contract."""
 import os
+import shutil
 import sys
 import unittest
 
@@ -154,6 +155,7 @@ class TestShadowStreamingAndReasonSplit(unittest.TestCase):
     def _run_dir(self, events, enrichment):
         import json, tempfile
         tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with open(os.path.join(tmp, "events.json"), "w") as fh:
             json.dump(events, fh)
         with open(os.path.join(tmp, "enrichment_v2.json"), "w") as fh:

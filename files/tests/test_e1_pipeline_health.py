@@ -183,6 +183,7 @@ class TestHealthCheck(unittest.TestCase):
                 entries["2026-12-12|%s|%s|1" % (art, chat)] = {
                     "run_date": "2026-12-12", "artifact": art,
                     "chat_id": chat, "status": "SENT",
+                    "evidence": "presented [presentation_id: p1]",
                     "created_at_utc": "2026-12-12T05:30:00+00:00",
                     "updated_at_utc": "2026-12-12T05:30:00+00:00"}
             ledger = os.path.join(root, "ledger.json")

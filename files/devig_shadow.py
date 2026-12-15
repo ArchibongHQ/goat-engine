@@ -119,7 +119,27 @@ def shadow_record(market):
 
     push_capable = _is_push_capable(market)
     fallback = None
-    if len(odds) == 3 and not push_capable:
+    # Non-partition outcome sets (14 Dec audit: 30/101 records,
+    # booksum up to 9.40 -- excluded goals, goal bounds, double
+    # chance, overlapping halves): Shin/power assume the outcomes
+    # partition the result and produced "fair" prices like 0.15%
+    # for a 1.15 shot. Fallback is the raw implied 1/odds, margin
+    # included and labelled -- an honest upper bound, never a
+    # fabricated fair price (metric_definitions).
+    try:
+        import metric_definitions as _md
+        partition = _md.is_partition_book(odds)
+    except Exception:
+        partition = sum(1.0 / o for o in odds) <= 1.35
+    if not partition:
+        raw = [1.0 / o for o in odds]
+        shadow, method = raw, "raw_implied_no_devig"
+        prop, power = raw, raw
+        fallback = ("non-partition outcome set (booksum %.2f): "
+                    "Shin/power invalid on overlapping outcomes; "
+                    "raw implied fallback, margin included"
+                    % sum(1.0 / o for o in odds))
+    elif len(odds) == 3 and not push_capable:
         shin = ladder.devig_shin(odds, k=1)
         if shin is None:
             shadow, method = power, "power"
@@ -141,6 +161,10 @@ def shadow_record(market):
         "odds": odds,
         "booksum": round(sum(1.0 / o for o in odds), 6),
         "method": method, "fallback": fallback,
+        "partition": partition,
+        "basis": ("de-vigged fair (partition book)" if partition
+                  else "raw implied, margin included "
+                       "(non-partition fallback)"),
         "shadow_p": [round(p, 6) for p in shadow],
         "power_p": [round(p, 6) for p in power],
         "proportional_p": [round(p, 6) for p in prop],
@@ -159,7 +183,7 @@ def shadow_record(market):
         rec["edge_proportional"] = [round(float(m) - p, 6)
                                     for m, p in zip(model_p, prop)]
 
-    if push_capable:
+    if push_capable and partition:
         if len(odds) != 2:
             raise ValueError("push-capable shadow expects the two "
                              "priced sides; got %d odds" % len(odds))
@@ -249,9 +273,9 @@ def calibration_report(resolved_rows, min_n=300):
         except (TypeError, ValueError, KeyError):
             skipped += 1
             continue
-        if rec.get("push_capable"):
-            skipped += 1  # conditional probs are not scored as binary
-            continue
+        if rec.get("push_capable") or not rec.get("partition", True):
+            skipped += 1  # conditional / fallback probs are not
+            continue       # scored as binary fair prices
         date = str(row.get("date") or "undated")
         for m, key in (("shadow", "shadow_p"), ("power", "power_p"),
                        ("proportional", "proportional_p")):

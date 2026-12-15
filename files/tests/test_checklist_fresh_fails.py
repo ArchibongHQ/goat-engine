@@ -9,6 +9,7 @@ Run (from files/): python3 -m pytest tests/test_checklist_fresh_fails.py
 """
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -89,6 +90,7 @@ class T(unittest.TestCase):
     def test_verify_booked_codes_category_and_alt_legs(self):
         from engine_selfcheck import verify_booked_codes
         run = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run, ignore_errors=True)
         json.dump({"codes": {"9.59 odds": "ABC123"},
                    "slips": [{"category": "hundred_odds",
                               "display_name": "9.59 odds", "code": "ABC123"}]},

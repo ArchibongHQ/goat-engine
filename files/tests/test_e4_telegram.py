@@ -419,8 +419,10 @@ class TestCodesMessageBuilder(unittest.TestCase):
                 self.assertIn(code, text)
             self.assertIn("Defensible 10 — no qualifying selections", text)
             # Lottery flag from hit_rate < 1%.
-            self.assertIn("Best value 5 — FFFFFF — 5 legs @20.75 — "
-                          "lottery ticket", text)
+            self.assertIn(
+                "Best value 5 — SportyBet code: FFFFFF — Load: "
+                "https://www.sportybet.com/ng/?shareCode=FFFFFF "
+                "— 5 legs @20.75 — lottery ticket", text)
             self.assertIn("Lottery tickets (hit rate below 1%): "
                           "Best value 5.", text)
 
@@ -514,10 +516,14 @@ class TestCodesMessageBuilder(unittest.TestCase):
             with open(codes_path, "w", encoding="utf-8") as f:
                 json.dump(codes, f)
             text = _repo_bcm().build(run, "2026-12-02")
-            self.assertEqual(text.count("GGGGGG"), 1)
+            # Code appears twice on its one line: the labelled code
+            # and its SportyBet load link (Peter, 15 Dec 2026).
+            self.assertEqual(text.count("SportyBet code: GGGGGG"), 1)
             self.assertNotIn("0 legs @?", text)
-            self.assertIn("1000 odds — GGGGGG — 2 legs @800.17",
-                          text)
+            self.assertIn(
+                "1000 odds — SportyBet code: GGGGGG — Load: "
+                "https://www.sportybet.com/ng/?shareCode=GGGGGG "
+                "— 2 legs @800.17", text)
 
     @requires_fixture("runs_2026_12_01")
     def test_builds_from_the_real_1_dec_run_folder(self):

@@ -61,12 +61,20 @@ created but never fired, e.g. a WITHHELD board's job superseded by
 the corrected board — check it did not fire before forcing).
 """
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import sys
 from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import booking_links
+try:
+    import withheld_page as _withheld_page
+except ImportError:  # fail closed in create()
+    _withheld_page = None
 DEFAULT_CRONS_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
 WHATSAPP_CHAT_ID = "63900d8c-9e95-41f7-9cae-791f1141a763"
@@ -153,7 +161,9 @@ def slip_lines(run_dir, date_str):
             # F-351: achieved-odds display name, never the internal
             # category / target name over a sub-band slip.
             heading = entry.get("display_name") or name
-            line = f"- {heading}: {code} — {legs} legs @{odds}"
+            line = (f"- {heading}: "
+                    f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
+                    f" — {legs} legs @{odds}")
             if entry.get("shortfall"):
                 line += f" — {entry['shortfall']}"
             lines.append(line)
@@ -206,6 +216,22 @@ def day_label(date_str):
     y, m, d = map(int, date_str.split("-"))
     dt = date(y, m, d)
     return f"{dt.strftime('%A')} {dt.day} {dt.strftime('%b')}"
+
+
+def display_copy(run_dir, date_str, src_name, kind):
+    """FILENAME RULE (6 Dec, re-broken 15 Dec): attachments carry the
+    full display name on every channel, never bare report.html /
+    all_fixtures_<date>.html (WhatsApp showed just "Report").
+    Copy (same bytes) to the display name and return that path."""
+    y, m, d = map(int, date_str.split("-"))
+    dt = date(y, m, d)
+    name = (f"G.O.A.T. {kind} - {dt.strftime('%A')} - "
+            f"{dt.day}-{dt.month}-{dt.year}.html")
+    src = os.path.join(run_dir, src_name)
+    dst = os.path.join(run_dir, name)
+    if os.path.exists(src) and os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copyfile(src, dst)
+    return dst
 
 
 def job_file(crons_dir, job_id, at):
@@ -283,15 +309,28 @@ def self_record_instruction(date_str, job_id, artifact, source_file=None):
     after it is impossible and recording by a later coordinator was
     exactly what was forgotten on 12 Dec (WhatsApp board/all-fixtures/
     feeling_lucky all delivered, all NEVER_ATTEMPTED). Identical
-    evidence deduplicates in the ledger, so a re-fired job is safe."""
+    evidence deduplicates in the ledger, so a re-fired job is safe.
+
+    The evidence carries the artifact sha256 when the source file
+    exists at job creation (14 Dec 2026): a revised board reuses the
+    morning job id, so job-id-only evidence was identical to the
+    morning entry and the revised self-record deduplicated against
+    it. With the hash in the evidence, morning and revised evidence
+    differ; the ledger's content-hash dedupe check is the second
+    guard when the file is not yet on disk here."""
     src = f" --source-file {source_file}" if source_file else ""
+    digest = ""
+    if source_file and os.path.isfile(source_file):
+        with open(source_file, "rb") as f:
+            digest = ("; artifact sha256:"
+                      + hashlib.sha256(f.read()).hexdigest())
     return (
         "Before your final reply, record this delivery in the ledger "
         "(F-320 self-record; identical evidence deduplicates): run "
         f"`python3 {LEDGER_CLI} record-delivery --run-date {date_str} "
         f"--channel whatsapp:{WHATSAPP_CHAT_ID} --artifact {artifact} "
         f'--evidence "whatsapp job {job_id} fired; final reply is the '
-        f'delivery"{src}`. Then verify it landed: run '
+        f'delivery{digest}"{src}`. Then verify it landed: run '
         f"`python3 {LEDGER_CLI} completeness --run-date {date_str} "
         "--expect-channel whatsapp` and check this artifact is no "
         "longer named missing (F-351: WhatsApp deliveries went "
@@ -341,8 +380,13 @@ def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
                  "board is fixed and the codes below are verified.")
     if note:
         head = note + "\n\n" + head
-    report_path = os.path.join(run_dir, "report.html")
-    text = (head + "\n\nSlips (load the code — the codes are verified):\n"
+    report_path = display_copy(run_dir, date_str, "report.html", "Punter Report")
+    _decision, _err = checklist_delivery_decision(run_dir)
+    if _decision and _decision["cosmetic"]:
+        head += "\n" + _withheld_page.cosmetic_disclosure(
+            _decision["cosmetic"])
+    text = (head + "\n\nSlips (SportyBet code and load link for each "
+            "slip — the codes are verified):\n"
             + "\n".join(lines))
     kind = "REVISED / FRESH " if note else ("corrected " if corrected else "")
     return (
@@ -370,6 +414,11 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
         if os.path.exists(notice):
             with open(notice, encoding="utf-8") as f:
                 text = f.read().strip() or text
+        else:
+            # Slice 7: the self-record binds to the sent file hash;
+            # the notice must exist on disk to be that file.
+            with open(notice, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
         return (
             "Send this all-fixtures withheld notice to this WhatsApp "
             "chat as your final reply. Send exactly this text and "
@@ -377,10 +426,10 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
             + self_record_instruction(
                 date_str, f"goat-all-fixtures-whatsapp-{date_str}",
                 "all_fixtures_withheld",
-                notice if os.path.exists(notice) else None)
+                notice)
             + "Do nothing else."
         )
-    path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
+    path = display_copy(run_dir, date_str, f"all_fixtures_{date_str}.html", "All Fixtures")
     return (
         "Send today's all-fixtures file to this WhatsApp chat as your final "
         f"reply, with the file {path} attached. Send exactly this text and "
@@ -424,11 +473,12 @@ def write_main_chat_package(run_dir, date_str, corrected,
         (note + "\n\n" if note else "")
         + f"{'Corrected board' if corrected else 'Board'} for {label} — "
         f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets.\n\n"
-        "Slips (load the code — the codes are verified):\n"
+        "Slips (SportyBet code and load link for each slip — "
+        "the codes are verified):\n"
         + "\n".join(lines)
-        + f"\n\nReport: {os.path.join(run_dir, 'report.html')}"
+        + f"\n\nReport: {display_copy(run_dir, date_str, 'report.html', 'Punter Report')}"
         + f"\nAll fixtures: "
-          f"{os.path.join(run_dir, f'all_fixtures_{date_str}.html')}\n")
+          f"{display_copy(run_dir, date_str, f'all_fixtures_{date_str}.html', 'All Fixtures')}\n")
     path = os.path.join(run_dir, "main_chat_board_delivery.txt")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -458,6 +508,27 @@ def write_job_specs(run_dir, date_str, jobs):
     return path
 
 
+def checklist_delivery_decision(run_dir):
+    """(decision, error): blocking FAIL withholds hard (slice 3).
+
+    No checklist.json yet is not a pass for a board delivery: the
+    checklist runs before delivery, so its absence refuses. A
+    corrupt checklist refuses too. Cosmetic failures ride in the
+    decision for disclosure.
+    """
+    if _withheld_page is None:
+        return None, "withheld_page module absent; delivery refused"
+    path = os.path.join(run_dir, "checklist.json")
+    if not os.path.exists(path):
+        return None, ("checklist.json absent in run folder; delivery "
+                      "refused until run_checklist.py --final passes")
+    try:
+        items = load_json(path).get("items") or []
+    except (OSError, ValueError) as e:
+        return None, f"checklist.json unreadable ({e}); delivery refused"
+    return _withheld_page.delivery_decision(items), None
+
+
 def create(args):
     run_dir = args.run_dir
     date_str = args.date or os.path.basename(os.path.normpath(run_dir))
@@ -468,6 +539,38 @@ def create(args):
         print(f"create_whatsapp_jobs: cannot determine a YYYY-MM-DD date "
               f"from run dir {run_dir!r} (pass --date)", file=sys.stderr)
         return 1
+    # Revised old-code validation runs before the checklist gate so
+    # a revised board with no do-not-place codes fails for that
+    # reason (exit 1), not masked by checklist refusal.
+    if getattr(args, "revised", False):
+        try:
+            revised_note(run_dir, date_str,
+                         getattr(args, "old_code", []) or [])
+        except (OSError, ValueError) as e:
+            print(f"create_whatsapp_jobs: cannot build the board job: {e}",
+                  file=sys.stderr)
+            return 1
+    # A withheld-fixtures notice is the honest delivery when the
+    # board is withheld; it must not be blocked by the very
+    # checklist failure it discloses.
+    _withheld_notice = getattr(args, "fixtures_withheld", None) \
+        is not None or os.path.exists(os.path.join(
+            run_dir, f"all_fixtures_withheld_{date_str}.txt"))
+    decision, error = checklist_delivery_decision(run_dir)
+    if _withheld_notice:
+        decision, error = None, None
+    if error or (decision and decision["withhold"]):
+        why = error or ("blocking checklist failure(s): " + ", ".join(
+            f"{i.get('id')} {i.get('status')}"
+            for i in decision["blocking"]))
+        print(f"create_whatsapp_jobs: WITHHELD -- {why}; no WhatsApp "
+              "jobs created, board not delivered", file=sys.stderr)
+        return 3
+    if decision and decision["cosmetic"]:
+        print("create_whatsapp_jobs: "
+              + _withheld_page.cosmetic_disclosure(
+                  decision["cosmetic"] + decision["blocking"]),
+              file=sys.stderr)
     board_at = args.board_at or f"{date_str}T06:10:00"
     fx_at = args.fixtures_at or f"{date_str}T07:15:00"
     board_id = f"goat-board-whatsapp-{date_str}"
@@ -481,7 +584,7 @@ def create(args):
         print(f"create_whatsapp_jobs: cannot build the board job: {e}",
               file=sys.stderr)
         return 1
-    fx_path = os.path.join(run_dir, f"all_fixtures_{date_str}.html")
+    fx_path = display_copy(run_dir, date_str, f"all_fixtures_{date_str}.html", "All Fixtures")
     withheld = getattr(args, "fixtures_withheld", None)
     if withheld is None and os.path.exists(os.path.join(
             run_dir, f"all_fixtures_withheld_{date_str}.txt")):

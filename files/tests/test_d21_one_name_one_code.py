@@ -628,8 +628,8 @@ class TestTelegramCodesMessage(unittest.TestCase):
         # not the analysis 99.59): the category resolution worked,
         # because the fallback _norm_key("99.59 odds") would have
         # missed the booking file and printed the analysis odds.
-        self.assertIn("99.59 odds — ABC123 — 2 legs @56.99", text)
-        self.assertIn("Defensible 10 — DEF456 — 1 legs @1.90", text)
+        self.assertIn("99.59 odds — SportyBet code: ABC123 — Load: https://www.sportybet.com/ng/?shareCode=ABC123 — 2 legs @56.99", text)
+        self.assertIn("Defensible 10 — SportyBet code: DEF456 — Load: https://www.sportybet.com/ng/?shareCode=DEF456 — 1 legs @1.90", text)
         # The target name appears only as a no-selection line, never
         # as a product carrying a code.
         self.assertNotIn("100 odds — ABC123", text)

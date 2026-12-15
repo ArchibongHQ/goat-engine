@@ -190,11 +190,27 @@ class Phase4On:
         return self._patch.__exit__(*exc)
 
 
+def pin_corners_on(test_case):
+    """Corners flag ON for a test case. The dedup fixture below
+    pins a board whose identical-slip triple includes corners
+    legs (the triple fixture holds 5 corners verdicts), and
+    corners legs only exist while the corners flag is ON
+    (14 Dec 2026 flag-OFF exclusion). Dedup itself is
+    flag-independent: flag OFF the
+    same fixture still dedups, against hundred_odds. The Phase 4
+    flag is the variable under test here, not the corners flag."""
+    patcher = mock.patch.dict(
+        os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+
+
 class TestIdenticalSlipGuard(unittest.TestCase):
     """Identical leg sets emit one slip + recorded reason, flag
     ON and OFF (11 Dec 2026 twenty-thousand/Lottery duplicate)."""
 
     def setUp(self):
+        pin_corners_on(self)
         self._saved_pin = pin_booker_context(slip_builder)
 
     def tearDown(self):
@@ -382,18 +398,25 @@ class TestReplay(unittest.TestCase):
     @requires_fixture("runs_2026_12_02")
     def test_2dec_triple_dedups_and_others_untouched(self):
         # C-plus (F-350/F-351): every assigned selection is
-        # slip-eligible, so the 2 Dec pool fills every category to
-        # its band/max; leg sets stay distinct and nothing
-        # dedup-empties. Counts measured on the rebuilt board;
-        # band floors/ceilings hold (100.64 / 1052.81 / 21752.03).
+        # slip-eligible (labels penalty-rank; corners family out
+        # while the corners flag is OFF, 14 Dec 2026). Doctrine
+        # EV ranking + 35% handicap cap (14 Dec audit-live,
+        # PR #363) re-rank the pool: counts re-measured on the
+        # rebuilt board (hundred 31 legs @101.71 in band; thousand
+        # 40-cap @461.50, floor shortfall reported and renamed to
+        # achieved odds; twenty 40 @33132.32). Leg sets stay
+        # distinct and nothing dedup-empties.
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
-        expected_counts = {"three_odds": 0, "hundred_odds": 22,
-                           "thousand_odds": 35, "lottery_ticket": 40,
-                           "twenty_thousand_odds": 39,
-                           "defensible_10": 10, "match_result_10": 10,
-                           "halves_10": 10, "corners_10": 7,
+        # Slice 2 (15 Dec audit): clean slips (defensible, match
+        # result, halves) exclude negative-lb_ev legs and ship
+        # empty on this legacy board; labelled slips unchanged.
+        expected_counts = {"three_odds": 0, "hundred_odds": 31,
+                           "thousand_odds": 40, "lottery_ticket": 40,
+                           "twenty_thousand_odds": 40,
+                           "defensible_10": 0, "match_result_10": 0,
+                           "halves_10": 0, "corners_10": 0,
                            "xg_10": 0, "overnight": 0}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
@@ -407,22 +430,23 @@ class TestReplay(unittest.TestCase):
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
         self.assertEqual(len(by_cat["lottery_ticket"]["legs"]), 40)
-        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 39)
+        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 40)
         self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
     def test_7dec_nonsenior_routing(self):
         # C-plus (F-350/F-351) + D-17 routing: every assigned
         # selection is slip-eligible, non-senior legs route to
-        # NONSENIOR (11 of them, Premier League Cup / U21 / U23),
-        # hundred_odds reaches its [100,200) band in 11 senior legs
+        # NONSENIOR (9 of them after 15 Dec Phase0/1 clean lb_ev routing; was 11),
+        # hundred_odds reaches its [100,200) band in 12 senior legs
+        # (doctrine EV ranking, 14 Dec audit-live PR #363)
         # and defensible_10 holds a different 10, so no pair dedups
         # and no non-senior leg sits on any senior slip.
         verdicts, cfg, league_table = load_day("2026-12-07")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
         kept = built["hundred_odds"]
-        self.assertEqual(len(kept["legs"]), 11)  # band [100,200) at 126.54
+        self.assertEqual(len(kept["legs"]), 12)  # band [100,200) at 121.81
         prod = 1.0
         for v in kept["legs"]:
             prod *= float(v["odds"])
@@ -430,12 +454,14 @@ class TestReplay(unittest.TestCase):
         self.assertLess(prod, 200.0)  # leading-digit band ceiling
         kept_ids = [v["eventId"] for v in kept["legs"]]
         dup = built["defensible_10"]
-        self.assertEqual(len(dup["legs"]), 10)
+        # Slice 2 clean-slip lb_ev gate: defensible ships empty
+        # on this legacy board rather than negative-lb_ev legs.
+        self.assertEqual(len(dup["legs"]), 0)
         self.assertNotIn("duplicate_of", dup)
         self.assertNotEqual({v["eventId"] for v in dup["legs"]},
                             set(kept_ids))
         ns = built["nonsenior"]
-        self.assertEqual(len(ns["legs"]), 11)
+        self.assertEqual(len(ns["legs"]), 9)  # 15 Dec Phase0/1 re-pin: clean-slip lb_ev gate routes 2 fewer
         self.assertTrue(all(slip_builder.is_nonsenior_leg(v)
                             for v in ns["legs"]))
         # No non-senior leg on any senior slip (Overnight exempt:
@@ -446,15 +472,17 @@ class TestReplay(unittest.TestCase):
             for v in slip["legs"]:
                 self.assertFalse(slip_builder.is_nonsenior_leg(v),
                                  (name, v["eventId"]))
-        # Full board counts under C-plus eligibility, measured on
-        # the rebuilt board: lottery fills to 40, band slips reach
-        # their bands distinct from it, family slips fill to 10;
-        # nothing dedup-empties.
-        expected_counts = {"three_odds": 0, "thousand_odds": 17,
+        # Full board counts under C-plus eligibility + doctrine EV
+        # ranking (14 Dec audit-live, PR #363) and corners flag OFF,
+        # measured on the rebuilt board: lottery fills to 40, band
+        # slips reach their bands distinct from it, family slips
+        # fill to 10 (corners_10 empty, flag OFF); nothing
+        # dedup-empties.
+        expected_counts = {"three_odds": 0, "thousand_odds": 19,
                            "lottery_ticket": 40,
-                           "twenty_thousand_odds": 27,
-                           "match_result_10": 10, "halves_10": 10,
-                           "corners_10": 10, "xg_10": 0, "overnight": 6}
+                           "twenty_thousand_odds": 29,
+                           "match_result_10": 0, "halves_10": 0,
+                           "corners_10": 0, "xg_10": 0, "overnight": 6}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
             self.assertNotIn("duplicate_of", built[name], name)

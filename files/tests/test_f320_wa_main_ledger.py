@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """F-320: WhatsApp/main-chat ledger coverage + channel completeness."""
-import importlib.util, json, os, sys, tempfile, unittest
+import importlib.util, json, os, shutil, sys, tempfile, unittest
 HERE=os.path.dirname(os.path.abspath(__file__)); FILES=os.path.dirname(HERE)
 sys.path.insert(0,FILES)
 spec=importlib.util.spec_from_file_location("delivery_ledger",os.path.join(FILES,"delivery_ledger.py"))
@@ -10,7 +10,9 @@ MAIN="main:333a271d-42c3-4857-966f-3b789842441b"
 
 class T(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.mkdtemp(); self.path=os.path.join(self.tmp,"ledger.json")
+        self.tmp=tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path=os.path.join(self.tmp,"ledger.json")
     def test_record_requires_evidence_and_prefix(self):
         with self.assertRaises(ValueError):
             dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","")
@@ -28,7 +30,7 @@ class T(unittest.TestCase):
         again=dl.record_channel_delivery(self.path,"2026-12-11",WA,"feeling_lucky","cron run feeling_lucky succeeded")
         self.assertTrue(again["deduplicated"])
         for art in ("codes_text","GOAT AI Punter Report - Friday - 11-12-2026.html","all_fixtures_2026-12-11.html"):
-            dl.record_channel_delivery(self.path,"2026-12-11",MAIN,art,"presented in main chat 13:15 WAT")
+            dl.record_channel_delivery(self.path,"2026-12-11",MAIN,art,"presented in main chat 13:15 WAT [presentation_id: p1]")
         self.assertTrue(dl.delivery_completeness(self.path,"2026-12-11")["ok"])
         self.assertTrue(dl.ledger_integrity_check(self.path)["ok"])
     def test_corrected_board_new_attempt_history_kept(self):

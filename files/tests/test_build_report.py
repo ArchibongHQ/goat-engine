@@ -107,8 +107,10 @@ class TestFingerprint(ChecklistSectionCase):
         with open(os.path.join(self.dir, "checklist.json"), "w") as f:
             json.dump(data, f)
         html = self.section()
-        self.assertIn("All fixtures acquired", html)
-        self.assertIn("fingerprint not recorded", html)
+        # Slice 7 delivery truth: no fingerprint means the checklist
+        # cannot be shown as describing this board; table withheld.
+        self.assertNotIn("All fixtures acquired", html)
+        self.assertIn("no board fingerprint", html)
 
     def test_missing_checklist_file_renders_notice(self):
         os.remove(os.path.join(self.dir, "checklist.json"))

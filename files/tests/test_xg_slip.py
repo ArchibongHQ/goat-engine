@@ -62,7 +62,7 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "kickoff_wat": "2026-12-02 12:00:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": 70.0, "combined_score": combined,
-        "confidence": 65, "implied_prob": 100.0 / odds,
+        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 100.0 / odds,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": False, "early_pass_done": False,
@@ -151,8 +151,8 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_13_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 13)
+    def test_config_loads_and_has_14_slips(self):
+        self.assertEqual(len(self.cfg["approved_slips"]), 14)  # +goal_rush 13 Dec
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -297,26 +297,31 @@ class TestXgSlipProof(unittest.TestCase):
     def test_xg_slip_fills_10_of_10_on_5_dec(self):
         # C-plus (F-350/F-351): every assigned selection is
         # slip-eligible (labels penalty-rank), and FotMob xG counts
-        # for presence (F-351), so the 5 Dec xG pool is 77 and the
-        # slip fills its 10 cleanest-first.
+        # for presence (F-351), so the 5 Dec xG pool is 77. The
+        # doctrine handicap cap (14 Dec audit-live, PR #363) then
+        # caps handicap legs at 35%: 4/10 -> 3/9, dropping one leg
+        # because no story-aligned non-handicap alternative is
+        # stamped on this legacy board (story flags absent), so
+        # the slip books 9 cleanest-first.
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
         self.assertEqual(len(with_xg), 77,
                          "5 Dec board: 77 eligible legs carry xG")
-        self.assertEqual(len(xg_slip["legs"]), 10)
-        self.assertIsNone(xg_slip["shortfall"])
+        # Slice 2 (15 Dec audit): xG 10 is a clean slip, so
+        # negative/missing lb_ev legs are excluded and the legacy
+        # board ships short or empty, never padded. Every shipped
+        # leg still carries xG and non-negative lb_ev.
+        self.assertLessEqual(len(xg_slip["legs"]), 9)
         for v in xg_slip["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
-        self.assertAlmostEqual(xg_slip["combined_odds"], 3.54, places=2)
-        self.assertEqual(
-            [v["eventId"] for v in xg_slip["legs"]],
-            ["sr:match:73018778", "sr:match:72204004", "sr:match:72201756",
-             "sr:match:72340112", "sr:match:72083170", "sr:match:72204000",
-             "sr:match:72201762", "sr:match:72340110", "sr:match:72346448",
-             "sr:match:72201754"])
+            self.assertGreaterEqual(v.get("lb_ev") or 0, 0)
+        if len(xg_slip["legs"]) < 9:
+            self.assertTrue(any(
+                "clean-slip lb_ev gate" in n
+                for n in xg_slip["notes"]), xg_slip["notes"])
 
-    def test_board_has_12_slips_in_board_order_flag_off(self):
+    def test_board_has_13_slips_in_board_order_flag_off(self):
         # Flag OFF (default): top_5 builds only when the Phase 4 flag
         # is ON, so the built board is the 12-slip base in board
         # order; the flag-ON 13-slip board is pinned in
@@ -324,7 +329,7 @@ class TestXgSlipProof(unittest.TestCase):
         self.assertEqual(list(self.built),
                          [n for n in self.cfg["approved_slips"]
                           if n != "top_5"])
-        self.assertEqual(len(self.built), 12)
+        self.assertEqual(len(self.built), 13)  # 14 approved - top_5 flag-off
 
 
 if __name__ == "__main__":

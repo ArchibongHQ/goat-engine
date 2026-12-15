@@ -28,6 +28,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -480,6 +481,7 @@ class TestMainBreakerReport(unittest.TestCase):
         # not created (0 rows captured).
         clock = _Clock(start=1000.0)
         run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
         self._write_verdicts(run_dir, [_selection("sr:match:5", 5),
                                        _selection("sr:match:12", 12),
                                        _selection("sr:match:18", 18)])

@@ -39,6 +39,7 @@ import math
 import os
 import sys
 import unittest
+import unittest.mock
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
@@ -53,7 +54,7 @@ def leg(eid, score=70.0, odds=2.0, raw_prob=80.0, edge=10.0,
         market="Over/Under", outcome="Over 1.5", kickoff="2026-12-10 16:00:00+01:00"):
     return {"eventId": eid, "market": market, "outcome": outcome,
             "odds": odds, "combined_score": score, "raw_prob": raw_prob,
-            "value_edge": edge,
+            "value_edge": edge, "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
             "score_breakdown": {"confidence": 70.0, "data": 70.0,
                                 "edge": edge, "lowvar": 70.0,
                                 "news": 70.0},
@@ -99,7 +100,12 @@ class TestStoryConvictionRanker(unittest.TestCase):
         # perfect strength and edge. Between a and b the edge decides.
         # Combined score (b 99, c 60, a 50) and odds (b 9.00) agree
         # on the opposite order — the conviction wins over both.
-        ranked = slip_builder._rank_story_conviction([c, b, a])
+        # Doctrine EV ranking (14 Dec) ranks ahead of conviction when
+        # on; pin the conviction tuple itself with EV rank killed.
+        # The EV-on order is pinned in test_doctrine_audit.
+        with unittest.mock.patch.dict(
+                os.environ, {"GOAT_DOCTRINE_EV_RANK": "0"}):
+            ranked = slip_builder._rank_story_conviction([c, b, a])
         self.assertEqual([v["eventId"] for v in ranked],
                          ["sr:match:a", "sr:match:b", "sr:match:c"])
 
@@ -111,8 +117,13 @@ class TestStoryConvictionRanker(unittest.TestCase):
         for v in (cheap, pricey):
             v["story_conviction"] = (85.0, 0.8, 0.8, 10.0)
         # Same conviction: the earlier kickoff leads, whatever the
-        # price or the combined score says.
-        ranked = slip_builder._rank_story_conviction([pricey, cheap])
+        # price or the combined score says -- price-blind within the
+        # conviction ranker. Doctrine EV ranking deliberately breaks
+        # price-blindness when on (pinned in test_doctrine_audit), so
+        # kill it here to pin the ranker contract itself.
+        with unittest.mock.patch.dict(
+                os.environ, {"GOAT_DOCTRINE_EV_RANK": "0"}):
+            ranked = slip_builder._rank_story_conviction([pricey, cheap])
         self.assertEqual([v["eventId"] for v in ranked],
                          ["sr:match:cheap", "sr:match:pricey"])
 

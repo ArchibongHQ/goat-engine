@@ -4,6 +4,7 @@ live files, no run folders, no network."""
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -25,6 +26,7 @@ def _manifest(tmp, names):
 class SyncCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.live = os.path.join(self.tmp, "live")
         self.run = os.path.join(self.tmp, "run")
         os.makedirs(self.live)
@@ -89,7 +91,11 @@ class SyncCase(unittest.TestCase):
             os.path.join(FILES, "gate_modules_manifest.json"))
         for required in ("engine/goat_verifier.py", "verifier_params.json",
                          "xg_fetcher.py", "run_manifest.py", "goat_errors.py",
-                         "story_validator.py", "goat_env.py"):
+                         "story_validator.py", "goat_env.py",
+                         # board_gate/validate_board/slip_builder import
+                         # it; missing here, run folders gated without
+                         # story labels (15 Dec 2026 early WITHHELD).
+                         "story_gate.py", "board_gate.py"):
             self.assertIn(required, names)
         for name in names:
             self.assertTrue(os.path.isfile(os.path.join(FILES, name)),

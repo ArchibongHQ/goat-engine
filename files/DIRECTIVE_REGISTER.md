@@ -155,3 +155,19 @@ updating this file is incomplete.
   in slip notes; promotion only after recorded-board backtest +
   14 scored shadow days + Peter decision. Kill switch in
   slips_config global.goals_rich.
+
+## Goals-rich priority-first (Peter, 15 Dec 2026 12:34 WAT)
+
+- Supersedes the soft-bonus-only reading above for three_odds and
+  goal_rush: picks come from priority goals-rich leagues first.
+  Order: registry Tier A, Tier B / measured goals-rich, measured-ok
+  or strong-fixture evidence, unmeasured leagues as deprioritised
+  fill, measured-low leagues last and excluded unless strong
+  fixture evidence or exclusion would leave fewer than 3 legs.
+- Registry expanded from settled history (sample >= 100 senior
+  leagues, shrunk metrics); country is carried into the Tier 1
+  pool so ambiguous league names resolve to the right country.
+  A league with no sourced rate is unmeasured, never silently
+  treated as goals-rich; the reason is stamped on every leg.
+- Harm monitor unchanged: paired ON/OFF recording, INSUFFICIENT
+  until 30 live paired units, kill switch human-only.

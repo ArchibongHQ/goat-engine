@@ -350,7 +350,7 @@ PREV = {
 # drivers). n=0 gives no data-score points and no xG blend; the note is
 # honest, never invented.
 _PREV_MISSING = {'n': 0, 'goals': 50, 'home': 50, 'away': 50,
-                 'low': False, 'news': False, 'note': 'No previews found'}
+                 'low': False, 'news': False, 'note': 'No preview entry for this fixture; previews_found=0 recorded; preview-dependent facts are Not publicly available for this fixture.'}
 
 # ------------------------------------------------------------- model build
 # FIX 5 Dec 2026 (§6 steps 2-3, D-b/B2, Amendments A2/A3): 16
@@ -532,6 +532,13 @@ def build_model(eid):
     w = val(enc.get("match_context", {}), "weather")
     precip = w.get("precipitation_mm") if isinstance(w, dict) else None
     wind = w.get("wind_speed_kmh") if isinstance(w, dict) else None
+    # Audit 14 Dec 2026: provenance timestamps come from the packet
+    # cells, never hard-coded (rationales printed a stale 2 Dec
+    # retrieved_at over current values).
+    _wx_cell = (enc.get("match_context", {}) or {}).get("weather") or {}
+    weather_retrieved = _wx_cell.get("retrieved_at")
+    _elo_cell = (enc.get("elo", {}) or {}).get("home") or {}
+    elo_retrieved = _elo_cell.get("retrieved_at")
     bad_weather = bool((isinstance(precip, (int, float)) and precip >= 4.0) or
                        (isinstance(wind, (int, float)) and wind >= 40))
     elo_h = val(enc.get("elo", {}), "home"); elo_a = val(enc.get("elo", {}), "away")
@@ -567,6 +574,8 @@ def build_model(eid):
                 ah_lh=ah_lh, ah_la=ah_la, ah_dev=ah_dev, ah_ok=ah_ok, ah_note=ah_note,
                 h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca, sh=sh, sa=sa, corners_provenance=corners_provenance, sot_provenance=sot_provenance,
                 precip=precip, wind=wind, bad_weather=bad_weather,
+                weather_retrieved=weather_retrieved,
+                elo_retrieved=elo_retrieved,
                 elo_h=elo_h, elo_a=elo_a, covered=covered, adequate=adequate,
                 h_gf=h_gf, a_gf=a_gf, h_ga=h_ga, a_ga=a_ga,
                 h_ppg=val(h_perf, "ppg"), a_ppg=val(a_perf, "ppg"),
@@ -1867,18 +1876,18 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
         ms_txt = f" MSport comparison 1X2 {m1.get('Home')}/{m1.get('Draw')}/{m1.get('Away')} (retrieved {ms.get('retrieved_at','')})."
     fd_txt = ""
     if M["covered"]:
-        fd_txt = f" Football-data.co.uk {M['fd'].get('division_label','')} (through {M['fd'].get('data_through','')}, retrieved 2026-12-02T03:5xZ): league avg {M['lg_total']:.2f} goals/game, Over 2.5 {M['fd']['base_rates'].get('over_2_5_pct',0)*100:.0f}%."
+        fd_txt = f" Football-data.co.uk {M['fd'].get('division_label','')} (through {M['fd'].get('data_through','')}): league avg {M['lg_total']:.2f} goals/game, Over 2.5 {M['fd']['base_rates'].get('over_2_5_pct',0)*100:.0f}%."
     else:
-        fd_txt = " football-data.co.uk: not covered for this fixture (retrieved 2026-12-02)."
+        fd_txt = " football-data.co.uk: not covered for this fixture."
     w_txt = ""
     if M["precip"] is not None:
-        w_txt = f" Weather (Open-Meteo, retrieved 2026-12-02T03:54:59Z): {M['precip']}mm rain, {M['wind']}km/h wind at kickoff."
+        w_txt = f" Weather (Open-Meteo, retrieved {M.get('weather_retrieved') or 'not recorded'}): {M['precip']}mm rain, {M['wind']}km/h wind at kickoff; zero weight (1 Dec ruling)."
         if M["bad_weather"]: w_txt += " Heavy rain/wind drops confidence only (rule 20)."
     elo_txt = ""
     if M["elo_h"] is not None and M["elo_a"] is not None:
-        elo_txt = f" BeyondElo (retrieved 2026-12-02T03:57:47Z): {M['elo_h']} vs {M['elo_a']}."
+        elo_txt = f" BeyondElo (retrieved {M.get('elo_retrieved') or 'not recorded'}): {M['elo_h']} vs {M['elo_a']}."
     core = (f"Model λ {M['lh']:.2f}–{M['la']:.2f} from season attack/defence vs league mean (gismo "
-            f"stats_season_uniqueteamstats, retrieved 2026-12-02T03:58:05Z), blended with the "
+            f"stats_season_uniqueteamstats), blended with the "
             f"margin-removed Bookie book λ and a 50/50 Poisson/book 1X2 "
             f"({pct(M['ph'])}/{pct(M['pd'])}/{pct(M['pa'])}). "
             f"Pick {pick_c['market']} {pick_c['outcome']} @ {pick_c['odds']}: raw probability "
@@ -1932,6 +1941,42 @@ def _write_candidates(batch_no, all_cands):
         print("candidates: %d fixtures -> %s" % (len(all_cands), path))
     except Exception as e:  # noqa: BLE001
         print("WARNING: candidates dump failed (%s) — batch verdicts unaffected" % e)
+
+
+
+def validate_batch_counts(ids, verdicts):
+    """Count/order self-validation against the actual batch id list.
+
+    The expected count is len(ids) from the batch input, never a
+    hardcoded batch size: batch sizes vary by day (14 Dec 2026 batch 5
+    had 18 ids, all SELECTION, and a hardcoded 30 printed a false
+    "count 18 != 30" error plus 12 phantom NO_BET). SELECTION/NO_BET
+    counts come from the actual verdicts, never by subtraction from an
+    assumed total, so no verdict is invented. Returns
+    (errs, n_selection, n_no_bet); count errors name expected vs
+    actual and the missing/extra ids.
+    """
+    errs = []
+    expected_ids = list(ids)
+    actual_ids = [v["eventId"] for v in verdicts]
+    if len(actual_ids) != len(expected_ids):
+        missing = [eid for eid in expected_ids if eid not in actual_ids]
+        extra = [eid for eid in actual_ids if eid not in expected_ids]
+        errs.append(
+            "count %d != expected %d (missing ids: %s; extra ids: %s)"
+            % (len(actual_ids), len(expected_ids), missing, extra))
+    seen = set()
+    for eid in actual_ids:
+        if eid in seen:
+            errs.append("duplicate verdict id: %s" % eid)
+        seen.add(eid)
+    for i, eid in enumerate(actual_ids):
+        if i < len(expected_ids) and eid != expected_ids[i]:
+            errs.append("order mismatch at %d: %s (expected %s)"
+                        % (i, eid, expected_ids[i]))
+    n_sel = sum(1 for v in verdicts if v["verdict"] == "SELECTION")
+    n_no_bet = sum(1 for v in verdicts if v["verdict"] == "NO_BET")
+    return errs, n_sel, n_no_bet
 
 
 def main():
@@ -2063,10 +2108,8 @@ def main():
                      "hn=" + str(M["halves_n"]), "ch=" + str(round(M["ch"], 2)) if M["ch"] is not None else "ch=None",
                      "ca=" + str(round(M["ca"], 2)) if M["ca"] is not None else "ca=None"))
     # ---------------- self-validation
-    errs = []
-    if len(verdicts) != 30: errs.append(f"count {len(verdicts)} != 30")
-    for i, v in enumerate(verdicts):
-        if v["eventId"] != IDS[i]: errs.append(f"order mismatch at {i}: {v['eventId']}")
+    errs, n_sel, n_no_bet = validate_batch_counts(IDS, verdicts)
+    for v in verdicts:
         if v["verdict"] == "SELECTION":
             mid = live_market_id(v["eventId"], v["market"], v["outcome"])
             if v["bookAs"]["market_id"] != mid: errs.append(f"{v['eventId']}: market_id bind fail")
@@ -2092,8 +2135,7 @@ def main():
         for e in errs: print("ERR:", e)
     else:
         print("ALL CHECKS PASSED")
-    n_sel = sum(1 for v in verdicts if v["verdict"] == "SELECTION")
-    print(f"SELECTION {n_sel} / NO_BET {30 - n_sel}")
+    print(f"SELECTION {n_sel} / NO_BET {n_no_bet}")
     print("pivoted:", [v["eventId"] for v in verdicts if v.get("pivoted")])
     top3 = sorted([v for v in verdicts if v["verdict"] == "SELECTION"],
                   key=lambda v: v["combined_score"], reverse=True)[:3]

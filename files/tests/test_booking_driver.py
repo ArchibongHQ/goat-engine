@@ -215,7 +215,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
         self.assertEqual(sorted(log["slips"]),
-                         sorted(["three_odds", "hundred_odds",
+                         sorted(["three_odds", "goal_rush", "hundred_odds",
                                  "thousand_odds", "lottery_ticket",
                                  "twenty_thousand_odds", "defensible_10",
                                  "match_result_10", "halves_10",
@@ -260,7 +260,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             "market_id": "5", "specifier": "",
             "outcome": pick_outcome, "odds": pick_odds,
             "raw_prob": 70.0, "combined_score": combined,
-            "confidence": 70, "implied_prob": 50.0, "value_edge": 5.0,
+            "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 50.0, "value_edge": 5.0,
             "thin_data": False, "early_pass_done": False,
             "pivoted": False,
             "score_breakdown": {"edge": 25, "confidence": 70, "data": 70,

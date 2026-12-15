@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -76,7 +77,7 @@ def make_verdict(i, market="1X2", outcome="Home", odds=2.44,
         "kickoff_wat": "2026-12-02 12:00:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": 65, "implied_prob": 100.0 / odds,
+        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 100.0 / odds,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": False, "early_pass_done": False,
@@ -379,6 +380,16 @@ class TestRanker(unittest.TestCase):
 
 
 class TestBuilderWiring(unittest.TestCase):
+    # The board below carries a corners leg (the unmapped-family
+    # case): corners legs only exist while the corners flag is ON
+    # (14 Dec 2026 flag-OFF exclusion), so enable it explicitly.
+    # Sharp-edge behaviour under test is unchanged either way.
+    def setUp(self):
+        self._corners_env = mock.patch.dict(
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+        self._corners_env.start()
+        self.addCleanup(self._corners_env.stop)
+
     def _board(self):
         # 1X2, totals, AH, DC legs -- the mapped families -- plus a
         # corners leg (unmapped) and a no-close leg.
@@ -486,7 +497,7 @@ class TestBuilderWiring(unittest.TestCase):
         # a rank input. Even with a post-load config mutation
         # naming "sharp_edge" (load_config rejects it — see
         # test_rank_key_locked_out_by_d13), the pool keeps its
-        # C-plus/legacy rank order (combined score here), sharp
+        # C-plus/legacy rank order (shared rank key here), sharp
         # records ride along, and legs are NOT sharp-sorted.
         vs = self._board()
         cfg = slip_builder.load_config()
@@ -503,8 +514,13 @@ class TestBuilderWiring(unittest.TestCase):
         available = [p for p in pcts if p is not None]
         self.assertEqual(len(available), 4)
         self.assertNotEqual(available, sorted(available, reverse=True))
-        combined = [l["combined_score"] for l in legs]
-        self.assertEqual(combined, sorted(combined, reverse=True))
+        # Order is the shared F-354 rank key (penalty tier, doctrine
+        # EV prefix, labelled score) -- never the sharp edge. Raw
+        # combined_score alone no longer orders the pool.
+        cat = next(c for c in cfg["categories"]
+                   if c["name"] == "defensible_10")
+        keys = [slip_builder.category_rank_key(cat, l) for l in legs]
+        self.assertEqual(keys, sorted(keys))
 
 class TestReportWiring(unittest.TestCase):
     def test_leg_fields_carry_sharp_edge(self):
