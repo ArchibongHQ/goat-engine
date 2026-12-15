@@ -33,6 +33,10 @@ import argparse
 import json
 import os
 from datetime import datetime, timezone
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import booking_links
 
 
 def _fmt_date(date_str):
@@ -73,9 +77,9 @@ def build_message(slip, code_rec, revised=False):
     booked = (code_rec or {}).get("booked", len(legs))
     requested = (code_rec or {}).get("requested", len(legs))
     if code:
-        lines.append(f"Code: {code}")
-        lines.append("Load: "
-                     f"https://www.sportybet.com/ng/?shareCode={code}")
+        lines.append(f"SportyBet code: {code}")
+        lines.append("Load: " + booking_links.load_url(
+            code, (code_rec or {}).get("loadUrl")))
         lines.append(f"Total odds: {total} ({booked}/{requested} legs)")
     else:
         lines.append(f"Slip built but NOT booked (no code) — "

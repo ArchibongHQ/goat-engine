@@ -97,6 +97,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import message_log as msglog
 import safety_gates as gates
+import booking_links
 
 # ---------------------------------------------------------------- constants
 
@@ -579,14 +580,17 @@ def answer_code(run_dir, date, slip_key):
         filled = {k: v for k, v in codes.items() if v and str(v).strip()}
         if not filled:
             return "No slip has a code recorded for %s." % date
-        return "Codes for %s:\n%s" % (
-            date, "\n".join("%s: %s" % (k, v) for k, v in filled.items()))
+        return "SportyBet codes for %s:\n%s" % (
+            date, "\n".join(
+                "%s: %s" % (k, booking_links.codes_text(str(v)))
+                for k, v in filled.items()))
     display = gates.SLIP_DISPLAY.get(slip_key, slip_key)
     code = (codes.get(display) or "").strip()
     if not code:
         return "The %s slip has no code recorded for %s — it may be " \
                "missing (ask me to re-book it) or empty." % (display, date)
-    return "The %s code for %s is %s." % (display, date, code)
+    return "The %s %s for %s." % (
+        display, booking_links.codes_text(code), date)
 
 
 def answer_fixture(run_dir, date, query):
@@ -1027,10 +1031,11 @@ def handle_message(ctx, update):
             if entry.get("slip") == slip_key:
                 code = entry.get("code")
         if code:
-            reply = ("Re-booked %s — new code %s. It is journaled in "
+            reply = ("Re-booked %s — new %s. It is journaled in "
                      "the run folder; send the code to the board only "
                      "through the normal delivery step." % (
-                         gates.SLIP_DISPLAY.get(slip_key, slip_key), code))
+                         gates.SLIP_DISPLAY.get(slip_key, slip_key),
+                         booking_links.codes_text(code)))
             action = "rebooked"
         else:
             reply = ("The recodes run finished for %s but returned no "

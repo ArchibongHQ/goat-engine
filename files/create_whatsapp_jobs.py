@@ -68,6 +68,8 @@ import sys
 from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import booking_links
 DEFAULT_CRONS_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
 WHATSAPP_CHAT_ID = "63900d8c-9e95-41f7-9cae-791f1141a763"
@@ -154,7 +156,9 @@ def slip_lines(run_dir, date_str):
             # F-351: achieved-odds display name, never the internal
             # category / target name over a sub-band slip.
             heading = entry.get("display_name") or name
-            line = f"- {heading}: {code} — {legs} legs @{odds}"
+            line = (f"- {heading}: "
+                    f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
+                    f" — {legs} legs @{odds}")
             if entry.get("shortfall"):
                 line += f" — {entry['shortfall']}"
             lines.append(line)
@@ -356,7 +360,8 @@ def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
     if note:
         head = note + "\n\n" + head
     report_path = os.path.join(run_dir, "report.html")
-    text = (head + "\n\nSlips (load the code — the codes are verified):\n"
+    text = (head + "\n\nSlips (SportyBet code and load link for each "
+            "slip — the codes are verified):\n"
             + "\n".join(lines))
     kind = "REVISED / FRESH " if note else ("corrected " if corrected else "")
     return (
@@ -438,7 +443,8 @@ def write_main_chat_package(run_dir, date_str, corrected,
         (note + "\n\n" if note else "")
         + f"{'Corrected board' if corrected else 'Board'} for {label} — "
         f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets.\n\n"
-        "Slips (load the code — the codes are verified):\n"
+        "Slips (SportyBet code and load link for each slip — "
+        "the codes are verified):\n"
         + "\n".join(lines)
         + f"\n\nReport: {os.path.join(run_dir, 'report.html')}"
         + f"\nAll fixtures: "
