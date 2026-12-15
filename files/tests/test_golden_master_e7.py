@@ -354,7 +354,9 @@ class TestAsofPatch(unittest.TestCase):
             for dep in ("board_gate.py", "goat_scoring.py",
                         "story_gate.py", "no_bet_codes.py",
                         "coherence_gate.py", "data_honesty.py",
-                        "fixture_stream.py", "corners_pricing.py"):
+                        "fixture_stream.py", "corners_pricing.py",
+                        "leg_parity.py", "direction_caps.py",
+                        "goals_rich.py", "slip_league_audit.py"):
                 dep_src = os.path.join(LIVE_FILES, dep)
                 if os.path.isfile(dep_src):
                     shutil.copy(dep_src, os.path.join(td, dep))

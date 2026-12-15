@@ -110,6 +110,7 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
+                     "booking_links.py", "p2_joint_xg.py",
                      "league_base_rates.json"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
@@ -359,7 +360,8 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      "goat_verifier_market_model.py"):
             shutil.copy(os.path.join(STAGE, "engine", name),
                         os.path.join(_engine_dir, name))
-        for name in ("build_report.py", "slip_builder.py"):
+        for name in ("build_report.py", "slip_builder.py",
+                     "booking_links.py", "p2_joint_xg.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         with open(os.path.join(STAGE, "slips_config.json"),
