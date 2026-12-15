@@ -50,6 +50,18 @@ class DirectionCaps(unittest.TestCase):
             "H 58.0% / D 26.0% / A 16.0%. Not selected."}}
         self.assertTrue(dc.classify(v)["opposite_favourite"])
 
+    def test_favourite_map_and_team_total_side(self):
+        import direction_caps as dc
+        events = [{"eventId": "sr:match:73601920",
+                   "odds": {"markets": [{"name": "1X2", "outcomes":
+                       {"Home": 1.34, "Draw": 4.7, "Away": 5.3}}]}}]
+        fav = dc.favourite_map_from_events(events)
+        self.assertEqual(fav["sr:match:73601920"], "home")
+        v = leg("9", family="team_totals", outcome="Over 1.5",
+                favourite="home")
+        v["market"] = "Away O/U"
+        self.assertTrue(dc.classify(v)["opposite_favourite"])
+
     def test_caps_enforced_by_replacement_and_printed(self):
         import direction_caps as dc
         legs = [leg(str(i)) for i in range(6)]  # all opp/plus/AH
@@ -127,7 +139,7 @@ class CalibrationShrink(unittest.TestCase):
 class HarmPairedRecording(unittest.TestCase):
     def test_identical_and_duplicate_pairs_not_live_units(self):
         import goals_rich_harm_monitor as harm
-        same = {"eventId": "sr:match:1", "market": "Over/Under",
+        same = {"eventId": "sr:match:73601881", "market": "Over/Under",
                 "outcome": "Over 1.5", "odds": 1.4, "result": "win"}
         rows = []
         for cat in ("three_odds", "goal_rush"):
@@ -143,9 +155,9 @@ class HarmPairedRecording(unittest.TestCase):
 
     def test_duplicate_informative_pair_counted_once(self):
         import goals_rich_harm_monitor as harm
-        w = {"eventId": "sr:match:2", "market": "Over/Under",
+        w = {"eventId": "sr:match:73601882", "market": "Over/Under",
              "outcome": "Over 1.5", "odds": 1.4, "result": "lose"}
-        wo = {"eventId": "sr:match:3", "market": "Over/Under",
+        wo = {"eventId": "sr:match:73601883", "market": "Over/Under",
               "outcome": "Over 1.5", "odds": 1.5, "result": "win"}
         rows = [{"date": "2026-12-15", "category": cat, "slot": 0,
                  "source": "live", "with": dict(w),
@@ -158,8 +170,8 @@ class HarmPairedRecording(unittest.TestCase):
 
     def test_paired_rows_mark_informative(self):
         import paired_settlement as ps
-        a = leg("sr:match:10", family="totals", outcome="Over 1.5")
-        b = leg("sr:match:11", family="totals", outcome="Over 1.5")
+        a = leg("sr:match:73601890", family="totals", outcome="Over 1.5")
+        b = leg("sr:match:73601891", family="totals", outcome="Over 1.5")
         rows, _, _ = ps.paired_rows("2026-12-15", "three_odds",
                                     [a, b], [a, b])
         self.assertTrue(all(r["informative"] is False for r in rows))
@@ -170,9 +182,9 @@ class HarmPairedRecording(unittest.TestCase):
     def test_direction_paired_recording_dedupes(self):
         import direction_caps as dc
         with tempfile.TemporaryDirectory() as td:
-            with_legs = [leg("sr:match:20", family="1x2",
+            with_legs = [leg("sr:match:73601900", family="1x2",
                              outcome="Home")]
-            without = [leg("sr:match:21")]
+            without = [leg("sr:match:73601901")]
             r1 = dc.record_direction_paired(
                 td, "2026-12-15", "top_5", with_legs, without)
             r2 = dc.record_direction_paired(
@@ -181,7 +193,8 @@ class HarmPairedRecording(unittest.TestCase):
             self.assertEqual(r2["paired"], 0)
             self.assertEqual(r2["duplicates_excluded"], 1)
             path = os.path.join(td, dc.PAIRED_NAME)
-            rows = [json.loads(x) for x in open(path) if x.strip()]
+            with open(path) as fh:
+                rows = [json.loads(x) for x in fh if x.strip()]
             self.assertEqual(len(rows), 1)
             self.assertTrue(rows[0]["informative"])
             self.assertEqual(rows[0]["kind"], "direction_caps")
@@ -200,7 +213,7 @@ class Wiring(unittest.TestCase):
                                        "days": 10},
                            "by_family": {"asian_handicap":
                                          {"n": 109}}}, fh)
-            v = leg("sr:match:30")
+            v = leg("sr:match:73601910")
             v.update({"verdict": "SELECTION", "implied_prob": 55.0,
                       "combined_score": 50.0,
                       "score_breakdown": {"confidence": 60, "data": 50,
@@ -219,7 +232,8 @@ class Wiring(unittest.TestCase):
 
     def test_slip_builder_prints_caps_and_records_paired(self):
         import slip_builder
-        src = open(os.path.join(FILES, "slip_builder.py")).read()
+        with open(os.path.join(FILES, "slip_builder.py")) as fh:
+            src = fh.read()
         self.assertTrue("direction caps" in src)
         self.assertTrue("record_direction_paired" in src)
         for field in ("opposite_favourite", "plus_line",
