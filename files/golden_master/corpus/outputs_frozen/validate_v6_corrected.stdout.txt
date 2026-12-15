@@ -1,5 +1,7 @@
-R29 story rates: exact 0/123, aligned 0/123, self-check agree 0/123
-validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
+R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123
+R31 top_10: 10 leg(s), priority classes {'0': 0, '1': 1, '2': 0, '3': 5, '4': 4}, resolved 5, unresolved 5, unknown country 1
+R31 top_40: 40 leg(s), priority classes {'0': 1, '1': 1, '2': 0, '3': 25, '4': 13}, resolved 15, unresolved 25, unknown country 4
+validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
   WARN R25 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R25 Turan Tovuz v FK Kapaz (sr:match:76420390): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R25 Germany v Norway (sr:match:73469160): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
@@ -21,6 +23,36 @@ validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
   WARN R25 Alvechurch v Hitchin Town (sr:match:77006592): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R24 Alvechurch v Hitchin Town (sr:match:77006592): missing bookAs fields (market_id='10', specifier=None, outcome='Home or Draw') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R25 Club Sando v Violette AC (sr:match:76244858): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R31 top_10: league 'DFB Pokal' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_10: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_10: league '2. Division' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_10: ambiguous league 'First Division' with no country hint; registry must not guess, so no priority class can be proven
+  WARN R31 top_10: league 'U21 Professional Development League' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'DFB Pokal' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league '2. Division' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: ambiguous league 'First Division' with no country hint; registry must not guess, so no priority class can be proven
+  WARN R31 top_40: league 'U21 Professional Development League' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: ambiguous league '1st Division' with no country hint; registry must not guess, so no priority class can be proven
+  WARN R31 top_40: league 'Coppa Italia' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'KNVB beker' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Romania Cup' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: ambiguous league 'Premier League' with no country hint; registry must not guess, so no priority class can be proven
+  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Romania Cup' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: ambiguous league 'First Division' with no country hint; registry must not guess, so no priority class can be proven
+  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Romania Cup' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'KNVB beker' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates negative_value_edge (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates raw_edge_nonpositive (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates no_story_pick (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
@@ -182,6 +214,7 @@ validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
   FAIL R27 Borussia M´gladbach v Darmstadt (sr:match:76314462): shipped selection violates negative_value_edge (Handicap Home (+0.5) conf 72 value_edge -11.0 raw_edge 1.0) [unlabelled violation]
   FAIL R27 Borussia M´gladbach v Darmstadt (sr:match:76314462): shipped selection violates no_story_pick (Handicap Home (+0.5) conf 72 value_edge -11.0 raw_edge 1.0) [unlabelled violation]
   FAIL R27 Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): shipped selection violates negative_value_edge (Away Team Total Corners Over 1.5 conf 69 value_edge -10.4 raw_edge 5.6) [unlabelled violation]
+  FAIL R27 Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 1.5 conf 69 value_edge -10.4 raw_edge 5.6) [unlabelled violation]
   FAIL R27 Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): shipped selection violates no_story_pick (Away Team Total Corners Over 1.5 conf 69 value_edge -10.4 raw_edge 5.6) [unlabelled violation]
   FAIL R27 Greenock Morton FC v Ayr United FC (sr:match:76573888): shipped selection violates negative_value_edge (Handicap Away (+1.5) conf 76 value_edge -8.2 raw_edge 3.8) [unlabelled violation]
   FAIL R27 Greenock Morton FC v Ayr United FC (sr:match:76573888): shipped selection violates no_story_pick (Handicap Away (+1.5) conf 76 value_edge -8.2 raw_edge 3.8) [unlabelled violation]
@@ -196,14 +229,18 @@ validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
   FAIL R27 Cambridge United v Leicester (sr:match:72341438): shipped selection violates negative_value_edge (Handicap Away (+0.5) conf 62 value_edge -9.0 raw_edge 3.0) [unlabelled violation]
   FAIL R27 Cambridge United v Leicester (sr:match:72341438): shipped selection violates no_story_pick (Handicap Away (+0.5) conf 62 value_edge -9.0 raw_edge 3.0) [unlabelled violation]
   FAIL R27 Huddersfield v Stevenage FC (sr:match:72341440): shipped selection violates negative_value_edge (Away Team Total Corners Over 2.5 conf 62.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
+  FAIL R27 Huddersfield v Stevenage FC (sr:match:72341440): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 2.5 conf 62.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Huddersfield v Stevenage FC (sr:match:72341440): shipped selection violates no_story_pick (Away Team Total Corners Over 2.5 conf 62.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Mansfield Town v Stockport County FC (sr:match:72341444): shipped selection violates negative_value_edge (Away Team Total Corners Over 4.5 conf 61.0 value_edge -4.7 raw_edge 8.3) [unlabelled violation]
+  FAIL R27 Mansfield Town v Stockport County FC (sr:match:72341444): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 4.5 conf 61.0 value_edge -4.7 raw_edge 8.3) [unlabelled violation]
   FAIL R27 Mansfield Town v Stockport County FC (sr:match:72341444): shipped selection violates no_story_pick (Away Team Total Corners Over 4.5 conf 61.0 value_edge -4.7 raw_edge 8.3) [unlabelled violation]
   FAIL R27 Notts County v AFC Wimbledon (sr:match:72341446): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 3.5 conf 61.0 value_edge 6.2 raw_edge 21.2) [unlabelled violation]
+  FAIL R27 Notts County v AFC Wimbledon (sr:match:72341446): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 61.0 value_edge 6.2 raw_edge 21.2) [unlabelled violation]
   FAIL R27 Notts County v AFC Wimbledon (sr:match:72341446): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 61.0 value_edge 6.2 raw_edge 21.2) [unlabelled violation]
   FAIL R27 Oxford United v Sheffield Wednesday (sr:match:72341448): shipped selection violates negative_value_edge (Over/Under Over 1 conf 75.3 value_edge -9.1 raw_edge 2.9) [unlabelled violation]
   FAIL R27 Oxford United v Sheffield Wednesday (sr:match:72341448): shipped selection violates no_story_pick (Over/Under Over 1 conf 75.3 value_edge -9.1 raw_edge 2.9) [unlabelled violation]
   FAIL R27 Plymouth Argyle v Bromley FC (sr:match:72341450): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 3.5 conf 69.0 value_edge 15.2 raw_edge 30.2) [unlabelled violation]
+  FAIL R27 Plymouth Argyle v Bromley FC (sr:match:72341450): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 69.0 value_edge 15.2 raw_edge 30.2) [unlabelled violation]
   FAIL R27 Plymouth Argyle v Bromley FC (sr:match:72341450): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 69.0 value_edge 15.2 raw_edge 30.2) [unlabelled violation]
   FAIL R27 Accrington Stanley v Crewe Alexandra (sr:match:72342430): shipped selection violates negative_value_edge (Asian Handicap 1.5 Home (+1.5) conf 77.5 value_edge -8.8 raw_edge 3.2) [unlabelled violation]
   FAIL R27 Accrington Stanley v Crewe Alexandra (sr:match:72342430): shipped selection violates no_story_pick (Asian Handicap 1.5 Home (+1.5) conf 77.5 value_edge -8.8 raw_edge 3.2) [unlabelled violation]
@@ -212,17 +249,22 @@ validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
   FAIL R27 Cheltenham Town v Rochdale AFC (sr:match:72342434): shipped selection violates negative_value_edge (Both Halves Under 1.5 No conf 65.0 value_edge -0.4 raw_edge 8.6) [unlabelled violation]
   FAIL R27 Cheltenham Town v Rochdale AFC (sr:match:72342434): shipped selection violates no_story_pick (Both Halves Under 1.5 No conf 65.0 value_edge -0.4 raw_edge 8.6) [unlabelled violation]
   FAIL R27 Chesterfield FC v Exeter City (sr:match:72342436): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 2.5 conf 72.0 value_edge 3.4 raw_edge 16.4) [unlabelled violation]
+  FAIL R27 Chesterfield FC v Exeter City (sr:match:72342436): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 2.5 conf 72.0 value_edge 3.4 raw_edge 16.4) [unlabelled violation]
   FAIL R27 Chesterfield FC v Exeter City (sr:match:72342436): shipped selection violates no_story_pick (Away Team Total Corners Over 2.5 conf 72.0 value_edge 3.4 raw_edge 16.4) [unlabelled violation]
   FAIL R27 Crawley Town v Port Vale (sr:match:72342438): shipped selection violates negative_value_edge (Away Team Total Corners Over 4.5 conf 61.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
+  FAIL R27 Crawley Town v Port Vale (sr:match:72342438): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 4.5 conf 61.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Crawley Town v Port Vale (sr:match:72342438): shipped selection violates no_story_pick (Away Team Total Corners Over 4.5 conf 61.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Gillingham FC v Swindon Town (sr:match:72342440): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 3.5 conf 66.0 value_edge 3.7 raw_edge 16.7) [unlabelled violation]
+  FAIL R27 Gillingham FC v Swindon Town (sr:match:72342440): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 66.0 value_edge 3.7 raw_edge 16.7) [unlabelled violation]
   FAIL R27 Gillingham FC v Swindon Town (sr:match:72342440): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 66.0 value_edge 3.7 raw_edge 16.7) [unlabelled violation]
   FAIL R27 Grimsby Town v Colchester United (sr:match:72342442): shipped selection violates negative_value_edge (Grimsby Town Over/Under Over 0.5 conf 74.5 value_edge -10.4 raw_edge 1.6) [unlabelled violation]
   FAIL R27 Grimsby Town v Colchester United (sr:match:72342442): shipped selection violates no_story_pick (Grimsby Town Over/Under Over 0.5 conf 74.5 value_edge -10.4 raw_edge 1.6) [unlabelled violation]
   FAIL R27 Newport County v Walsall FC (sr:match:72342444): shipped selection violates negative_value_edge (Away Team Total Corners Over 3.5 conf 59.0 value_edge -6.7 raw_edge 6.3) [unlabelled violation]
+  FAIL R27 Newport County v Walsall FC (sr:match:72342444): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 59.0 value_edge -6.7 raw_edge 6.3) [unlabelled violation]
   FAIL R27 Newport County v Walsall FC (sr:match:72342444): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 59.0 value_edge -6.7 raw_edge 6.3) [unlabelled violation]
   FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
   FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates negative_value_edge (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
+  FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
   FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates no_story_pick (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
   FAIL R27 Oldham Athletic v Bristol Rovers (sr:match:72342448): shipped selection violates negative_value_edge (Draw No Bet Home conf 60.0 value_edge -4.9 raw_edge 2.9) [unlabelled violation]
   FAIL R27 Oldham Athletic v Bristol Rovers (sr:match:72342448): shipped selection violates no_story_pick (Draw No Bet Home conf 60.0 value_edge -4.9 raw_edge 2.9) [unlabelled violation]
@@ -278,6 +320,16 @@ validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
   FAIL R27 Club Sando v Violette AC (sr:match:76244858): shipped selection violates negative_value_edge (Double Chance Home or Away conf 59 value_edge -17.9 raw_edge -5.5) [unlabelled violation]
   FAIL R27 Club Sando v Violette AC (sr:match:76244858): shipped selection violates raw_edge_nonpositive (Double Chance Home or Away conf 59 value_edge -17.9 raw_edge -5.5) [unlabelled violation]
   FAIL R27 Club Sando v Violette AC (sr:match:76244858): shipped selection violates no_story_pick (Double Chance Home or Away conf 59 value_edge -17.9 raw_edge -5.5) [unlabelled violation]
+  FAIL R28b Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): corners selection Away Team Total Corners Over 1.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Huddersfield v Stevenage FC (sr:match:72341440): corners selection Away Team Total Corners Over 2.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Mansfield Town v Stockport County FC (sr:match:72341444): corners selection Away Team Total Corners Over 4.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Notts County v AFC Wimbledon (sr:match:72341446): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Plymouth Argyle v Bromley FC (sr:match:72341450): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Chesterfield FC v Exeter City (sr:match:72342436): corners selection Away Team Total Corners Over 2.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Crawley Town v Port Vale (sr:match:72342438): corners selection Away Team Total Corners Over 4.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Gillingham FC v Swindon Town (sr:match:72342440): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Newport County v Walsall FC (sr:match:72342444): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
+  FAIL R28b Northampton Town v Fleetwood Town (sr:match:72342446): corners selection Away Team Total Corners Over 4.5 while corners flag OFF [unlabelled corners verdict leak]
   FAIL R29 Gomora United v North West University FC (sr:match:111111114714240): no_story_pick — Double Chance Home or Away (C-plus label) [unlabelled violation]
   FAIL R29 Midlands Wanderers v Lerumo Lions (sr:match:111111114714243): no_story_pick — Double Chance Draw or Away (C-plus label) [unlabelled violation]
   FAIL R29 Orbit College FC v Cape Town City F.C. (sr:match:111111114714244): no_story_pick — Double Chance Draw or Away (C-plus label) [unlabelled violation]
@@ -521,4 +573,8 @@ validate_board: 124 verdicts checked, 500 FAIL, 21 WARN
   FAIL R22 SS San Giovanni v AC Juvenes/Dogana (sr:match:76224070): combined_score 46.3 != recomputed 40.85
   FAIL R22 Canada v Mexico (sr:match:77285892): combined_score 52.6 != recomputed 46.55
   FAIL R22 Club Sando v Violette AC (sr:match:76244858): combined_score 39.2 != recomputed 33.30
+  FAIL R32 D-42 hard gate: thin non-senior selection shipped: Ukraine v England (Senior, Data 35 < 40)
+  FAIL R32 D-42 hard gate: thin non-senior selection shipped: South Africa v Ecuador (Senior, Data 15 < 40)
+  FAIL R32 D-42 hard gate: thin non-senior selection shipped: Wycombe Wanderers Development Team v Derby County U21 (Development, Data 0 < 40)
+  FAIL R32 D-42 hard gate: thin non-senior selection shipped: Canada v Mexico (Senior, Data 25 < 40)
 RESULT: FAIL — do not book

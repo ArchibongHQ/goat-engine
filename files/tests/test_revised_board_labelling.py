@@ -55,6 +55,10 @@ def make_run(tmp):
     open(os.path.join(run, "report.html"), "w").write("<html/>\n")
     open(os.path.join(run, f"all_fixtures_{DATE}.html"), "w").write(
         "<html/>\n")
+    # Slice 3: board delivery requires a passing checklist.
+    with open(os.path.join(run, "checklist.json"), "w") as f:
+        json.dump({"items": [{"id": "book-verify", "status": "PASS",
+                              "blocking": True}]}, f)
     return run
 
 
