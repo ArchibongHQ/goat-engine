@@ -149,6 +149,37 @@ def gate_failure_items(items):
     return bad
 
 
+def delivery_decision(items):
+    """Blocking FAIL/PENDING withholds hard; cosmetic disclosed.
+
+    Slice 3 (15 Dec 2026 audit): a revised board was delivered with
+    a blocking book-verify FAIL. Delivery entry points consult this
+    before sending: any blocking failure (rep-deliver/wa-deliver
+    PENDING exempt, they close BY delivery) means WITHHELD, no
+    delivery on any channel. Non-blocking FAIL/PENDING items are
+    cosmetic: they never withhold, but they are named in the
+    delivery disclosure, never silently dropped.
+    """
+    blocking = gate_failure_items(items or [])
+    cosmetic = [it for it in (items or [])
+                if not it.get("blocking")
+                and it.get("status") in ("FAIL", "PENDING")]
+    cosmetic.sort(key=lambda it: str(it.get("id", "")))
+    return {"withhold": bool(blocking), "blocking": blocking,
+            "cosmetic": cosmetic}
+
+
+def cosmetic_disclosure(items):
+    """One board-visible line naming cosmetic failures, or None."""
+    cosmetic = delivery_decision(items)["cosmetic"]
+    if not cosmetic:
+        return None
+    return ("Cosmetic checklist failures disclosed (non-blocking, "
+            "board not withheld for these): "
+            + "; ".join(f"{it.get('id')} {it.get('status')}"
+                        for it in cosmetic))
+
+
 def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
                         summary=None, checklist_path=None,
                         generated_at_utc=None, fix_note=None):

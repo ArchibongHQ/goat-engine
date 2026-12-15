@@ -44,7 +44,12 @@ fault, on any of:
       override without a reason is not an override. No recorded release
       is a SKIP, never a PASS;
   (i) determinism probe: the manifest digest is computed twice over
-      canonically ordered names and must agree byte for byte.
+      canonically ordered names and must agree byte for byte;
+  (j) booking-gate manifest (15 Dec 2026 audit slice 3): slip_gate.py
+      and the other booking/delivery gate modules must be NAMED in
+      gate_modules_manifest.json and present in repo and live (and in
+      a synced run folder). Absent means booking is refused, never
+      proceeded ungated and copied in after codes are minted.
 
 Fast, no network, no booking, no live mutation: every check is a local
 file read, hash, or import in a subprocess. Exit 0 only when every
@@ -77,6 +82,12 @@ F263_MODULES = ["engine.goat_verifier", "xg_fetcher", "run_manifest",
 # documented example code and is the only allowed literal.
 SHARE_CODE_RE = re.compile(r"\b(?=[A-Z0-9]*[0-9])(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6}\b")
 SHARE_CODE_ALLOWLIST = {"ABC123"}
+# Booking/delivery gate modules that must be in the manifest and on
+# disk before any booking (15 Dec 2026: slip_gate.py was absent at
+# booking and from the manifest, copied in after codes minted).
+BOOKING_GATE_MODULES = ("slip_gate.py", "doctrine.py",
+                        "slip_eligibility.py",
+                        "create_whatsapp_jobs.py", "withheld_page.py")
 
 
 def load_json(path):
@@ -573,6 +584,38 @@ def record_release(repo_dir, live_dir):
     return path, record
 
 
+def check_booking_gate_manifest(repo_dir, live_dir, run_dir=None):
+    """(j) booking gate modules named in manifest and present."""
+    c = Check("(j) booking-gate manifest (slip_gate present)")
+    try:
+        manifest = load_json(os.path.join(
+            repo_dir, "gate_modules_manifest.json"))
+        names = set(manifest.get("modules", [])) | set(
+            manifest.get("import_closure", []))
+    except (OSError, ValueError) as e:
+        c.fail(f"cannot load manifest: {e}; booking refused")
+        return c
+    for name in BOOKING_GATE_MODULES:
+        if name not in names:
+            c.fail(f"{name} absent from gate_modules_manifest.json "
+                   "-- booking refused until it is named and synced")
+        for label, d in (("repo", repo_dir), ("live", live_dir)):
+            if d and not os.path.isfile(os.path.join(d, name)):
+                c.fail(f"{label} dir missing {name} -- booking refused")
+    if run_dir and os.path.isdir(run_dir):
+        synced = [n for n in BOOKING_GATE_MODULES if os.path.isfile(
+            os.path.join(run_dir, n))]
+        # A run folder with SOME gate modules but no slip_gate is the
+        # 15 Dec shape; a wholly unsynced folder defers to sync.
+        if synced and "slip_gate.py" not in synced:
+            c.fail("run folder synced without slip_gate.py -- "
+                   "booking refused; re-run sync_run_folder.py")
+    if c.status == "PASS":
+        c.note("slip_gate.py and booking gate modules named in "
+               "manifest and present")
+    return c
+
+
 def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
             env=None):
     repo_dir = repo_dir or HERE
@@ -586,6 +629,7 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
         check_release_sha(repo_dir, live_dir, run_dir, env=env),
         check_determinism(repo_dir, live_dir),
         check_hypothesis_registry(repo_dir, live_dir),
+        check_booking_gate_manifest(repo_dir, live_dir, run_dir),
     ]
     if with_suite:
         checks.append(check_suite(repo_dir))

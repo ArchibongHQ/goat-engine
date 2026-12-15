@@ -91,23 +91,23 @@ class TestGate(unittest.TestCase):
         self.assertEqual(rec["renamed_name"], "2.07 odds")
 
     def test_family_cap_hook_only_when_configured(self):
-        legs = [ah_leg(f"e{i}") for i in range(3)] + [leg("e9")]
+        # Slice 3 (15 Dec 2026): the 35% family/handicap cap is now
+        # the default on general slips, configured or not.
+        legs = [ah_leg(f"e{i}") for i in range(8)] + [leg("e9"), leg("e10")]
         rec = slip_gate.validate_post_backfill(
-            "defensible_10", legs, requested=4, cfg=CFG)
-        self.assertTrue(rec["ok"])  # no cap configured: no limit
+            "defensible_10", legs, requested=10, cfg=CFG)
+        self.assertFalse(rec["ok"])
         cfg = json.loads(json.dumps(CFG))
         cfg["global"]["family_cap"] = {"asian_handicap": 0.5}
         rec = slip_gate.validate_post_backfill(
-            "defensible_10", legs, requested=4, cfg=cfg)
+            "defensible_10", legs, requested=10, cfg=cfg)
         self.assertFalse(rec["ok"])
         self.assertIn("family cap", "; ".join(rec["violations"]))
         kept, removed, rec = slip_gate.enforce_post_backfill(
-            "defensible_10", legs, requested=4, cfg=cfg)
-        self.assertTrue(rec["ok"])
-        # 3/4 AH -> remove one is 2/3, still over: two removals to 1/2.
-        self.assertEqual([r for _l, r in removed],
-                         ["family_cap", "family_cap"])
-
+            "defensible_10", legs, requested=10, cfg=cfg)
+        self.assertTrue(rec["ok"], rec)
+        self.assertTrue(removed)
+        self.assertEqual({r for _l, r in removed}, {"handicap_cap"})
 
 class TestOverlap(unittest.TestCase):
     def test_defensible_subset_violates_and_trims_to_cap(self):

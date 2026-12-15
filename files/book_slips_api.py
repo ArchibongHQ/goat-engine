@@ -130,9 +130,10 @@ except ImportError:
     except ImportError:
         _slip_builder_mod = None
 
-# F-311 (board audit Finding 3): one retry for a fetch-failed leg +
-# named booking-drop notes for the delivered board. Guarded like the
-# modules above: if absent, booking proceeds exactly as before.
+# F-311 (board audit Finding 3): post-backfill slip gate. Slice 3
+# (15 Dec 2026 audit): FAIL CLOSED. slip_gate was absent at booking
+# on 15 Dec and copied in after codes minted; booking now refuses
+# when the gate module is absent (require_slip_gate).
 try:
     import slip_gate as _slip_gate_mod
 except ImportError:
@@ -1110,9 +1111,18 @@ def backfill_pool_for_category(category, verdicts, cfg,
 
 
 
-def _definition_predicate(category, cfg):
+def require_slip_gate():
+    """Refuse booking when the post-backfill gate is absent."""
     if _slip_gate_mod is None:
-        return None
+        raise RuntimeError(
+            "slip_gate module absent -- booking refused; sync the "
+            "gate modules (gate_modules_manifest.json) into the run "
+            "folder and re-run preflight before booking")
+    return _slip_gate_mod
+
+
+def _definition_predicate(category, cfg):
+    require_slip_gate()
     return lambda cand: _slip_gate_mod.leg_definition_ok(
         category, cand, cfg)
 
@@ -1135,15 +1145,12 @@ def apply_post_backfill_gate(final_slip_legs, slip_backfill, slips,
     Definition, requested leg-count cap, family-cap hook and band
     rename per slip, then the Defensible overlap cap across slips.
     Violating legs are removed (recorded as post_backfill_gate
-    drops) so the slip ships short/renamed, never definition-broken
-    or over-filled. Returns the extra drop instances. No-op record
-    when the gate module is absent (booking must not block on it),
-    but the absence is printed, never silent."""
+    drops) so the slip ships short/renamed, never definition-broken,
+    over-filled, over a family/handicap cap, or over its band
+    ceiling. Returns the extra drop instances. Raises when the gate
+    module is absent: booking refuses ungated (slice 3)."""
     extra = []
-    if _slip_gate_mod is None:
-        print("post-backfill gate: slip_gate module absent — "
-              "final compositions NOT re-validated")
-        return extra
+    require_slip_gate()
     for slip in slips:
         name = slip.get("name") or "?"
         if name in NEVER_REBOOK:
@@ -1168,6 +1175,8 @@ def apply_post_backfill_gate(final_slip_legs, slip_backfill, slips,
             info["shortfall"] = ((info.get("shortfall") + "; ")
                                  if info.get("shortfall") else "") + note
             print(f"post-backfill gate {name}: {note}")
+        if record.get("shortfall") and not info.get("shortfall"):
+            info["shortfall"] = record["shortfall"]
         if record.get("renamed_name"):
             print(f"post-backfill gate {name}: band missed at "
                   f"{record['total_odds']} — renamed "
@@ -1198,6 +1207,8 @@ def apply_post_backfill_gate(final_slip_legs, slip_backfill, slips,
         if isinstance(info.get("gate"), dict):
             info["gate"]["overlap_removed"] = len(removed)
             info["gate"]["legs"] = len(kept)
+            if not info["gate"].get("shortfall"):
+                info["gate"]["shortfall"] = note
         print(f"post-backfill gate {name}: {note}")
     return extra
 
@@ -1396,6 +1407,7 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
         "_outcome": want_out,
         "_market_id": bound_mid,
         "_analysed_odds": leg.get("odds"),
+        "_market_family": leg.get("market_family"),
         # F-351: mint re-check uses the LIVE start when known, so a
         # fixture whose live estimate moved inside the buffer drops
         # (and backfills) instead of booking into kickoff.
@@ -2097,6 +2109,11 @@ def main():
                     help="TEST ONLY: hold the booking lock this many "
                     "seconds after acquiring it, then exit")
     args = ap.parse_args()
+    if args.book or args.dry_run:
+        try:
+            require_slip_gate()
+        except RuntimeError as e:
+            ap.exit(2, f"book_slips_api: {e}\n")
     if args.run_dir:
         run_dir = args.run_dir
     else:
@@ -2644,6 +2661,9 @@ def main():
                 else:
                     sels.append(sel)
                     pairs.append((leg, sel))
+            if len(pairs) < _requested and not _shortfall:
+                _shortfall = (f"shortfall: ships {len(pairs)}/"
+                              f"{_requested} legs after booking drops")
             if not sels:
                 # F-245: a slip whose every leg vanished at booking is
                 # a faithful drop, not a booking failure: the legs are
@@ -2908,6 +2928,8 @@ def main():
                                      "bound_outcome_id": s["outcomeId"],
                                      "bound_odds": s["odds"],
                                      "analysed_odds": s["_analysed_odds"],
+                                     "market_family":
+                                         s.get("_market_family"),
                                      # F5c: keep/reprice record when the
                                      # re-price ran; None when no context
                                      # was supplied (fail-open booking).

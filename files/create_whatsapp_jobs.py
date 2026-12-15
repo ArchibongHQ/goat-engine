@@ -71,6 +71,10 @@ from datetime import date
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import booking_links
+try:
+    import withheld_page as _withheld_page
+except ImportError:  # fail closed in create()
+    _withheld_page = None
 DEFAULT_CRONS_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
 WHATSAPP_CHAT_ID = "63900d8c-9e95-41f7-9cae-791f1141a763"
@@ -377,6 +381,10 @@ def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
     if note:
         head = note + "\n\n" + head
     report_path = display_copy(run_dir, date_str, "report.html", "Punter Report")
+    _decision, _err = checklist_delivery_decision(run_dir)
+    if _decision and _decision["cosmetic"]:
+        head += "\n" + _withheld_page.cosmetic_disclosure(
+            _decision["cosmetic"])
     text = (head + "\n\nSlips (SportyBet code and load link for each "
             "slip — the codes are verified):\n"
             + "\n".join(lines))
@@ -500,6 +508,27 @@ def write_job_specs(run_dir, date_str, jobs):
     return path
 
 
+def checklist_delivery_decision(run_dir):
+    """(decision, error): blocking FAIL withholds hard (slice 3).
+
+    No checklist.json yet is not a pass for a board delivery: the
+    checklist runs before delivery, so its absence refuses. A
+    corrupt checklist refuses too. Cosmetic failures ride in the
+    decision for disclosure.
+    """
+    if _withheld_page is None:
+        return None, "withheld_page module absent; delivery refused"
+    path = os.path.join(run_dir, "checklist.json")
+    if not os.path.exists(path):
+        return None, ("checklist.json absent in run folder; delivery "
+                      "refused until run_checklist.py --final passes")
+    try:
+        items = load_json(path).get("items") or []
+    except (OSError, ValueError) as e:
+        return None, f"checklist.json unreadable ({e}); delivery refused"
+    return _withheld_page.delivery_decision(items), None
+
+
 def create(args):
     run_dir = args.run_dir
     date_str = args.date or os.path.basename(os.path.normpath(run_dir))
@@ -510,6 +539,19 @@ def create(args):
         print(f"create_whatsapp_jobs: cannot determine a YYYY-MM-DD date "
               f"from run dir {run_dir!r} (pass --date)", file=sys.stderr)
         return 1
+    decision, error = checklist_delivery_decision(run_dir)
+    if error or (decision and decision["withhold"]):
+        why = error or ("blocking checklist failure(s): " + ", ".join(
+            f"{i.get('id')} {i.get('status')}"
+            for i in decision["blocking"]))
+        print(f"create_whatsapp_jobs: WITHHELD -- {why}; no WhatsApp "
+              "jobs created, board not delivered", file=sys.stderr)
+        return 3
+    if decision and decision["cosmetic"]:
+        print("create_whatsapp_jobs: "
+              + _withheld_page.cosmetic_disclosure(
+                  decision["cosmetic"] + decision["blocking"]),
+              file=sys.stderr)
     board_at = args.board_at or f"{date_str}T06:10:00"
     fx_at = args.fixtures_at or f"{date_str}T07:15:00"
     board_id = f"goat-board-whatsapp-{date_str}"

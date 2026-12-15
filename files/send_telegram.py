@@ -52,6 +52,10 @@ import goat_env
 # ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
 # Lives beside this file in the goal files dir; stdlib only.
 import delivery_ledger as dl
+try:
+    import withheld_page as _withheld_page
+except ImportError:
+    _withheld_page = None
 
 API_TEMPLATE = "https://api.telegram.org/bot{}/"
 CHAT_FILE = os.path.expanduser(
@@ -686,6 +690,10 @@ def main(argv):
                    help="attach an inline keyboard: path to a JSON file "
                         "with {\"inline_keyboard\": [[...]]}; attached to "
                         "the first chunk only (board v2, 4 Dec 2026)")
+    p.add_argument("--run-dir", default=None,
+                   help="run folder holding checklist.json for the "
+                        "blocking-FAIL withheld gate (default: beside "
+                        "--file)")
     p.add_argument("--ledger-override", default=None, metavar="NOTE",
                    help="authorised ledger override: re-send even though "
                         "this run-date/artifact already shows SENT. The "
@@ -705,6 +713,10 @@ def main(argv):
     p.add_argument("--ledger", default=dl.DEFAULT_LEDGER_PATH)
     p.add_argument("--run-date", default=None,
                    help="run date YYYY-MM-DD (default: today in Africa/Lagos)")
+    p.add_argument("--run-dir", default=None,
+                   help="run folder holding checklist.json for the "
+                        "blocking-FAIL withheld gate (default: beside "
+                        "--file)")
     p.add_argument("--ledger-override", default=None, metavar="NOTE",
                    help="authorised ledger override (see send-text): "
                         "re-send an already-SENT report, recording the "
@@ -713,6 +725,43 @@ def main(argv):
     p.set_defaults(func=cmd_send_document)
 
     args = parser.parse_args(argv)
+    # Slice 3: blocking checklist FAIL withholds hard on Telegram
+    # too; cosmetic failures are disclosed, never withholding.
+    # Withheld/notice artifacts are exempt: the WITHHELD page itself
+    # must still send. The checklist is read from --run-dir when
+    # given, else beside the file being sent, when present.
+    if getattr(args, "command", None) in ("send-text", "send-document"):
+        artifact = str(getattr(args, "artifact", "") or "")
+        fname = os.path.basename(getattr(args, "file", "") or "")
+        if "withheld" not in artifact and "withheld" not in fname:
+            run_dir = getattr(args, "run_dir", None) or os.path.dirname(
+                os.path.abspath(args.file))
+            checklist = os.path.join(run_dir, "checklist.json")
+            if os.path.exists(checklist):
+                if _withheld_page is None:
+                    print("send_telegram: WITHHELD -- withheld_page "
+                          "module absent; delivery refused",
+                          file=sys.stderr)
+                    return 3
+                try:
+                    items = json.load(open(checklist)).get("items") or []
+                except (OSError, ValueError) as e:
+                    print(f"send_telegram: WITHHELD -- checklist "
+                          f"unreadable ({e}); delivery refused",
+                          file=sys.stderr)
+                    return 3
+                decision = _withheld_page.delivery_decision(items)
+                if decision["withhold"]:
+                    print("send_telegram: WITHHELD -- blocking "
+                          "checklist failure(s): " + ", ".join(
+                              f"{i.get('id')} {i.get('status')}"
+                              for i in decision["blocking"])
+                          + "; board not delivered", file=sys.stderr)
+                    return 3
+                if decision["cosmetic"]:
+                    print("send_telegram: " + _withheld_page
+                          .cosmetic_disclosure(decision["cosmetic"]),
+                          file=sys.stderr)
     try:
         return args.func(args)
     except TelegramError as exc:
