@@ -3211,7 +3211,8 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
     leg = {
         "eventId": r["eventId"],
         "home": r.get("home"), "away": r.get("away"),
-        "league": r.get("league"), "level": v.get("level"),
+        "league": r.get("league"), "country": r.get("country"),
+        "level": v.get("level"),
         "kickoff_wat": v.get("kickoff_wat"),
         "verdict": "SELECTION",
         "market": "Over/Under", "market_id": "18",
@@ -3877,19 +3878,42 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                 weights=_gr.get("weights") or None),
             len(ranked),
             max_per_league=int(_gr.get("max_per_league") or 2))
+        # Peter 15 Dec: measured-low leagues are excluded from
+        # three_odds/goal_rush unless strong fixture evidence;
+        # kept only as fill when exclusion would leave <3 legs.
+        def _low_excluded(r):
+            return (_goals_rich.priority(r)[0] == 4
+                    and not (r.get("market_band") == "A"
+                             and (r.get("lam_book") or 0) >= 3.0))
+        _kept = [r for r in _shadow_ranked if not _low_excluded(r)]
+        if len(_kept) >= 3 and len(_kept) < len(_shadow_ranked):
+            notes.append(
+                "goals-rich measured-low excluded: %d leg(s) %s "
+                "(fill only if pool would fall below 3)"
+                % (len(_shadow_ranked) - len(_kept),
+                   [r.get("eventId") for r in _shadow_ranked
+                    if _low_excluded(r)]))
+            _shadow_ranked = _kept
         _shadow_legs = _tier1_accumulate(_shadow_ranked, build)["legs"]
         _mode = ("promoted" if _goals_rich_promoted(
             _gr, cat["name"]) else "shadow")
+        _prio = {}
+        for r in ranked:
+            _lbl = _goals_rich.priority(r)[1]
+            _prio[_lbl] = _prio.get(_lbl, 0) + 1
         notes.append(
             "goals-rich %s (F-352): pool %d, bonused %d; would-be "
-            "%s legs %s; ranking-only bonus inside penalty "
-            "tier, max %d/league relax, c_hat/probability/EV unchanged"
+            "%s legs %s; priority-first classes %s (unmeasured/"
+            "measured-low fill only after priority+strong, reason "
+            "stamped per leg); max %d/league relax, "
+            "c_hat/probability/EV unchanged"
             % (_mode, len(ranked),
                sum(1 for r in ranked
                    if _goals_rich.bonus("three_odds", r,
                                         weights=_gr.get("weights"))),
                cat["name"],
                [r.get("eventId") for r in _shadow_legs],
+               _prio,
                int(_gr.get("max_per_league") or 2)))
         if _mode == "promoted":
             # P0-6 harm feed: pair shipped (with goals-rich) legs

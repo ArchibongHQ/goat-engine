@@ -474,6 +474,7 @@ def rate_fixture(event, verdict, enrichment, league_table):
         "eventId": eid,
         "home": event.get("home"), "away": event.get("away"),
         "league": event.get("league"),
+        "country": event.get("category_name") or event.get("country"),
         "division": division, "league_key": league_key,
         "league_mean_total": round(league_mean, 2),
         "league_over15_prior": round(league_prior, 3),
