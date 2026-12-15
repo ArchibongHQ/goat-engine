@@ -522,6 +522,12 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             stats["stale_cache"] = stats.get("stale_cache", 0) + 1
         if not _payload_usable(payload):
             stats["failed"] += 1
+            if verdict.get("verdict") == "SELECTION":
+                # A failed fetch must not leave a stale snapshot
+                # stamp looking priced (R32 mixed snapshot, 15 Dec).
+                verdict["needs_odds_refresh"] = True
+                verdict.pop("odds_snapshot_id", None)
+                verdict.pop("odds_snapshot_carried", None)
             if base_pace:
                 current_pace = min(5.0, max(current_pace * 2,
                                             base_pace, 0.5))

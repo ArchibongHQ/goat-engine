@@ -257,5 +257,20 @@ class TestRefreshSnapshotCarry(unittest.TestCase):
         self.assertFalse(v.get("odds_snapshot_carried"))
 
 
+class TestRefreshFailedMarksPending(unittest.TestCase):
+    def test_failed_fetch_clears_snapshot_and_marks_needs(self):
+        import refresh_selection_odds as r
+        v = {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "market": "Over/Under", "outcome": "Over 1.5",
+             "specifier": "total=1.5", "odds": 1.5,
+             "odds_snapshot_id": "snap-old",
+             "odds_check": {"checked_at": "2026-12-14T21:00:00Z"}}
+        stats = r.refresh([v], lambda eid: None, pace=0,
+                          now_fn=lambda: "2026-12-15T16:00:00Z")
+        self.assertEqual(stats["failed"], 1)
+        self.assertEqual(stats["pending_needs"], 1)
+        self.assertTrue(v["needs_odds_refresh"])
+        self.assertNotIn("odds_snapshot_id", v)
+
 if __name__ == "__main__":
     unittest.main()
