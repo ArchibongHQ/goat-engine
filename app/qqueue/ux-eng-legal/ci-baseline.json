@@ -1,0 +1,5 @@
+{
+  "baseline": [],
+  "owner": "unassigned",
+  "note": "Add known failures with owner and date. CI fails on new failures only."
+}

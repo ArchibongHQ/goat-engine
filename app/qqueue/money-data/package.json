@@ -1,0 +1,1 @@
+{"description":"GOAT AI Q-queue slice 2, Money and Data Q22-Q44. Local only, placeholders gated.","engines":{"node":">=22 <27"},"name":"@goat-ai/qqueue-money-data","private":true,"scripts":{"test":"node --test test/*.test.mjs"},"type":"module","version":"0.1.0"}

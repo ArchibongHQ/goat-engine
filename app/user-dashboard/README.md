@@ -1,0 +1,83 @@
+# GOAT AI user dashboard (local beta)
+
+Standalone subscriber dashboard, built and tested locally end to end.
+No hosting, no domain, no real money, no subscriber data, no new
+dependencies. Vendor keys plug in through env at deploy, never in code.
+Board feed, Telegram bot, screenshot OCR, X import and live scores are
+honest placeholders. Everything that can run locally for real does.
+
+## Run
+
+```bash
+cd app/user-dashboard
+node server.mjs                    # http://127.0.0.1:8790
+node --test test/*.test.mjs        # tests
+```
+
+## Screens
+
+- Reports by tier: early report, daily board, all fixtures, 2, 3 and 5
+  odds, Goal Rush, specialist, corners (shadow, flag OFF, never ships),
+  Feeling Lucky, Free Trial pick. Tier preview is local only and grants
+  nothing. Real entitlement comes from the signed payment webhook in
+  the public app.
+- Slip codes: save your own code or typed legs, bookmaker compulsory,
+  copy button on every saved code. Board codes land here once the board
+  feed is wired. No code is ever invented.
+- Feeling Lucky: once daily from the real board. Locally it shows no
+  code and says why.
+- Board feed: empty honest state with the tiered delivery shape ready.
+- Ticket tools: typed picks parser with per-line errors, split slip
+  with balanced parts and even stake, edit or swap a market with odds
+  movement, reshape to a target combined odds, strategy search over the
+  local catalogue, priority queue ordered by tier then first in first
+  out. Screenshot import and X import check the input shape and say the
+  provider is not connected. No legs are guessed.
+- Live scores: provider not connected, empty, nothing invented.
+- Scored performance: empty until scored entries exist, then hit rate
+  against claimed confidence, calibration gap and Brier score.
+- History: every local action, timestamped in WAT.
+- Subscription: query and conversion meters with reset at Lagos
+  midnight, chat delay, support window, queue rank, decided prices.
+- Profile: display name, email, founding badge slot. The founding
+  cohort of 50 is a beta gate, so no badge is granted locally.
+- Settings: board alerts, Feeling Lucky alerts, email digest, language.
+  Timezone fixed to Africa/Lagos.
+- Telegram link: /link flow shape with a 10 minute code and confirm
+  step. Same account, tier and quotas once the bot is connected.
+- Community: placeholder until the founding cohort opens. No member
+  count, posts or wins invented.
+- Responsible betting: pause 1 to 90 days, self-exclude 6, 12 or 60
+  months with a confirm phrase, spend limits where lowering applies at
+  once and raising waits 24 hours, full data export as JSON, delete
+  account with a DELETE confirm. Paused or excluded accounts keep
+  export, delete, help and responsible controls, and lose reports,
+  slips, tools and queue. A pause or exclusion cannot be shortened.
+- Help and account menu on every screen.
+
+## API
+
+- `GET /health`, `GET /api/dashboard`, `GET /api/tiers`,
+  `GET /api/reports?tier=`, `GET /api/board-feed`,
+  `GET /api/feeling-lucky`, `GET /api/live-scores`,
+  `GET /api/community`, `GET /api/performance`,
+  `GET /api/strategies?q=&risk=`
+- `POST /api/responsible/pause`, `/api/responsible/self-exclude`,
+  `/api/responsible/limits`, `/api/responsible/check-spend`
+- `POST /api/account/export`, `/api/account/delete`
+- `POST /api/profile`, `/api/settings`, `/api/tier-preview`
+- `POST /api/telegram/link-start`, `/api/telegram/link-confirm`
+- `POST /api/slips`, `/api/tools/split`, `/api/tools/edit-swap`,
+  `/api/tools/reshape`, `/api/tools/typed-picks`,
+  `/api/tools/screenshot-import`, `/api/tools/x-import`
+- `POST /api/performance/record`, `/api/queue/enqueue`
+
+Validation fails closed with a named reason. Ticket tool use counts
+against the daily meters.
+
+## Launch gates remaining
+
+Rebrand name, then logo, CAC registration, board feed wiring, Telegram
+bot connection, Clerk and Neon wiring, Paystack and Bachs live keys,
+scores and OCR providers, founding cohort, hosting. Each plugs into
+the routes already wired and tested here.
