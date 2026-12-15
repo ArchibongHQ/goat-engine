@@ -1,0 +1,348 @@
+"""Backfill / themed-leg parity gate (15 Dec 2026 board audit, slice 2).
+
+Root cause class on the 15 Dec board: themed-slip family_best_line
+legs and booking backfill legs bypassed the verdict gates. A themed
+leg bet the opposite side from the engine verdict on the same
+fixture (Alvechurch), a DNB leg carried no lower-bound or
+calibration fields and was never repriced after shortening
+(Peterborough), and a c_hat 0.0 pick shipped as Lottery backfill
+(Real Zaragoza). Backfill legs carried no EV fields at all, so the
+shipped clean status was unverifiable.
+
+Parity rule: a shipped leg that is not the fixture's verdict
+selection must carry a parity record proving, for THAT leg:
+- direction agrees with the verdict and the story pick (side sets
+  must nest; Draw-or-Away against Home-or-Draw disagrees);
+- lb_ev and calibration fields are present, computed for the leg
+  (never inherited from the verdict pick);
+- lb_ev / EV are repriced at the bound odds when booking binds a
+  different price than analysed;
+- c_hat clears the floor (a 0 percent confidence leg never ships);
+- evidence clears the floor (SUPPORTED or WEAKLY_SUPPORTED;
+  UNVERIFIABLE / NOT_SUPPORTED / missing fails parity).
+
+Clean-slip rule (same slice): a clean (non-Lottery) slip excludes
+negative-lb_ev legs, and legs whose lb_ev is missing (unverifiable
+is not clean). The Lottery ticket keeps them, labelled on its face
+as negative lb_ev with no edge claimed.
+
+Pure module, no I/O: slip_builder, book_slips_api, slip_gate and
+validate_board all judge the same legs by the same rules.
+"""
+import math
+import re
+
+LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
+# Already-booked record slips: legs cannot be unbooked at build time,
+# so they are labelled, not filtered. They still face the shipped
+# audit as labelled, never as clean.
+# Clean slips are the quality slips presented as defensible picks:
+# they exclude negative-lb_ev legs outright. Accumulator, band,
+# Tier 1 calibrated-pool and NONSENIOR slips are labelled products
+# (like the Lottery): they keep negative-lb_ev legs only under a
+# face label naming the count, never as clean. Overnight is an
+# already-booked record, labelled for the same reason. Unknown or
+# custom categories are not judged clean: their definition is
+# unknown, so the gate cannot call them clean or dirty.
+CLEAN_CATEGORIES = frozenset({
+    "top_5", "defensible_10", "match_result_10", "halves_10",
+    "corners_10", "xg_10"})
+LABEL_ONLY_CATEGORIES = frozenset({
+    "lottery_ticket", "overnight", "three_odds", "goal_rush",
+    "hundred_odds", "thousand_odds", "twenty_thousand_odds",
+    "nonsenior"})
+C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
+EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
+
+
+def _num(x):
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return float(x)
+
+
+def _pct(x):
+    """Percent-or-fraction probability as a fraction, or None."""
+    n = _num(x)
+    if n is None:
+        return None
+    return n / 100.0 if n > 1.0 else n
+
+
+def direction_sides(market, outcome):
+    """Side set {home, away, draw} a market/outcome backs.
+
+    Goals/BTTS/totals outcomes carry no side (empty set): they cannot
+    disagree with a side verdict. Double-chance sets keep both sides
+    so Home-or-Draw vs Draw-or-Away is a disagreement, not an
+    overlap pass."""
+    text = "%s %s" % (market or "", outcome or "")
+    low = text.lower()
+    sides = set()
+    if re.search(r"\bhome\b", low):
+        sides.add("home")
+    if re.search(r"\baway\b", low):
+        sides.add("away")
+    if re.search(r"\bdraw\b", low):
+        sides.add("draw")
+    out = str(outcome or "").strip()
+    if out in ("1", "X", "2", "1X", "X2", "12"):
+        sides |= {"1": {"home"}, "X": {"draw"}, "2": {"away"},
+                  "1X": {"home", "draw"}, "X2": {"draw", "away"},
+                  "12": {"home", "away"}}[out]
+    return sides
+
+
+def _sides_agree(a, b):
+    if not a or not b:
+        return True
+    return a <= b or b <= a
+
+
+def direction_agrees(leg, verdict):
+    """(agree, detail) for a leg against verdict + story direction."""
+    leg_sides = direction_sides(leg.get("market"), leg.get("outcome"))
+    verdict_sides = direction_sides(
+        (verdict or {}).get("market"), (verdict or {}).get("outcome"))
+    story = (verdict or {}).get("story_pick") or {}
+    story_sides = direction_sides(story.get("market"),
+                                  story.get("outcome"))
+    reasons = []
+    if not _sides_agree(leg_sides, verdict_sides):
+        reasons.append("direction_disagrees_verdict")
+    if not _sides_agree(leg_sides, story_sides):
+        reasons.append("direction_disagrees_story")
+    return (not reasons), {
+        "leg_sides": sorted(leg_sides),
+        "verdict_sides": sorted(verdict_sides),
+        "story_sides": sorted(story_sides),
+        "reasons": reasons,
+    }
+
+
+def compute_lb(leg, odds=None):
+    """Leg-specific lower-bound EV, mirroring p1_selector_shadow.
+
+    chance is the leg's own c_hat (else confidence), shrunk toward
+    the de-vigged implied probability with weight 0.7 when a fair
+    probability is recorded, sd from n=30 (widened on thin data),
+    lb = shrunk chance minus one sd, lb_ev = lb * odds - 1.
+    Returns {} when the leg carries no usable chance or odds: a
+    missing lb_ev is a parity failure, never a silent zero."""
+    chance = _pct(leg.get("c_hat"))
+    if chance is None:
+        chance = _pct(leg.get("confidence"))
+    price = _num(odds) or _num(leg.get("odds"))
+    if chance is None or not price or price <= 1.0:
+        return {}
+    fair = _pct(leg.get("implied_prob"))
+    if fair is not None:
+        p_shrunk = 0.7 * chance + 0.3 * fair
+        weight = 0.7
+    else:
+        p_shrunk, weight = chance, 1.0
+    sd = math.sqrt(max(p_shrunk * (1.0 - p_shrunk), 0.0) / 30.0)
+    if leg.get("thin_data"):
+        sd *= 1.25
+    lb = max(0.0, p_shrunk - sd)
+    return {"lb_chance": round(lb, 4),
+            "lb_ev": round(lb * price - 1.0, 4),
+            "lb_sd": round(sd, 4),
+            "lb_shrink_weight": weight,
+            "lb_rank_score": round(lb, 4)}
+
+
+def ensure_lb_fields(leg, odds=None):
+    """Stamp lb fields on a leg when missing or repricing.
+
+    An existing lb_ev at the analysed odds is kept when no bound
+    odds are given; a bound price always reprices, because a leg
+    shortened at booking (Peterborough 2.25 analysed, 2.10 bound)
+    must not ship on the analysed number."""
+    if odds is None and _num(leg.get("lb_ev")) is not None:
+        return leg
+    scored = compute_lb(leg, odds=odds)
+    for key, value in scored.items():
+        leg[key] = value
+    return leg
+
+
+def evidence_verdict_of(leg, verdict=None):
+    for src in (leg, verdict):
+        if not isinstance(src, dict):
+            continue
+        direct = src.get("evidence_verdict")
+        if direct:
+            return str(direct)
+        audit = ((src.get("goal_verifier") or {})
+                 .get("evidence_audit") or {})
+        if audit.get("verdict"):
+            return str(audit["verdict"])
+    return None
+
+
+def is_verdict_leg(leg, verdict):
+    """True when the leg IS the fixture's verdict selection."""
+    if not isinstance(leg, dict) or not isinstance(verdict, dict):
+        return False
+    sourced = str(leg.get("sourced_from") or "")
+    if sourced.startswith("family_best_line:") or sourced in (
+            "tier1_calibrated_pool", "totals_best_line", "backfill"):
+        return False
+    if str(leg.get("market_id") or "") and \
+            str(leg.get("market_id")) == str(verdict.get("market_id")) \
+            and str(leg.get("specifier") or "") == \
+            str(verdict.get("specifier") or "") \
+            and str(leg.get("outcome") or "") == \
+            str(verdict.get("outcome") or ""):
+        return True
+    return (leg.get("market") == verdict.get("market")
+            and leg.get("outcome") == verdict.get("outcome"))
+
+
+def stamp_parity(leg, verdict, bound_odds=None):
+    """Stamp calibration + lb fields and the parity record on a leg.
+
+    Returns the record. The leg ships only when record["ok"] (or on
+    the labelled Lottery, where a parity failure still never ships:
+    Zaragoza's c_hat 0 leg was Lottery backfill, and the floor is
+    the point)."""
+    reasons = []
+    if not isinstance(verdict, dict) or \
+            verdict.get("verdict") != "SELECTION":
+        reasons.append("verdict_absent")
+        verdict = verdict if isinstance(verdict, dict) else {}
+    # Calibration fields, leg-specific: c_hat is the leg's own
+    # calibrated confidence; confidence_calibrated is the same
+    # number (one probability truth), never a second claim.
+    c_hat = _num(leg.get("c_hat"))
+    if c_hat is None:
+        c_hat = _num(leg.get("confidence"))
+    if c_hat is None:
+        reasons.append("calibration_missing")
+    else:
+        leg["c_hat"] = c_hat
+        leg["confidence_calibrated"] = c_hat
+        leg.setdefault("calibration_basis", "leg_parity_c_hat")
+        for key in ("cal_rung", "cal_family", "cal_family_n",
+                    "cal_applied"):
+            if leg.get(key) is None and verdict.get(key) is not None:
+                leg[key] = verdict[key]
+        if c_hat <= C_HAT_FLOOR:
+            reasons.append("c_hat_floor")
+    analysed_odds = _num(leg.get("odds"))
+    price = _num(bound_odds) or analysed_odds
+    ensure_lb_fields(leg, odds=price)
+    if _num(leg.get("lb_ev")) is None:
+        reasons.append("lb_ev_missing")
+    agree, detail = direction_agrees(leg, verdict)
+    reasons.extend(detail["reasons"])
+    evidence = evidence_verdict_of(leg, verdict)
+    leg["evidence_verdict"] = evidence
+    if evidence not in EVIDENCE_FLOOR:
+        reasons.append("evidence_floor")
+    record = {
+        "ok": not reasons,
+        "reasons": reasons,
+        "direction_agree": agree,
+        "leg_sides": detail["leg_sides"],
+        "verdict_sides": detail["verdict_sides"],
+        "story_sides": detail["story_sides"],
+        "verdict_market": verdict.get("market"),
+        "verdict_outcome": verdict.get("outcome"),
+        "story_outcome": (verdict.get("story_pick") or {}).get(
+            "outcome"),
+        "c_hat": c_hat,
+        "lb_ev": _num(leg.get("lb_ev")),
+        "evidence_verdict": evidence,
+        "analysed_odds": analysed_odds,
+        "bound_odds": price,
+        "repriced": bool(bound_odds is not None and analysed_odds
+                         and abs(float(bound_odds) - analysed_odds)
+                         > 1e-9),
+        "sourced_from": leg.get("sourced_from"),
+    }
+    leg["parity"] = record
+    return record
+
+
+def clean_lb_ok(category, leg):
+    """True when a leg may sit on this slip under the lb_ev rule."""
+    if category not in CLEAN_CATEGORIES:
+        return True
+    lb_ev = _num((leg or {}).get("lb_ev"))
+    return lb_ev is not None and lb_ev >= 0
+
+
+def lottery_label(category, legs):
+    """Face label when a Lottery/record slip carries negative lb_ev."""
+    negative = [l for l in legs or []
+                if _num((l or {}).get("lb_ev")) is None
+                or _num(l.get("lb_ev")) < 0]
+    if not negative:
+        return None
+    name = "Lottery ticket" if category in LOTTERY_CATEGORIES \
+        else str(category)
+    return ("%s: %d of %d leg(s) negative lb_ev (or lb_ev missing), "
+            "labelled, no edge claimed"
+            % (name, len(negative), len(legs or [])))
+
+
+def apply_clean_lb_filter(category, legs):
+    """(kept, removed, label): clean slips drop negative/missing
+    lb_ev legs; Lottery and already-booked record slips keep them
+    under a face label."""
+    legs = list(legs or [])
+    if category not in CLEAN_CATEGORIES:
+        return legs, [], lottery_label(category, legs)
+    kept = [l for l in legs if clean_lb_ok(category, l)]
+    removed = [l for l in legs if not clean_lb_ok(category, l)]
+    return kept, removed, None
+
+
+def audit_shipped_legs(slips, verdicts):
+    """Violations for shipped slips: no shipped leg absent from the
+    verdicts without a passing parity record, no negative-lb_ev leg
+    on a clean slip, Lottery negative legs only under their label."""
+    by_id = {}
+    for v in verdicts or []:
+        if isinstance(v, dict) and v.get("eventId"):
+            by_id[str(v["eventId"])] = v
+    violations = []
+    for slip in slips or []:
+        if not isinstance(slip, dict):
+            continue
+        category = slip.get("category") or slip.get("name") or "?"
+        name = slip.get("name") or category
+        legs = slip.get("legs") or []
+        notes = " ".join(str(n) for n in slip.get("notes") or [])
+        label = lottery_label(category, legs)
+        if label and category in LABEL_ONLY_CATEGORIES and \
+                "negative lb_ev" not in notes:
+            violations.append(
+                "%s: negative lb_ev legs shipped without the Lottery "
+                "label" % name)
+        for leg in legs:
+            if not isinstance(leg, dict):
+                continue
+            match = "%s v %s" % (leg.get("home"), leg.get("away"))
+            verdict = by_id.get(str(leg.get("eventId") or ""))
+            if verdict is None:
+                violations.append(
+                    "%s: shipped leg %s has no verdict" % (name, match))
+                continue
+            if not is_verdict_leg(leg, verdict):
+                record = leg.get("parity") or {}
+                if not record.get("ok"):
+                    violations.append(
+                        "%s: shipped non-verdict leg %s %s %r lacks a "
+                        "passing parity record (%s)"
+                        % (name, match, leg.get("market"),
+                           leg.get("outcome"),
+                           ", ".join(record.get("reasons") or [])
+                           or "parity absent"))
+            if not clean_lb_ok(category, leg):
+                violations.append(
+                    "%s: clean slip ships negative/missing lb_ev leg "
+                    "%s (lb_ev=%s)" % (name, match, leg.get("lb_ev")))
+    return violations

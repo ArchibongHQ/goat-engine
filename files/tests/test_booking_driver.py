@@ -260,7 +260,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             "market_id": "5", "specifier": "",
             "outcome": pick_outcome, "odds": pick_odds,
             "raw_prob": 70.0, "combined_score": combined,
-            "confidence": 70, "implied_prob": 50.0, "value_edge": 5.0,
+            "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 50.0, "value_edge": 5.0,
             "thin_data": False, "early_pass_done": False,
             "pivoted": False,
             "score_breakdown": {"edge": 25, "confidence": 70, "data": 70,

@@ -409,11 +409,14 @@ class TestReplay(unittest.TestCase):
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
+        # Slice 2 (15 Dec audit): clean slips (defensible, match
+        # result, halves) exclude negative-lb_ev legs and ship
+        # empty on this legacy board; labelled slips unchanged.
         expected_counts = {"three_odds": 0, "hundred_odds": 31,
                            "thousand_odds": 40, "lottery_ticket": 40,
                            "twenty_thousand_odds": 40,
-                           "defensible_10": 10, "match_result_10": 10,
-                           "halves_10": 10, "corners_10": 0,
+                           "defensible_10": 0, "match_result_10": 0,
+                           "halves_10": 0, "corners_10": 0,
                            "xg_10": 0, "overnight": 0}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
@@ -451,7 +454,9 @@ class TestReplay(unittest.TestCase):
         self.assertLess(prod, 200.0)  # leading-digit band ceiling
         kept_ids = [v["eventId"] for v in kept["legs"]]
         dup = built["defensible_10"]
-        self.assertEqual(len(dup["legs"]), 10)
+        # Slice 2 clean-slip lb_ev gate: defensible ships empty
+        # on this legacy board rather than negative-lb_ev legs.
+        self.assertEqual(len(dup["legs"]), 0)
         self.assertNotIn("duplicate_of", dup)
         self.assertNotEqual({v["eventId"] for v in dup["legs"]},
                             set(kept_ids))
@@ -473,10 +478,10 @@ class TestReplay(unittest.TestCase):
         # slips reach their bands distinct from it, family slips
         # fill to 10 (corners_10 empty, flag OFF); nothing
         # dedup-empties.
-        expected_counts = {"three_odds": 0, "thousand_odds": 23,
+        expected_counts = {"three_odds": 0, "thousand_odds": 19,
                            "lottery_ticket": 40,
                            "twenty_thousand_odds": 29,
-                           "match_result_10": 10, "halves_10": 10,
+                           "match_result_10": 0, "halves_10": 0,
                            "corners_10": 0, "xg_10": 0, "overnight": 6}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)

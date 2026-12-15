@@ -26,6 +26,11 @@ the same final legs by the same rules:
 """
 from collections import Counter
 
+try:
+    import leg_parity as _parity
+except Exception:  # noqa: BLE001 - gate must not crash booking
+    _parity = None
+
 OVERLAP_CAP = 0.70
 OVERLAP_SLIP = "defensible_10"
 
@@ -164,6 +169,23 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                 f"definition: {_leg_market(leg)} "
                 f"{_leg_outcome(leg)!r} is not a {category} leg "
                 f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
+        if _parity is not None:
+            sourced = str((leg or {}).get("sourced_from") or "")
+            if sourced.startswith("family_best_line:") or sourced in (
+                    "tier1_calibrated_pool", "totals_best_line",
+                    "backfill"):
+                record = (leg or {}).get("parity") or {}
+                if not record.get("ok"):
+                    violations.append(
+                        f"parity: {_leg_market(leg)} "
+                        f"{_leg_outcome(leg)!r} lacks a passing parity "
+                        f"record ({', '.join(record.get('reasons') or []) or 'parity absent'}) "
+                        f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
+            if not _parity.clean_lb_ok(category, leg or {}):
+                violations.append(
+                    f"negative lb_ev: {_leg_market(leg)} "
+                    f"{_leg_outcome(leg)!r} on clean slip {category} "
+                    f"(lb_ev={(leg or {}).get('lb_ev')})")
     shares = {}
     if pairs:
         counts = Counter(str((leg or {}).get("market_family") or "")
@@ -186,6 +208,9 @@ def validate_post_backfill(category, legs, requested, cfg=None):
             "violations": violations, "legs": len(pairs),
             "requested": requested, "total_odds": total,
             "family_shares": shares, "renamed_name": renamed,
+            "lottery_label": (_parity.lottery_label(
+                category, [leg for leg, _ in pairs])
+                if _parity is not None else None),
             "band": list(band) if band else None}
 
 
@@ -204,10 +229,31 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     removed = []
     kept = []
     for pair in pairs:
-        if leg_definition_ok(category, pair[0], cfg):
-            kept.append(pair)
+        leg, sel = pair
+        # Reprice lb_ev at the bound odds before judging clean:
+        # a leg shortened at booking must not ship on analysed EV.
+        if _parity is not None and isinstance(leg, dict) and \
+                isinstance(sel, dict) and sel.get("odds"):
+            _parity.ensure_lb_fields(leg, odds=float(sel["odds"]))
+            if isinstance(leg.get("parity"), dict):
+                leg["parity"]["bound_odds"] = float(sel["odds"])
+                leg["parity"]["lb_ev"] = leg.get("lb_ev")
+                leg["parity"]["repriced"] = True
+        if not leg_definition_ok(category, leg, cfg):
+            removed.append((leg, "slip_definition"))
+        elif _parity is not None and (
+                str((leg or {}).get("sourced_from") or "").startswith(
+                    "family_best_line:")
+                or str((leg or {}).get("sourced_from") or "") in (
+                    "tier1_calibrated_pool", "totals_best_line",
+                    "backfill")) and not (
+                (leg or {}).get("parity") or {}).get("ok"):
+            removed.append((leg, "parity_fail"))
+        elif _parity is not None and not _parity.clean_lb_ok(
+                category, leg or {}):
+            removed.append((leg, "negative_lb_ev"))
         else:
-            removed.append((pair[0], "slip_definition"))
+            kept.append(pair)
     caps = family_cap_for(category, cfg)
     if caps and kept:
         changed = True
