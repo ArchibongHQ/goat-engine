@@ -210,7 +210,8 @@ class TestBoardRegressions(unittest.TestCase):
                         "category": "thousand_odds",
                         "combined_odds": 800.17, "hit_rate": 0.5,
                         "legs": [{"eventId": "e1"}, {"eventId": "e2"}]}]})
-        self.assertEqual(text.count("ABC123"), 1)
+        # One line: labelled code plus its load link (code twice).
+        self.assertEqual(text.count("SportyBet code: ABC123"), 1)
 
     def test_board04_bookkeeping_no_code(self):
         # Legs but no code and no unbooked marker: refuse, never

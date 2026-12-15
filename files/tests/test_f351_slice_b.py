@@ -361,8 +361,9 @@ class TestLedgerAndHeadings(unittest.TestCase):
                 with open(os.path.join(d, name), "w") as f:
                     json.dump(doc, f)
             text = telegram.build(d, date)
-        self.assertIn("51.46 odds — ABC123", text)
-        self.assertNotIn("100 odds — ABC123", text)
+        self.assertIn("51.46 odds — SportyBet code: ABC123 — Load: "
+                      "https://www.sportybet.com/ng/?shareCode=ABC123", text)
+        self.assertNotIn("100 odds — SportyBet code: ABC123", text)
 
     def test_report_slip_table_heading_uses_booked_name(self):
         import build_report
