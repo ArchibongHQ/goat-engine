@@ -872,6 +872,12 @@ def _no_market_or_data(v, cand_record=None):
         return "srl"
     if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
         return "kicked_off"
+    if v.get("no_bet_reason_code") == "no_markets":
+        # A fresh odds check proved the shipped market and every
+        # replacement gone (refresh mark_gone). Resurrecting from
+        # stale best_lines loops refresh/regate forever with
+        # needs_odds_refresh pending (15 Dec Barrow/Salisbury).
+        return "no_markets"
     # D-42 hard gate (15 Dec): a thin non-senior fixture stays
     # NO_BET. F-348 every-fixture assignment must not resurrect it
     # (15 Dec final board: 3 D-42 fixtures came back as selections

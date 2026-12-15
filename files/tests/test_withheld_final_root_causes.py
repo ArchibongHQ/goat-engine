@@ -134,6 +134,20 @@ class TestCHatZeroNeverShips(unittest.TestCase):
         self.assertEqual(bg.remaining_violations([v]), [])
 
 
+class TestNoMarketsNotResurrected(unittest.TestCase):
+    def test_fresh_no_markets_no_bet_stays_no_bet(self):
+        # Refresh proved the shipped market and every replacement
+        # gone in the fresh payload and coded no_markets; the
+        # regate must not resurrect it from stale best_lines, or
+        # refresh/regate loops forever with needs_odds_refresh.
+        v = verdict(no_bet_reason_code="no_markets",
+                    no_bet_reason="No bet (no_markets): shipped "
+                                  "market no longer offered.")
+        bg.apply_board_gate([v], {}, {})
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["no_bet_reason_code"], "no_markets")
+
+
 class TestR21NonSeniorThin(unittest.TestCase):
     def run_validator(self, verdicts):
         with tempfile.TemporaryDirectory() as d:
