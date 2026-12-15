@@ -340,6 +340,7 @@ class RefreshTest(unittest.TestCase):
         stats = refresh_mod.refresh(
             verdicts, fetch, date="2030-01-02",
             now_fn=lambda: "2030-01-02T00:00:00Z")
+        self.assertTrue(stats.pop("snapshot_id").startswith("snap-"))
         self.assertEqual(stats, {"selections": 3, "needs_odds_refresh": 0,
                                  "candidates": 0, "ok": 1, "gone": 1,
                                  "candidate_gone": 0, "rescued": 0,
