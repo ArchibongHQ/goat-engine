@@ -692,6 +692,30 @@ def main():
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
 
+    # R28b corners flag OFF (15 Dec 2026): no plain corners
+    # SELECTION at verdict level. Shadow-labelled corners
+    # (corners_shadow + corners_flag_off_shadow gate label) WARN;
+    # unlabelled corners FAIL, however clean the rest of the pick.
+    import os as _os
+    if str(_os.environ.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
+            not in ("1", "true", "yes"):
+        for _v in vs:
+            if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
+                continue
+            _fam = str(_v.get("market_family") or "").lower()
+            if _fam != "corners" and "corner" not in str(
+                    _v.get("market") or "").lower():
+                continue
+            _msg = ("R28b %s v %s (%s): corners selection %s %s while "
+                    "corners flag OFF" % (
+                        _v.get("home"), _v.get("away"), _v.get("eventId"),
+                        _v.get("market"), _v.get("outcome")))
+            if _v.get("corners_shadow") and \
+                    "corners_flag_off_shadow" in gate_labels_of(_v):
+                warns.append(_msg + " [shadow-labelled, never a slip leg]")
+            else:
+                fail(_msg + " [unlabelled corners verdict leak]")
+
     # R30 eligibility coherence (C-plus): every SELECTION is
     # slip-eligible; labels are penalty only and may ship in slips
     # with labels printed. slip_eligible=False is incoherent.
@@ -736,10 +760,14 @@ def main():
                 else:
                     fail(_msg + " [unlabelled violation]")
         _rates = _story_gate.board_rates(vs)
-        print("R29 story rates: exact %s/%s, aligned %s/%s, "
-              "self-check agree %s/%s"
+        print("R29 story rates: exact %s/%s, fallthrough-only %s, "
+              "aligned %s/%s, disagrees %s, pivoted %s "
+              "(unrecorded %s), self-check agree %s/%s"
               % (_rates["story_exact_match"], _rates["selections"],
+                 _rates.get("story_fallthrough_only"),
                  _rates["story_aligned"], _rates["selections"],
+                 _rates.get("story_disagrees"), _rates.get("pivoted"),
+                 _rates.get("pivoted_unrecorded"),
                  _rates["selfcheck_agree"], _rates["selections"]))
     except ImportError:
         fail("R29 story_gate.py unavailable — story gate cannot be "

@@ -239,6 +239,18 @@ def _cand_is_under(c):
                          c.get("family") or ref.get("family"))
 
 
+def _corners_flag_on(env=None):
+    import os as _os
+    src = _os.environ if env is None else env
+    return str(src.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
+        in ("1", "true", "yes")
+
+
+def _is_corners(market, family=None):
+    return (family or "").strip().lower() == "corners" or \
+        "corner" in str(market or "").lower()
+
+
 
 def _restamp_ev(v):
     """ev_value/negative_ev describe the SHIPPED pick: recompute
@@ -408,14 +420,21 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
             rep["no_candidates"] += 1
             continue
         unrestricted = max(pool, key=lambda c: c["combined_score"])
-        non_under_pool = [c for c in pool if not _cand_is_under(c)]
+        non_under_pool = [c for c in pool if not _cand_is_under(c)
+                          and (_corners_flag_on(env) or not _is_corners(
+                              c.get("market"), c.get("family")))]
         live_pick = {"market": v.get("market"), "outcome": v.get("outcome"),
                      "combined_score": v.get("combined_score"),
                      "odds": v.get("odds"), "confidence": v.get("confidence")}
         shadow_rows.extend(sb.build_shadow_rows(eid, date, pool, live_pick))
         if not non_under_pool:
             # No legal landing: keep the story pick; if it is Under,
-            # R17 FAILs honestly -- never silently allow.
+            # R17 FAILs honestly -- never silently allow. A kept
+            # corners pick while the flag is OFF is shadow-labelled.
+            if live and not _corners_flag_on(env) and _is_corners(
+                    v.get("market"), v.get("market_family")):
+                v["corners_shadow"] = True
+                rep["corners_shadow"] = rep.get("corners_shadow", 0) + 1
             rep["no_non_under"] += 1
             if live and is_under_pick(v.get("market"), v.get("outcome"),
                                       v.get("market_family")):
@@ -556,9 +575,25 @@ def apply_global_argmax(verdicts, cand_by_eid, events_by_id=None, date=None, env
                 _bg._label_selection(v, _bg.selection_violations(v))
             except Exception:
                 pass
-    n = max(1, sum(1 for v in verdicts if v.get("verdict") == "SELECTION"))
-    rep["story_exact_rate"] = round(rep["story_exact"] / n, 4)
-    rep["story_aligned_rate"] = round(rep["story_aligned"] / n, 4)
+    # Single source: story/pivot counts recomputed from the final
+    # verdicts, never the incremental assignment-time counters
+    # (later swaps made those drift from the shipped board).
+    try:
+        import metric_definitions as _md
+        _rates = _md.story_rates(verdicts)
+        rep["story_exact"] = _rates["story_exact_match"]
+        rep["story_aligned"] = _rates["story_aligned"]
+        rep["story_fallthrough_only"] = _rates["story_fallthrough_only"]
+        rep["story_disagrees"] = _rates["story_disagrees"]
+        rep["pivoted_final"] = _rates["pivoted"]
+        rep["pivoted_unrecorded"] = _rates["pivoted_unrecorded"]
+        rep["story_exact_rate"] = _rates["story_exact_match_rate"] or 0.0
+        rep["story_aligned_rate"] = _rates["story_aligned_rate"] or 0.0
+    except Exception:
+        n = max(1, sum(1 for v in verdicts
+                       if v.get("verdict") == "SELECTION"))
+        rep["story_exact_rate"] = round(rep["story_exact"] / n, 4)
+        rep["story_aligned_rate"] = round(rep["story_aligned"] / n, 4)
     return rep, shadow_rows, devig_records
 
 

@@ -2561,6 +2561,41 @@ def _payload_coverage_html(coverage):
             + "".join(rows) + "</tbody></table>" + decision_line)
 
 
+def xg_truth_line(verdicts, run_dir=None):
+    """Engine xG count and APWin shadow coverage, never blended.
+
+    15 Dec 2026: engine xG 0/105 selections while APWin shadow
+    covered 40.2% of teams (86/214) and 32.7% of fixtures with both
+    teams. Quoting 40.2% as xG coverage without the shadow label
+    would claim an engine input that does not exist."""
+    sels = [v for v in verdicts or [] if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"]
+    engine = sum(1 for v in sels
+                 if str(v.get("xg_kind") or "none").lower()
+                 not in ("", "none", "apwin", "shadow", "apwin_shadow")
+                 and str(v.get("xg_source") or "").lower() != "apwin")
+    line = "xG: engine xG %d/%d selections" % (engine, len(sels))
+    cov = None
+    try:
+        with open(os.path.join(run_dir or BASE,
+                               "apwin_xg_shadow.json")) as f:
+            cov = (json.load(f) or {}).get("coverage") or {}
+    except Exception:
+        cov = None
+    if cov:
+        line += ("; APWin shadow only: %s%% of teams (%s/%s), "
+                 "%s%% of fixtures with both teams (%s/%s); "
+                 "affects selections: no" % (
+                     cov.get("teams_pct"), cov.get("teams_covered"),
+                     cov.get("teams"), cov.get("fixtures_both_pct"),
+                     cov.get("fixtures_both_teams"),
+                     cov.get("fixtures")))
+    else:
+        line += ("; APWin shadow coverage not recorded in run "
+                 "folder; affects selections: no")
+    return line
+
+
 def ad_wiring_section(verdicts, slips, events, coverage=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
@@ -2570,19 +2605,18 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
     if data_honesty is not None:
         _r = data_honesty.board_rates(verdicts)
         parts.append(
-            "<p>Story exact-match %s/%s, story-aligned %s/%s, "
-            "self-check agree %s/%s "
-            "(contradicted %s) — %s.</p>" % (
+            "<p>Story exact-match %s/%s, fallthrough-only %s, "
+            "story-aligned %s/%s, disagrees %s, pivoted %s "
+            "(unrecorded %s), self-check agree %s/%s "
+            "(contradicted %s), %s.</p>" % (
                 _r["story_exact_match"], _r["selections"],
+                _r.get("story_fallthrough_only"),
                 _r.get("story_aligned"), _r["selections"],
+                _r.get("story_disagrees"), _r.get("pivoted"),
+                _r.get("pivoted_unrecorded"),
                 _r["selfcheck_agree"], _r["selections"],
                 _r["selfcheck_contradicted"], esc(_r["label"])))
-        _xg = {}
-        for _v in verdicts or []:
-            if _v.get("verdict") == "SELECTION":
-                _b = _v.get("xg_basis") or "engine xG: Not publicly available"
-                _xg[_b] = _xg.get(_b, 0) + 1
-        parts.append("<p>xG basis: %s</p>" % esc(str(_xg)))
+        parts.append("<p>%s</p>" % esc(xg_truth_line(verdicts)))
     if LAST_ELIGIBILITY_LINES:
         parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
             f"<li>{esc(line)}</li>" for line in LAST_ELIGIBILITY_LINES)
@@ -2607,7 +2641,11 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             parts.append(
                 f"<p>Data lines: {comp.get('with_data_score')}/"
                 f"{comp.get('fixtures')} fixtures with data score, "
-                f"{comp.get('with_previews')} with preview count, "
+                f"{comp.get('with_previews')} with preview count "
+                f"({comp.get('previews_zero')} zero, "
+                f"{comp.get('previews_ge10')} reached 10 sources, "
+                f"preview_status unknown on "
+                f"{comp.get('preview_status_unknown')}), "
                 f"xG basis {esc(str(comp.get('xg_basis_counts')))}, "
                 f"thin-data {comp.get('thin_data')}.</p>")
             _dl = report.get("data_lines") or []

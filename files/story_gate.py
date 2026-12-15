@@ -143,35 +143,36 @@ def violations(v):
     elif not is_aligned(v):
         out.append("story_unaligned")
     # Truthfulness: printed flags must equal the recomputed single
-    # definition (disagrees = not aligned; fallthrough flag = the
-    # aligned fall-through record, not any chosen entry).
+    # definition (disagrees = not aligned; fallthrough flag =
+    # fallthrough-only, aligned and not exact, so exact +
+    # fallthrough-only = aligned and the counts reconcile).
     if "story_disagrees" in v and \
             bool(v.get("story_disagrees")) != (not is_aligned(v)):
         out.append("story_disagrees_untruthful")
     if "story_aligned_fallthrough" in v and \
             bool(v.get("story_aligned_fallthrough")) != \
-            aligned_fallthrough(v):
+            (aligned_fallthrough(v) and not exact_match(v)):
         out.append("story_disagrees_untruthful")
     return list(dict.fromkeys(out))
 
 
 def board_rates(verdicts):
+    """Delegate story/pivot counts to metric_definitions.story_rates,
+    the single source; only self-check/violations are added here."""
+    import metric_definitions
+    rates = metric_definitions.story_rates(verdicts, aligned_fn=is_aligned)
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    n = len(sels)
-    exact = sum(1 for v in sels if exact_match(v))
-    aligned = sum(1 for v in sels if is_aligned(v))
+    n = rates["selections"]
     outcomes = [str((v.get("engine_selfcheck") or {}).get("outcome")
                     or "").upper() for v in sels]
     agree = sum(1 for o in outcomes
                 if o in ("AGREE", "AGREED", "SUPPORTED"))
-    return {"selections": n, "story_exact_match": exact,
-            "story_exact_match_rate": round(exact / n, 4) if n else None,
-            "story_aligned": aligned,
-            "story_aligned_rate": round(aligned / n, 4) if n else None,
-            "selfcheck_agree": agree,
-            "selfcheck_agree_rate": round(agree / n, 4) if n else None,
-            "violations": sum(len(violations(v)) for v in sels)}
+    rates.update({
+        "selfcheck_agree": agree,
+        "selfcheck_agree_rate": round(agree / n, 4) if n else None,
+        "violations": sum(len(violations(v)) for v in sels)})
+    return rates
 
 
 def main(argv=None):

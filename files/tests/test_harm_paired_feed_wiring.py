@@ -1,4 +1,6 @@
-"""Harm paired-feed wiring gaps (14 Dec 2026): silent writer gate,
+"""Test ids use real-format Sportradar ids: short synthetic ids are quarantined from the live paired feed (15 Dec 2026 truth slice).
+
+Harm paired-feed wiring gaps (14 Dec 2026): silent writer gate,
 nightly settlement, reconstructed pending, kill-switch reporting.
 
 Regression origin: the 14 Dec revised board built with GOAT_RUN_DIR
@@ -64,8 +66,8 @@ class TestWriterLoudGate(unittest.TestCase):
             notes = []
             with mock.patch.dict(os.environ, {}, clear=True):
                 slip_builder._record_goals_rich_paired(
-                    "three_odds", [_leg("sr:match:1")],
-                    lambda: [_leg("sr:match:2")], notes, run_dir=run)
+                    "three_odds", [_leg("sr:match:76365921")],
+                    lambda: [_leg("sr:match:76365922")], notes, run_dir=run)
             rows = ps._read_jsonl(os.path.join(run, ps.PENDING_NAME))
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["source"], "live")
@@ -80,8 +82,8 @@ class TestWriterLoudGate(unittest.TestCase):
         called = []
         with mock.patch.dict(os.environ, {}, clear=True):
             slip_builder._record_goals_rich_paired(
-                "goal_rush", [_leg("sr:match:1")],
-                lambda: called.append(1) or [_leg("sr:match:2")],
+                "goal_rush", [_leg("sr:match:76365921")],
+                lambda: called.append(1) or [_leg("sr:match:76365922")],
                 notes)
         self.assertEqual(called, [])  # no counterfactual built
         self.assertTrue(any("paired feed NOT recorded" in n
@@ -95,8 +97,8 @@ class TestWriterLoudGate(unittest.TestCase):
             with mock.patch.dict(os.environ,
                                  {"GOAT_RUN_DIR": run}, clear=True):
                 slip_builder._record_goals_rich_paired(
-                    "goal_rush", [_leg("sr:match:1")],
-                    lambda: [_leg("sr:match:1")], notes)
+                    "goal_rush", [_leg("sr:match:76365921")],
+                    lambda: [_leg("sr:match:76365921")], notes)
             self.assertEqual(len(ps._read_jsonl(
                 os.path.join(run, ps.PENDING_NAME))), 1)
             self.assertFalse(any("NOT recorded" in n for n in notes))
@@ -114,10 +116,10 @@ class TestSettleRunWiring(unittest.TestCase):
             run = _run(tmp)
             ps.record_pending(
                 run, "2026-12-14", "three_odds",
-                [_leg("sr:match:1"), _leg("sr:match:3")],
-                [_leg("sr:match:2"), _leg("sr:match:4")])
-            _scores(run, [_pick("sr:match:1", "2-1", "W", 0.3),
-                          _pick("sr:match:2", "1-0", "L", -1.0)])
+                [_leg("sr:match:76365921"), _leg("sr:match:76365923")],
+                [_leg("sr:match:76365922"), _leg("sr:match:76365924")])
+            _scores(run, [_pick("sr:match:76365921", "2-1", "W", 0.3),
+                          _pick("sr:match:76365922", "1-0", "L", -1.0)])
             first = ps.settle_run(run, "2026-12-14", today="2026-12-14")
             self.assertEqual((first["settled_today"],
                               first["still_pending"]), (1, 1))
@@ -128,10 +130,10 @@ class TestSettleRunWiring(unittest.TestCase):
                 self.assertEqual(f.read(), partial_bytes)
             self.assertEqual(again["cumulative_paired"], 1)
             # late result lands (morning final pass): only row 2 adds
-            _scores(run, [_pick("sr:match:1", "2-1", "W", 0.3),
-                          _pick("sr:match:2", "1-0", "L", -1.0),
-                          _pick("sr:match:3", "0-0", "L", -1.0),
-                          _pick("sr:match:4", "3-1", "W", 0.5)])
+            _scores(run, [_pick("sr:match:76365921", "2-1", "W", 0.3),
+                          _pick("sr:match:76365922", "1-0", "L", -1.0),
+                          _pick("sr:match:76365923", "0-0", "L", -1.0),
+                          _pick("sr:match:76365924", "3-1", "W", 0.5)])
             final = ps.settle_run(run, "2026-12-14", today="2026-12-14")
             self.assertEqual((final["settled_today"],
                               final["still_pending"],
@@ -144,23 +146,23 @@ class TestSettleRunWiring(unittest.TestCase):
     def test_reconstructed_pending_settles_labelled_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp)
-            legs = [{"eventId": "sr:match:1", "market": "Over/Under",
+            legs = [{"eventId": "sr:match:76365921", "market": "Over/Under",
                      "outcome": "Over 1.5", "odds": 1.20},
-                    {"eventId": "sr:match:2", "market": "Over/Under",
+                    {"eventId": "sr:match:76365922", "market": "Over/Under",
                      "outcome": "Over 1.5", "odds": 1.25}]
             _write(os.path.join(run, "slips.json"),
                    {"date": "2026-12-14", "slips": [
                        {"category": "three_odds",
                         "note": "goals-rich promoted (F-352): pool 22, "
                                 "bonused 0; would-be three_odds legs "
-                                "['sr:match:1', 'sr:match:2']; "
+                                "['sr:match:76365921', 'sr:match:76365922']; "
                                 "ranking-only",
                         "legs": legs}]})
             out = ps.reconstruct_pairs(run, "2026-12-14")
             self.assertEqual((out["reconstructed"], out["pending"]),
                              (2, 2))
-            _scores(run, [_pick("sr:match:1", "2-0", "W", 0.2),
-                          _pick("sr:match:2", "0-0", "L", -1.0)])
+            _scores(run, [_pick("sr:match:76365921", "2-0", "W", 0.2),
+                          _pick("sr:match:76365922", "0-0", "L", -1.0)])
             summary = ps.settle_run(run, "2026-12-14",
                                     today="2026-12-14")
             rows = ps._read_jsonl(
@@ -236,10 +238,10 @@ class TestNightlyHook(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run = _run(tmp)
             ps.record_pending(run, "2026-12-14", "three_odds",
-                              [_leg("sr:match:1")],
-                              [_leg("sr:match:2")])
-            _scores(run, [_pick("sr:match:1", "2-1", "W", 0.3),
-                          _pick("sr:match:2", "1-0", "L", -1.0)])
+                              [_leg("sr:match:76365921")],
+                              [_leg("sr:match:76365922")])
+            _scores(run, [_pick("sr:match:76365921", "2-1", "W", 0.3),
+                          _pick("sr:match:76365922", "1-0", "L", -1.0)])
             summary = nightly_settlement.settle_paired_feed(
                 run, "2026-12-14")
             self.assertEqual(summary["settled_today"], 1)
@@ -280,11 +282,11 @@ class TestChecklistWarn(unittest.TestCase):
     def test_pending_present_passes_shadow_day_na(self):
         with tempfile.TemporaryDirectory() as tmp:
             ps.record_pending(tmp, "2026-12-14", "three_odds",
-                              [_leg("sr:match:1")],
-                              [_leg("sr:match:2")])
+                              [_leg("sr:match:76365921")],
+                              [_leg("sr:match:76365922")])
             ps.record_pending(tmp, "2026-12-14", "goal_rush",
-                              [_leg("sr:match:1")],
-                              [_leg("sr:match:2")])
+                              [_leg("sr:match:76365921")],
+                              [_leg("sr:match:76365922")])
             status, _ = run_checklist.paired_feed_status(
                 self._sdata("goals-rich promoted (F-352): pool 22, "
                             "bonused 0"), tmp)
