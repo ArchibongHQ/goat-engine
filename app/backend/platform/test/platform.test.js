@@ -6,8 +6,8 @@ const T0 = 1_700_000_000_000;
 
 test('auth: deterministic stub session, expiry exclusive, revoke, no credentials', () => {
   const auth = createAuthStub({ ttlMs: 1000 });
-  const a = auth.issueSession({ userId: 'u1', tier: 'odogwu', now: T0 });
-  const b = auth.issueSession({ userId: 'u1', tier: 'odogwu', now: T0 });
+  const a = auth.issueSession({ userId: 'u1', tier: 'odogwu', now: T0, ageDeclared18: true });
+  const b = auth.issueSession({ userId: 'u1', tier: 'odogwu', now: T0, ageDeclared18: true });
   assert.equal(a.session.token, 'stub-session-1');
   assert.equal(b.session.token, 'stub-session-2');
   assert.deepEqual(auth.verifySession(a.session.token, T0 + 999), { id: 'u1', tier: 'odogwu' });
@@ -15,8 +15,8 @@ test('auth: deterministic stub session, expiry exclusive, revoke, no credentials
   assert.equal(auth.verifySession('nope', T0), null);
   auth.revokeSession(b.session.token);
   assert.equal(auth.verifySession(b.session.token, T0), null);
-  assert.equal(auth.issueSession({ userId: 'u1', tier: 'odogwu', now: T0, password: 'x' }).ok, false);
-  assert.equal(auth.issueSession({ userId: 'u1', tier: 'gold', now: T0 }).reason, 'unknown_tier');
+  assert.equal(auth.issueSession({ userId: 'u1', tier: 'odogwu', now: T0, ageDeclared18: true, password: 'x' }).ok, false);
+  assert.equal(auth.issueSession({ userId: 'u1', tier: 'gold', now: T0, ageDeclared18: true }).reason, 'unknown_tier');
   assert.equal(hasTier({ tier: 'jjc' }, 'odogwu'), false);
   assert.equal(hasTier({ tier: 'odogwu' }, 'jjc'), true);
   assert.equal(hasTier(null, 'jjc'), false);

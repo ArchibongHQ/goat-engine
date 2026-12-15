@@ -9,7 +9,7 @@ explicit millisecond timestamps.
 | Tier | Chat | Analyse / convert / book | Support |
 | --- | --- | --- | --- |
 | Free Trial | none (queued daily pick only) | no / no / no | none |
-| JJC | 60 second delay | yes / no / no | instant acknowledgement, reply within 24 hours |
+| JJC | 60 second delay | yes / yes (1/day) / no | instant acknowledgement, reply within 24 hours |
 | Ọbọñg Owo | 10 second delay | yes / yes / yes | instant acknowledgement, reply within 4 hours |
 | Òdógwú | instant | yes / yes / yes | instant |
 

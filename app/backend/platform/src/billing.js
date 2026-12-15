@@ -9,14 +9,18 @@ export function createBillingStub({ verifyWebhookSignature = () => false, period
   const checkouts = new Map();   // reference -> checkout
   const entitlements = new Map(); // userId -> entitlement
   const seenEvents = new Set();
+  const PLANS = { jjc:[20000], obong_owo:[189900,599900], odogwu:[59900,349900,999900], free_trial:[0] };
 
   return {
-    startCheckout({ userId, tier, reference, amountMinor, currency = 'NGN' } = {}) {
+    startCheckout({ userId, tier, reference, amountMinor, currency = 'NGN', rail = 'local', now } = {}) {
       if (!userId || !reference) return { ok: false, reason: 'missing_user_or_reference' };
       if (!TIERS.includes(tier)) return { ok: false, reason: 'unknown_tier' };
       if (!Number.isInteger(amountMinor) || amountMinor <= 0) return { ok: false, reason: 'bad_amount' };
+      if (!PLANS[tier].includes(amountMinor) || currency !== 'NGN') return { ok:false, reason:'plan_price_mismatch' };
+      if (tier==='jjc' && rail!=='local') return { ok:false, reason:'jjc_local_rails_only' };
+      if (tier==='jjc' && Number.isFinite(now) && [...checkouts.values()].some(c=>c.userId===userId&&c.tier==='jjc'&&Number.isFinite(c.createdAt)&&now-c.createdAt<7*24*60*60_000)) return { ok:false, reason:'jjc_once_per_7_days' };
       if (checkouts.has(reference)) return { ok: false, reason: 'duplicate_reference' };
-      const checkout = Object.freeze({ userId, tier, reference, amountMinor, currency, status: 'pending' });
+      const checkout = Object.freeze({ userId, tier, reference, amountMinor, currency, status: 'pending', rail, createdAt: now });
       checkouts.set(reference, checkout);
       return { ok: true, checkout, entitlementGranted: false };
     },
