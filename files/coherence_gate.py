@@ -687,6 +687,12 @@ def fixture_narrative(v):
         s = sent.strip()
         if not s or _PICK_SENTENCE_RE.search(s):
             continue
+        # Preview truth (15 Dec 2026 audit): the count is stated
+        # once, from previews_found, in gaps_and_sources. A carried
+        # preview sentence ("Previews (0 found, 5 Dec...)") is stale
+        # template text and contradicted that field on 40/69 picks.
+        if re.search(r"\bpreviews?\b", s, re.IGNORECASE):
+            continue
         if old and old in s.lower():
             continue
         if not _NARRATIVE_RE.search(s):

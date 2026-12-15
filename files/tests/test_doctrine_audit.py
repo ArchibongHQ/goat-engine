@@ -31,11 +31,18 @@ def test_argmax_only_within_story_aligned():
     assert rec["global_argmax_score"] == 90.0
 
 
-def test_no_aligned_falls_through_labelled():
+def test_no_aligned_argmax_story_only_no_swap():
+    # Slice 5 (15 Dec 2026 audit): argmax story only. No aligned
+    # candidate means no global-argmax swap; assigned pick stands.
+    # Test change reason: fall-through shipped unaligned picks.
     pool = [_cand("Over/Under", "Over 2.5", "totals", 90.0),
             _cand("1X2", "Home", "1x2", 60.0)]
     best, rec = doctrine.choose_pick(pool, _verdict(), under_argmax=False)
-    assert best["family"] == "totals"  # board stays complete
+    assert best is None
+    assert rec["selector"] == "story_first_no_aligned_candidate"
+    # Never-Under pivot still lands, labelled.
+    best, rec = doctrine.choose_pick(pool, _verdict(), under_argmax=True)
+    assert best["family"] == "totals"
     assert rec["selector"] == "story_first_fallthrough_global_argmax"
 
 

@@ -229,8 +229,8 @@ def main():
                  story_report['counts'].get('pre_mismatch', 0)))
 
 
-    # D-42 (10 Dec 2026): non-senior / no-story exclusion, flag-gated
-    # (GOAT_D42_NON_SENIOR_EXCLUSION, default OFF). Runs here, after
+    # D-42 hard gate (15 Dec 2026 audit Phase 1): non-senior thin
+    # exclusion, always on, env cannot disable. Runs here, after
     # the story binding settles the final pick and before the
     # REQUIRED-field loop, so converted No-bet verdicts are validated
     # as No-bets. Early verdicts are appended after this point and are
@@ -251,7 +251,7 @@ def main():
                 corrections.append((_v.get("eventId"),
                                     "D-42 excluded (%s)" % _code, _pick))
                 _d42_n += 1
-        print("D-42: %d fixture(s) excluded (flag ON)" % _d42_n)
+        print("D-42 hard gate: %d fixture(s) excluded" % _d42_n)
 
     for v in verdicts:
         eid = v.get('eventId')

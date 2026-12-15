@@ -2329,11 +2329,22 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                      f"\"No\" wins when at least one half has 2 or more goals.</p>")
         else:
             body += ("<p class='bh-rate'>Both Halves Under 1.5 — No: measured rate Not publicly available.</p>")
-    if _p2 is not None and v["verdict"] == "SELECTION":
-        _xg_label = _p2.xg_fallback_label(v)
-        if _xg_label:
-            body += (f"<p class='meta'><span class='badge flag'>"
-                     f"{esc(_xg_label)}</span></p>")
+    if v["verdict"] == "SELECTION":
+        # xG label on every pick (15 Dec 2026 audit Phase 1):
+        # stamped xg_label first, p2 fallback label second, plain
+        # fallback text last -- never a pick with no xG basis.
+        _xg_label = v.get("xg_label")
+        if not _xg_label and _p2 is not None:
+            _xg_label = _p2.xg_fallback_label(v)
+        if not _xg_label:
+            _kind = str(v.get("xg_kind") or "none").lower()
+            _xg_label = ("xG real (source %s)" % (
+                v.get("xg_source") or "Not publicly available")
+                if _kind == "real" else
+                "xG fallback: no engine xG input "
+                "(Not publicly available)")
+        body += (f"<p class='meta'><span class='badge flag'>"
+                 f"{esc(_xg_label)}</span></p>")
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
     body += render_two_picks(v)
@@ -2672,6 +2683,13 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
                 _r.get("pivoted_unrecorded"),
                 _r["selfcheck_agree"], _r["selections"],
                 _r["selfcheck_contradicted"], esc(_r["label"])))
+        _sup_share = _r.get("evidence_supported_share")
+        parts.append(
+            "<p>Evidence audit SUPPORTED %s/%s (%s); counts %s.</p>" % (
+                _r.get("evidence_supported"), _r["selections"],
+                ("%.1f%%" % (100 * _sup_share))
+                if _sup_share is not None else "Not publicly available",
+                esc(str(_r.get("evidence_audit_counts") or {}))))
         parts.append("<p>%s</p>" % esc(xg_truth_line(verdicts)))
     if LAST_ELIGIBILITY_LINES:
         parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
@@ -2748,7 +2766,7 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             cands = candidate_log.load_candidates(BASE)
             rows, extra = candidate_log.build_rows(
                 events, cands, verdicts, run_date)
-            problems = candidate_log.validate_rows(rows, events)
+            problems = candidate_log.validate_rows(rows, events, verdicts)
             summary = candidate_log.summarise(rows, extra)
             written = candidate_log.write_log(
                 rows, os.path.join(BASE, "candidate_log"), run_date)

@@ -22,6 +22,8 @@ def verdict(eid="E1", conf=75, odds=1.60, combined=70.0, xg="real",
             "confidence": conf, "raw_prob": conf + 2, "odds": odds,
             "implied_prob": 100.0 / odds - 3, "combined_score": combined,
             "thin_data": False, "verdict_data_score": 80,
+            # Slice 5: news delta needs verified rows behind it.
+            "news_rows_verified": 2,
             "xg_kind": xg, "kickoff_wat": "2026-12-15 15:00",
             "score_breakdown": {"edge": 60, "confidence": conf, "data": 80,
                                 "lowvar": 70, "news": 90,

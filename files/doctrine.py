@@ -231,12 +231,28 @@ def choose_pick(pool, verdict, under_argmax, score_key="combined_score",
             "story_first": False, "pool_size": len(pool)}
     aligned = [c for c in pool if story_aligned(c, verdict)]
     if not aligned:
+        if not under_argmax:
+            # Argmax story only (15 Dec 2026 audit Phase 1): with
+            # no story-aligned candidate the argmax does not swap
+            # the story-assigned pick for a global-best market.
+            # The caller keeps the assigned pick, labelled.
+            return None, {
+                "selector": "story_first_no_aligned_candidate",
+                "story_first": True, "story_aligned_pool": 0,
+                "pool_size": len(pool),
+                "global_argmax_market": global_best.get("market"),
+                "global_argmax_outcome": global_best.get("outcome"),
+                "global_argmax_score": global_best.get(score_key),
+                "reason": "no story-aligned non-Under candidate; "
+                          "argmax story only, assigned pick stands"}
+        # Never-Under pivot: a supported non-Under landing must
+        # ship even with no story-aligned candidate, labelled.
         return global_best, {
             "selector": "story_first_fallthrough_global_argmax",
             "story_first": True, "story_aligned_pool": 0,
             "pool_size": len(pool),
             "reason": "no story-aligned non-Under candidate; "
-                      "global argmax fall-through, labelled"}
+                      "never-Under pivot fall-through, labelled"}
     best_aligned = max(aligned, key=lambda c: c[score_key])
     record = {"selector": "story_first_argmax_aligned",
               "story_first": True,
