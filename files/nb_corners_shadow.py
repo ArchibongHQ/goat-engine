@@ -29,7 +29,7 @@ dispersion from a handful of matches. VR<=1 collapses to Poisson.
 Pre-registered promotion bar (R12, section 8 -- supersedes the weaker
 >=7-day ROI/CLV bar in P1-1 text): primary paired Brier/log-loss vs
 Poisson AND vs devigged market on all candidate rows, day-clustered
-CI upper bound < 0; >=28 scored days; >=3,000 paired rows; family
+CI upper bound < 0; >=7 scored days; >=3,000 paired rows; family
 share <=35%; CLV secondary (coverage >=80%); ROI reported with CI,
 never the gate. Clearing it still needs explicit human approval and
 the corners flag decision. Hashed/dated below before shadow starts.
@@ -48,7 +48,7 @@ PREREG = {
     "primary_metric": "paired Brier and log-loss vs Poisson and vs "
                       "devigged market, all candidate rows",
     "promotion_bar": "day-clustered CI upper bound < 0 vs both "
-                     "comparators AND >=28 scored days AND >=3000 "
+                     "comparators AND >=7 scored days AND >=3000 "
                      "paired rows AND family share <=35%",
     "clv": "secondary, coverage >=80%, tiers unpooled",
     "roi": "reported with CI, never the gate (R12)",

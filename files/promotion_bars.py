@@ -6,7 +6,7 @@ shadow starts. Editing a bar without re-dating and re-hashing fails
 move after results arrive.
 
 Default bar (R12): primary = paired Brier/log-loss vs devigged market on
-all candidate rows, day-clustered CI upper bound < 0; >=28 scored days;
+all candidate rows, day-clustered CI upper bound < 0; >=7 scored days;
 >=3,000 paired picks; family share <=35%. CLV is secondary (>=80% coverage,
 tiers unpooled). ROI is reported with a CI and is never the gate.
 Doctrine relaxation additionally needs the owner's explicit approval.

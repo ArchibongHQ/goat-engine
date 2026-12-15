@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CATEGORIES, classifyCategory, periodKeys, validateSubmission, settleSlip,
-  buildLeaderboard, createChallengeStore,
+  buildLeaderboard, createChallengeStore, MAX_SUBMISSIONS_PER_DAY,
+  PRIZE_MULTIPLIERS, prizeMultiplier,
 } from './index.js';
 
 // 2026-12-15 is a Tuesday. 10:00 WAT = 09:00Z.
@@ -63,24 +64,37 @@ test('validation: shape, odds, duplicates, floor and daily limit', () => {
   assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 1)] }).includes('invalid_odds'));
   assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 2.5), leg('e1', 2)] }).includes('duplicate_event'));
   assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 4.9)] }).includes('below_minimum'));
-  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: slip5() }, { submissionsToday: 3 }).includes('daily_limit'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: slip5() }, { submissionsToday: 5 }).includes('daily_limit'));
+  assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: slip5() }, { categoriesToday: ['odds-5'] }).includes('category_limit'));
   const many = Array.from({ length: 51 }, (_, i) => leg(`e${i}`, 1.1));
   assert.ok(codes({ tier: 'jjc', userId: 'u1', legs: many }).includes('too_many_legs'));
 });
 
-test('store: max 3 per WAT day, resets next day, other users unaffected', () => {
+test('store: all five categories daily, one per category, resets next day', () => {
+  assert.equal(MAX_SUBMISSIONS_PER_DAY, 5);
   const { store, setNow } = storeAt();
-  for (let i = 0; i < 3; i++)
-    assert.equal(store.submit({ tier: 'jjc', userId: 'u1', legs: slip5() }).ok, true);
-  const fourth = store.submit({ tier: 'jjc', userId: 'u1', legs: slip5() });
-  assert.equal(fourth.ok, false);
-  assert.ok(fourth.errors.some((e) => e.code === 'daily_limit'));
+  const bands = [5, 100, 1000, 10000, 50000];
+  for (const odds of bands)
+    assert.equal(store.submit({ tier: 'jjc', userId: 'u1', legs: [leg(`e${odds}`, odds)] }).ok, true);
+  const sixth = store.submit({ tier: 'jjc', userId: 'u1', legs: [leg('extra', 6)] });
+  assert.equal(sixth.ok, false);
+  assert.ok(sixth.errors.some((e) => e.code === 'daily_limit' || e.code === 'category_limit'));
   assert.equal(store.submit({ tier: 'jjc', userId: 'u2', legs: slip5() }).ok, true);
+  const dup = store.submit({ tier: 'jjc', userId: 'u2', legs: [leg('dup', 6)] });
+  assert.equal(dup.ok, false);
+  assert.ok(dup.errors.some((e) => e.code === 'category_limit'));
   setNow(new Date('2026-12-16T09:00:00Z'));
-  // Legs from slip5() kick off before the new clock, so use fresh kickoffs.
   const fresh = [leg('e1', 2.5, 60 * 26), leg('e2', 2, 60 * 26)];
   assert.equal(store.submit({ tier: 'jjc', userId: 'u1', legs: fresh }).ok, true);
-  assert.equal(store.size, 5);
+});
+
+test('prize multipliers double literally per category', () => {
+  assert.deepEqual(PRIZE_MULTIPLIERS, {
+    'odds-5': 1, 'odds-100': 2, 'odds-1000': 4,
+    'odds-10000': 8, 'odds-50000': 16,
+  });
+  assert.equal(prizeMultiplier('odds-50000'), 16);
+  assert.throws(() => prizeMultiplier('odds-7'), TypeError);
 });
 
 test('settlement: win, loss, push, void and pending', () => {
@@ -186,7 +200,7 @@ test('monthly no-loss: needs 12 settled, zero losses, at least one win', () => {
   const { store, setNow } = storeAt(new Date('2026-12-01T09:00:00Z'));
   let n = 0;
   const play = (userId, result) => {
-    const day = 1 + Math.floor(n / 3); // respect max 3 per day
+    const day = 1 + Math.floor(n / 1); // one odds-5 entry per category per day
     setNow(new Date(Date.UTC(2026, 11, day, 9)));
     const eventId = `ev${n++}`;
     const { entry, ok } = store.submit(

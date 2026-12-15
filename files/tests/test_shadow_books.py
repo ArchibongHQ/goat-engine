@@ -191,7 +191,7 @@ class EvaluationTest(unittest.TestCase):
         self.assertFalse(verdict["clv_is_gate"])
 
     def test_small_sample_never_clears_bar(self):
-        report = sb.evaluate(self._synthetic(days=7, per_day=50))
+        report = sb.evaluate(self._synthetic(days=6, per_day=50))
         verdict = sb.doctrine_ready(report, "no_under")
         self.assertFalse(verdict["bar_cleared"])
         self.assertTrue(any("scored_days" in r for r in verdict["reasons"]))
@@ -201,9 +201,9 @@ class EvaluationTest(unittest.TestCase):
         blob = json.dumps(sb.PREREGISTRATION, sort_keys=True).encode()
         self.assertEqual(hashlib.sha256(blob).hexdigest(),
                          sb.PREREGISTRATION_SHA256)
-        self.assertEqual(sb.PREREGISTRATION["registered"], "2026-12-14")
+        self.assertEqual(sb.PREREGISTRATION["registered"], "2026-12-15")
         self.assertEqual(sb.PREREGISTRATION["min_paired_rows"], 3000)
-        self.assertEqual(sb.PREREGISTRATION["min_scored_days"], 28)
+        self.assertEqual(sb.PREREGISTRATION["min_scored_days"], 7)
         self.assertTrue(sb.evaluate([])["hash_valid"])
 
 

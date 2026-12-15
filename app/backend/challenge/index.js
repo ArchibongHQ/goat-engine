@@ -4,7 +4,16 @@
 // All period boundaries are Africa/Lagos (WAT, UTC+1, no DST).
 
 export const LOCK_MS = 30 * 60 * 1000; // every leg kicks off >=30 min after submit
-export const MAX_SUBMISSIONS_PER_DAY = 3;
+export const MAX_SUBMISSIONS_PER_DAY = 5; // all five categories, one each
+export const PRIZE_MULTIPLIERS = Object.freeze({
+  'odds-5': 1, 'odds-100': 2, 'odds-1000': 4,
+  'odds-10000': 8, 'odds-50000': 16,
+}); // literal doubling per category, owner decision 15 Dec 2026
+export function prizeMultiplier(category) {
+  if (!Object.hasOwn(PRIZE_MULTIPLIERS, category))
+    throw new TypeError(`invalid category "${category}"`);
+  return PRIZE_MULTIPLIERS[category];
+}
 export const MAX_LEGS = 50;
 export const MONTHLY_NO_LOSS_MIN_SETTLED = 12;
 export const LEG_RESULTS = ['win', 'loss', 'push', 'void', 'pending'];
@@ -59,7 +68,7 @@ const err = (code, message) => ({ code, message });
  * Pure submission validation. `submittedAt` is server time, never client time.
  * Returns { ok, errors, category, totalOdds } and never throws on bad input.
  */
-export function validateSubmission(input, { submittedAt, submissionsToday = 0 } = {}) {
+export function validateSubmission(input, { submittedAt, submissionsToday = 0, categoriesToday = [] } = {}) {
   const errors = [];
   const at = submittedAt instanceof Date ? submittedAt.getTime() : Date.parse(submittedAt);
   if (!Number.isFinite(at)) errors.push(err('invalid_submitted_at', 'submittedAt must be a valid date'));
@@ -103,6 +112,8 @@ export function validateSubmission(input, { submittedAt, submissionsToday = 0 } 
 
   const odds = legs.every((l) => Number.isFinite(l?.odds) && l.odds > 1) ? totalOdds(legs) : null;
   const category = odds == null ? null : classifyCategory(odds, legs.length);
+  if (category != null && categoriesToday.includes(category))
+    errors.push(err('category_limit', `one ${category} entry per day`));
   if (odds != null && category == null)
     errors.push(err('below_minimum', 'slip must reach 5+ total odds (or 40 legs)'));
   return { ok: errors.length === 0, errors, category, totalOdds: odds == null ? null : round4(odds), practice, tier };
@@ -204,10 +215,14 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
     submit(input) {
       const submittedAt = now();
       const day = periodKeys(submittedAt).day;
-      const submissionsToday = typeof input?.userId === 'string'
-        ? [...entries.values()].filter((e) => e.userId === input.userId && e.periods.day === day).length
-        : 0;
-      const check = validateSubmission(input, { submittedAt, submissionsToday });
+      const mineToday = typeof input?.userId === 'string'
+        ? [...entries.values()].filter((e) => e.userId === input.userId && e.periods.day === day)
+        : [];
+      const check = validateSubmission(input, {
+        submittedAt,
+        submissionsToday: mineToday.length,
+        categoriesToday: mineToday.map((e) => e.category),
+      });
       if (!check.ok) return { ok: false, errors: check.errors };
       const entry = {
         id: nextId(),

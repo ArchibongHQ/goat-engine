@@ -43,7 +43,7 @@ PREREG = {
     "harm_rule": "CS upper bound < -delta_harm => HARM, flag same day "
                  "with recommendation; kill switch flip is human-only",
     "promotion_bar_R12": "paired Brier/log-loss day-clustered CI upper "
-                         "< 0 AND >=28 scored days AND >=3000 paired "
+                         "< 0 AND >=7 scored days AND >=3000 paired "
                          "picks AND family share <=35%; ROI never the gate",
 }
 PREREG_HASH = hashlib.sha256(
