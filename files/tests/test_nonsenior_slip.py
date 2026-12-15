@@ -75,7 +75,7 @@ def make_verdict(i, league="Synthetic League", home=None, away=None,
         "kickoff_wat": f"2026-12-02 {kickoff}:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": 65, "implied_prob": 100.0 / odds,
+        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 100.0 / odds,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": data,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": False, "early_pass_done": early,
@@ -84,11 +84,11 @@ def make_verdict(i, league="Synthetic League", home=None, away=None,
     }
 
 
-def over15_line(odds=1.30, combined=60.0, raw_prob=70.0, **overrides):
+def over15_line(odds=1.30, combined=60.0, raw_prob=95.0, **overrides):
     line = {"market": "Over/Under", "market_id": "18",
             "specifier": "total=1.5", "outcome": "Over 1.5",
             "odds": odds, "raw_prob": raw_prob,
-            "combined_score": combined, "confidence": 70,
+            "combined_score": combined, "confidence": 92, "implied_prob": 100.0 / odds,
             "value_edge": 5.0, "raw_edge": 5.0,
             "score_breakdown": {"edge": 25, "confidence": 70, "data": 70,
                                 "lowvar": 85, "news": 70, "total": combined}}

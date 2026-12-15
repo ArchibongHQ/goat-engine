@@ -199,12 +199,12 @@ def _leg_for(eid):
         return {"eventId": eid, "home": home, "away": away,
                 "market": "Over/Under", "market_id": "18",
                 "specifier": "total=1.5", "outcome": "Over 1.5",
-                "odds": 1.50}
+                "odds": 1.50, "c_hat": 92.0, "lb_ev": 0.05}
     ev = EVENTS[eid]
     odds = ev["markets"][0]["outcomes"][0]["odds"]
     return {"eventId": eid, "home": home, "away": away,
             "market": "1X2", "market_id": "1", "specifier": "",
-            "outcome": "Home", "odds": odds}
+            "outcome": "Home", "odds": odds, "c_hat": 92.0, "lb_ev": 0.05}
 
 
 def _slips_9dec():

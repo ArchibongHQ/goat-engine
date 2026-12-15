@@ -54,7 +54,7 @@ def leg(eid, score=70.0, odds=2.0, raw_prob=80.0, edge=10.0,
         market="Over/Under", outcome="Over 1.5", kickoff="2026-12-10 16:00:00+01:00"):
     return {"eventId": eid, "market": market, "outcome": outcome,
             "odds": odds, "combined_score": score, "raw_prob": raw_prob,
-            "value_edge": edge,
+            "value_edge": edge, "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
             "score_breakdown": {"confidence": 70.0, "data": 70.0,
                                 "edge": edge, "lowvar": 70.0,
                                 "news": 70.0},

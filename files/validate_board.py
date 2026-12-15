@@ -636,6 +636,9 @@ def main():
                             "legs": [l for l in _legs
                                      if isinstance(l, dict)],
                             "notes": []})
+            _slips = [s for s in _slips if s["category"] in
+                      _parity.CLEAN_CATEGORIES |
+                      _parity.LABEL_ONLY_CATEGORIES]
             for _violation in _parity.audit_shipped_legs(_slips, vs):
                 fail("R31 parity: " + _violation)
         except ImportError:

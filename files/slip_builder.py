@@ -2855,6 +2855,8 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
         leg["track"] = v["track"]
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
+    if _parity is not None:
+        _parity.stamp_parity(leg, v)
     # F5b: a synthetic totals leg gets its sharp edge + report-only
     # flag exactly like a selected leg (the line is an Over 1.5
     # totals leg, so the Pinnacle 1X2 mapping covers it). With
@@ -4947,6 +4949,24 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     "padded" % len(_lb_removed))
             if _label:
                 notes.append(_label)
+            # Removing lb_ev legs can push halves share over the
+            # cap; trim lowest-ranked halves legs back under it.
+            if name in _parity.CLEAN_CATEGORIES and \
+                    name != "halves_10":
+                _trimmed = 0
+                while len(legs) > 1 and halves_share(legs) > 0.35:
+                    for _i in range(len(legs) - 1, -1, -1):
+                        if _is_halves_leg(legs[_i]):
+                            legs.pop(_i)
+                            _trimmed += 1
+                            break
+                    else:
+                        break
+                if _trimmed:
+                    notes.append(
+                        "halves cap after lb_ev gate: %d halves "
+                        "leg(s) trimmed to hold share <=35%%"
+                        % _trimmed)
         if _doctrine is not None and legs and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
@@ -4960,7 +4980,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _alts = sorted(
                     (v for v in _pool
                      if not _doctrine.is_handicap(v)
-                     and _doctrine.leg_story_aligned(v)),
+                     and _doctrine.leg_story_aligned(v)
+                     and (_parity is None or _parity.clean_lb_ok(
+                         name, v))),
                     key=lambda v: cplus_rank_key(v, name))
             _preserve = bool(_build.get("quota")
                              or _build.get("target")
@@ -4986,6 +5008,19 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     "penalty tier; %d/%d legs negative-EV on own "
                     "numbers (w-hat=0, no edge claimed)"
                     % (_neg, len(legs)))
+        # Final clean-slip guard: doctrine swaps must not reintroduce
+        # negative-lb_ev or excess-halves legs after the parity gate.
+        if _parity is not None and name in _parity.CLEAN_CATEGORIES:
+            legs, _removed, _ = _parity.apply_clean_lb_filter(
+                name, legs)
+            if name != "halves_10":
+                while len(legs) > 1 and halves_share(legs) > 0.35:
+                    for _i in range(len(legs) - 1, -1, -1):
+                        if _is_halves_leg(legs[_i]):
+                            legs.pop(_i)
+                            break
+                    else:
+                        break
         assert len({v["eventId"] for v in legs}) == len(legs), (
             f"{name}: a fixture appears twice in one slip")
         combined = combined_odds(legs) if legs else None

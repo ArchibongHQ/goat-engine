@@ -36,14 +36,20 @@ LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
 # Already-booked record slips: legs cannot be unbooked at build time,
 # so they are labelled, not filtered. They still face the shipped
 # audit as labelled, never as clean.
-LABEL_ONLY_CATEGORIES = frozenset({"overnight"})
-# Approved board categories (slips_config.json). Unknown/custom
-# categories are not judged clean: their definition is unknown, so
-# the gate cannot call them clean or dirty.
+# Clean slips are the quality slips presented as defensible picks:
+# they exclude negative-lb_ev legs outright. Accumulator, band,
+# Tier 1 calibrated-pool and NONSENIOR slips are labelled products
+# (like the Lottery): they keep negative-lb_ev legs only under a
+# face label naming the count, never as clean. Overnight is an
+# already-booked record, labelled for the same reason. Unknown or
+# custom categories are not judged clean: their definition is
+# unknown, so the gate cannot call them clean or dirty.
 CLEAN_CATEGORIES = frozenset({
-    "three_odds", "goal_rush", "top_5", "hundred_odds",
-    "thousand_odds", "twenty_thousand_odds", "defensible_10",
-    "match_result_10", "halves_10", "corners_10", "xg_10",
+    "top_5", "defensible_10", "match_result_10", "halves_10",
+    "corners_10", "xg_10"})
+LABEL_ONLY_CATEGORIES = frozenset({
+    "lottery_ticket", "overnight", "three_odds", "goal_rush",
+    "hundred_odds", "thousand_odds", "twenty_thousand_odds",
     "nonsenior"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
 EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
@@ -287,8 +293,7 @@ def apply_clean_lb_filter(category, legs):
     lb_ev legs; Lottery and already-booked record slips keep them
     under a face label."""
     legs = list(legs or [])
-    if category in LOTTERY_CATEGORIES or \
-            category in LABEL_ONLY_CATEGORIES:
+    if category not in CLEAN_CATEGORIES:
         return legs, [], lottery_label(category, legs)
     kept = [l for l in legs if clean_lb_ok(category, l)]
     removed = [l for l in legs if not clean_lb_ok(category, l)]
@@ -312,8 +317,8 @@ def audit_shipped_legs(slips, verdicts):
         legs = slip.get("legs") or []
         notes = " ".join(str(n) for n in slip.get("notes") or [])
         label = lottery_label(category, legs)
-        if label and category in LOTTERY_CATEGORIES | \
-                LABEL_ONLY_CATEGORIES and "negative lb_ev" not in notes:
+        if label and category in LABEL_ONLY_CATEGORIES and \
+                "negative lb_ev" not in notes:
             violations.append(
                 "%s: negative lb_ev legs shipped without the Lottery "
                 "label" % name)
