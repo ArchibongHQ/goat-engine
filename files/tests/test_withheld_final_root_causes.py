@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate as bg  # noqa: E402
 import coherence_gate as cg  # noqa: E402
 import refresh_selection_odds as refresh_mod  # noqa: E402
+import slip_builder as sb  # noqa: E402
 import validate_board as vb  # noqa: E402
 
 
@@ -218,6 +219,18 @@ class TestNoMarketsProof(unittest.TestCase):
                 with redirect_stdout(out):
                     vb.main()
         self.assertNotIn("FAIL R21", out.getvalue())
+
+
+class TestParityRecordRidesSlipLeg(unittest.TestCase):
+    def test_leg_object_preserves_parity(self):
+        # R31: a non-verdict themed leg passed parity in the
+        # builder, then slips.json stripped the record and the
+        # validator FAILed it as parity absent.
+        leg = {"eventId": "sr:match:1", "home": "A", "away": "B",
+               "market": "Draw No Bet", "outcome": "Away",
+               "parity": {"ok": True, "reasons": []}}
+        self.assertEqual(sb.leg_object(leg)["parity"],
+                         {"ok": True, "reasons": []})
 
 
 class TestRefreshSnapshotCarry(unittest.TestCase):

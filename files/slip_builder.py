@@ -5607,6 +5607,8 @@ LEG_FIELDS = (
     # claim ride on the leg so caps/claims audit from slips.json.
     "side", "favourite_side", "opposite_favourite", "plus_line",
     "confidence_market_shrunk_pct", "calibration_effective_w",
+    # R31 parity record rides into slips.json (15 Dec Torquay).
+    "parity",
     "calibration_claim", "calibration_printed",
 )
 

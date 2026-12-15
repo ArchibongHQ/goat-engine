@@ -690,6 +690,8 @@ _LEG_FIELDS = (
     # edge ride into slips.json so the booker/validator/checklist
     # judge the leg that was built, not the final selection.
     "bookAs", "value_edge", "score_breakdown", "level",
+    # R31 parity record rides into slips.json (15 Dec Torquay).
+    "parity",
     # F-351: penalty ranking auditable from slips.json alone.
     "ranking_penalty_pts", "combined_score_labelled",
     # F-354: haircut ranking edge auditable from slips.json alone.
