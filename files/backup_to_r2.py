@@ -34,6 +34,13 @@ the daily job reports it; pruning is a human decision after that.
 Usage:
   backup_to_r2.py [--only-days 2026-12-12,...] [--skip-db] [--force]
   backup_to_r2.py --verify-only
+  backup_to_r2.py --engine-snapshot --engine-repo <path> --engine-head <sha>
+
+Engine snapshot is a one-off final snapshot, not part of the daily job.
+Run it only after the completion bar is met: repo and live files
+hash-identical, release SHA recorded, preflight passed. It refuses to
+run unless the repo HEAD equals --engine-head and tracked files are
+clean, and it records that exact SHA in the upload manifest.
 """
 import argparse
 import fcntl
@@ -146,7 +153,7 @@ def verify_remote(entry, objects):
     return problems
 
 
-def upload_split(path, key):
+def upload_split(path, key, extra=None):
     size = path.stat().st_size
     sha = base.sha256_file(path)
     if size <= PART:
@@ -179,6 +186,8 @@ def upload_split(path, key):
             p.unlink()
     man = {"key": key, "size": size, "sha256": sha, "parts": results,
            "ts": datetime.now(timezone.utc).isoformat()}
+    if extra:
+        man.update(extra)
     mp = base.STAGING / (key.replace("/", "_") + ".manifest.json")
     mp.write_text(json.dumps(man, indent=2))
     r = upload(mp, key + ".manifest.json", tokens[key + ".manifest.json"])
@@ -191,6 +200,44 @@ def upload_split(path, key):
     log(f"verified {key} parts={len(results)} size={size} sha256={sha}")
     with open(MANIFEST, "a") as f:
         f.write(json.dumps(man) + "\n")
+    return man
+
+
+def engine_snapshot(repo, head):
+    """Tar.xz of git archive at head. Refuses a stale or dirty tree."""
+    repo = Path(repo)
+    def git(*args):
+        r = subprocess.run(["git", "-C", str(repo), *args],
+                           capture_output=True, text=True, timeout=120)
+        if r.returncode:
+            raise RuntimeError(f"git {' '.join(args)}: {r.stderr[-500:]}")
+        return r.stdout.strip()
+    actual = git("rev-parse", "HEAD")
+    if actual != head:
+        raise RuntimeError(f"repo HEAD {actual} != requested {head}")
+    dirty = git("status", "--porcelain", "--untracked-files=no")
+    if dirty:
+        raise RuntimeError("tracked files dirty, refusing snapshot: "
+                           + dirty[:500])
+    out = base.STAGING / f"goat-engine-{head[:12]}.tar.xz"
+    with open(out, "wb") as fh:
+        tar = subprocess.Popen(["git", "-C", str(repo), "archive",
+                                "--format=tar", head],
+                               stdout=subprocess.PIPE)
+        xz = subprocess.Popen(["xz", "-1", "-c"], stdin=tar.stdout,
+                              stdout=fh)
+        tar.stdout.close()
+        xz.wait()
+        tar.wait()
+    if tar.returncode or xz.returncode:
+        raise RuntimeError(f"archive failed tar={tar.returncode} xz={xz.returncode}")
+    key = f"goat-backup/engine/goat-engine-{head[:12]}.tar.xz"
+    log(f"engine snapshot {out} size={out.stat().st_size} head={head}")
+    man = upload_split(out, key, extra={
+        "snapshot_kind": "engine-final",
+        "repo_head_sha": head,
+    })
+    out.unlink(missing_ok=True)
     return man
 
 
@@ -224,6 +271,9 @@ def main():
     ap.add_argument("--skip-db", action="store_true")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--verify-only", action="store_true")
+    ap.add_argument("--engine-snapshot", action="store_true")
+    ap.add_argument("--engine-repo", default="")
+    ap.add_argument("--engine-head", default="")
     a = ap.parse_args()
     base.STAGING.mkdir(parents=True, exist_ok=True)
     lock = open(HIDDEN / "backup_to_r2.lock", "w")
@@ -234,6 +284,18 @@ def main():
         return 0
     if a.verify_only:
         return verify_only()
+    if a.engine_snapshot:
+        if not a.engine_repo or not a.engine_head:
+            log("FAIL engine snapshot: --engine-repo and --engine-head required")
+            return 2
+        try:
+            man = engine_snapshot(a.engine_repo, a.engine_head)
+        except Exception as e:
+            log(f"FAIL engine snapshot: {e}")
+            return 1
+        log(f"done engine snapshot key={man['key']} size={man['size']} "
+            f"sha256={man['sha256']} repo_head_sha={man['repo_head_sha']}")
+        return 0
     man = manifest()
     only = {x.strip() for x in a.only_days.split(",") if x.strip()}
     uploaded, failed = [], []

@@ -152,6 +152,53 @@ class UploadSplit(unittest.TestCase):
                              ["goat-backup/runs/x.tar.xz"])
 
 
+class EngineSnapshot(unittest.TestCase):
+    def test_refuses_head_mismatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.system(f"cd {td} && git init -q && git config user.email t@t && "
+                      "git config user.name t && echo x > f && git add f && "
+                      "git commit -qm init")
+            with self.assertRaises(RuntimeError):
+                r2.engine_snapshot(td, "0" * 40)
+
+    def test_snapshot_records_head_sha_in_manifest(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            repo = td / "repo"; repo.mkdir()
+            def git(*a):
+                return subprocess.run(["git", "-C", str(repo), *a],
+                                      capture_output=True, text=True,
+                                      check=True).stdout.strip()
+            git("init", "-q"); git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            (repo / "engine.py").write_text("x = 1\n")
+            git("add", "engine.py"); git("commit", "-qm", "init")
+            head = git("rev-parse", "HEAD")
+            uploaded = {}
+            def fake_upload(path, key, token):
+                blob = Path(path).read_bytes(); uploaded[key] = blob
+                return {"size": len(blob),
+                        "etag": hashlib.md5(blob).hexdigest()}
+            def fake_list():
+                return [{"key": k, "size": len(v),
+                         "etag": hashlib.md5(v).hexdigest()}
+                        for k, v in uploaded.items()]
+            with mock.patch.object(r2.base, "STAGING", td), \
+                    mock.patch.object(r2, "MANIFEST",
+                                      td / "r2_backup_manifest.jsonl"), \
+                    mock.patch.object(r2, "mint",
+                                      lambda keys: {k: "t" for k in keys}), \
+                    mock.patch.object(r2, "upload", fake_upload), \
+                    mock.patch.object(r2, "list_r2", fake_list), \
+                    mock.patch.object(r2, "log", lambda m: None):
+                man = r2.engine_snapshot(str(repo), head)
+            self.assertEqual(man["repo_head_sha"], head)
+            self.assertEqual(man["snapshot_kind"], "engine-final")
+            self.assertTrue(man["key"].startswith("goat-backup/engine/"))
+            self.assertIn(head[:12], man["key"])
+
+
 class Policy(unittest.TestCase):
     def test_warn_below_free_tier(self):
         self.assertLess(r2.WARN_BYTES, r2.FREE_TIER_BYTES)
