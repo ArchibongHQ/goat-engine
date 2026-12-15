@@ -29,7 +29,7 @@ proportional removal is accused of.
 
 Pre-registered promotion bar (R12, written before the shadow runs):
 primary = paired Brier/log-loss vs the incumbent on all candidate
-rows, day-clustered CI upper bound < 0; >=28 scored days and >=3,000
+rows, day-clustered CI upper bound < 0; >=7 scored days and >=3,000
 paired picks; family share <=35%; ROI reported with CI, never the
 gate. Promotion is a human decision, never automatic.
 """
@@ -45,7 +45,7 @@ PREREG = {
     "shadow_method": "shin for 3-way books, power fallback; power otherwise",
     "comparators": ["power (live)", "proportional (legacy)"],
     "primary_metric": "paired Brier and log-loss vs incumbent, all candidate rows",
-    "promotion_bar": "day-clustered CI upper bound < 0 AND >=28 scored days "
+    "promotion_bar": "day-clustered CI upper bound < 0 AND >=7 scored days "
                      "AND >=3000 paired picks AND family share <=35%",
     "roi": "reported with CI, never the gate (R12)",
     "live_change": "none; promotion needs explicit human approval",

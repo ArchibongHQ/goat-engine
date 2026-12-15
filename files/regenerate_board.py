@@ -501,10 +501,16 @@ def default_verifier_cmd(run_dir, verdicts, slips, date):
     up first), so the report and book steps see the swaps and the
     self-check blocks. A --verifier-cmd override must include
     --promote itself if the caller wants promotion."""
+    # Snapshot coherence: a revised run's self-check reads the
+    # exact fresh payload snapshot the refresh priced from, never
+    # the stale morning events.json comparator.
+    fresh = os.path.join(run_dir, "events_fresh_%s.json" % date)
+    events = fresh if os.path.isfile(fresh) else os.path.join(
+        run_dir, "events.json")
     return ["python3", os.path.join(LIVE_FILES, "engine_selfcheck.py"),
             "--date", date, "--run-dir", run_dir,
             "--verdicts", verdicts, "--slips", slips,
-            "--events", os.path.join(run_dir, "events.json"),
+            "--events", events,
             "--enrichment", os.path.join(run_dir, "enrichment_v2.json"),
             "--story-verdicts",
             os.path.join(run_dir, "story_verdicts.json"),

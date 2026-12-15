@@ -58,13 +58,13 @@ SELECTOR_LOG = "p1_selector_shadow.jsonl"
 
 PROMOTION_BARS = {
     "nb_corners": "R12: paired Brier/log-loss vs Poisson AND devigged "
-                  "market, day-clustered CI upper < 0, >=28 scored days, "
+                  "market, day-clustered CI upper < 0, >=7 scored days, "
                   ">=3000 paired rows, family share <=35%; corners flag "
                   "decision + explicit owner approval",
     "dixon_coles": "R12 as NB, vs devigged market AND incumbent family "
                    "pricing, plus board replay diff explained pick-by-pick; "
                    "explicit owner approval",
-    "lower_bound_weights": ">=3000 paired rows, >=28 scored days, paired "
+    "lower_bound_weights": ">=3000 paired rows, >=7 scored days, paired "
                            "log-loss/Brier vs live, Holm-adjusted; explicit "
                            "owner approval (doctrine change)",
     "calibration_ladder": "Beta/Platt eligible >=300 settled/family, "

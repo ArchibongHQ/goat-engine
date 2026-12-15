@@ -22,5 +22,13 @@ node --test chat-tiers/*.test.js challenge/*.test.js code-hub/test/*.test.js loy
 ## Gaps needing Peter accounts before online
 
 Clerk publishable key, Neon direct connection and migration, Paystack and
-Bachs submissions, Sentry and PostHog keys, counsel and CAC, domain and
-hosting purchase. None block local build and test.
+Bachs submissions, Sentry key, counsel and CAC, domain and hosting
+purchase. None block local build and test.
+
+Decisions 15 Dec 2026 (`decisions.js`): Challenge all five categories
+daily, one per category, literal prize doubling. Promotion bar 7 scored
+days, not 28 or 30, other bars unchanged. Deploy later, when ready:
+Hetzner VPS Frankfurt plus storage, Coolify or Dokploy instead of Vercel,
+Umami analytics, Microsoft Clarity replay and heatmaps, Metabase
+dashboards. Vendors Neon, Clerk, Resend, Upstash, Sentry. PostHog is
+replaced where Umami, Clarity and Metabase overlap.

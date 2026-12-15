@@ -9,7 +9,7 @@ class T(unittest.TestCase):
  def test_batch_resolves_queue_one_sweep(self):
   vs=[sel(eventId='sr:match:%d'%i,needs_odds_refresh=True) for i in range(50)]
   def batch_fn(ids):
-   self.assertEqual(list(ids),['18']*50)
+   self.assertEqual(list(ids),['1']+['18']*50)
    return {v['eventId']:(PAY,'2026-12-12T12:00:00Z') for v in vs},8
   st=r.batch_refresh(vs,batch_fn=batch_fn,now_fn=lambda:'2026-12-12T12:30:00Z')
   self.assertEqual((st['batch_ok'],st['batch_requests'],st['batch_unresolved']),(50,8,0))

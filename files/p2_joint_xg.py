@@ -60,11 +60,11 @@ PROMOTION_BARS = {
                                          "explicit owner decision "
                                          "(Goal Rush duplicate sanctioned "
                                          "13 Dec 2026)"},
-    "xg_fallback": {"min_n_per_bucket": 300, "min_scored_days": 28,
+    "xg_fallback": {"min_n_per_bucket": 300, "min_scored_days": 7,
                     "primary": "fallback bucket Brier/log-loss vs real "
                                "bucket and vs market, day-clustered CI",
                     "doctrine_change": "explicit owner approval"},
-    "apwin": {"min_paired_rows": 3000, "min_scored_days": 28,
+    "apwin": {"min_paired_rows": 3000, "min_scored_days": 7,
               "primary": "paired Brier/log-loss vs live, IPW-adjusted, "
                          "placebo must not reproduce the gain",
               "roi": "reported, never the gate",

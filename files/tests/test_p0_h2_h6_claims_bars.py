@@ -77,9 +77,9 @@ class TestH6(unittest.TestCase):
 class TestClaims(unittest.TestCase):
     def test_hit_rate_bar(self):
         ok = {"kind": "hit_rate", "text": "65% hit rate", "n_per_bin": 300,
-              "days": 30, "ci": [0.60, 0.70]}
+              "days": 7, "ci": [0.60, 0.70]}
         self.assertEqual(cp.check_claim(ok), [])
-        for patch in ({"n_per_bin": 299}, {"days": 29}, {"ci": None}):
+        for patch in ({"n_per_bin": 299}, {"days": 6}, {"ci": None}):
             self.assertTrue(cp.check_claim({**ok, **patch}), patch)
 
     def test_clv_soft_and_coverage(self):
@@ -121,11 +121,11 @@ class TestBars(unittest.TestCase):
 
     def test_evaluate_doctrine_bar(self):
         bar = next(b for b in pb.load()["bars"] if b["id"] == "p0-no-under")
-        good = {"days": 28, "paired_picks": 3000, "paired_ci_upper": -0.001,
+        good = {"days": 7, "paired_picks": 3000, "paired_ci_upper": -0.001,
                 "family_share": 0.30, "clv_coverage": 0.85,
                 "owner_approved": True}
         self.assertEqual(pb.evaluate(bar, good), (True, []))
-        for patch in ({"days": 27}, {"paired_picks": 2999},
+        for patch in ({"days": 6}, {"paired_picks": 2999},
                       {"paired_ci_upper": 0.0}, {"family_share": 0.36},
                       {"clv_coverage": 0.79}, {"owner_approved": False}):
             ok, reasons = pb.evaluate(bar, {**good, **patch})

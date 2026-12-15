@@ -4353,7 +4353,7 @@ def apply_exact_duplicate_dedup(built):
     return dups
 
 
-def _early_overnight_legs():
+def _early_overnight_legs(verdicts=None):
     """The early-pass Overnight slip's legs, carried verbatim (F-260).
 
     Reads early_slips.json from the run folder (GOAT_RUN_DIR, falling
@@ -4381,8 +4381,18 @@ def _early_overnight_legs():
                 legs = s.get("legs") or []
                 if not legs:
                     return None
+                # Dead-leg conversion (14 Dec 2026): early legs
+                # converted to NO_BET kicked_off on a revised
+                # board must not ride the carried Overnight slip
+                # into validator R26 / booking. Already booked
+                # under the standing early code; never re-booked.
+                no_bet_ids = {v.get("eventId") for v in verdicts or []
+                              if isinstance(v, dict)
+                              and v.get("verdict") == "NO_BET"}
                 carried = []
                 for leg in legs:
+                    if leg.get("eventId") in no_bet_ids:
+                        continue
                     leg = dict(leg)
                     leg["early_pass_done"] = True
                     carried.append(leg)
@@ -4960,7 +4970,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # already-booked early-pass code, not a fresh build — resolve the
     # early slip's legs here so the category loop can carry them
     # verbatim. None when no early slip exists (pool build fallback).
-    early_overnight_legs = _early_overnight_legs()
+    early_overnight_legs = _early_overnight_legs(verdicts)
 
     def _record(name, legs, qualified, shortfall=None, notes=None):
         legs = _one_leg_per_fixture(list(legs))

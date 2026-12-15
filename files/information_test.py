@@ -67,7 +67,7 @@ import sys
 EPS = 1e-9
 PRIOR_ALPHA, PRIOR_BETA = 3.0, 7.0  # mean 0.3, strength 10
 OVERROUND_MIN, OVERROUND_MAX = 1.001, 1.30
-R12_MIN_DAYS, R12_MIN_PICKS, R12_CLV_COVERAGE = 28, 3000, 0.80
+R12_MIN_DAYS, R12_MIN_PICKS, R12_CLV_COVERAGE = 7, 3000, 0.80
 
 TOP5_LEAGUES = {"Premier League", "LaLiga", "Bundesliga", "Serie A",
                 "Ligue 1"}

@@ -898,6 +898,32 @@ def _no_market_or_data(v, cand_record=None):
     return None
 
 
+# C-plus NO_BET contract (validate_board R21): a fixture may remain
+# NO_BET only for these exceptions. Gate causes (coherence_gate,
+# data_honesty_gate, edge_quarantine, no_value, ...) are labels on a
+# selection, never a no_bet_reason_code -- emitting one failed
+# an-rule21 on 12 Dec 2026 (coherence_gate). The cause is preserved
+# in gated_reason_code for audit; the code is the exception.
+CPLUS_NO_BET_CODES = frozenset({
+    "kicked_off", "buffer", "no_markets", "srl", "no_data",
+    "data_void"})
+
+
+def _cplus_no_bet_code(v, cand_record, gate_code):
+    """Exception code for a NO_BET, or None if no exception applies
+    (markets + data present: the fixture must carry a labelled
+    selection, so an invalid code stays loud for the validator
+    instead of being papered over with a false exception)."""
+    if gate_code in CPLUS_NO_BET_CODES:
+        return gate_code
+    exc = _no_market_or_data(v, cand_record)
+    if exc is None:
+        return None
+    if exc == "kicked_off" and v.get("no_bet_reason_code") == "buffer":
+        return "buffer"
+    return exc
+
+
 def _label_selection(v, violations):
     """F-348 (Peter, 12 Dec): every analysed fixture with markets
     and data carries its best story-aligned market. Gates are
@@ -930,11 +956,23 @@ def _label_selection(v, violations):
         _parts = [_num(_bd.get(k)) for k in
                   ("edge", "confidence", "data", "lowvar", "news")]
         if all(x is not None for x in _parts):
-            try:
-                import goat_scoring as _gs
-                _w = _gs.combined_weights()
-            except Exception:
-                _w = (0.40, 0.20, 0.15, 0.15, 0.10)
+            # F-354: stamped weights win over the shell env -- a
+            # regate without GOAT_PHASE7_OBJECTIVE must not rewrite
+            # a Phase-7 total (LowVar 0.00) with OFF weights and
+            # fail validator R22 (14 Dec 2026 revised rerun).
+            _sw = _bd.get("weights") if isinstance(
+                _bd.get("weights"), dict) else None
+            if _sw and all(isinstance(_sw.get(k), (int, float))
+                           for k in ("edge", "confidence", "data",
+                                     "lowvar", "news")):
+                _w = tuple(_sw[k] for k in (
+                    "edge", "confidence", "data", "lowvar", "news"))
+            else:
+                try:
+                    import goat_scoring as _gs
+                    _w = _gs.combined_weights()
+                except Exception:
+                    _w = (0.40, 0.20, 0.15, 0.15, 0.10)
             _total = round(sum(a*b for a, b in zip(_w, _parts)), 2)
             _bd["total"] = _total
             v["combined_score"] = _total
@@ -946,6 +984,7 @@ def _label_selection(v, violations):
     v["no_bet_bucket"] = None
     v["no_bet_reason"] = None
     v["no_bet_reason_code"] = None
+    v["gated_reason_code"] = None
     # F-351: rationale + decision_reason regenerated from the
     # final assigned fields (assigned market, current data date,
     # THIN wording iff thin flag, final numbers). The upstream
@@ -1738,6 +1777,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                 % (_fmt(_num(v.get("confidence"))),
                                    CONFIDENCE_FLOOR))
                         bucket, code = "longshot_watch", "longshot_watch"
+                    _exc_code = _cplus_no_bet_code(v, cand_record, code)
+                    if _exc_code is not None and _exc_code != code:
+                        v["gated_reason_code"] = code
+                        code = _exc_code
+                        if code in BUCKETS:
+                            bucket = code
                     _strip_pick(v)
                     v["no_bet_reason_code"] = code
                     v["no_bet_reason"] = None
@@ -1823,6 +1868,15 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 if code in (None, "no_positive_edge", "data_void",
                             "d42_non_senior", "d42_no_story"):
                     v["no_bet_reason_code"] = bucket
+            # C-plus code contract: gate/bucket causes never ship as
+            # no_bet_reason_code when an exception applies (12 Dec
+            # coherence_gate an-rule21 FAIL); cause kept for audit.
+            _gate_code = v.get("no_bet_reason_code")
+            _exc_code = _cplus_no_bet_code(v, cand_record, _gate_code)
+            if _exc_code is not None and _exc_code != _gate_code:
+                if _gate_code:
+                    v["gated_reason_code"] = _gate_code
+                v["no_bet_reason_code"] = _exc_code
             if v.get("market") is not None \
                     or v.get("confidence") is not None:
                 _strip_pick(v)
