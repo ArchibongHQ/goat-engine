@@ -877,11 +877,23 @@ def _label_selection(v, violations):
         _parts = [_num(_bd.get(k)) for k in
                   ("edge", "confidence", "data", "lowvar", "news")]
         if all(x is not None for x in _parts):
-            try:
-                import goat_scoring as _gs
-                _w = _gs.combined_weights()
-            except Exception:
-                _w = (0.40, 0.20, 0.15, 0.15, 0.10)
+            # F-354: stamped weights win over the shell env -- a
+            # regate without GOAT_PHASE7_OBJECTIVE must not rewrite
+            # a Phase-7 total (LowVar 0.00) with OFF weights and
+            # fail validator R22 (14 Dec 2026 revised rerun).
+            _sw = _bd.get("weights") if isinstance(
+                _bd.get("weights"), dict) else None
+            if _sw and all(isinstance(_sw.get(k), (int, float))
+                           for k in ("edge", "confidence", "data",
+                                     "lowvar", "news")):
+                _w = tuple(_sw[k] for k in (
+                    "edge", "confidence", "data", "lowvar", "news"))
+            else:
+                try:
+                    import goat_scoring as _gs
+                    _w = _gs.combined_weights()
+                except Exception:
+                    _w = (0.40, 0.20, 0.15, 0.15, 0.10)
             _total = round(sum(a*b for a, b in zip(_w, _parts)), 2)
             _bd["total"] = _total
             v["combined_score"] = _total
