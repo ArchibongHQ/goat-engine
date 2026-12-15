@@ -1623,7 +1623,8 @@ def main(argv):
                    help="whatsapp:<chat_id> or main:<chat_id>")
     p.add_argument("--artifact", required=True,
                    help="whatsapp_board / all_fixtures / feeling_lucky / "
-                        "codes_text / report.html")
+                        "codes_text / report.html / codes_text_early / "
+                        "midday_update / all_fixtures_midday")
     p.add_argument("--evidence", required=True,
                    help="cron run id verified succeeded / message id / "
                         "read-back note")
