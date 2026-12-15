@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""GOAT backup to Cloudflare R2 bucket goat-ai-bundles.
+
+Dropbox backup stopped 15 Dec 2026 (Peter correction: R2 only, not both).
+The goat-dropbox-backup job stays disabled; this script is the only
+off-machine backup path. backup_to_dropbox.py is imported only for its
+local helpers (compress_day, build_db_snapshot, folder_fingerprint,
+sha256_file, staging paths). Nothing is uploaded to Dropbox here.
+
+Upload route: the goat-backup-upload worker writes to R2. Short-lived
+scoped tokens are minted per upload through the Cloudflare connector;
+the worker secret is rotated inside the connector call and is never
+stored locally, in files, or in logs. Minting rotates the secret, so
+only one backup process may run at a time: the flock below enforces
+that locally, and no other tool may mint while a run is active.
+
+Layout in the bucket:
+  goat-backup/runs/<YYYY-MM-DD>.tar.xz   one archive per settled run day
+  goat-backup/goat_history.db.xz         latest DB snapshot, overwritten
+Files over PART bytes are split into <key>.partNNN objects plus a
+<key>.manifest.json object recording whole-file and per-part size and
+sha256. Restore joins the parts in order and verifies the hashes.
+
+Verification, every upload: the worker response size must equal the
+local size, then the R2 object list must show every part and the
+manifest object with the same size and etag. A mismatch fails the run.
+--verify-only re-checks every local manifest entry against the live
+R2 list without minting or uploading anything.
+
+Retention: nothing is pruned. When the goat-backup prefix reaches
+WARN_BYTES (8 GB of the 10 GB free tier) the run logs a WARN line and
+the daily job reports it; pruning is a human decision after that.
+
+Usage:
+  backup_to_r2.py [--only-days 2026-12-12,...] [--skip-db] [--force]
+  backup_to_r2.py --verify-only
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import subprocess
+import sys
+import time
+import urllib.parse
+from datetime import date, datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).parent))
+import backup_to_dropbox as base
+
+HIDDEN = base.HIDDEN
+MANIFEST = HIDDEN / "r2_backup_manifest.jsonl"
+LOG = HIDDEN / "r2_backup.log"
+WORKER = "https://goat-backup-upload.archibonghq.workers.dev"
+PART = 50_000_000
+FREE_TIER_BYTES = 10_000_000_000
+WARN_BYTES = 8_000_000_000
+SETTLE_HOURS = 6
+WAT = ZoneInfo("Africa/Lagos")
+
+
+def log(m):
+    line = f"{datetime.now(timezone.utc).isoformat()} {m}"
+    print(line, flush=True)
+    with open(LOG, "a") as f:
+        f.write(line + "\n")
+
+
+def cf(code):
+    r = subprocess.run(
+        ["/opt/hatch/bin/cloudflare", "execute",
+         "--arguments-json", json.dumps({"code": code})],
+        capture_output=True, text=True, timeout=300)
+    if r.returncode:
+        raise RuntimeError(r.stdout[-1000:] + r.stderr[-500:])
+    return json.loads(json.loads(r.stdout)["content"][0]["text"])
+
+
+def mint(keys):
+    code = f'''async () => {{ const secret=[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join(""); await cloudflare.request({{method:"PUT",path:`/accounts/${{accountId}}/workers/scripts/goat-backup-upload/secrets`,body:{{name:"UPLOAD_SECRET",text:secret,type:"secret_text"}}}}); const exp=Math.floor(Date.now()/1000)+7200; const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{{name:"HMAC",hash:"SHA-256"}},false,["sign"]); const out={{}}; for(const key of {json.dumps(keys)}){{const s=await crypto.subtle.sign("HMAC",k,new TextEncoder().encode(exp+":"+key)); out[key]=exp+"."+[...new Uint8Array(s)].map(b=>b.toString(16).padStart(2,"0")).join("")}} return out; }}'''
+    return cf(code)
+
+
+def upload(path, key, token):
+    r = subprocess.run(
+        ["curl", "-sS", "-m", "3600", "-X", "PUT",
+         WORKER + "/upload?key=" + urllib.parse.quote(key),
+         "-H", "x-upload-token: " + token,
+         "-H", "content-type: application/octet-stream",
+         "--data-binary", "@" + str(path)],
+        capture_output=True, text=True, timeout=3700)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-500:])
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError("upload response: " + r.stdout[:500])
+
+
+def list_r2():
+    return cf('async () => { let out=[],cursor; do{const q={prefix:"goat-backup/"}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }')
+
+
+def manifest():
+    d = {}
+    if MANIFEST.exists():
+        for line in MANIFEST.read_text().splitlines():
+            try:
+                e = json.loads(line)
+                d[e["key"]] = e
+            except (ValueError, KeyError):
+                continue
+    return d
+
+
+def _norm_etag(etag):
+    return str(etag or "").strip().strip('"')
+
+
+def verify_remote(entry, objects):
+    """Problems list: every part (and the manifest object, when its
+    etag was recorded) must exist in the R2 list with equal size and
+    etag. Empty list means verified."""
+    by_key = {o["key"]: o for o in objects}
+    problems = []
+    checks = list(entry.get("parts") or [])
+    if entry.get("manifest_etag"):
+        checks.append({"key": entry["key"] + ".manifest.json",
+                       "size": entry.get("manifest_size"),
+                       "etag": entry["manifest_etag"]})
+    if not checks:
+        problems.append(f"{entry.get('key')}: no parts recorded")
+    for part in checks:
+        obj = by_key.get(part["key"])
+        if obj is None:
+            problems.append(f"{part['key']}: missing in R2 list")
+            continue
+        if part.get("size") is not None and int(obj["size"]) != int(part["size"]):
+            problems.append(
+                f"{part['key']}: size {obj['size']} != {part['size']}")
+        if _norm_etag(obj.get("etag")) != _norm_etag(part.get("etag")):
+            problems.append(
+                f"{part['key']}: etag {obj.get('etag')} != {part.get('etag')}")
+    return problems
+
+
+def upload_split(path, key):
+    size = path.stat().st_size
+    sha = base.sha256_file(path)
+    if size <= PART:
+        keys = [key]
+        parts = [(path, size, sha)]
+    else:
+        parts, keys = [], []
+        with open(path, "rb") as f:
+            i = 0
+            while True:
+                data = f.read(PART)
+                if not data:
+                    break
+                p = base.STAGING / f"{path.name}.part{i:03d}"
+                p.write_bytes(data)
+                k = f"{key}.part{i:03d}"
+                keys.append(k)
+                parts.append((p, len(data), hashlib.sha256(data).hexdigest()))
+                i += 1
+    tokens = mint(keys + [key + ".manifest.json"])
+    results = []
+    for (p, sz, psha), k in zip(parts, keys):
+        r = upload(p, k, tokens[k])
+        log(f"uploaded {k} size={r['size']} etag={r['etag']}")
+        if int(r["size"]) != sz:
+            raise RuntimeError(f"{k}: worker size {r['size']} != local {sz}")
+        results.append({"key": k, "size": sz, "sha256": psha,
+                        "etag": _norm_etag(r["etag"])})
+        if p != path:
+            p.unlink()
+    man = {"key": key, "size": size, "sha256": sha, "parts": results,
+           "ts": datetime.now(timezone.utc).isoformat()}
+    mp = base.STAGING / (key.replace("/", "_") + ".manifest.json")
+    mp.write_text(json.dumps(man, indent=2))
+    r = upload(mp, key + ".manifest.json", tokens[key + ".manifest.json"])
+    log(f"uploaded {key}.manifest.json etag={r['etag']}")
+    man["manifest_size"] = mp.stat().st_size
+    man["manifest_etag"] = _norm_etag(r["etag"])
+    problems = verify_remote(man, list_r2())
+    if problems:
+        raise RuntimeError("R2 verify failed: " + "; ".join(problems))
+    log(f"verified {key} parts={len(results)} size={size} sha256={sha}")
+    with open(MANIFEST, "a") as f:
+        f.write(json.dumps(man) + "\n")
+    return man
+
+
+def verify_only():
+    entries = manifest()
+    if not entries:
+        log("verify-only: no local manifest entries")
+        return 1
+    objects = list_r2()
+    total = sum(o["size"] for o in objects)
+    failed = []
+    for key, entry in sorted(entries.items()):
+        problems = verify_remote(entry, objects)
+        if problems:
+            failed.append(key)
+            log(f"verify FAIL {key}: " + "; ".join(problems))
+        else:
+            log(f"verify ok {key} size={entry['size']} "
+                f"parts={len(entry.get('parts') or [])}")
+    log(f"R2 goat-backup objects={len(objects)} total_bytes={total} "
+        f"free_tier_bytes={FREE_TIER_BYTES}")
+    if total >= WARN_BYTES:
+        log(f"WARN R2 goat-backup total {total} >= {WARN_BYTES}: "
+            "retention decision needed, nothing pruned")
+    return 1 if failed else 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only-days", default="")
+    ap.add_argument("--skip-db", action="store_true")
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--verify-only", action="store_true")
+    a = ap.parse_args()
+    base.STAGING.mkdir(parents=True, exist_ok=True)
+    lock = open(HIDDEN / "backup_to_r2.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("lock held")
+        return 0
+    if a.verify_only:
+        return verify_only()
+    man = manifest()
+    only = {x.strip() for x in a.only_days.split(",") if x.strip()}
+    uploaded, failed = [], []
+    today_wat = datetime.now(WAT).date()
+    days = sorted(p.name for p in base.RUNS_ROOT.iterdir()
+                  if p.is_dir() and len(p.name) == 10)
+    for day in days:
+        if only and day not in only:
+            continue
+        try:
+            day_date = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if day_date >= today_wat:
+            continue
+        key = f"goat-backup/runs/{day}.tar.xz"
+        if key in man and not a.force:
+            continue
+        _total, latest = base.folder_fingerprint(base.RUNS_ROOT / day)
+        if (time.time() - latest) / 3600 < SETTLE_HOURS:
+            log(f"skip {day} not settled")
+            continue
+        try:
+            out, sz, sha = base.compress_day(day, "1", False)
+            log(f"compressed {day} {sz} sha256={sha}")
+            upload_split(out, key)
+            out.unlink(missing_ok=True)
+            uploaded.append(day)
+        except Exception as e:
+            log(f"FAIL {day}: {e}")
+            failed.append(day)
+    if not a.skip_db:
+        try:
+            out, sz, sha = base.build_db_snapshot("1")
+            log(f"db snapshot {sz} sha256={sha}")
+            upload_split(out, "goat-backup/goat_history.db.xz")
+            out.unlink(missing_ok=True)
+            uploaded.append("goat_history.db")
+        except Exception as e:
+            log(f"FAIL db: {e}")
+            failed.append("db")
+    try:
+        objects = list_r2()
+        total = sum(o["size"] for o in objects)
+        log(f"R2 goat-backup objects={len(objects)} total_bytes={total} "
+            f"free_tier_bytes={FREE_TIER_BYTES}")
+        if total >= WARN_BYTES:
+            log(f"WARN R2 goat-backup total {total} >= {WARN_BYTES}: "
+                "retention decision needed, nothing pruned")
+    except Exception as e:
+        log(f"FAIL final R2 list: {e}")
+        failed.append("final-list")
+    log(f"done uploaded={uploaded} failed={failed}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
