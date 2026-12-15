@@ -1,0 +1,1 @@
+{"name":"@goat-ai/infra-orchestration","private":true,"scripts":{"start":"node server.mjs","test":"node --test test/*.test.mjs"},"type":"module","version":"0.0.0"}
