@@ -92,7 +92,10 @@ class TestHcpDialect(unittest.TestCase):
     def test_name_binders_bind_dialect_outcome(self):
         for mod in (BMS, BES):
             sel, reason = mod.bind_live(
-                leg(outcome="Away (0:1)"),
+                leg(outcome="Away (0:1)", bookAs={
+                    "market_id": "14", "market_name": "Handicap",
+                    "selection_desc": "Away (0:1)",
+                    "specifier": "hcp=-1"}),
                 {"sr:match:76234264": PAYLOAD})
             self.assertIsNone(reason, mod.__name__)
             self.assertEqual(sel["marketId"], "14")
