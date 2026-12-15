@@ -51,6 +51,16 @@ class JobsCase(unittest.TestCase):
         with open(os.path.join(self.run, "booking_2026-12-10.json"), "w") as f:
             json.dump({"slips": {"xG 10": {"code": None,
                                            "error": "booking failed, not retried"}}}, f)
+        # Slice 3: delivery requires a checklist with no blocking
+        # FAIL/PENDING (cosmetic disclosed, never withholding).
+        with open(os.path.join(self.run, "checklist.json"), "w") as f:
+            json.dump({"items": [
+                {"id": "book-verify", "blocking": True,
+                 "status": "PASS"},
+                {"id": "rep-deliver", "blocking": True,
+                 "status": "PENDING"},
+                {"id": "wa-deliver", "blocking": True,
+                 "status": "PENDING"}]}, f)
         open(os.path.join(self.run, "report.html"), "w").write("<html/>\n")
         open(os.path.join(self.run, f"all_fixtures_{DATE}.html"), "w").write("<html/>\n")
 

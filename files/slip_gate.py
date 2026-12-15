@@ -16,14 +16,21 @@ the same final legs by the same rules:
 - leg count: booked legs never exceed the requested count (backfill
   replaces dropped legs, it never grows the slip past what was
   built -- a band shortfall renames the slip, it does not add legs);
-- family cap hook: when the config carries a family cap
-  (``global.family_cap`` or a category ``build.family_cap``, a share
-  or a {family: share} map), no market family may exceed it;
-- band rename: an odds-target slip whose final combined odds miss
-  its band floor is renamed to the achieved odds;
+- family cap: no market family may exceed 35% of a general slip
+  (config ``global.family_cap`` / category ``build.family_cap`` may
+  tighten it; definition slips whose product IS one family are
+  exempt), and handicap families combined are capped at 35% on
+  every slip (15 Dec 2026 audit: handicap was 33-46% of shipped
+  general slips with no post-backfill cap);
+- band ceilings: final combined odds never exceed the band ceiling
+  (or the combined-odds cap); excess legs drop, lowest-ranked first;
+- band rename + shortfall note: an odds-target slip whose final
+  combined odds miss its band floor is renamed to the achieved
+  odds, and any short ship carries an explicit shortfall note;
 - overlap: Defensible 10 shares at most 70% of its exact selections
   with any other single slip.
 """
+import math
 from collections import Counter
 
 try:
@@ -33,6 +40,16 @@ except Exception:  # noqa: BLE001 - gate must not crash booking
 
 OVERLAP_CAP = 0.70
 OVERLAP_SLIP = "defensible_10"
+FAMILY_CAP = 0.35
+HANDICAP_CAP = 0.35
+HANDICAP_FAMILIES = frozenset({
+    "ah", "asian_handicap", "handicap", "handicap_3way",
+    "result_handicap", "asian_handicap_3way"})
+# Definition slips: the product is one family by design, so the
+# general family cap cannot apply (the handicap cap still does).
+FAMILY_CAP_EXEMPT = frozenset({
+    "three_odds", "goal_rush", "match_result_10", "halves_10",
+    "corners_10"})
 
 
 def _cat_cfg(category, cfg):
@@ -82,23 +99,67 @@ def exact_key(leg):
             _leg_outcome(leg))
 
 
-def family_cap_for(category, cfg):
-    """Configured family-share cap map, or {} when no cap is set.
+def _family_cap_exempt(category, cfg):
+    if category in FAMILY_CAP_EXEMPT:
+        return True
+    build = (_cat_cfg(category, cfg).get("build") or {})
+    return bool(build.get("best_line_families")
+                or build.get("pool_source") == "tier1_calibrated_pool")
 
-    Hook only: with no ``family_cap`` in the config this returns {}
-    and the gate imposes no family limit beyond the definition.
+
+def family_cap_for(category, cfg):
+    """Family-share cap map for one slip (default 35% general).
+
+    A category ``build.family_cap`` wins, then ``global.family_cap``
+    (share or {family: share}); with neither configured the 35%
+    audit cap applies to general slips. Definition slips are exempt
+    unless a category cap is set explicitly. ``family_cap: false``
+    in the category build disables it explicitly, never silently.
     """
     cat = _cat_cfg(category, cfg)
     raw = (cat.get("build") or {}).get("family_cap")
+    if raw is False:
+        return {}
     if raw is None:
+        if _family_cap_exempt(category, cfg):
+            return {}
         raw = ((cfg or {}).get("global") or {}).get("family_cap")
+        if raw is None:
+            raw = FAMILY_CAP
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return {"*": float(raw)}
     if isinstance(raw, dict):
         return {str(k): float(v) for k, v in raw.items()
                 if isinstance(v, (int, float))
                 and not isinstance(v, bool)}
-    return {}
+    return {"*": FAMILY_CAP}
+
+
+def handicap_cap_for(cfg):
+    raw = ((cfg or {}).get("global") or {}).get("handicap_cap")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    return HANDICAP_CAP
+
+
+def _is_handicap(leg):
+    fam = str((leg or {}).get("market_family")
+              or (leg or {}).get("family") or "").lower()
+    if fam in HANDICAP_FAMILIES:
+        return True
+    return "handicap" in _leg_market(leg).lower()
+
+
+def _max_capped_legs(n_legs, cap):
+    """Largest count within cap of n_legs; one leg always allowed
+    so a tiny slip is trimmed to a leg, never gutted to zero."""
+    if n_legs <= 0:
+        return 0
+    if n_legs < 5:
+        # Below 5 legs a 35% share has no integer meaning (1/2, 2/3);
+        # caps bite from Top 5 up, where the audit breaches were.
+        return n_legs
+    return max(1, int(math.floor(cap * n_legs + 1e-9)))
 
 
 def _band(category, cfg):
@@ -110,6 +171,13 @@ def _band(category, cfg):
         floor = build.get("product_floor", build.get("target"))
         ceiling = build.get("ceiling")
     else:
+        combined = ((cfg or {}).get("global") or {}).get(
+            "combined_odds_cap") or {}
+        cap = combined.get("cap")
+        if category not in (combined.get("exempt") or []) \
+                and isinstance(cap, (int, float)) \
+                and not isinstance(cap, bool):
+            return None, float(cap)
         return None
     if not isinstance(floor, (int, float)) or isinstance(floor, bool):
         return None
@@ -194,20 +262,42 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                   for fam, n in sorted(counts.items()) if fam}
         for fam, cap in family_cap_for(category, cfg).items():
             for name, share in shares.items():
-                if fam in ("*", name) and share > cap:
+                if fam in ("*", name) and counts[name] > \
+                        _max_capped_legs(len(pairs), cap):
                     violations.append(
                         f"family cap: {name} share {share:.0%} "
                         f"exceeds cap {cap:.0%}")
+    handicap_n = sum(1 for leg, _ in pairs if _is_handicap(leg))
+    hcap = handicap_cap_for(cfg)
+    if pairs and handicap_n > _max_capped_legs(len(pairs), hcap):
+        violations.append(
+            f"handicap cap: {handicap_n}/{len(pairs)} handicap legs "
+            f"({handicap_n / len(pairs):.0%}) exceeds cap {hcap:.0%}")
     total = _total_odds(pairs)
     renamed = None
     band = _band(category, cfg)
-    if band is not None and total is not None and pairs \
-            and total < band[0]:
-        renamed = f"{total:.2f} odds"
+    if band is not None and total is not None and pairs:
+        if band[0] is not None and total < band[0]:
+            renamed = f"{total:.2f} odds"
+        if band[1] is not None and total > band[1]:
+            violations.append(
+                f"band ceiling: combined odds {total:.2f} exceeds "
+                f"ceiling {band[1]:g}")
+    shortfall = None
+    notes = []
+    if requested is not None and len(pairs) < requested:
+        notes.append(f"ships {len(pairs)}/{requested} legs")
+    if renamed:
+        notes.append(
+            f"combined odds {total:.2f} below band floor {band[0]:g}, "
+            f"renamed {renamed!r}")
+    if notes:
+        shortfall = "shortfall: " + "; ".join(notes)
     return {"category": category, "ok": not violations,
             "violations": violations, "legs": len(pairs),
             "requested": requested, "total_odds": total,
-            "family_shares": shares, "renamed_name": renamed,
+            "family_shares": shares, "handicap_legs": handicap_n,
+            "renamed_name": renamed, "shortfall": shortfall,
             "lottery_label": (_parity.lottery_label(
                 category, [leg for leg, _ in pairs])
                 if _parity is not None else None),
@@ -217,13 +307,15 @@ def validate_post_backfill(category, legs, requested, cfg=None):
 def enforce_post_backfill(category, legs, requested, cfg=None):
     """Remove gate-violating legs from a final slip, worst first.
 
-    Definition violators go first, then family-cap excess, then
-    overfill excess from the end of the slip (lowest-ranked last).
+    Definition violators go first, then handicap-cap excess, then
+    family-cap excess, then band-ceiling excess, then overfill
+    excess, always from the end of the slip (lowest-ranked last).
     Returns (kept_pairs, removed, gate_record) where removed is a
     list of (leg, reason) with reason in slip_definition /
-    family_cap / overfill_cap, and gate_record judges the KEPT legs
-    (with the removals named). The slip ships short and renamed
-    rather than padded or definition-broken.
+    handicap_cap / family_cap / band_ceiling / overfill_cap, and
+    gate_record judges the KEPT legs (with the removals and any
+    shortfall named). The slip ships short and renamed rather than
+    padded, definition-broken, over a cap, or over its band ceiling.
     """
     pairs = _as_pairs(legs)
     removed = []
@@ -254,28 +346,44 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
             removed.append((leg, "negative_lb_ev"))
         else:
             kept.append(pair)
+
+    def _drop_last(pred, reason):
+        for i in range(len(kept) - 1, -1, -1):
+            if pred(kept[i][0]):
+                removed.append((kept.pop(i)[0], reason))
+                return True
+        return False
+
+    hcap = handicap_cap_for(cfg)
+    while kept and sum(1 for leg, _ in kept if _is_handicap(leg)) > \
+            _max_capped_legs(len(kept), hcap):
+        if not _drop_last(_is_handicap, "handicap_cap"):
+            break
     caps = family_cap_for(category, cfg)
-    if caps and kept:
-        changed = True
-        while changed and kept:
-            changed = False
-            counts = Counter(str((leg or {}).get("market_family") or "")
-                             for leg, _ in kept)
-            for fam, cap in caps.items():
-                for name, n in counts.items():
-                    if fam in ("*", name) and name \
-                            and n / len(kept) > cap and len(kept) > 1:
-                        for i in range(len(kept) - 1, -1, -1):
-                            if str((kept[i][0] or {}).get(
-                                    "market_family") or "") == name:
-                                removed.append((kept.pop(i)[0],
-                                                "family_cap"))
-                                changed = True
-                                break
-                    if changed:
-                        break
+    changed = True
+    while changed and kept:
+        changed = False
+        counts = Counter(str((leg or {}).get("market_family") or "")
+                         for leg, _ in kept)
+        for fam, cap in caps.items():
+            for name, n in counts.items():
+                if fam in ("*", name) and name and n > \
+                        _max_capped_legs(len(kept), cap):
+                    changed = _drop_last(
+                        lambda leg, name=name: str(
+                            (leg or {}).get("market_family") or "")
+                        == name, "family_cap")
                 if changed:
                     break
+            if changed:
+                break
+    band = _band(category, cfg)
+    if band is not None and band[1] is not None:
+        while len(kept) > 1:
+            total = _total_odds(kept)
+            if total is None or total <= band[1]:
+                break
+            removed.append((kept.pop()[0], "band_ceiling"))
     if requested is not None:
         while len(kept) > requested:
             removed.append((kept.pop()[0], "overfill_cap"))

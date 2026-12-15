@@ -31,7 +31,8 @@ def leg(eid, odds=1.25, family="totals", market="Over/Under",
             "market": market, "market_family": family,
             "market_id": "18", "specifier": "total=1.5",
             "outcome": outcome, "odds": odds,
-            "kickoff_wat": "2027-12-12T21:00:00+01:00"}
+            "kickoff_wat": "2027-12-12T21:00:00+01:00",
+            "c_hat": 95.0, "confidence": 95.0, "lb_ev": 0.1}
 
 
 def ah(eid, odds=1.4):

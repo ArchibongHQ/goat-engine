@@ -145,7 +145,12 @@ class ChecklistCase(unittest.TestCase):
         out = {"slips": {"top_10": {"code": code, "error": error, "requested": requested,
                                      "booked": len(legs), "ticket_legs": ticket,
                                      "totalOdds": total, "booked_legs": booked,
-                                     "unmatched": unmatched or [], "fallbacks": []}}}
+                                     "unmatched": unmatched or [], "fallbacks": [],
+                                     # Slice 3: short ships carry a note.
+                                     "shortfall": (f"shortfall: ships "
+                                                   f"{len(legs)}/{requested} legs"
+                                                   if len(legs) < requested
+                                                   else None)}}}
         if date is not None:
             out["date"] = date
         return out

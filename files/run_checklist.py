@@ -635,7 +635,7 @@ def drop_reason_allowed(reason):
     reason for a missing kickoff time."""
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
                   "band_ceiling", "slip_definition", "overfill_cap",
-                  "family_cap", "overlap_cap"):
+                  "family_cap", "handicap_cap", "overlap_cap"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
@@ -2146,6 +2146,52 @@ def main():
                 problems.append(
                     f"{name}: post-backfill gate violations: "
                     f"{'; '.join(_gate.get('violations') or [])}")
+            # Slice 3 recompute on the BOOKED legs themselves, so a
+            # gate record that lies (or a booking made ungated)
+            # still FAILs book-verify: family 35, handicap 35, band
+            # ceilings, and a shortfall note on every short ship.
+            try:
+                import slip_gate as _sg
+                _cfg_path = os.path.join(HERE, "slips_config.json")
+                _cfg = json.load(open(_cfg_path)) \
+                    if os.path.exists(_cfg_path) else None
+                _cat_g = b.get("category") or slip_canonical(name)
+                _fam_by_id = {}
+                for _src in (slip_legs_for(slip_legs, name),
+                             slip_legs_for(slip_legs, _cat_g),
+                             b.get("backfill_added") or []):
+                    for _l in _src or []:
+                        if isinstance(_l, dict) and _l.get("eventId"):
+                            _fam_by_id[_l["eventId"]] = \
+                                _l.get("market_family")
+                _booked = []
+                for _bl in b.get("booked_legs", []):
+                    _booked.append({
+                        "eventId": _bl.get("eventId"),
+                        "market": _bl.get("bound_market"),
+                        "outcome": _bl.get("bound_outcome"),
+                        "market_family": _bl.get("market_family")
+                        or _fam_by_id.get(_bl.get("eventId")),
+                        "odds": _bl.get("bound_odds")})
+                if _booked:
+                    _rec = _sg.validate_post_backfill(
+                        _cat_g, _booked, requested, _cfg)
+                    for _v in _rec["violations"]:
+                        if _v.startswith(("family cap", "handicap cap",
+                                          "band ceiling")):
+                            problems.append(
+                                f"{name}: booked composition {_v}")
+                    if booked < requested and not (
+                            b.get("shortfall")
+                            or (isinstance(_gate, dict)
+                                and _gate.get("shortfall"))):
+                        problems.append(
+                            f"{name}: ships {booked}/{requested} legs "
+                            "with no shortfall note")
+            except Exception as _e:  # gate absent: fail closed
+                problems.append(
+                    f"{name}: slip_gate recompute failed ({_e}); "
+                    "booked composition unverified")
             # Definition recomputed from the booked legs themselves:
             # Tier 1 slips are Over 1.5 only, whatever the gate said.
             _cat0 = b.get("category") or slip_canonical(name)
