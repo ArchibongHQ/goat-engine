@@ -208,6 +208,8 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
     by_cat = {c: [] for c in CATEGORIES}
     recon_by_cat = {c: [] for c in CATEGORIES}
     ignored = invalid = quarantined_synthetic = 0
+    excluded_identical = excluded_duplicate = 0
+    seen_pairs = set()
     days = set()
     for row in rows or []:
         cat = str((row or {}).get("category") or "")
@@ -219,6 +221,23 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
             # live must not manufacture or dilute a harm verdict.
             quarantined_synthetic += 1
             continue
+        _w, _wo = row.get("with") or {}, row.get("without") or {}
+        def _key(leg):
+            return (str(leg.get("eventId")), str(leg.get("market")),
+                    str(leg.get("outcome")),
+                    str(leg.get("specifier")))
+        _recon = str(row.get("source") or "live") == "reconstructed"
+        if not _recon and (row.get("informative") is False or (
+                _w.get("eventId") and _wo.get("eventId")
+                and _key(_w) == _key(_wo))):
+            excluded_identical += 1
+            continue
+        if not _recon and _w.get("eventId") and _wo.get("eventId"):
+            pair_key = (str(row.get("date")), _key(_w), _key(_wo))
+            if pair_key in seen_pairs:
+                excluded_duplicate += 1
+                continue
+            seen_pairs.add(pair_key)
         try:
             diff = paired_diff(row)
         except (TypeError, ValueError, KeyError):
@@ -268,6 +287,8 @@ def monitor(rows, kill_switch=None, alpha=ALPHA, delta=DELTA_HARM,
         "by_category": {c: summarise(by_cat[c]) for c in CATEGORIES},
         "scored_days": len(days),
         "n_quarantined_synthetic": quarantined_synthetic,
+        "n_excluded_identical_pairs": excluded_identical,
+        "n_excluded_duplicate_pairs": excluded_duplicate,
         "rows_ignored_other_category": ignored,
         "rows_invalid": invalid,
         "alpha": alpha, "delta_harm_per_unit": delta, "bound_R": bound,

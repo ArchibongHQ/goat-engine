@@ -471,6 +471,7 @@ def resolve_event_id(leg, listing):
 # reduce to (kind, line) and the lines must be EQUAL — a line never
 # matches a different line. ---
 _SPEC_KV_RE = re.compile(r"^(total|line|hcp)\s*=\s*(-?\d+(?:\.\d+)?)$")
+_SPEC_HCP_XY_RE = re.compile(r"^hcp\s*=\s*(\d+)\s*:\s*(\d+)$")
 _SPEC_BARE_RE = re.compile(r"^(-?\d+(?:\.\d+)?)$")
 _OVER_UNDER_RE = re.compile(r"^(Over|Under)\s+(-?\d+(?:\.\d+)?)$")
 _HCP_PAREN_RE = re.compile(r"^(Home|Away)\s*\(\s*([+-]?\d+(?:\.\d+)?)\s*\)$")
@@ -485,6 +486,11 @@ def _parse_specifier_line(specifier):
     text = str(specifier).strip()
     if not text:
         return None, None
+    m = _SPEC_HCP_XY_RE.match(text)
+    if m:
+        # 3-way dialect hcp=X:Y: home starts X, away Y, so the
+        # home-signed line is X-Y (hcp=0:1 == hcp=-1, 15 Dec).
+        return "hcp", float(int(m.group(1)) - int(m.group(2)))
     m = _SPEC_KV_RE.match(text)
     if m:
         return ("total" if m.group(1) in ("total", "line") else "hcp",
@@ -509,6 +515,9 @@ def _entry_line(market, outcome_desc=None):
 
     def _from_desc(text):
         text = str(text).strip()
+        m = re.match(r"^(Home|Draw|Away)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)$", text)
+        if m:
+            return "hcp", float(int(m.group(2)) - int(m.group(3)))
         m = _OVER_UNDER_RE.match(text)
         if m:
             return "total", float(m.group(2))
@@ -1211,33 +1220,60 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     want_name = str(leg.get("market") or "")
     market_reason = "BOOK_AS_NOT_OFFERED"
     live_market = None
+    live_outcome = None
+    live_name = want_name
     name_mismatch_seen = None
+
+    def _outcome_of(m):
+        for o in m.get("outcomes") or []:
+            if isinstance(o, dict) and str(o.get("desc")) == want_out:
+                return o
+        return None
+
+    # Tier 1: exact id + name + specifier (dialect-normalised) +
+    # outcome. Tier 2 (15 Dec): the priced product exists verbatim
+    # (name + specifier + outcome) under a different market id --
+    # Handicap id 14 (3-way hcp=0:1) and id 16 (Asian hcp=-1) share
+    # the name and the verdict carried 16's product under 14's id.
+    # Bind the exact product and record the id correction; never
+    # bind the same-line different-settlement market instead.
+    markets = [m for m in data.get("markets") or []
+               if isinstance(m, dict)]
     if want_mid:
-        for m in data.get("markets") or []:
+        for m in markets:
             if str(m.get("id")) != want_mid:
                 continue
-            live_name = str(m.get("name") or "")
-            if live_name != want_name:
+            if str(m.get("name") or "") != want_name:
                 # id+specifier may match but the live market is a
                 # different market under that id — fail closed.
-                name_mismatch_seen = (f"live={live_name!r} "
-                                      f"slip={want_name!r}")
+                name_mismatch_seen = (
+                    f"live={str(m.get('name') or '')!r} "
+                    f"slip={want_name!r}")
                 continue
             if not _specifier_matches(want_spec, m, want_out):
                 continue
-            live_market = m
-            break
-    if live_market is None:
+            live_outcome = _outcome_of(m)
+            if live_outcome is not None:
+                live_market = m
+                break
+    if live_market is None and _parse_specifier_line(want_spec)[0] == "hcp":
+        exact = [m for m in markets
+                 if str(m.get("name") or "") == want_name
+                 and str(m.get("specifier") or "") == str(want_spec or "")
+                 and _outcome_of(m) is not None]
+        if len(exact) == 1:
+            live_market = exact[0]
+            live_outcome = _outcome_of(live_market)
+            if str(live_market.get("id")) != want_mid:
+                audit["market_id_corrected_from"] = want_mid
+    if live_market is None or live_outcome is None:
         if name_mismatch_seen:
             audit["name_mismatch"] = name_mismatch_seen
         return None, (kickoff_reason if not kickoff_ok else market_reason), audit
-    live_outcome = None
-    for o in live_market.get("outcomes") or []:
-        if str(o.get("desc")) == want_out:
-            live_outcome = o
-            break
-    if live_outcome is None:
-        return None, (kickoff_reason if not kickoff_ok else market_reason), audit
+    live_name = str(live_market.get("name") or "")
+    bound_mid = str(live_market.get("id"))
+    if str(live_market.get("specifier") or "") != str(want_spec or ""):
+        audit["specifier_dialect_normalised"] = True
     try:
         odds = float(live_outcome.get("odds"))
     except Exception:
@@ -1247,7 +1283,7 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
             or live_outcome.get("isActive") in (0, False, "0"):
         return None, (kickoff_reason if not kickoff_ok else "suspended"), audit
     audit["market_bound"] = True
-    audit["bound_market_id"] = want_mid
+    audit["bound_market_id"] = bound_mid
     if not kickoff_ok:
         return None, kickoff_reason, audit
     status = str(data.get("matchStatus") or "")
@@ -1270,14 +1306,14 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     selection = {
         "eventId": eid,
         "gameId": str(data.get("gameId")),
-        "marketId": want_mid,
+        "marketId": bound_mid,
         "specifier": str(live_market.get("specifier") or ""),
         "outcomeId": str(live_outcome.get("id")),
         "odds": odds,
         "_match": f"{leg.get('home')} v {leg.get('away')}",
         "_market": live_name,
         "_outcome": want_out,
-        "_market_id": want_mid,
+        "_market_id": bound_mid,
         "_analysed_odds": leg.get("odds"),
         # F-351: mint re-check uses the LIVE start when known, so a
         # fixture whose live estimate moved inside the buffer drops

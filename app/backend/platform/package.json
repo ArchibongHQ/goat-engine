@@ -1,0 +1,1 @@
+{"description":"Deterministic platform stubs: auth session, billing entitlement (webhook-only success), conversion quota, equivalent-only conversion with booking share-code stub, typed tool policy. No network, login, stake, or real credentials.","name":"@goat-ai/platform","private":true,"scripts":{"test":"node --test"},"type":"module","version":"0.1.0"}

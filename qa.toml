@@ -46,6 +46,7 @@ paths = [
   ".qa/templates",
   "docs/qa-writing-scope-plan.md",
   "docs/qa-gates-slice-c.md",
+  "docs/delivery-truth-slice7.md",
   "app/apps/admin/README.md",
   "app/apps/bot/README.md",
   "app/apps/web/README.md",
