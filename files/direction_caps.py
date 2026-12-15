@@ -356,8 +356,21 @@ def apply_direction_caps(legs, alternatives, preserve_count=False,
             break
         in_slip = {l.get("eventId") for l in out}
         replacement = None
-        for alt in alts:
+        # Final-1710 audit: preserve_count means quota/band slip; a
+        # higher-odds replacement raises the combined product out
+        # of its band (100 odds 472.06, 1000 odds 5001.20). Band-
+        # preserving replacements never raise the product: among
+        # strict improvements at or below the displaced odds take
+        # the highest odds (closest product, rank breaks ties);
+        # with none the cap labels UNMET below.
+        displaced_odds = _num(out[idx].get("odds"))
+        improving = []
+        for pos, alt in enumerate(alts):
             if alt.get("eventId") in in_slip:
+                continue
+            if preserve_count and (displaced_odds is None
+                                   or (_num(alt.get("odds")) or 0)
+                                   > displaced_odds):
                 continue
             trial = list(out)
             trial[idx] = alt
@@ -365,8 +378,17 @@ def apply_direction_caps(legs, alternatives, preserve_count=False,
             if sum(e for _, e in _violations(trial, exempt_families,
                                              env)) < \
                     sum(e for _, e in violations):
-                replacement = alt
-                break
+                improving.append((pos, alt))
+                if not preserve_count:
+                    break
+        if improving:
+            if preserve_count:
+                replacement = max(
+                    improving,
+                    key=lambda pa: (_num(pa[1].get("odds")) or 0,
+                                    -pa[0]))[1]
+            else:
+                replacement = improving[0][1]
         if replacement is not None:
             alts.remove(replacement)
             out[idx] = replacement
