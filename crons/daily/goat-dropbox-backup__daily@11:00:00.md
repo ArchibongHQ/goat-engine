@@ -1,7 +1,7 @@
 ---
 id: goat-dropbox-backup
 title: GOAT AI — daily off-machine backup to Dropbox, 11:00
-enabled: true
+enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
 schedule:
@@ -14,6 +14,8 @@ metadata:
   originating_chat_context_json: '{"chat_id":"333a271d-42c3-4857-966f-3b789842441b","origin_provider":"main","chat_kind":"direct","event_kind":"message","require_mention":false,"device_id":"604e8f1e-86fe-4df6-98b4-72d5e6b544d6"}'
   presentation_locale: en-US
 ---
+DISABLED 15 Dec 2026. Peter correction: stop backing up to Dropbox, use R2 instead, not both. Superseded by goat-r2-backup (files/backup_to_r2.py). Do not run this job and do not re-enable it. Original body kept below as history.
+
 GOAT AI daily off-machine backup to Dropbox (approved 7 Dec 2026).
 
 Run (after the 10:00 compression job, so run folders are already gzipped in place):
