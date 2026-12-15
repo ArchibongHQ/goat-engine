@@ -24,6 +24,8 @@ jobs:
           node-version: '26'
       - name: Test
         run: npm test
+      - name: Liveproof and P0 guard tests
+        run: npm run test:liveproof
       - name: Lint (secret-pattern + forbidden-term gate)
         run: npm run lint
       - name: Typecheck gate

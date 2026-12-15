@@ -13,6 +13,8 @@ import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus } fro
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
+import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
+import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 
 export const PRICES = Object.freeze({
   'free-trial': [{ days: 1, naira: 0 }],
@@ -24,6 +26,9 @@ export const PRICES = Object.freeze({
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
 export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined } = {}) {
+  // P0: production fails closed on missing or placeholder vendor env.
+  assertEnv(env);
+  const production = validateEnv(env).mode === 'production';
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime() });
@@ -33,6 +38,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   const vendors = createVendorClients({ env });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime() });
+  // P0: write routes take identity from the verified session only.
+  const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
+  const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
 
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
@@ -81,6 +89,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
+        // P0: simulate-success never exists in production.
+        if (production) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.simulateProviderSuccess(body.reference);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
@@ -120,7 +130,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/challenge/submit' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
-        const result = challenge.submit(body);
+        const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        const result = challenge.submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }
       if (path === '/api/challenge/leaderboard') {
@@ -134,13 +145,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/code-hub' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
-        try { return json(res, 201, { entry: codeHub.submit(body) }); }
+        const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        try { return json(res, 201, { entry: codeHub.submit(a.body) }); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path === '/api/code-hub/report' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
-        try { return json(res, 200, codeHub.report(body.id, { reporterId: body.reporterId, reason: body.reason })); }
+        const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        try { return json(res, 200, codeHub.report(a.body.id, { reporterId: a.body.reporterId, reason: a.body.reason })); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path === '/api/rewards') {
@@ -149,7 +162,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/rewards/earn' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
-        try { return json(res, 201, loyalty.earn(body)); }
+        const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        try { return json(res, 201, loyalty.earn(a.body)); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path.startsWith('/api/dashboard')) {
