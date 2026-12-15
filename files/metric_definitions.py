@@ -30,8 +30,9 @@ value_edge        c_hat_value_prob - implied_prob, points.
 raw_edge          raw_prob - implied_prob, points. raw_prob is the
                   uncalibrated value probability (conditional for
                   DNB), NOT a hit rate on push markets.
-ev_value          Unconditional EV per unit, points:
-                  p_win*odds + p_push - 100 (percents). Unknown
+ev_value          Unconditional EV per unit, points, from c_hat
+                  plus the push split (15 Dec 2026 audit):
+                  c_hat*odds + p_push - 100 (percents). Unknown
                   (None) when the payoff split is unknown.
 implied_prob      De-vigged fair probability, percent, on the same
                   basis as the value probability (conditional for
@@ -56,7 +57,7 @@ edge report       Selected subset = candidate rows flagged selected
 """
 import re
 
-METRIC_DEFINITIONS_VERSION = "2026-12-14.1"
+METRIC_DEFINITIONS_VERSION = "2026-12-15.1"
 
 DEFINITIONS = {
     "confidence": "calibrated unconditional P(win) %; push never folded in",
@@ -68,7 +69,7 @@ DEFINITIONS = {
     "value_edge": "c_hat_value_prob - implied_prob (pts)",
     "raw_edge": "raw_prob - implied_prob (pts); raw_prob is the "
                 "uncalibrated value probability, not a hit rate",
-    "ev_value": "p_win*odds + p_push - 100 (pts, unconditional); "
+    "ev_value": "c_hat*odds + p_push - 100 (pts, unconditional); "
                 "None when the payoff split is unknown",
     "implied_prob": "de-vigged fair % on the value-probability basis; "
                     "non-partition sets fall back to raw 1/odds, "

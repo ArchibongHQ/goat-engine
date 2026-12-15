@@ -666,7 +666,14 @@ def reason_findings(verdicts):
                        % (tag, viol, v.get("market"),
                           v.get("outcome"), v.get("confidence"),
                           v.get("value_edge"), v.get("raw_edge")))
-                if viol in labels:
+                if coherence_gate is not None and viol in \
+                        coherence_gate.PROBABILITY_TRUTH_VIOLATIONS:
+                    # Phase 0 slice 1: one probability truth is
+                    # structural. A label cannot ship three
+                    # confidences, a raw-basis EV, or c_hat 0.
+                    out.append(("FAIL", msg + " [probability truth: "
+                                "board fails, label does not ship it]"))
+                elif viol in labels:
                     out.append(("WARN", msg + " [labelled, "
                                 "penalty-ranked: %s]"
                                 % ",".join(str(x) for x in labels)))
@@ -1585,8 +1592,10 @@ def remaining_violations(verdicts):
                 # F-349: labelled board-only selections carry gate
                 # labels by design; only unlabelled/eligible
                 # violations remain blocking.
-                if violation in _labels:  # C-plus labelled = penalty only
-                    continue
+                if violation in _labels and not (
+                        coherence_gate is not None and violation in
+                        coherence_gate.PROBABILITY_TRUTH_VIOLATIONS):
+                    continue  # C-plus labelled = penalty only
                 out.append("%s: shipped selection violates %s"
                            % (tag, violation))
         elif v.get("verdict") == "NO_BET":

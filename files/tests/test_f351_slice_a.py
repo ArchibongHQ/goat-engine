@@ -65,8 +65,12 @@ class TestWholeLineAhEv(unittest.TestCase):
             v = sel(raw_prob=raw, confidence=raw, implied_prob=implied,
                     odds=odds, p_push=push / 100.0)
             coherence_gate.normalise(v)
-            self.assertAlmostEqual(v["ev_value"], corrected, delta=0.35,
-                                   msg=(raw, push, odds))
+            # Phase 0 slice 1: EV prices c_hat (win less band
+            # discount), so it sits at or below the raw corrected EV.
+            self.assertAlmostEqual(
+                v["ev_value"], v["c_hat"] * odds + push - 100.0,
+                delta=0.35, msg=(raw, push, odds))
+            self.assertLessEqual(v["ev_value"], corrected + 0.35)
             self.assertNotAlmostEqual(v["ev_value"], stored, delta=1.0)
             # headline confidence is the true (unconditional) win prob
             # calibrated headline: true win prob less any band discount
