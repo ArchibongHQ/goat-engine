@@ -5514,7 +5514,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
                                          leg.get("story"))
     eligible = rank_story_legs(eligible, scores, order)
     best = eligible[0]
-    runner = eligible[1] if len(eligible) > 1 else None
+    # Slice 8: the runner-up is the next DISTINCT pick (market +
+    # outcome), never the same pick at a second price.
+    _best_key = (engine_market_for_leg(best), outcome_for_leg(best))
+    runner = next(
+        (l for l in eligible[1:]
+         if (engine_market_for_leg(l), outcome_for_leg(l)) != _best_key),
+        None)
     verdict["arbitration_scores"] = [
         {"story": l.get("story"), "market": l.get("market"),
          "family": l.get("family"),
@@ -6300,6 +6306,38 @@ def _story_markets_for_verdict(verdict):
     return out
 
 
+def _leg_pick_record(leg):
+    """Slice 8 pick record for one story leg: market, outcome,
+    confidence, odds, EV (points) and arbitration score, in engine
+    spelling. None when the leg has no derivable market/outcome."""
+    if not isinstance(leg, dict):
+        return None
+    market = engine_market_for_leg(leg)
+    outcome = outcome_for_leg(leg)
+    if not market or not outcome:
+        return None
+    ev = leg.get("ev")
+    return {"market": market, "outcome": outcome,
+            "family": leg.get("family") or family_of_market(
+                leg.get("market"), leg.get("story")),
+            "story": leg.get("story"), "line": leg.get("line"),
+            "specifier": leg.get("specifier") or "",
+            "odds": leg.get("odds"),
+            "confidence": _pick_confidence_pct(leg),
+            "ev_value": (round(float(ev) * 100.0, 1)
+                         if isinstance(ev, (int, float)) else None),
+            "value_edge": (round(float(leg["delta_p"]) * 100.0, 1)
+                           if isinstance(leg.get("delta_p"),
+                                         (int, float)) else None),
+            "raw_edge": leg.get("raw_edge_pts"),
+            "implied_prob": (round(float(leg["p_fair"]) * 100.0, 1)
+                             if isinstance(leg.get("p_fair"),
+                                           (int, float)) else None),
+            "arbitration_score": leg.get("arbitration_score"),
+            "direction": leg.get("direction"),
+            "story_aligned": True}
+
+
 def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
     """Build the story_verdict handoff (Amendment A1) — the story
     selector's output AS the engine's input, not a standalone report.
@@ -6345,7 +6383,8 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
                 # Phase 3 (10 Dec 2026): no selection, so no markets
                 # to fall through to — the engine No-bets on the
                 # story side as well.
-                "story_markets": []}
+                "story_markets": [], "runner_up": None,
+                "ev_value": None, "arbitration_score": None}
     market = engine_market_for_leg(sel)
     outcome = outcome_for_leg(sel)
     disagrees, basis = False, "no_engine_candidates"
@@ -6384,7 +6423,13 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             # Phase 3 (10 Dec 2026): ordered story markets for the
             # engine's fall-through — same-story next line, then the
             # next story in arbitration order.
-            "story_markets": _story_markets_for_verdict(verdict)}
+            "story_markets": _story_markets_for_verdict(verdict),
+            # Slice 8: first-pick EV/arbitration plus the distinct
+            # story-aligned runner-up with its own metrics, so the
+            # board can show two picks and why the first won.
+            "ev_value": (_leg_pick_record(sel) or {}).get("ev_value"),
+            "arbitration_score": sel.get("arbitration_score"),
+            "runner_up": _leg_pick_record(verdict.get("runner_up"))}
 
 
 def _canonical_outcome(outcome):
