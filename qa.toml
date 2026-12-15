@@ -1,0 +1,21 @@
+# QA Enforcement configuration for goat-engine.
+#
+# Test command: the full regression suite, same as CI (ci.yml).
+# Flag matrix: QA_FLAGS_MODE=on exports the board rollout flags
+# (GOAT_PHASE1/2/4/5/7 on; PHASE3/D42 gate flags stay unset per F-351).
+# Honest note: files/tests/run_tests.py strips rollout flags before
+# discovery (hermetic suite, 14 Dec 2026) — flag-ON behaviour is covered
+# by tests that pin their flag internally. The on-mode run therefore
+# proves the suite is identical under board-flag environment, it does
+# not re-run flag-ON code paths suite-wide.
+
+[test]
+command = "sh -c 'if [ \"$QA_FLAGS_MODE\" = on ]; then export GOAT_PHASE1_NEW_FAMILIES=1 GOAT_PHASE2_STORY_FIRST=1 GOAT_PHASE4_PRICE_BLIND_RANKING=1 GOAT_PHASE5_VERIFIER_FOLDIN=1 GOAT_PHASE7_OBJECTIVE=1; fi; python3 files/tests/run_tests.py'"
+
+[flags]
+names = ["GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST", "GOAT_PHASE4_PRICE_BLIND_RANKING", "GOAT_PHASE5_VERIFIER_FOLDIN", "GOAT_PHASE7_OBJECTIVE"]
+
+[drift]
+# Live copy is the pipeline files dir; drift compares repo files/
+# against it: drift --live <live-parent> --repo .
+paths = ["files"]
