@@ -259,7 +259,11 @@ class TestTwentyThousand(unittest.TestCase):
             # lower-bound-EV order = edge order = index order.
             v["confidence"] = 90.0 - i * 0.5 if i < 40 else 55.0
             v["c_hat"] = v["confidence"]
-            v.pop("lb_ev", None)
+            # Stamped lb_ev stays positive and falls with index:
+            # twenty_thousand_odds is a clean slip (15 Dec 2026),
+            # so a negative leg would be excluded before the
+            # distinctness swap this test proves.
+            v["lb_ev"] = 0.40 - i * 0.005
             v["raw_prob"] = v["confidence"]
             vs.append(v)
         # tune odds so target is first reached at leg 40

@@ -303,8 +303,13 @@ class TestNonseniorSlip(unittest.TestCase):
             fixtures = []
             for i, (edge, combined) in enumerate(
                     [(12.0, 99.0), (11.0, 98.0), (10.0, 97.0)]):
+                # Over 1.5 at 1.50: the Tier 1 legs clear the
+                # clean-slip lb_ev gate (15 Dec 2026, three_odds
+                # is clean like every non-Lottery slip), so this
+                # test keeps proving routing, not the lb_ev trim.
                 v, ev = w_fixture(i + 1, edge=edge, combined=combined,
-                                  league=league)
+                                  league=league, o15_odds=1.50,
+                                  o15_imp=66.7)
                 fixtures.append((v, ev))
             vs = [v for v, _ in fixtures]
             evs = [e for _, e in fixtures]

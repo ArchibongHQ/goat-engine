@@ -430,10 +430,14 @@ class TestTier1(unittest.TestCase):
         # compiler/test_tier1_compiler.py.) F6 re-pin (9 Dec 2026):
         # the fitted pooled RHO -0.042 (was hand-set -0.1) lowers the
         # league-mean p_model 74.5 -> 73.8 and c_hat 78.3 -> 77.6; the
-        # joint rates move with them. Accumulate: 1.30^4 =
-        # 2.8561 first reaches the 2.50 target, so 4 legs book; joint
-        # prod(p_model) = 0.738^4 = 29.7% >= 25% floor.
-        fixtures = [w_fixture(i, edge=11.0 - i, combined=90.0 - i)
+        # joint rates move with them. Accumulate at 1.50 (the legs
+        # clear the clean-slip lb_ev gate, 15 Dec 2026: three_odds
+        # is clean like every non-Lottery slip; at 1.30 the
+        # c_hat 77.4 legs are negative lb_ev and excluded):
+        # 1.50^3 = 3.375 first reaches the 2.50 target, so 3 legs
+        # book; joint prod(p_model) = 0.738^3 = 40.2% >= 25% floor.
+        fixtures = [w_fixture(i, edge=11.0 - i, combined=90.0 - i,
+                              o15_odds=1.50, o15_imp=66.7)
                     for i in range(1, 7)]
         # 7: thin_data -> OUT
         fixtures.append(w_fixture(7, edge=99.0, thin=True))
@@ -444,7 +448,7 @@ class TestTier1(unittest.TestCase):
         # new code; there is no separate "no Over 2.5 price" gate.
         v8, e8 = w_fixture(8, edge=99.0)
         v8["evaluated_families"]["totals"]["reason"] = totals_reason(
-            o15=(1.30, 70.0, 65.0))
+            o15=(1.50, 70.0, 66.7))
         fixtures.append((v8, e8))
         # 9: FT Over 1.5 not offered on the book -> OUT via the
         # over15_unpriced gate (Fix 3). NOTE: fixture 9 keeps a
@@ -462,24 +466,25 @@ class TestTier1(unittest.TestCase):
         out = slip_builder.build_slips(vs, None, self.cfg, events=evs)
         t1 = out["three_odds"]
         self.assertEqual([v["eventId"] for v in t1["legs"]],
-                         [f"sr:match:9000000{i}" for i in range(1, 5)])
-        self.assertAlmostEqual(t1["combined_odds"], 1.30 ** 4, places=6)
+                         [f"sr:match:9000000{i}" for i in range(1, 4)])
+        self.assertAlmostEqual(t1["combined_odds"], 1.50 ** 3, places=6)
         self.assertGreaterEqual(t1["combined_odds"], 2.50)
         self.assertLess(t1["combined_odds"], 3.50)
         self.assertIsNone(t1["shortfall"])
         self.assertEqual(t1["qualified"], 6)
         # The book test runs on prod(p_model), not prod(c_hat):
-        # joint_hit_rate 0.738^4 = 29.7% >= 25% floor.
+        # joint_hit_rate 0.738^3 = 40.2% >= 25% floor.
         jr = t1["joint_rates"]
         self.assertEqual(jr["joint_input"], "p_model")
-        self.assertAlmostEqual(jr["joint_hit_rate"], 0.738 ** 4,
+        self.assertAlmostEqual(jr["joint_hit_rate"], 0.738 ** 3,
                                places=4)
         # Monotone band map live by default (14 Dec 2026, bc06e8c):
-        # c_hat 77.4 (was 77.6 on the step map), joint = 0.774^4.
-        self.assertAlmostEqual(jr["joint_c_hat"], 0.774 ** 4, places=4)
-        self.assertAlmostEqual(jr["market_implied_joint"], 0.729 ** 4,
+        # c_hat 77.2 at the 1.50 band, joint = 0.772^3.
+        # Market-implied per leg: de-vigged 1.50/3.50 = 70.0%.
+        self.assertAlmostEqual(jr["joint_c_hat"], 0.772 ** 3, places=4)
+        self.assertAlmostEqual(jr["market_implied_joint"], 0.700 ** 3,
                                places=4)
-        self.assertAlmostEqual(jr["break_even"], 1.0 / 1.30 ** 4,
+        self.assertAlmostEqual(jr["break_even"], 1.0 / 1.50 ** 3,
                                places=4)
         # The exclusion reasons name all three OUT fixtures.
         excl = [n for n in t1["notes"]
@@ -503,8 +508,8 @@ class TestTier1(unittest.TestCase):
                 "selection_desc": "Over 1.5", "market_id": "18"})
             self.assertNotIn("goal_verifier", v)
             self.assertEqual(v["p_model_pct"], 73.8)
-            self.assertEqual(v["c_hat"], 77.4)  # monotone map
-            self.assertEqual(v["confidence"], 77.4)
+            self.assertEqual(v["c_hat"], 77.2)  # monotone map, 1.50 band
+            self.assertEqual(v["confidence"], 77.2)
 
     def test_empty_when_no_qualifying_over_1_5(self):
         # No totals reason at all -> empty. A selected Over 1.5 pick
@@ -788,15 +793,17 @@ class TestTier1TotalsBestLine(unittest.TestCase):
     def test_line_raw_below_65_admitted(self):
         # NE31: the 65% raw-probability bar on the three_odds line is
         # removed entirely — a sub-65% Over 1.5 line is now admitted.
-        vs = [self._line_fixture(1, line=over15_line(raw_prob=60.0))]
+        vs = [self._line_fixture(1, line=over15_line(raw_prob=60.0,
+                                                 odds=2.20))]
         out = slip_builder.build_slips(vs, None, self.cfg)
         t1 = out["three_odds"]
         self.assertEqual([v["eventId"] for v in t1["legs"]],
                          ["sr:match:90000001"])
         self.assertEqual(t1["legs"][0]["raw_prob"], 60.0)
         self.assertEqual(t1["legs"][0]["sourced_from"], "totals_best_line")
-        # One leg at 1.30 books short of the 2.80 target, honestly.
-        self.assertAlmostEqual(t1["combined_odds"], 1.30, places=6)
+        # One leg at 2.20 (clean lb_ev at raw 60; three_odds is a
+        # clean slip, 15 Dec 2026) books short of the 2.80 target.
+        self.assertAlmostEqual(t1["combined_odds"], 2.20, places=6)
         self.assertIn("target not reached", t1["shortfall"])
 
     def test_no_goal_verifier_block_excluded(self):
@@ -920,13 +927,17 @@ class TestTier3Composite(unittest.TestCase):
         # at all — it enters Tier 3 as a Tier 5 rest leg (top
         # combined score). Fixtures 1-3 reach Tier 3 with only Tier 1
         # behind them.
-        fixtures = [w_fixture(1, edge=10.0, o15_odds=1.30,
-                              combined=50.0, odds=1.30),
-                    w_fixture(2, edge=9.0, o15_odds=1.30,
-                              combined=49.0, odds=1.30),
-                    w_fixture(3, edge=8.0, o15_odds=1.30,
-                              combined=48.0, odds=1.30)]
-        fixtures += [w_fixture(10 + i, edge=0.0, o15_odds=1.30,
+        # 1.50 legs clear the clean-slip lb_ev gate (15 Dec 2026);
+        # 1.50^3 = 3.375 first reaches 2.50, so fixtures 1-3 book
+        # and no filler leg is accumulated.
+        fixtures = [w_fixture(1, edge=10.0, o15_odds=1.50,
+                              o15_imp=66.7, combined=50.0, odds=1.50),
+                    w_fixture(2, edge=9.0, o15_odds=1.50,
+                              o15_imp=66.7, combined=49.0, odds=1.50),
+                    w_fixture(3, edge=8.0, o15_odds=1.50,
+                              o15_imp=66.7, combined=48.0, odds=1.50)]
+        fixtures += [w_fixture(10 + i, edge=0.0, o15_odds=1.50,
+                               o15_imp=66.7,
                                combined=80.0 - i)
                      for i in range(40)]
         vs, evs = w_board(fixtures)
@@ -934,9 +945,9 @@ class TestTier3Composite(unittest.TestCase):
         out = slip_builder.build_slips(vs, None, self.cfg, events=evs)
         self.assertEqual([v["eventId"] for v in out["three_odds"]["legs"]],
                          ["sr:match:90000001", "sr:match:90000002",
-                          "sr:match:90000003", "sr:match:90000010"])
+                          "sr:match:90000003"])
         self.assertAlmostEqual(out["three_odds"]["combined_odds"],
-                               1.30 ** 4, places=6)
+                               1.50 ** 3, places=6)
         self.assertIsNone(out["three_odds"]["shortfall"])
         t3_ids = {v["eventId"] for v in out["thousand_odds"]["legs"]}
         for i in (1, 2, 3, 4):
@@ -1139,9 +1150,14 @@ class TestNesting(unittest.TestCase):
         # 1.30^3 = 2.197 >= 2.00 floor, joint 0.738^3 = 40.2% >= 25%
         # floor -> books all three, and the top leg lands in
         # three_odds.
-        top, top_ev = w_fixture(0, edge=12.0, combined=99.0)
-        f1, f1_ev = w_fixture(1, edge=11.0, combined=98.0)
-        f2, f2_ev = w_fixture(2, edge=10.0, combined=97.0)
+        # 1.50 Tier 1 legs clear the clean-slip lb_ev gate
+        # (15 Dec 2026); 1.50^3 = 3.375 books all three.
+        top, top_ev = w_fixture(0, edge=12.0, combined=99.0,
+                                o15_odds=1.50, o15_imp=66.7)
+        f1, f1_ev = w_fixture(1, edge=11.0, combined=98.0,
+                              o15_odds=1.50, o15_imp=66.7)
+        f2, f2_ev = w_fixture(2, edge=10.0, combined=97.0,
+                              o15_odds=1.50, o15_imp=66.7)
         vs = [top, f1, f2]
         vs += [goals_leg(3 + i, combined=90.0 - i, odds=1.30,
                          raw_prob=70.0) for i in range(42)]
