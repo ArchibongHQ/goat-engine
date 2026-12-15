@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +23,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--path", default=gr.REGISTRY_PATH)
+    ap.add_argument("--from-history-db", default=None,
+                    help="settled-results DB: add measured senior "
+                         "leagues (sample>=100) not already registered")
+    ap.add_argument("--min-sample", type=int, default=100)
     args = ap.parse_args()
     with open(args.path, encoding="utf-8") as f:
         reg = json.load(f)
@@ -44,7 +49,56 @@ def main():
         return 1
     print("valid: %d leagues, version %s, hash %s"
           % (len(reg["leagues"]), reg["version"], reg["hash"]))
-    if args.write:
+    if args.from_history_db:
+        # Measured expansion (Peter 15 Dec 2026): the 13-league
+        # curated registry left most board leagues unmeasured, so
+        # priority never fired. Settled history classifies them.
+        conn = sqlite3.connect("file:%s?mode=ro" % args.from_history_db,
+                               uri=True)
+        rows = conn.execute(
+            "SELECT f.country, f.league, COUNT(*), "
+            "AVG(r.ft_home + r.ft_away), "
+            "100.0 * AVG(r.ft_home + r.ft_away >= 3), "
+            "100.0 * AVG(r.ft_home + r.ft_away >= 2) "
+            "FROM fixtures f JOIN results r "
+            "ON r.fixture_id = f.fixture_id AND r.run_date = f.run_date "
+            "WHERE r.ft_home IS NOT NULL AND f.country IS NOT NULL "
+            "AND f.league IS NOT NULL "
+            "GROUP BY f.country, f.league HAVING COUNT(*) >= ?",
+            (args.min_sample,)).fetchall()
+        conn.close()
+        bad = ("u17", "u18", "u19", "u20", "u21", "u23", "youth",
+               "reserve", "women", "cup", "trophy", "friendly")
+        have = {(e["country"].lower(), a.lower())
+                for e in reg["leagues"] for a in e["aliases"]}
+        added = 0
+        for country, league, n, gpm, o25, o15 in rows:
+            low = league.lower()
+            if any(b in low for b in bad):
+                continue
+            if (country.lower(), low) in have:
+                continue
+            season = {"season": "history-to-2026-12-15",
+                      "goals_per_match": round(gpm, 3),
+                      "over25_pct": round(o25, 1),
+                      "over15_pct": round(o15, 1),
+                      "btts_pct": None, "sample": int(n),
+                      "source": "goat_history.db settled results"}
+            metrics = gr.dynamic_metrics([season])
+            metrics["over15_pct"] = round(o15, 1)
+            reg["leagues"].append({
+                "key": "%s|%s|senior" % (country, league),
+                "competition": league, "country": country,
+                "seniority": "senior", "aliases": [league],
+                "tier": gr.tier_for(metrics), "seasons": [season],
+                "metrics": metrics,
+                "notes": "Measured from settled history, sample %d; "
+                         "shrunk toward global mean." % n})
+            have.add((country.lower(), low))
+            added += 1
+        reg["version"] = "2026-12-15.1"
+        print("history expansion: +%d measured leagues" % added)
+    if args.write or args.from_history_db:
         for e in reg["leagues"]:
             if len(e["seasons"]) >= 2 and e["seniority"] == "senior":
                 m = gr.dynamic_metrics(e["seasons"])
