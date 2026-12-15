@@ -1,0 +1,98 @@
+# QA gates, Slice C (15 Dec 2026 WAT)
+
+Two gates, one rule behind both: recorded is not live. A directive,
+a register entry, merged code, or a tick proves nothing. The shipped
+artefact is the only proof.
+
+## 1. Directive-to-live trace gate
+
+Files: files/directive_trace_gate.py and
+files/directive_trace_register.json.
+
+The register names each directive, the date it was given in WAT, its
+status (live, shadow, pending, retired), code references for humans,
+and the artefact checks that prove it. The gate evaluates the checks
+against shipped artefacts supplied by name: slips, pool, board, or
+any named report file.
+
+- A live directive with no artefact check FAILs. That is the tick
+  path, and it is closed.
+- Check kinds that inspect source code or read a tick
+  (code_contains, grep, checkbox, pr_merged, and friends) are
+  forbidden. Naming one FAILs the gate, so the path cannot be
+  reintroduced quietly.
+- A missing artefact for a live directive FAILs. Shadow and pending
+  directives WARN instead, so work in progress is visible, never
+  silently passed.
+- Code references are never read by the gate. They exist so a human
+  can find the implementation after the artefact proves it works.
+
+Run it against a board run:
+
+    python3 files/directive_trace_gate.py \
+        --slips <run>/slips.json --pool <run>/pool.json \
+        --board <run>/verdicts.json \
+        --artefact writing_scan_report=<scan output file>
+
+Registering a new directive: add it in the same change that lands
+its code, with at least one artefact check. If no artefact can prove
+it yet, register it as pending with the check it will need. Do not
+register it as live on the strength of merged code.
+
+## 2. Board slip league audit gate
+
+File: files/slip_league_audit.py. Wired into files/validate_board.py
+as R31, and runnable on its own against any slips artefact.
+
+It audits the priority-first directive of 15 Dec 2026: three_odds
+and goal_rush picks come from priority goals-rich leagues first.
+Per slip it reports priority class counts (0 Tier A, 1 Tier B or
+measured-rich, 2 measured-ok or strong fixture, 3 unmeasured,
+4 measured-low), registry resolution, and unknown country, meaning
+an ambiguous league name such as Bundesliga or Premier League with
+no country hint, where the registry must not guess.
+
+Severity:
+
+- FAIL: an unmeasured or measured-low leg shipped while an
+  unexplained priority pool leg was bypassed; a measured-low leg
+  shipped while a better pool leg was bypassed; a shipped
+  goals_rich stamp that disagrees with the recomputed class.
+- WARN: a priority pool leg bypassed for a class 2 leg; unknown
+  country; a league that does not resolve in the registry; a
+  priority slip leg with no goals_rich stamp; a priority slip
+  shipped empty while priority pool legs were available.
+
+A bypass is explained, and is not a finding, when the pool leg
+carries a recorded exclusion, sits in a worse penalty tier than
+every shipped leg, or its league already fills the per-league cap
+on the shipped slip. Measured-low legs are allowed with strong
+fixture evidence, or when excluding them would leave fewer than
+3 pool legs, matching the builder rule.
+
+Bypass can only be judged with the eligible pool. Without --pool
+the gate reports classes, resolution, country, and stamps, and
+states plainly that bypass was not judged. It never invents a pool.
+The R31 wiring in validate_board.py therefore runs without a pool:
+stamp mismatch FAILs the board, the rest WARNs, and the per-slip
+class summary prints on every validation. The full bypass judgement
+runs where the pool exists, in the trace gate above and in any
+board audit that supplies the Tier 1 pool.
+
+## 3. Writing scope
+
+See docs/qa-writing-scope-plan.md. Short version: em dash and en
+dash are both banned in scoped prose, code is exempt, the proof is
+a test in files/tests/test_qa_gates_slice_c.py, and the scan expands
+only onto surfaces cleaned to zero. Slice C added the clean app
+READMEs and the two Slice C docs to scope. The 5,454 raw legacy
+occurrences stay outside scope under the surface-by-surface plan,
+in cleaning order, with frozen evidence exempt by named decision.
+
+## Tests
+
+files/tests/test_qa_gates_slice_c.py, written before the gates.
+It covers bypass FAIL and WARN, explained bypass, measured-low
+rules, unknown country, stale and missing stamps, the forbidden
+tick path, missing artefacts, shadow severity, the seeded register,
+and en dash plus em dash coverage with code exempt.

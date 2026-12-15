@@ -59,14 +59,35 @@ writes it. They exist so regressions cannot reach the main branch quietly.
 ### Writing scope in this repo
 
 - The scan covers the cleaned surfaces named in qa.toml [writing]
-  paths: README.md, AGENT-QA.md, the pull request template and the
-  scaffold templates under .qa/templates.
-- Legacy prose is not yet in scope. Measured on 15 Dec 2026, tracked
-  prose outside the scoped paths still holds 5,453 banned character
-  occurrences (em dash U+2014 and en dash U+2013), much of it in
-  legacy plans, logs, frozen outputs and cron prompts. That prose is
+  paths: README.md, AGENT-QA.md, the pull request template, the
+  scaffold templates under .qa/templates, the Slice C QA docs, and
+  the clean app READMEs added 15 Dec 2026. Both the em dash (U+2014)
+  and the en dash (U+2013) are banned; en dash coverage is proven by
+  files/tests/test_qa_gates_slice_c.py, which also fails if scope
+  ever expands onto a dirty surface.
+- Legacy prose is not yet in scope. Measured on 15 Dec 2026 at
+  b2f1cab, tracked prose outside the scoped paths holds 5,454 banned
+  character occurrences raw, 5,156 on prose lines the scan reads,
+  much of it in legacy plans, logs, frozen outputs and cron prompts.
+  The surface-by-surface cleaning order, with frozen evidence exempt
+  by named decision, is docs/qa-writing-scope-plan.md. That prose is
   cleaned in its own slices, never by a blind rewrite.
 - Expansion rule: a surface joins [writing] paths only when it is
   cleaned to zero, and no new prose file ships outside the scan. A
   new prose file is either added to paths in the same pull request
   (clean to zero) or the pull request states why it is exempt.
+
+## Directive trace and slip league audit
+
+- Recorded is not live. A directive counts as live only when a
+  shipped artefact proves it: files/directive_trace_gate.py checks
+  files/directive_trace_register.json against supplied board
+  artefacts. Code presence, a tick, and merged pull requests are
+  forbidden evidence kinds and FAIL the gate.
+- three_odds and goal_rush are priority-first (15 Dec 2026).
+  files/slip_league_audit.py reports per-slip priority classes,
+  registry resolution, and unknown country, and FAILs when an
+  unmeasured or measured-low leg shipped while an unexplained
+  priority pool leg was bypassed. It runs in validate_board.py as
+  R31 (stamps and classes; bypass needs the pool). Detail:
+  docs/qa-gates-slice-c.md.
