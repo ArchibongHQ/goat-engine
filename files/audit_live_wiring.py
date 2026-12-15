@@ -38,6 +38,12 @@ LIVE (decides / ranks / prints, each with its own kill switch):
     and GOAL clause-(C) swaps are exempt: their justification is the
     live inventory / rulebook / pure win-probability gain, not an
     edge claim.
+  * direction + calibration shrink (Slice 6, 15 Dec 2026) --
+    opposite-favourite / plus-line / family stamped per selection
+    (slip_builder enforces and prints the caps); printed claim
+    shrunk toward the de-vigged market by the information-test
+    w-hat, effective weight 0 while its CI includes 0, rung and
+    family n printed beside it. c_hat itself is never rewritten.
   * news ablation + delta readings -- executed in the driver and
     printed on the board with their numbers; the decisions they feed
     (news weight cut, draw prior, CLV doctrine) stay evidence-gated.
@@ -105,6 +111,11 @@ ITEMS = {
     "delta_readings": "live executed + printed; doctrine gated on "
                       "held-out gain + R12",
     "learned_blend_w_hat": "gated: recorded, not applied; no edge claim",
+    "direction_caps": "live stamped + slip caps printed/enforced "
+                      "(opposite 50%, plus-line 35%, family 35%)",
+    "calibration_shrink": "live printed claim shrunk to market at "
+                          "effective w-hat (0 while CI includes 0); "
+                          "rung + family n printed",
     "corners_apwin": "gated: corners flag OFF, APWin unpromoted "
                      "until R12 bars clear",
 }
@@ -242,6 +253,22 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
     lb_evs, lb_agree, xg_counts, cal_rungs = [], [], {}, {}
+    direction_counts = {"classifiable": 0, "opposite": 0,
+                        "plus_line": 0, "families": {}}
+    shrink_stamped = 0
+    try:
+        import direction_caps as _dc
+    except Exception:  # noqa: BLE001 stamp is fail-open
+        _dc = None
+    favourite_map = {}
+    if _dc is not None and run_dir:
+        try:
+            with open(os.path.join(run_dir, "events.json"),
+                      encoding="utf-8") as fh:
+                favourite_map = _dc.favourite_map_from_events(
+                    json.load(fh))
+        except Exception:  # noqa: BLE001 favourite stays unrecorded
+            favourite_map = {}
     for v in sels:
         v["audit_live_version"] = VERSION
         # --- xG fallback bucket (live; widens the bound's sd) ---
@@ -337,6 +364,38 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
             v["cal_applied"] = "identity"
             v["confidence_calibrated"] = v.get("c_hat", v.get("confidence"))
             cal_rungs[rung] = cal_rungs.get(rung, 0) + 1
+        # --- Slice 6: direction stamp + market-shrunk claim ---
+        if _dc is not None:
+            if not v.get("favourite_side"):
+                _fav = favourite_map.get(str(v.get("eventId")))
+                if _fav:
+                    v["favourite_side"] = _fav
+            _dc.stamp_direction(v)
+            if v.get("opposite_favourite") is not None:
+                direction_counts["classifiable"] += 1
+                if v["opposite_favourite"]:
+                    direction_counts["opposite"] += 1
+            if v.get("plus_line"):
+                direction_counts["plus_line"] += 1
+            _fam = v.get("family") or v.get("market_family")
+            if _fam:
+                direction_counts["families"][_fam] = \
+                    direction_counts["families"].get(_fam, 0) + 1
+            if _dc.shrink_enabled(env):
+                _overall = info.get("overall") or {}
+                _shrink = _dc.calibration_shrink(
+                    v.get("c_hat", v.get("confidence")),
+                    v.get("implied_prob", v.get("p_fair_live")),
+                    w_hat=w_hat, w_ci=_overall.get("w_ci"),
+                    rung=v.get("cal_rung"),
+                    family_n=v.get("cal_family_n"))
+                v["confidence_market_shrunk_pct"] = \
+                    _shrink["shrunk_confidence_pct"]
+                v["calibration_effective_w"] = _shrink["effective_w"]
+                v["calibration_claim"] = _shrink["claim"]
+                v["calibration_printed"] = _shrink["printed"]
+                if _shrink["shrunk_confidence_pct"] is not None:
+                    shrink_stamped += 1
     report["selections"] = len(sels)
     report["lower_bound"] = {
         "stamped": len(lb_evs),
@@ -351,6 +410,17 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         "killed": not enabled(LB_ENV, env)}
     report["xg_buckets"] = xg_counts
     report["calibration_rungs"] = cal_rungs
+    report["direction_caps"] = dict(
+        direction_counts,
+        caps={"opposite": 0.50, "plus_line": 0.35, "family": 0.35})
+    report["calibration_shrink"] = {
+        "stamped": shrink_stamped, "w_hat": w_hat,
+        "w_ci": (info.get("overall") or {}).get("w_ci"),
+        "n_primary": info.get("n_primary"),
+        "days_primary": info.get("days_primary"),
+        "note": "printed claim shrunk toward de-vigged market; "
+                "effective weight 0 while w-hat CI includes 0, so "
+                "no confidence above market is claimed"}
     report["claims"] = {
         "w_hat": w_hat, "w_hat_applied_live": False,
         "edge_claim_allowed": False,

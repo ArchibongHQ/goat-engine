@@ -699,6 +699,10 @@ _LEG_FIELDS = (
     # Audit live (14 Dec 2026): lower-bound ranking input + ladder.
     "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
     "cal_rung", "cal_family_n", "cal_applied",
+    # Slice 6: direction + market-shrunk claim (mirror slip_builder).
+    "side", "favourite_side", "opposite_favourite", "plus_line",
+    "confidence_market_shrunk_pct", "calibration_effective_w",
+    "calibration_claim", "calibration_printed",
 )
 
 
@@ -3508,6 +3512,23 @@ def audit_live_section(run_dir=None, date=None):
                 "(doctrine gated)" % (
                     label, draw.get("n"), draw.get("logloss_gain_nats"),
                     clv.get("hierarchy_coverage"), ident.get("status")))
+    direction = rep.get("direction_caps") or {}
+    shrink = rep.get("calibration_shrink") or {}
+    if direction or shrink:
+        extra.append(
+            "direction caps: opposite-favourite %s/%s classifiable, "
+            "plus-line %s selections, caps opposite 50%% / plus-line "
+            "35%% / family 35%% printed and enforced per slip; "
+            "calibration shrink: %s selections stamped, w-hat %s "
+            "(n=%s over %s days), printed claim shrunk toward the "
+            "de-vigged market, no confidence above market claimed "
+            "while the w-hat CI includes 0, rung and family n "
+            "printed per selection"
+            % (direction.get("opposite"),
+               direction.get("classifiable"),
+               direction.get("plus_line"), shrink.get("stamped"),
+               shrink.get("w_hat"), shrink.get("n_primary"),
+               shrink.get("days_primary")))
     return (
         "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
         "<p class='sub'>Lower-bound EV is a live ranking input "
