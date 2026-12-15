@@ -90,6 +90,27 @@ class DirectionCaps(unittest.TestCase):
         self.assertFalse(rec["caps_met"])
         self.assertIn("UNMET", dc.caps_note("lottery_ticket", rec))
 
+    def test_homogeneous_slip_never_emptied_labels_unmet(self):
+        # Every leg violates the family cap at any slip size (one
+        # family = 100% > 35%), so dropping can only meet the cap
+        # by emptying the slip. A non-quota slip books short, never
+        # skipped: keep the legs and label UNMET, as quota slips do.
+        import direction_caps as dc
+        legs = [leg(str(i), family="goals", outcome="Over 1.5",
+                    favourite="home") for i in range(5)]
+        out, rec = dc.apply_direction_caps(legs, [])
+        self.assertEqual([l["eventId"] for l in out],
+                         [l["eventId"] for l in legs])
+        self.assertEqual(rec["dropped"], 0)
+        self.assertFalse(rec["caps_met"])
+        self.assertIn("UNMET", dc.caps_note("defensible_10", rec))
+        # Two-leg category (e.g. nonsenior): family cap allows
+        # floor(0.35 * 2) = 0 legs, so it is unmeetable, not a
+        # reason to drop both legs.
+        out2, rec2 = dc.apply_direction_caps(legs[:2], [])
+        self.assertEqual(len(out2), 2)
+        self.assertFalse(rec2["caps_met"])
+
     def test_themed_family_slip_exempt_family_but_printed(self):
         import direction_caps as dc
         legs = [leg(str(i), family="halves", outcome="Home or Draw",
