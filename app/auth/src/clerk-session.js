@@ -1,0 +1,86 @@
+// Clerk session JWT verification (RS256 against Clerk JWKS), behind
+// config. Unconfigured fails closed with zero network. Live keys, MFA
+// plan and passkeys stay gated on the Clerk account; this is the code
+// path they plug into. Env names only, values never logged or returned.
+import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
+import { principalFromClaims } from './index.js';
+
+const SLOTS = ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET', 'CLERK_ISSUER_URL'];
+
+export function authReadiness(env = process.env) {
+  const missing = SLOTS.filter((n) => !env[n]);
+  return {
+    mode: missing.length === 0 ? 'configured' : missing.length === SLOTS.length ? 'local-placeholder' : 'partial',
+    slots: SLOTS, missing,
+    mfa: { requiredForAdmin: true, methods: ['totp'], gated: 'Clerk plan and live keys, owner step' },
+    passkeys: { supported: true, gated: 'Clerk plan and live keys, owner step' },
+  };
+}
+
+function issuerFrom(env) {
+  if (env.CLERK_ISSUER_URL) return env.CLERK_ISSUER_URL.replace(/\/$/, '');
+  // Clerk publishable keys encode the frontend API host as base64 with a
+  // trailing dollar sign. Decoding it is config parsing, not a secret use.
+  const pk = env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || '';
+  const encoded = pk.replace(/^pk_(test|live)_/, '');
+  if (encoded && encoded !== pk) {
+    try {
+      const host = Buffer.from(encoded, 'base64').toString('utf8').replace(/\$$/, '');
+      if (/^[a-z0-9.-]+$/i.test(host)) return `https://${host}`;
+    } catch { /* fall through to unconfigured */ }
+  }
+  return null;
+}
+
+export function createClerkSessionVerifier({ env = process.env, fetchImpl = globalThis.fetch,
+  now = () => Date.now(), jwksTtlMs = 10 * 60_000, clockSkewSec = 30 } = {}) {
+  const issuer = issuerFrom(env);
+  const parties = (env.CLERK_AUTHORIZED_PARTIES || '').split(',').map((s) => s.trim()).filter(Boolean);
+  let cache = null; // { keys: Map kid->KeyObject, fetchedAt }
+  async function jwks(force = false) {
+    if (!force && cache && now() - cache.fetchedAt < jwksTtlMs) return cache.keys;
+    const res = await fetchImpl(`${issuer}/.well-known/jwks.json`);
+    if (!res.ok) throw new Error('jwks_fetch_failed');
+    const data = await res.json();
+    const keys = new Map();
+    for (const jwk of data.keys || []) {
+      if (jwk.kty === 'RSA' && jwk.kid) keys.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' }));
+    }
+    cache = { keys, fetchedAt: now() };
+    return keys;
+  }
+  return {
+    configured: Boolean(issuer),
+    async verify(token) {
+      if (!issuer) return { ok: false, reason: 'clerk_not_configured' };
+      const parts = String(token || '').split('.');
+      if (parts.length !== 3) return { ok: false, reason: 'malformed_token' };
+      let header, claims;
+      try {
+        header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+        claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      } catch { return { ok: false, reason: 'malformed_token' }; }
+      if (header.alg !== 'RS256') return { ok: false, reason: 'bad_alg' };
+      let key;
+      try {
+        key = (await jwks()).get(header.kid) || (await jwks(true)).get(header.kid);
+      } catch { return { ok: false, reason: 'jwks_unavailable' }; }
+      if (!key) return { ok: false, reason: 'unknown_kid' };
+      const signed = Buffer.from(`${parts[0]}.${parts[1]}`);
+      const sig = Buffer.from(parts[2], 'base64url');
+      if (!cryptoVerify('sha256', signed, key, sig)) return { ok: false, reason: 'bad_signature' };
+      const nowSec = Math.floor(now() / 1000);
+      if (claims.iss !== issuer) return { ok: false, reason: 'bad_issuer' };
+      if (!Number.isFinite(claims.exp) || claims.exp <= nowSec - clockSkewSec) return { ok: false, reason: 'token_expired' };
+      if (Number.isFinite(claims.nbf) && claims.nbf > nowSec + clockSkewSec) return { ok: false, reason: 'token_not_yet_valid' };
+      if (parties.length && !parties.includes(claims.azp)) return { ok: false, reason: 'bad_authorized_party' };
+      const principal = principalFromClaims(claims);
+      if (!principal) return { ok: false, reason: 'missing_subject' };
+      // Clerk fva: [minutes since first factor, minutes since second
+      // factor]; -1 means that factor was never verified this session.
+      const mfaVerified = Array.isArray(claims.fva) && claims.fva[1] >= 0;
+      if (principal.roles.includes('admin') && !mfaVerified) return { ok: false, reason: 'mfa_required' };
+      return { ok: true, principal, sessionId: claims.sid || null, mfaVerified };
+    },
+  };
+}

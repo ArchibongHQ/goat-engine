@@ -13,7 +13,8 @@ export function principalFromClaims(claims) {
   if (!claims?.sub) return null;
   const meta = claims.publicMetadata ?? claims.metadata ?? {};
   const tier = TIERS.includes(meta.tier) ? meta.tier : null;
-  const roles = [meta.role, claims.org_role].filter(r => ROLES.includes(r));
+  const orgRole = typeof claims.org_role === 'string' ? claims.org_role.replace(/^org:/, '') : claims.org_role;
+  const roles = [meta.role, orgRole].filter(r => ROLES.includes(r));
   return { id: claims.sub, tier, roles: [...new Set(roles)] };
 }
 
@@ -58,3 +59,6 @@ export function createWebhookHandler({ secret, store, now }) {
     return { status: 200, applied: event.type };
   };
 }
+
+export { createClerkSessionVerifier, authReadiness } from './clerk-session.js';
+export { createTelegramLinkTokens } from './telegram-link.js';
