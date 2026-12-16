@@ -3930,6 +3930,10 @@ def main(argv=None):
             _slips_generated = (verdicts_data.get("generated_at_utc")
                                 or datetime.now(timezone.utc).isoformat())
             json.dump({"date": _slips_date, "generated_at": _slips_generated,
+                       # Board flags travel with the board (16 Dec
+                       # 2026): the checklist judges rank order and
+                       # R22 under these, not the checker shell.
+                       "build_flags": slip_builder.build_flags(),
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates")}
