@@ -10,7 +10,7 @@ export const ROLES = ['viewer', 'operator', 'admin'];
 // missing subject -> null. Tier/role come from publicMetadata (server-set
 // only in Clerk), never from client-writable unsafeMetadata.
 export function principalFromClaims(claims) {
-  if (!claims?.sub) return null;
+  if (typeof claims?.sub !== 'string' || !claims.sub) return null;
   const meta = claims.publicMetadata ?? {}; // generic metadata is never trusted
   const tier = TIERS.includes(meta.tier) ? meta.tier : null;
   const orgRole = typeof claims.org_role === 'string' ? claims.org_role.replace(/^org:/, '') : claims.org_role;

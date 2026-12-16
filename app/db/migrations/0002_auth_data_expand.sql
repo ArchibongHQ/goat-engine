@@ -210,8 +210,9 @@ CREATE POLICY dsr_select ON dsr_requests FOR SELECT
   USING (user_id = NULLIF(current_setting('app.user_id', true),'')::uuid
     OR current_setting('app.role', true) IN ('admin','service'));
 CREATE POLICY dsr_insert ON dsr_requests FOR INSERT
-  WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true),'')::uuid
-    OR current_setting('app.role', true) = 'service');
+  WITH CHECK (current_setting('app.role', true) = 'service'
+    OR (user_id = NULLIF(current_setting('app.user_id', true),'')::uuid
+      AND status = 'open' AND completed_at IS NULL));
 CREATE POLICY dsr_update ON dsr_requests FOR UPDATE
   USING (current_setting('app.role', true) IN ('admin','service'))
   WITH CHECK (current_setting('app.role', true) IN ('admin','service'));
@@ -271,6 +272,8 @@ BEGIN
     OR NEW.legal_version IS DISTINCT FROM OLD.legal_version
     OR NEW.legal_accepted_at IS DISTINCT FROM OLD.legal_accepted_at
     OR NEW.email IS DISTINCT FROM OLD.email
+    OR NEW.email_confirmed_at IS DISTINCT FROM OLD.email_confirmed_at
+    OR NEW.age_declared_at IS DISTINCT FROM OLD.age_declared_at
     OR NEW.clerk_id IS DISTINCT FROM OLD.clerk_id
     OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at) THEN
     RAISE EXCEPTION 'protected_column_update_refused';
@@ -293,5 +296,8 @@ GRANT INSERT, SELECT ON audit_log TO goat_app;
 GRANT SELECT, INSERT, UPDATE ON telegram_link_tokens, dsr_requests TO goat_app;
 GRANT SELECT, INSERT ON exclusion_hashes TO goat_app;
 REVOKE UPDATE, DELETE ON quota_ledger, audit_log FROM goat_app;
+-- audit_log id is an identity sequence. Without this grant every
+-- service audit insert as goat_app fails on the sequence.
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO goat_app;
 
 COMMIT;
