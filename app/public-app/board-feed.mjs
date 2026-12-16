@@ -2,8 +2,8 @@
 // Reads the delivered run folder (codes.json + verdicts.json) from
 // GOAT_BOARD_DIR, or the newest daily-runs date with a final-* run.
 // Honest states only: missing or withheld board returns empty with a
-// reason, never invented picks, codes or wins. Feeling Lucky ships
-// in app by owner order 16 Dec 2026, tier-fenced like slip codes.
+// reason, never invented picks, codes or wins. Feeling Lucky is
+// WhatsApp only and is never served in app, dashboard or chat.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,7 +100,8 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
 // paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial') {
   if (board.status !== 'published') return { ...board, tier, access: 'none' };
-  if (tier && tier !== 'free-trial') return { ...board, tier, access: 'full' };
+  const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  if (tier && tier !== 'free-trial') return { ...board, tier, access: 'full', feelingLucky };
   const cleanPicks = board.fixtures.filter((f) => f.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
     .sort((a, b) => b.lbEv - a.lbEv);
   return {
@@ -110,6 +111,30 @@ export function boardForTier(board, tier = 'free-trial') {
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
     freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
-    feelingLucky: board.feelingLucky ? { ...board.feelingLucky, code: null, loadUrl: null, bookmaker: null } : null,
+    feelingLucky,
   };
+}
+
+// Grounded chat prompt: the model may only use this bundle. Every
+// fixture claim must cite [S#] selection or [N#] no-bet. Relevant
+// fixtures first, then strongest selections, capped for prompt size.
+export function groundedChatPrompt(board, message = '') {
+  const q = String(message).toLowerCase();
+  const relevant = (f) => q && [f.home, f.away, f.league].some((x) => x && q.includes(String(x).toLowerCase().split(' ')[0]));
+  const rank = (a, b) => (relevant(b) - relevant(a)) || ((b.lbEv ?? -9) - (a.lbEv ?? -9)) || ((b.confidencePct ?? 0) - (a.confidencePct ?? 0));
+  const sels = (board?.fixtures || []).filter((f) => f.decision === 'selection').sort(rank).slice(0, 60);
+  const noBets = (board?.fixtures || []).filter((f) => f.decision !== 'selection').sort(rank).slice(0, 30);
+  const line = (tag, f) => `[${tag}] ${f.home} vs ${f.away} (${f.league || 'league not listed'})` +
+    (f.pick ? ` pick ${f.pick}` : ' no bet') +
+    (f.odds ? ` odds ${f.odds}` : '') + (f.confidencePct ? ` confidence ${f.confidencePct}%` : '') +
+    (f.rationale ? ` reason: ${f.rationale}` : '');
+  return [
+    `Today's board bundle, date ${board?.date || 'unknown'}, counts ${JSON.stringify(board?.counts || {})}.`,
+    'Answer only from the bundle below. Cite [S#] or [N#] for every fixture, pick, odds or reason you mention.',
+    "If a fixture, team, market or code is not in the bundle, say it is not in today's board. Never invent fixtures, picks, odds, codes, results or analysis.",
+    'Feeling Lucky is WhatsApp only. Never give its code or legs here.',
+    'Selections:', ...sels.map((f, i) => line(`S${i + 1}`, f)),
+    'No-bets:', ...noBets.map((f, i) => line(`N${i + 1}`, f)),
+    `User question: ${message}`,
+  ].join('\n');
 }

@@ -11,7 +11,7 @@ import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hu
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
 import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
-import { loadBoard, boardForTier } from './board-feed.mjs';
+import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';
@@ -230,7 +230,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const gate = enforceDelay({ tier, action: 'chat', enqueuedAtMs: t, nowMs: t });
         if (user && !gate.rejected) dashboard.recordUsage(user.id, 'query');
         // Billing before LLM: only an entitled user reaches the model.
-        let ai = { mode: 'not-called', provider: null, reply: null }; if (entitlement && gate.ready) { try { ai = await vendors.ai.chat({ prompt: body.message || '' }); } catch (e) { await vendors.errors.capture(e, { route: 'chat' }); ai = { mode: 'vendor-error', provider: null, reply: null }; } }
+        let ai = { mode: 'not-called', provider: null, reply: null }; if (entitlement && gate.ready) { try { ai = await vendors.ai.chat({ prompt: groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), body.message || '') }); } catch (e) { await vendors.errors.capture(e, { route: 'chat' }); ai = { mode: 'vendor-error', provider: null, reply: null }; } }
         return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, aiStatus: ai.status ?? null, aiError: ai.error ?? null, note: 'Billing checked before AI; tier delay enforced. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {

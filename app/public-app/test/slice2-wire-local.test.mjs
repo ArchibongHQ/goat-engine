@@ -47,16 +47,17 @@ async function paidUser(base, email) {
   return token;
 }
 
-test('board bundle carries Feeling Lucky, tier-fenced code', () => {
+// Test-change-reason: Feeling Lucky WhatsApp-only hold supersedes in-app wiring; code never served in app.
+test('board bundle Feeling Lucky is WhatsApp only, code never served', () => {
   const b = loadBoard({ dir });
   assert.equal(b.feelingLucky.code, 'FLK123');
   assert.equal(b.feelingLucky.legs[0].home, 'Gimnastic Manresa CF');
   const free = boardForTier(b, 'free-trial');
   assert.equal(free.feelingLucky.code, null);
-  assert.equal(free.feelingLucky.available, true);
+  assert.equal(free.feelingLucky.status, 'whatsapp_only');
   const paid = boardForTier(b, 'odogwu');
-  assert.equal(paid.feelingLucky.code, 'FLK123');
-  assert.match(paid.feelingLucky.loadUrl, /shareCode=FLK123/);
+  assert.equal(paid.feelingLucky.status, 'whatsapp_only');
+  assert.equal(paid.feelingLucky.code, null);
 });
 
 test('dashboard serves real bundle: reports, slips copy data, feeling lucky, history, profile, meters', async () => {
@@ -69,7 +70,7 @@ test('dashboard serves real bundle: reports, slips copy data, feeling lucky, his
     assert.equal(d.reports.counts.fixtures, 1);
     assert.equal(d.slips[0].code, 'ABC123');
     assert.match(d.slips[0].loadUrl, /shareCode=ABC123/);
-    assert.equal(d.feelingLucky.code, 'FLK123');
+    assert.equal(d.feelingLucky.status, 'whatsapp_only'); assert.equal(d.feelingLucky.code, null);
     assert.equal(d.profile.telegram.linked, false);
     assert.equal(d.profile.emailConfirmed, false);
     assert.equal(d.subscription.meters.queries.used, 1);

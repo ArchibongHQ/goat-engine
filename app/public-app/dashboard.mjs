@@ -1,10 +1,12 @@
 // User dashboard service (PRD 8.2), local beta. Reads the same local
 // database placeholder that auth and payments use, plus the real
 // daily board bundle through the injected board provider, tier-fenced
-// by entitlement. No invented picks, codes or wins, ever.
+// by entitlement. Feeling Lucky is WhatsApp only, never served here.
+// No invented picks, codes or wins, ever.
 import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION } from './local-services.mjs';
+import { loadBoard, boardForTier } from './board-feed.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
   country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
@@ -78,7 +80,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           freeTrialNote: board.freeTrialNote || null, note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
-        feelingLucky: board?.feelingLucky || { status: 'empty', available: false, code: null, legs: [], note: 'No Feeling Lucky slip today. Empty is honest, never padded.' },
+        feelingLucky: { status: 'whatsapp_only', available: false, code: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
         history: {
           checkouts: db.data.checkouts.filter((c) => c.userId === userId),
           queries: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'query'),

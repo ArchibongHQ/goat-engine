@@ -260,7 +260,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           // Only a vendor-side failure (5xx, timeout, helper down)
           // may fall back to DeepSeek, when configured.
           if (data.status !== null && data.status < 500) return failure;
-          if (!env.DEEPSEEK_API_KEY) return failure;
+          if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
         } else if (env.GEMINI_API_KEY) {
           try {
             const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
