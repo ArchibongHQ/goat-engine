@@ -201,3 +201,122 @@ test('telegram webhook local: secret checked, update deduped, kill switch spares
     assert.equal((await get(base2, '/health')).status, 200);
   } finally { h2.server.close(); }
 });
+
+// Reviewer findings 1, 2, 4, 5 (16 Dec 2026): invalid-tier guard
+// matrix, pause/self-exclude reaching Telegram, delete/export
+// covering chat and link rows, link-code guessing limit.
+test('invalid-tier guard matrix: bogus tier never echoes, never meters, entitled tier wins', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const raw = async (body, token) => {
+      const r = await post(base, '/api/chat', body, token);
+      return { status: r.status, body: await r.json() };
+    };
+    let r = await raw({ tier: 'bogus-tier', message: 'hi' });
+    assert.equal(r.status, 400); assert.equal(r.body.error, 'invalid_tier');
+    assert.doesNotMatch(JSON.stringify(r.body), /bogus-tier/);
+    r = await raw({ tier: 'odogwu', message: 'hi' });
+    assert.equal(r.status, 401);
+    for (const tier of [null, { x: 1 }, '__proto__', 42]) {
+      r = await raw({ tier, message: 'hi' });
+      assert.equal(r.status, 400, JSON.stringify(tier));
+      assert.doesNotMatch(JSON.stringify(r.body), /__proto__/);
+    }
+    const free = await user(base, 'guard-free@example.com', null);
+    r = await raw({ tier: 'bogus-tier', message: 'hi' }, free.token);
+    assert.equal(r.status, 400); assert.doesNotMatch(JSON.stringify(r.body), /bogus-tier/);
+    let d = await (await get(base, '/api/dashboard', free.token)).json();
+    assert.equal(d.subscription.meters.queries.used, 0);
+    const jjc = await user(base, 'guard-jjc@example.com', 'jjc', 1);
+    for (const tier of ['bogus-tier', 'odogwu']) {
+      r = await raw({ tier, message: 'hi' }, jjc.token);
+      assert.equal(r.status, 200, tier);
+      assert.equal(r.body.status, 'queued'); assert.equal(r.body.waitMs, 60000);
+      assert.equal(r.body.tier, 'jjc');
+    }
+    r = await raw({ message: { x: 1 } }, jjc.token);
+    assert.equal(r.status, 422); assert.equal(r.body.ok, false);
+    d = await (await get(base, '/api/dashboard', jjc.token)).json();
+    assert.equal(d.subscription.meters.queries.used, 2);
+  } finally { h.server.close(); }
+});
+
+test('pause and self-exclude reach Telegram: refusal, quota unchanged, AI not called', async () => {
+  let aiCalls = 0;
+  const fetchImpl = async () => {
+    aiCalls += 1;
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'model answer' }] } }] }) };
+  };
+  const h = harness({ env: { GEMINI_API_KEY: 'test-gemini' }, fetchImpl });
+  const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const cases = [['paused@example.com', 501, '/api/dashboard/pause', /paused/i],
+      ['excluded@example.com', 502, '/api/dashboard/self-exclude', /self-excluded|excluded/i]];
+    for (const [email, tgId, route, pattern] of cases) {
+      const u = await user(base, email, 'odogwu', 1);
+      const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+      assert.match(await svc.handleTelegramText({ telegramUserId: tgId, text: `/link ${start.linkCode}` }), /Linked/);
+      assert.equal((await post(base, route, {}, u.token)).status, 200);
+      const before = aiCalls;
+      const reply = await svc.handleTelegramText({ telegramUserId: tgId, text: 'analyse this' });
+      assert.match(reply, pattern);
+      assert.equal(aiCalls, before);
+      const direct = await svc.submitChat({ userId: u.id || h.server.goat.db.data.users.find((x) => x.email === email).id, message: 'hi', channel: 'telegram' });
+      assert.equal(direct.ok, false); assert.equal(direct.aiMode, 'not-called');
+      assert.equal(direct.quota.queries.used, 0);
+    }
+    // Deleted or unknown user cannot chat either.
+    const ghost = await svc.submitChat({ userId: 'usr_ghost', message: 'hi', channel: 'telegram' });
+    assert.equal(ghost.ok, false); assert.equal(ghost.aiMode, 'not-called');
+  } finally { h.server.close(); }
+});
+
+test('export and delete cover chat jobs and telegram link rows', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const db = h.server.goat.db;
+    const u = await user(base, 'delete@example.com', 'odogwu', 1);
+    const userId = db.data.users.find((x) => x.email === 'delete@example.com').id;
+    const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+    let exp = await (await get(base, '/api/dashboard/export', u.token)).json();
+    assert.equal(exp.telegramLinkCodes.length, 1);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 601, handle: '@deluser', text: `/link ${start.linkCode}` }), /Linked/);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 601, text: 'remember this question' }), /Local placeholder/);
+    const d = await (await get(base, '/api/dashboard', u.token)).json();
+    assert.equal(d.telegram.linked, true);
+    assert.equal(d.profile.telegram.linked, true);
+    assert.equal(d.profile.telegram.handle, '@deluser');
+    exp = await (await get(base, '/api/dashboard/export', u.token)).json();
+    assert.equal(exp.chatJobs.length, 1);
+    assert.match(JSON.stringify(exp.chatJobs), /remember this question/);
+    assert.equal(exp.telegramLinks.length, 1);
+    assert.equal(exp.telegramLinks[0].handle, '@deluser');
+    const del = await fetch(base + '/api/dashboard/account', { method: 'DELETE', headers: { authorization: `Bearer ${u.token}` } });
+    assert.equal(del.status, 200);
+    assert.equal(db.data.chatJobs.filter((j) => j.userId === userId).length, 0);
+    assert.equal(db.data.telegramLinks.filter((l) => l.userId === userId).length, 0);
+    assert.equal(db.data.telegramLinkCodes.filter((c) => c.userId === userId).length, 0);
+    const reply = await svc.handleTelegramText({ telegramUserId: 601, text: '/account' });
+    assert.match(reply, /not linked/i);
+    // Orphan link row for a missing user must not crash the bot.
+    db.data.telegramLinks.push({ userId: 'usr_gone', telegramUserId: '602', handle: '@gone', linkedAt: Date.now() });
+    assert.match(await svc.handleTelegramText({ telegramUserId: 602, text: '/account' }), /not linked/i);
+  } finally { h.server.close(); }
+});
+
+test('link code guessing: five wrong guesses invalidate the pending code', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const u = await user(base, 'guess@example.com', 'jjc', 1);
+    const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+    const wrong = start.linkCode === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) {
+      assert.match(await svc.handleTelegramText({ telegramUserId: 701, text: `/link ${wrong}` }), /not recognised|expired/i);
+    }
+    assert.match(await svc.handleTelegramText({ telegramUserId: 701, text: `/link ${start.linkCode}` }), /not recognised|expired/i);
+    assert.equal(h.server.goat.db.data.telegramLinks.length, 0);
+  } finally { h.server.close(); }
+});
