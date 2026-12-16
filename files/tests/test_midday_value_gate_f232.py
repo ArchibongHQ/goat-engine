@@ -128,9 +128,15 @@ VERDICTS = {
 }
 
 # --- live midday markets, from midday/odds/midday_odds.json -------------
+_LIVE_NAMES = {"85": "2nd Half - Double Chance", "60200": "1X2 - 1UP",
+               "18": "Over/Under"}
+
+
 def _live(market_id, specifier, outcomes):
-    return {"markets": [{"id": market_id, "specifier": specifier,
-                         "outcomes": outcomes}]}
+    # Test-change-reason: midday identity is exact name + specifier +
+    # outcome (Oracle rule, 16 Dec 2026); fixtures carry the name.
+    return {"markets": [{"id": market_id, "name": _LIVE_NAMES[market_id],
+                         "specifier": specifier, "outcomes": outcomes}]}
 
 
 LIVE_EVENTS = {
@@ -146,9 +152,9 @@ LIVE_EVENTS = {
                                {"Home or Draw": 1.48, "Home or Away": 1.46,
                                 "Draw or Away": 1.28}),
     "sr:match:73836116": {"markets": [
-        {"id": "18", "specifier": "total=1.5",
+        {"id": "18", "name": "Over/Under", "specifier": "total=1.5",
          "outcomes": {"Over 1.5": 1.14, "Under 1.5": 5.4}},
-        {"id": "18", "specifier": "total=2.5",
+        {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
          "outcomes": {"Over 2.5": 1.47, "Under 2.5": 2.65}}]},
     "sr:match:75661194": _live("18", "total=1.5",
                                {"Over 1.5": 1.11, "Under 1.5": 5.8}),
@@ -364,7 +370,8 @@ class TestF232GateBehaviour(unittest.TestCase):
         self.assertEqual(row["action"], "pending")
 
     def test_market_no_longer_offered_drops(self):
-        live = {"markets": [{"id": "18", "specifier": "total=1.5",
+        live = {"markets": [{"id": "18", "name": "Over/Under",
+                             "specifier": "total=1.5",
                              "outcomes": {"Over 1.5": 1.14}}]}
         row = _gate(LEGS["mirandes"], live_event=live)
         self.assertEqual(row["status"], "market_no_longer_offered")
