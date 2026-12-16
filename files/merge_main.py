@@ -83,6 +83,7 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # F-332: single source of truth in no_bet_codes.py (the literal copy
 # here missed board_gate's "coherence_gate", F-326).
 from no_bet_codes import NO_BET_CODES as PERMITTED_NB_CODES  # noqa: E402
+from market_register import is_gg_no  # noqa: E402
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
             "market", "specifier", "outcome", "odds", "confidence",
             "implied_prob", "value_edge", "edge_basis", "rationale",
@@ -105,8 +106,8 @@ def is_under_direction(v):
         return True
     if fam in ('totals', 'asian_totals', 'team_totals', 'halves'):
         return out.startswith('Under')
-    if fam == 'btts':
-        return out == 'No'
+    if is_gg_no(mkt, out, fam):
+        return True
     if fam == 'both_halves':
         return out == 'Yes'
     if fam == 'result_and_totals':

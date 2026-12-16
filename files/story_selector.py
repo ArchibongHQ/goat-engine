@@ -3168,6 +3168,13 @@ def story_scores(feats, central, grid, half_probs):
         sig["away_scores"] = (xg_a / lg["goals"]) * 2.0
     if sig:
         sig = {"both_xg": min(sig.values())}
+    else:
+        # No xG pair: fall back to the central mu pair, the same
+        # min-of-two-sides ratio on modelled goals. Without this the
+        # BTTS story was unscored whenever xG was absent (143/143
+        # fixtures on 16 Dec 2026), never entered the arbitration
+        # order, and its GG/NG leg always took a zero order bonus.
+        sig = {"both_mu": min(mu_h, mu_a) / (lg["goals"] / 2.0)}
     _put("BTTS", sig)
     # TEAM_GOALS: the stronger side's team total vs typical.
     # Restored by Amendment A2 — team_totals is a kept family again.
@@ -3290,6 +3297,7 @@ STORY_FAMILY = {
     "RESULT_HANDICAP": "handicap_3way", "CLEAN_SHEET": "clean_sheet",
     "WIN_TO_NIL": "win_to_nil", "TO_QUALIFY": "to_qualify",
     "GOAL_BOUNDS": "goal_bounds", "CORRECT_SCORE": "correct_score",
+    "DRAW_OR_BTTS": "draw_or_btts",
 }
 
 _MARKET_FAMILY_RULES = (
@@ -3317,6 +3325,13 @@ def family_of_market(market, story=None):
     name = " ".join(str(market or "").strip().lower().split())
     if not name:
         return None
+    # GG/NG is the book name for BTTS; exact names only, so GG
+    # compounds (1X2 & GG/NG, GG/NG 2+, half GG/NG) never read as
+    # plain BTTS. Draw Or GG/NG is its own family.
+    if name in ("gg/ng", "btts", "both teams to score"):
+        return "btts"
+    if name == "draw or gg/ng":
+        return "draw_or_btts"
     for needle, fam in _MARKET_FAMILY_RULES:
         if needle in name:
             return fam
@@ -5443,6 +5458,26 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # BTTS-No (mu_total <= GOALS_LOW_MU, or the top story is an Under
     # story with no Over leg), pivot to AH. Goal-family only.
     pivot_record = None
+    # GG-No ban (Peter, 16 Dec 2026 13:24 WAT): when the BTTS story
+    # leads and its No side is the stronger expression, the story
+    # pick in substance is GG-No, which never ships. Pivot to the
+    # dominant team Asian Handicap and record the GG-No original;
+    # with no qualifying AH line the BTTS leg is removed and the
+    # next story-aligned market competes, reason recorded.
+    _btts_no = next((e for e in ens if e.get("story") == "BTTS"
+                     and e.get("direction") == "no"), None)
+    _btts_yes = next((l for l in legs if l["story"] == "BTTS"), None)
+    if (order and order[0] == "BTTS" and _btts_no is not None
+            and _btts_yes is not None
+            and (_btts_no.get("p_stats") or 0) > (_btts_yes.get("p_stats") or 0)):
+        pivot_leg, pivot_record = unified_pivot(
+            central, grid, idx, "BTTS", "GG/NG No")
+        verdict["pivot_record"] = pivot_record
+        legs = [l for l in legs if l["story"] != "BTTS"]
+        if pivot_leg is not None:
+            pivot_leg["score"] = combined_score(pivot_leg, feats)
+            verdict["pivoted"] = True
+            legs = [pivot_leg] + legs
     if central["mu_total"] <= GOALS_LOW_MU and legs:
         # The GOALS story points Under -- pivot, do not emit the Under.
         pivot_leg, pivot_record = unified_pivot(

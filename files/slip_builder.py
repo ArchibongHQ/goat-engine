@@ -145,6 +145,7 @@ import os
 import re
 from datetime import datetime, timedelta
 
+from market_register import is_gg_no  # noqa: E402
 from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
 # best-line (not the selected pick) for the three_odds totals pool.
 # goal_verifier_story lives in this same directory; its own import
@@ -1686,6 +1687,9 @@ def whitelist_check(v, cfg=None):
     missing label is not a cut family. The H1 rule needs no family:
     it reads market + outcome, so it still catches a null-family
     half-total leg."""
+    if is_gg_no(v.get("market"), v.get("outcome"),
+                v.get("market_family")):
+        return False, "gg_no_banned"
     fam = (v.get("market_family") or "").strip().lower()
     if fam and fam in _cut_families_of(cfg):
         return False, "cut_family:%s" % fam
@@ -1738,9 +1742,8 @@ def is_under_direction(v):
         return True
     if "both halves over" in market and outcome == "no":
         return True
-    if outcome in ("no", "n") and ("btts" in market
-                                   or "both teams to score" in market
-                                   or "gg/ng" in market):
+    if is_gg_no(v.get("market"), v.get("outcome"),
+                v.get("market_family")):
         return True
     return False
 

@@ -129,6 +129,7 @@ import json
 import math
 import os
 import re
+from market_register import is_gg_no  # noqa: E402
 import coherence_check as _cc  # F9: market-coherence check (check_views at the merge)
 
 try:
@@ -1847,8 +1848,8 @@ def _is_under_candidate(cand):
         return True
     if fam in ("totals", "asian_totals", "team_totals", "halves"):
         return out.startswith("Under")
-    if fam == "btts":
-        return out == "No"
+    if is_gg_no(cand.get("market_name") or cand.get("market"), out, fam):
+        return True
     if fam == "both_halves":
         return out == "Yes"
     if fam == "result_and_totals":

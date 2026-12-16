@@ -53,6 +53,7 @@ sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
 sys.path.insert(0, _HERE)
 import slip_builder  # noqa: E402
+from market_register import is_gg_no  # noqa: E402
 
 try:
     import goat_scoring as _gs  # noqa: E402  Phase 7: the flag read
@@ -105,7 +106,8 @@ def _is_under_direction(v):
     market = (v.get("market") or "").strip().lower()
     if outcome.startswith("under"):
         return True
-    if outcome == "no" and ("btts" in market or "both teams" in market):
+    if is_gg_no(v.get("market"), v.get("outcome"),
+                v.get("market_family")):
         return True
     return False
 
