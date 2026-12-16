@@ -110,5 +110,7 @@ paths = [
   "app/liveproof-admin/README.md",
   "app/beta-gaps/README.md",
   "app/board-chat/README.md",
+  # Backup age check cron prose, cleaned to zero at birth (16 Dec 2026).
+  "crons/daily/goat-backup-age-check__daily@13:00:00.md",
 ]
 exclude = []
