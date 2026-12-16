@@ -20,7 +20,7 @@ async function register(base, email) {
   return (await r.json()).token;
 }
 
-test('dashboard requires auth and shows profile, meters, help, honest placeholders', async () => {
+test('dashboard requires auth and shows profile, meters, help, real board, honest states', async () => {
   await withServer(async (base) => {
     assert.equal((await fetch(base + '/api/dashboard')).status, 401);
     const token = await register(base, 'dash@example.com');
@@ -31,7 +31,8 @@ test('dashboard requires auth and shows profile, meters, help, honest placeholde
     assert.equal(d.subscription.tier, 'free-trial');
     assert.equal(d.subscription.meters.queries.limit, 0);
     assert.match(d.subscription.meters.queries.resetsAt, /T23:00:00\.000Z$/);
-    assert.deepEqual(d.slips, []);
+    assert.ok(Array.isArray(d.slips));
+    assert.ok(d.slips.every((s) => !s.code), 'free trial never sees slip codes');
     assert.equal(d.feelingLucky.available, false);
     assert.ok(d.help.routes.length >= 2);
   });

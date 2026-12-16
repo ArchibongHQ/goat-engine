@@ -1,10 +1,12 @@
 // User dashboard service (PRD 8.2), local beta. Reads the same local
-// database placeholder that auth and payments use. Board feed is not
-// wired yet, so reports, slip codes and Feeling Lucky return an honest
-// empty placeholder. No invented picks, codes or wins, ever.
+// database placeholder that auth and payments use. Reports and slip
+// codes come from the real board feed, tier-gated by boardForTier.
+// Feeling Lucky is WhatsApp only and never served here. No invented
+// picks, codes or wins, ever.
 import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION } from './local-services.mjs';
+import { loadBoard, boardForTier } from './board-feed.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
   country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
@@ -21,7 +23,7 @@ export function lagosDayKey(nowMs) {
   return new Date(nowMs + 3600e3).toISOString().slice(0, 10);
 }
 
-export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
+export function createDashboard({ db, payments, now = () => Date.now(), boardProvider = () => loadBoard() } = {}) {
   const findUser = (id) => db.data.users.find((u) => u.id === id) || null;
   const usageFor = (userId) => {
     db.data.usage = db.data.usage || [];
@@ -64,10 +66,11 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
             conversions: meter(usage.conversions, policy.quotas.conversionsPerDay),
           },
         },
-        // Board feed plugs in at deploy. Until then: honest empty state.
-        reports: { status: 'board_feed_local', endpoint: '/api/board', note: 'Daily report and slip codes load from the local board feed by tier. Empty slips stay empty.' },
-        slips: [],
-        feelingLucky: { status: 'placeholder', available: false, note: 'Feeling Lucky follows the morning board once daily. It appears here when the board feed is wired.' },
+        ...(() => { const board = boardForTier(boardProvider(), tier); return {
+          reports: { status: board.status, date: board.date, access: board.access, counts: board.counts, endpoint: '/api/board', note: board.note || 'Missing or withheld board stays empty, never padded.' },
+          slips: board.slips,
+        }; })(),
+        feelingLucky: { status: 'whatsapp_only', available: false, note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
         history: {
           checkouts: db.data.checkouts.filter((c) => c.userId === userId),
           audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),

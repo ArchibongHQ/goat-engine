@@ -48,7 +48,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime() });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardProvider: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -211,7 +211,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (user && !gate.rejected) dashboard.recordUsage(user.id, 'query');
         // Billing before LLM: only an entitled user reaches the model.
         let ai = { mode: 'not-called', provider: null, reply: null }; if (entitlement && gate.ready) { try { ai = await vendors.ai.chat({ prompt: body.message || '' }); } catch (e) { await vendors.errors.capture(e, { route: 'chat' }); ai = { mode: 'vendor-error', provider: null, reply: null }; } }
-        return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, note: 'Billing checked before AI; tier delay enforced. Placeholder reply until Gemini key is configured.' });
+        return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, note: ai.mode === 'vendor' ? 'Billing checked before AI; tier delay enforced.' : 'Billing checked before AI; tier delay enforced. No model reply until the Gemini key is configured and the tier gate is ready.' });
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
         const body = await readBody(req);
