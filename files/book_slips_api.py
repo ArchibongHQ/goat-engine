@@ -1011,7 +1011,8 @@ def backfill_leg_record(leg):
         "eventId", "home", "away", "market", "market_family",
         "market_id", "specifier", "outcome", "odds", "kickoff_wat",
         "ranking_penalty_pts", "combined_score_labelled",
-        "sourced_from", "c_hat", "confidence_calibrated", "lb_ev",
+        "sourced_from", "c_hat", "confidence",
+        "confidence_calibrated", "ev_value", "lb_ev",
         "lb_chance", "evidence_verdict", "parity")}
 
 
@@ -1150,7 +1151,9 @@ def backfill_pool_for_category(category, verdicts, cfg,
     except Exception:
         return []
     # Slice 2 parity: non-verdict candidates must carry a passing
-    # parity record; clean categories drop negative/missing lb_ev.
+    # parity record; clean categories drop legs failing the clean
+    # gate (push-corrected lb_ev below -0.218, or lb_ev missing;
+    # Peter, 16 Dec 2026 09:15 WAT).
     if _parity_mod is not None:
         by_id = {str(v.get("eventId")): v for v in verdicts
                  if isinstance(v, dict)}

@@ -27,9 +27,12 @@ def _verdict():
         "kickoff_wat": "2026-12-16 01:30:00+01:00",
         "verdict": "SELECTION", "market": "Both Halves Under X.5",
         "market_id": "59", "specifier": "total=1.5", "outcome": "No",
-        "odds": 1.67, "confidence": 62.1, "c_hat": 62.1,
-        "confidence_calibrated": 62.1, "ev_value": 3.707,
-        "implied_prob": 55.1, "raw_prob": 62.1, "raw_edge": 7.0,
+        # c_hat set so computed lb_ev lands below the -0.218
+        # clean floor (Peter, 16 Dec 09:15 WAT): the Overnight
+        # record ships it labelled, NONSENIOR drops it.
+        "odds": 1.67, "confidence": 50.0, "c_hat": 50.0,
+        "confidence_calibrated": 50.0, "ev_value": -16.5,
+        "implied_prob": 55.1, "raw_prob": 50.0, "raw_edge": -5.1,
         "combined_score": 52.42, "pivoted": False, "thin_data": False,
         "lb_ev": None,
         "bookAs": {"market_name": "Both Halves Under X.5",
