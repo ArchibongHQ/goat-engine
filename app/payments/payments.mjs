@@ -94,15 +94,49 @@ export function createPayments({
   });
   function loadState(state) {
     const pairs = (v) => Array.isArray(v) && v.every((e) => Array.isArray(e) && e.length === 2
-      && typeof e[0] === 'string' && e[1] && typeof e[1] === 'object');
+      && typeof e[0] === 'string' && e[1] && typeof e[1] === 'object' && !Array.isArray(e[1]))
+      && new Set(v.map((e) => e[0])).size === v.length;
     const strings = (v) => Array.isArray(v) && v.every((e) => typeof e === 'string');
     const objects = (v) => Array.isArray(v) && v.every((e) => e && typeof e === 'object');
+    const nonNegInt = (v) => Number.isInteger(v) && v >= 0;
+    const finite = (v) => Number.isFinite(v);
+    // Semantic checks, not just shape: a tampered tier, string expiry,
+    // negative quota use or repriced checkout is corrupt state and
+    // must fail closed instead of granting.
+    const validCheckout = ([key, c]) => key === c.reference && typeof c.userId === 'string'
+      && PLANS[c.tier] && PLANS[c.tier].some((p) => p.days === c.days && p.naira * 100 === c.amountMinor)
+      && ['paystack', 'bachs', 'second-ngn'].includes(c.provider) && c.currency === 'NGN'
+      && ['pending', 'paid', 'failed', 'underpaid', 'refunded', 'disputed'].includes(c.status)
+      && finite(c.createdAtMs)
+      && (c.paidMinor === undefined || nonNegInt(c.paidMinor));
+    const validPass = (e, nested) => e && typeof e.userId === 'string' && PLANS[e.tier]
+      && PLANS[e.tier].some((p) => p.days === e.days && p.naira * 100 === e.amountMinor)
+      && typeof e.reference === 'string'
+      && finite(e.grantedAtMs) && finite(e.startsAtMs) && finite(e.expiresAtMs)
+      && e.expiresAtMs > e.startsAtMs && typeof e.revoked === 'boolean'
+      && (e.contributions === undefined || (Array.isArray(e.contributions)
+        && e.contributions.every((x) => x && typeof x.reference === 'string' && finite(x.ms) && x.ms > 0)))
+      && (e.queued === undefined || (nested < 10 && validPass(e.queued, nested + 1)
+        && e.queued.userId === e.userId));
     if (!state || typeof state !== 'object' || Array.isArray(state) || state.version !== 1
-      || !pairs(state.checkouts) || !pairs(state.entitlements) || !pairs(state.usage)
-      || !pairs(state.confirmCards) || !strings(state.seenEvents)
+      || !pairs(state.checkouts) || !state.checkouts.every(validCheckout)
+      || !pairs(state.entitlements)
+      || !state.entitlements.every(([key, e]) => key === e.userId && validPass(e, false)
+        && (e.queued === undefined || e.queued.userId === e.userId)
+        && (e.contributions === undefined || e.expiresAtMs - e.startsAtMs
+          <= e.contributions.reduce((s, x) => s + x.ms, 0)
+            + (Array.isArray(state.creditedBoards)
+              ? state.creditedBoards.filter((b) => typeof b === 'string' && b.startsWith(`${e.userId}|`)).length * DAY_MS : 0)
+            + 1000))
+      || !pairs(state.usage)
+      || !state.usage.every(([, u]) => nonNegInt(u.query) && nonNegInt(u.conversion))
+      || !pairs(state.confirmCards)
+      || !state.confirmCards.every(([, c]) => /^[0-9a-f]{64}$/.test(c.payloadHash || '')
+        && typeof c.used === 'boolean' && finite(c.expiresAtMs))
+      || !strings(state.seenEvents)
       || !strings(state.creditedBoards) || !objects(state.mismatches) || !objects(state.auditLog)
       || !Array.isArray(state.disputes)
-      || !state.disputes.every((e) => Array.isArray(e) && typeof e[0] === 'string' && Number.isFinite(e[1]))) {
+      || !state.disputes.every((e) => Array.isArray(e) && typeof e[0] === 'string' && nonNegInt(e[1]))) {
       throw corruptError('saved state shape is not version 1 payments state');
     }
     checkouts = new Map(state.checkouts);
@@ -144,6 +178,26 @@ export function createPayments({
     auditLog.push({ userId, action, detail, atMs: now() });
   };
   const planFor = (tier, days) => (PLANS[tier] || []).find((p) => p.days === days && p.naira > 0) || null;
+  const shiftChain = (head, deltaMs) => {
+    for (let e = head; e; e = e.queued) { e.startsAtMs += deltaMs; e.expiresAtMs += deltaMs; }
+    return head;
+  };
+  const chainRefs = (head) => {
+    const refs = [];
+    for (let e = head; e; e = e.queued) {
+      refs.push(e.reference, ...(e.contributions || []).map((x) => x.reference));
+    }
+    return refs;
+  };
+  // Promote the queued chain head after the main pass ends early.
+  // Duration is preserved when promotion is ahead of schedule.
+  function promoteQueued(userId, ended, atMs) {
+    const queued = ended?.queued;
+    if (!queued) { entitlements.delete(userId); return null; }
+    if (atMs < queued.startsAtMs) shiftChain(queued, atMs - queued.startsAtMs);
+    entitlements.set(userId, queued);
+    return queued;
+  }
 
   // Grant or extend a pass. Same tier stacks from the current end.
   // An upgrade starts now and converts the remaining value of the old
@@ -151,28 +205,69 @@ export function createPayments({
   // tier bought while a higher pass runs queues after it.
   function grantPass({ userId, tier, days, reference, source, amountMinor }) {
     const t = now();
-    const current = entitlements.get(userId);
-    const active = current && !current.revoked && t < current.expiresAtMs ? current : null;
+    let current = entitlements.get(userId);
+    while (current?.queued && t >= current.expiresAtMs) {
+      current = current.queued;
+      entitlements.set(userId, current);
+      dirty = true;
+    }
+    const active = current && !current.revoked && t >= current.startsAtMs && t < current.expiresAtMs
+      ? current : null;
+    const preservedQueued = !active && current?.queued && !current.queued.revoked
+      ? current.queued : null;
     let expiresAtMs;
     let startsAtMs = t;
+    // Contributions track which checkout bought which slice of time,
+    // so refunding one stacked or converted pass claws back only its
+    // slice instead of nothing or everything.
+    let contributions = [{ reference, ms: days * DAY_MS }];
+    const prior = active
+      ? (active.contributions || [{ reference: active.reference, ms: active.expiresAtMs - active.startsAtMs }])
+      : [];
     if (!active) expiresAtMs = t + days * DAY_MS;
-    else if (active.tier === tier) expiresAtMs = active.expiresAtMs + days * DAY_MS;
-    else if (TIER_RANK[tier] > TIER_RANK[active.tier]) {
+    else if (active.tier === tier) {
+      expiresAtMs = active.expiresAtMs + days * DAY_MS;
+      contributions = [...prior, ...contributions];
+    } else if (TIER_RANK[tier] > TIER_RANK[active.tier]) {
       const remainingMs = active.expiresAtMs - t;
       const oldDailyMinor = active.amountMinor / active.days;
       const newDailyMinor = amountMinor / days;
       const convertedMs = oldDailyMinor > 0 && newDailyMinor > 0
         ? Math.floor(remainingMs * (oldDailyMinor / newDailyMinor)) : 0;
       expiresAtMs = t + days * DAY_MS + convertedMs;
-    } else { startsAtMs = active.expiresAtMs; expiresAtMs = active.expiresAtMs + days * DAY_MS; }
+      const priorMs = prior.reduce((s, x) => s + x.ms, 0);
+      contributions = [
+        ...prior.filter(() => convertedMs > 0 && priorMs > 0)
+          .map((x) => ({ reference: x.reference, ms: Math.floor(convertedMs * x.ms / priorMs) }))
+          .filter((x) => x.ms > 0),
+        ...contributions,
+      ];
+    } else {
+      let tail = active;
+      while (tail.queued) tail = tail.queued;
+      startsAtMs = tail.expiresAtMs;
+      expiresAtMs = startsAtMs + days * DAY_MS;
+    }
     const entitlement = {
       userId, tier, days, reference, source, amountMinor,
-      grantedAtMs: t, startsAtMs, expiresAtMs, revoked: false,
+      grantedAtMs: t, startsAtMs, expiresAtMs, revoked: false, contributions,
     };
     if (active && TIER_RANK[tier] < TIER_RANK[active.tier]) {
       entitlement.queuedAfter = active.tier;
-      entitlements.set(userId, { ...active, queued: entitlement });
-    } else entitlements.set(userId, entitlement);
+      let tail = active;
+      while (tail.queued) tail = tail.queued;
+      tail.queued = entitlement;
+      entitlements.set(userId, active);
+    } else {
+      // Stack, upgrade or fresh grant: the queued chain survives and
+      // shifts by the main pass expiry change, duration preserved.
+      const queued = active?.queued || preservedQueued;
+      if (queued) {
+        const anchor = active ? active.expiresAtMs : queued.startsAtMs;
+        entitlement.queued = shiftChain(queued, expiresAtMs - anchor);
+      }
+      entitlements.set(userId, entitlement);
+    }
     audit(userId, 'entitlement.granted', { tier, days, reference, source });
     return entitlement;
   }
@@ -180,7 +275,7 @@ export function createPayments({
   function activeEntitlement(userId) {
     const t = now();
     let e = entitlements.get(userId);
-    if (e && e.queued && t >= e.expiresAtMs && !e.revoked) {
+    while (e && e.queued && t >= e.expiresAtMs) {
       e = e.queued;
       entitlements.set(userId, e);
       dirty = true;
@@ -249,6 +344,14 @@ export function createPayments({
 
   async function providerVerify(provider, reference) {
     const checkout = checkouts.get(reference);
+    // No Bachs verify adapter exists yet (written terms gated), and a
+    // live key must never reconcile live money here. Both fail closed
+    // instead of falling through to the mock success below, which
+    // would grant an underpaid crypto checkout in full.
+    if (provider === 'bachs') return { status: 'unknown', reason: 'bachs_verify_not_configured' };
+    if (provider === 'paystack' && (env.PAYSTACK_SECRET_KEY || '').startsWith('sk_live_')) {
+      return { status: 'unknown', reason: 'live_money_gated' };
+    }
     if (provider === 'paystack' && env.PAYSTACK_SECRET_KEY) {
       const res = await fetchImpl(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
         method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
@@ -275,25 +378,31 @@ export function createPayments({
       mismatches.push({ reference: checkout.reference, reason: 'currency_mismatch', atMs: now() });
       return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
     }
-    if (amountMinor < checkout.amountMinor) {
+    // A webhook amount is that charge increment, so an underpaid
+    // checkout tops up cumulatively. A poller verify amount is the
+    // transaction total, so it replaces rather than adds.
+    const totalMinor = source === 'poller'
+      ? amountMinor
+      : (checkout.status === 'underpaid' ? (checkout.paidMinor || 0) : 0) + amountMinor;
+    if (totalMinor < checkout.amountMinor) {
       // Underpaid, the crypto case: no grant, top-up recorded, the
       // checkout stays open for the balance (Q24 runbook, local).
       checkout.status = 'underpaid';
-      checkout.paidMinor = amountMinor;
-      audit(checkout.userId, 'payment.underpaid', { reference: checkout.reference, topUpMinor: checkout.amountMinor - amountMinor });
-      return { ok: false, reason: 'underpaid', topUpMinor: checkout.amountMinor - amountMinor, entitlementGranted: false };
+      checkout.paidMinor = totalMinor;
+      audit(checkout.userId, 'payment.underpaid', { reference: checkout.reference, topUpMinor: checkout.amountMinor - totalMinor });
+      return { ok: false, reason: 'underpaid', topUpMinor: checkout.amountMinor - totalMinor, entitlementGranted: false };
     }
-    if (amountMinor > checkout.amountMinor) {
-      mismatches.push({ reference: checkout.reference, reason: 'overpaid_excess_flagged', excessMinor: amountMinor - checkout.amountMinor, atMs: now() });
+    if (totalMinor > checkout.amountMinor) {
+      mismatches.push({ reference: checkout.reference, reason: 'overpaid_excess_flagged', excessMinor: totalMinor - checkout.amountMinor, atMs: now() });
     }
     checkout.status = 'paid';
-    checkout.paidMinor = amountMinor;
+    checkout.paidMinor = totalMinor;
     checkout.paidAtMs = now();
     const entitlement = grantPass({
       userId: checkout.userId, tier: checkout.tier, days: checkout.days,
       reference: checkout.reference, source, amountMinor: checkout.amountMinor,
     });
-    audit(checkout.userId, 'payment.paid', { reference: checkout.reference, amountMinor, provider: checkout.provider });
+    audit(checkout.userId, 'payment.paid', { reference: checkout.reference, amountMinor: totalMinor, provider: checkout.provider });
     return { ok: true, entitlementGranted: true, entitlement };
   }
 
@@ -301,12 +410,54 @@ export function createPayments({
     const checkout = checkouts.get(reference);
     if (!checkout) return { ok: false, reason: 'unknown_reference' };
     checkout.status = action === 'payment.refunded' ? 'refunded' : 'disputed';
-    const e = entitlements.get(checkout.userId);
+    const t = now();
+    let e = entitlements.get(checkout.userId);
+    while (e?.queued && t >= e.expiresAtMs) e = e.queued;
+    if (e) entitlements.set(checkout.userId, e);
     let revoked = false;
-    if (e && e.reference === reference && !e.revoked) { e.revoked = true; revoked = true; }
-    if (e?.queued?.reference === reference) delete e.queued;
-    audit(checkout.userId, action, { reference, quotaReversed: revoked });
-    return { ok: true, revoked, frozen: action === 'payment.disputed' };
+    let clawedBackMs = 0;
+    // Walk main pass plus queued chain. A contribution slice is
+    // clawed back from its pass; a queued pass bought by this
+    // checkout is removed and the rest of the chain shifts earlier;
+    // ending the main pass promotes the queued paid pass.
+    let parent = null;
+    for (let pass = e; pass; parent = pass, pass = pass.queued) {
+      const slice = (pass.contributions || []).find((x) => x.reference === reference);
+      const legacyMain = !pass.contributions && pass.reference === reference;
+      if (!slice && !legacyMain) continue;
+      clawedBackMs = slice ? slice.ms : pass.expiresAtMs - pass.startsAtMs;
+      if (parent) {
+        // Queued pass: remove only this slice, or the whole queued
+        // pass when the slice was all of it.
+        if (slice && pass.contributions.length > 1) {
+          pass.contributions = pass.contributions.filter((x) => x.reference !== reference);
+          pass.expiresAtMs -= clawedBackMs;
+          shiftChain(pass.queued, -clawedBackMs);
+        } else {
+          parent.queued = pass.queued ? shiftChain(pass.queued, pass.startsAtMs - pass.queued.startsAtMs) : undefined;
+          if (!parent.queued) delete parent.queued;
+        }
+        revoked = true;
+        break;
+      }
+      if (slice && pass.contributions.length > 1) {
+        pass.contributions = pass.contributions.filter((x) => x.reference !== reference);
+        pass.expiresAtMs -= clawedBackMs;
+        if (pass.queued) shiftChain(pass.queued, -clawedBackMs);
+        if (pass.expiresAtMs <= t) {
+          pass.revoked = true;
+          promoteQueued(checkout.userId, pass, t);
+          revoked = true;
+        }
+      } else if (!pass.revoked) {
+        pass.revoked = true;
+        promoteQueued(checkout.userId, pass, t);
+        revoked = true;
+      }
+      break;
+    }
+    audit(checkout.userId, action, { reference, quotaReversed: revoked, clawedBackMs });
+    return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed' };
   }
 
   const api = {
@@ -319,10 +470,9 @@ export function createPayments({
       if (!['paystack', 'bachs', 'second-ngn'].includes(provider)) return { ok: false, reason: 'unknown_provider' };
       if (tier === 'jjc' && provider === 'bachs') return { ok: false, reason: 'jjc_local_rails_only' };
       const t = now();
-      if (tier === 'jjc' && [...checkouts.values()].some((c) => c.userId === userId && c.tier === 'jjc'
-        && c.status !== 'failed' && t - c.createdAtMs < 7 * DAY_MS)) {
-        return { ok: false, reason: 'jjc_once_per_7_days' };
-      }
+      const jjcBlocked = () => tier === 'jjc' && [...checkouts.values()].some((c) => c.userId === userId
+        && c.tier === 'jjc' && c.status !== 'failed' && now() - c.createdAtMs < 7 * DAY_MS);
+      if (jjcBlocked()) return { ok: false, reason: 'jjc_once_per_7_days' };
       if (provider === 'bachs') {
         if (!bachs.enabled) return { ok: false, reason: 'bachs_staged_gated' };
         if (!fx || !(fx.rate > 0) || !Number.isFinite(fx.quotedAtMs)) return { ok: false, reason: 'fx_quote_missing' };
@@ -342,6 +492,9 @@ export function createPayments({
       // Commit after the provider await: reload inside the lock so a
       // webhook landing meanwhile is never overwritten.
       return commitSync(() => {
+        // Recheck on freshly reloaded state: parallel checkout starts
+        // both passed the entry check before the provider await.
+        if (jjcBlocked()) return { ok: false, reason: 'jjc_once_per_7_days', entitlementGranted: false };
         checkouts.set(checkout.reference, checkout);
         audit(userId, 'payment.checkout_started', { reference: checkout.reference, tier, days, provider, amountMinor: checkout.amountMinor });
         return {
@@ -368,11 +521,15 @@ export function createPayments({
       let event;
       try { event = JSON.parse(raw); } catch { return { ok: false, reason: 'invalid_json', entitlementGranted: false }; }
       const stamp = event.timestamp ?? event.data?.timestamp;
-      if (Number.isFinite(stamp) && Math.abs(now() - stamp) > webhookWindowMs) {
+      if (stamp !== undefined && stamp !== null
+        && (!Number.isFinite(stamp) || Math.abs(now() - stamp) > webhookWindowMs)) {
         return { ok: false, reason: 'stale_timestamp', entitlementGranted: false };
       }
-      const eventId = event.id || event.data?.id;
-      if (!eventId) return { ok: false, reason: 'missing_event_id', entitlementGranted: false };
+      const rawEventId = event.id ?? event.data?.id;
+      if ((typeof rawEventId !== 'string' && typeof rawEventId !== 'number') || String(rawEventId) === '') {
+        return { ok: false, reason: 'missing_event_id', entitlementGranted: false };
+      }
+      const eventId = String(rawEventId);
       if (seenEvents.has(`${provider}:${eventId}`)) return { ok: true, deduped: true, entitlementGranted: false };
       const type = event.event || event.type;
       const data = event.data || event;
@@ -381,6 +538,13 @@ export function createPayments({
       if (!checkout) {
         mismatches.push({ reference: reference || null, reason: 'unknown_reference', atMs: now() });
         return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
+      }
+      // The rail in the route must be the rail that created the
+      // checkout. A cross-rail delivery is refused before the event
+      // id is burned, so the real rail can still deliver it.
+      if (provider !== checkout.provider) {
+        mismatches.push({ reference, reason: 'provider_mismatch', atMs: now() });
+        return { ok: false, reason: 'provider_mismatch', entitlementGranted: false };
       }
       seenEvents.add(`${provider}:${eventId}`);
       if (type === 'refund.processed' || type === 'refund.success') return revokeForReference(reference, 'payment.refunded');
@@ -393,7 +557,7 @@ export function createPayments({
         audit(checkout.userId, 'payment.failed', { reference, type });
         return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
       }
-      if (!Number.isInteger(data.amount)) {
+      if (!Number.isInteger(data.amount) || data.amount <= 0) {
         mismatches.push({ reference, reason: 'amount_not_integer_kobo', atMs: now() });
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
@@ -414,7 +578,11 @@ export function createPayments({
         .slice(0, limit);
       let granted = 0; let mismatched = 0; let stillPending = 0;
       for (const { reference, provider } of due) {
-        const v = await providerVerify(provider, reference);
+        let v;
+        try { v = await providerVerify(provider, reference); } catch {
+          stillPending += 1; // one provider failure never stalls the batch
+          continue;
+        }
         if (v.status === 'success' && Number.isInteger(v.amountMinor)) {
           // Settle on freshly reloaded state: a webhook that landed
           // during the verify await dedupes instead of double granting.
@@ -439,9 +607,10 @@ export function createPayments({
       const paidRefs = new Set(paid.map((c) => c.reference));
       const orphanPayments = paid.filter((c) => {
         const e = entitlements.get(c.userId);
-        return !e || (e.reference !== c.reference && e.queued?.reference !== c.reference);
+        return !e || !chainRefs(e).includes(c.reference);
       }).map((c) => c.reference);
       const orphanEntitlements = [...entitlements.values()]
+        .flatMap((e) => { const passes = []; for (let p = e; p; p = p.queued) passes.push(p); return passes; })
         .filter((e) => e.source === 'webhook' || e.source === 'poller')
         .filter((e) => !paidRefs.has(e.reference))
         .map((e) => e.reference);
@@ -475,13 +644,14 @@ export function createPayments({
     creditMissedBoard({ boardDate } = {}) {
       if (!boardDate) return { ok: false, reason: 'board_date_required', credited: 0 };
       let credited = 0;
-      for (const e of entitlements.values()) {
-        if (e.revoked || now() >= e.expiresAtMs) continue;
+      for (const userId of [...entitlements.keys()]) {
+        const e = activeEntitlement(userId);
+        if (!e) continue;
         const key = `${e.userId}|${boardDate}`;
         if (creditedBoards.has(key)) continue;
         creditedBoards.add(key);
         e.expiresAtMs += DAY_MS;
-        if (e.queued) { e.queued.startsAtMs += DAY_MS; e.queued.expiresAtMs += DAY_MS; }
+        if (e.queued) shiftChain(e.queued, DAY_MS);
         audit(e.userId, 'credit.missed_board', { boardDate, days: 1, message: 'Board missed. One day added to your pass.' });
         credited += 1;
       }
@@ -506,7 +676,9 @@ export function createPayments({
     },
     redeemConfirmCard(token, payload) {
       if (!token) return { ok: false, reason: 'confirm_required' };
-      const [cardId, mac] = String(token).split('.');
+      const parts = String(token).split('.');
+      if (parts.length !== 2) return { ok: false, reason: 'confirm_mismatch' };
+      const [cardId, mac] = parts;
       const card = confirmCards.get(cardId);
       if (!card) return { ok: false, reason: 'confirm_unknown' };
       if (card.used) return { ok: false, reason: 'confirm_used' };
@@ -520,11 +692,13 @@ export function createPayments({
       return { ok: true };
     },
     adminGrant({ userId, tier, days, actor, confirmToken } = {}) {
+      if (!userId || !actor) return { ok: false, reason: 'actor_and_user_required' };
+      const plan = planFor(tier, days)
+        || (tier === 'free-trial' && days === 1 ? { naira: 0 } : null);
+      if (!plan) return { ok: false, reason: 'plan_not_found' };
       const payload = { action: 'admin.grant', userId, tier, days, actor };
       const check = api.redeemConfirmCard(confirmToken, payload);
       if (!check.ok) return check;
-      const plan = planFor(tier, days) || (tier === 'free-trial' ? { naira: 0 } : null);
-      if (!plan) return { ok: false, reason: 'plan_not_found' };
       const entitlement = grantPass({
         userId, tier, days, reference: `admin_${randomBytes(8).toString('hex')}`,
         source: 'admin', amountMinor: plan.naira * 100,
@@ -533,11 +707,12 @@ export function createPayments({
       return { ok: true, entitlement };
     },
     adminRefund({ userId, actor, confirmToken } = {}) {
+      if (!userId || !actor) return { ok: false, reason: 'actor_and_user_required' };
       const payload = { action: 'admin.refund', userId, actor };
       const check = api.redeemConfirmCard(confirmToken, payload);
       if (!check.ok) return check;
-      const e = entitlements.get(userId);
-      if (e) e.revoked = true;
+      const e = activeEntitlement(userId) || entitlements.get(userId);
+      if (e && !e.revoked) { e.revoked = true; promoteQueued(userId, e, now()); }
       audit(userId, 'admin.refund', { actor, quotaReversed: Boolean(e) });
       return { ok: true, refunded: Boolean(e), note: 'Local record only. Provider refund runs in test mode until live money gates open.' };
     },
@@ -593,13 +768,16 @@ export function createPayments({
   };
 
   if (store) {
-    // Outermost call only: nested calls (adminGrant redeeming its own
-    // confirm card, consume reading its snapshot) must not reload
-    // away uncommitted work. Sync mutating calls run reload, mutate,
-    // save inside the store lock. Reads reload and save only when a
-    // queued pass promoted. Async calls reload at entry and commit
-    // through commitSync after their awaits.
-    const wrapSync = (name, mutating) => {
+    // Outermost sync call only: nested calls (adminGrant redeeming
+    // its own confirm card, consume reading its snapshot) must not
+    // reload away uncommitted work. Sync mutating calls run reload,
+    // mutate, save inside the store lock. Snapshot reads take the
+    // lock too, because a queued pass promotion persists. Async
+    // calls reload at entry and commit through commitSync after
+    // their awaits; depth is never held across an await, or a
+    // webhook landing meanwhile would run unpersisted and then be
+    // overwritten by the async commit reload.
+    const wrapSync = (name, mutating, lockRead = false) => {
       const fn = api[name];
       api[name] = (...args) => {
         if (depth > 0) return fn(...args);
@@ -611,7 +789,7 @@ export function createPayments({
             if (mutating || dirty) persist();
             return r;
           };
-          return mutating && typeof store.lock === 'function' ? store.lock(run) : run();
+          return (mutating || lockRead) && typeof store.lock === 'function' ? store.lock(run) : run();
         } finally { depth -= 1; }
       };
     };
@@ -619,14 +797,15 @@ export function createPayments({
       const fn = api[name];
       api[name] = async (...args) => {
         if (depth > 0) return fn(...args);
-        depth += 1;
-        try { reload(); return await fn(...args); } finally { depth -= 1; }
+        reload();
+        return fn(...args);
       };
     };
     for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'issueConfirmCard',
       'redeemConfirmCard', 'adminGrant', 'adminRefund']) wrapSync(n, true);
-    for (const n of ['snapshot', 'mismatchQueue', 'reconciliationReport',
-      'subscriptionScreen', 'pendingPaymentScreen', 'billingAudit']) wrapSync(n, false);
+    for (const n of ['snapshot', 'subscriptionScreen']) wrapSync(n, false, true);
+    for (const n of ['mismatchQueue', 'reconciliationReport',
+      'pendingPaymentScreen', 'billingAudit']) wrapSync(n, false);
     wrapAsync('startCheckout');
     wrapAsync('pollPending');
   }
