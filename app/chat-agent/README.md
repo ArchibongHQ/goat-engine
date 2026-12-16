@@ -63,8 +63,10 @@ is made and template answers still work.
 - Counsel-final AI transparency text: gated on counsel. Owner: Peter.
 - Human-reviewed eval set toward 300+: synthetic seed only here.
   Owner: beta ops review pass.
-- Signed bundle feed wiring into this agent: bundle is injected here;
-  live feed is the board slice. Owner: serialized merge coordinator.
+- Signed bundle feed wiring into this agent: wired locally by the
+  board-chat adapter (`app/board-chat`), which verifies the signed
+  bundle before chat exists and fences codes by tier read model.
+  Live feed delivery is gated. Owner: deploy slice.
 
 ## Tests
 
