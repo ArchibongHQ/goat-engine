@@ -818,9 +818,11 @@ def bound_triple_matches(bl, sl_leg):
     want_name = sl_leg.get("market") or book_as.get("market_name")
     want_spec = sl_leg.get("specifier", book_as.get("specifier"))
     want_out = sl_leg.get("outcome") or book_as.get("selection_desc")
+    bo, wo = str(bl.get("bound_outcome") or ""), str(want_out or "")
     return (str(bl.get("bound_market") or "") == str(want_name or "")
             and _specifier_equivalent(bl.get("bound_specifier"), want_spec)
-            and str(bl.get("bound_outcome") or "") == str(want_out or ""))
+            and (bo == wo or bo.startswith(wo + " ")
+                 or bo.startswith(wo + " (")))
 
 
 def _specifier_equivalent(a, b):

@@ -667,7 +667,10 @@ class TestChecklistBookVerify(unittest.TestCase):
         legs1000 = [_leg("sr:match:3"), _leg("sr:match:4")]
 
         def booked_leg(l):
+            # Test-change-reason: bound_market recorded, as real
+            # booking files do; identity is the exact triple.
             return {"eventId": l["eventId"],
+                    "bound_market": "Over/Under",
                     "bound_market_id": "18",
                     "bound_specifier": "total=2.5",
                     "bound_outcome": "Over 2.5",

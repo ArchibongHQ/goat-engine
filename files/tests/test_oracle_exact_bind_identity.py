@@ -87,6 +87,8 @@ class TestExactBindIdentity(unittest.TestCase):
             "gate_modules_manifest.json")))
         self.assertIn("scored_share.py",
                       m["import_closure"] + m["modules"])
+        self.assertIn("no_bet_codes.py",
+                      m["import_closure"] + m["modules"])
 
 
 if __name__ == "__main__":
