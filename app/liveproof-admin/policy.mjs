@@ -46,16 +46,18 @@ export const MUTATIONS = [
   { id: 'incident.acknowledge', method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge', minRole: 'operator', auditAction: 'incident.acknowledge', status: 'ready' },
   { id: 'challenge.moderation', method: 'POST', path: '/api/challenge/moderation/:id', minRole: 'operator', auditAction: 'challenge.moderation', status: 'ready' },
   { id: 'code-hub.moderation', method: 'POST', path: '/api/code-hub/moderation/:id', minRole: 'operator', auditAction: 'code_hub.moderation', status: 'ready' },
-  { id: 'support.draft-approve', method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'operator', auditAction: 'support.draft_decision', status: 'ready' },
-  { id: 'support.draft-reject', method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'operator', auditAction: 'support.draft_decision', status: 'ready' },
+  // Support drafts are owner-only decisions: operators prepare, only the
+  // admin (owner) role approves or rejects. Matches admin-ui ROUTES.
+  { id: 'support.draft-approve', method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'admin', auditAction: 'support.draft_decision', status: 'ready' },
+  { id: 'support.draft-reject', method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'admin', auditAction: 'support.draft_decision', status: 'ready' },
   { id: 'local-placeholder.create', method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator', auditAction: 'local_placeholder.create', status: 'ready', localOnly: true },
-  // Checklist step-up actions with no upstream route yet. The guard still
-  // refuses them without step-up and reason, and a stepped-up admin gets a
-  // clean 404, never a silent success. Backend routes are the blocker.
-  { id: 'entitlement.grant', method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', auditAction: 'entitlement.grant', status: 'gated_no_route' },
-  { id: 'entitlement.extend', method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', auditAction: 'entitlement.extend', status: 'gated_no_route' },
-  { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.refund', status: 'gated_no_route' },
-  { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'gated_no_route' },
+  // These routes landed upstream in the beta admin slice as local-only
+  // records: grant and extend write local entitlements, refund records
+  // locally with no money moved, role change writes the local user row.
+  { id: 'entitlement.grant', method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', auditAction: 'entitlement.grant', status: 'ready' },
+  { id: 'entitlement.extend', method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', auditAction: 'entitlement.extend', status: 'ready' },
+  { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.refund_recorded', status: 'ready' },
+  { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'ready' },
 ].map((m) => ({ ...m, reasonRequired: true, stepUpRequired: true, auditRequired: true }));
 
 export const emptyState = (label, rows) => ({

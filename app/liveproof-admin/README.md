@@ -40,10 +40,12 @@ read. No money moves. No subscriber data is seeded.
   non-empty written reason. Refusals happen before forwarding, so a refused
   mutation changes no state and writes no audit entry. Operator mutations
   are covered too. Upstream alone only step-up gates admin mutations.
-- Role checks stay upstream: viewer read only, operator moderation and
-  support and incidents, admin kill switches, flags, tiers, suspension,
-  entitlement revocation, reconciliation and prize fulfilment. The audit
-  log is admin only and has no delete route.
+- Role checks stay upstream: viewer read only, operator moderation,
+  support draft preparation and incidents, admin kill switches, flags,
+  tiers, suspension, entitlement revocation, reconciliation, prize
+  fulfilment and support draft approval (owner-only: operators prepare,
+  only the admin role approves or rejects). The audit log is admin only,
+  filterable by actor, reference and action, and has no delete route.
 - Every successful mutation writes an audit entry upstream with actor, role,
   action, target, reason and time.
 

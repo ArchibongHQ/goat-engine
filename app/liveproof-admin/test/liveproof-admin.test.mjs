@@ -12,7 +12,10 @@ let app; let base;
 
 const seed = {
   users: [{ id: 'u1', tier: 'jjc', status: 'active' }],
-  entitlements: [{ id: 'e1', userId: 'u1', status: 'active' }],
+  entitlements: [
+    { id: 'e1', userId: 'u1', status: 'active' },
+    { id: 'e2', userId: 'u1', status: 'active' },
+  ],
   payments: [
     { id: 'p-clean', reference: 'ref-clean', status: 'success', entitled: true, reconciled: true, amountKobo: 20000, expectedAmountKobo: 20000, createdAt: '2026-12-15T10:00:00.000Z' },
     { id: 'p-no-ent', reference: 'ref-no-ent', status: 'success', entitled: false, reconciled: false, createdAt: '2026-12-14T10:00:00.000Z' },
@@ -23,11 +26,14 @@ const seed = {
     { id: 'p-stale', reference: 'ref-stale', status: 'pending', entitled: false, reconciled: false, createdAt: '2026-12-13T10:00:00.000Z' },
     { id: 'p-unknown', reference: 'ref-unknown', createdAt: '2026-12-15T14:00:00.000Z' },
     { id: 'p-reconcile', reference: 'ref-reconcile', status: 'success', entitled: true, reconciled: false, createdAt: '2026-12-15T15:00:00.000Z' },
+    { id: 'p-refund', reference: 'ref-refund', status: 'paid', entitled: true, reconciled: true, createdAt: '2026-12-15T16:00:00.000Z' },
   ],
   boardRuns: [{ id: 'b1', status: 'WITHHELD' }],
   incidents: [{ id: 'i1', status: 'open' }],
   challengeQueue: [{ id: 'c1', status: 'pending' }],
-  prizes: [{ id: 'pr1', status: 'pending' }],
+  // budgetApproved opens the prize budget gate for the ready matrix.
+  // The gate itself is proven closed in its own test below.
+  prizes: [{ id: 'pr1', status: 'pending', budgetApproved: true }],
   codeHubQueue: [{ id: 'ch1', status: 'pending' }],
   supportQueue: [
     { id: 's1', status: 'pending', draft: 'Local placeholder draft.' },
@@ -79,12 +85,10 @@ const CALLS = {
   'support.draft-approve': ['/api/support/s1/draft-approve', {}],
   'support.draft-reject': ['/api/support/s2/draft-reject', {}],
   'local-placeholder.create': ['/api/local-placeholder/queue-item', { kind: 'support' }],
-};
-const GATED_CALLS = {
-  'entitlement.grant': '/api/entitlements/grant',
-  'entitlement.extend': '/api/entitlements/e1/extend',
-  'payment.refund': '/api/payments/p-clean/refund',
-  'user.role-change': '/api/users/u1/role',
+  'entitlement.grant': ['/api/entitlements/grant', { userId: 'u1', tier: 'obong-owo', days: 7 }],
+  'entitlement.extend': ['/api/entitlements/e2/extend', { days: 1 }],
+  'payment.refund': ['/api/payments/p-refund/refund', {}],
+  'user.role-change': ['/api/users/u1/role', { role: 'operator' }],
 };
 
 test('admin binds loopback only and health says never public', async () => {
@@ -171,16 +175,28 @@ test('RBAC mutation refusal matrix: every ready mutation refuses anon, viewer, w
   }
 });
 
-test('gated mutations refuse cleanly and never silently succeed', async () => {
-  const adminPlain = await login('admin');
-  const admin = await stepped('admin');
-  for (const m of MUTATIONS.filter((x) => x.status === 'gated_no_route')) {
-    const path = GATED_CALLS[m.id];
-    assert.equal((await call(path, { method: 'POST', token: adminPlain, body: { reason: 'rehearsal' } })).status, 403, `no step-up ${m.id}`);
-    assert.equal((await call(path, { method: 'POST', token: admin, body: {} })).status, 422, `no reason ${m.id}`);
-    const r = await call(path, { method: 'POST', token: admin, body: { reason: 'rehearsal' } });
-    assert.equal(r.status, 404, `stepped admin gets clean 404, no fake success: ${m.id}`);
-  }
+test('prize fulfilment stays budget gated until the budget is approved', async () => {
+  // Fresh instance: the shared seed has budgetApproved true so the ready
+  // matrix can fulfil. Here the gate is closed and must refuse cleanly.
+  const gated = await startLiveproofAdmin({
+    seed: { prizes: [{ id: 'pr-gated', status: 'pending' }] }, now: () => NOW,
+  });
+  try {
+    const adminPlain = await login('admin', gated.base);
+    const admin = await stepped('admin', gated.base);
+    const noStep = await call('/api/challenge/prizes/pr-gated/fulfil', {
+      method: 'POST', token: adminPlain, body: { reason: 'rehearsal' }, baseUrl: gated.base,
+    });
+    assert.equal(noStep.status, 403, 'no step-up refused');
+    const r = await call('/api/challenge/prizes/pr-gated/fulfil', {
+      method: 'POST', token: admin, body: { reason: 'fulfil before budget probe' }, baseUrl: gated.base,
+    });
+    assert.equal(r.status, 409, `budget gate refuses, got ${r.status} ${r.text}`);
+    assert.equal(r.body.error, 'prize_budget_gate');
+    assert.equal(gated.upstreamState.prizes[0].status, 'pending', 'gated prize unchanged');
+    assert.ok(gated.upstreamState.audit.some((e) => e.action === 'challenge.prize_fulfil_denied'),
+      'denied fulfilment is audited');
+  } finally { gated.close(); }
 });
 
 test('reconciliation mismatch queue: kinds, oldest first, target zero, insufficient data not guessed', async () => {
