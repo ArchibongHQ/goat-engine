@@ -110,5 +110,8 @@ paths = [
   "app/liveproof-admin/README.md",
   "app/beta-gaps/README.md",
   "app/board-chat/README.md",
+  # Restore drill cron definition, 16 Dec 2026: new prose file,
+  # measured zero banned patterns, joins the scan at birth.
+  "crons/weekly/goat-restore-drill__weekly@Sat-13:00:00.md",
 ]
 exclude = []
