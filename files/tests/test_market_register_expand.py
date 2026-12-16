@@ -117,7 +117,11 @@ class StoryPoolTest(unittest.TestCase):
                   "Double Chance & Total"):
             self.assertIn(m, markets)
         cs = [l for l in legs if l["market"] == "Clean Sheet"]
-        self.assertTrue(all(l["shadow"] and not l["eligible"]
+        # Test-change-reason: register stage is selectable and Peter
+        # turned clean sheet on 16 Dec 2026; the old shadow/ineligible
+        # assertion contradicted both (19:48 WAT directive audit).
+        self.assertTrue(cs)
+        self.assertTrue(all(l["eligible"] and not l.get("shadow")
                             for l in cs))
         gb = {l["line"] for l in legs if l["market"] == "Goal Bounds"}
         self.assertTrue({"1-2", "1-3", "2-4"} <= gb)
