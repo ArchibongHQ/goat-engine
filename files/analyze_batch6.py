@@ -1673,7 +1673,7 @@ for eid in ORDER:
     if not gs.phase1_new_families_enabled():
         for _f in ('shots_on_target', 'draw_or_btts', 'asian_totals'):
             if _f in fams and fams[_f]['reason'] == 'Offered but no priceable line in the kept inventory':
-                fams[_f]['reason'] = 'Not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES unset).'
+                fams[_f]['reason'] = 'Not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES kill switch).'
     # D5 (3 Dec 2026): Or-GG / Or-Clean-Sheet markets (860-865) are
     # offered but have no joint model in this driver — recorded
     # evaluated-not-selected, never silently skipped. "Draw Or GG/NG"

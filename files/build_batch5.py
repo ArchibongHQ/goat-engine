@@ -1363,7 +1363,9 @@ def build_cands(eid, M):
     # Whole lines carry push value like the totals whole lines.
     # Flag-gated. No confidence discount: the corners -4 is
     # corners-only.
-    if gs.phase1_new_families_enabled() and M["sh"] is not None and M["sa"] is not None:
+    # .get: with the flag default ON (Slice C, 16 Dec 2026) a model
+    # dict without SoT lambdas must skip, not KeyError.
+    if gs.phase1_new_families_enabled() and M.get("sh") is not None and M.get("sa") is not None:
         for mname, lam in (("Home Team Shots on Target O/U", M["sh"]),
                            ("Away Team Shots on Target O/U", M["sa"]),
                            ("Shots on Target Over/Under", M["sh"] + M["sa"])):
@@ -1759,7 +1761,7 @@ def build_families(eid, scored, pick_c, halves_quarantined=False, ah_note=None):
             # have no candidates by design — say so, instead of blaming
             # the packet.
             if k in ("shots_on_target", "draw_or_btts", "asian_totals") and not gs.phase1_new_families_enabled():
-                fams[k] = {"selected": False, "reason": "Not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES unset)"}
+                fams[k] = {"selected": False, "reason": "Not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES kill switch)"}
             else:
                 offered = any(has_market(eid, mn) for mn in FAM_MARKETS[k])
                 if offered:
