@@ -88,7 +88,7 @@ class TestParityStamp(unittest.TestCase):
 
     def test_agreeing_supported_leg_passes(self):
         l = leg(outcome="Home or Draw", odds=1.35, c_hat=88.0,
-                confidence=88.0, implied_prob=70.0)
+                confidence=88.0, confidence_calibrated=88.0, ev_value=18.8, implied_prob=70.0)
         rec = lp.stamp_parity(l, verdict())
         self.assertTrue(rec["ok"], rec)
         self.assertGreaterEqual(l["lb_ev"], 0)
