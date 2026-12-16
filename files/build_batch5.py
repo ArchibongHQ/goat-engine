@@ -997,30 +997,28 @@ def build_cands(eid, M):
     # (whole lines: value incl. half-push, EV edge like totals).
     hm1 = get_markets(eid, "1st Half - Over/Under")
     if hm1:
+        # 16 Dec 2026: H1 Over 0.5 cut lifted; FH prices at EVERY
+        # offered line like SH, family "halves" (no first_half_goals
+        # family in the register), whole lines push-aware.
         hlam1 = M["h1"] + M["a1"]
-        for line in [1.5]:
-            for dirc, oc_key in (("Over", f"Over {line:g}"), ("Under", f"Under {line:g}")):
-                if oc_key not in hm1: continue
-                other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
-                if other not in hm1: continue
-                po, _ = p_over(hlam1, line)
-                raw = po if dirc == "Over" else 1 - po
-                imp = ti([float(hm1[oc_key]), float(hm1[other])])[0][0]
-                add(cand("halves", "1st Half - Over/Under", f"total={line:g}", oc_key, hm1[oc_key], raw, imp, False,
-                         in_set=False, direction="goals" if dirc == "Over" else "under"))
-        # H1 whole lines (1, 2) stay family "halves" (only Over 0.5 is
-        # cut on H1); value incl. half-push, EV edge like totals.
-        for line in [1, 2]:
-            for dirc, oc_key in (("Over", f"Over {line:g}"), ("Under", f"Under {line:g}")):
-                if oc_key not in hm1: continue
-                other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
-                if other not in hm1: continue
-                po, pp = p_over(hlam1, line)
+        for oc_key in sorted(hm1.keys()):
+            mm = re.match(r'(Over|Under)\s+(\d+(?:\.\d+)?)', oc_key)
+            if not mm: continue
+            dirc, line = mm.group(1), float(mm.group(2))
+            other = f"Under {line:g}" if dirc == "Over" else f"Over {line:g}"
+            if other not in hm1: continue
+            po, pp = p_over(hlam1, line)
+            imp = ti([float(hm1[oc_key]), float(hm1[other])])[0][0]
+            if pp > 0:
                 raw = po + 0.5 * pp if dirc == "Over" else (1 - po - pp) + 0.5 * pp
-                imp = ti([float(hm1[oc_key]), float(hm1[other])])[0][0]
                 add(cand("halves", "1st Half - Over/Under", f"total={line:g}", oc_key, hm1[oc_key], raw, imp, True,
-                         conf_basis=raw * 100, in_set=False, direction="goals" if dirc == "Over" else "under",
+                         conf_basis=raw * 100, in_set=(dirc == "Over" and line in (1.0, 2.0)),
+                         direction="goals" if dirc == "Over" else "under",
                          p_win=(po if dirc == "Over" else 1 - po - pp), p_push=pp))
+            else:
+                raw = po if dirc == "Over" else 1 - po
+                add(cand("halves", "1st Half - Over/Under", f"total={line:g}", oc_key, hm1[oc_key], raw, imp, False,
+                         in_set=(dirc == "Over" and line == 0.5), direction="goals" if dirc == "Over" else "under"))
     hm2 = get_markets(eid, "2nd Half - Total")
     if hm2:
         hlam2 = M["h2"] + M["a2"]

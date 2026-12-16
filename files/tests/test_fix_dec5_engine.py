@@ -268,17 +268,17 @@ class TestWhitelistStatic(unittest.TestCase):
                 self.assertIn(key, lst, name)
 
     def test_h1_over_05_cut_h2_over_05_kept(self):
-        # Amendment A2: only the H1 Over 0.5 legs are cut. H2 Over 0.5
-        # is back in, priced under the NEW family second_half_goals.
+        # Test-change-reason: Peter lifted the H1 Over 0.5 cut
+        # 16 Dec 2026; FH prices every offered line like SH.
         b4 = _read("analyse_batch4.py")
-        self.assertNotIn('"1H Over 0.5"', b4)
+        self.assertIn('"1H Over', b4)
         self.assertIn('"2H Over', b4)
         self.assertIn('"second_half_goals"', b4)
         b5 = _read("build_batch5.py")
-        self.assertIn("for line in [1.5]:", b5)  # H1 loop: 1.5 only
+        self.assertNotIn("for line in [1.5]:", b5)
         self.assertIn('"second_half_goals", "2nd Half - Total"', b5)
         b6 = _read("analyze_batch6.py")
-        self.assertIn("if over and line == 0.5 and fam == 'halves': continue", b6)
+        self.assertNotIn("if over and line == 0.5 and fam == 'halves': continue", b6)
         self.assertIn("'second_half_goals'", b6)
 
     def test_excluded_number_of_goals_priced(self):
