@@ -187,9 +187,9 @@ test('synthetic label scrub: model echo of allowed and fenced codes stays fenced
   const base = await serve(app);
   try {
     const token = await paidToken(base, 'jjc', 'label-scrub@example.com');
-    await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market' }, { token });
+    await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market 40 1' }, { token });
     clockMs += 61_000;
-    const r = await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market' }, { token });
+    const r = await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market 40 1' }, { token });
     assert.equal(r.status, 200);
     assert.equal(r.body.route, 'model');
     const whole = JSON.stringify(r.body);

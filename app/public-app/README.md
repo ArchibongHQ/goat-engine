@@ -58,12 +58,19 @@ node --test --test-concurrency=1 test/*.test.mjs   # 38 tests
   any billing check. `POST /api/board-chat` takes identity and tier
   from the verified session entitlement only, never the request
   body, so Free Trial and anonymous callers get no slip codes.
-  Default billing reads the same entitlement store as `/api/chat`.
+  Enqueue time for the tier delay is stamped by the server, never
+  taken from the request body, and a non-boolean `boardChatEnabled`
+  override fails closed. Deps cannot redirect the sequence store
+  through an env or clock override. Default billing reads the same
+  entitlement store as `/api/chat`.
   Fixture codes are synthetic (TEST40, TEST01) and stay labelled
-  not real booking codes, not bookable, in entitled replies;
-  Free Trial and anonymous callers never see them.
-  Tests: `test/board-chat-call-site.test.mjs` plus the reviewer pass
-  in `test/board-chat-call-site-reviewer.test.mjs`.
+  not real booking codes, not bookable, on every entitled reply
+  surface, including model echoes and a Feeling Lucky code with no
+  slips; fenced codes are scrubbed in any case. Free Trial and
+  anonymous callers never see them.
+  Tests: `test/board-chat-call-site.test.mjs` plus the reviewer
+  passes in `test/board-chat-call-site-reviewer.test.mjs` and
+  `test/board-chat-call-site-review2.test.mjs`.
 
 ## Launch gates remaining
 
