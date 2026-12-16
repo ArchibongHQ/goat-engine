@@ -92,9 +92,9 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       if (ageDeclared18 !== true) return { ok: false, reason: 'age_declaration_required' };
       if (legalVersion !== undefined && legalVersion !== LEGAL_VERSION)
         return { ok: false, reason: 'legal_version_outdated', legalVersion: LEGAL_VERSION };
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')) return { ok: false, reason: 'invalid_email' };
+      const normalised = String(email || '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalised)) return { ok: false, reason: 'invalid_email' };
       if (!password || password.length < 8) return { ok: false, reason: 'password_too_short' };
-      const normalised = email.toLowerCase();
       if (db.data.exclusionHashes.includes(hashToken(normalised))) return { ok: false, reason: 'account_excluded' };
       if (db.data.users.some((u) => u.email === normalised)) return { ok: false, reason: 'email_taken' };
       const user = { id: `usr_${randomBytes(8).toString('hex')}`, email: normalised, password: hashPassword(password), createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
@@ -105,7 +105,7 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       return { ok: true, user: publicUser(user), token: issue(user) };
     },
     login({ email, password } = {}) {
-      const key = (email || '').toLowerCase();
+      const key = String(email || '').trim().toLowerCase();
       const gate = failures.get(key);
       if (gate && gate.lockedUntil > now())
         return { ok: false, reason: 'login_locked', retryAfterMs: gate.lockedUntil - now() };
@@ -135,6 +135,9 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
     issueTelegramLink(userId) {
       const user = db.data.users.find((u) => u.id === userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
+      // Reissue kills earlier unused tokens, same rule as app/auth.
+      for (const row of db.data.telegramLinkTokens)
+        if (row.userId === userId && !row.usedAt) row.usedAt = now();
       const token = randomBytes(24).toString('base64url');
       const expiresAt = now() + 10 * 60_000;
       db.data.telegramLinkTokens.push({ tokenHash: hashToken(token), userId, expiresAt, usedAt: null });

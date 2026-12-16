@@ -12,6 +12,7 @@ export function authReadiness(env = process.env) {
   return {
     mode: missing.length === 0 ? 'configured' : missing.length === SLOTS.length ? 'local-placeholder' : 'partial',
     slots: SLOTS, missing,
+    authorizedPartiesConfigured: Boolean(env.CLERK_AUTHORIZED_PARTIES),
     mfa: { requiredForAdmin: true, methods: ['totp'], gated: 'Clerk plan and live keys, owner step' },
     passkeys: { supported: true, gated: 'Clerk plan and live keys, owner step' },
   };
@@ -33,18 +34,35 @@ function issuerFrom(env) {
 }
 
 export function createClerkSessionVerifier({ env = process.env, fetchImpl = globalThis.fetch,
-  now = () => Date.now(), jwksTtlMs = 10 * 60_000, clockSkewSec = 30 } = {}) {
+  now = () => Date.now(), jwksTtlMs = 10 * 60_000, clockSkewSec = 30,
+  jwksForceCooldownMs = 60_000, jwksTimeoutMs = 5_000, adminMfaMaxAgeMin = 12 * 60 } = {}) {
   const issuer = issuerFrom(env);
   const parties = (env.CLERK_AUTHORIZED_PARTIES || '').split(',').map((s) => s.trim()).filter(Boolean);
   let cache = null; // { keys: Map kid->KeyObject, fetchedAt }
   async function jwks(force = false) {
-    if (!force && cache && now() - cache.fetchedAt < jwksTtlMs) return cache.keys;
-    const res = await fetchImpl(`${issuer}/.well-known/jwks.json`);
+    if (cache && now() - cache.fetchedAt < (force ? jwksForceCooldownMs : jwksTtlMs)) return cache.keys;
+    // A hung JWKS endpoint must fail closed, not hang verification.
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('jwks_timeout')), jwksTimeoutMs);
+    });
+    let res;
+    try {
+      res = await Promise.race([
+        fetchImpl(`${issuer}/.well-known/jwks.json`, { signal: AbortSignal.timeout(jwksTimeoutMs) }),
+        timeout,
+      ]);
+    } finally { clearTimeout(timer); }
     if (!res.ok) throw new Error('jwks_fetch_failed');
     const data = await res.json();
     const keys = new Map();
-    for (const jwk of data.keys || []) {
-      if (jwk.kty === 'RSA' && jwk.kid) keys.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' }));
+    for (const jwk of Array.isArray(data.keys) ? data.keys : []) {
+      // Signing keys only. One malformed key must not poison the rest.
+      if (jwk.kty !== 'RSA' || typeof jwk.kid !== 'string' || !jwk.kid) continue;
+      if (jwk.use && jwk.use !== 'sig') continue;
+      if (jwk.alg && jwk.alg !== 'RS256') continue;
+      if (keys.has(jwk.kid)) continue;
+      try { keys.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' })); } catch { /* skip bad key */ }
     }
     cache = { keys, fetchedAt: now() };
     return keys;
@@ -61,6 +79,8 @@ export function createClerkSessionVerifier({ env = process.env, fetchImpl = glob
         claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
       } catch { return { ok: false, reason: 'malformed_token' }; }
       if (header.alg !== 'RS256') return { ok: false, reason: 'bad_alg' };
+      if (header.typ && String(header.typ).toUpperCase() !== 'JWT') return { ok: false, reason: 'malformed_token' };
+      if (typeof header.kid !== 'string' || !header.kid) return { ok: false, reason: 'unknown_kid' };
       let key;
       try {
         key = (await jwks()).get(header.kid) || (await jwks(true)).get(header.kid);
@@ -73,12 +93,32 @@ export function createClerkSessionVerifier({ env = process.env, fetchImpl = glob
       if (claims.iss !== issuer) return { ok: false, reason: 'bad_issuer' };
       if (!Number.isFinite(claims.exp) || claims.exp <= nowSec - clockSkewSec) return { ok: false, reason: 'token_expired' };
       if (Number.isFinite(claims.nbf) && claims.nbf > nowSec + clockSkewSec) return { ok: false, reason: 'token_not_yet_valid' };
-      if (parties.length && !parties.includes(claims.azp)) return { ok: false, reason: 'bad_authorized_party' };
+      if (Number.isFinite(claims.iat) && claims.iat > nowSec + clockSkewSec) return { ok: false, reason: 'token_not_yet_valid' };
+      // azp names the frontend the token was minted for. With no
+      // authorized parties configured it cannot be checked, so a token
+      // carrying azp fails closed instead of trusting any party.
+      if (claims.azp !== undefined && !parties.includes(claims.azp)) return { ok: false, reason: 'bad_authorized_party' };
+      if (parties.length && !claims.azp) return { ok: false, reason: 'bad_authorized_party' };
+      // aud, when present, must name this issuer or an authorized
+      // party. A token minted for another audience is not ours.
+      if (claims.aud !== undefined) {
+        const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+        const allowed = new Set([issuer, ...parties]);
+        if (!auds.length || auds.some((a) => typeof a !== 'string' || !allowed.has(a)))
+          return { ok: false, reason: 'bad_audience' };
+      }
       const principal = principalFromClaims(claims);
       if (!principal) return { ok: false, reason: 'missing_subject' };
       // Clerk fva: [minutes since first factor, minutes since second
       // factor]; -1 means that factor was never verified this session.
-      const mfaVerified = Array.isArray(claims.fva) && claims.fva[1] >= 0;
+      // Strict types: null, empty string and arrays coerce to >= 0 in
+      // JavaScript and must never count as a verified second factor.
+      // Freshness: a second factor from long ago is not an admin
+      // step-up, so admin MFA ages out after adminMfaMaxAgeMin.
+      const mfaVerified = Array.isArray(claims.fva)
+        && Number.isFinite(claims.fva[0]) && claims.fva[0] >= 0
+        && Number.isFinite(claims.fva[1]) && claims.fva[1] >= 0
+        && claims.fva[1] <= adminMfaMaxAgeMin;
       if (principal.roles.includes('admin') && !mfaVerified) return { ok: false, reason: 'mfa_required' };
       return { ok: true, principal, sessionId: claims.sid || null, mfaVerified };
     },

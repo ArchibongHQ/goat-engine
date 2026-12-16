@@ -7,8 +7,21 @@ export const APP_ROLES = ['user', 'admin', 'service'];
 
 export function assertNoSessionState(sql) {
   const s = String(sql);
-  if (/^\s*SET\s+(?!LOCAL\b)/i.test(s) || /set_config\s*\([^)]*,\s*false\s*\)/i.test(s))
-    throw new Error('session-level state refused: use SET LOCAL or set_config(..., true) inside a transaction');
+  // Caller statements never set GUCs. The builder emits its own
+  // transaction-local context outside the caller list, so any
+  // set_config in caller SQL is refused outright: a transaction-local
+  // set_config('app.role', 'service', true) escalates just as surely
+  // inside the transaction, and concat or cast shapes dodge a
+  // false-only pattern. SET and RESET are refused at the start of
+  // any statement segment, so comments and a leading SELECT 1; cannot
+  // smuggle them. UPDATE ... SET stays allowed.
+  if (/"?set_config"?\s*\(/i.test(s))
+    throw new Error('session-level state refused: caller SQL may not call set_config');
+  for (const segment of s.split(';')) {
+    const head = segment.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '');
+    if (/^(SET|RESET)\b/i.test(head))
+      throw new Error('session-level state refused: caller SQL may not SET or RESET');
+  }
   return true;
 }
 

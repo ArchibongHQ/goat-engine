@@ -12,6 +12,9 @@ export function createTelegramLinkTokens({ now = () => Date.now(), ttlMs = 10 * 
   return {
     issue(userId) {
       if (!userId) return { ok: false, reason: 'missing_user_id' };
+      // Reissue kills every earlier unused token for this user, so a
+      // leaked old token cannot relink the account after rotation.
+      for (const row of tokens.values()) if (row.userId === userId && !row.used) row.used = true;
       const token = randomBytes(24).toString('base64url');
       const expiresAt = now() + ttlMs;
       tokens.set(hash(token), { userId, expiresAt, used: false });
@@ -33,6 +36,7 @@ export function createTelegramLinkTokens({ now = () => Date.now(), ttlMs = 10 * 
     },
     linkedTelegramId: (userId) => byUser.get(userId) || null,
     unlink(userId) {
+      for (const row of tokens.values()) if (row.userId === userId && !row.used) row.used = true;
       const tg = byUser.get(userId);
       if (tg) byTelegram.delete(tg);
       byUser.delete(userId);

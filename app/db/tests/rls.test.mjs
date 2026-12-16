@@ -22,7 +22,10 @@ test('fail closed: bad uuid, bad role, session-level SET in caller SQL refused',
   assert.throws(() => buildRlsTransaction({ userId: U1, role: 'user',
     statements: [{ sql: "SET app.user_id = 'other'", params: [] }] }), /session-level/);
   assert.throws(() => assertNoSessionState('SELECT set_config($1,$2,false)'), /session-level/);
-  assert.equal(assertNoSessionState('SELECT set_config($1,$2,true)'), true);
+  // Test-change-reason: independent review of PR438. Caller SQL calling
+  // set_config with true still escalates app.role inside the
+  // transaction, so the guard now refuses every caller set_config.
+  assert.throws(() => assertNoSessionState('SELECT set_config($1,$2,true)'), /session-level/);
 });
 
 test('service role still needs explicit context, anonymous refused', () => {

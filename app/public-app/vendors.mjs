@@ -68,6 +68,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
+  // One verifier for the client lifetime, so its JWKS cache holds.
+  // A fresh verifier per call fetched JWKS on every verification.
+  const clerkVerifier = createClerkSessionVerifier({ env, fetchImpl });
 
   return {
     outbox,
@@ -77,7 +80,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // JWT path: RS256 against Clerk JWKS, roles and admin MFA gate in
       // app/auth. Unconfigured fails closed with zero network.
       async clerkVerifyJwt(token) {
-        return createClerkSessionVerifier({ env, fetchImpl }).verify(token);
+        return clerkVerifier.verify(token);
       },
       async clerkVerifySession(sessionId) {
         if (!env.CLERK_SECRET_KEY) return placeholder('clerk', { sessionId, verified: false });
