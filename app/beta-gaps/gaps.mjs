@@ -7,7 +7,7 @@
 // services when those PRs merge and live proof runs.
 import {
   earlyReport, responsibleControls, clarityTag, metabaseViews,
-  edgeChecklist, betaCohort, betaConsent, quotaTuning, supportRota,
+  edgeChecklist, betaConsent, quotaTuning, supportRota,
   launchClaims,
 } from "../checklist-closeout/closeout.mjs";
 import { WebhookGuard } from "../qqueue/ai-security/src/webhook.mjs";
@@ -41,30 +41,37 @@ export const GAP_ITEMS = [
 ].map(([id, title, fn, next]) => ({ id, title, fn, next, local: `app/beta-gaps/gaps.mjs ${fn}(), app/tests/beta-gaps.test.mjs` }));
 
 // 105 Promise 16: night-before run at 22:00 WAT, closeout tier fence inside.
-export const earlyReportPlan = (bundle, tier) => ({
-  ...earlyReport(bundle, tier), runAtWat: "22:00", staleLabel: bundle.stale
-    ? "Night-before board; odds may move." : "Night-before board.",
-});
+const TIERS = new Set(["free_trial", "jjc", "obong_owo", "odogwu"]);
+export const earlyReportPlan = (bundle, tier) => {
+  if (!TIERS.has(tier)) throw new Error(`unknown tier: ${tier}`);
+  return { ...earlyReport(bundle, tier), runAtWat: "22:00", staleLabel: bundle.stale
+    ? "Night-before board; odds may move." : "Night-before board." };
+};
 
 // 131 Q14: lower variance first; Lottery needs an explicit tap; exclusion holds.
-export const harmOrder = (slips) => [...slips].sort((a, b) => a.variance - b.variance);
-export const lotteryGate = ({ acknowledged }) => acknowledged
+export const harmOrder = (slips) => [...slips].sort((a, b) =>
+  (Number.isFinite(a.variance) ? a.variance : Infinity) -
+  (Number.isFinite(b.variance) ? b.variance : Infinity));
+export const lotteryGate = ({ acknowledged }) => acknowledged === true
   ? { allowed: true } : { allowed: false, reason: "explicit lottery acknowledgement required" };
 export const coolingOff = () => responsibleControls();
 
 // 137 Q20: day-5 questions, interviews only with consent, FX guard at 10%.
 export const pricingResearch = ({ joinedDay, todayDay, consented }) => {
   const due = todayDay - joinedDay >= 5;
-  return { due, invite: due && !!consented, reviewCadence: "quarterly" };
+  return { due, invite: due && consented === true, reviewCadence: "quarterly" };
 };
 export const fxGuard = (baseline, current) => {
+  if (!(baseline > 0) || !Number.isFinite(current)) throw new RangeError("fx baseline must be positive");
   const movePct = Math.abs(current - baseline) / baseline * 100;
   return { movePct, review: movePct >= 10 };
 };
 
 // 146 Q29: plan only until the domain gate opens. No DNS is touched here.
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
 export const emailPlan = ({ domain }) => ({
-  gate: domain ? null : "domain (Q02)", subdomain: domain ? `mail.${domain}` : null,
+  gate: domain && HOSTNAME.test(domain) ? null : "domain (Q02)",
+  subdomain: domain && HOSTNAME.test(domain) ? `mail.${domain}` : null,
   records: ["SPF", "DKIM", "DMARC"], dmarcStages: ["none", "quarantine", "reject"],
   secondProvider: "placeholder",
 });
@@ -78,9 +85,13 @@ export function nextResetWat(from = new Date()) {
   wat.setUTCHours(24, 0, 0, 0);
   return new Date(wat.getTime() - 3600e3);
 }
-export const stackPasses = (passes) => ({
-  totalDays: passes.reduce((n, p) => n + p.days, 0), queueRule: "passes run in purchase order",
-});
+export const stackPasses = (passes) => {
+  if (passes.some((p) => !Number.isInteger(p.days) || p.days <= 0)) {
+    throw new RangeError("pass days must be a positive integer");
+  }
+  return { totalDays: passes.reduce((n, p) => n + p.days, 0),
+    queueRule: "passes run in purchase order" };
+};
 export const upgradeConversion = ({ from, to, daysLeft }) => ({
   from, to, daysLeft, snapshotDoors: ["web", "telegram"],
   note: "one entitlement snapshot serves both doors; auth slice owns the endpoint",
@@ -96,33 +107,40 @@ export function webhookReplay({ secret, now }) {
 }
 
 // 176 Q59: drill record. Key material never enters this module.
-export const custodyDrill = ({ copies, kms }) => ({
-  gate: kms ? null : "HSM or KMS if available",
-  offlineCopies: copies, copiesOk: copies >= 2,
+export const custodyDrill = ({ copies, kms, rehearsed }) => ({
+  gate: kms === true ? null : "HSM or KMS if available",
+  offlineCopies: copies, copiesOk: Number.isInteger(copies) && copies >= 2,
   runbook: ["detect", "freeze signing", "rotate", "republish fingerprint", "post-incident review"],
-  rehearsedLocal: true,
+  rehearsedLocal: rehearsed === true,
 });
 
 // 180 Q63: schema must carry no credential fields; no MCP in subscriber path.
-const CREDENTIAL_FIELDS = /password|passwd|secret|token|api[_-]?key|credential|pin\b/i;
+const CREDENTIAL_FIELDS = /password|passwd|pwd|secret|token|api[_-]?key|credential|private[_-]?key|bearer|session|cookie|otp|\bauth\b|pin\b/i;
 export const adapterAttestation = ({ schema } = {}) => {
-  const fields = schema?.fields ?? [];
+  const raw = Array.isArray(schema?.fields) ? schema.fields
+    : schema && typeof schema === "object" ? Object.keys(schema) : [];
+  const fields = raw.map((f) => typeof f === "string" ? f : f?.name).filter(Boolean);
   const hits = fields.filter((f) => CREDENTIAL_FIELDS.test(f));
-  return { ok: hits.length === 0, credentialFields: hits, isolated: true, mcpInSubscriberPath: false };
+  return { ok: fields.length > 0 && hits.length === 0, credentialFields: hits,
+    isolated: true, mcpInSubscriberPath: false };
 };
 
 // 191 Q74: semantic watchdog. Alert when 06:30 WAT passes with no board,
 // or a withheld board carries no cause. Reads state only, touches no pipeline.
 export const boardWatchdog = ({ atWat, board }) => {
-  const late = atWat >= "06:30";
-  const alert = Boolean(late && (!board || (board.withheld && !board.withheldCause)));
+  const m = /^(\d{1,2}):(\d{2})$/.exec(atWat ?? "");
+  if (!m || +m[1] > 23 || +m[2] > 59) throw new RangeError(`invalid atWat: ${atWat}`);
+  const late = +m[1] * 60 + +m[2] >= 6 * 60 + 30;
+  const hasBoard = board && (board.slips > 0 || board.slips?.length > 0 || board.withheld);
+  const alert = Boolean(late && (!hasBoard ||
+    (board.withheld && !String(board.withheldCause ?? "").trim())));
   return { alert, atWat, runbook: ["check run ledger", "read withheld cause", "manual re-run", "escalate if second miss"] };
 };
 
 // 214 Q97: boundary rule as a pure check CI can run over web and bot sources.
-const FORBIDDEN_IMPORTS = /from\s+['"](pg|mysql2?|mongodb|@supabase\/|stripe|paystack|@clerk\/)/;
+const FORBIDDEN_IMPORTS = /(?:from\s+|import\s*\(?\s*|require\s*\(\s*)['"](pg|mysql2?|mongodb|@supabase\/|stripe|paystack|@clerk\/)(?:['"/])/;
 export function boundaryCheck(files) {
-  const violations = files.filter((f) => /^(web|bot)\//.test(f.path) && FORBIDDEN_IMPORTS.test(f.source))
+  const violations = files.filter((f) => /(^|\/)(web|bot)\//.test(f.path) && FORBIDDEN_IMPORTS.test(f.source))
     .map((f) => ({ path: f.path, rule: "web and bot use the shared policy package, never DB or provider SDKs" }));
   return { ok: violations.length === 0, violations };
 }
@@ -131,7 +149,7 @@ export function boundaryCheck(files) {
 export function changelog(subjects) {
   const out = { feat: [], fix: [], docs: [], other: [] };
   for (const s of subjects) {
-    const m = s.match(/^(feat|fix|docs)(\([^)]*\))?:\s*(.+)$/);
+    const m = s.match(/^(feat|fix|docs)(\([^)]*\))?!?:\s*(.+)$/);
     out[m ? m[1] : "other"].push(m ? m[3] : s);
   }
   return out;
@@ -140,7 +158,11 @@ export const validTag = (tag) => /^v\d+\.\d+\.\d+$/.test(tag);
 
 // 219 Q102: fixed labels, severity SLA, support reference to issue link.
 export const issueLabels = () => ["bug", "sev1", "sev2", "sev3", "support", "beta"];
-export const issueSla = (sev) => ({ sev, hours: { sev1: 4, sev2: 24, sev3: 72 }[sev] ?? 72 });
+export const issueSla = (sev) => {
+  const hours = { sev1: 4, sev2: 24, sev3: 72 }[String(sev).toLowerCase()];
+  if (!hours) throw new RangeError(`unknown severity: ${sev}`);
+  return { sev, hours };
+};
 export const supportRefLink = (ref, url) => ({ ref, url, ok: /^SUP-\d+$/.test(ref) && /^https:\/\//.test(url) });
 
 // 220 Q103: money-path test kinds and a weakened-assertion flag for diffs.
@@ -150,8 +172,8 @@ export const moneyPathPlan = () => ({
 });
 export const weakenedTestFlag = (diff) => {
   const removedStrong = /^-\s*.*assert\.(equal|deepEqual|throws)/m.test(diff);
-  const addedWeak = /^\+\s*.*assert\.ok\(true\)/m.test(diff);
-  return { flagged: removedStrong && addedWeak };
+  const addedStrong = /^\+\s*.*assert\.(equal|deepEqual|throws)/m.test(diff);
+  return { flagged: removedStrong && !addedStrong };
 };
 
 // 221 Q104: baseline gate. Baseline entries need an owner and a burn-down date.
@@ -178,13 +200,13 @@ export const conversionSpike = (runs) => ({
 });
 
 // 244 Umami: consent first, local outbox only, nothing sent from here.
-export const umamiEvent = ({ consent, name }) => consent
+export const umamiEvent = ({ consent, name }) => consent === true
   ? { sent: false, queued: true, name, note: "local outbox placeholder; live send needs consent-gated deploy" }
   : { sent: false, queued: false, name, note: "no tracking before consent" };
 
 // 245 Clarity: closeout consent gate plus masking proof list.
 export const clarityPlan = ({ consent, projectId }) => {
-  const tag = clarityTag({ consent, projectId });
+  const tag = clarityTag({ consent: consent === true, projectId });
   return { load: !!tag.script, script: tag.script, consentGated: true,
     masking: ["strict masking on", "inputs masked", "board codes masked"] };
 };
@@ -196,20 +218,24 @@ export const metabasePlan = () => metabaseViews().map((v) => ({ ...v, feed: "Q42
 export const edgePlan = (cfg = {}) => ({ gate: cfg.domain ? null : "domain", items: edgeChecklist(cfg) });
 
 // 255 to 258 beta operations: closeout cores, honest counts.
-export const betaCohortPlan = () => {
-  const cohort = betaCohort(50);
-  return { max: 50, recruited: cohort.list().length, foundingFlag: true,
+export const betaCohortPlan = (members = []) => {
+  return { max: 50, recruited: Math.min(members.length, 50),
+    overCapacity: members.length > 50, foundingFlag: true,
     priceLock: "recorded at join", supportWindows: supportRota().windows };
 };
-export const betaConsentPlan = (userId) => ({
-  ...betaConsent(userId), signedTermsGate: "Q93 beta terms signed at entry",
-});
-export const quotaPlan = (usage) => quotaTuning(usage);
-export const supportPlan = (tickets) => ({
+export const betaConsentPlan = (userId, consented) => consented === true
+  ? { ...betaConsent(userId), consented: true, signedTermsGate: "Q93 beta terms signed at entry" }
+  : { userId, consented: false, signedTermsGate: "Q93 beta terms signed at entry" };
+export const quotaPlan = (usage) => quotaTuning(usage).map((row, i) => ({
+  ...row,
+  costPerQuery: usage[i].queries > 0 ? row.costPerQuery : null,
+  marginOk: usage[i].cost >= 0 && usage[i].revenue > usage[i].cost,
+}));
+export const supportPlan = (tickets = []) => ({
   ...supportRota(),
   inWindowPct: tickets.length ? Math.round(tickets.filter((t) => t.inWindow).length / tickets.length * 100) : null,
 });
 
 // 273 Launch claims: closeout gate plus an evidence link on every number.
 export const launchClaimPlan = (claims) => launchClaims(claims)
-  .map((c) => ({ ...c, publishable: c.publishable && !!c.evidenceUrl }));
+  .map((c) => ({ ...c, publishable: c.publishable && typeof c.sample === "number" && /^https:\/\//.test(c.evidenceUrl ?? "") }));
