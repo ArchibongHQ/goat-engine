@@ -9,7 +9,12 @@ app/checklist-closeout and app/qqueue helpers and adds only the missing
 local wiring, tests and this map. Nothing here is live proof. No vendor is
 called, no money moves, no secret is used. Gated parts name their gate only.
 
-Run: node --test app/tests/beta-gaps.test.mjs (14 tests)
+Run: node --test app/tests/beta-gaps.test.mjs app/tests/beta-gaps-review.test.mjs (27 tests)
+
+Independent review (16 Dec 2026 WAT) added adversarial tests for tier
+fence, consent, webhook replay, custody, sandbox attestation, watchdog,
+boundary, cohort, quota and claims escapes, with the smallest fixes in
+gaps.mjs and the qqueue webhook guard. Still local only, no live proof.
 
 | Matrix id | Item | Local evidence | Next live step or gate |
 |---:|---|---|---|
