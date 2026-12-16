@@ -13,7 +13,7 @@ Frankfurt with Coolify or Dokploy, after the rebrand name is chosen.
 cd app/public-app
 node server.mjs                              # http://127.0.0.1:8788
 GOAT_LOCAL_DB=/tmp/goat-beta-db.json node server.mjs   # persistent local db
-node --test --test-concurrency=1 test/*.test.mjs   # 17 tests
+node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
 ```
 
 ## Beta ready locally
@@ -47,6 +47,30 @@ node --test --test-concurrency=1 test/*.test.mjs   # 17 tests
 - Chat: billing checked before AI; entitled tier drives the delay
   (Free Trial none, JJC 60s, Obong Owo 10s, Odogwu instant). Model
   answers plug in with the Gemini key at deploy.
+- Board-chat call site: `server.mjs` imports the board-chat local
+  entry (`app/board-chat/src/local-entry.js`) behind the
+  `GOAT_BOARD_CHAT_ENABLED` config flag, default off. Flag off, the
+  app is unchanged and no bundle sequence is consumed. Flag on
+  (`1` or `true` only), the composing caller injects `boardChatDeps`
+  (signed envelope, keyring, providers) into `createApp`; missing
+  deps, an invalid `GOAT_BOARD_CHAT_SEQUENCE_STORE_PATH`, a tampered
+  envelope or a replayed sequence fail closed at composition, before
+  any billing check. `POST /api/board-chat` takes identity and tier
+  from the verified session entitlement only, never the request
+  body, so Free Trial and anonymous callers get no slip codes.
+  Enqueue time for the tier delay is stamped by the server, never
+  taken from the request body, and a non-boolean `boardChatEnabled`
+  override fails closed. Deps cannot redirect the sequence store
+  through an env or clock override. Default billing reads the same
+  entitlement store as `/api/chat`.
+  Fixture codes are synthetic (TEST40, TEST01) and stay labelled
+  not real booking codes, not bookable, on every entitled reply
+  surface, including model echoes and a Feeling Lucky code with no
+  slips; fenced codes are scrubbed in any case. Free Trial and
+  anonymous callers never see them.
+  Tests: `test/board-chat-call-site.test.mjs` plus the reviewer
+  passes in `test/board-chat-call-site-reviewer.test.mjs` and
+  `test/board-chat-call-site-review2.test.mjs`.
 
 ## Launch gates remaining
 
