@@ -133,7 +133,11 @@ FAMILY_MARKETS = {
                     "Away Or Any Clean Sheet", "1st Half - Home Clean Sheet",
                     "1st Half - Away Clean Sheet",
                     "2nd Half - Home Clean Sheet",
-                    "2nd Half - Away Clean Sheet"],
+                    "2nd Half - Away Clean Sheet",
+                    "HT Home to Win to Nil Yes/No",
+                    "HT Away to Win to Nil Yes/No",
+                    "2nd Half Home to Win to Nil Y/N",
+                    "2nd Half Away to Win to Nil Y/N"],
     "cards_shots_fouls_offsides": ["Cards Over/Under",
                                    "Total Cards Over/Under",
                                    "Shots Over/Under", "Fouls Over/Under",
@@ -158,7 +162,7 @@ FAMILY_STAGE = {
     "asian_handicap": "partial", "handicap_3way": "partial",
     "asian_totals": "partial",   # distinct market rarely offered
     "shots_on_target": "partial",
-    "clean_sheet": "partial",    # shadow-priced F-327, proof pending
+    "clean_sheet": "partial",    # Yes side only priced (No never built)
     "anytime_goalscorer": "not priced",   # no player-level model
     "cards_shots_fouls_offsides": "not priced",  # cut family (F-226)
 }
@@ -167,7 +171,8 @@ FAMILY_STAGE = {
 # never derived from the family's first market name, which misfiles
 # mixed families: cards_shots_fouls_offsides contains Shots names
 # (shadow in the register) but is the cut record_only family (F-226);
-# clean_sheet contains win-to-nil names (shadow) and is shadow;
+# clean_sheet contains win-to-nil names and both are selectable
+# (Peter 16 Dec 2026);
 # double_chance_total classifies into result_and_totals (selectable);
 # asian_handicap shares the book name "Handicap" with handicap_3way.
 FAMILY_REGISTER_STAGE = {
@@ -182,7 +187,7 @@ FAMILY_REGISTER_STAGE = {
     "to_qualify": "selectable", "draw_or_btts": "selectable",
     "double_chance_total": "selectable",
     "corners": "shadow",        # extended types record-only (F-328)
-    "clean_sheet": "shadow",    # grid-priced, proof pending
+    "clean_sheet": "selectable",  # grid-priced, on 16 Dec 2026
     "shots_on_target": "shadow",  # partial basis, proof pending
     "anytime_goalscorer": "record_only",      # explicit non-goal
     "cards_shots_fouls_offsides": "record_only",  # cut family (F-226)

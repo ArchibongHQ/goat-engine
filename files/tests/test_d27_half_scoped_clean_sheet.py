@@ -318,10 +318,9 @@ class TestD27FlagGating(unittest.TestCase):
     def _run_driver(self, stub, flag_on):
         env = dict(os.environ)
         env["GOAT_RUN_DIR"] = stub
-        if flag_on:
-            env["GOAT_D27_NEW_MARKETS"] = "1"
-        else:
-            env.pop("GOAT_D27_NEW_MARKETS", None)
+        # Test-change-reason: default ON since Peter 16 Dec 2026;
+        # flag-off is now the explicit kill switch, not unset.
+        env["GOAT_D27_NEW_MARKETS"] = "1" if flag_on else "0"
         r = subprocess.run(
             [sys.executable, os.path.join(STAGE, "analyse_batch4.py")],
             env=env, capture_output=True, text=True, timeout=300)

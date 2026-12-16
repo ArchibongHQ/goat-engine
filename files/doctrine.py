@@ -86,6 +86,14 @@ FAMILY_GROUPS = (
     frozenset({"totals", "asian_totals", "over_under"}),
     frozenset({"team_totals", "home_o_u", "away_o_u"}),
     frozenset({"btts", "both_teams_to_score", "gg_ng"}),
+    # Clean sheet / win to nil express the dominant-side story: the
+    # side that keeps a clean sheet is the side the result/handicap
+    # story backs. Same-side is enforced in story_aligned via the
+    # market name (the Yes outcome carries no side). Not aligned
+    # with goals/BTTS stories: a clean sheet is the opposite shape.
+    frozenset({"clean_sheet", "win_to_nil", "1x2", "double_chance",
+               "draw_no_bet", "ah", "asian_handicap", "handicap",
+               "handicap_3way", "result_handicap"}),
 )
 
 LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
@@ -198,6 +206,11 @@ def story_aligned(cand, verdict):
         return False
     story_sides = _outcome_sides(sp.get("outcome"))
     cand_sides = _outcome_sides(cand_outcome)
+    if not cand_sides:
+        # Yes/No markets carry the side in the market name, not the
+        # outcome ("Home Team Clean Sheet" / Yes). Without this a
+        # clean-sheet leg aligned with either side's story.
+        cand_sides = _outcome_sides(cand_market)
     if story_sides and cand_sides and not (story_sides & cand_sides):
         return False
     return True
