@@ -2,7 +2,8 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const checks = [
-  ['hero D2', html.includes('Every fixture checked. One clear story.')],
+  ['hero headline owner edit supersedes D1', html.includes('Analyze. Convert. Book.') && html.includes('Minus the stress.')],
+  ['hero subhead exact', html.includes('GOAT AI checks every fixture, picks the market that fits the story, converts your code between bookies, and hands you a ready-to-load slip with the reasoning shown.')],
   ['primary CTA exact', (html.match(/Try Free Trial/g) || []).length >= 4],
   ['secondary How it works', /href="#how"[^>]*>How it works/.test(html)],
   ['hash links present', (html.match(/href="#"/g) || []).length >= 4],
