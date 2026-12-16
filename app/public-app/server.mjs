@@ -15,6 +15,14 @@ import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
+import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
+
+// Board-chat call site flag. Default off: the app is unchanged and no
+// sequence is consumed. On ('1' or 'true'), the composing caller must
+// inject boardChatDeps (signed envelope, keyring, providers); the
+// local entry owns the persisted sequence store path from env, so
+// restart replay, tier fencing and fail-closed store handling hold.
+export const BOARD_CHAT_FLAG_ENV = 'GOAT_BOARD_CHAT_ENABLED';
 
 export const PRICES = Object.freeze({
   'free-trial': [{ days: 1, naira: 0 }],
@@ -25,7 +33,7 @@ export const PRICES = Object.freeze({
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, boardChatDeps = null, boardChatEnabled = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const production = validateEnv(env).mode === 'production';
@@ -41,6 +49,30 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // P0: write routes take identity from the verified session only.
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
+  // Board-chat composition, flag default off. Flag on with missing
+  // deps, an invalid store path or a replayed bundle throws here, at
+  // composition, before the server exists or any billing check runs.
+  // Default billing reads the same entitlement store as /api/chat; an
+  // injected billing in boardChatDeps overrides it.
+  const boardChatOn = boardChatEnabled
+    ?? ['1', 'true'].includes(String(env[BOARD_CHAT_FLAG_ENV] ?? '').trim().toLowerCase());
+  let boardChat = null;
+  if (boardChatOn) {
+    if (!boardChatDeps?.envelope || !boardChatDeps?.keyring) {
+      throw new Error('board-chat flag on but boardChatDeps envelope/keyring missing, failing closed');
+    }
+    boardChat = createLocalBoardChat({
+      env,
+      now: () => now().getTime(),
+      billing: {
+        check: async ({ userId, tier }) => {
+          const e = payments.entitlementFor(userId);
+          return e && e.tier === tier ? { ok: true } : { ok: false, reason: 'unpaid' };
+        },
+      },
+      ...boardChatDeps,
+    });
+  }
 
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
@@ -123,6 +155,28 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // Billing before LLM: only an entitled user reaches the model.
         let ai = { mode: 'not-called', provider: null, reply: null }; if (entitlement && gate.ready) { try { ai = await vendors.ai.chat({ prompt: body.message || '' }); } catch (e) { await vendors.errors.capture(e, { route: 'chat' }); ai = { mode: 'vendor-error', provider: null, reply: null }; } }
         return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, note: 'Billing checked before AI; tier delay enforced. Placeholder reply until Gemini key is configured.' });
+      }
+      if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
+        const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'invalid_json' });
+        // Tier and identity come from the verified session and its
+        // entitlement only, never the request body. No session means
+        // Free Trial fencing, so no codes can leak.
+        const user = auth.verify(bearer(req));
+        const entitlement = user ? payments.entitlementFor(user.id) : null;
+        try {
+          return json(res, 200, await boardChat.handle({
+            userId: user ? user.id : 'anonymous',
+            tier: entitlement ? entitlement.tier : 'free-trial',
+            message: body.message,
+            enqueuedAtMs: body.enqueuedAtMs,
+            slip: body.slip,
+          }));
+        } catch {
+          // Generic error only: detail could carry board content a
+          // tier may not see.
+          return json(res, 500, { error: 'server_error' });
+        }
       }
       if (path === '/api/challenge/categories') {
         return json(res, 200, { categories: CHALLENGE_CATEGORIES, prizeMultipliers: PRIZE_MULTIPLIERS, maxPerDay: 5 });
