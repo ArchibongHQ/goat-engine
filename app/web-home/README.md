@@ -21,9 +21,12 @@ Standard dev practice, owner instruction 16 Dec 2026:
 
 - Brand Guide link lives in the footer only, exactly once. The test guards it.
 - Final-state investor copy carries no added beta, preview, placeholder or
-  design-example labels. Eight unnamed feature cards sit beside the scored
-  record, with no name, handle, city, tier or avatar, per the owner
-  reconciliation of 16 Dec 2026.
+  design-example labels. The eight example testimonial cards beside the
+  scored record are headed Example testimonials for investors, carry the
+  disclosure that they are illustrative examples only and not real
+  subscriber quotes, and each card is badged Example testimonial, per the
+  owner approval of 16 Dec 2026 aligning this repo copy with the published
+  site. Real testimonials fill only from a permission log.
 - Hits ticker data is generated from the previous day scorecard record with
   `python3 app/web-home/tools/generate_ticker.py`. The generator refuses a
   missing, unreadable or wrong-date record and any count mismatch. The lead

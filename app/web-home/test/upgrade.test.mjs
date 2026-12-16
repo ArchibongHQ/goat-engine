@@ -24,13 +24,14 @@ const checks = [
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
   ['faq slip builder gate in all three surfaces', (html.match(/What is our gate for slip builders\?/g) || []).length === 3 && (html.match(/-21\.8%/g) || []).length >= 3 && html.includes('never padded with legs below the floor')],
   ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
-  // Test-change-reason: owner reconciliation 16 Dec 2026. The 8 cards are
-  // unnamed feature cards now, with no name, handle, city, tier or avatar,
-  // so the named-testimonial assertion is replaced at equal strength.
-  ['feature cards unnamed eight', html.includes('What each feature does for you.') && html.includes('data-testimonial-slot="unnamed-feature-cards"') && html.includes('Pause feature cards') && !html.includes('voice-av') && !html.includes('voice-tier') && !html.includes('id="voicesRow" hidden')],
-  ['feature card headings eight', ['Explained picks','Screenshot import','Conversion, flagged','Short honest slips','Split and trim','Code Hub, newest first','The weekly Challenge','Tier fit'].every(h => html.includes('["' + h + '",'))],
+  // Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
+  // the published investor-example labelling. The same 8 example cards ship
+  // with heading, disclosure and a per-card badge, replacing the unnamed
+  // feature-card assertions at equal strength. No new testimonials added.
+  ['example testimonials labelled eight', html.includes('Example testimonials for investors.') && html.includes('Illustrative examples only, not real subscriber quotes.') && html.includes('data-testimonial-slot="filled"') && html.includes('Pause testimonials') && html.includes('>Example testimonial</span>') && !html.includes('id="voicesRow" hidden')],
+  ['example testimonial names eight', ['Adaeze O.','Tunde B.','Chiamaka N.','Funmi A.','Emeka I.','Halima S.','Segun O.','Ibrahim M.'].every(h => html.includes('","' + h + '","'))],
   ['betway tile visible name', html.includes('<b>Betway</b><small>Link only</small>')],
-  ['scored record beside feature cards', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
+  ['scored record beside example testimonials', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
   ['scroll progress restored', html.includes('motionProgress')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
   ['challenge code hub loyalty', html.includes('Code Hub') && html.includes('Loyalty') && html.includes('Challenge')],
