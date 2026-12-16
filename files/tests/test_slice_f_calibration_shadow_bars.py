@@ -7,6 +7,7 @@ coverage). Item 11: goals-rich harm, corners and APWin stay gated
 until pre-registered bars clear; no promotion, no pick change.
 """
 import json
+import math
 import os
 import sys
 import tempfile
@@ -26,7 +27,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class TestEdgeClaimBars(unittest.TestCase):
     OK = {"kind": "forecasting_edge", "text": "edge in obscure leagues",
-          "information_test_passed": True, "days": 7,
+          "information_test_passed": True, "days": 7, "tier": "obscure",
           "paired_picks": 3000, "paired_ci_upper": -0.001,
           "clv_coverage": 0.80}
 
@@ -50,7 +51,8 @@ class TestInformationTestPassedComputed(unittest.TestCase):
         ok, unmet = it.promotion_bars_met(
             days=7, paired_picks=3000, w_ci=[0.1, 0.4],
             brier_diff_ci=[-0.01, -0.001],
-            logloss_diff_ci=[-0.02, -0.002], clv_coverage=0.80)
+            logloss_diff_ci=[-0.02, -0.002], clv_coverage=0.80,
+            family_share=0.30)
         self.assertTrue(ok, unmet)
         self.assertEqual(unmet, [])
         for kw in ({"days": 6}, {"paired_picks": 2999},
@@ -60,7 +62,7 @@ class TestInformationTestPassedComputed(unittest.TestCase):
             base = dict(days=7, paired_picks=3000, w_ci=[0.1, 0.4],
                         brier_diff_ci=[-0.01, -0.001],
                         logloss_diff_ci=[-0.02, -0.002],
-                        clv_coverage=0.80)
+                        clv_coverage=0.80, family_share=0.30)
             base.update(kw)
             ok, unmet = it.promotion_bars_met(**base)
             self.assertFalse(ok, kw)
@@ -159,6 +161,166 @@ class TestShadowBars(unittest.TestCase):
         self.assertEqual(out["shrunk_confidence_pct"], 60.0)
         self.assertIn("identity_only", out["printed"])
         self.assertIn("n=91", out["printed"])
+
+
+class TestBlockFindingsFiniteTypeScope(unittest.TestCase):
+    """Verifier BLOCK fixes: non-finite / wrong-type values and an
+    unscoped claim must fail closed, never pass or crash."""
+
+    OK = TestEdgeClaimBars.OK
+
+    def test_edge_claim_rejects_nonfinite_and_wrong_types(self):
+        for patch in (
+                {"information_test_passed": "true"}, {"tier": ""},
+                {"tier": None, "family": None, "scope": None},
+                {"days": math.inf}, {"days": "7"}, {"days": True},
+                {"days": 7.5}, {"paired_picks": math.inf},
+                {"paired_picks": "3000"}, {"paired_picks": True},
+                {"paired_ci_upper": math.nan},
+                {"paired_ci_upper": -math.inf},
+                {"paired_ci_upper": "-0.001"},
+                {"clv_coverage": math.nan}, {"clv_coverage": math.inf},
+                {"clv_coverage": 1.5}, {"clv_coverage": True}):
+            self.assertTrue(cp.check_claim({**self.OK, **patch}), patch)
+
+    def test_other_claim_kinds_reject_nonfinite_and_wrong_types(self):
+        self.assertTrue(cp.check_claim(
+            {"kind": "hit_rate", "text": "x", "n_per_bin": math.inf,
+             "days": 7, "ci": [0.6, 0.7]}))
+        self.assertTrue(cp.check_claim(
+            {"kind": "hit_rate", "text": "x", "n_per_bin": 300,
+             "days": "7", "ci": [0.6, 0.7]}))
+        self.assertTrue(cp.check_claim(
+            {"kind": "hit_rate", "text": "x", "n_per_bin": 300,
+             "days": 7, "ci": [math.nan, 0.7]}))
+        self.assertTrue(cp.check_claim(
+            {"kind": "clv", "text": "x", "coverage": math.nan,
+             "labelled_soft": True}))
+        self.assertTrue(cp.check_claim(
+            {"kind": "roi", "text": "x", "ci": [-math.inf, 1]}))
+
+    def test_promotion_bars_met_rejects_nonfinite_types_inverted(self):
+        base = dict(days=7, paired_picks=3000, w_ci=[0.1, 0.4],
+                    brier_diff_ci=[-0.01, -0.001],
+                    logloss_diff_ci=[-0.02, -0.002], clv_coverage=0.80,
+                    family_share=0.30)
+        self.assertTrue(it.promotion_bars_met(**base)[0])
+        for kw in ({"days": math.inf}, {"days": "7"}, {"days": True},
+                   {"paired_picks": math.nan},
+                   {"w_ci": [math.nan, 0.4]}, {"w_ci": [0.4, 0.1]},
+                   {"w_ci": [True, 0.4]}, {"w_ci": "0.1"},
+                   {"brier_diff_ci": [-0.01, math.nan]},
+                   {"brier_diff_ci": [-0.001, -0.01]},
+                   {"logloss_diff_ci": [-0.02, -math.inf]},
+                   {"clv_coverage": math.nan}, {"clv_coverage": 1.5},
+                   {"family_share": 0.36}, {"family_share": math.nan},
+                   {"family_share": None}):
+            ok, unmet = it.promotion_bars_met(**{**base, **kw})
+            self.assertFalse(ok, kw)
+            self.assertTrue(unmet, kw)
+
+    def test_evaluate_and_proof_bar_reject_nonfinite_types(self):
+        bar = next(b for b in pb.load()["bars"]
+                   if b["id"] == "calibration-edge-claim")
+        good = {"days": 7, "paired_picks": 3000,
+                "paired_ci_upper": -0.001, "family_share": 0.30,
+                "clv_coverage": 0.85, "owner_approved": True}
+        self.assertEqual(pb.evaluate(bar, good), (True, []))
+        for patch in ({"days": math.inf}, {"days": "7"},
+                      {"paired_ci_upper": math.nan},
+                      {"family_share": math.nan},
+                      {"family_share": None},
+                      {"clv_coverage": math.nan},
+                      {"owner_approved": "true"}):
+            ok, reasons = pb.evaluate(bar, {**good, **patch})
+            self.assertFalse(ok, patch)
+            self.assertTrue(reasons, patch)
+        self.assertTrue(corners.proof_bar_passes(
+            held_days=7, brier=0.20, brier_implied=0.21,
+            roi_pct=1.0, fair_clv_pct=1.0))
+        for kw in ({"held_days": math.inf}, {"held_days": True},
+                   {"brier": -math.inf}, {"roi_pct": math.inf},
+                   {"fair_clv_pct": math.nan}, {"brier": "0.2"}):
+            base = dict(held_days=7, brier=0.20, brier_implied=0.21,
+                        roi_pct=1.0, fair_clv_pct=1.0)
+            self.assertFalse(
+                corners.proof_bar_passes(**{**base, **kw}), kw)
+
+
+class TestBlockAuditRecomputeAndPromotionGate(unittest.TestCase):
+    """Audit recomputes bars from raw numbers (recorded booleans in
+    information_test.json are not proof) and promotion is gated by
+    promotion_bars.evaluate / corners proof bar, scope labelled."""
+
+    def _claims(self, info, env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "information_test.json"),
+                      "w") as fh:
+                json.dump(info, fh)
+            return alw.apply_live([], run_dir=tmp,
+                                  env=env or {})["claims"]
+
+    GOOD = {"w_hat": 0.2, "days_primary": 7, "n_primary": 3000,
+            "clv_coverage_decisive": 0.85, "owner_approved": True,
+            "overall": {"w_ci": [0.1, 0.4],
+                        "brier_diff_ci": [-0.01, -0.001],
+                        "logloss_diff_ci": [-0.02, -0.002]},
+            "by_family": {"totals": {"n": 900},
+                          "result": {"n": 900},
+                          "btts": {"n": 900},
+                          "handicap": {"n": 300}}}
+
+    def test_forged_recorded_booleans_do_not_license_claim(self):
+        claims = self._claims({
+            "passed": True,
+            "r12_bars": {"days_met": True, "picks_met": True,
+                         "clv_met": True, "interval_met": True},
+            "overall": {"w_ci": [0.1, 0.3]}})
+        self.assertFalse(claims["edge_claim_allowed"])
+        self.assertTrue(claims["edge_claim_unmet"])
+
+    def test_recomputed_numbers_license_overall_scope_only(self):
+        # No passed/r12_bars booleans at all: raw numbers decide.
+        claims = self._claims(self.GOOD)
+        self.assertTrue(claims["edge_claim_allowed"], claims)
+        self.assertEqual(claims["edge_claim_scope"], "overall")
+        self.assertEqual(claims["edge_claim_unmet"], [])
+
+    def test_owner_approval_and_family_share_gate_promotion(self):
+        for patch in ({"owner_approved": False},
+                      {"owner_approved": "true"},
+                      {"by_family": {"totals": {"n": 2000},
+                                     "result": {"n": 1000}}},
+                      {"by_family": {}}):
+            claims = self._claims({**self.GOOD, **patch})
+            self.assertFalse(claims["edge_claim_allowed"], patch)
+            self.assertTrue(claims["edge_claim_unmet"], patch)
+
+    def test_corners_flag_on_is_not_promotion_without_proof(self):
+        claims = self._claims(
+            {}, env={"GOAT_BATCHC_CORNERS_NB": "1"})
+        self.assertTrue(claims["corners_flag_on"])
+        self.assertFalse(claims["corners_promoted"])
+        self.assertIn("not promoted", claims["note"])
+        proof = {"corners_proof": {"held_days": 7, "brier": 0.20,
+                                   "brier_implied": 0.21,
+                                   "roi_pct": 1.0,
+                                   "fair_clv_pct": 1.0}}
+        claims = self._claims(
+            proof, env={"GOAT_BATCHC_CORNERS_NB": "1"})
+        self.assertTrue(claims["corners_promoted"])
+
+    def test_apwin_promotion_gated_by_evaluate(self):
+        self.assertFalse(self._claims({})["apwin_promoted"])
+        good = {"apwin_promotion": {
+            "days": 7, "paired_picks": 3000,
+            "paired_ci_upper": -0.001, "family_share": 0.30,
+            "clv_coverage": 0.85, "owner_approved": True}}
+        self.assertTrue(self._claims(good)["apwin_promoted"])
+        bad = {"apwin_promotion": {**good["apwin_promotion"],
+                                   "paired_ci_upper": float("nan")}}
+        # json round-trip keeps NaN; evaluate must reject it.
+        self.assertFalse(self._claims(bad)["apwin_promoted"])
 
 
 if __name__ == "__main__":

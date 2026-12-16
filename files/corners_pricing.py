@@ -103,7 +103,12 @@ def proof_bar_passes(held_days=None, brier=None, brier_implied=None,
     """True only when every NB promotion leg passes (see PROOF_BAR).
     Missing metrics fail closed -- an unmeasured leg is not a pass."""
     vals = (held_days, brier, brier_implied, roi_pct, fair_clv_pct)
-    if any(not isinstance(v, (int, float)) for v in vals):
+    # Slice F BLOCK fix: bool/str/NaN/inf fail closed; held days is
+    # a whole-number count.
+    if any(not isinstance(v, (int, float)) or isinstance(v, bool)
+           or not math.isfinite(v) for v in vals):
+        return False
+    if not float(held_days).is_integer():
         return False
     return (held_days >= PROOF_BAR["held_days_min"]
             and brier <= brier_implied

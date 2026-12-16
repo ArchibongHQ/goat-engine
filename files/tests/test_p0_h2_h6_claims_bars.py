@@ -109,6 +109,7 @@ class TestClaims(unittest.TestCase):
         self.assertEqual(cp.check_claim(
             {"kind": "forecasting_edge", "text": "edge in obscure leagues",
              "information_test_passed": True, "days": 7,
+             "tier": "obscure",
              "paired_picks": 3000, "paired_ci_upper": -0.001,
              "clv_coverage": 0.80}), [])
 

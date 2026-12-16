@@ -3645,12 +3645,22 @@ def audit_live_section(run_dir=None, date=None):
                direction.get("plus_line"), shrink.get("stamped"),
                shrink.get("w_hat"), shrink.get("n_primary"),
                shrink.get("days_primary")))
-    # Item 10/11: printed claims state comes from the audit report,
-    # never hardcoded; absent fields fail closed to no claim.
+    # Item 10/11 + Slice F BLOCK fix: printed claims state comes
+    # from the audit report, never hardcoded; only exactly True
+    # counts, absent fields fail closed, scope is printed, and a
+    # corners flag ON without its proof bar reads not promoted.
     claims_text = (
-        "promotion bars clear" if claims.get("edge_claim_allowed")
+        "promotion bars clear (%s scope only)"
+        % esc(claims.get("edge_claim_scope") or "overall")
+        if claims.get("edge_claim_allowed") is True
         else "<b>no forecasting-edge claim</b>")
-    corners_text = "ON" if claims.get("corners_flag_on") else "OFF"
+    corners_text = (
+        "ON, promoted" if claims.get("corners_flag_on") is True
+        and claims.get("corners_promoted") is True
+        else "ON, not promoted (proof bar unmet)"
+        if claims.get("corners_flag_on") is True else "OFF")
+    apwin_text = ("promoted" if claims.get("apwin_promoted") is True
+                  else "unpromoted until its bars clear")
     return (
         "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
         "<p class='sub'>Lower-bound EV is a live ranking input "
@@ -3659,7 +3669,7 @@ def audit_live_section(run_dir=None, date=None):
         "rungs applied as identity until the fitted-map bar clears: "
         "%s. xG buckets: %s. Bundle ledger: %s (%s entries, head %s). "
         "Learned blend weight w_hat=%s, not applied: %s; corners "
-        "flag %s, APWin unpromoted until its bars clear.%s</p>\n"
+        "flag %s, APWin %s.%s</p>\n"
         % (lb.get("stamped"), lb.get("mean_lb_ev"),
            lb.get("negative_lb_ev_share"),
            esc(lb.get("lb_best_agrees_with_pick") or ""),
@@ -3667,7 +3677,7 @@ def audit_live_section(run_dir=None, date=None):
            esc(rep.get("xg_buckets")), esc(ledger.get("status")),
            ledger.get("entries"),
            esc(str(ledger.get("head_hash") or "")[:12]),
-           claims.get("w_hat"), claims_text, corners_text,
+           claims.get("w_hat"), claims_text, corners_text, apwin_text,
            (" " + esc("; ".join(extra)) + ".") if extra else "")
         + ("<table><tr><th>Slice</th><th>Live / gated</th></tr>%s"
            "</table>\n" % rows if rows else ""))
