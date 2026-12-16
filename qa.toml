@@ -57,6 +57,7 @@ paths = [
   "app/apps/web/README.md",
   "app/apps/worker/README.md",
   "app/email/README.md",
+  "app/trial-lifecycle/README.md",
   "app/llm-adapters/README.md",
   "app/packages/ai-router/README.md",
   "app/packages/bundle/README.md",
