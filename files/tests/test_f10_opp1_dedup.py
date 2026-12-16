@@ -219,25 +219,26 @@ class TestIdenticalSlipGuard(unittest.TestCase):
 
     def test_board_dedups_identical_slips_flag_on(self):
         # Full board, flag ON: later duplicates are emptied and
-        # marked, first in board order keeps its legs. Clean-slip
-        # lb_ev rule (15 Dec 2026): every non-Lottery slip excludes
-        # negative/missing lb_ev, so on this legacy fixture only
-        # one leg is clean; hundred/thousand/twenty-thousand all
-        # hold that one leg and dedup against top_5, while the
-        # Lottery keeps all 15 labelled.
+        # marked, first in board order keeps its legs. Clean rule
+        # softened 16 Dec 2026 (Peter option 2: point EV positive
+        # and push-corrected lb_ev >= -0.10): on this legacy
+        # fixture three legs are clean, hundred holds all three,
+        # thousand holds the same set and dedups against hundred,
+        # twenty-thousand holds a distinct pair, and the Lottery
+        # keeps all 15 labelled. Counts re-measured 16 Dec.
         verdicts, cfg, league_table = load_fixture_triple()
         with Phase4On(True):
             built = slip_builder.build_slips(verdicts, None, cfg,
                                              league_table=league_table)
         self.assertEqual(len(built["top_5"]["legs"]), 1)
         self.assertEqual(len(built["lottery_ticket"]["legs"]), 15)
-        for dup in ("hundred_odds", "thousand_odds",
-                    "twenty_thousand_odds"):
-            self.assertEqual(built[dup]["legs"], [], dup)
-            self.assertEqual(built[dup]["duplicate_of"],
-                             "top_5", dup)
-            self.assertTrue(any("Identical to top_5" in n
-                                for n in built[dup]["notes"]), dup)
+        self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
+        self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 2)
+        self.assertEqual(built["thousand_odds"]["legs"], [])
+        self.assertEqual(built["thousand_odds"]["duplicate_of"],
+                         "hundred_odds")
+        self.assertTrue(any("Identical to hundred_odds" in n
+                            for n in built["thousand_odds"]["notes"]))
 
     def test_board_still_dedups_flag_off(self):
         # Same board, flag OFF: the old behaviour — the later
@@ -248,18 +249,16 @@ class TestIdenticalSlipGuard(unittest.TestCase):
         with Phase4On(False):
             built = slip_builder.build_slips(verdicts, None, cfg,
                                              league_table=league_table)
-        # Clean-slip lb_ev rule (15 Dec 2026): flag OFF there is
-        # no top_5, so hundred_odds keeps the one clean leg and
-        # thousand/twenty-thousand dedup against it; the Lottery
-        # keeps all 15 labelled.
+        # Clean rule softened 16 Dec 2026 (Peter option 2): flag
+        # OFF there is no top_5, hundred_odds keeps the three
+        # clean legs, thousand dedups against it, twenty-thousand
+        # holds a distinct pair; the Lottery keeps all 15 labelled.
         self.assertEqual(len(built["lottery_ticket"]["legs"]), 15)
-        self.assertEqual(len(built["hundred_odds"]["legs"]), 1)
+        self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
         self.assertEqual(built["thousand_odds"]["legs"], [])
         self.assertEqual(built["thousand_odds"]["duplicate_of"],
                          "hundred_odds")
-        self.assertEqual(built["twenty_thousand_odds"]["legs"], [])
-        self.assertEqual(built["twenty_thousand_odds"]["duplicate_of"],
-                         "hundred_odds")
+        self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 2)
 
 
 class TestDedupUnit(unittest.TestCase):
@@ -422,33 +421,39 @@ class TestReplay(unittest.TestCase):
         verdicts, cfg, league_table = load_day("2026-12-02")
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
-        # Clean-slip lb_ev rule (Peter, 15 Dec 2026): every
-        # non-Lottery slip excludes negative/missing lb_ev legs.
-        # On this legacy board only one leg is clean, so the
-        # band slips ship short or empty (thousand 1) and
-        # twenty-thousand dedups against thousand; the Lottery
-        # keeps 40 labelled. Counts re-measured 15 Dec 2026.
-        expected_counts = {"three_odds": 0, "hundred_odds": 0,
-                           "thousand_odds": 1, "lottery_ticket": 40,
-                           "twenty_thousand_odds": 0,
-                           "defensible_10": 0, "match_result_10": 0,
+        # Clean rule softened 16 Dec 2026 (Peter option 2: point
+        # EV positive and push-corrected lb_ev >= -0.10). On this
+        # legacy board a few legs are clean, so band and family
+        # slips ship short with distinct sets and nothing
+        # dedup-empties; the Lottery keeps 40 labelled. Counts
+        # re-measured 16 Dec 2026.
+        expected_counts = {"three_odds": 0, "hundred_odds": 1,
+                           "thousand_odds": 6, "lottery_ticket": 40,
+                           "twenty_thousand_odds": 2,
+                           "defensible_10": 0, "match_result_10": 4,
                            "halves_10": 0, "corners_10": 0,
                            "xg_10": 0, "nonsenior": 0,
                            "overnight": 0}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
-        self.assertEqual(
-            built["twenty_thousand_odds"].get("duplicate_of"),
-            "thousand_odds")
-        for info in built.values():
+        self.assertNotIn("duplicate_of",
+                         built["twenty_thousand_odds"])
+        for name, info in built.items():
+            if name in ("lottery_ticket", "overnight"):
+                continue
             for v in info["legs"]:
-                if info is not built["lottery_ticket"]:
-                    self.assertGreaterEqual(v.get("lb_ev") or 0, 0)
+                # Every clean leg: point EV positive and
+                # push-corrected lb_ev inside the -0.10 floor.
+                self.assertGreater(v.get("ev_value") or 0, 0)
+                self.assertGreaterEqual(
+                    (v.get("lb_ev") or 0)
+                    + (v.get("p_push") or v.get("p_draw") or 0),
+                    -0.10)
         doc = slip_builder.slips_document(
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
         self.assertEqual(len(by_cat["lottery_ticket"]["legs"]), 40)
-        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 0)
+        self.assertEqual(len(by_cat["twenty_thousand_odds"]["legs"]), 2)
         self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
@@ -464,11 +469,12 @@ class TestReplay(unittest.TestCase):
         built = slip_builder.build_slips(verdicts, None, cfg,
                                          league_table=league_table)
         kept = built["hundred_odds"]
-        # Clean-slip lb_ev rule (Peter, 15 Dec 2026): hundred is
-        # clean like every non-Lottery slip, so on this legacy
-        # board it ships empty instead of 12 legs carrying
-        # negative lb_ev; no clean senior leg exists here.
-        self.assertEqual(len(kept["legs"]), 0)
+        # Clean rule softened 16 Dec 2026 (Peter option 2):
+        # hundred is clean like every non-Lottery slip; on this
+        # legacy board one senior leg is clean (point EV positive,
+        # push-corrected lb_ev >= -0.10), so it ships that one
+        # leg short instead of 12 legs carrying negative lb_ev.
+        self.assertEqual(len(kept["legs"]), 1)
         dup = built["defensible_10"]
         self.assertEqual(len(dup["legs"]), 0)
         ns = built["nonsenior"]
@@ -490,10 +496,12 @@ class TestReplay(unittest.TestCase):
         # slips reach their bands distinct from it, family slips
         # fill to 10 (corners_10 empty, flag OFF); nothing
         # dedup-empties.
-        # Re-measured under the clean-slip lb_ev rule
-        # (15 Dec 2026): every clean slip ships empty on this
-        # legacy board; the Lottery keeps 40 labelled and the
-        # already-booked Overnight record keeps its 6.
+        # Re-measured under the softened clean rule
+        # (16 Dec 2026, Peter option 2): hundred ships its one
+        # clean leg and thousand dedups against it; other clean
+        # slips ship empty on this legacy board; the Lottery
+        # keeps 40 labelled and the already-booked Overnight
+        # record keeps its 6.
         expected_counts = {"three_odds": 0, "thousand_odds": 0,
                            "lottery_ticket": 40,
                            "twenty_thousand_odds": 0,
@@ -501,7 +509,8 @@ class TestReplay(unittest.TestCase):
                            "corners_10": 0, "xg_10": 0, "overnight": 6}
         for name, want in expected_counts.items():
             self.assertEqual(len(built[name]["legs"]), want, name)
-        self.assertNotIn("duplicate_of", built["thousand_odds"])
+        self.assertEqual(built["thousand_odds"].get("duplicate_of"),
+                         "hundred_odds")
         self.assertNotIn("duplicate_of",
                          built["twenty_thousand_odds"])
         self.assertNotEqual(

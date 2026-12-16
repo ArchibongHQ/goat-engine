@@ -758,9 +758,12 @@ def main():
                 if eid:
                     slip_ids.add(eid)
 
-    # Slice 2 parity gate (15 Dec audit): no shipped leg absent from
-    # the verdicts without a passing parity record; clean slips
-    # exclude negative/missing lb_ev; Lottery keeps them labelled.
+    # Slice 2 parity gate (15 Dec audit; clean rule softened
+    # 16 Dec, Peter option 2): no shipped leg absent from the
+    # verdicts without a passing parity record; clean slips
+    # exclude legs failing the clean gate (point EV not positive,
+    # or push-corrected lb_ev below -0.10, or lb_ev missing);
+    # Lottery keeps them labelled.
     if sl is not None:
         try:
             import leg_parity as _parity

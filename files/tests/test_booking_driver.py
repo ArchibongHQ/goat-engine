@@ -261,6 +261,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             "outcome": pick_outcome, "odds": pick_odds,
             "raw_prob": 70.0, "combined_score": combined,
             "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 50.0, "value_edge": 5.0,
+            "ev_value": round(92.0 * pick_odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
             "thin_data": False, "early_pass_done": False,
             "pivoted": False,
             "score_breakdown": {"edge": 25, "confidence": 70, "data": 70,

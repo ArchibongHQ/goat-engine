@@ -80,7 +80,11 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "kickoff_wat": f"2026-12-02 {kickoff}:00+01:00",
         "verdict": verdict, "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": (100.0 / odds if odds else None),
+        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
+        # ev_value on the c_hat basis (16 Dec soften: clean
+        # eligibility requires point EV positive; real verdicts
+        # always carry the stamp).
+        "ev_value": round(92.0 * odds - 100.0, 1), "implied_prob": (100.0 / odds if odds else None),
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": thin, "early_pass_done": early,
