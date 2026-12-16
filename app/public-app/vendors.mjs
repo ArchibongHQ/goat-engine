@@ -6,8 +6,39 @@
 // Decisions honoured: Gemini free Nigeria primary, DeepSeek fallback
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
+import { execFile } from 'node:child_process';
 import { vendorStatus } from './local-services.mjs';
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
+
+// Secure Vault helper route (local testing): GEMINI_HELPER_PATH points
+// at a helper script that holds no key itself. The credential stays in
+// the vault and reaches the vendor host through the connector
+// surrogate, so this process never sees a raw key. Contract: the
+// helper is run as `python3 <helper> chat <model> <prompt>` (prompt is
+// user text, not a secret) and prints one JSON line,
+// {status, model, text, error}, exiting non-zero on a non-200 status.
+function runGeminiHelper(helperPath, model, prompt, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile('python3', [helperPath, 'chat', model, prompt],
+      { timeout: timeoutMs, maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        let data = null;
+        try { data = JSON.parse(String(stdout).trim().split('\n').at(-1)); } catch { /* handled below */ }
+        if (data && typeof data.status === 'number') return resolve(data);
+        resolve({ status: null, model, text: '', error: err?.code === 'ENOENT' ? 'gemini_helper_not_found' : 'gemini_helper_unavailable' });
+      });
+  });
+}
+
+const helperErrorText = (error) => {
+  const message = typeof error === 'string' ? error : error?.message;
+  // Vendor error text only: keep it readable (for example "API key
+  // not valid") while removing anything key-shaped, just in case.
+  return String(message || 'gemini vendor error')
+    .replace(/\bAIza[A-Za-z0-9_-]{10,}/g, '[redacted]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/g, '[redacted]')
+    .slice(0, 300);
+};
 
 // Personal data must never reach the DeepSeek fallback. Structured
 // identifiers (emails in plain or obfuscated form, phone, national
@@ -186,7 +217,26 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     ai: {
       // Billing is checked by the caller before this is invoked.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
-        if (env.GEMINI_API_KEY) {
+        if (env.GEMINI_HELPER_PATH) {
+          const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
+          const data = await runGeminiHelper(env.GEMINI_HELPER_PATH, model,
+            `${system}\n\n${prompt}`, Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
+          if (data.status === 200 && data.text) {
+            return { ok: true, mode: 'vendor', provider: 'gemini', model: data.model || model, reply: data.text };
+          }
+          const failure = {
+            ok: false, mode: 'vendor-error', provider: 'gemini', model: data.model || model,
+            status: data.status, reply: null,
+            error: data.status === 200 ? 'gemini_empty_reply' : helperErrorText(data.error),
+          };
+          // A client error (400 key not valid, 401, 403) is a config
+          // fault the operator must see. It surfaces as vendor-error,
+          // never a placeholder and never masked by the fallback.
+          // Only a vendor-side failure (5xx, timeout, helper down)
+          // may fall back to DeepSeek, when configured.
+          if (data.status !== null && data.status < 500) return failure;
+          if (!env.DEEPSEEK_API_KEY) return failure;
+        } else if (env.GEMINI_API_KEY) {
           try {
             const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
             const data = await call(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -208,7 +258,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return { ok: true, mode: 'vendor', provider: 'deepseek', reply: data.choices?.[0]?.message?.content || null };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
-        return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: model answers plug in with Gemini key.' });
+        return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });
       },
     },
   };
