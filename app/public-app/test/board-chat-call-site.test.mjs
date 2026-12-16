@@ -35,7 +35,10 @@ const deps = (over = {}) => ({
 });
 const tmp = () => mkdtempSync(join(tmpdir(), 'goat-call-site-'));
 const envOn = (path) => ({ GOAT_BOARD_CHAT_ENABLED: '1', [SEQUENCE_STORE_PATH_ENV]: path });
-const CODES = ['KA5KXH', 'HVU50T', 'LUCKY1'];
+// Fixture codes are synthetic (TEST40, TEST01) and must stay labelled
+// as such; the old real codes must never appear in any reply.
+const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
+const REAL_CODES = ['KA5KXH', 'HVU50T'];
 
 async function serve(app) {
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
@@ -100,7 +103,7 @@ test('flag on: Free Trial gets no codes, entitled tier does, body tier cannot sp
     // No session, body claims the top tier: still Free Trial fencing.
     const free = await post(base, '/api/board-chat', { ...msg, tier: 'odogwu', userId: 'spoof' });
     assert.equal(free.status, 200);
-    for (const code of CODES) {
+    for (const code of [...CODES, ...REAL_CODES]) {
       assert.ok(!JSON.stringify(free.body).includes(code), `Free Trial leaked ${code}`);
     }
     // Register, check out JJC, local simulate-success stands in for
@@ -116,7 +119,11 @@ test('flag on: Free Trial gets no codes, entitled tier does, body tier cannot sp
     assert.equal(sim.status, 200);
     const paid = await post(base, '/api/board-chat', { ...msg, tier: 'free-trial' }, token);
     assert.equal(paid.status, 200);
-    assert.match(paid.body.reply, /KA5KXH/, 'entitled tier gets its slips');
+    assert.match(paid.body.reply, /TEST40/, 'entitled tier gets its slips');
+    assert.match(paid.body.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/, 'synthetic codes stay labelled for paid tiers');
+    for (const code of REAL_CODES) {
+      assert.ok(!paid.body.reply.includes(code), `real code ${code} must never ship in a fixture reply`);
+    }
     assert.ok(!paid.body.reply.includes('LUCKY1'), 'Feeling Lucky stays off JJC');
   } finally {
     await new Promise((r) => app.close(r));
