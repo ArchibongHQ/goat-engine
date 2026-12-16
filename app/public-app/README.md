@@ -13,7 +13,8 @@ Frankfurt with Coolify or Dokploy, after the rebrand name is chosen.
 cd app/public-app
 node server.mjs                              # http://127.0.0.1:8788
 GOAT_LOCAL_DB=/tmp/goat-beta-db.json node server.mjs   # persistent local db
-node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
+node --test --test-concurrency=1 test/*.test.mjs
+node e2e-localhost.mjs                             # Peter e2e path, BASE_URL env
 ```
 
 ## Beta ready locally
@@ -40,7 +41,8 @@ node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
-  board feed, Feeling Lucky placeholder, history, settings, help, and
+  board feed (real bundle, tier-gated, codes withheld on Free Trial),
+  Feeling Lucky WhatsApp-only state, history, settings, help, and
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
