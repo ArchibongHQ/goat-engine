@@ -952,6 +952,18 @@ def _phase7_on():
     return bool(fn and fn())
 
 
+def build_flags():
+    """The rollout flags this board is being built under.
+
+    Stamped into slips.json (16 Dec 2026): the checklist must judge
+    rank order and R22 under the flags the board was built with,
+    not whatever shell happens to run the checklist. A bare shell
+    without the flags FAILed a correct board on lottery rank order
+    and combined_score recompute that day."""
+    return {"GOAT_PHASE4_PRICE_BLIND_RANKING": _phase4_enabled(),
+            "GOAT_PHASE7_OBJECTIVE": _phase7_on()}
+
+
 _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
                  "WEAKLY_SUPPORTED": "audit_weakly_supported",
                  "UNVERIFIABLE": "audit_unverifiable"}
@@ -5855,4 +5867,4 @@ def slips_document(built, display=None):
             "joint_honesty": info.get("joint_honesty"),
             "overlap": info.get("overlap"),
         })
-    return {"slips": slips}
+    return {"build_flags": build_flags(), "slips": slips}

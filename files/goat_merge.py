@@ -990,6 +990,10 @@ def _refresh_score_edge(v, old_implied, fresh_implied):
     old_total = sb.get("total")
     sb["edge"] = bd["edge"]
     sb["total"] = total
+    # Stamp the weights the recompute used (F-354): the breakdown
+    # must prove its own total in any validator shell.
+    if isinstance(bd.get("weights"), dict):
+        sb["weights"] = dict(bd["weights"])
     v["combined_score"] = total
     return ("score edge %s -> %s, total %s -> %s "
             "(implied %s -> %s, v4 refresh)"
