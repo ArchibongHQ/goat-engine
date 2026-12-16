@@ -24,10 +24,13 @@ const checks = [
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
   ['faq slip builder gate in all three surfaces', (html.match(/What is our gate for slip builders\?/g) || []).length === 3 && (html.match(/-21\.8%/g) || []).length >= 3 && html.includes('never padded with legs below the floor')],
   ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
-  // Latest owner order 16 Dec 2026 supersedes D10 empty slots for this
-  // site: visible feature-tied testimonials, scored record beside them.
-  ['testimonials visible', html.includes('Subscribers, in their own words') && html.includes('Adaeze O.') && !html.includes('id="voicesRow" hidden')],
-  ['scored record beside testimonials', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
+  // Test-change-reason: owner reconciliation 16 Dec 2026. The 8 cards are
+  // unnamed feature cards now, with no name, handle, city, tier or avatar,
+  // so the named-testimonial assertion is replaced at equal strength.
+  ['feature cards unnamed eight', html.includes('What each feature does for you.') && html.includes('data-testimonial-slot="unnamed-feature-cards"') && html.includes('Pause feature cards') && !html.includes('voice-av') && !html.includes('voice-tier') && !html.includes('id="voicesRow" hidden')],
+  ['feature card headings eight', ['Explained picks','Screenshot import','Conversion, flagged','Short honest slips','Split and trim','Code Hub, newest first','The weekly Challenge','Tier fit'].every(h => html.includes('["' + h + '",'))],
+  ['betway tile visible name', html.includes('<b>Betway</b><small>Link only</small>')],
+  ['scored record beside feature cards', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
   ['scroll progress restored', html.includes('motionProgress')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
   ['challenge code hub loyalty', html.includes('Code Hub') && html.includes('Loyalty') && html.includes('Challenge')],

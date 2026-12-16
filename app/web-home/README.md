@@ -21,9 +21,9 @@ Standard dev practice, owner instruction 16 Dec 2026:
 
 - Brand Guide link lives in the footer only, exactly once. The test guards it.
 - Final-state investor copy carries no added beta, preview, placeholder or
-  design-example labels. Testimonials are visible, feature-tied subscriber
-  examples with the scored record beside them, per the owner order of
-  16 Dec 2026 superseding the earlier empty-slot rule for this site.
+  design-example labels. Eight unnamed feature cards sit beside the scored
+  record, with no name, handle, city, tier or avatar, per the owner
+  reconciliation of 16 Dec 2026.
 - Hits ticker data is generated from the previous day scorecard record with
   `python3 app/web-home/tools/generate_ticker.py`. The generator refuses a
   missing, unreadable or wrong-date record and any count mismatch. The lead
