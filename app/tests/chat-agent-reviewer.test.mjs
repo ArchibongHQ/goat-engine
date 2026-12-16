@@ -84,10 +84,13 @@ test('future enqueue time cannot bypass tier delay', async () => {
 test('quota exhaustion gives quota banner, not degraded', async () => {
   const a = mk();
   for (let i = 0; i < 10; i++) {
-    const r = await a.handle(msg('build me a 1 leg ticket', { tier: 'jjc', enqueuedAtMs: clock - 61_000 }));
+    // Delay is server stamped: first sight queues, retry after 60s runs.
+    await a.handle(msg('build me a 1 leg ticket', { tier: 'jjc' }));
+    clock += 61_000;
+    const r = await a.handle(msg('build me a 1 leg ticket', { tier: 'jjc' }));
     await a.confirm({ userId: 'u1', token: r.confirmCard.token, action: r.confirmCard.action });
   }
-  const r = await a.handle(msg('today code', { tier: 'jjc', enqueuedAtMs: clock - 61_000 }));
+  const r = await a.handle(msg('today code', { tier: 'jjc' }));
   assert.equal(r.reason, 'quota_exceeded');
   assert.equal(r.banners[0].kind, 'quota');
 });

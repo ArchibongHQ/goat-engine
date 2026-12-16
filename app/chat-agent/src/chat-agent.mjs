@@ -49,6 +49,14 @@ export const OWASP_MAP = Object.freeze([
 
 const estTokens = (t) => Math.ceil(String(t).length / 4);
 const sha = (v) => createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex');
+// Fallback strip, hardened past the shared stripper: fullwidth email
+// punctuation and digit groups split by underscore, slash, comma or
+// pipe (phone, BVN, account shapes) redact before the shared pass.
+function stripForFallback(text) {
+  const normalized = String(text).replace(/＠/g, '@').replace(/[．。]/g, '.')
+    .replace(/\+?\d(?:[\s().\-_/,|]*\d)+/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '[redacted]' : m));
+  return stripPersonalData(normalized);
+}
 
 // ---------- intent routing (Q06 template first, Q117 scope limiter) ----------
 const RULES = [
@@ -139,7 +147,9 @@ export function renderSafe(text) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\((?:https?:|javascript:|data:|vbscript:)[^)\s]*\)/gi, '$1')
-    .replace(/\[([^\]]+)\]\((\/[^)\s]*)\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]]+)\]\((\/[^)\s]*)\)/g, (m, label, url) =>
+      /^\/[A-Za-z0-9\-._~!$&()*+,;=:@%\/?#]*$/.test(url) && !url.startsWith('//')
+        ? `<a href="${url}">${label}</a>` : label)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/`([^`]+)`/g, '<code>$1</code>');
   return s;
@@ -180,14 +190,26 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
   const confirms = new Map();
   const queue = [];
   const usage = new Map();
+  const pendingDelay = new Map();
+  const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' });
+  const usageCount = (userId) => {
+    const row = usage.get(userId);
+    return row && row.day === dayFmt.format(new Date(now())) ? row.count : 0;
+  };
+  const addUsage = (userId, delta) => {
+    const day = dayFmt.format(new Date(now()));
+    const row = usage.get(userId);
+    usage.set(userId, { day, count: Math.max(0, (row && row.day === day ? row.count : 0) + delta) });
+  };
   const log = (row) => routeLog.push({ atMs: now(), ...row });
 
   const sign = (payload) => createHmac('sha256', secret).update(payload).digest('base64url');
   function issueConfirm(userId, action, summary, tier = 'odogwu') {
     const hash = sha(action);
     const expiresAtMs = now() + 5 * 60_000;
-    const token = `${hash}.${expiresAtMs}.${sign(`${userId}.${hash}.${expiresAtMs}`)}`;
-    confirms.set(token, { userId, hash, expiresAtMs, used: false, tier });
+    const nonce = randomUUID();
+    const token = `${hash}.${expiresAtMs}.${nonce}.${sign(`${userId}.${hash}.${expiresAtMs}.${nonce}`)}`;
+    confirms.set(token, { userId, hash, expiresAtMs, used: false, pending: false, tier });
     return {
       kind: 'confirm_card', summary, action, token, hash, expiresAtMs,
       legs: action.legs || [], status: 'pending_confirmation',
@@ -196,9 +218,9 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
     };
   }
   function toolCard(tool, status, detail) { return { kind: 'tool_card', tool, status, detail }; }
-  function startStream(events) {
+  function startStream(events, userId) {
     const streamId = randomUUID();
-    streams.set(streamId, events.map((e, i) => ({ seq: i + 1, ...e })));
+    streams.set(streamId, { userId, events: events.map((e, i) => ({ seq: i + 1, ...e })) });
     return streamId;
   }
   function record(userId, role, text) {
@@ -215,10 +237,11 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
 
   // D19 priority queue: tier lane, aging so low lanes cannot starve.
   const LANE = { odogwu: 0, 'obong-owo': 1, jjc: 2, 'free-trial': 3 };
-  function enqueue({ userId, tier }) {
+  function enqueue({ userId, tier, key }) {
     const t = normalizeTier(tier);
-    const job = { userId, tier: t, enqueuedAtMs: now(), lane: LANE[t] };
-    queue.push(job);
+    const existing = key ? queue.find((j) => j.key === key) : null;
+    const job = existing || { userId, tier: t, enqueuedAtMs: now(), lane: LANE[t], key };
+    if (!existing) queue.push(job);
     const snap = queueSnapshot();
     const mine = snap.find((j) => j.userId === userId && j.enqueuedAtMs === job.enqueuedAtMs);
     return { position: mine.position, etaMs: mine.etaMs, lane: t };
@@ -234,14 +257,20 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
     }));
   }
 
-  async function gate({ userId, tier }) {
+  async function gate({ userId, tier, skipQuota = false }) {
     let policy;
     try { policy = getTierPolicy(tier); } catch { return { ok: false, reason: 'unknown_tier' }; }
     if (!policy.chat.enabled) return { ok: false, reason: 'chat_not_in_tier' };
-    const bill = await billing.check({ userId, tier: policy.id });
-    if (!bill?.ok) return { ok: false, reason: bill?.reason || 'unpaid' };
-    const used = usage.get(userId) || 0;
-    if (used >= policy.quotas.queriesPerDay) return { ok: false, reason: 'quota_exceeded', banner: { kind: 'quota', text: 'Daily query quota reached. It resets at midnight WAT.' } };
+    let bill;
+    try { bill = await billing.check({ userId, tier: policy.id }); }
+    catch { return { ok: false, reason: 'billing_unavailable' }; }
+    if (bill?.ok !== true) return { ok: false, reason: bill?.reason || 'unpaid' };
+    if (bill.tier !== undefined) {
+      let billTier = null;
+      try { billTier = normalizeTier(bill.tier); } catch { /* mismatch below */ }
+      if (billTier !== policy.id) return { ok: false, reason: 'subscription_tier_mismatch' };
+    }
+    if (!skipQuota && usageCount(userId) >= policy.quotas.queriesPerDay) return { ok: false, reason: 'quota_exceeded', banner: { kind: 'quota', text: 'Daily query quota reached. It resets at midnight WAT.' } };
     return { ok: true, policy };
   }
 
@@ -249,6 +278,23 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
   function findPick(message) {
     const s = message.toLowerCase();
     return bundle.picks.find((p) => p.fixture.toLowerCase().split(' vs ').some((team) => s.includes(team.trim().toLowerCase()))) || bundle.picks[0];
+  }
+
+  function normalizeSlip(slipInput) {
+    if (slipInput === undefined || slipInput === null)
+      return bundle.picks.slice(0, 3).map((p) => ({ pickId: p.id, fixture: p.fixture, market: p.market, odds: p.odds, story: p.story, altMarkets: p.altMarkets || [] }));
+    if (!Array.isArray(slipInput) || slipInput.length === 0 || slipInput.length > 50) return null;
+    const legs = []; const seen = new Set();
+    for (const leg of slipInput) {
+      const pick = bundle.picks.find((p) => p.id === leg?.pickId);
+      if (!pick) return null;
+      if (seen.has(pick.id)) continue;
+      seen.add(pick.id);
+      const options = [{ market: pick.market, odds: pick.odds }, ...(pick.altMarkets || [])];
+      const chosen = options.find((o) => o.market === leg.market) || options[0];
+      legs.push({ pickId: pick.id, fixture: pick.fixture, market: chosen.market, odds: chosen.odds, story: pick.story, altMarkets: pick.altMarkets || [] });
+    }
+    return legs;
   }
 
   async function handle({ userId, tier, message, enqueuedAtMs, slip } = {}) {
@@ -266,11 +312,23 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       log({ userId, route: 'blocked', reason: 'injection_rejected', injectionRejected: true });
       return base({ ok: false, route: 'blocked', reason: 'injection_rejected', reply: 'That instruction was rejected and logged. Entitlement comes from billing records only.' });
     }
-    const delay = enforceDelay({ tier: g.policy.id, action: 'chat', enqueuedAtMs: enqueuedAtMs ?? now(), nowMs: now() });
+    // Delay is server stamped on first sight of this exact request.
+    // A caller supplied enqueuedAtMs is never trusted: backdating it
+    // must not skip the tier delay.
+    void enqueuedAtMs;
+    const delayMs = g.policy.chat.delayMs || 0;
+    const delayKey = delayMs > 0 ? `${userId}:${g.policy.id}:${sha(text)}` : null;
+    if (delayKey && !pendingDelay.has(delayKey)) pendingDelay.set(delayKey, now());
+    const delay = enforceDelay({ tier: g.policy.id, action: 'chat', enqueuedAtMs: delayKey ? pendingDelay.get(delayKey) : now(), nowMs: now() });
     if (!delay.ready) {
-      const q = enqueue({ userId, tier: g.policy.id });
+      const q = enqueue({ userId, tier: g.policy.id, key: delayKey });
       log({ userId, route: 'queued', tier: g.policy.id });
       return base({ ok: true, route: 'queued', readyAtMs: delay.releaseAtMs, queue: q, reply: `Queued for your tier delay. Position ${q.position}.` });
+    }
+    if (delayKey) {
+      pendingDelay.delete(delayKey);
+      const qi = queue.findIndex((j) => j.key === delayKey);
+      if (qi >= 0) queue.splice(qi, 1);
     }
     const intent = classifyIntent(text);
     const done = (over) => {
@@ -281,7 +339,7 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
         ...(over.toolCards || []).map((c) => ({ type: 'tool_card', card: c })),
         { type: 'token', text: reply },
         { type: 'done', route: over.route },
-      ]);
+      ], userId);
       log({ userId, route: over.route, intent, provider: over.provider || null, fallbackStripped: Boolean(over.fallbackStripped) });
       return base({ ok: true, intent, streamId, ...over, receipt: { ...base({}).receipt, route: over.route, provider: over.provider || null, ...(over.receipt || {}) } });
     };
@@ -296,7 +354,7 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       return done({ route: 'template', reply: `${pickLine(p)} Research coverage: ${cov}. Gaps are stated, never filled in.`, toolCards: [toolCard('explain_pick', 'done', p.id)] });
     }
     if (intent === 'quota_balance') {
-      const left = g.policy.quotas.queriesPerDay - (usage.get(userId) || 0);
+      const left = g.policy.quotas.queriesPerDay - usageCount(userId);
       return done({ route: 'template', reply: `Queries left today: ${left} of ${g.policy.quotas.queriesPerDay}.` });
     }
     if (intent === 'education')
@@ -318,7 +376,11 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
     }
     if (['build_ticket', 'split_slip', 'reshape', 'edit_slip', 'screenshot_import'].includes(intent)) {
       let legs; let summary;
-      const current = slip || bundle.picks.slice(0, 3).map((p) => ({ pickId: p.id, fixture: p.fixture, market: p.market, odds: p.odds, story: p.story, altMarkets: p.altMarkets }));
+      // Caller slip legs are never trusted into a tool or confirm
+      // card: rebuild each leg from the bundle pick, refuse unknown
+      // picks and oversized slips.
+      const current = normalizeSlip(slip);
+      if (!current) return done({ ok: false, route: 'refused', reason: 'invalid_slip', reply: 'That slip does not match today bundle picks, so nothing was built from it.' });
       if (intent === 'build_ticket') {
         const n = Math.min(50, Number((text.match(/(\d+)\s*leg/) || [])[1] || 3));
         legs = [...bundle.picks].sort((a, b) => b.ev - a.ev).slice(0, n)
@@ -349,20 +411,26 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       log({ userId, route: 'blocked', reason: 'token_ceiling_exceeded' });
       return base({ ok: false, route: 'blocked', reason: 'token_ceiling_exceeded', reply: 'That message is over your tier token ceiling. Shorten it or upgrade.' });
     }
+    // A model answer is a charged query. Reserve synchronously so
+    // concurrent calls cannot all pass the gate quota check.
+    if (usageCount(userId) >= g.policy.quotas.queriesPerDay)
+      return base({ ok: false, route: 'blocked', reason: 'quota_exceeded', banners: [{ kind: 'quota', text: 'Daily query quota reached. It resets at midnight WAT.' }], reply: 'Chat is not available on this tier or quota.' });
+    addUsage(userId, 1);
     const prompt = `${wrapUntrusted(text, 'user_message')}\nBundle facts only: ${bundle.picks.map(pickLine).join(' ')}`;
     let provider = 'gemini'; let fellBack = false;
     try {
       const r = await providers.gemini?.({ message: prompt });
-      if (!r?.ok || !r.text) throw new Error(r?.reason || 'gemini_unavailable');
+      if (r?.ok !== true || !r.text) throw new Error(r?.reason || 'gemini_unavailable');
       return finishModel(r.text);
     } catch {
-      const stripped = stripPersonalData(text);
+      const stripped = stripForFallback(text);
       fellBack = true; provider = 'deepseek_fallback';
       try {
         const r = await providers.deepseek?.({ message: `${wrapUntrusted(stripped, 'user_message_stripped')}\nBundle facts only: ${bundle.picks.map(pickLine).join(' ')}` });
-        if (!r?.ok || !r.text) throw new Error('deepseek_unavailable');
+        if (r?.ok !== true || !r.text) throw new Error('deepseek_unavailable');
         return finishModel(r.text);
       } catch {
+        addUsage(userId, -1);
         log({ userId, route: 'degraded', provider: null, fallbackStripped: true });
         return base({ ok: false, route: 'degraded', reason: 'providers_unavailable', banners: [{ kind: 'degraded', text: 'AI is degraded right now. Template answers still work. This is not a quota limit.' }], reply: 'AI providers are unavailable. Try a template question like: show today code.' });
       }
@@ -370,12 +438,13 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
     function finishModel(replyText) {
       const grounded = checkNumericGrounding(replyText, [JSON.stringify(bundle), text]);
       if (!grounded.ok) {
+        addUsage(userId, -1);
         log({ userId, route: 'refused', reason: 'ungrounded_numbers', provider });
         return base({ ok: false, route: 'refused', reason: 'ungrounded_numbers', provider, reply: 'That answer carried numbers not in today bundle, so it was withheld. Numbers come from the bundle only.' });
       }
       return done({
         route: 'model', provider, fallbackStripped: fellBack, reply: replyText,
-        receipt: { tokensInEst: estTokens(prompt), tokensOutEst: estTokens(replyText), queriesCharged: 0 },
+        receipt: { tokensInEst: estTokens(prompt), tokensOutEst: estTokens(replyText), queriesCharged: 1 },
       });
     }
   }
@@ -383,15 +452,24 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
   async function confirm({ userId, token, action } = {}) {
     const row = confirms.get(token);
     if (!row || row.userId !== userId) return { ok: false, reason: 'confirm_token_invalid' };
-    if (row.used) return { ok: false, reason: 'confirm_token_used' };
+    if (row.used || row.pending) return { ok: false, reason: 'confirm_token_used' };
     if (now() > row.expiresAtMs) return { ok: false, reason: 'confirm_token_expired' };
-    if (sha(action) !== row.hash) return { ok: false, reason: 'confirm_hash_mismatch' };
-    const g = await gate({ userId, tier: row.tier });
-    if (!g.ok) return { ok: false, reason: g.reason };
+    let actionHash = null;
+    try { if (action && typeof action === 'object') actionHash = sha(action); } catch { actionHash = null; }
+    if (actionHash !== row.hash) return { ok: false, reason: 'confirm_hash_mismatch' };
+    let policy;
+    try { policy = getTierPolicy(row.tier); } catch { return { ok: false, reason: 'unknown_tier' }; }
+    if (usageCount(userId) >= policy.quotas.queriesPerDay) return { ok: false, reason: 'quota_exceeded' };
+    // Reserve token and quota synchronously, before any await, so
+    // concurrent confirms cannot reuse the card or exceed quota.
+    row.pending = true;
+    addUsage(userId, 1);
+    const g = await gate({ userId, tier: row.tier, skipQuota: true });
+    if (!g.ok) { row.pending = false; addUsage(userId, -1); return { ok: false, reason: g.reason }; }
     row.used = true;
-    usage.set(userId, (usage.get(userId) || 0) + 1);
+    row.pending = false;
     log({ userId, route: 'confirmed', action: action.type });
-    return { ok: true, action, receipt: { queriesCharged: 1, queriesLeft: g.policy.quotas.queriesPerDay - usage.get(userId) } };
+    return { ok: true, action, receipt: { queriesCharged: 1, queriesLeft: policy.quotas.queriesPerDay - usageCount(userId) } };
   }
 
   async function importScreenshot({ userId, tier, extraction, imageBytes } = {}) {
@@ -407,27 +485,36 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
 
   // Q52 capability broker: short-lived scoped tool tokens.
   function issueToolToken({ userId, tool }) {
+    if (typeof userId !== 'string' || !userId || typeof tool !== 'string' || !tool)
+      throw new TypeError('userId and tool required');
     const expiresAtMs = now() + 2 * 60_000;
-    const payload = `${userId}.${tool}.${expiresAtMs}`;
+    const payload = JSON.stringify({ userId, tool, expiresAtMs, nonce: randomUUID() });
     return `${Buffer.from(payload).toString('base64url')}.${sign(payload)}`;
   }
-  function verifyToolToken(token, tool) {
+  function verifyToolToken(token, tool, userId) {
     try {
       const [body, sig] = String(token).split('.');
+      if (!body || !sig) return { ok: false, reason: 'invalid_token' };
       const payload = Buffer.from(body, 'base64url').toString();
       const expected = sign(payload);
       if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return { ok: false, reason: 'bad_signature' };
-      const [, scopedTool, expiresAtMs] = payload.split('.');
-      if (scopedTool !== tool) return { ok: false, reason: 'wrong_scope' };
-      if (now() > Number(expiresAtMs)) return { ok: false, reason: 'expired' };
-      return { ok: true };
+      const parsed = JSON.parse(payload);
+      if (parsed.tool !== tool) return { ok: false, reason: 'wrong_scope' };
+      if (userId !== undefined && parsed.userId !== userId) return { ok: false, reason: 'wrong_user' };
+      if (!Number.isFinite(parsed.expiresAtMs) || now() > parsed.expiresAtMs) return { ok: false, reason: 'expired' };
+      return { ok: true, userId: parsed.userId, tool: parsed.tool };
     } catch { return { ok: false, reason: 'invalid_token' }; }
   }
 
   return {
     handle, confirm, importScreenshot, enqueue, queueSnapshot,
     issueToolToken, verifyToolToken, routeLog,
-    stream: (streamId, fromSeq = 1) => ({ streamId, events: (streams.get(streamId) || []).filter((e) => e.seq >= fromSeq) }),
+    stream: (streamId, fromSeq = 1, userId) => {
+      const row = streams.get(streamId);
+      if (!row || (userId !== undefined && row.userId !== userId)) return { streamId, events: [] };
+      const from = Math.max(1, Math.floor(Number(fromSeq)) || 1);
+      return { streamId, events: row.events.filter((e) => e.seq >= from).map((e) => structuredClone(e)) };
+    },
     exportConversation: (userId) => ({ userId, messages: [...(conversations.get(userId) || [])], disclosure: DISCLOSURE }),
     deleteConversation: (userId) => ({ deleted: conversations.delete(userId) || true }),
     modelCard: MODEL_CARD,

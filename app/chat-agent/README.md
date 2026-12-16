@@ -24,7 +24,19 @@ is made and template answers still work.
   chat, JJC 60s, Obong Owo 10s, Odogwu instant. Token ceilings per
   tier and an honest spend receipt (Q50).
 - Priority queue lanes by tier with aging so low lanes cannot starve;
-  position and ETA shown (D19).
+  position and ETA shown (D19). Delay is server stamped on first
+  sight of a request; a caller supplied enqueue time is never trusted.
+- Independent review hardening: billing must return exact true and a
+  matching tier when it reports one, and a billing error fails closed.
+  A model answer charges one query, reserved before the provider call.
+  Confirm cards reserve token and quota synchronously, so concurrent
+  confirms cannot reuse a card or exceed quota, and each card token
+  carries a nonce. Caller slip legs are rebuilt from bundle picks or
+  refused, so forged fixture, market or odds never reach a tool card.
+  Stream replay returns copies, clamps the resume sequence and binds
+  to the owner when a user id is supplied. Tool tokens bind user,
+  tool and expiry. Safe rendering allows internal paths only, never
+  protocol-relative or attribute-injected links.
 
 ## Item map
 
@@ -69,5 +81,7 @@ is made and template answers still work.
 ## Tests
 
 Targeted only: `node --test tests/chat-agent.test.mjs
-tests/chat-agent-reviewer.test.mjs` from `app/`. The reviewer file is
-the adversarial pass, kept separate from builder tests.
+tests/chat-agent-reviewer.test.mjs
+tests/chat-agent-independent-review.test.mjs` from `app/`. The
+reviewer files are adversarial passes, kept separate from builder
+tests.
