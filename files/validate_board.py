@@ -476,11 +476,15 @@ def snapshot_coherence_violations(vs):
 
     15 Dec 2026 withheld replay: inventory prices stamped 21:02Z
     were spliced with a refresh stamped 01:25Z, so slips priced
-    off two snapshots and the gate withheld the board. A board
-    fails when selection prices span more than the snapshot
-    window, when snapshot ids are mixed or partial, or when a
-    selection still needs its odds refresh (a priced board with
-    a pending refresh is incoherent by construction)."""
+    off two snapshots and the gate withheld the board. Slice C
+    item 6 (16 Dec 2026): one fresh snapshot reprices every
+    selection, then validate, then book. A board fails when any
+    selection is unstamped, carried into the snapshot without a
+    reprice, stamped differently on the verdict and its odds
+    check, missing a readable checked_at, priced outside the
+    snapshot window, or still needs its odds refresh. An unstamped
+    board is not a legacy pass: without the stamp there is no
+    proof one snapshot priced it."""
     from datetime import datetime, timezone
     problems = []
     sels = [v for v in vs if isinstance(v, dict)
@@ -491,28 +495,60 @@ def snapshot_coherence_violations(vs):
             "snapshot: %d selection(s) still need odds refresh; "
             "reprice in one snapshot, then validate, before slips "
             "or booking" % len(pending))
+    carried = [v for v in sels if v.get("odds_snapshot_carried")]
+    if carried:
+        problems.append(
+            "snapshot: %d selection(s) carried into the snapshot "
+            "without repricing; one fresh snapshot must reprice "
+            "every selection" % len(carried))
+    unstamped = [v for v in sels if not v.get("odds_snapshot_id")]
+    if unstamped:
+        problems.append(
+            "snapshot: %d selection(s) have no odds_snapshot_id; "
+            "one fresh snapshot must reprice every selection, "
+            "then validate, before slips or booking"
+            % len(unstamped))
+    mismatched = []
+    for v in sels:
+        check = v.get("odds_check") \
+            if isinstance(v.get("odds_check"), dict) else {}
+        if v.get("odds_snapshot_id") and \
+                check.get("snapshot_id") != v.get("odds_snapshot_id"):
+            mismatched.append(v)
+    if mismatched:
+        problems.append(
+            "snapshot: %d selection(s) have an odds_check snapshot "
+            "that does not match the verdict snapshot; the price "
+            "was not taken from the stamped snapshot"
+            % len(mismatched))
     ids = {v.get("odds_snapshot_id") for v in sels
            if v.get("odds_snapshot_id")}
     if len(ids) > 1:
         problems.append(
             "snapshot: mixed odds snapshot ids %s; one fresh "
             "snapshot must price the board" % sorted(ids))
-    elif ids and any(not v.get("odds_snapshot_id") for v in sels):
-        problems.append(
-            "snapshot: partial odds snapshot %s; every selection "
-            "must be repriced in the same snapshot"
-            % sorted(ids))
     times = []
+    unreadable = 0
     for v in sels:
         checked = (v.get("odds_check") or {}).get("checked_at") \
             if isinstance(v.get("odds_check"), dict) else None
         if not checked:
+            unreadable += 1
             continue
         try:
-            times.append(datetime.fromisoformat(
-                str(checked).replace("Z", "+00:00")))
+            parsed = datetime.fromisoformat(
+                str(checked).replace("Z", "+00:00"))
         except ValueError:
+            unreadable += 1
             continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        times.append(parsed)
+    if unreadable:
+        problems.append(
+            "snapshot: %d selection(s) have no readable "
+            "odds_check.checked_at; every repriced selection "
+            "must carry its snapshot time" % unreadable)
     if len(times) > 1:
         spread = (max(times) - min(times)).total_seconds()
         if spread > SNAPSHOT_WINDOW_SECONDS:
@@ -525,6 +561,72 @@ def snapshot_coherence_violations(vs):
                    max(times).isoformat(),
                    SNAPSHOT_WINDOW_SECONDS / 60.0))
     return problems
+
+
+def evidence_floor_failures(verdicts):
+    """R33 evidence floors on the shipped artefact (items 8-9).
+
+    News delta must be zero when verified news rows are zero, and
+    any preview count stated in the rationale must equal the
+    previews_found field it was generated from. Returns failure
+    strings; empty means the floors hold.
+    """
+    fails = []
+
+    def _finite(x):
+        # Finding 7: strings coerce, bool/NaN/inf never pass as
+        # numbers (a NaN delta compared False and slipped through).
+        n = _num(x)
+        return n if n is not None and n == n \
+            and abs(n) != float("inf") else None
+
+    for v in verdicts or []:
+        # Finding 9: NO_BET rationales ship too, so they floor too.
+        if not isinstance(v, dict) \
+                or v.get("verdict") not in ("SELECTION", "NO_BET"):
+            continue
+        who = "%s v %s" % (v.get("home"), v.get("away"))
+        raw_delta = v.get("news_delta_pts")
+        delta = _finite(raw_delta)
+        verified = _finite(v.get("news_rows_verified"))
+        if raw_delta is not None and delta is None:
+            fails.append(
+                "R33 evidence floor: news delta %r is not a "
+                "finite number: %s" % (raw_delta, who))
+        elif delta is not None and abs(delta) > 1e-9 \
+                and not (verified is not None and verified > 0):
+            fails.append(
+                "R33 evidence floor: news delta %s with zero "
+                "verified news rows: %s" % (delta, who))
+        rationale = str(v.get("rationale") or "")
+        stated = []
+        for pattern in (
+                r"[Pp]reviews:?\s*\(?\s*(\d+)\s+found",
+                r"previews_found\s*=\s*(\d+)",
+                r"[Pp]reviews found:?\s*(\d+)",
+                r"(\d+)\s+previews found",
+                r"[Pp]review count:?\s*(\d+)"):
+            stated += [int(x) for x in
+                       re.findall(pattern, rationale)]
+        field = _finite(v.get("previews_found"))
+        # Finding 8: a stated count with no usable field, a
+        # non-integer field, or "not available" beside a numeric
+        # field all disagree with the one field of truth.
+        unavailable = bool(re.search(
+            r"[Pp]reviews found:?\s*Not publicly available",
+            rationale))
+        if stated and (field is None or field != int(field)
+                       or any(x != int(field) for x in stated)):
+            fails.append(
+                "R33 evidence floor: preview count in rationale %s "
+                "disagrees with previews_found %s: %s"
+                % (stated, v.get("previews_found"), who))
+        elif unavailable and field is not None:
+            fails.append(
+                "R33 evidence floor: preview count in rationale "
+                "says Not publicly available but previews_found "
+                "is %s: %s" % (v.get("previews_found"), who))
+    return fails
 
 
 def main():
@@ -656,9 +758,12 @@ def main():
                 if eid:
                     slip_ids.add(eid)
 
-    # Slice 2 parity gate (15 Dec audit): no shipped leg absent from
-    # the verdicts without a passing parity record; clean slips
-    # exclude negative/missing lb_ev; Lottery keeps them labelled.
+    # Slice 2 parity gate (15 Dec audit; clean floor set 16 Dec
+    # 09:15 WAT, Peter): no shipped leg absent from the verdicts
+    # without a passing parity record; clean slips exclude legs
+    # failing the clean gate (push-corrected lb_ev below -0.218,
+    # or lb_ev missing);
+    # Lottery keeps them labelled.
     if sl is not None:
         try:
             import leg_parity as _parity
@@ -697,9 +802,18 @@ def main():
                             "legs": [l for l in _legs
                                      if isinstance(l, dict)],
                             "notes": []})
-            _slips = [s for s in _slips if s["category"] in
-                      _parity.CLEAN_CATEGORIES |
-                      _parity.LABEL_ONLY_CATEGORIES]
+            # No category filter: split parts (top_5_part1) and
+            # unknown/custom slips are judged too, unknown as
+            # clean (leg_parity doctrine). Filtering them out let
+            # a split or renamed slip escape R31 entirely
+            # (Slice A, 16 Dec). A split part inherits its base
+            # category, so lottery_part1 stays label-only.
+            for _s in _slips:
+                _cat = str(_s.get("category") or "")
+                _base = re.sub(r"_part\d+$", "", _cat)
+                if _base in (_parity.CLEAN_CATEGORIES |
+                             _parity.LABEL_ONLY_CATEGORIES):
+                    _s["category"] = _base
             for _violation in _parity.audit_shipped_legs(_slips, vs):
                 fail("R31 parity: " + _violation)
         except ImportError:
@@ -790,8 +904,10 @@ def main():
 
     # R28 corners line-exact (F-328). Per-selection so F-348 severity
     # can route: labelled board-only legs WARN, shipping legs FAIL.
+    _corners_allowed = False
     try:
         import corners_pricing as _cp
+        _corners_allowed = _cp.slip_allowed()
         for _v in vs:
             if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
                 continue
@@ -804,13 +920,13 @@ def main():
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
 
-    # R28b corners flag OFF (15 Dec 2026): no plain corners
-    # SELECTION at verdict level. Shadow-labelled corners
+    # R28b corners gate (15 Dec 2026; proof bar added 16 Dec): no
+    # plain corners SELECTION at verdict level unless flag ON and
+    # the recorded proof bar passes (corners_pricing.slip_allowed;
+    # env flag alone slips nothing). Shadow-labelled corners
     # (corners_shadow + corners_flag_off_shadow gate label) WARN;
     # unlabelled corners FAIL, however clean the rest of the pick.
-    import os as _os
-    if str(_os.environ.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
-            not in ("1", "true", "yes"):
+    if not _corners_allowed:
         for _v in vs:
             if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
                 continue
@@ -908,8 +1024,27 @@ def main():
                 code = x.get("no_bet_reason_code")
                 reason = (x.get("no_bet_reason") or "").lower()
                 if code is not None:
-                    if code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
-                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL only)")
+                    if code == "nonsenior_thin":
+                        # D-42 hard gate: a thin non-senior fixture
+                        # must stay NO_BET (R32 FAILs it shipped),
+                        # so the code is a C-plus exception only
+                        # when the fixture really is non-senior
+                        # with Data < 40 (15 Dec final board: R21
+                        # and R32 contradicted each other).
+                        _bd = x.get("score_breakdown") or {}
+                        _data = _num(_bd.get("data")) if isinstance(
+                            _bd, dict) else None
+                        if _data is None:
+                            _data = _num(x.get("data_score_published"))
+                        if (x.get("level") or "Senior") == "Senior" \
+                                or _data is None or _data >= 40:
+                            fail(f"R21 {tag}: no_bet_reason_code "
+                                 f"'nonsenior_thin' but level is "
+                                 f"{x.get('level')!r} with Data "
+                                 f"{_data} (D-42 needs non-senior "
+                                 f"and Data < 40)")
+                    elif code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/D-42 nonsenior-thin only)")
                     else:
                         if code == "data_void":
                             data_voids.append(tag)
@@ -1155,6 +1290,9 @@ def main():
         fail("R32 D-42 check unavailable (%s: %s): do not book"
              % (type(e).__name__, e))
 
+    for _msg in evidence_floor_failures(vs):
+        fail(_msg)
+
     # D-19 (10 Dec 2026): calibration freeze — a real board may only be
     # booked from a calibration map frozen before the day's price scrape.
     # Scoped to dated run folders (daily-runs/<YYYY-MM-DD>/): the
@@ -1185,6 +1323,24 @@ def main():
     return 1 if fails else 0
 
 
+def _ev_expected(x, raw_ev, push_pct):
+    """Expected ev_value on its declared basis.
+
+    ev_value is c_hat*odds + P(push) - 100 (metric_definitions,
+    15 Dec 2026 audit); coherence_gate stamps ev_basis
+    c_hat_plus_push. Checking it against the raw p_win EV edge
+    failed truthful boards whenever the calibration discount
+    exceeded the tolerance (16 Dec 2026: three R25 FAILs where
+    ev_value exactly matched the c_hat basis). Records without
+    the stamp keep the raw rule-25 EV check."""
+    c_hat = _num(x.get("c_hat"))
+    odds = _num(x.get("odds"))
+    if x.get("ev_basis") == "c_hat_plus_push" and c_hat is not None \
+            and odds:
+        return c_hat * odds + push_pct - 100.0, "c_hat basis"
+    return raw_ev, "raw EV edge"
+
+
 def _check_dnb(x, tag, in_slip, report):
     """R25 DNB by the EV method. Probabilities are bounds-checked before any
     division (p_win = 0 used to crash with ZeroDivisionError)."""
@@ -1207,9 +1363,12 @@ def _check_dnb(x, tag, in_slip, report):
     # raw_edge for pre-NE6 boards that never recorded ev_value.
     field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
     recorded = _num(x.get(field))
-    if recorded is None or abs(ev - recorded) > 1.5:
-        report(f"R25 {tag}: DNB {field} {x.get(field)} != EV edge {ev:+.1f} "
-               f"(P(win) {pw:.0%}, P(draw) {pd:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
+    expected, basis = _ev_expected(x, ev, pd * 100.0) \
+        if field == "ev_value" else (ev, "raw EV edge")
+    if recorded is None or abs(expected - recorded) > 1.5:
+        report(f"R25 {tag}: DNB {field} {x.get(field)} != {basis} "
+               f"{expected:+.1f} (P(win) {pw:.0%}, P(draw) {pd:.0%}, "
+               f"fair {fair:.2f} vs book {odds})", in_slip)
 
 
 def _check_dc(x, tag, in_slip, report):
@@ -1254,8 +1413,11 @@ def _check_dc(x, tag, in_slip, report):
     # raw_edge fallback for pre-NE6 boards.
     field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
     recorded = _num(x.get(field))
-    if recorded is None or abs(ev - recorded) > 1.5:
-        report(f"R25 {tag}: Double Chance {kind} {field} {x.get(field)} != EV edge {ev:+.1f} "
+    expected, basis = _ev_expected(x, ev, 0.0) \
+        if field == "ev_value" else (ev, "raw EV edge")
+    if recorded is None or abs(expected - recorded) > 1.5:
+        report(f"R25 {tag}: Double Chance {kind} {field} "
+               f"{x.get(field)} != {basis} {expected:+.1f} "
                f"(P {p:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
 
 
@@ -1270,6 +1432,9 @@ def _r21_cross_check(code, x, ev_by_id, tag, fail):
     if not e:
         return
     if code == "no_markets":
+        if isinstance(x.get("no_markets_proof"), dict) and \
+                x["no_markets_proof"].get("checked_at"):
+            return  # fresh payload proved every market gone
         markets = (e.get("odds") or {}).get("markets") or []
         if markets or (e.get("marketCount_listing") or 0) > 0:
             fail(f"R21 {tag}: no-bet reason is 'no_markets' but the event offers "

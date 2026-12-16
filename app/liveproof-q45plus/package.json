@@ -1,0 +1,14 @@
+{
+  "description": "Live-proof readiness for checklist Q45-Q118, vendor wiring and beta gates. Local stubs only, no keys, no network, no spend.",
+  "engines": {
+    "node": ">=22 <27"
+  },
+  "name": "@goat-ai/liveproof-q45plus",
+  "private": true,
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "type": "module",
+  "version": "0.0.0"
+}

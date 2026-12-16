@@ -42,6 +42,11 @@ class Fixture(unittest.TestCase):
                 "codes": {}})
         open(os.path.join(self.run, "main_chat_board_delivery.txt"),
              "w").write("codes package")
+        # Slice G (16 Dec 2026): the Telegram codes artefact is
+        # telegram_codes_message.txt; a missing current artefact
+        # no longer lets an older SENT pass completeness.
+        open(os.path.join(self.run, "telegram_codes_message.txt"),
+             "w").write("codes package")
         open(os.path.join(self.run, "report.html"), "w").write("<html>r")
         open(os.path.join(self.run,
                           f"all_fixtures_{DATE}.html"),
@@ -50,7 +55,7 @@ class Fixture(unittest.TestCase):
         _write(self.ledger, {"version": 1, "entries": {}, "notices": []})
         # Slice 7: SENT records bind to the sent file fingerprint.
         for artifact, src in (
-                ("codes_text", "main_chat_board_delivery.txt"),
+                ("codes_text", "telegram_codes_message.txt"),
                 ("report", "report.html"),
                 ("all_fixtures", f"all_fixtures_{DATE}.html")):
             delivery_ledger.record_channel_delivery(
@@ -189,7 +194,7 @@ class TestUnreadableLedger(Fixture):
 class TestReviewerGaps(Fixture):
     def test_separate_partial_presentations_do_not_complete_main(self):
         for i, (art, src) in enumerate((
-                ("codes_text", "main_chat_board_delivery.txt"),
+                ("codes_text", "telegram_codes_message.txt"),
                 ("report", "report.html"),
                 ("all_fixtures", f"all_fixtures_{DATE}.html"))):
             delivery_ledger.record_channel_delivery(

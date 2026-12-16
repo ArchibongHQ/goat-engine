@@ -1,0 +1,34 @@
+{
+  "color": {
+    "bg": {
+      "$value": "#0b1220",
+      "$type": "color"
+    },
+    "surface": {
+      "$value": "#131c2e",
+      "$type": "color"
+    },
+    "text": {
+      "$value": "#f4f7fb",
+      "$type": "color"
+    },
+    "muted": {
+      "$value": "#b9c4d6",
+      "$type": "color"
+    },
+    "accent": {
+      "$value": "#f5c542",
+      "$type": "color"
+    },
+    "onAccent": {
+      "$value": "#1a1400",
+      "$type": "color"
+    }
+  },
+  "touch": {
+    "min": {
+      "$value": "44px",
+      "$type": "dimension"
+    }
+  }
+}

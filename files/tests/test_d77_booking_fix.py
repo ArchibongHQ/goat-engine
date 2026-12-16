@@ -114,12 +114,18 @@ BUGESEERA = {"eventId": "sr:match:73806178", "home": "Bugesera FC",
              "away": "Mukura VS", "market": "Over/Under",
              "market_id": "18", "specifier": "total=1.5",
              "outcome": "Over 1.5", "odds": 1.48,
-             "kickoff_wat": "2026-12-09 14:00:00+01:00"}
+             "kickoff_wat": "2026-12-09 14:00:00+01:00",
+             "confidence": 92.0, "c_hat": 92.0,
+             "confidence_calibrated": 92.0, "ev_value": 36.16,
+             "lb_chance": round(1.05 / 1.48, 6), "lb_ev": 0.05}
 AC_LEON = {"eventId": "sr:match:76772772", "home": "AC Leon",
            "away": "Milan Futuro", "market": "Over/Under",
            "market_id": "18", "specifier": "total=2.5",
            "outcome": "Over 2.5", "odds": 1.75,
-           "kickoff_wat": "2026-12-09 14:30:00+01:00"}
+           "kickoff_wat": "2026-12-09 14:30:00+01:00",
+           "confidence": 92.0, "c_hat": 92.0,
+           "confidence_calibrated": 92.0, "ev_value": 61.0,
+           "lb_chance": round(1.05 / 1.75, 6), "lb_ev": 0.05}
 
 
 def _journal_dict(rows):
@@ -153,7 +159,18 @@ def _stub_events():
             "estimateStartTime": future_ms(), "matchStatus": "Not start",
             "markets": [_market("18", "Over/Under", "total=1.5",
                                 [("o1", "Over 1.5", 1.50),
-                                 ("o2", "Under 1.5", 2.50)])]},
+                                 ("o2", "Under 1.5", 2.50)]),
+                        _market("1", "1X2", "",
+                                [("o1", "Home", 1.50),
+                                 ("o2", "Draw", 3.40),
+                                 ("o3", "Away", 3.60)]),
+                        _market("60", "Home To Win Either Half", "",
+                                [("o1", "Yes", 1.50),
+                                 ("o2", "No", 2.50)]),
+                        _market("166", "Corners Over/Under",
+                                "total=8.5",
+                                [("o1", "Over 8.5", 1.50),
+                                 ("o2", "Under 8.5", 2.50)])]},
         "sr:match:73806178": {
             "eventId": "sr:match:73806178", "gameId": "gB",
             "estimateStartTime": future_ms(), "matchStatus": "Not start",
@@ -178,7 +195,17 @@ def _stub_events():
             "markets": [_market("1", "1X2", "",
                                 [("o1", "Home", odds),
                                  ("o2", "Draw", 3.40),
-                                 ("o3", "Away", 3.60)])]}
+                                 ("o3", "Away", 3.60)]),
+                        _market("18", "Over/Under", "total=1.5",
+                                [("o1", "Over 1.5", odds),
+                                 ("o2", "Under 1.5", 2.50)]),
+                        _market("60", "Home To Win Either Half", "",
+                                [("o1", "Yes", odds),
+                                 ("o2", "No", 2.50)]),
+                        _market("166", "Corners Over/Under",
+                                "total=8.5",
+                                [("o1", "Over 8.5", odds),
+                                 ("o2", "Under 8.5", 2.50)])]}
     return evs
 
 
@@ -193,18 +220,39 @@ for _k in range(2, 11):
     TEAMS[f"sr:match:{_k}"] = (f"SideA{_k} FC", f"SideB{_k} FC")
 
 
-def _leg_for(eid):
+# Slice B themed definition: a themed slip's legs are that theme's
+# markets and carry market_family, as real slips.json legs do; a
+# leg with no recorded family cannot prove it belongs.
+_THEME = {
+    "three_odds": ("Over/Under", "18", "total=1.5", "Over 1.5",
+                   "totals"),
+    "match_result_10": ("1X2", "1", "", "Home", "1x2"),
+    "halves_10": ("Home To Win Either Half", "60", "", "Yes",
+                  "halves"),
+    "corners_10": ("Corners Over/Under", "166", "total=8.5",
+                   "Over 8.5", "corners"),
+}
+
+
+def _leg_for(eid, cat=None):
     home, away = TEAMS[eid]
     if eid == "sr:match:1":
-        return {"eventId": eid, "home": home, "away": away,
-                "market": "Over/Under", "market_id": "18",
-                "specifier": "total=1.5", "outcome": "Over 1.5",
-                "odds": 1.50, "c_hat": 92.0, "lb_ev": 0.05}
-    ev = EVENTS[eid]
-    odds = ev["markets"][0]["outcomes"][0]["odds"]
+        odds = 1.50
+        market, mid, spec, outcome, family = _THEME.get(
+            cat, ("Over/Under", "18", "total=1.5", "Over 1.5",
+                  "totals"))
+    else:
+        ev = EVENTS[eid]
+        odds = ev["markets"][0]["outcomes"][0]["odds"]
+        market, mid, spec, outcome, family = _THEME.get(
+            cat, ("1X2", "1", "", "Home", "1x2"))
     return {"eventId": eid, "home": home, "away": away,
-            "market": "1X2", "market_id": "1", "specifier": "",
-            "outcome": "Home", "odds": odds, "c_hat": 92.0, "lb_ev": 0.05}
+            "market": market, "market_family": family,
+            "market_id": mid, "specifier": spec,
+            "outcome": outcome, "odds": odds, "confidence": 92.0,
+            "c_hat": 92.0, "confidence_calibrated": 92.0,
+            "ev_value": round(92.0 * odds - 100, 4),
+            "lb_chance": round(1.05 / odds, 6), "lb_ev": 0.05}
 
 
 def _slips_9dec():
@@ -213,7 +261,8 @@ def _slips_9dec():
     two real dropped legs."""
     slips = []
     for i, (disp, cat) in enumerate(SLIPS_9DEC):
-        legs = [_leg_for("sr:match:1"), _leg_for(f"sr:match:{i + 2}")]
+        legs = [_leg_for("sr:match:1", cat),
+                _leg_for(f"sr:match:{i + 2}", cat)]
         if disp == "Lottery ticket":
             legs = legs + [dict(BUGESEERA), dict(AC_LEON)]
         slips.append({"name": disp, "category": cat, "legs": legs})
@@ -460,8 +509,11 @@ class D77Case(unittest.TestCase):
         audit = self._audit(booking)
         self.assertEqual(audit["booker"], "book_slips_api.py")
         self.assertEqual(audit["mode"], "book")
-        self.assertEqual(audit["legs"], 12)
-        self.assertEqual(audit["bound"], 10)
+        # 16 unique bind tuples: the themed slips now carry their
+        # own markets (slice B definition), so sr:match:1 binds in
+        # four shapes instead of one.
+        self.assertEqual(audit["legs"], 16)
+        self.assertEqual(audit["bound"], 14)
         self.assertEqual(audit["dropped"], 2)
         by_eid = {r["eventId"]: r for r in audit["records"]}
         bug = by_eid["sr:match:73806178"]
@@ -480,7 +532,9 @@ class D77Case(unittest.TestCase):
         self.assertTrue(leon["event_found"])
         # Withdrawal: the event is there but offers no markets at all.
         self.assertEqual(leon["offered_markets"], [])
-        bound = by_eid["sr:match:1"]
+        bound = next(r for r in audit["records"]
+                     if r["eventId"] == "sr:match:1"
+                     and r["bound_market_id"] == "18")
         self.assertEqual(bound["decision"], "bound")
         self.assertEqual(bound["bound_market_id"], "18")
         self.assertEqual(bound["live_odds"], 1.50)

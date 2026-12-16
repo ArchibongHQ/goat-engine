@@ -1,0 +1,11 @@
+{
+  "description": "Local beta operations pack: route catalogue, security headers, eval harness, beta exit scorecard. No dependencies, no live calls.",
+  "name": "beta-ops",
+  "private": true,
+  "scripts": {
+    "catalogue": "node scripts/generate-catalogue.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

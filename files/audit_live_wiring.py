@@ -51,11 +51,15 @@ LIVE (decides / ranks / prints, each with its own kill switch):
 GATED (live wiring is not a false claim):
   * learned blend weight w_hat is recorded, never applied, while it
     is 0 / its CI includes 0 -- no forecasting-edge claim is allowed.
-  * corners flag stays OFF and APWin stays unpromoted until their
-    R12 bars clear (paired Brier/log-loss CI, >=28 days, >=3,000
-    paired rows, family share <=35%, explicit owner approval).
-  * NB corners / Dixon-Coles remain record-only probability spaces;
-    nothing here makes a corners or DC-derived pick selectable.
+  * corners are ON and booked (Peter 16 Dec 2026 09:23 WAT,
+    superseding flag-OFF); the corners "promoted" label and APWin
+    stay unpromoted until their bars clear (proof bar / R12 paired
+    Brier/log-loss CI, >=7 scored days, >=3,000 paired rows, family
+    share <=35%, explicit owner approval). Calibration history
+    prints either way; booking is not blocked.
+  * Extended NB corner markets / Dixon-Coles remain record-only
+    probability spaces; selectable corners are the priced Over
+    lines through corners_pricing.slip_allowed.
 
 Kill switches (env, 0/off/false/no/empty): GOAT_AUDIT_LIVE master,
 GOAT_AUDIT_LB_RANKING, GOAT_AUDIT_WEIGHTS_LIVE,
@@ -116,8 +120,9 @@ ITEMS = {
     "calibration_shrink": "live printed claim shrunk to market at "
                           "effective w-hat (0 while CI includes 0); "
                           "rung + family n printed",
-    "corners_apwin": "gated: corners flag OFF, APWin unpromoted "
-                     "until R12 bars clear",
+    "corners_apwin": "corners ON and booked (Peter 16 Dec 2026), "
+                     "not promoted until proof bar passes; APWin "
+                     "unpromoted until R12 bars clear",
 }
 
 
@@ -170,6 +175,80 @@ def ev_lower_bound(chance, odds, fair_prob=None, sd_mult=1.0, z=1.0):
         {"chance": p, "odds": odds, "fair_prob": _prob_pct(fair_prob),
          "sd": sd}, z=z)
     return scored["ev_lb"] if scored else None
+
+
+def restamp_selection(v, env=None):
+    """Recompute pick-derived stamps from the CURRENT pick fields.
+
+    Final-1710 audit (15 Dec 2026): apply_live stamped lb_*, direction
+    and the market-shrunk claim at merge time, then board-gate swaps,
+    verifier swaps and odds refresh changed market/odds/c_hat/implied
+    without restamping. 38/40 stamped selections shipped
+    lb_ev != lb_chance*odds-1 (5 falsely positive), 2 nonsenior
+    selections had no lb stamp at all, and every market-shrunk claim
+    described a superseded price. coherence_gate.normalise -- the one
+    place every pick mutation already passes through -- now calls
+    this after recomputing c_hat/EV, so the stamps always describe
+    the shipped pick. Unpriceable picks get the stamps cleared,
+    never left stale. Returns True when lb fields were stamped."""
+    if not isinstance(v, dict):
+        return False
+    # Direction always describes the current market/outcome; the
+    # favourite side is a fixture fact and is preserved by classify.
+    try:
+        import direction_caps as _dc
+        _dc.stamp_direction(v)
+    except Exception:  # noqa: BLE001 direction is a stamp, not a gate
+        pass
+    chance = _prob_pct(v.get("c_hat"))
+    if chance is None and _num(v.get("c_hat")) == 0:
+        chance = 0.0
+    if chance is None:
+        chance = _prob_pct(v.get("confidence"))
+    fair = _prob_pct(v.get("implied_prob"))
+    odds = _num(v.get("odds"))
+    stamped = False
+    if enabled(LB_ENV, env) and chance is not None and odds \
+            and odds > 1.0:
+        import p1_selector_shadow as sel
+        sd_mult = XG_SD_MULT.get(v.get("xg_bucket"), 1.25) \
+            if enabled(XG_ENV, env) else 1.0
+        sd = math.sqrt(chance * (1.0 - chance) / 30.0) * sd_mult
+        scored = sel.score_candidate({
+            "market": v.get("market"), "outcome": v.get("outcome"),
+            "family": v.get("market_family"), "odds": odds,
+            "chance": chance, "fair_prob": fair, "sd": sd,
+            "thin": bool(v.get("thin_data")),
+            "data_score": v.get("verdict_data_score")})
+        if scored:
+            v["lb_chance"] = scored["chance_lb"]
+            v["lb_ev"] = scored["ev_lb"]
+            v["lb_rank_score"] = scored["rank_score"]
+            v["lb_sd"] = scored["sd"]
+            v["lb_shrink_weight"] = scored["shrink_weight"]
+            stamped = True
+    if not stamped:
+        for key in ("lb_chance", "lb_ev", "lb_rank_score", "lb_sd",
+                    "lb_shrink_weight"):
+            v[key] = None
+    combined = _num(v.get("combined_score"))
+    if combined is None:
+        combined = _num(v.get("confidence")) or 0.0
+    lb_ev = _num(v.get("lb_ev"))
+    v["live_rank_score"] = round(
+        combined + LB_RANK_WEIGHT * max(-1.0, min(1.0, lb_ev))
+        if lb_ev is not None else combined, 4)
+    # Market-shrunk claim: at effective w-hat 0 the printed claim IS
+    # the current de-vigged price; a stale implied must not print.
+    if _num(v.get("calibration_effective_w")) == 0.0 \
+            and fair is not None:
+        v["confidence_market_shrunk_pct"] = round(fair * 100.0, 2)
+        printed = v.get("calibration_printed")
+        if isinstance(printed, str) and "market-shrunk claim" in printed:
+            v["calibration_printed"] = printed.rsplit(
+                "market-shrunk claim", 1)[0] + \
+                "market-shrunk claim %.1f%%" % (fair * 100.0)
+    return stamped
 
 
 def _candidate_rows(entry, verdict):
@@ -248,7 +327,10 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
     import p1_selector_shadow as sel
     import p2_joint_xg as p2
     info = _load_info(run_dir)
-    by_family = info.get("by_family") or {}
+    if not isinstance(info, dict):
+        info = {}
+    by_family = info.get("by_family") \
+        if isinstance(info.get("by_family"), dict) else {}
     w_hat = info.get("w_hat", (info.get("overall") or {}).get("w_hat"))
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
@@ -448,13 +530,123 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         "note": "printed claim shrunk toward de-vigged market; "
                 "effective weight 0 while w-hat CI includes 0, so "
                 "no confidence above market is claimed"}
+    # Item 10/11 + Slice F BLOCK fix (16 Dec 2026): claims state is
+    # RECOMPUTED here from the raw numbers in information_test.json.
+    # Recorded passed/r12_bars booleans are never trusted: a forged
+    # or stale file cannot license a claim, and a file with passing
+    # numbers but no booleans still can. The registry evaluator
+    # (promotion_bars.evaluate) and the corners proof bar are wired
+    # in as the promotion gate; scope is overall only, so this can
+    # never license a tier/family edge claim.
+    _overall = info.get("overall") \
+        if isinstance(info.get("overall"), dict) else {}
+    _n_primary = info.get("n_primary")
+    _fam_ns = [e.get("n") for e in by_family.values()
+               if isinstance(e, dict)]
+    _family_share = None
+    if _fam_ns and isinstance(_n_primary, (int, float)) \
+            and not isinstance(_n_primary, bool) \
+            and math.isfinite(_n_primary) and _n_primary > 0 \
+            and all(isinstance(n, (int, float))
+                    and not isinstance(n, bool)
+                    and math.isfinite(n)
+                    and float(n).is_integer() and n >= 0
+                    for n in _fam_ns) \
+            and sum(_fam_ns) == _n_primary:
+        _family_share = max(_fam_ns) / _n_primary
+    _unmet = []
+    try:
+        import information_test as _it
+        _met, _unmet = _it.promotion_bars_met(
+            days=info.get("days_primary"),
+            paired_picks=_n_primary,
+            w_ci=_overall.get("w_ci"),
+            brier_diff_ci=_overall.get("brier_diff_ci"),
+            logloss_diff_ci=_overall.get("logloss_diff_ci"),
+            clv_coverage=info.get("clv_coverage_decisive"),
+            family_share=_family_share)
+    except Exception as exc:  # noqa: BLE001 gate fails closed
+        _met = False
+        _unmet = ["information-test bars unavailable: %s" % exc]
+    _apwin_promoted, _apwin_unmet = False, ["apwin bar not evaluated"]
+    try:
+        import promotion_bars as _pb
+        _bars = {b.get("id"): b for b in _pb.load().get("bars", [])
+                 if isinstance(b, dict)}
+        _his = []
+        for _ci in (_overall.get("brier_diff_ci"),
+                    _overall.get("logloss_diff_ci")):
+            _his.append(_ci[1] if isinstance(_ci, (list, tuple))
+                        and len(_ci) == 2 else None)
+        _upper = max(_his) if all(
+            isinstance(h, (int, float)) and not isinstance(h, bool)
+            and math.isfinite(h) for h in _his) else None
+        _eval_ok, _eval_reasons = _pb.evaluate(
+            _bars.get("calibration-edge-claim") or {},
+            {"days": info.get("days_primary"),
+             "paired_picks": _n_primary,
+             "paired_ci_upper": _upper,
+             "family_share": _family_share,
+             "clv_coverage": info.get("clv_coverage_decisive"),
+             "owner_approved": info.get("owner_approved")})
+        _unmet = _unmet + [r for r in _eval_reasons if r not in _unmet]
+        _met = _met and _eval_ok
+        _apwin_result = info.get("apwin_promotion")
+        _apwin_promoted, _apwin_unmet = _pb.evaluate(
+            _bars.get("apwin-xg") or {},
+            _apwin_result if isinstance(_apwin_result, dict) else {})
+    except Exception as exc:  # noqa: BLE001 gate fails closed
+        _met = False
+        _unmet = _unmet + ["promotion registry unavailable: %s" % exc]
+        _apwin_promoted = False
+        _apwin_unmet = ["promotion registry unavailable: %s" % exc]
+    _edge = bool(_met)
+    # Corners are ON and booked by Peter's 16 Dec 2026 09:23 WAT
+    # decision (flag default ON, slip gate is the flag alone).
+    # "Promoted" stays an honest label only: flag ON *and* a
+    # recorded proof bar passing, proof taken from the run record
+    # when present, else the recorded proof file. Unmet bar prints
+    # as not promoted with the calibration history standing.
+    _corners_on = False
+    _corners_promoted = False
+    try:
+        import corners_pricing as _corners
+        _corners_on = _corners.flag_on(env)
+        _proof = info.get("corners_proof")
+        _corners_promoted = bool(_corners_on and
+            _corners.recorded_proof_passes(
+                env, _proof if isinstance(_proof, dict) else None))
+    except Exception:  # noqa: BLE001 gate fails closed
+        _corners_on = False
+        _corners_promoted = False
+    _w_ci = _overall.get("w_ci")
+    _w_hat = _num(w_hat)
     report["claims"] = {
-        "w_hat": w_hat, "w_hat_applied_live": False,
-        "edge_claim_allowed": False,
-        "note": "w_hat=0 / CI includes 0 on the settled sample: no "
-                "proven incremental information beyond the de-vigged "
-                "market price, no forecasting-edge claim. Corners "
-                "flag OFF; APWin unpromoted (R12 bars unmet)."}
+        "w_hat": _w_hat, "w_ci": _w_ci,
+        "w_hat_applied_live": False,
+        "edge_claim_allowed": _edge,
+        "edge_claim_scope": "overall",
+        "edge_claim_unmet": [] if _edge else _unmet,
+        "family_share": _family_share,
+        "corners_flag_on": _corners_on,
+        "corners_promoted": _corners_promoted,
+        "apwin_promoted": bool(_apwin_promoted),
+        "apwin_unmet": [] if _apwin_promoted else _apwin_unmet,
+        "note": ("w_hat %s, CI %s: %s. Corners flag %s, %s; APWin "
+                 "%s (shadow only until its bars clear)."
+                 % (_w_hat if _w_hat is not None else "unknown",
+                    _w_ci if _w_ci else "unknown",
+                    "promotion bars clear (overall scope only)"
+                    if _edge else
+                    "no forecasting-edge claim (bars unmet: %s)"
+                    % "; ".join(_unmet),
+                    "ON" if _corners_on else "OFF",
+                    "promoted (proof bar passes)"
+                    if _corners_promoted else
+                    "active and booked (Peter 16 Dec 2026), not "
+                    "promoted (proof bar unmet or unrecorded; "
+                    "calibration history stands)",
+                    "promoted" if _apwin_promoted else "unpromoted"))}
     try:
         report["ledger"] = _ledger_status(run_dir, env)
     except Exception as exc:  # corrupt ledger must surface, not hide

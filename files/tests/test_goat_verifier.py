@@ -97,7 +97,12 @@ def make_verdict(event_id, home, away, league, market, market_id, specifier,
          "score_breakdown": breakdown,
          "previews_found": previews_found, "sources_checked": sources_checked,
          "rationale": "test fixture", "evaluated_families": ["1x2"],
-         "thin_data": False}
+         "thin_data": False,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": odds,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     if p_win is not None:
         v["p_win"] = p_win
     if p_draw is not None:

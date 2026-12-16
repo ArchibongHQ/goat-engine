@@ -240,10 +240,14 @@ def _cand_is_under(c):
 
 
 def _corners_flag_on(env=None):
-    import os as _os
-    src = _os.environ if env is None else env
-    return str(src.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
-        in ("1", "true", "yes")
+    """Corners slip gate: corners_pricing.slip_allowed is the one
+    definition (flag ON and recorded proof bar passing; env flag
+    alone slips nothing). Missing sibling fails closed."""
+    try:
+        import corners_pricing
+        return corners_pricing.slip_allowed(env)
+    except Exception:  # noqa: BLE001 gate fails closed
+        return False
 
 
 def _is_corners(market, family=None):

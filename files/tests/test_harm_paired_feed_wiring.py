@@ -80,11 +80,23 @@ class TestWriterLoudGate(unittest.TestCase):
     def test_loud_when_no_run_dir_and_env_unset(self):
         notes = []
         called = []
-        with mock.patch.dict(os.environ, {}, clear=True):
-            slip_builder._record_goals_rich_paired(
-                "goal_rush", [_leg("sr:match:76365921")],
-                lambda: called.append(1) or [_leg("sr:match:76365922")],
-                notes)
+        # Hermetic cwd: the writer falls back to a date-named cwd
+        # holding verdicts.json, so running the suite from a run
+        # folder (16 Dec coordinator shell) recorded the feed there
+        # instead of taking the loud path. Pin cwd to a plain temp
+        # dir so only the no-run-dir/no-env condition is exercised.
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {}, clear=True):
+            old_cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                slip_builder._record_goals_rich_paired(
+                    "goal_rush", [_leg("sr:match:76365921")],
+                    lambda: called.append(1)
+                    or [_leg("sr:match:76365922")],
+                    notes)
+            finally:
+                os.chdir(old_cwd)
         self.assertEqual(called, [])  # no counterfactual built
         self.assertTrue(any("paired feed NOT recorded" in n
                             and "GOAT_RUN_DIR unset" in n

@@ -1,0 +1,1 @@
+{"_doc":"Test fixture only: a recorded corners proof whose raw metrics pass corners_pricing.PROOF_BAR. Not a real measurement; production has no corners_proof.json until the bar is measured passing.","corners_proof":{"brier":0.2,"brier_implied":0.21,"fair_clv_pct":1.0,"held_days":7,"roi_pct":1.0}}

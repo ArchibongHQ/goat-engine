@@ -1,0 +1,782 @@
+[
+ {
+  "title": "Main-chat one-presentation recording for final board",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "NB corners shipped-run rows in engine audit",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Dixon-Coles shipped-run rows in engine audit",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Hypothesis registry wired into run",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Harm paired feed live",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Signed pre-kickoff ledger",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Scored-share coverage to floor",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Board review loop: withheld causes fixed at gate, never gate weakened",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Karpathy Loop nightly, hypothesis keeps revalidated, never verifier role",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Responsible-betting controls: pause, self-exclude, limits info",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Data export and delete account in settings",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Pending-payment confirming screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "How billing works screen before payment",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Board feed wiring: daily bundle into dashboard, Free Trial pick",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Telegram parity: same account, entitlement, quotas, link, confirm cards. Bot skeleton exists",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Entitlements screen: grant, extend, revoke with reason",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Payments and reconciliation screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Board runs and withheld incidents screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Challenge moderation and prize fulfilment screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Code Hub moderation queue screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Support queue with draft approval screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Costs versus caps screen. Costs stub local",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Kill switches screen. Backend local",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Audit log viewer screen. Audit stub local",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Vendor status screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Feature flags screen with owner and expiry",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Abuse rules screen",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Privileged action step-up MFA",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 2: Split a slip into parts",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 3: Edit or swap markets on a slip",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 6: Reshape: combine, shuffle-eligible, remove-risky, trim, change markets",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 7: Live scores and ticket tracking, honest labelling. Deferred in beta cut Q11, needs licensed live feed",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 9: Screenshot import of a slip",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 10: X import, screenshot or paste at launch, direct integration roadmap",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs adminCore + app/admin-ui",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 11: Typed picks priced per bookmaker",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 12: Strategy and odds-shape search. Deferred in beta cut Q11, heaviest AI jobs",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 15: Specialist and corners slips. Corners shadow only, flag OFF",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 16: Early report, night-before board",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 17: Feeling Lucky small curated slip in app. Telegram once daily exists in engine delivery",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 19: Priority queue",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 20: Community. Deferred in beta cut Q11, moderation duty",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 21: Founding badge",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 25: Research: form, H2H, injuries with coverage labels",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Promise 26: Scored performance page, public aggregates",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q06 Template-first routing, model only for free text and explanations",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q09 Claims and proof policy before any public number",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q10 Tamper-evident daily results ledger, pre-kickoff bundle fingerprint",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q13 North-star weekly engaged paying subscribers, activation payment to first code",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q14 Harm by design: lower-variance first, Lottery tap gate, cooling-off",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q15 Missed-board credit automatic +1 day for active passes",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q18 Basketball as later phase with trigger, football only at launch",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q19 Free Trial one free conversion preview, trial as only lead capture",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q20 Pricing research in beta plus FX guard",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q21 Name the moat, honesty positioning, billing policy page",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/direction",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q24 Refund, chargeback and dunning policy plus automation with counsel",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q25 Second Nigerian payment rail pre-qualified",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q27 KYC and sanctions screening for crypto and high-value payers",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q29 Email deliverability: subdomain, SPF, DKIM, DMARC staged, second provider. Needs domain from Q02",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q31 Support operating system: 10 help articles, macros, report-a-problem",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q32 Lifecycle reminders consented: expiry T-24h, at expiry, win-back day 7",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q33 Revenue operations: daily reconciliation, settlement matching, monthly close",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q35 Row-level security that survives connection pooling",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q38 Deterministic fixture lookup: aliases plus Postgres search",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q39 Migration discipline expand-migrate-contract plus seed data",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q40 Encrypted database backups, honest PITR limits",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q41 Retention, erasure and data-subject requests end to end",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q42 Metric definitions as code, billing and conversion funnels",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q44 Data-source licence register and fixture-source risk",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/money-data",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q46 Safe rendering of model output",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q47 OWASP LLM, Agentic Top 10 and ASVS mapping",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q48 Confirmation integrity: server-rendered card, single-use token bound to hash",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q49 Screenshot import pipeline with validator and user confirm",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q51 AI disclosure, conversation export and delete, public model card",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q52 Capability broker, spotlighting, billing-fraud red-team",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q53 Runtime secrets management, rotation calendar, canary tokens",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q57 Human approval on crown-jewel paths via CODEOWNERS",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q58 Webhook hardening and replay simulation with real fixtures",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q59 Signing-key custody and rotation drill",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q61 Abuse and fraud rules table visible in admin",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q63 Conversion adapter sandbox, no-credential-custody attestation, MCP stance",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ai-security",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q65 Build on CI, deploy prebuilt image by digest",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q66 Tunnel and Access versus Headscale decision",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q67 Telegram webhook mode, independent kill switch and health. Bot skeleton local",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q68 Job queue choice: Postgres queue now, Inngest trigger written",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q69 Per-tier read models precomputed at bundle publish",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q70 Preview per PR with Neon branch, staging synthetic",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q71 CI and supply-chain hardening, patch SLA",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q72 Edge configuration checklist",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q75 Written recovery targets RPO and RTO",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q76 Load and soak tests, Nigerian mobile performance budget",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q78 OpenTelemetry tracing, reference ID equals trace ID",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q79 LLM observability and allowlist-redacted structured logging",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q80 SLOs with starting numbers, honest conversion wording",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q82 Solo-operator alerting, canaries, game days",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/infra-obs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q85 Pending-payment state after provider redirect",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q86 PWA, web push, offline last report, WhatsApp auto-reply",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q87 Chat UX rules: streaming resume, tool cards, no optimistic money UI",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q88 Design tokens pipeline",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q89 Accessibility WCAG 2.2 AA as merge gate",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q90 Internationalisation basics: ASCII tier IDs, diacritic display, NFC",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q92 State catalogue: void, postponed, code expiry, seasonality, every failure",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q93 Consent without dark patterns, beta consent, testimonial log",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q95 Privacy-safe sharing cards and public slip view. Post-beta",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q96 Telegram UX parity including failure behaviour",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q97 One implementation enforced by tooling, shared policy package",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q98 Odds-movement alerts as later Premium feature. Roadmap, no date",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q99 ADRs in repo docs/adr",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q101 Trunk flow, merge queue, automated releases and changelog",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q102 Lightweight task tracking in GitHub Issues and Projects",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q103 Money-path tests: property, mutation, contract, visual, Playwright",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q104 Baseline-gated CI for engine",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q105 One-command local developer setup",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q106 DORA-lite quality metrics monthly",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q113 Marketing SEO honest utility pages",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q114 Acquisition without gambling-ad dependence",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Q117 User education on accumulators and variance, off-topic scope limiter",
+  "status": "built_locally_placeholder",
+  "evidence": "app/qqueue/ux-eng-legal",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Clarity session insight. Named in infra config only, not wired. Decided Peter 15 Dec",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs vendor placeholders",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Metabase dashboards. Named in infra config only, not wired. Decided Peter 15 Dec",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs vendor placeholders",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Cloudflare edge, DNS, WAF, tunnel decision",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs vendor placeholders",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Beta cohort: 50 founding users recruited, price lock recorded",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Beta consent: logging, retention and chat evaluation use stated",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Quota and delay tuning from real beta use",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Support windows staffed per tier promise",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "27-point pre-launch security checklist, 0 critical open",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Backup restore test dated inside 30 days of beta exit",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Cost alerts and caps on every vendor",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Incident pack rehearsed, status page external. Pack and placeholder page in app/beta-ops",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Beta exit scorecard all pass, no unknown metrics. Generator in app/beta-ops",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Launch claims pass claims and proof policy",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ },
+ {
+  "title": "Rollback rehearsed: previous image digest, flag off, bundle previous good",
+  "status": "built_locally_placeholder",
+  "evidence": "app/checklist-closeout/closeout.mjs",
+  "live_proof": "pending, see checklist Next text"
+ }
+]

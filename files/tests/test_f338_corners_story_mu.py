@@ -90,12 +90,17 @@ class TestStoryPickSurvives(unittest.TestCase):
 
 
 class TestProofDisciplineUnchanged(unittest.TestCase):
-    def test_nb_flag_default_off(self):
+    def test_nb_flag_default_on_kill_switch_off(self):
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT
+        # supersedes flag-OFF; default ON, explicit 0 disables.
         import corners_pricing as cp
         old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
         try:
+            self.assertTrue(cp.enabled())
+            os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
             self.assertFalse(cp.enabled())
         finally:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
             if old is not None:
                 os.environ["GOAT_BATCHC_CORNERS_NB"] = old
 

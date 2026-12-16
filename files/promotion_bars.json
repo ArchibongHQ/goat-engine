@@ -1,12 +1,12 @@
 {
   "_doc": "R12 pre-registered promotion bars for every P0 shadow, dated and hashed before shadows start. Changing a bar requires a new dated registry version and re-hash; the hash test fails otherwise. ROI is never the gate.",
-  "dated": "2026-12-14",
-  "version": 1,
+  "dated": "2026-12-16",
+  "version": 3,
   "bars": [
     {
       "id": "p0-band-map",
       "shadow": "monotone band-map hotfix (correctness fix, golden diff reviewed before live)",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "monotonicity property test 0-100 in 0.01 steps; no output outside [1,99]; golden diff on last board reviewed",
       "min_days": 0,
       "min_paired_picks": 0,
@@ -21,7 +21,7 @@
     {
       "id": "p0-information-test",
       "shadow": "incremental-information test + null baselines + Brier decomposition by league tier/family",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "synthetic known-weight recovery within CI; Murphy decomposition sums to Brier; claims language narrowed to tiers/families where weight CI excludes 0",
       "min_days": 0,
       "min_paired_picks": 0,
@@ -36,7 +36,7 @@
     {
       "id": "p0-candidate-log",
       "shadow": "full candidate log completion (every offered fixture/market/line)",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "50-fixture sample: log row count equals offered count",
       "min_days": 0,
       "min_paired_picks": 0,
@@ -51,9 +51,9 @@
     {
       "id": "p0-no-under",
       "shadow": "No-Under counterfactual shadow book",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
-      "min_days": 28,
+      "min_days": 7,
       "min_paired_picks": 3000,
       "max_family_share": 0.35,
       "clv_secondary": true,
@@ -66,9 +66,9 @@
     {
       "id": "p0-global-argmax",
       "shadow": "global-argmax selector shadow book (story as presentation)",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
-      "min_days": 28,
+      "min_days": 7,
       "min_paired_picks": 3000,
       "max_family_share": 0.35,
       "clv_secondary": true,
@@ -81,9 +81,9 @@
     {
       "id": "p0-devig",
       "shadow": "Shin/power devig shadow vs proportional",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "paired Brier/log-loss vs devigged market, day-clustered CI upper bound < 0; devig outputs sum to 1; push-aware for AH/DNB/whole totals",
-      "min_days": 28,
+      "min_days": 7,
       "min_paired_picks": 3000,
       "max_family_share": 0.35,
       "clv_secondary": true,
@@ -96,9 +96,9 @@
     {
       "id": "p0-goals-rich",
       "shadow": "goals-rich harm monitor (always-valid paired profit-difference monitor)",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "HARM status flags same day with recommendation; promotion/retention judged on paired Brier/log-loss CI, never ROI alone",
-      "min_days": 28,
+      "min_days": 7,
       "min_paired_picks": 3000,
       "max_family_share": 0.35,
       "clv_secondary": true,
@@ -111,7 +111,7 @@
     {
       "id": "p0-edge-log",
       "shadow": "H3 Edge-component distribution / negative-edge share log",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "one run reports Edge distribution and negative-edge share; settles whether the Edge component is near-dead",
       "min_days": 0,
       "min_paired_picks": 0,
@@ -126,7 +126,7 @@
     {
       "id": "h6-bundle-ledger",
       "shadow": "hash-chained daily bundle commit pre-kickoff / reveal after (shadow/flag)",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "chain verifies end-to-end for 7 consecutive shadow days; reveal re-hashes to commitment; flag off = no writes, board unaffected",
       "min_days": 0,
       "min_paired_picks": 0,
@@ -141,7 +141,7 @@
     {
       "id": "r25-claims",
       "shadow": "claims table policy (hit/CLV/ROI/profit rules)",
-      "dated": "2026-12-14",
+      "dated": "2026-12-15",
       "primary_metric": "claims checker passes compliant claims and rejects each rule violation in tests; no published claim outside policy",
       "min_days": 0,
       "min_paired_picks": 0,
@@ -152,7 +152,53 @@
       "roi_is_gate": false,
       "roi_reporting": "CI only",
       "doctrine_change": false
+    },
+    {
+      "id": "calibration-edge-claim",
+      "shadow": "calibration honesty: fitted ladder and forecasting-edge claim (rung + family n printed, printed claim shrunk to de-vigged market at effective w-hat until then)",
+      "dated": "2026-12-16",
+      "primary_metric": "paired Brier/log-loss vs de-vigged market, day-clustered CI upper bound < 0, w-hat CI excludes 0, for the claimed tier/family scope",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "corners-nb",
+      "shadow": "corners NB pricing (GOAT_BATCHC_CORNERS_NB flag OFF, shadow record-only; bar mirrors corners_pricing.PROOF_BAR, 11 Dec 2026 refit failed it)",
+      "dated": "2026-12-16",
+      "primary_metric": "held-out >=7 days, Brier <= implied, ROI >= 0, fair CLV >= 0; missing metrics fail closed",
+      "min_days": 7,
+      "min_paired_picks": 0,
+      "max_family_share": 0.35,
+      "clv_secondary": false,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "apwin-xg",
+      "shadow": "APWin season xG/xGA shadow (never blended into engine xG, never xG credit; bar mirrors p2_joint_xg PROMOTION_BARS apwin)",
+      "dated": "2026-12-16",
+      "primary_metric": "paired Brier/log-loss vs live, IPW-adjusted, placebo must not reproduce the gain",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
     }
   ],
-  "registry_hash": "f209ac00719a37ae587e6e9ea583ce13d7f48433f59f6289711e24db72267155"
+  "registry_hash": "e679a024a134f908f8d33a50f81d208b54afba66440cc24a9c6c8216f91876fe",
+  "decision_note": "Owner decision 15 Dec 2026: promotion bar 7 scored days, not 28 or 30; other bars unchanged. 16 Dec 2026 (Slice F items 10-11): calibration-edge-claim, corners-nb and apwin-xg bars registered here, mirroring their existing scattered bars; no bar lowered, no promotion."
 }

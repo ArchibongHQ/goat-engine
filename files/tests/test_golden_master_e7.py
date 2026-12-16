@@ -24,9 +24,12 @@ What each test proves:
   (e) the frozen board contains no Under-direction selection (rule 17);
   (f) the no-removal invariant holds on the frozen board;
   (g) promote refuses without a reviewed reason;
-  (h) the staged --as-of patch pins validate_board's wall-clock read.
+  (h) the staged --as-of patch pins validate_board's wall-clock read,
+      staged hermetically (full import closure, clean subprocess
+      environment) so shard order and ambient state cannot move it.
 """
 
+import ast
 import hashlib
 import json
 import os
@@ -336,6 +339,115 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         self.assertEqual(before, after, "promote touched frozen outputs")
 
 
+def _local_import_closure(root, entry="validate_board"):
+    """Every module beside validate_board.py that it can import,
+    directly or through a staged dependency, lazy imports included.
+    The hand-kept staging list this replaces went stale each time
+    the chain grew (R32 goat_merge on 15 Dec, metric_definitions
+    via story_gate/data_honesty after that): an unstaged module
+    resolves from the ambient PYTHONPATH or not at all, so the
+    patched copy's verdict depended on the caller's environment
+    and on which modules ran before it in the suite shard
+    (16 Dec suite: this test failed in shard order, passed alone).
+    Deriving the closure from the sources keeps the staged copy
+    faithful whatever path the board takes."""
+    seen, stack = set(), [entry]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        path = os.path.join(root, name + ".py")
+        if not os.path.isfile(path):
+            continue
+        seen.add(name)
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            tree = ast.parse(fh.read())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                stack.extend(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module \
+                    and node.level == 0:
+                stack.append(node.module.split(".")[0])
+    return sorted(seen)
+
+
+def _stage_validate_board(td):
+    """Copy validate_board.py and its full local import closure
+    into td as one consistent snapshot. A live sync landing
+    mid-copy would stage a mixed pair (new validator, old gate)
+    and fail for a reason that is not the behaviour under test,
+    so source hashes are checked across the copy and the staging
+    retries while the live tree is moving."""
+    data_files = ("corners_proof.json", "league_goals_registry.json")
+    for _attempt in range(3):
+        names = [n + ".py" for n in _local_import_closure(LIVE_FILES)]
+        names += [d for d in data_files
+                  if os.path.isfile(os.path.join(LIVE_FILES, d))]
+        before = {n: sha256_file(os.path.join(LIVE_FILES, n))
+                  for n in names}
+        for n in names:
+            shutil.copy(os.path.join(LIVE_FILES, n), os.path.join(td, n))
+        after = {n: sha256_file(os.path.join(LIVE_FILES, n))
+                 for n in names}
+        copied = {n: sha256_file(os.path.join(td, n)) for n in names}
+        if before == after == copied:
+            return names
+    raise AssertionError(
+        "live validate_board chain kept changing while staging; "
+        "no consistent snapshot could be copied")
+
+
+def _clean_subprocess_env():
+    """Environment for the validator subprocesses: no GOAT_ flags
+    leaked by an earlier test in the shard, no ambient PYTHONPATH
+    offering a stale copy of an unstaged module, and no bytecode
+    writes into the live tree from the unpatched run."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("GOAT_")
+           and k not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _asof_scenario(td):
+    """Stage, patch and run the --as-of scenario; returns
+    (dry_run, patch, r1, r2, r3, r4) subprocess results."""
+    _stage_validate_board(td)
+    patched = os.path.join(td, "validate_board.py")
+    env = _clean_subprocess_env()
+    dry = run(["patch", "-p1", "--dry-run", "-i", PATCH],
+              cwd=td, env=env)
+    applied = run(["patch", "-p1", "-i", PATCH], cwd=td, env=env)
+    verdicts = [{"eventId": "sr:match:1", "home": "A", "away": "B",
+                 "league": "Test", "verdict": "NO_BET",
+                 "no_bet_reason_code": "kicked_off",
+                 "no_bet_reason": "kicked off",
+                 "kickoff_wat": "2026-12-01 10:00:00+01:00"}]
+    events = [{"eventId": "sr:match:1", "home": "A", "away": "B",
+               "league": "Test",
+               "kickoff_wat": "2026-12-01 10:00:00+01:00"}]
+    v_path = os.path.join(td, "v.json")
+    e_path = os.path.join(td, "e.json")
+    with open(v_path, "w", encoding="utf-8") as fh:
+        json.dump(verdicts, fh)
+    with open(e_path, "w", encoding="utf-8") as fh:
+        json.dump(events, fh)
+
+    def run_patched(as_of):
+        return run([sys.executable, "-u", patched, v_path,
+                    "--events", e_path, "--as-of", as_of],
+                   cwd=td, env=env)
+    r1 = run_patched("2026-12-01T09:00:00+01:00")
+    r2 = run_patched("2026-12-01T09:00:00+01:00")
+    r3 = run_patched("2026-12-01T11:00:00+01:00")
+    r4 = run([sys.executable, "-u",
+              os.path.join(LIVE_FILES, "validate_board.py"),
+              v_path, "--events", e_path,
+              "--as-of", "2026-12-01T09:00:00+01:00"],
+             cwd=td, env=env)
+    return dry, applied, r1, r2, r3, r4
+
+
 class TestAsofPatch(unittest.TestCase):
     @requires_fixture("live_files")
     def test_patch_applies_and_pins_wall_clock(self):
@@ -344,60 +456,64 @@ class TestAsofPatch(unittest.TestCase):
         deterministic: same --as-of => identical stdout; different --as-of
         => different verdict. Unpatched code rejects --as-of (exit 2)."""
         with tempfile.TemporaryDirectory(prefix="goat_golden_patch_") as td:
-            patched = os.path.join(td, "validate_board.py")
-            shutil.copy(os.path.join(LIVE_FILES, "validate_board.py"), patched)
-            # validate_board.py imports board_gate.py (rule R27) and
-            # goat_scoring.py (rule R22 weights) from its own directory;
-            # without them the patched copy FAILs R27 "board_gate.py
-            # unavailable" on every board, which is a harness artefact,
-            # not the --as-of behaviour under test.
-            for dep in ("board_gate.py", "goat_scoring.py",
-                        "story_gate.py", "no_bet_codes.py",
-                        "coherence_gate.py", "data_honesty.py",
-                        "fixture_stream.py", "corners_pricing.py",
-                        "leg_parity.py", "direction_caps.py",
-                        "goals_rich.py", "slip_league_audit.py"):
-                dep_src = os.path.join(LIVE_FILES, dep)
-                if os.path.isfile(dep_src):
-                    shutil.copy(dep_src, os.path.join(td, dep))
-            r = run(["patch", "-p1", "--dry-run", "-i", PATCH], cwd=td)
-            self.assertEqual(r.returncode, 0,
-                             "patch dry-run failed:\n%s\n%s" % (r.stdout, r.stderr))
-            r = run(["patch", "-p1", "-i", PATCH], cwd=td)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            verdicts = [{"eventId": "sr:match:1", "home": "A", "away": "B",
-                         "league": "Test", "verdict": "NO_BET",
-                         "no_bet_reason_code": "kicked_off",
-                         "no_bet_reason": "kicked off",
-                         "kickoff_wat": "2026-12-01 10:00:00+01:00"}]
-            events = [{"eventId": "sr:match:1", "home": "A", "away": "B",
-                       "league": "Test",
-                       "kickoff_wat": "2026-12-01 10:00:00+01:00"}]
-            v_path = os.path.join(td, "v.json")
-            e_path = os.path.join(td, "e.json")
-            with open(v_path, "w", encoding="utf-8") as fh:
-                json.dump(verdicts, fh)
-            with open(e_path, "w", encoding="utf-8") as fh:
-                json.dump(events, fh)
-
-            def run_patched(as_of):
-                return run([sys.executable, "-u", patched, v_path,
-                            "--events", e_path, "--as-of", as_of])
-            r1 = run_patched("2026-12-01T09:00:00+01:00")
-            r2 = run_patched("2026-12-01T09:00:00+01:00")
+            dry, applied, r1, r2, r3, r4 = _asof_scenario(td)
+            self.assertEqual(dry.returncode, 0,
+                             "patch dry-run failed:\n%s\n%s"
+                             % (dry.stdout, dry.stderr))
+            self.assertEqual(applied.returncode, 0,
+                             applied.stdout + applied.stderr)
             self.assertEqual(r1.stdout, r2.stdout,
-                             "same --as-of gave different output — not deterministic")
-            self.assertEqual(r1.returncode, 1)  # kickoff in the future
-            self.assertIn("reference time 2026-12-01T09:00:00+01:00", r1.stdout)
-            r3 = run_patched("2026-12-01T11:00:00+01:00")
-            self.assertEqual(r3.returncode, 0)  # kickoff in the past
+                             "same --as-of gave different output, "
+                             "not deterministic:\n%s\n%s"
+                             % (r1.stdout + r1.stderr,
+                                r2.stdout + r2.stderr))
+            self.assertEqual(r1.returncode, 1,  # kickoff in the future
+                             r1.stdout + r1.stderr)
+            self.assertIn("reference time 2026-12-01T09:00:00+01:00",
+                          r1.stdout)
+            self.assertEqual(r3.returncode, 0,  # kickoff in the past
+                             r3.stdout + r3.stderr)
             self.assertNotEqual(r1.stdout, r3.stdout)
-            r4 = run([sys.executable, "-u",
-                      os.path.join(LIVE_FILES, "validate_board.py"),
-                      v_path, "--events", e_path,
-                      "--as-of", "2026-12-01T09:00:00+01:00"])
-            self.assertEqual(r4.returncode, 2)
+            self.assertEqual(r4.returncode, 2, r4.stdout + r4.stderr)
             self.assertIn("unknown option --as-of", r4.stdout)
+
+    @requires_fixture("live_files")
+    def test_asof_scenario_ignores_ambient_state(self):
+        """(h2) Order contamination guard: the scenario must give the
+        same verdicts when the shard has leaked state into the
+        process: a PYTHONPATH offering broken stale copies of chain
+        modules, rollout flags set, and a foreign working directory.
+        Before the hermetic staging fix, the unstaged
+        metric_definitions resolved from that PYTHONPATH and the
+        patched copy died before printing its reference time."""
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory(prefix="goat_golden_hostile_") as hd:
+            for name in ("metric_definitions.py", "claims_policy.py",
+                         "promotion_bars.py"):
+                with open(os.path.join(hd, name), "w",
+                          encoding="utf-8") as fh:
+                    fh.write("raise RuntimeError('stale ambient copy')\n")
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(hd)
+                with mock.patch.dict(os.environ, {
+                        "PYTHONPATH": hd,
+                        "GOAT_PHASE2_STORY_FIRST": "1",
+                        "GOAT_PHASE7_OBJECTIVE": "1"}):
+                    with tempfile.TemporaryDirectory(
+                            prefix="goat_golden_patch_") as td:
+                        dry, applied, r1, r2, r3, r4 = _asof_scenario(td)
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertEqual(applied.returncode, 0,
+                             applied.stdout + applied.stderr)
+            self.assertEqual(r1.returncode, 1, r1.stdout + r1.stderr)
+            self.assertEqual(r1.stdout, r2.stdout)
+            self.assertIn("reference time 2026-12-01T09:00:00+01:00",
+                          r1.stdout)
+            self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            self.assertEqual(r4.returncode, 2, r4.stdout + r4.stderr)
 
 
 if __name__ == "__main__":

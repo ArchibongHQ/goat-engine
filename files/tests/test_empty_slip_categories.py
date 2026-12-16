@@ -48,6 +48,7 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
         "market_family": market_family, "market_id": "18",
         "specifier": "total=2.5", "odds": odds, "raw_prob": 70.0,
         "combined_score": 60.0, "confidence": 92, "c_hat": 92.0,
+        "ev_value": round(92.0 * odds - 100.0, 1), "lb_ev": 0.05, # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
         "implied_prob": 100.0 / odds, "value_edge": edge,
         "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                             "data": 70, "lowvar": 85, "news": 70,
@@ -168,7 +169,8 @@ class TestFamilyPools(unittest.TestCase):
     # exclusion), so these mechanism tests enable it explicitly.
     def setUp(self):
         self._corners_env = mock.patch.dict(
-            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1",
+             "GOAT_CORNERS_PROOF_FILE": os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "corners_proof_passing.json")})
         self._corners_env.start()
         self.addCleanup(self._corners_env.stop)
 
@@ -259,7 +261,11 @@ class TestTwentyThousand(unittest.TestCase):
             # lower-bound-EV order = edge order = index order.
             v["confidence"] = 90.0 - i * 0.5 if i < 40 else 55.0
             v["c_hat"] = v["confidence"]
-            v.pop("lb_ev", None)
+            # Stamped lb_ev stays positive and falls with index:
+            # twenty_thousand_odds is a clean slip (15 Dec 2026),
+            # so a negative leg would be excluded before the
+            # distinctness swap this test proves.
+            v["lb_ev"] = 0.40 - i * 0.005
             v["raw_prob"] = v["confidence"]
             vs.append(v)
         # tune odds so target is first reached at leg 40

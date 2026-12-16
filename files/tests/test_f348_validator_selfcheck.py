@@ -48,7 +48,12 @@ def verdict(**kw):
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70,
                              "lowvar": 70, "news": 70},
          "story_pick": {"market": "Over/Under", "outcome": "Over 1.5"},
-         "story_disagrees": False, "pivoted": False}
+         "story_disagrees": False, "pivoted": False,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": 1.30,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     v.update(kw)
     return v
 

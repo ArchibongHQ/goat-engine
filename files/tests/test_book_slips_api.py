@@ -66,7 +66,12 @@ EVENTS = {
 def leg(**kw):
     x = {"eventId": "sr:match:1", "home": "Home FC", "away": "Away FC",
          "market": "Over/Under", "market_id": "18", "specifier": "total=1.5",
-         "outcome": "Over 1.5", "odds": 1.50}
+         "outcome": "Over 1.5", "odds": 1.50,
+         # Clean-slip lb_ev fields (15 Dec 2026): every
+         # non-Lottery slip excludes negative/missing lb_ev, so a
+         # bookable synthetic leg carries them.
+         "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
+         "implied_prob": 66.7}
     x.update(kw)
     return x
 
@@ -602,6 +607,34 @@ class BookSlipsApiE3Case(BookSlipsApiCase):
         booking = self._book()
         self._assert_faithful_drop(
             booking["slips"]["Test slip"], "12345")
+
+
+class ListingFetchFallbackTest(unittest.TestCase):
+    """16 Dec 2026 suite failure: the regen e2e dry-run aborted at
+    the book step when the live listing fetch returned an
+    unparseable body. A dry run posts nothing, so it proceeds on an
+    empty listing (legs bind by slip eventId, unlisted). Live
+    booking keeps the hard failure: never book unverified."""
+
+    def test_dry_run_listing_failure_proceeds_empty(self):
+        def boom():
+            raise RuntimeError("listing fetch failed page 1")
+        listing, error = BSA.fetch_listing_or_error(boom, dry_run=True)
+        self.assertEqual(listing, {})
+        self.assertIn("listing fetch failed", error)
+
+    def test_live_listing_failure_is_fatal(self):
+        def boom():
+            raise RuntimeError("listing fetch failed page 1")
+        listing, error = BSA.fetch_listing_or_error(boom, dry_run=False)
+        self.assertIsNone(listing)
+        self.assertIn("listing fetch failed", error)
+
+    def test_listing_success_passes_through(self):
+        listing, error = BSA.fetch_listing_or_error(
+            lambda: {"sr:match:1": {}}, dry_run=False)
+        self.assertEqual(listing, {"sr:match:1": {}})
+        self.assertIsNone(error)
 
 
 if __name__ == "__main__":

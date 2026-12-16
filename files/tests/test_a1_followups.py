@@ -44,7 +44,7 @@ def _checklist(items):
     return {"run_dir": "2026-12-02", "version": "2",
             "summary": {"PASS": 1, "FAIL": 1, "WARN": 0, "N/A": 0,
                         "PENDING": 0},
-            "items": items}
+            "validator_exit": 0, "items": items}
 
 
 def _item(iid, status="FAIL", blocking=True, evidence="some evidence"):
@@ -174,6 +174,11 @@ class TestMultiChunkClassification(unittest.TestCase):
             # Two lines of ~2,500 chars each: two sendMessage chunks.
             with open(text_path, "w", encoding="utf-8") as f:
                 f.write("A" * 2500 + "\n" + "B" * 2500 + "\n")
+            # Hard gate: board delivery needs a passing checklist
+            # beside the file (validator_exit 0 recorded).
+            with open(os.path.join(tmp, "checklist.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
             calls = []
 
             def fake(method, payload, token_override=None):

@@ -32,7 +32,11 @@ slip_builder never imports it, so there is no cycle):
    probability is the product of leg probabilities, so a routed leg
    displaces the lowest-confidence non-data-rich Defensible leg only
    when its recorded confidence is higher). Route-ins require full
-   eligibility and non-negative calibrated value edge — accumulator
+   eligibility, non-negative calibrated value edge, and the same
+   clean-slip lb_ev gate the builder applied (leg_parity.clean_lb_ok:
+   the route runs after that filter, so without this check a
+   both-negative or missing-lb_ev leg re-enters a clean slip and
+   displaces a clean leg); accumulator
    EV multiplies per-leg return factors, so padding a negative-value
    leg multiplies the whole ticket down. One leg per fixture and the
    category cap are respected; a thin pool books short, never pads.
@@ -53,6 +57,7 @@ import copy
 import re
 from collections import Counter
 
+import leg_parity
 import slip_builder
 
 try:
@@ -373,7 +378,8 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
     in the Defensible category; returns the route entries list.
 
     A leg already on any slip is recorded as routed. Otherwise, if
-    it is eligible, senior-routed and non-negative value, it swaps
+    it is eligible, senior-routed, non-negative value and clean on
+    lb_ev (leg_parity.clean_lb_ok), it swaps
     into Defensible displacing the lowest-confidence leg that is not
     itself data-rich/high-confidence and has lower recorded
     confidence (or appends when the slip is short of its cap).
@@ -416,6 +422,13 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
                 "would pad negative value" % v["value_edge"])
             continue
         leg = elig_by_id.get(v.get("eventId"), v)
+        if not leg_parity.clean_lb_ok(ROUTE_CATEGORY, leg):
+            entry["exclusion_reason"] = (
+                "clean-slip lb_ev gate: lb_ev %s fails the clean "
+                "test for %s: route-in would reintroduce a leg "
+                "the builder excluded"
+                % (leg.get("lb_ev"), ROUTE_CATEGORY))
+            continue
         if not slip_builder.senior_eligible(leg)[0]:
             entry["exclusion_reason"] = (
                 "non-senior routing: belongs on the NONSENIOR slip, "
@@ -458,6 +471,9 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
             entry["displaced_eventId"] = displaced.get("eventId")
         on_slip[v.get("eventId")] = ROUTE_CATEGORY
     if defensible is not None and defensible.get("legs"):
+        # Route appends/swaps disturb rank order; restore it.
+        defensible["legs"] = slip_builder.sort_slip_legs(
+            ROUTE_CATEGORY, defensible["legs"], cfg)
         defensible["combined_odds"] = slip_builder.combined_odds(
             defensible["legs"])
         routed = [e for e in entries

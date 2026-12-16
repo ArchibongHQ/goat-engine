@@ -39,12 +39,12 @@ WEIGHTS_ENV = "GOAT_P1_WEIGHTS_EXP"
 CAL_ENV = "GOAT_P1_CAL_LADDER"
 
 PROMOTION_BARS = {
-    "lower_bound": {"min_paired_rows": 3000, "min_scored_days": 28,
+    "lower_bound": {"min_paired_rows": 3000, "min_scored_days": 7,
                     "primary": "paired log-loss/Brier vs live and vs "
                                "de-vigged market, day-clustered CI < 0",
                     "roi": "reported, never the gate",
                     "doctrine_change": "explicit owner approval"},
-    "weights": {"min_paired_rows": 3000, "min_scored_days": 28,
+    "weights": {"min_paired_rows": 3000, "min_scored_days": 7,
                 "primary": "shadow top-1 log-loss/Brier vs current "
                            "weights, Holm-adjusted across schemes",
                 "doctrine_change": "explicit owner approval"},

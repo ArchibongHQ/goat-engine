@@ -137,10 +137,16 @@ class DcEvBasisTest(unittest.TestCase):
 
 class GoneMarketReplacementTest(unittest.TestCase):
     def setUp(self):
-        self._old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT made
+        # corners default ON; flag-OFF behaviour is pinned with
+        # the explicit kill switch, not by unsetting the env.
+        self._old = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
 
     def tearDown(self):
-        if self._old is not None:
+        if self._old is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
             os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old
 
     def test_refresh_gone_assigns_replacement_never_under(self):
@@ -165,7 +171,12 @@ class GoneMarketReplacementTest(unittest.TestCase):
         self.assertEqual(v["odds"], 1.21)
         self.assertNotIn("corner", v["market"].lower())
         self.assertFalse(v["outcome"].lower().startswith("under"))
-        self.assertEqual(v["pivot_record"]["original_market"],
+        # R19 (15 Dec): a gone non-Under market is a replacement,
+        # not an Under pivot. No pivot_record may be stamped, or
+        # the validator fails a truthful board.
+        self.assertFalse(v["pivoted"])
+        self.assertNotIn("pivot_record", v)
+        self.assertEqual(v["replacement_record"]["original_market"],
                          "Over/Under Over 0.5")
         self.assertIsNone(v["no_bet_reason_code"])
         # R25-verifiable structured basis carried from the fixture.
@@ -195,11 +206,17 @@ class GoneMarketReplacementTest(unittest.TestCase):
 
 class CornersFlagOffSlipsTest(unittest.TestCase):
     def setUp(self):
-        self._old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT made
+        # corners default ON; flag-OFF behaviour is pinned with
+        # the explicit kill switch, not by unsetting the env.
+        self._old = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
         self.cfg = slip_builder.load_config()
 
     def tearDown(self):
-        if self._old is not None:
+        if self._old is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
             os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old
 
     def _verdict(self, i, market, outcome, family, odds=1.50):
@@ -250,12 +267,19 @@ class CornersFlagOffSlipsTest(unittest.TestCase):
                           "corners", odds=1.90)
         self.assertEqual(slip_builder.eligibility(v, self.cfg),
                          (False, "corners_flag_off"))
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT: flag ON
+        # alone releases corners (booked); no proof record needed.
+        # Unset env is default ON too.
         os.environ["GOAT_BATCHC_CORNERS_NB"] = "1"
         try:
             self.assertTrue(
                 slip_builder.eligibility(v, self.cfg)[0])
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+            self.assertTrue(
+                slip_builder.eligibility(v, self.cfg)[0])
         finally:
             os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+            os.environ.pop("GOAT_CORNERS_PROOF_FILE", None)
 
 
 if __name__ == "__main__":

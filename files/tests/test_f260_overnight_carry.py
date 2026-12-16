@@ -46,7 +46,11 @@ def early_leg(i, odds=1.50):
             "market_id": "11", "specifier": "", "outcome": "Home",
             "odds": odds, "confidence": 90, "raw_prob": 86.6,
             "raw_edge": 24.4, "combined_score": 91.92,
-            "pivoted": False, "thin_data": False}
+            "pivoted": False, "thin_data": False,
+            # Slice A proof fields, derived from confidence/odds:
+            # carried legs must pass the same parity gate.
+            "c_hat": 90.0, "confidence_calibrated": 90.0,
+            "ev_value": 35.0, "lb_chance": 0.85, "lb_ev": 0.275}
 
 
 class TestOvernightCarry(unittest.TestCase):

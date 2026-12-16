@@ -51,6 +51,7 @@ above the old implied-30% slip-anchor line, and estimation-error research
 estimated probabilities) supports treating a >25-point claimed raw edge
 as an error, not value. See the PR description for sources.
 """
+import copy
 import json
 import os
 try:
@@ -344,6 +345,14 @@ def _cand_fields(c):
         "p_win": _num(c.get("ev_p_win", c.get("p_win", c.get("p_win_side")))),
         "p_draw": _num(c.get("ev_p_draw", c.get("p_draw"))),
         "odds_check": c.get("odds_check"),
+        # 15 Dec final board R22: best_line candidates carry a full
+        # score_breakdown/combined_score; dropping them here shipped
+        # replacements with combined_score null.
+        "score_breakdown": c.get("score_breakdown")
+        or (score.get("breakdown") if isinstance(score, dict)
+            else None),
+        "combined_score": _num(c.get("combined_score",
+                                     c.get("combined"))),
         "eligible": c.get("eligible"),
         "story_aligned": c.get("story_aligned"),
         # F-351: an Under outcome ("Under 2.5") is Under-direction
@@ -703,6 +712,25 @@ def reason_mismatches(verdicts):
             if severity == "FAIL"]
 
 
+def _prob_truth_violations(v):
+    """Structural probability-truth defects (c_hat 0 etc.) that a
+    label can never ship; empty when coherence_gate is absent and
+    c_hat is positive or unrecorded."""
+    if coherence_gate is not None:
+        return coherence_gate.probability_truth_violations(v)
+    c_hat = _num(v.get("c_hat"))
+    return ["c_hat_zero_shipped"] if c_hat is not None \
+        and c_hat <= 0 else []
+
+
+def _is_under_market(market, outcome):
+    m, o = str(market or ""), str(outcome or "")
+    return ("Or Under" in m or "Or Under" in o
+            or o.strip().lower().startswith("under")
+            or ("Both Halves Under" in m and o == "Yes")
+            or ("Both Halves Over" in m and o == "No"))
+
+
 def _swap_to(v, c, violations, reason=None):
     old = "%s %s conf %s" % (v.get("market"), v.get("outcome"),
                              v.get("confidence"))
@@ -710,6 +738,13 @@ def _swap_to(v, c, violations, reason=None):
     v["market_family"], v["odds"] = c["family"], c["odds"]
     v["specifier"] = c["specifier"]
     v["confidence"] = c["confidence"]
+    # The score belongs to the candidate market, not the fixture:
+    # move it with the swap or R22 judges the old pick's breakdown
+    # (or a {"data": ...} stub) against the new pick.
+    if isinstance(c.get("score_breakdown"), dict):
+        v["score_breakdown"] = dict(c["score_breakdown"])
+    if c.get("combined_score") is not None:
+        v["combined_score"] = c["combined_score"]
     v["value_edge"] = c["value_edge"]
     v["raw_edge"] = c["raw_edge"]
     if c["implied_prob"] is not None:
@@ -764,8 +799,23 @@ def _swap_to(v, c, violations, reason=None):
     # Odds check belongs to a market, not a fixture: never inherit
     # the gated pick's check for the rescue market. Pipeline must
     # refresh final selections after gating, then re-gate.
-    if c.get("odds_check"):
-        v["odds_check"] = c["odds_check"]
+    # R32 (16 Dec 2026): a swap keeps the snapshot stamp only when
+    # the candidate check proves this exact market/outcome/price
+    # came from that snapshot. Any other swapped price is stale
+    # until one fresh snapshot reprices the promoted board, so it
+    # drops the stamp and marks needs_odds_refresh; stamping the
+    # old snapshot id on it withheld the board (124 mismatches).
+    _snap = v.get("odds_snapshot_id")
+    _coc = c.get("odds_check") if isinstance(
+        c.get("odds_check"), dict) else None
+    _snap_proven = bool(
+        _snap and _coc and _coc.get("snapshot_id") == _snap
+        and _coc.get("market") == c["market"]
+        and _coc.get("outcome") == c["outcome"]
+        and _num(_coc.get("book_odds")) is not None
+        and abs(_num(_coc.get("book_odds")) - _num(c["odds"])) < 1e-9)
+    if _coc:
+        v["odds_check"] = dict(_coc)
         if data_honesty is not None:
             age = data_honesty.odds_age_hours(v)
             v["odds_age_hours"] = None if age is None else round(age, 2)
@@ -775,7 +825,10 @@ def _swap_to(v, c, violations, reason=None):
         # Candidate odds are priced from the same inventory
         # retrieval as the gated pick, so the timestamp is truthful
         # for the rescue market; book_odds/market move to candidate.
+        # The snapshot id is not: it priced the gated pick, not
+        # this candidate.
         oc = dict(v["odds_check"])
+        oc.pop("snapshot_id", None)
         oc.setdefault("checked_at", v.get("odds_retrieved_at"))
         oc.update({"market": c["market"], "outcome": c["outcome"],
                    "book_odds": c["odds"], "checked": True})
@@ -786,8 +839,12 @@ def _swap_to(v, c, violations, reason=None):
     else:
         v.pop("odds_check", None)
         v["odds_age_hours"] = None
-        # F-346: no needs_odds_refresh deferral; acquired day odds
-        # ship, booking live-verifies gone/buffer only.
+    if _snap_proven:
+        v.pop("needs_odds_refresh", None)
+    elif _snap:
+        v["needs_odds_refresh"] = True
+        v.pop("odds_snapshot_id", None)
+        v.pop("odds_snapshot_carried", None)
     if coherence_gate is not None:
         coherence_gate.normalise(v)
     if c["market_id"] is not None:
@@ -837,6 +894,12 @@ def _no_market_or_data(v, cand_record=None):
         return "srl"
     if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
         return "kicked_off"
+    if v.get("no_bet_reason_code") == "no_markets":
+        # A fresh odds check proved the shipped market and every
+        # replacement gone (refresh mark_gone). Resurrecting from
+        # stale best_lines loops refresh/regate forever with
+        # needs_odds_refresh pending (15 Dec Barrow/Salisbury).
+        return "no_markets"
     # D-42 hard gate (15 Dec): a thin non-senior fixture stays
     # NO_BET. F-348 every-fixture assignment must not resurrect it
     # (15 Dec final board: 3 D-42 fixtures came back as selections
@@ -857,6 +920,32 @@ def _no_market_or_data(v, cand_record=None):
     return None
 
 
+# C-plus NO_BET contract (validate_board R21): a fixture may remain
+# NO_BET only for these exceptions. Gate causes (coherence_gate,
+# data_honesty_gate, edge_quarantine, no_value, ...) are labels on a
+# selection, never a no_bet_reason_code -- emitting one failed
+# an-rule21 on 12 Dec 2026 (coherence_gate). The cause is preserved
+# in gated_reason_code for audit; the code is the exception.
+CPLUS_NO_BET_CODES = frozenset({
+    "kicked_off", "buffer", "no_markets", "srl", "no_data",
+    "data_void"})
+
+
+def _cplus_no_bet_code(v, cand_record, gate_code):
+    """Exception code for a NO_BET, or None if no exception applies
+    (markets + data present: the fixture must carry a labelled
+    selection, so an invalid code stays loud for the validator
+    instead of being papered over with a false exception)."""
+    if gate_code in CPLUS_NO_BET_CODES:
+        return gate_code
+    exc = _no_market_or_data(v, cand_record)
+    if exc is None:
+        return None
+    if exc == "kicked_off" and v.get("no_bet_reason_code") == "buffer":
+        return "buffer"
+    return exc
+
+
 def _label_selection(v, violations):
     """F-348 (Peter, 12 Dec): every analysed fixture with markets
     and data carries its best story-aligned market. Gates are
@@ -874,14 +963,38 @@ def _label_selection(v, violations):
     # (validator R22); a swapped market must not keep stale score.
     _bd = v.get("score_breakdown")
     if isinstance(_bd, dict):
+        # Components describe the shipped pick at its current
+        # price: confidence/edge move when refresh reprices it.
+        if _num(v.get("confidence")) is not None:
+            _bd["confidence"] = round(_num(v.get("confidence")), 1)
+        if _num(v.get("value_edge")) is not None:
+            try:
+                import goat_scoring as _gs_edge
+                _bd["edge"] = round(
+                    _gs_edge.edge_component(
+                        _num(v.get("value_edge"))), 1)
+            except Exception:
+                pass
         _parts = [_num(_bd.get(k)) for k in
                   ("edge", "confidence", "data", "lowvar", "news")]
         if all(x is not None for x in _parts):
-            try:
-                import goat_scoring as _gs
-                _w = _gs.combined_weights()
-            except Exception:
-                _w = (0.40, 0.20, 0.15, 0.15, 0.10)
+            # F-354: stamped weights win over the shell env -- a
+            # regate without GOAT_PHASE7_OBJECTIVE must not rewrite
+            # a Phase-7 total (LowVar 0.00) with OFF weights and
+            # fail validator R22 (14 Dec 2026 revised rerun).
+            _sw = _bd.get("weights") if isinstance(
+                _bd.get("weights"), dict) else None
+            if _sw and all(isinstance(_sw.get(k), (int, float))
+                           for k in ("edge", "confidence", "data",
+                                     "lowvar", "news")):
+                _w = tuple(_sw[k] for k in (
+                    "edge", "confidence", "data", "lowvar", "news"))
+            else:
+                try:
+                    import goat_scoring as _gs
+                    _w = _gs.combined_weights()
+                except Exception:
+                    _w = (0.40, 0.20, 0.15, 0.15, 0.10)
             _total = round(sum(a*b for a, b in zip(_w, _parts)), 2)
             _bd["total"] = _total
             v["combined_score"] = _total
@@ -893,6 +1006,7 @@ def _label_selection(v, violations):
     v["no_bet_bucket"] = None
     v["no_bet_reason"] = None
     v["no_bet_reason_code"] = None
+    v["gated_reason_code"] = None
     # F-351: rationale + decision_reason regenerated from the
     # final assigned fields (assigned market, current data date,
     # THIN wording iff thin flag, final numbers). The upstream
@@ -985,10 +1099,14 @@ def _record_fallthrough(report, v):
 
 
 def _corners_flag_on():
-    """Corners NB flag (corners_pricing.enabled is the definition;
-    env read here so the gate never crashes on a missing sibling)."""
-    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
-        in ("1", "true", "yes")
+    """Corners slip gate: corners_pricing.slip_allowed is the one
+    definition (flag ON and recorded proof bar passing; env flag
+    alone slips nothing). Missing sibling fails closed."""
+    try:
+        import corners_pricing
+        return corners_pricing.slip_allowed()
+    except Exception:  # noqa: BLE001 gate fails closed
+        return False
 
 
 def _is_corners_candidate(c):
@@ -1269,41 +1387,101 @@ def assign_replacement(v, price_fn=None, market_gone=False):
             _raw = (c.get("raw_prob") or 0) / 100.0
             _out = (c.get("outcome") or "").strip()
             _fam = (c.get("family") or "").lower()
-            _consistent = False
+            # Stored p_win is the selected side's win probability
+            # on the shipped pick, not always P(home): a DC X2
+            # verdict carries p_win=P(away). The candidate raw
+            # prob decides which reading is consistent, and the
+            # stamped split uses validator semantics (p_win is
+            # P(home) for 1X, P(away) for X2, the selected side
+            # for DNB). Assuming P(home) stranded the Dinamo U19
+            # resurrection as a false nonsenior_thin no-bet at
+            # Data 55 (16 Dec 2026, validator R21).
+            _stamp = None
             if _pw is not None and _pd is not None and _raw:
+                _other = 1.0 - _pw - _pd
                 if _out in ("Home or Away", "12"):
-                    _consistent = abs((1 - _pd) - _raw) < 0.02
+                    if abs((1 - _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
                 elif _out in ("Home or Draw", "1X"):
-                    _consistent = abs((_pw + _pd) - _raw) < 0.02
+                    if abs((_pw + _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
+                    elif abs((1 - _pw) - _raw) < 0.02 and _other > 0:
+                        _stamp = (round(_other, 4), _pd)
                 elif _out in ("Draw or Away", "X2"):
-                    _consistent = abs((1 - _pw) - _raw) < 0.02
-                elif _fam == "draw_no_bet" and _out == "Home":
-                    _consistent = abs(_pw / (1 - _pd) - _raw) < 0.02 \
-                        if _pd < 1 else False
-                elif _fam == "draw_no_bet" and _out == "Away":
-                    _consistent = abs(
-                        (1 - _pw - _pd) / (1 - _pd) - _raw) < 0.02 \
-                        if _pd < 1 else False
-            if _consistent:
+                    if abs((_pw + _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
+                    elif abs((1 - _pw) - _raw) < 0.02 and _other > 0:
+                        _stamp = (round(_other, 4), _pd)
+                elif _fam == "draw_no_bet" and _out in ("Home",
+                                                         "Away"):
+                    if _pd < 1 and abs(
+                            _pw / (1 - _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
+                    elif _pd < 1 and _other > 0 and abs(
+                            _other / (1 - _pd) - _raw) < 0.02:
+                        _stamp = (round(_other, 4), _pd)
+            if _stamp is not None:
                 c = dict(c)
-                c["p_win"], c["p_draw"] = _pw, _pd
+                c["p_win"], c["p_draw"] = _stamp
             elif _fam in ("double_chance", "draw_no_bet"):
                 continue  # R25-unverifiable DC/DNB: not assignable
+        _snapshot = copy.deepcopy(v)
         _swap_to(v, c, ["odds_check_gate_replacement"],
                  reason="shipped market gone at fresh odds check; "
                         "replacement assigned (C-plus)")
         v["verdict"] = "SELECTION"
-        v["pivoted"] = True
-        v["pivot_record"] = {
-            "original_market": "%s %s" % (gone.get("market"),
-                                          gone.get("outcome")),
-            "pivoted_to": "%s %s" % (v.get("market"),
-                                     v.get("outcome")),
-            "reason": "shipped market no longer offered at fresh "
-                      "odds check; best story-aligned / "
-                      "penalty-ranked replacement assigned, "
-                      "never Under (C-plus)"}
+        # R19 (15 Dec final board): a gone-market replacement is
+        # an Under pivot only when the gone market was itself
+        # Under-direction. Recording every replacement as a pivot
+        # (original "None None" on upstream no-bets, a non-Under
+        # original on gone markets) FAILed R19 on truthful boards.
+        _prior_pivot = _snapshot.get("pivot_record") or {}
+        _gone_label = ("%s %s" % (gone.get("market"),
+                                  gone.get("outcome"))
+                       if gone.get("market") else None)
+        if _prior_pivot.get("original_under_market"):
+            v["pivoted"] = True
+            v["pivot_record"] = _prior_pivot
+        elif _gone_label and _is_under_market(
+                gone.get("market"), gone.get("outcome")):
+            v["pivoted"] = True
+            v["pivot_record"] = {
+                "original_under_market": _gone_label,
+                "pivoted_to": "%s %s" % (v.get("market"),
+                                         v.get("outcome")),
+                "reason": "shipped Under market no longer offered "
+                          "at fresh odds check; best story-aligned "
+                          "/ penalty-ranked non-Under replacement "
+                          "assigned (C-plus)"}
+        else:
+            v["pivoted"] = False
+            v.pop("pivot_record", None)
+            v["replacement_record"] = {
+                "original_market": _gone_label,
+                "replaced_with": "%s %s" % (v.get("market"),
+                                            v.get("outcome")),
+                "reason": "shipped market no longer offered at "
+                          "fresh odds check; best story-aligned / "
+                          "penalty-ranked replacement assigned, "
+                          "never Under (C-plus)"
+                          if _gone_label else
+                          "upstream no-bet with markets and data; "
+                          "best story-aligned / penalty-ranked "
+                          "market assigned, never Under (C-plus)"}
+        if price_fn is None:
+            # Priced from the recorded best_line, not a fresh
+            # snapshot: the board must reprice this leg in the
+            # current snapshot before slips or booking (R32).
+            v["needs_odds_refresh"] = True
+            v.pop("odds_snapshot_id", None)
+            v.pop("odds_snapshot_carried", None)
         _label_selection(v, selection_violations(v))
+        if _prob_truth_violations(v):
+            # c_hat 0 / probability-truth defects never ship, even
+            # labelled (15 Dec Zaragoza): try the next candidate.
+            v.clear()
+            v.update(_snapshot)
+            continue
         _was_runner = (c.get("market"), c.get("outcome")) == _ru_key \
             and bool(_ru.get("market"))
         stamp_two_picks(v)
@@ -1352,7 +1530,7 @@ def _replace_or_shadow_corners(v, cand_record, counts):
         return True
     v["corners_shadow"] = True
     v["corners_shadow_reason"] = (
-        "corners flag OFF (GOAT_BATCHC_CORNERS_NB): shadow only, "
+        "corners flag OFF or proof bar unrecorded/unmet: shadow only, "
         "no non-corners market priced; never a slip leg")
     counts["corners_shadow"] = counts.get("corners_shadow", 0) + 1
     return False
@@ -1543,9 +1721,27 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                             _swap_to(v, _best, _orig_violations)
                             violations = selection_violations(v)
                             _record_fallthrough(report, v)
-                    _label_selection(v, violations)
-                    counts["labelled_selections"] = counts.get(
-                        "labelled_selections", 0) + 1
+                    if _prob_truth_violations(v):
+                        # Probability truth is structural: never
+                        # label-ship c_hat 0 (15 Dec Zaragoza was
+                        # promoted by the self-check, then the
+                        # post-gate withheld the board). Strip to
+                        # NO_BET; the resurrection below assigns
+                        # the best clean market or none.
+                        _strip_pick(v)
+                        v["no_bet_reason_code"] = "no_data"
+                        v["no_bet_bucket"] = "no_data"
+                        v["no_bet_reason"] = (
+                            "No bet (no_data): every assigned "
+                            "market carried a probability-truth "
+                            "defect (c_hat 0) and no clean "
+                            "replacement market is priced.")
+                        counts["prob_truth_stripped"] = counts.get(
+                            "prob_truth_stripped", 0) + 1
+                    else:
+                        _label_selection(v, violations)
+                        counts["labelled_selections"] = counts.get(
+                            "labelled_selections", 0) + 1
                     violations = []
                 if violations:
                     pick = {"eventId": v.get("eventId"),
@@ -1625,6 +1821,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                 % (_fmt(_num(v.get("confidence"))),
                                    CONFIDENCE_FLOOR))
                         bucket, code = "longshot_watch", "longshot_watch"
+                    _exc_code = _cplus_no_bet_code(v, cand_record, code)
+                    if _exc_code is not None and _exc_code != code:
+                        v["gated_reason_code"] = code
+                        code = _exc_code
+                        if code in BUCKETS:
+                            bucket = code
                     _strip_pick(v)
                     v["no_bet_reason_code"] = code
                     v["no_bet_reason"] = None
@@ -1665,16 +1867,23 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             # F-348: upstream No bet with markets+data gets its best
             # story-aligned market assigned, gate-labelled.
             _best = best_aligned_candidate(v, cand_record) or best_aligned_candidate(v, cand_record, require_aligned=False)
+            _assigned = False
             if _best is not None:
+                _snap_nb = copy.deepcopy(v)
                 v["verdict"] = "SELECTION"
                 _swap_to(v, _best, ["upstream_no_bet_market_assigned"])
                 _label_selection(
                     v, selection_violations(v)
                     or ["upstream_no_bet_market_assigned"])
-                counts["labelled_selections"] = counts.get(
-                    "labelled_selections", 0) + 1
-                counts["selections_after"] += 1
-            elif assign_replacement(v):
+                if _prob_truth_violations(v):
+                    v.clear()
+                    v.update(_snap_nb)
+                else:
+                    _assigned = True
+                    counts["labelled_selections"] = counts.get(
+                        "labelled_selections", 0) + 1
+                    counts["selections_after"] += 1
+            if not _assigned and assign_replacement(v):
                 # Gone shipped market / upstream no-bet with priced
                 # best_lines but no candidate record (refresh
                 # regate): assign, never strand as odds_check_gate.
@@ -1703,6 +1912,15 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 if code in (None, "no_positive_edge", "data_void",
                             "d42_non_senior", "d42_no_story"):
                     v["no_bet_reason_code"] = bucket
+            # C-plus code contract: gate/bucket causes never ship as
+            # no_bet_reason_code when an exception applies (12 Dec
+            # coherence_gate an-rule21 FAIL); cause kept for audit.
+            _gate_code = v.get("no_bet_reason_code")
+            _exc_code = _cplus_no_bet_code(v, cand_record, _gate_code)
+            if _exc_code is not None and _exc_code != _gate_code:
+                if _gate_code:
+                    v["gated_reason_code"] = _gate_code
+                v["no_bet_reason_code"] = _exc_code
             if v.get("market") is not None \
                     or v.get("confidence") is not None:
                 _strip_pick(v)
