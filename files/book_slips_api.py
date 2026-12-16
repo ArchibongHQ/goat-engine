@@ -1427,6 +1427,10 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     # run can verify the market binding even for a leg that is
     # dropped on kickoff; the kickoff reason still takes precedence
     # for the reported drop reason.
+    # Oracle exact-bind identity: (market name, specifier, outcome)
+    # is the identity; market_id is analysis-time metadata that
+    # SportyBet reassigns between inventory and booking
+    # (Handicap 20/29/14 analysed, 16 bound).
     want_mid = str(leg.get("market_id") or "")
     want_spec = leg.get("specifier")
     if want_spec is None:
@@ -1471,11 +1475,18 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
             if live_outcome is not None:
                 live_market = m
                 break
-    if live_market is None and _parse_specifier_line(want_spec)[0] == "hcp":
+    if live_market is None:
+        # Tier 2 for EVERY family (Oracle resolveBookAs): the exact
+        # product (name + specifier + outcome) under a corrected id
+        # binds; two or more exact products is ambiguous, never a
+        # guess; none is BOOK_AS_NOT_OFFERED, never a close match.
         exact = [m for m in markets
                  if str(m.get("name") or "") == want_name
                  and str(m.get("specifier") or "") == str(want_spec or "")
                  and _outcome_of(m) is not None]
+        if len(exact) > 1:
+            return None, (kickoff_reason if not kickoff_ok
+                          else "ambiguous"), audit
         if len(exact) == 1:
             live_market = exact[0]
             live_outcome = _outcome_of(live_market)

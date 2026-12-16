@@ -498,8 +498,11 @@ class TestBookVerify(ChecklistCase):
                          items["book-verify"]["evidence"])
 
     def test_triple_mismatch_fails(self):
+        # Test-change-reason: identity is name+specifier+outcome
+        # (Oracle rule); an id-only change is the same product.
+        # Mutate the specifier, a real triple difference.
         b = self.booking_for([dict(self.vs[0])])
-        b["slips"]["top_10"]["booked_legs"][0]["bound_market_id"] = "999"
+        b["slips"]["top_10"]["booked_legs"][0]["bound_specifier"] = "total=9.5"
         self.booking = b
         code, items = self.check()
         self.assertEqual(items["book-verify"]["status"], "FAIL")
