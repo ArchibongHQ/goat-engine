@@ -69,6 +69,7 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "outcome": outcome, "odds": odds,
         "raw_prob": raw_prob, "combined_score": combined,
         "confidence": confidence, "c_hat": 92.0, "lb_ev": 0.05, "value_edge": edge,
+        "ev_value": round(92.0 * odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
         "score_breakdown": {"edge": edge},
         "thin_data": thin, "early_pass_done": early,
         "pivoted": False, "original_under_market": None,

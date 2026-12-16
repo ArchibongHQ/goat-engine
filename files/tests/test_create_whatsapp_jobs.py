@@ -54,7 +54,7 @@ class JobsCase(unittest.TestCase):
         # Slice 3: delivery requires a checklist with no blocking
         # FAIL/PENDING (cosmetic disclosed, never withholding).
         with open(os.path.join(self.run, "checklist.json"), "w") as f:
-            json.dump({"items": [
+            json.dump({"validator_exit": 0, "items": [
                 {"id": "book-verify", "blocking": True,
                  "status": "PASS"},
                 {"id": "rep-deliver", "blocking": True,

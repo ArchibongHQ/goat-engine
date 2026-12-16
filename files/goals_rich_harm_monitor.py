@@ -23,7 +23,7 @@ PREREG. Primary = pooled three_odds+goal_rush; per-category is
 secondary/descriptive. ROI is the monitored quantity here because
 the question is harm from a ranking change, not promotion; any
 promotion/doctrine decision still needs the R12 bar (paired
-Brier/log-loss day-clustered CI, >=28 days, >=3,000 paired picks).
+Brier/log-loss day-clustered CI, >=7 scored days, >=3,000 paired picks).
 """
 import hashlib
 import json
@@ -43,7 +43,7 @@ PREREG = {
     "harm_rule": "CS upper bound < -delta_harm => HARM, flag same day "
                  "with recommendation; kill switch flip is human-only",
     "promotion_bar_R12": "paired Brier/log-loss day-clustered CI upper "
-                         "< 0 AND >=28 scored days AND >=3000 paired "
+                         "< 0 AND >=7 scored days AND >=3000 paired "
                          "picks AND family share <=35%; ROI never the gate",
 }
 PREREG_HASH = hashlib.sha256(

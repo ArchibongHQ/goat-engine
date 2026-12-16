@@ -44,6 +44,11 @@ def main():
     chat_id = st.load_chat_id(args.chat_id)
     run_date = args.run_date or st.today_wat()
     ledger = args.ledger or dl.DEFAULT_LEDGER_PATH
+    try:
+        st.validate_artifact_family(args.artifact, args.file)
+    except st.TelegramError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     try:
         size = os.path.getsize(args.file)
@@ -69,7 +74,9 @@ def main():
         print("delivery ledger refuses send: %s" % reason, file=sys.stderr)
         return 2
 
-    dl.record_intent(ledger, run_date, args.artifact, chat_id)
+    proof = dl.proof_for_file(args.file, caption)
+    dl.record_intent(ledger, run_date, args.artifact, chat_id,
+                     content=proof)
     fields = ["--form-string", "chat_id=%d" % chat_id,
               "-F", "document=@%s" % args.file]
     if caption:
@@ -79,11 +86,12 @@ def main():
     except st.TelegramError as exc:
         dl.record_result(ledger, key, ok=False, http_code=exc.http_code,
                          error_code=exc.error_code, kind=exc.kind,
-                         error=str(exc))
+                         error=str(exc), content=proof)
         print("Telegram send failed: %s" % exc, file=sys.stderr)
         return 1
     message_id = st._result_message_id(result)
-    status = dl.record_result(ledger, key, ok=True, message_id=message_id)
+    status = dl.record_result(ledger, key, ok=True,
+                              message_id=message_id, content=proof)
     print("sent document %s (%d bytes) as message_id %s"
           % (os.path.basename(args.file), size, message_id))
     if status == dl.AMBIGUOUS:

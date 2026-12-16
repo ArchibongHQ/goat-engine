@@ -348,18 +348,41 @@ def main():
             print(f"  leg skipped: {eid} — {reason}")
 
     for name, s in cats:
-        if name in journal["slips"] and not args.force:
-            results[name] = {"status": "skipped_journaled",
+        _journaled = journal["slips"].get(name) or {}
+        if name in journal["slips"] and (
+                not args.force
+                or _journaled.get("status") == "ambiguous"):
+            # Slice C item 6: ambiguous is never retried, --force
+            # included; retry needs Peter's decision.
+            results[name] = {"status": (
+                "ambiguous" if _journaled.get("status") == "ambiguous"
+                else "skipped_journaled"),
                              "code": journal["slips"][name].get("code"),
-                             "note": "already journaled; use --force to deliberately re-book"}
+                             "note": ("ambiguous journal entry; not retried without Peter's decision"
+                                      if _journaled.get("status") == "ambiguous"
+                                      else "already journaled; use --force to deliberately re-book")}
             booking["slips"][name] = results[name]
             continue
         sels, dropped = [], []
         for lg in s["legs"]:
             sel, reason = bound[lg["eventId"]]
             if sel is None:
-                dropped.append({"eventId": lg["eventId"], "match": f"{lg['home']} v {lg['away']}",
-                                "market": lg["market"], "outcome": lg["outcome"], "reason": reason})
+                dropped.append({
+                    "eventId": lg["eventId"],
+                    "match": f"{lg['home']} v {lg['away']}",
+                    "market": lg["market"], "outcome": lg["outcome"],
+                    "market_id": lg.get("market_id"),
+                    "specifier": lg.get("specifier"),
+                    "reason": reason, "stage": "bind",
+                    "analysed_kickoff_wat": lg.get("kickoff_wat"),
+                    "live_estimate_start_time": None,
+                    "live_estimate_start_time_ms": None,
+                    # This booker never re-checks not-offered.
+                    "not_offered_rechecked": False,
+                    "minutes_to_kickoff": None,
+                    "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
+                    "match_status": None,
+                    "not_offered_first_reason": None})
             else:
                 sels.append(sel)
         if not sels:

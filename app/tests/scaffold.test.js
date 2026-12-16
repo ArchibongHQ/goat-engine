@@ -43,9 +43,10 @@ test('core-types: tiers and 18+ gate requirement recorded (P1-02/P1-03)', async 
   for (const s of core.COUNSEL_SLOTS) assert.match(s, /\[COUNSEL:/);
 });
 
-test('no forbidden terms, no deploy workflow, CI authored path-filtered', () => {
+test('no forbidden terms, no deploy workflow, CI manual-only local gate', () => {
   const ci = readFileSync(join(appRoot, '..', '.github/workflows/app-ci.yml'), 'utf8');
-  assert.match(ci, /app\/\*\*/);
+  assert.match(ci, /workflow_dispatch/);
+  assert.doesNotMatch(ci, /push:|pull_request:/);
   assert.doesNotMatch(ci, /deploy|pages/i);
   assert.doesNotMatch(read('README.md'), new RegExp('jar'+'vis','i'));
 });

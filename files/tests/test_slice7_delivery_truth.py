@@ -156,7 +156,7 @@ class ChecklistWithholdTest(unittest.TestCase):
         return run
 
     def _checklist(self, fp):
-        return {"items": [
+        return {"validator_exit": 0, "items": [
             {"id": "rep-deliver", "blocking": True,
              "status": "PENDING", "title": "deliver", "rule": "r",
              "evidence": ""},
@@ -250,10 +250,12 @@ class DirectiveTraceTest(unittest.TestCase):
         self.assertIn("D-CHECKLIST-WITHHOLD-2026-12-15", ids)
         report = gate.trace(register, {
             "slips": {}, "board": {"verdicts": [{}]},
-            "pool": [], "writing_scan_report": "prose clean",
+            "pool": [{"eventId": "1"}],
+            "writing_scan_report": "writing-scan: prose clean",
             "delivery_completeness": {"ok": True, "missing": []},
             "checklist": {"board_fingerprint": {
-                "verdicts": {"sha256": "a" * 64}}}})
+                "verdicts": {"sha256": "a" * 64},
+                "slips": {"sha256": "b" * 64}}}})
         mine = {k: report["directives"][k] for k in (
             "D-DELIVERY-TRUTH-2026-12-15",
             "D-CHECKLIST-WITHHOLD-2026-12-15")}

@@ -1,0 +1,1 @@
+{"description":"GOAT AI admin UI, local beta placeholder. No dependencies.","name":"goat-admin-ui","private":true,"scripts":{"start":"node server.mjs","test":"node --test"},"type":"module","version":"0.1.0"}

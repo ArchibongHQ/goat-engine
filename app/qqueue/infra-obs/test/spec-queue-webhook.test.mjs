@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { validateHostSpec, validateCiImages, previewName, previewExpired, checkSupplyChain, checkEdgeChecklist, betaBlockers, HOST_SPEC } from "../src/spec.mjs";
+import { JobQueue, drain } from "../src/queue.mjs";
+import { makeWebhookHandler } from "../src/telegram-webhook.mjs";
+import { tierView, buildReadModelRows } from "../src/read-models.mjs";
+
+test("Q64 host spec valid and WAT, inbound ports closed", () => {
+  assert.equal(validateHostSpec().ok, true);
+  assert.equal(validateHostSpec({ ...HOST_SPEC, inboundPorts: [22] }).ok, false);
+  assert.equal(validateHostSpec({ ...HOST_SPEC, timezone: "UTC" }).ok, false);
+});
+
+test("Q65 CI images: digest shape enforced, placeholders named", () => {
+  const r = validateCiImages();
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.placeholders, ["node-ci", "postgres-ci"]);
+  assert.equal(validateCiImages([{ name: "x", image: "x:latest", digest: "sha256:abc" }]).ok, false);
+});
+
+test("Q70 preview naming and expiry", () => {
+  assert.equal(previewName("Feat/Board UI!"), "preview-feat-board-ui");
+  assert.equal(previewExpired("2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z"), true);
+  assert.equal(previewExpired("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z"), false);
+});
+
+test("Q71 supply chain gate and Q72 edge checklist report gaps", () => {
+  assert.equal(checkSupplyChain({}).ok, false);
+  const full = Object.fromEntries(["lockfile-committed", "actions-pinned-by-sha", "images-pinned-by-digest", "sbom-generated", "dependency-scan-clean-or-waived", "no-install-scripts-from-untrusted-packages", "no-pull-request-target-untrusted", "minimal-ci-permissions-oidc-short-lived", "min-package-age-7d-lifecycle-scripts-off", "secret-scan-and-image-scan-blocking", "patch-sla-critical-24h-high-7d", "blue-green-health-gated-auto-rollback", "expand-migrate-contract-migrations"].map((k) => [k, true]));
+  assert.equal(checkSupplyChain(full).ok, true);
+  const edge = checkEdgeChecklist();
+  assert.equal(edge.ok, false);
+  assert.equal(edge.open.length, 13);
+});
+
+test("beta blockers name hosting, digest, tunnel and edge placeholders", () => {
+  const b = betaBlockers().join("\n");
+  assert.match(b, /Q64/); assert.match(b, /Q65/); assert.match(b, /Q66/); assert.match(b, /Q72/);
+});
+
+test("Q68 queue: idempotency, retry backoff, dead letter, drain", async () => {
+  let now = 1000;
+  const q = new JobQueue({ maxAttempts: 2, baseBackoffMs: 100, now: () => now });
+  const a = q.enqueue("send", { n: 1 }, { idempotencyKey: "k1" });
+  const dup = q.enqueue("send", { n: 1 }, { idempotencyKey: "k1" });
+  assert.equal(dup.duplicate, true);
+  assert.equal(dup.job.id, a.job.id);
+  let calls = 0;
+  await drain(q, { send: () => { calls += 1; throw new Error("boom"); } });
+  assert.equal(calls, 1);
+  assert.equal(q.stats().pending, 1); // backed off, not due yet
+  now += 100;
+  await drain(q, { send: () => { calls += 1; throw new Error("boom again"); } });
+  assert.equal(q.stats().dead, 1);
+  assert.equal(q.deadLetters()[0].lastError, "boom again");
+  q.enqueue("ok", {});
+  const r = await drain(q, { ok: () => {} });
+  assert.equal(r.stats.done, 1);
+});
+
+test("Q67 webhook placeholder refuses placeholder secret, dedupes updates", () => {
+  const q = new JobQueue();
+  assert.throws(() => makeWebhookHandler({ queue: q, expectedSecret: "PLACEHOLDER" }), /Secure Vault/);
+  const handle = makeWebhookHandler({ queue: q, expectedSecret: "test-secret" });
+  const headers = { "x-telegram-bot-api-secret-token": "test-secret" };
+  assert.equal(handle({ headers: {}, body: { update_id: 1 } }).status, 401);
+  assert.equal(handle({ headers, body: {} }).status, 400);
+  assert.equal(handle({ headers, body: { update_id: 7 } }).action, "enqueued");
+  assert.equal(handle({ headers, body: { update_id: 7 } }).action, "duplicate-ignored");
+  assert.equal(q.stats().pending, 1);
+});
+
+test("Q69 per-tier read models fence by delay, trial closed", () => {
+  const board = { id: "b1", publishedAt: "2026-12-16T06:00:00Z", picks: [{ id: "p1" }] };
+  assert.equal(tierView(board, "odogwu", "2026-12-16T06:00:00Z").visible, true);
+  assert.equal(tierView(board, "obong_owo", "2026-12-16T06:00:05Z").visible, false);
+  assert.equal(tierView(board, "obong_owo", "2026-12-16T06:00:10Z").visible, true);
+  assert.equal(tierView(board, "jjc", "2026-12-16T06:00:59Z").picks.length, 0);
+  assert.equal(tierView(board, "jjc", "2026-12-16T06:01:00Z").picks.length, 1);
+  assert.equal(tierView(board, "free_trial", "2026-12-16T07:00:00Z").visible, false);
+  assert.throws(() => tierView(board, "nope", "2026-12-16T07:00:00Z"), /unknown tier/);
+  const rows = buildReadModelRows(board);
+  assert.equal(rows.length, 4);
+  assert.equal(rows.find((r) => r.tier === "jjc").releaseAt, "2026-12-16T06:01:00.000Z");
+});

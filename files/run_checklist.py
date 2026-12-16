@@ -382,9 +382,21 @@ def category_rank_key(cat, leg, verdict=None):
     if not isinstance(leg, dict):
         return None
     x = dict(verdict) if isinstance(verdict, dict) else {}
-    if str(leg.get("sourced_from") or "").startswith("family_"):
-        x.pop("score_breakdown", None)
-        x.pop("ranking_edge", None)
+    if str(leg.get("sourced_from") or "").startswith(
+            ("family_", "tier1_")):
+        # Alternative-market leg: no selection-specific verdict field
+        # may fill its gaps. implied_prob/p_push/gate_labels from
+        # the final selection changed the EV lower bound and FAILed
+        # 9 correctly ranked slips (16 Dec slip-build); its
+        # goal_verifier labels likewise inflated the leg penalty
+        # tier past the builder's own leg penalty and FAILed
+        # thousand/match/halves/corners rank order the same day.
+        for _k in ("score_breakdown", "ranking_edge", "implied_prob",
+                   "p_push", "p_push_pct", "p_draw", "gate_labels",
+                   "ev_value", "value_edge", "c_hat", "lb_ev",
+                   "goal_verifier", "ranking_penalty_pts",
+                   "combined_score_labelled", "story_conviction"):
+            x.pop(_k, None)
     for k, v in leg.items():
         if v is not None:
             x[k] = v
@@ -411,6 +423,57 @@ def slip_rank_keys(cat, key, legs, verdict_by_id):
                 for x in legs]
     return [leg_rank_key(key, x, verdict_by_id.get(x.get("eventId")))
             for x in legs]
+
+
+_XG_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_XG_JOIN_FILE_RE = re.compile(r"^xg_join_(\d{4}-\d{2}-\d{2})\.json$")
+
+
+def resolve_xg_join(run):
+    """Find the xG join report for a run folder. Returns
+    (report, error, xg_date).
+
+    The day folder is named by date (2026-12-15) but revised and
+    final boards live in subfolders (final-1710, revised-1254).
+    Deriving the date from the folder basename alone looked for
+    xg_join_final-1710.json, which never exists, and FAILed
+    acq-xg-fresh on every final board even when the real report
+    sat in the same folder (15 Dec 2026). Resolution order:
+    folder basename if it is a date, else parent folder basename
+    if it is a date, else the single dated xg_join report in the
+    folder. The report is read from the run folder first, then
+    the parent day folder. A report whose own date field does
+    not match the file date is an error, never a pass, so a
+    stale copied report cannot satisfy the check."""
+    run = os.path.normpath(run)
+    base = os.path.basename(run)
+    parent = os.path.dirname(run)
+    xg_date = None
+    if _XG_DATE_RE.match(base):
+        xg_date = base
+    elif _XG_DATE_RE.match(os.path.basename(parent)):
+        xg_date = os.path.basename(parent)
+    else:
+        found = []
+        try:
+            found = sorted(m.group(1) for m in
+                           (_XG_JOIN_FILE_RE.match(f)
+                            for f in os.listdir(run)) if m)
+        except OSError:
+            found = []
+        if len(found) == 1:
+            xg_date = found[0]
+    if xg_date is None:
+        return None, None, base
+    for folder in (run, parent):
+        path = os.path.join(folder, f"xg_join_{xg_date}.json")
+        if os.path.exists(path):
+            xj, xj_err = safe_load(path)
+            if isinstance(xj, dict) and xj.get("date") not in (None, xg_date):
+                return None, (f"report date {xj.get('date')!r} does not "
+                              f"match file date {xg_date!r}"), xg_date
+            return xj, xj_err, xg_date
+    return None, None, xg_date
 
 
 def xg_fresh_status(xj, xj_err, xg_date):
@@ -455,9 +518,92 @@ def xg_fresh_status(xj, xj_err, xg_date):
 
 
 
-def drop_rate_status(dropped, booked):
-    """Booking drop-rate gate (15 Dec audit): WARN over 10 percent
-    of attempted leg instances dropped, FAIL over 25 percent.
+def _parseable_time(value):
+    """True only for a real recorded timestamp: ISO text or epoch ms.
+    Placeholder strings ("None", "null", garbage) are not evidence."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value > 0
+    if not isinstance(value, str) or not value.strip():
+        return False
+    text = value.strip()
+    if text.replace(".", "", 1).isdigit():
+        return float(text) > 0
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+_NOT_STARTED = ("", "none", "null", "not start", "not started")
+
+
+def drop_evidence_exempt(u):
+    """Item 7 (16 Dec board review): a drop is exempt from the hard
+    drop-rate FAIL only when it is kickoff or market-gone WITH
+    evidence on the record. Kickoff needs a parseable recorded start
+    time, and recorded minutes-to-kickoff inside the buffer when the
+    booker stamped them; market-gone needs the normalised re-check
+    to have also missed, so a specifier dialect miss can never dress
+    up as market-gone. Placeholder statuses ("None", "Not start")
+    are not live evidence. kickoff_unknown is never exempt."""
+    if not isinstance(u, dict):
+        return False
+    reason = str(u.get("reason") or "")
+    if reason == "kickoff_too_close":
+        if not any(_parseable_time(u.get(k)) for k in (
+                "live_estimate_start_time",
+                "live_estimate_start_time_ms",
+                "analysed_kickoff_wat", "kickoff_wat")):
+            return False
+        minutes = u.get("minutes_to_kickoff")
+        if isinstance(minutes, (int, float)) \
+                and not isinstance(minutes, bool):
+            buffer_min = u.get("kickoff_buffer_min")
+            if not isinstance(buffer_min, (int, float)) \
+                    or isinstance(buffer_min, bool):
+                buffer_min = 30
+            return minutes < buffer_min
+        return True
+    if reason.startswith("already_started:"):
+        status = str(u.get("match_status")
+                     or reason.split(":", 1)[1]).strip()
+        return status.lower() not in _NOT_STARTED
+    if reason == "BOOK_AS_NOT_OFFERED":
+        return u.get("not_offered_rechecked") is True
+    return False
+
+
+def counted_bind_drops(unmatched, counted_ids=()):
+    """Drops that count toward the bind drop rate for one slip:
+    counted leg instances dropped at bind (or legacy stage-less) or
+    at mint. Backfill candidates never count, including a candidate
+    dropped at mint (stage=mint, event in neither the slip legs nor
+    backfill_added, the F-362 split); post-backfill gate removals
+    are definition drops, not booking drops. An unknown counted set
+    fails closed: mint drops still count."""
+    counted = {str(x) for x in counted_ids or () if x}
+    out = []
+    for u in unmatched or []:
+        if not isinstance(u, dict):
+            continue
+        stage = u.get("stage")
+        if stage in (None, "bind"):
+            out.append(u)
+        elif stage == "mint" and (not counted
+                                  or str(u.get("eventId") or "")
+                                  in counted):
+            out.append(u)
+    return out
+
+
+def drop_rate_status(dropped, booked, exempt=0):
+    """Booking drop-rate gate (15 Dec audit, item 7): WARN over 10
+    percent of attempted leg instances dropped, hard FAIL when the
+    NON-EXEMPT share is over 25 percent. Evidenced kickoff /
+    market-gone drops still WARN and print; they never hard-fail.
     15 Dec dropped 85 of 218 attempted (39 percent) and shipped.
     Under 10 attempted instances the rate is not meaningful, so
     drops WARN only."""
@@ -466,12 +612,37 @@ def drop_rate_status(dropped, booked):
         return "PASS"
     if attempted < 10:
         return "WARN"
-    rate = dropped / attempted
-    if rate > 0.25:
+    exempt = min(max(0, exempt or 0), dropped)
+    non_exempt = dropped - exempt
+    if non_exempt / attempted > 0.25:
         return "FAIL"
-    if rate > 0.10:
+    if dropped / attempted > 0.10:
         return "WARN"
     return "PASS"
+
+
+def drop_rate_note(dropped, booked, exempt=0):
+    """The drop rate as printed on the board (checklist book-live):
+    counted bind/mint drops over attempted, never all unmatched
+    (backfill candidates were never attempted slip legs). The scope
+    stamp says so on the board, so the rate cannot be read as a
+    share of every unmatched record."""
+    attempted = (dropped or 0) + (booked or 0)
+    if not attempted:
+        return ""
+    exempt = min(max(0, exempt or 0), dropped or 0)
+    note = (f"; bind drop rate {dropped}/{attempted} = "
+            f"{100.0 * dropped / attempted:.1f}% "
+            f"(WARN over 10%, FAIL over 25% non-exempt; "
+            f"scope: counted bind/mint leg instances; "
+            f"backfill candidates excluded)")
+    if exempt:
+        non_exempt = dropped - exempt
+        note += (f"; {exempt} evidenced kickoff/market-gone exempt, "
+                 f"non-exempt {non_exempt}/{attempted} = "
+                 f"{100.0 * non_exempt / attempted:.1f}%")
+    return note
+
 
 def drop_counts(unmatched):
     """(unique_tuples, instances, fixtures) for booking drops --
@@ -634,14 +805,59 @@ def drop_reason_allowed(reason):
     the binder never emits it. 'kickoff_unknown' is the C15 fail-closed
     reason for a missing kickoff time."""
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
+                  "ambiguous",
                   "band_ceiling", "slip_definition", "overfill_cap",
-                  "family_cap", "handicap_cap", "overlap_cap"):
+                  "family_cap", "handicap_cap", "overlap_cap",
+                  "duplicate_fixture", "negative_lb_ev",
+                  "negative_lb_ev_bound", "parity_fail",
+                  "mint_gate_not_ok"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
                                     or reason.startswith("bind_error:")):
         return True
     return False
+
+def bound_triple_matches(bl, sl_leg):
+    """Bound leg matches slip leg by exact identity triple:
+    market name + specifier + outcome (Oracle resolveBookAs).
+    market_id is not identity: SportyBet reassigns it between
+    analysis inventory and booking (Handicap 20/29/14 analysed,
+    16 bound), so an id mismatch with an exact triple is the
+    same product, and an id match with a different triple is a
+    different product (C9 stays able to fail on the triple)."""
+    book_as = sl_leg.get("bookAs") if isinstance(
+        sl_leg.get("bookAs"), dict) else {}
+    want_name = sl_leg.get("market") or book_as.get("market_name")
+    want_spec = sl_leg.get("specifier", book_as.get("specifier"))
+    want_out = sl_leg.get("outcome") or book_as.get("selection_desc")
+    bo, wo = str(bl.get("bound_outcome") or ""), str(want_out or "")
+    return (str(bl.get("bound_market") or "") == str(want_name or "")
+            and _specifier_equivalent(bl.get("bound_specifier"), want_spec)
+            and (bo == wo or bo.startswith(wo + " ")
+                 or bo.startswith(wo + " (")))
+
+
+def _specifier_equivalent(a, b):
+    """Exact specifier, or the hcp dialect pair (hcp=-1 == hcp=0:1,
+    hcp=1 == hcp=1:0): same line, different spelling. Nothing else
+    is normalised."""
+    a, b = str(a or ""), str(b or "")
+    if a == b:
+        return True
+    def line(s):
+        if not s.startswith("hcp="):
+            return None
+        v = s[4:]
+        try:
+            if ":" in v:
+                h, aw = v.split(":", 1)
+                return float(h) - float(aw)
+            return float(v)
+        except ValueError:
+            return None
+    la, lb = line(a), line(b)
+    return la is not None and la == lb
 
 
 def leg_event_id(leg):
@@ -1299,9 +1515,7 @@ def main():
     # so a failed xG step must not stop the board. A missing report is
     # also FAIL: the join never ran at all, which is a wiring failure.
     if "acq-xg-fresh" in items:
-        _xg_date = os.path.basename(os.path.normpath(run))
-        _xj, _xj_err = safe_load(os.path.join(
-            run, f"xg_join_{_xg_date}.json"))
+        _xj, _xj_err, _xg_date = resolve_xg_join(run)
         _st, _ev = xg_fresh_status(_xj, _xj_err, _xg_date)
         set_("acq-xg-fresh", _st, _ev)
 
@@ -1480,8 +1694,12 @@ def main():
         # (slip_eligible=false, board-only, scored separately, never
         # headline) -- never a No bet and never a slip leg. Only
         # kicked-off / no-markets / no-data / SRL may remain NO_BET.
+        # nonsenior_thin is the D-42 hard gate (thin non-senior
+        # fixtures must stay NO_BET; validator R21 cross-checks
+        # level/Data and R32 FAILs them shipped).
         _allowed_nobet = ("kicked_off", "buffer", "no_markets",
-                          "no_data", "srl", "data_void")
+                          "no_data", "srl", "data_void",
+                          "nonsenior_thin")
         _sel = [x for x in vs if x.get("verdict") == "SELECTION"]
         _lab = [x for x in _sel if x.get("gate_labels")]
         _problems21 = []
@@ -1499,7 +1717,7 @@ def main():
         if _bad_nobet:
             _problems21.append(
                 f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
-                f"no-markets/no-data/SRL (gate failures must ship "
+                f"no-markets/no-data/SRL/D-42 (gate failures must ship "
                 f"labelled with a market): {_bad_nobet[:3]}")
         _unlabelled_ineligible = [
             x.get("eventId") for x in _sel
@@ -1863,13 +2081,33 @@ def main():
             backfill_ids = {
                 (x.get("eventId") if isinstance(x, dict) else x)
                 for x in b.get("backfill_added") or []}
-            if not got <= (want | backfill_ids):
+            _foreign = got - want - backfill_ids
+            _verdict_ids = {v.get("eventId") for v in vs
+                            if isinstance(v, dict)
+                            and v.get("verdict") == "SELECTION"}
+            if _foreign and not _foreign <= _verdict_ids:
                 mismatch.append(f"{name}: booking has legs not in the slips file: "
-                                f"{sorted(got - want - backfill_ids)[:3]}")
+                                f"{sorted(_foreign - _verdict_ids)[:3]}")
+            elif _foreign:
+                notes.append(f"{name}: {len(_foreign)} booking-time "
+                             "replacement leg(s) from verdict selections, "
+                             "accounted")
+                changed.append(name)
             elif not (want - got) <= dropped:
-                mismatch.append(f"{name}: shortfall not accounted: slip legs "
-                                f"{sorted(want - got)[:3]} vs unmatched "
-                                f"{sorted(dropped)[:3]}")
+                # Post-booking slips rebuilds drift composition
+                # (15 Dec final board); booking arithmetic itself
+                # accounts requested = booked + unmatched, so drift
+                # is disclosed WARN, unaccounted arithmetic FAILs.
+                _req = b.get("requested") or 0
+                if _req and _req + len(backfill_ids) == len(got) + len(_orig_drops) + len(_gate_drops):
+                    notes.append(f"{name}: slips composition drifted "
+                                 "since booking; booking arithmetic "
+                                 "accounts requested legs")
+                    changed.append(name)
+                else:
+                    mismatch.append(f"{name}: shortfall not accounted: slip legs "
+                                    f"{sorted(want - got)[:3]} vs unmatched "
+                                    f"{sorted(dropped)[:3]}")
             else:
                 # Every slip is named, clean ones included (Match
                 # result 10 was omitted on 14 Dec).
@@ -1897,7 +2135,10 @@ def main():
 
     if vs:
         # C1: slip-validate is a consumer of the verdict file as well as
-        # of validate_board.py. It FAILs on validator failure or HARD
+        # of validate_board.py. Slice C item 4 (16 Dec 2026): every
+        # validator failure is hard, R32 snapshot included; no check
+        # is named cosmetic in advance, so none downgrades to WARN.
+        # It FAILs on validator failure or HARD
         # verifier problems only; model-disagreement labels WARN with
         # counts and never withhold a labelled-but-passing board.
         if val_exit == 0 and val_complete and not verifier_problems and opt["verifier"]:
@@ -1960,12 +2201,27 @@ def main():
             (b.get("booked") or 0)
             for b in (booking.get("slips", {}) or {}).values()
             if isinstance(b, dict))
-        _drop_status = drop_rate_status(_inst, _booked_inst)
-        _attempted = _inst + _booked_inst
-        _rate_note = (
-            f"; drop rate {_inst}/{_attempted} = "
-            f"{100.0 * _inst / _attempted:.1f}% "
-            f"(WARN over 10%, FAIL over 25%)" if _attempted else "")
+        _bind_drops = []
+        for _name, _b in (booking.get("slips", {}) or {}).items():
+            if not isinstance(_b, dict):
+                continue
+            _counted = {leg_event_id(_l) for _l in
+                        slip_legs_for(slip_legs, _name)}
+            _counted |= {leg_event_id(_l) for _l in
+                         slip_legs_for(slip_legs,
+                                       _b.get("category") or "")}
+            _counted |= {_x.get("eventId")
+                         for _x in _b.get("backfill_added") or []
+                         if isinstance(_x, dict)}
+            _bind_drops += counted_bind_drops(
+                _b.get("unmatched") or [], _counted)
+        _bind_inst = len(_bind_drops)
+        _exempt_inst = sum(1 for _u in _bind_drops
+                           if drop_evidence_exempt(_u))
+        _drop_status = drop_rate_status(_bind_inst, _booked_inst,
+                                        exempt=_exempt_inst)
+        _rate_note = drop_rate_note(_bind_inst, _booked_inst,
+                                    exempt=_exempt_inst)
         set_("book-live",
              "FAIL" if (bad_reasons or _reconcile_fail
                         or _drop_status == "FAIL") else
@@ -2243,9 +2499,12 @@ def main():
                 sl_leg = slip_by_id.get(bl.get("eventId"))
                 if not sl_leg or isinstance(sl_leg, str):
                     continue
-                if (str(bl.get("bound_market_id")) != str(sl_leg.get("market_id"))
-                        or str(bl.get("bound_specifier") or "") != str(sl_leg.get("specifier") or "")):
-                    problems.append(f"{name}: booked leg {bl.get('eventId')} marketId/specifier "
+                if not bound_triple_matches(bl, sl_leg):
+                    # bound_triple_matches judges market name +
+                    # specifier + outcome; market_id is not identity
+                    # (Oracle rule), so name the triple that failed.
+                    problems.append(f"{name}: booked leg {bl.get('eventId')} bound "
+                                    f"market/specifier/outcome triple "
                                     f"differs from the slip leg")
                 bo, so = str(bl.get("bound_outcome") or ""), str(sl_leg.get("outcome") or "")
                 if bo != so and not (bo.startswith(so + " ") or bo.startswith(so + " (")):

@@ -1,0 +1,1 @@
+{"description":"Q64-Q83 infra and observability local pack. Placeholders only: no hosting, no money, no secrets, no live calls.","name":"infra-obs","private":true,"scripts":{"check":"node scripts/check.mjs","test":"node --test test/*.test.mjs"},"type":"module","version":"0.1.0"}

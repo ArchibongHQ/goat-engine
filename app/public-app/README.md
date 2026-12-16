@@ -1,0 +1,76 @@
+# GOAT AI public app (local beta)
+
+The subscriber-facing app, built and tested locally end to end. Vendor
+accounts exist (Clerk, Neon, Paystack, Bachs, Resend, Upstash, Sentry,
+R2, Gemini, DeepSeek); their keys plug in through env at deploy, never
+in code. Until then local placeholders run the same flows. No hosting,
+no domain, no real money, no subscriber data. Deploy later on Hetzner
+Frankfurt with Coolify or Dokploy, after the rebrand name is chosen.
+
+## Run
+
+```bash
+cd app/public-app
+node server.mjs                              # http://127.0.0.1:8788
+GOAT_LOCAL_DB=/tmp/goat-beta-db.json node server.mjs   # persistent local db
+node --test --test-concurrency=1 test/*.test.mjs   # 17 tests
+```
+
+## Beta ready locally
+
+- Account: register (18+ declaration required), sign in, sign out,
+  session tokens stored hashed, passwords scrypt-hashed. Local
+  placeholder for Clerk (`/api/auth/*`).
+- Payments: hosted-checkout shape for Paystack and Bachs, exact plan
+  prices, JJC local rails only and once per 7 days, entitlement granted
+  only by an HMAC-signed webhook, never by a client return. Local
+  simulate-success stands in for the provider webhook and is labelled
+  as such. No money moves (`/api/payments/*`).
+- Database: local JSON-file or in-memory store with users, sessions,
+  checkouts, entitlements and audit tables, mirroring the Neon schema.
+  Placeholder for Neon (`GOAT_LOCAL_DB`).
+- Vendor status: `GET /api/vendors` reports each vendor group as
+  configured or local-placeholder, slot names only, never values.
+- Home: plans with decided prices, chat delays and quotas.
+- Challenge: all five categories daily, one per category, 30-minute
+  lock, 5+ floor, daily, weekly and monthly leaderboards. Empty boards
+  stay empty, no invented winners.
+- Code Hub: compulsory bookmaker, today-only Africa/Lagos, newest
+  first, search, report.
+- Rewards: participation-only earn, streak ladder, redeem catalogue.
+- Dashboard (PRD 8.2): profile, subscription meters with Lagos
+  midnight reset, daily report and slip codes with copy from the local
+  board feed, Feeling Lucky placeholder, history, settings, help, and
+  responsible-betting controls (pause, self-exclude, spend limit, data
+  export, delete account). Pause and self-exclude revoke all sessions
+  (`/api/dashboard/*`, screen at `#dashboard`).
+- Chat: billing checked before AI; entitled tier drives the delay
+  (Free Trial none, JJC 60s, Obong Owo 10s, Odogwu instant). Model
+  answers plug in with the Gemini key at deploy.
+
+## Launch gates remaining
+
+Rebrand name, then logo, CAC registration, Paystack and Bachs live
+keys through Secure Vault, Neon migration and RLS verification, Clerk
+publishable key, domain, hosting, prize fulfilment, board feed wiring.
+Each plugs into the routes already wired and tested here.
+- Board feed: `GET /api/board`, `/api/board/slips`, `/api/board/fixtures`
+  read the delivered run folder (`GOAT_BOARD_DIR`, else newest
+  daily-runs final run). Free Trial sees summary plus strongest clean
+  pick, codes gated. Paid entitlement sees slips with SportyBet load
+  links and all fixtures with rationale. Missing board returns honest
+  empty. Feeling Lucky is never served here, WhatsApp only.
+
+## Vendor wiring (vendors.mjs)
+
+Adapters for Clerk, Neon SQL-over-HTTP, Paystack initialize and verify,
+Bachs checkout, Resend, Upstash rate limits, Sentry, R2, Umami, and
+Gemini primary with DeepSeek fallback (personal data stripped before
+fallback). Configured mode calls the vendor API; unconfigured mode is a
+local placeholder with no network call. Tests inject a mock fetch, so
+no test touches a vendor. Welcome email sends on register and chat
+calls the AI adapter only after billing and tier-delay gates pass;
+vendor failures are captured and never break register or chat.
+Still deploy-time proof: live test-mode keys through Secure Vault,
+Neon migration and RLS, Clerk publishable key, R2 request signing,
+Bachs live endpoint confirmation, Clarity and Metabase wiring.

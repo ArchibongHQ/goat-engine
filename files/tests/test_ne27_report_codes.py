@@ -32,7 +32,13 @@ import unittest
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
 sys.path.insert(0, STAGE)
-sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+# Never insert STAGE/run-folder: it does not exist in this repo, but
+# the live files dir carries a stale 11 Dec copy there whose
+# regenerate_board.py predates apply_post_verify_gate. Putting it
+# ahead of STAGE shadowed the real module in sys.modules for every
+# later test in the shard (16 Dec suite: selfcheck swap gate ERROR
+# and regen e2e step list missing the board gate). Everything this
+# file imports lives in STAGE or beside it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import slip_builder  # noqa: E402
@@ -70,7 +76,7 @@ MORNING_CODES = {
 STALE_WORDING = "updated before the 06:00 delivery"
 
 
-def with_totals_line(v, odds=1.30, raw_prob=70.0, combined=60.0):
+def with_totals_line(v, odds=1.50, raw_prob=70.0, combined=60.0):
     """Attach the totals inputs: the verdict's evaluated totals best
     line (Over/Under Over 1.5, NE25) and the totals reason pricing
     Over 2.5 and Over 1.5 (W pool, 3 Dec 2026), plus a story pick that
@@ -83,7 +89,7 @@ def with_totals_line(v, odds=1.30, raw_prob=70.0, combined=60.0):
         "totals": {
             "best_line": dict(line),
             "reason": (f"Priced: Over 1.5 @{odds} P {raw_prob}% imp "
-                       f"65.0%; Over 2.5 @2.00 P 50.0% imp 45.0%."),
+                       f"66.7%; Over 2.5 @2.00 P 50.0% imp 45.0%."),
             "combined_score": combined}}
     v["goal_verifier"]["agreement"]["story_pick"] = {
         "market": "Over/Under", "outcome": "Over 1.5",
@@ -96,19 +102,20 @@ def board_verdicts():
     for the match-result / halves / corners / overnight pools (the
     Overnight pool is empty — no early verdicts — which is the (d) case).
     Each also carries the NE25 totals best line so the 3-odds slip builds."""
-    return [with_totals_line(make_verdict(i, odds=1.30, raw_prob=70.0,
+    return [with_totals_line(make_verdict(i, odds=1.50, raw_prob=70.0,
                                           combined=60.0, edge=5.0,
                                           kickoff="20:45"))
             for i in range(1, 7)]
 
 
 def events_for(verdicts):
-    # The events inventory for the W pool: FT Over 1.5 offered at 1.30
+    # The events inventory for the W pool: FT Over 1.5 offered at 1.50
+    # (clean lb_ev for the Tier 1 legs, 15 Dec 2026)
     # (strict market id 18) on every fixture.
     return [{"eventId": v["eventId"], "home": v["home"], "away": v["away"],
              "stats": {}, "odds": {"markets": [
                  {"id": "18", "name": "Over/Under",
-                  "outcomes": {"Over 1.5": 1.30, "Under 1.5": 3.50}}]}}
+                  "outcomes": {"Over 1.5": 1.50, "Under 1.5": 3.50}}]}}
             for v in verdicts]
 
 

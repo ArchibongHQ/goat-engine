@@ -52,6 +52,11 @@ def main():
     chat_id = st.load_chat_id(args.chat_id)
     run_date = args.run_date or st.today_wat()
     ledger = args.ledger or dl.DEFAULT_LEDGER_PATH
+    try:
+        st.validate_artifact_family(args.artifact, args.file)
+    except st.TelegramError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     try:
         with open(args.file, encoding="utf-8") as f:

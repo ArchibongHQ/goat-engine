@@ -11,6 +11,7 @@ CLV, shipped selections fetched first, paced requests.
 """
 
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -170,6 +171,29 @@ class TestHealthCheck(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("ALERT", out.getvalue())
             health.record_stage(run, "deliver", "ok")
+            # Slice G (16 Dec 2026): SENT entries bind to the
+            # current artefact fingerprint; write the artefacts
+            # and stamp their hashes.
+            _data = {
+                "telegram_codes_message.txt": b"codes",
+                "main_chat_board_delivery.txt": b"codes",
+                "report.html": b"report",
+                "all_fixtures_2026-12-12.html": b"fixtures",
+                "feeling_lucky_message.txt": b"lucky",
+            }
+            for _name, _bytes in _data.items():
+                with open(os.path.join(run, _name), "wb") as f:
+                    f.write(_bytes)
+            _sha = {
+                "codes_text": hashlib.sha256(b"codes").hexdigest(),
+                "report.html": hashlib.sha256(b"report").hexdigest(),
+                "whatsapp_board":
+                    hashlib.sha256(b"report").hexdigest(),
+                "all_fixtures":
+                    hashlib.sha256(b"fixtures").hexdigest(),
+                "feeling_lucky":
+                    hashlib.sha256(b"lucky").hexdigest(),
+            }
             # F-333: complete = all three channels in the ledger.
             entries = {}
             for art, chat in [
@@ -184,6 +208,7 @@ class TestHealthCheck(unittest.TestCase):
                     "run_date": "2026-12-12", "artifact": art,
                     "chat_id": chat, "status": "SENT",
                     "evidence": "presented [presentation_id: p1]",
+                    "content_sha256": _sha[art],
                     "created_at_utc": "2026-12-12T05:30:00+00:00",
                     "updated_at_utc": "2026-12-12T05:30:00+00:00"}
             ledger = os.path.join(root, "ledger.json")

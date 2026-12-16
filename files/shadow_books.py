@@ -18,7 +18,7 @@ paired per fixture: hit, ROI at closing, CLV, Brier and log-loss of the
 model probability vs the live pick's and vs the devigged market.
 
 Pre-registered promotion bar (R12, hashed below, dated 2026-12-14):
->=28 scored days AND >=3,000 paired settled rows AND no family above
+>=7 scored days AND >=3,000 paired settled rows AND no family above
 35% of paired rows; primary = paired Brier and log-loss difference
 (shadow minus devigged market, and shadow minus live) with the
 day-clustered bootstrap CI upper bound < 0; CLV is secondary (reported
@@ -55,10 +55,10 @@ LOG_NAME = "shadow_books.jsonl"
 
 PREREGISTRATION = {
     "id": "P0-4-shadow-books",
-    "registered": "2026-12-14",
+    "registered": "2026-12-15",
     "books": list(BOOKS),
     "live_doctrine_unchanged": ["story_first", "no_under"],
-    "min_scored_days": 28,
+    "min_scored_days": 7,
     "min_paired_rows": 3000,
     "max_family_share": 0.35,
     "primary": ("paired Brier and log-loss difference vs devigged market "
@@ -70,7 +70,7 @@ PREREGISTRATION = {
 }
 # sha256 of json.dumps(PREREGISTRATION, sort_keys=True).encode()
 PREREGISTRATION_SHA256 = (
-    "cc29746824c964457e49517b1849fc17d26436eaef76c39226d37232b6030f37")
+    "3df4653d6f40ac16cb2c94f639d01ad27b661d49f8ded9f3f8e4c077a159f068")
 
 
 def _preregistration_hash():

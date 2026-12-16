@@ -33,14 +33,22 @@ def verdict(**kw):
          "verdict": "SELECTION", "market": "Over/Under",
          "market_family": "totals", "market_id": "5", "specifier": "",
          "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 80,
-         "raw_edge": 5.0, "confidence": 70, "implied_prob": 0.77,
+         "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
+         # Slice A proof fields, derived from confidence/odds.
+         "c_hat": 85.0, "confidence_calibrated": 85.0,
+         "ev_value": 10.5, "lb_chance": 0.80, "lb_ev": 0.04,
          "combined_score": 70.0,
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70,
                              "lowvar": 70, "news": 70},
          "evaluated_families": {"1x2": "H 45.0 / D 25.0 / A 30.0"},
          "pivoted": False, "gate_labels": [], "slip_eligible": True,
          "story_pick": {"market": "Over/Under", "outcome": "Over 1.5"},
-         "story_disagrees": False}
+         "story_disagrees": False,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": 1.30,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     v.update(kw)
     return v
 
@@ -135,8 +143,9 @@ class TestR29Labelling(unittest.TestCase):
 
 class TestR19Pivot(unittest.TestCase):
     def _slips(self, v):
-        leg = {k: v[k] for k in ("eventId", "market", "outcome",
-                                 "market_id", "specifier", "raw_prob")}
+        # Shipped leg carries the verdict proof/snapshot fields
+        # (slices A/C); stripping them would trip parity, not R19.
+        leg = dict(v)
         leg["pivoted"] = True
         return {"top_10": {"legs": [leg]}}
 

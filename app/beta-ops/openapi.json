@@ -1,0 +1,689 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GOAT AI internal API catalogue (local placeholder)",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Liveness probe, no data",
+        "x-auth": "public",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "Component status for status page",
+        "x-auth": "public",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "summary": "Register with 18+ declaration",
+        "x-auth": "public",
+        "x-min-tier": null,
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/auth/sign-in": {
+      "post": {
+        "summary": "Sign in, session cookie issued",
+        "x-auth": "public",
+        "x-min-tier": null,
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/auth/sign-out": {
+      "post": {
+        "summary": "Sign out, session revoked",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me/entitlement": {
+      "get": {
+        "summary": "Entitlement snapshot shared by web and Telegram (Q37)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me/quota": {
+      "get": {
+        "summary": "Quota and research balance with reset times",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me/billing": {
+      "get": {
+        "summary": "Last payment, status, expiry in plain words (Q22)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/payments/checkout": {
+      "post": {
+        "summary": "Create order reference, return hosted checkout link",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/webhooks/paystack": {
+      "post": {
+        "summary": "Signed webhook, only path that grants entitlement",
+        "x-auth": "webhook",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/webhooks/bachs": {
+      "post": {
+        "summary": "Signed webhook, only path that grants entitlement",
+        "x-auth": "webhook",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/reports/today": {
+      "get": {
+        "summary": "Daily report fenced by tier",
+        "x-auth": "user",
+        "x-min-tier": "jjc",
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/slips/today": {
+      "get": {
+        "summary": "Slip categories with codes and copy payload",
+        "x-auth": "user",
+        "x-min-tier": "obong-owo",
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/trial/pick": {
+      "get": {
+        "summary": "Free Trial pick plus report preview",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/chat": {
+      "post": {
+        "summary": "Assistant query, billing and quota checked before model",
+        "x-auth": "user",
+        "x-min-tier": "jjc",
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/conversion/attempt": {
+      "post": {
+        "summary": "Convert booking code, quota charged on any attempt (Q34)",
+        "x-auth": "user",
+        "x-min-tier": "odogwu",
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/conversion/attempts": {
+      "get": {
+        "summary": "Own conversion audit records (Q34)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/challenge/today": {
+      "get": {
+        "summary": "Five Challenge categories for today",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/challenge/enter": {
+      "post": {
+        "summary": "Enter one category, 30 minute lock applies",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/code-hub": {
+      "get": {
+        "summary": "Today only codes, newest first, bookmaker required",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      },
+      "post": {
+        "summary": "Share a code with compulsory bookmaker",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/rewards": {
+      "get": {
+        "summary": "Loyalty balance, streak, redeem catalogue",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/telegram/link": {
+      "post": {
+        "summary": "Mint single-use Telegram link token, 10 minute expiry (Q55)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": false,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me/pause": {
+      "post": {
+        "summary": "Responsible-use pause account",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me/self-exclude": {
+      "post": {
+        "summary": "Self-exclusion, support cannot reverse early (Q14)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me/export": {
+      "get": {
+        "summary": "Data export request (Q41)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/me": {
+      "delete": {
+        "summary": "Delete account, soft delete then hard delete (Q41)",
+        "x-auth": "user",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/admin/overview": {
+      "get": {
+        "summary": "Admin overview counters",
+        "x-auth": "admin",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/admin/kill-switches/{name}": {
+      "post": {
+        "summary": "Flip kill switch, reason required (Q54)",
+        "x-auth": "admin",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/admin/audit": {
+      "get": {
+        "summary": "Immutable audit log viewer (Q54)",
+        "x-auth": "admin",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    },
+    "/admin/costs": {
+      "get": {
+        "summary": "Spend by vendor versus caps (Q83)",
+        "x-auth": "admin",
+        "x-min-tier": null,
+        "x-idempotent": true,
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Tier fence or forbidden"
+          },
+          "429": {
+            "description": "Quota or rate limit, honest next action in body"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createVendorClients, stripPersonalData } from '../vendors.mjs';
+
+const mockFetch = (calls, body = { ok: true }) => async (url, opts = {}) => {
+  calls.push({ url, opts });
+  return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+};
+
+test('unconfigured vendors are local placeholders, no network', async () => {
+  const calls = [];
+  const v = createVendorClients({ env: {}, fetchImpl: mockFetch(calls) });
+  assert.equal((await v.email.send({ to: 'a@b.ng', subject: 'Hi', text: 'x' })).mode, 'local-placeholder');
+  assert.equal((await v.ai.chat({ prompt: 'hello' })).mode, 'local-placeholder');
+  assert.equal((await v.payments.paystackInitialize({ email: 'a@b.ng', amountMinor: 20000, reference: 'r1' })).mode, 'local-placeholder');
+  assert.equal(calls.length, 0);
+  assert.equal(v.outbox.emails.length, 1);
+});
+
+test('configured Resend, Upstash, Paystack call vendor APIs with auth header', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { RESEND_API_KEY: 're_test', UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok', PAYSTACK_SECRET_KEY: 'sk_test' },
+    fetchImpl: mockFetch(calls, { id: '1', result: 1, data: { authorization_url: 'https://pay.example' } }),
+  });
+  await v.email.send({ to: 'a@b.ng', subject: 'Hi', text: 'x' });
+  assert.match(calls[0].url, /api\.resend\.com\/emails/);
+  assert.equal(calls[0].opts.headers.authorization, 'Bearer re_test');
+  const rl = await v.cache.rateLimit({ key: 'chat:u1', limit: 10, windowSec: 60 });
+  assert.equal(rl.allowed, true);
+  const pay = await v.payments.paystackInitialize({ email: 'a@b.ng', amountMinor: 20000, reference: 'r1' });
+  assert.equal(pay.mode, 'vendor');
+  assert.match(calls.at(-1).url, /api\.paystack\.co\/transaction\/initialize/);
+});
+
+test('Gemini primary, DeepSeek fallback strips personal data', async () => {
+  assert.equal(stripPersonalData('mail me a@b.ng or 08031234567'), 'mail me [redacted] or [redacted]');
+  const calls = [];
+  let n = 0;
+  const failingThenOk = async (url, opts) => {
+    calls.push({ url, opts }); n += 1;
+    if (n === 1) return { ok: false, status: 500, json: async () => ({}), text: async () => 'err' };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'answer' } }] }), text: async () => '' };
+  };
+  const v = createVendorClients({ env: { GEMINI_API_KEY: 'g', DEEPSEEK_API_KEY: 'd' }, fetchImpl: failingThenOk });
+  const r = await v.ai.chat({ prompt: 'hi a@b.ng' });
+  assert.equal(r.provider, 'deepseek');
+  assert.equal(r.reply, 'answer');
+  assert.doesNotMatch(calls[1].opts.body, /a@b\.ng/);
+});
+
+test('Clerk and Neon configured shapes, secrets never in status', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { CLERK_SECRET_KEY: 'sk_clerk', DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
+    fetchImpl: mockFetch(calls, { id: 'sess_1', rows: [{ one: 1 }] }),
+  });
+  assert.equal((await v.auth.clerkVerifySession('sess_1')).mode, 'vendor');
+  assert.match(calls[0].url, /api\.clerk\.com\/v1\/sessions\/sess_1/);
+  const q = await v.database.neonQuery('select 1 as one');
+  assert.equal(q.mode, 'vendor');
+  assert.match(calls[1].url, /ep-test\.aws\.neon\.tech\/sql/);
+  assert.doesNotMatch(JSON.stringify(v.status()), /sk_clerk|:p@/);
+});

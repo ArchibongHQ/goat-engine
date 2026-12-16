@@ -36,6 +36,7 @@ retry_after and retries once. A 403 fails clearly (bot blocked, or
 Start never pressed) and is never retried silently.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -52,10 +53,35 @@ import goat_env
 # ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
 # Lives beside this file in the goal files dir; stdlib only.
 import delivery_ledger as dl
-try:
-    import withheld_page as _withheld_page
-except ImportError:
-    _withheld_page = None
+def _load_withheld_page():
+    """Load the withheld_page.py beside this file, by path.
+
+    A plain import can return a stale copy another module loaded
+    from a different tree (live drift): the gate then runs old
+    rules or crashes on a new signature. The sibling file is the
+    version synced with this one; absence fails closed upstream.
+    """
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "withheld_page.py")
+    loaded = sys.modules.get("withheld_page")
+    if loaded is not None and os.path.abspath(
+            getattr(loaded, "__file__", "") or "") == path:
+        return loaded
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "withheld_page", path)
+        mod = importlib.util.module_from_spec(spec)
+        # Register under the plain name: a private alias splits
+        # WithheldPageUnsafeError identity, so callers catching the
+        # imported class miss the sibling copy's raises.
+        sys.modules["withheld_page"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+_withheld_page = _load_withheld_page()
 
 API_TEMPLATE = "https://api.telegram.org/bot{}/"
 CHAT_FILE = os.path.expanduser(
@@ -454,11 +480,116 @@ def resolve_artifact(flag, default):
     return artifact
 
 
+def validate_artifact_family(artifact, filename):
+    """Slice G (16 Dec 2026): the ledger label must not name a
+    different artefact family from the file actually sent. A
+    withheld page labelled report.html, or a feeling-lucky text
+    labelled codes_text, would satisfy completeness for a board
+    artefact that never went out. When either side names a known
+    board family, both sides must name the same family: a board
+    label over an unclassifiable file, and a correction label over
+    a board file, both refuse. Two unclassifiable names (a
+    withheld page, a late-added text) stay allowed. Refusal is
+    before any ledger write or network call."""
+    label = str(artifact or "")
+    base = os.path.basename(str(filename or ""))
+    label_family = dl.artifact_family(label)
+    file_family = dl.artifact_family(base)
+    if (label_family or file_family) \
+            and label_family != file_family:
+        raise TelegramError(
+            "--artifact %r is family %s but file %r is family %s; "
+            "refusing to mislabel the delivery"
+            % (label, label_family, base, file_family))
+    if "withheld" in base.lower() and label_family \
+            and "withheld" not in label.lower():
+        raise TelegramError(
+            "file %r is a withheld artefact but --artifact %r "
+            "labels it %s; refusing" % (base, label, label_family))
+    if "withheld" in label.lower() and file_family \
+            and "withheld" not in base.lower():
+        raise TelegramError(
+            "--artifact %r is a withheld label but file %r is "
+            "family %s; refusing" % (label, base, file_family))
+
+
+def with_cosmetic_disclosure(text, disclosure):
+    """Board-face cosmetic disclosure (Slice C item 4): the line
+    rides at the top of the sent text/caption itself, never only
+    on stderr where the reader never sees it."""
+    if not disclosure:
+        return text
+    return disclosure + ("\n\n" + text if text else "")
+
+
+SENT_MANIFEST = "telegram_sent_manifest.json"
+SENT_SNAPSHOT = "telegram_codes_sent.txt"
+
+
+def write_sent_snapshot(run_dir, artifact, source_file, source_text,
+                        sent_text, disclosure, evidence=None):
+    """F-365: bind the exact sent text to its source file at send time.
+
+    The ledger hashes sent_text, which may carry a prepended cosmetic
+    disclosure the raw source file does not. Without this snapshot,
+    health can only hash the raw file and a proven SENT reads as a
+    fingerprint mismatch once checklist.json is refreshed. The
+    manifest records source sha -> sent sha; health trusts the sent
+    sha only while the current source still hashes to source sha,
+    so a regenerated board still alerts. Atomic writes, run folder
+    only. Returns the manifest entry."""
+    os.makedirs(run_dir, exist_ok=True)
+    def digest(text):
+        data = text.encode("utf-8")
+        return hashlib.sha256(data).hexdigest(), len(data)
+    source_sha, _ = digest(source_text)
+    sent_sha, sent_len = digest(sent_text)
+    sent_file = (SENT_SNAPSHOT if artifact == "codes_text"
+                 else "telegram_artifact_%s_sent.txt" % artifact)
+    entry = {
+        "artifact": artifact,
+        "source_file": os.path.basename(source_file),
+        "source_sha256": source_sha,
+        "sent_file": sent_file,
+        "sent_sha256": sent_sha,
+        "sent_byte_length": sent_len,
+        "disclosure": disclosure or None,
+        "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    if evidence:
+        entry["evidence"] = evidence
+    snap = os.path.join(run_dir, sent_file)
+    tmp = snap + ".tmp-%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8", newline="") as fh:
+        fh.write(sent_text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, snap)
+    manifest_path = os.path.join(run_dir, SENT_MANIFEST)
+    manifest = {}
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            manifest = loaded
+    except (OSError, ValueError):
+        manifest = {}
+    manifest[artifact] = entry
+    tmp = manifest_path + ".tmp-%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=1, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, manifest_path)
+    return entry
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
     artifact = resolve_artifact(getattr(args, "artifact", None),
                                 dl.ARTIFACT_CODES_TEXT)
+    validate_artifact_family(artifact, args.file)
     # Correction C6 (1 Dec 2026): ORACLE_ALLOW_PICKS_TEXT is doc-only in
     # ORACLE (daily_run.md:59) — no code enforces it. GOAT AI enforces
     # its own flag: picks-as-text (the codes-text companion) is REFUSED
@@ -488,6 +619,9 @@ def cmd_send_text(args):
         raise TelegramError("cannot read %s: %s" % (args.file, exc))
     if not text.strip():
         raise TelegramError("nothing to send: %s is empty" % args.file)
+    source_text = text
+    text = with_cosmetic_disclosure(
+        text, getattr(args, "cosmetic_disclosure", None))
     # Path A (4 Dec 2026, board v2 test send): an inline keyboard file
     # (JSON) attached as reply_markup on the FIRST chunk only. Read +
     # validated BEFORE the ledger intent, like the text file above, so
@@ -578,6 +712,18 @@ def cmd_send_text(args):
               "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
               "read-back before re-sending.", file=sys.stderr)
         return 1
+    # F-365: snapshot only after a proven SENT. A snapshot failure
+    # must never turn a delivered board into a resend risk, so warn.
+    try:
+        run_dir = getattr(args, "run_dir", None) or os.path.dirname(
+            os.path.abspath(args.file))
+        write_sent_snapshot(
+            run_dir, artifact, args.file, source_text, text,
+            getattr(args, "cosmetic_disclosure", None))
+    except OSError as exc:
+        print("WARNING: sent snapshot not written (%r); health may "
+              "alert on fingerprint until reconciled, do not resend"
+              % (exc,), file=sys.stderr)
     return 0
 
 
@@ -594,7 +740,9 @@ def cmd_send_document(args):
         raise TelegramError(
             "%s is %d bytes, over the 50 MB sendDocument limit"
             % (args.file, size))
-    caption = args.caption or ""
+    caption = with_cosmetic_disclosure(
+        args.caption or "",
+        getattr(args, "cosmetic_disclosure", None))
     try:
         caption = dl.fit_caption(caption) if caption else ""
     except dl.FittingError as exc:
@@ -612,6 +760,7 @@ def cmd_send_document(args):
     # "withheld.html"; a report.html send still keys "report.html".
     artifact = resolve_artifact(getattr(args, "artifact", None),
                                 os.path.basename(args.file))
+    validate_artifact_family(artifact, args.file)
     allowed, reason, existing = dl.check_before_send(
         dl.load_ledger(args.ledger), run_date, artifact, chat_id)
     if not allowed:
@@ -725,11 +874,15 @@ def main(argv):
     p.set_defaults(func=cmd_send_document)
 
     args = parser.parse_args(argv)
-    # Slice 3: blocking checklist FAIL withholds hard on Telegram
-    # too; cosmetic failures are disclosed, never withholding.
-    # Withheld/notice artifacts are exempt: the WITHHELD page itself
-    # must still send. The checklist is read from --run-dir when
-    # given, else beside the file being sent, when present.
+    # Slice 3 + Slice C item 4 (16 Dec 2026): hard checklist
+    # FAIL/PENDING and validator exit 1 withhold on Telegram too;
+    # cosmetic failures are disclosed on the board face (the sent
+    # text/caption), never only on stderr. Withheld/notice
+    # artifacts are exempt: the WITHHELD page itself must still
+    # send. The checklist is read from --run-dir when given, else
+    # beside the file being sent; no checklist is a hard PENDING,
+    # never a pass.
+    args.cosmetic_disclosure = None
     if getattr(args, "command", None) in ("send-text", "send-document"):
         artifact = str(getattr(args, "artifact", "") or "")
         fname = os.path.basename(getattr(args, "file", "") or "")
@@ -737,31 +890,38 @@ def main(argv):
             run_dir = getattr(args, "run_dir", None) or os.path.dirname(
                 os.path.abspath(args.file))
             checklist = os.path.join(run_dir, "checklist.json")
-            if os.path.exists(checklist):
-                if _withheld_page is None:
-                    print("send_telegram: WITHHELD -- withheld_page "
-                          "module absent; delivery refused",
-                          file=sys.stderr)
-                    return 3
-                try:
-                    items = json.load(open(checklist)).get("items") or []
-                except (OSError, ValueError) as e:
-                    print(f"send_telegram: WITHHELD -- checklist "
-                          f"unreadable ({e}); delivery refused",
-                          file=sys.stderr)
-                    return 3
-                decision = _withheld_page.delivery_decision(items)
-                if decision["withhold"]:
-                    print("send_telegram: WITHHELD -- blocking "
-                          "checklist failure(s): " + ", ".join(
-                              f"{i.get('id')} {i.get('status')}"
-                              for i in decision["blocking"])
-                          + "; board not delivered", file=sys.stderr)
-                    return 3
-                if decision["cosmetic"]:
-                    print("send_telegram: " + _withheld_page
-                          .cosmetic_disclosure(decision["cosmetic"]),
-                          file=sys.stderr)
+            if _withheld_page is None:
+                print("send_telegram: WITHHELD -- withheld_page "
+                      "module absent; delivery refused",
+                      file=sys.stderr)
+                return 3
+            if not os.path.exists(checklist):
+                print("send_telegram: WITHHELD -- checklist.json "
+                      "absent in run folder; delivery refused until "
+                      "run_checklist.py --final passes",
+                      file=sys.stderr)
+                return 3
+            try:
+                with open(checklist, encoding="utf-8") as f:
+                    checklist_doc = json.load(f)
+                items = checklist_doc.get("items") or []
+            except (OSError, ValueError, AttributeError) as e:
+                print(f"send_telegram: WITHHELD -- checklist "
+                      f"unreadable ({e}); delivery refused",
+                      file=sys.stderr)
+                return 3
+            decision = _withheld_page.delivery_decision(
+                items, checklist=checklist_doc)
+            if decision["withhold"]:
+                print("send_telegram: WITHHELD -- hard "
+                      "checklist failure(s): " + ", ".join(
+                          f"{i.get('id')} {i.get('status')}"
+                          for i in decision["blocking"])
+                      + "; board not delivered", file=sys.stderr)
+                return 3
+            if decision["cosmetic"]:
+                args.cosmetic_disclosure = _withheld_page \
+                    .cosmetic_disclosure(decision["cosmetic"])
     try:
         return args.func(args)
     except TelegramError as exc:

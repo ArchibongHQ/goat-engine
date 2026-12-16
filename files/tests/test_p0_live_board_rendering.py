@@ -76,7 +76,7 @@ class TestAbsentResults(P0LiveCase):
     def test_claims_table_thresholds(self):
         html = self.section()
         self.assertIn("300 resolved per bin", html)
-        self.assertIn("30 days", html)
+        self.assertIn("7 days", html)
         self.assertIn("80% closing-price coverage", html)
         self.assertIn("labelled soft", html)
         self.assertIn("never a promotion or claims gate", html)

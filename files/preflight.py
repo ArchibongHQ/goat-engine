@@ -85,7 +85,7 @@ SHARE_CODE_ALLOWLIST = {"ABC123"}
 # Booking/delivery gate modules that must be in the manifest and on
 # disk before any booking (15 Dec 2026: slip_gate.py was absent at
 # booking and from the manifest, copied in after codes minted).
-BOOKING_GATE_MODULES = ("slip_gate.py", "doctrine.py",
+BOOKING_GATE_MODULES = ("slip_gate.py", "leg_parity.py", "doctrine.py",
                         "slip_eligibility.py",
                         "create_whatsapp_jobs.py", "withheld_page.py")
 
