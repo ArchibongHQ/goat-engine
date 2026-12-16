@@ -180,6 +180,19 @@ test('review fix: secretScan catches AKIA, github_pat, Slack, JWT, Telegram, gen
   assert.equal(ops.secretScan('env name API_KEY only').ok, true);
 });
 
+test('secretScan: obvious fake fixture values pass, real-looking keys still flag', () => {
+  // The auth slice test fixture carries its fake marker inside the value
+  // itself. That one value is exempt, not the whole file: no allowlist
+  // widening, and a real key in the same file would still flag.
+  const fixture = "CLERK_SECRET_KEY: 'sk_" + "live_should_not_appear_in_output_1234567890'";
+  assert.equal(ops.secretScan(fixture).ok, true);
+  assert.equal(ops.secretScan('sk_' + 'live_1234567890abcdef').ok, false);
+  // A fake marker in nearby text does not exempt a real-looking value.
+  assert.equal(ops.secretScan('// placeholder below\nsk_' + 'live_1234567890abcdef').ok, false);
+  // One fake plus one real in the same text still flags.
+  assert.equal(ops.secretScan(fixture + '\nsk_' + 'live_1234567890abcdef').ok, false);
+});
+
 test('review fix: backup drill restores to disk, 0600, hash not beside ciphertext', async () => {
   const { statSync } = await import('node:fs');
   const dir = mkdtempSync(join(tmpdir(), 'goat-ops-fix-'));

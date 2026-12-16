@@ -189,8 +189,18 @@ const SECRET_PATTERNS = [
   /\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}/,
 ];
 const GENERIC_SECRET = /\b(?:api[_-]?key|secret|access[_-]?token)['"]?\s*[:=]\s*['"]([A-Za-z0-9_\-]{16,})['"]/gi;
+// A matched value that names itself fake inside the value (the auth test
+// fixture style) is a fixture, not a secret. The marker must be inside
+// the matched value: nearby comments exempt nothing, and a real key in
+// the same file still flags. This keeps the file allowlist from growing.
+// Bare "test" and "example" are not markers: test keys are still keys,
+// and the AWS documentation example key must keep flagging.
+const FAKE_MARKER = /should_not_appear|not_a_real|do_not_use|placeholder|changeme|redacted|dummy|fake/i;
 export function secretScan(text = '') {
-  const hits = SECRET_PATTERNS.filter((re) => re.test(text)).map(String);
+  const hits = SECRET_PATTERNS
+    .filter((re) => [...String(text).matchAll(new RegExp(re.source, 'g'))]
+      .some((m) => !FAKE_MARKER.test(m[0])))
+    .map(String);
   for (const m of String(text).matchAll(GENERIC_SECRET)) {
     if (!/test|fake|example|placeholder|dummy|changeme|redacted|local/i.test(m[1])) hits.push('generic api_key assignment');
   }

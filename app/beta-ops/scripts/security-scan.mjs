@@ -1,9 +1,11 @@
 // CI security scan (Q56 Q71 Q97 Q109): secret patterns across app/ source
 // (all source extensions, tests included), DAST prep headers, OpenAPI
-// validity, SBOM emit. Exit 1 on any failure. Fixture allowlist below is
-// the only exemption: files whose job is proving secret detection, with
-// obvious fake values. A real secret in an allowlisted file would be
-// missed, so the list stays short and named.
+// validity, SBOM emit. Exit 1 on any failure. Two exemptions only: the
+// fixture allowlist below (files whose job is proving secret detection;
+// a real secret in an allowlisted file would be missed, so the list
+// stays short and named), and single values that name themselves fake
+// inside the value, handled in secretScan so the allowlist need not grow
+// for ordinary test fixtures in other slices.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { secretScan, dastHeadersScan, validateOpenApi, buildSbom, policyBoundaryScan } from '../src/ops-security.mjs';
