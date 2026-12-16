@@ -1,18 +1,19 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<title>GOAT AI | Game Outcome AI Technologies</title>
-<meta name="description" content="GOAT AI analyses football fixtures, explains the evidence and builds ready-to-load codes. Eight bookies now, plus Betway by link. Football now. 18+.">
-<meta property="og:title" content="GOAT AI | Game Outcome AI Technologies">
-<meta property="og:description" content="Football analysis, explained picks and ready-to-load codes for subscribers. No pick is a guaranteed win. 18+.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#060a07">
+<title>GOAT AI: Football analysis that shows its work</title>
+<meta name="description" content="GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes. No pick is a guaranteed win. 18+.">
+<meta property="og:title" content="GOAT AI: Football analysis that shows its work">
+<meta property="og:description" content="Every fixture checked. One clear story. Explained picks and ready-to-load codes for Nigerian football punters. No pick is a guaranteed win. 18+.">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307100a'/%3E%3Cpath d='M14 12c8 2 12 7 13 14M50 12c-8 2-12 7-13 14' stroke='%2322c55e' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3Ctext x='32' y='50' font-family='Arial Black,Arial' font-size='26' font-weight='900' fill='%23f2f6f2' text-anchor='middle'%3EG%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600..900&family=Manrope:wght@400..800&family=JetBrains+Mono:wght@500..700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#060a07;--bg2:#0a100c;--panel:#0e1610;--panel2:#131e15;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.12);--ink:#f2f6f2;--muted:#a9b8ac;--faint:#7e8f81;--green:#22c55e;--green2:#4ade80;--lime:#b6f09c;--dim:rgba(34,197,94,.13);--sage:#93b39c;--sage-dim:rgba(147,179,156,.13);--amber:#f5c451;--red:#f87171;--r:20px;--ease:cubic-bezier(.22,1,.36,1);--spring:cubic-bezier(.34,1.56,.64,1);--font:"Manrope",system-ui,sans-serif;--disp:"Archivo",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
 *{box-sizing:border-box}html{scroll-behavior:smooth;overflow-x:hidden;overflow-x:clip}
@@ -1408,17 +1409,70 @@ body .pf-row.reveal.in{transform:translate3d(0,0,0) scale(1)}
 @media(max-width:1100px){.nav-links a{font-size:13px;padding-inline:7px}.wordmark small{display:none}}
 @media(max-width:960px){.definitions{grid-template-columns:repeat(2,minmax(0,1fr))}.definitions div+div{border-left:0}.definitions div{border-top:1px solid var(--line)}.voices-track,.contact-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.contact-card+.contact-card{border-left:0}.contact-card{border-top:1px solid var(--line)}}
 @media(max-width:600px){.beta-strip{justify-content:flex-start;text-align:left;padding-inline:18px}.editorial-head{margin-bottom:38px}.sec-index span{font-size:28px}.pf-labels{display:none}.definitions,.voices-track,.contact-grid,.proof-panel{grid-template-columns:minmax(0,1fr)}.definitions div,.contact-card{padding-inline:0}.proof-panel{gap:16px}.voices{padding-inline:0}.voice{width:auto}}
+
+/* Phase 2 upgrade layer: tokens, themes, ticker, calm motion */
+:root{--bg2:#0a100c;--faint:#8a9c8e;--spring:cubic-bezier(.34,1.4,.64,1);--gold:#ffd98a;--sky:#8fd8dc;--action:#22c55e;--on-action:#04120a;--focus:#b6f09c;--glass-bg:rgba(14,22,16,.72)}
+[data-theme="light"]{color-scheme:light;--bg:#f4f7f2;--bg2:#eaf0e7;--panel:#ffffff;--panel2:#eef3ec;--ink:#0b1710;--muted:#3d5244;--faint:#52685a;--green:#15803d;--green2:#166534;--lime:#166534;--dim:rgba(21,128,61,.10);--sage:#3d5244;--sage-dim:rgba(61,82,68,.10);--amber:#92400e;--gold:#854d0e;--sky:#0e7490;--red:#b91c1c;--line:rgba(11,23,16,.10);--line2:rgba(11,23,16,.20);--action:#15803d;--on-action:#ffffff;--focus:#166534;--glass-bg:rgba(255,255,255,.78)}
+[data-theme="light"] body{background:var(--bg);color:var(--ink)}
+[data-theme="light"] nav{background:var(--glass-bg)}
+[data-theme="light"] .sec.alt{background:var(--bg2)}
+[data-theme="light"] .btn-primary{color:#fff}
+[data-theme="light"] .hero-bg,[data-theme="light"] .pitch{opacity:.35}
+[data-theme="light"] .phone{box-shadow:0 24px 60px rgba(11,23,16,.22)}
+#progress,#glow,.orb,.float-obj{display:none!important}
+nav{backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4)}
+.hero h1 .grad{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--green2);animation:none}
+.btn-primary::after,.hero-ctas .btn-primary::after,.plan.pop::before,.cta-band::before,.pf-row::after{animation:none!important}
+.feat .icon,.voice-av,.pf-arrow,.example span,.stat::after,.rule-vis,.rule::after,.way.active .n,.hero .badge{animation:none!important}
+.sheet-back{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(3,6,4,.86)}
+.faq-a{display:grid;grid-template-rows:0fr;max-height:none;transition:grid-template-rows .28s cubic-bezier(.22,1,.36,1)}
+.faq-item.open .faq-a{grid-template-rows:1fr}
+.faq-a>p{overflow:hidden;min-height:0}
+.theme-toggle,.pause-toggle{min-width:44px;min-height:44px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);border-radius:999px;cursor:pointer;font:700 13px var(--font);padding:0 14px}
+.theme-toggle:hover,.pause-toggle:hover{border-color:var(--green2)}
+.nav-age{font:700 13px var(--mono);color:var(--muted)}
+.nav-login{font-weight:700}
+.hits-bar{height:52px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 12px;position:relative;z-index:62;overflow:hidden}
+.hits-lead{flex:none;display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line2);border-radius:999px;padding:8px 14px;font:800 14px var(--disp);white-space:nowrap}
+.hits-lead .rate{font-family:var(--mono);color:var(--green2)}
+.hits-lead .date{color:var(--muted);font-weight:600}
+.hits-pulse{width:8px;height:8px;border-radius:50%;background:var(--green2);animation:pulse 2s infinite;flex:none}
+.hits-bar.paused .hits-pulse{animation:none}
+.hits-viewport{overflow:hidden;flex:1;mask-image:linear-gradient(90deg,transparent,#000 24px,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 24px,#000 calc(100% - 32px),transparent)}
+.hits-track{display:flex;width:max-content;will-change:transform}
+.hits-copy{display:flex;align-items:center}
+.hit-item{display:flex;align-items:center;gap:9px;padding-right:28px;white-space:nowrap;font-size:14px}
+.hit-check{width:18px;height:18px;border-radius:50%;background:var(--dim);color:var(--green2);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;flex:none}
+.hit-fixture{font-weight:800}
+.hit-market{color:var(--muted)}
+.hit-odds,.hit-score{font:700 13px var(--mono);background:var(--panel2);border-radius:8px;padding:4px 8px}
+.hit-score{background:var(--sage-dim);font-weight:500}
+.hits-bar.paused .hits-track,.hits-bar:hover .hits-track,.hits-bar:focus-within .hits-track,.hits-bar.held .hits-track{animation-play-state:paused!important}
+.pause-toggle{flex:none;width:44px;padding:0}
+.phone-pause{position:absolute;right:14px;bottom:14px;z-index:6}
+.chat-wrap{position:relative}
+.broadcast-bar{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:700 12px var(--mono);color:var(--muted)}
+.phone-progress{height:3px;background:var(--line);overflow:hidden}
+.phone-progress i{display:block;height:100%;width:40%;background:var(--green2);transform-origin:left;animation:phoneRail 12s linear infinite}
+@keyframes phoneRail{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+body.motion-paused .phone-progress i,body.motion-paused .chat-track,body.motion-paused .typing i,body.motion-paused .caret{animation-play-state:paused!important}
+.stack-block,.stack-runway{height:auto!important}
+@media(max-width:600px){.hits-bar{height:52px;padding:0 8px;gap:8px}.hits-lead{font-size:13px;padding:7px 10px}.hits-lead .full{display:none}.nav-age{display:none}.theme-toggle{padding:0 10px}}
+@media(min-width:601px){.hits-lead .short{display:none}}
 </style>
 </head>
 <body>
-<div id="progress" aria-hidden="true"></div>
-<div class="beta-strip"><b>Beta</b><span>The public record will show dated wins, losses, hit rate and claimed confidence together.</span></div>
+<section class="hits-bar" id="hitsBar" aria-label="Yesterday's football hits, 15 December 2026, 36 hits, 70.6 percent hit rate">
+<div class="hits-lead"><span class="hits-pulse" aria-hidden="true"></span><span class="full">Yesterday's hits 36</span><span class="short">Hits 36</span><span class="date">15 Dec 2026</span><span class="rate">70.6%</span></div>
+<div class="hits-viewport"><div class="hits-track" id="hitsTrack"><ul class="hits-copy"><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Queens Park Rangers U21 v Swansea City U21</span><span class="hit-market">Handicap, Away (0)</span><span class="hit-odds">1.58</span><span class="hit-score">FT 1-4</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Estrela Amadora v Gil Vicente FC</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.09</span><span class="hit-score">FT 2-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">FC Vizela v Moreirense FC</span><span class="hit-market">Away O/U, Over 1.5</span><span class="hit-odds">2.00</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Leixoes SC v Santa Clara</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.09</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Maritimo Madeira v Estoril Praia</span><span class="hit-market">Away O/U, Over 1.5</span><span class="hit-odds">1.71</span><span class="hit-score">FT 1-5</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Al-Shabab v AL Hala</span><span class="hit-market">Home O/U, Over 1.5</span><span class="hit-odds">2.25</span><span class="hit-score">FT 2-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Um Alhassam v AL Tadamun Buri</span><span class="hit-market">Away O/U, Over 0.5</span><span class="hit-odds">1.37</span><span class="hit-score">FT 3-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Rayon Sports FC v Al-Merrikh SC (SDN)</span><span class="hit-market">Excluded Goals, 3</span><span class="hit-odds">1.16</span><span class="hit-score">FT 1-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Isa Town v Qalali Club</span><span class="hit-market">Draw No Bet, Home</span><span class="hit-odds">1.01</span><span class="hit-score">FT 4-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Omonia Aradippou v AC Omonia Nicosia</span><span class="hit-market">Double Chance, Draw or Away</span><span class="hit-odds">1.07</span><span class="hit-score">FT 2-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">FC Penafiel v Torreense</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.10</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Al Ahli Saudi FC v Al-Ettifaq FC</span><span class="hit-market">Away O/U, Over 0.5</span><span class="hit-odds">1.58</span><span class="hit-score">FT 3-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Chippa United FC v AmaZulu FC</span><span class="hit-market">2nd Half - Double Chance, Draw or Away</span><span class="hit-odds">1.23</span><span class="hit-score">FT 0-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Durban City FC v Marumo Gallants FC</span><span class="hit-market">2nd Half - Total, Over 0.5</span><span class="hit-odds">1.35</span><span class="hit-score">FT 0-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Kaizer Chiefs v TS Galaxy FC</span><span class="hit-market">Handicap, Away (+1.5)</span><span class="hit-odds">1.43</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Kruger United v Siwelele FC</span><span class="hit-market">2nd Half - Total, Over 0.5</span><span class="hit-odds">1.29</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">El Qanah FC v Al Ittihad Alexandria Club</span><span class="hit-market">2nd Half - Total, Over 0.5</span><span class="hit-odds">1.38</span><span class="hit-score">FT 0-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Wadi Degla SC v Ceramica Cleopatra</span><span class="hit-market">Handicap, Away (+0.5)</span><span class="hit-odds">1.39</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Exeter City Reserve v Bristol City U21</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.07</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">USM Alger v ASO Chlef</span><span class="hit-market">Handicap, Away (+1.5)</span><span class="hit-odds">1.50</span><span class="hit-score">FT 2-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">RSC Anderlecht v Club Brugge KV</span><span class="hit-market">Both Halves Under X.5, No</span><span class="hit-odds">1.32</span><span class="hit-score">FT 2-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Aston Villa U21 v Borussia Dortmund II</span><span class="hit-market">Handicap, Home (3:0)</span><span class="hit-odds">1.30</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Dunfermline Athletic FC v Greenock Morton FC</span><span class="hit-market">Handicap, Away (+2.0)</span><span class="hit-odds">1.47</span><span class="hit-score">FT 1-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Cove Rangers FC v East Kilbride FC</span><span class="hit-market">Home O/U, Over 0.5</span><span class="hit-odds">1.33</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Spartans FC v Dumbarton FC</span><span class="hit-market">Over/Under, Over 2.5</span><span class="hit-odds">1.54</span><span class="hit-score">FT 3-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Barnsley FC v Milton Keynes Dons</span><span class="hit-market">Handicap, Away (+0.5)</span><span class="hit-odds">1.43</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Peterborough United v Notts County</span><span class="hit-market">Handicap, Away (+1.0)</span><span class="hit-odds">1.32</span><span class="hit-score">FT 1-4</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Torquay United v Dover Athletic FC</span><span class="hit-market">Handicap, Away (+2.0)</span><span class="hit-odds">1.27</span><span class="hit-score">FT 2-3</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Weston-super-Mare v Billericay Town</span><span class="hit-market">Handicap, Away (+1.0)</span><span class="hit-odds">1.27</span><span class="hit-score">FT 0-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Ashton United FC v Bury FC</span><span class="hit-market">1X2, Away</span><span class="hit-odds">1.71</span><span class="hit-score">FT 0-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Halesowen Town FC v Peterborough Sports</span><span class="hit-market">Handicap, Away (0:1)</span><span class="hit-odds">2.15</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Real Bedford v Kettering Town</span><span class="hit-market">Handicap, Home (-0.5)</span><span class="hit-odds">1.57</span><span class="hit-score">FT 3-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Chichester City FC v Gloucester City</span><span class="hit-market">Handicap, Away (+0.5)</span><span class="hit-odds">1.66</span><span class="hit-score">FT 3-3</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Hanwell Town FC v Uxbridge FC</span><span class="hit-market">Away O/U, Over 1.5</span><span class="hit-odds">1.97</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Cray Wanderers v Leatherhead FC</span><span class="hit-market">Handicap, Away (+1.5)</span><span class="hit-odds">1.56</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Sporting CP v FC Famalicao</span><span class="hit-market">Goal Bounds, 1-5+</span><span class="hit-odds">1.03</span><span class="hit-score">FT 1-1</span></li></ul><ul class="hits-copy" aria-hidden="true"><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Queens Park Rangers U21 v Swansea City U21</span><span class="hit-market">Handicap, Away (0)</span><span class="hit-odds">1.58</span><span class="hit-score">FT 1-4</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Estrela Amadora v Gil Vicente FC</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.09</span><span class="hit-score">FT 2-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">FC Vizela v Moreirense FC</span><span class="hit-market">Away O/U, Over 1.5</span><span class="hit-odds">2.00</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Leixoes SC v Santa Clara</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.09</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Maritimo Madeira v Estoril Praia</span><span class="hit-market">Away O/U, Over 1.5</span><span class="hit-odds">1.71</span><span class="hit-score">FT 1-5</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Al-Shabab v AL Hala</span><span class="hit-market">Home O/U, Over 1.5</span><span class="hit-odds">2.25</span><span class="hit-score">FT 2-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Um Alhassam v AL Tadamun Buri</span><span class="hit-market">Away O/U, Over 0.5</span><span class="hit-odds">1.37</span><span class="hit-score">FT 3-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Rayon Sports FC v Al-Merrikh SC (SDN)</span><span class="hit-market">Excluded Goals, 3</span><span class="hit-odds">1.16</span><span class="hit-score">FT 1-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Isa Town v Qalali Club</span><span class="hit-market">Draw No Bet, Home</span><span class="hit-odds">1.01</span><span class="hit-score">FT 4-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Omonia Aradippou v AC Omonia Nicosia</span><span class="hit-market">Double Chance, Draw or Away</span><span class="hit-odds">1.07</span><span class="hit-score">FT 2-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">FC Penafiel v Torreense</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.10</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Al Ahli Saudi FC v Al-Ettifaq FC</span><span class="hit-market">Away O/U, Over 0.5</span><span class="hit-odds">1.58</span><span class="hit-score">FT 3-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Chippa United FC v AmaZulu FC</span><span class="hit-market">2nd Half - Double Chance, Draw or Away</span><span class="hit-odds">1.23</span><span class="hit-score">FT 0-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Durban City FC v Marumo Gallants FC</span><span class="hit-market">2nd Half - Total, Over 0.5</span><span class="hit-odds">1.35</span><span class="hit-score">FT 0-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Kaizer Chiefs v TS Galaxy FC</span><span class="hit-market">Handicap, Away (+1.5)</span><span class="hit-odds">1.43</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Kruger United v Siwelele FC</span><span class="hit-market">2nd Half - Total, Over 0.5</span><span class="hit-odds">1.29</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">El Qanah FC v Al Ittihad Alexandria Club</span><span class="hit-market">2nd Half - Total, Over 0.5</span><span class="hit-odds">1.38</span><span class="hit-score">FT 0-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Wadi Degla SC v Ceramica Cleopatra</span><span class="hit-market">Handicap, Away (+0.5)</span><span class="hit-odds">1.39</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Exeter City Reserve v Bristol City U21</span><span class="hit-market">Excluded Goals, 1</span><span class="hit-odds">1.07</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">USM Alger v ASO Chlef</span><span class="hit-market">Handicap, Away (+1.5)</span><span class="hit-odds">1.50</span><span class="hit-score">FT 2-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">RSC Anderlecht v Club Brugge KV</span><span class="hit-market">Both Halves Under X.5, No</span><span class="hit-odds">1.32</span><span class="hit-score">FT 2-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Aston Villa U21 v Borussia Dortmund II</span><span class="hit-market">Handicap, Home (3:0)</span><span class="hit-odds">1.30</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Dunfermline Athletic FC v Greenock Morton FC</span><span class="hit-market">Handicap, Away (+2.0)</span><span class="hit-odds">1.47</span><span class="hit-score">FT 1-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Cove Rangers FC v East Kilbride FC</span><span class="hit-market">Home O/U, Over 0.5</span><span class="hit-odds">1.33</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Spartans FC v Dumbarton FC</span><span class="hit-market">Over/Under, Over 2.5</span><span class="hit-odds">1.54</span><span class="hit-score">FT 3-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Barnsley FC v Milton Keynes Dons</span><span class="hit-market">Handicap, Away (+0.5)</span><span class="hit-odds">1.43</span><span class="hit-score">FT 1-1</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Peterborough United v Notts County</span><span class="hit-market">Handicap, Away (+1.0)</span><span class="hit-odds">1.32</span><span class="hit-score">FT 1-4</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Torquay United v Dover Athletic FC</span><span class="hit-market">Handicap, Away (+2.0)</span><span class="hit-odds">1.27</span><span class="hit-score">FT 2-3</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Weston-super-Mare v Billericay Town</span><span class="hit-market">Handicap, Away (+1.0)</span><span class="hit-odds">1.27</span><span class="hit-score">FT 0-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Ashton United FC v Bury FC</span><span class="hit-market">1X2, Away</span><span class="hit-odds">1.71</span><span class="hit-score">FT 0-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Halesowen Town FC v Peterborough Sports</span><span class="hit-market">Handicap, Away (0:1)</span><span class="hit-odds">2.15</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Real Bedford v Kettering Town</span><span class="hit-market">Handicap, Home (-0.5)</span><span class="hit-odds">1.57</span><span class="hit-score">FT 3-0</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Chichester City FC v Gloucester City</span><span class="hit-market">Handicap, Away (+0.5)</span><span class="hit-odds">1.66</span><span class="hit-score">FT 3-3</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Hanwell Town FC v Uxbridge FC</span><span class="hit-market">Away O/U, Over 1.5</span><span class="hit-odds">1.97</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Cray Wanderers v Leatherhead FC</span><span class="hit-market">Handicap, Away (+1.5)</span><span class="hit-odds">1.56</span><span class="hit-score">FT 1-2</span></li><li class="hit-item"><span class="sr-only">Won: </span><span class="hit-check" aria-hidden="true">✓</span><span class="hit-fixture">Sporting CP v FC Famalicao</span><span class="hit-market">Goal Bounds, 1-5+</span><span class="hit-odds">1.03</span><span class="hit-score">FT 1-1</span></li></ul></div></div>
+<button class="pause-toggle" id="tickerPause" type="button" aria-pressed="false" aria-label="Pause hits ticker">❚❚</button>
+</section>
 <nav aria-label="Main"><div class="nav-in">
 <a class="wordmark" href="#top" aria-label="GOAT AI home"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0a140d" stroke="rgba(255,255,255,.12)"/><path d="M14 10c8 2 12 7 13 14M50 10c-8 2-12 7-13 14" stroke="#93b39c" stroke-width="5" fill="none" stroke-linecap="round"/><text x="32" y="51" font-family="Archivo,Arial" font-size="27" font-weight="900" fill="#f2f6f2" text-anchor="middle">G</text></svg><span>GOAT AI<small>Game Outcome AI Technologies</small></span></a>
 <div class="nav-links">
 <a href="#why" data-nav="why">Why</a><a href="#features" data-nav="features">Features</a><a href="#how" data-nav="how">How</a><a href="#books" data-nav="books">Bookies</a><a href="#pricing" data-nav="pricing">Pricing</a><a href="#code-hub" data-hub-open>Code Hub</a><a href="#faq" data-nav="faq">FAQ</a><a href="#contact" data-nav="contact">Contact</a></div>
 <button class="menu-btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></button>
-<a class="btn btn-primary nav-cta" href="#start">Start free</a>
+<a class="nav-login" href="#">Log in</a><span class="nav-age" aria-label="Adults only, 18 plus">18+</span><button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="Switch to light theme">Light</button><a class="btn btn-primary nav-cta" href="#">Try Free Trial</a>
 </div>
 <div class="mobile-menu" id="mobileMenu"><div class="mobile-menu-in">
 <a href="#why">Why GOAT AI <span aria-hidden="true">&rarr;</span></a>
@@ -1439,21 +1493,21 @@ body .pf-row.reveal.in{transform:translate3d(0,0,0) scale(1)}
 <div class="wrap">
 <div class="hero-grid">
 <div>
-<span class="badge"><span class="pulse" aria-hidden="true"></span> Game Outcome AI Technologies</span>
-<h1>Stop guessing games.<br>Start <span class="grad">asking GOAT AI.</span></h1>
-<p class="lede">GOAT AI analyses fixtures, explains the evidence and builds ready-to-load codes. Subscribers receive up to 600+ scheduled fixtures each day, with AI-selected picks and stats summaries for their accumulators.</p>
+<span class="badge"><span class="pulse" aria-hidden="true"></span> GOAT AI · Game Outcome AI Technologies</span>
+<h1>Every fixture checked. <span class="grad">One clear story.</span></h1>
+<p class="lede">For Nigerian football punters: GOAT AI reads form, goals, corners pressure, halves, and injuries, picks the market that fits each game story, and returns a ready-to-load code with the reasoning shown.</p>
 <div class="hero-ctas">
-<a class="btn btn-primary" href="#start">Start free today</a>
-<a class="btn btn-ghost" href="#pricing">See pricing ↓</a>
+<a class="btn btn-primary" href="#">Try Free Trial</a>
+<a class="btn btn-ghost" href="#how">How it works</a>
 </div>
-<p class="hero-note"><b>Football now.</b> Daily curated report for subscribers. No pick is a guaranteed win. 18+.</p>
+<p class="hero-note">Football, every day. No pick is a guaranteed win. 18+. Bet responsibly.</p><p class="hero-note">Scored every morning, wins and losses · Weak signals labelled · Equivalent conversion only, dropped legs named</p>
 </div>
 <div class="chat-wrap"><span class="book-chip c1" aria-hidden="true">SportyBet</span><span class="book-chip c2" aria-hidden="true">Bet9ja</span><span class="book-chip c3" aria-hidden="true">1xBet</span><span class="book-chip c4" aria-hidden="true">BetKing</span><div class="phone" id="chatCard" aria-label="Example conversation with GOAT AI">
 <div class="island" aria-hidden="true"></div>
 <div class="screen">
 <div class="statusbar" aria-hidden="true"><span class="num">9:41</span><span class="status-icons"><svg width="17" height="11" viewBox="0 0 17 11"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg><svg width="16" height="11" viewBox="0 0 16 12"><path d="M8 10.6a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4ZM8 6.2c1.7 0 3.3.7 4.5 1.9l-1.8 1.8A4 4 0 0 0 8 8.7c-1 0-2 .4-2.7 1.2L3.5 8.1A6.4 6.4 0 0 1 8 6.2ZM8 1.5c2.9 0 5.6 1.1 7.6 3.1L13.8 6.4A8.3 8.3 0 0 0 8 4 8.3 8.3 0 0 0 2.2 6.4L.4 4.6A10.8 10.8 0 0 1 8 1.5Z" transform="translate(0,-1.4)"/></svg><svg width="25" height="12" viewBox="0 0 25 12"><rect x=".5" y=".5" width="21" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".45"/><rect x="2" y="2" width="15" height="8" rx="2"/><path d="M23.5 4v4a2.2 2.2 0 0 0 0-4Z" opacity=".45"/></svg></span></div>
-<div class="chat-head"><span class="avatar" aria-hidden="true">G</span><div class="who"><b>GOAT AI Assistant</b><span>AI football analysis butler</span></div><span class="pill" id="statePill">● Pick</span></div>
-<div class="chat-body" id="chatBody">
+<div class="chat-head"><span class="avatar" aria-hidden="true">G</span><div class="who"><b>GOAT AI Assistant</b><span>Football analysis, explained</span></div><span class="pill" id="statePill">● Pick</span></div>
+<div class="broadcast-bar" aria-hidden="true"><span>Matchday broadcast</span><span id="phoneClock">9:41 WAT</span></div><div class="phone-progress" aria-hidden="true"><i></i></div><div class="chat-body" id="chatBody">
 <div class="chat-track" id="chatTrack">
 <div class="msg user">Give me a safe slip for today, nothing reckless.</div>
 <div class="msg bot">On it. Reading today&rsquo;s fixtures story-first: form, corners pressure, halves, xG where it exists…</div>
@@ -1478,13 +1532,13 @@ body .pf-row.reveal.in{transform:translate3d(0,0,0) scale(1)}
 <small>Example result state. Every report scored next morning, wins and losses.</small></div></div>
 <div class="ph-dots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
 </div>
-<div class="chat-input"><span class="fake"><span id="typed">Ask for a safe 10 odds today…</span><span class="caret" aria-hidden="true"></span></span><button class="send" type="button" id="sendBtn" aria-label="Replay example conversation">➤</button></div>
+<button class="pause-toggle phone-pause" id="phonePause" type="button" aria-pressed="false" aria-label="Pause phone animation">❚❚</button><div class="chat-input"><span class="fake"><span id="typed">Ask for a safe 10 odds today…</span><span class="caret" aria-hidden="true"></span></span><button class="send" type="button" id="sendBtn" aria-label="Replay example conversation">➤</button></div>
 </div></div></div>
 <noscript><style>.reveal{opacity:1;transform:none}.msg{opacity:1;transform:none}.chat-body{overflow-y:auto}#meterFill{transform:scaleX(.72)}</style></noscript>
 </div>
 <div class="stats reveal">
 <div class="stat"><b><span data-count="314">0</span></b><span>Market names classified &amp; priced</span></div>
-<div class="stat"><b><span data-count="8">0</span></b><span>Bookies live · 13+ coming soon</span></div>
+<div class="stat"><b><span data-count="8">0</span></b><span>Conversion bookies, plus Betway by link</span></div>
 <div class="stat"><b><span data-count="13">0</span></b><span>Slip categories in the daily report</span></div>
 <div class="stat"><b><span data-count="40">0</span><em> max</em></b><span>Legs per slip: never padded</span></div>
 </div>
@@ -3652,6 +3706,87 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
  });
 
  route();
+})();
+</script>
+<script>
+(function(){
+  document.querySelectorAll('a[href="#"]').forEach(function(a){
+    a.addEventListener('click',function(e){e.preventDefault();});
+  });
+  var root=document.documentElement, themeBtn=document.getElementById('themeToggle');
+  function setTheme(name){
+    root.setAttribute('data-theme',name);
+    try{localStorage.setItem('goat-theme',name);}catch(e){}
+    if(themeBtn){themeBtn.setAttribute('aria-pressed',name==='light'?'true':'false');
+      themeBtn.textContent=name==='light'?'Dark':'Light';
+      themeBtn.setAttribute('aria-label',name==='light'?'Switch to dark theme':'Switch to light theme');}
+  }
+  var savedTheme=null; try{savedTheme=localStorage.getItem('goat-theme');}catch(e){}
+  setTheme(savedTheme==='light'?'light':'dark');
+  if(themeBtn)themeBtn.addEventListener('click',function(){
+    setTheme(root.getAttribute('data-theme')==='light'?'dark':'light');
+  });
+  function pauseControl(btn,key,onChange){
+    if(!btn)return;
+    var paused=false; try{paused=localStorage.getItem(key)==='paused';}catch(e){}
+    function apply(){
+      btn.setAttribute('aria-pressed',paused?'true':'false');
+      btn.textContent=paused?'▶':'❚❚';
+      btn.setAttribute('aria-label',(paused?'Play ':'Pause ')+btn.getAttribute('data-label'));
+      onChange(paused);
+      try{localStorage.setItem(key,paused?'paused':'playing');}catch(e){}
+    }
+    btn.addEventListener('click',function(){paused=!paused;apply();});
+    apply();
+  }
+  var bar=document.getElementById('hitsBar'), track=document.getElementById('hitsTrack');
+  var tickerBtn=document.getElementById('tickerPause');
+  if(tickerBtn)tickerBtn.setAttribute('data-label','hits ticker');
+  pauseControl(tickerBtn,'goat-ticker-motion',function(p){if(bar)bar.classList.toggle('paused',p);});
+  var phoneBtn=document.getElementById('phonePause');
+  if(phoneBtn)phoneBtn.setAttribute('data-label','phone animation');
+  pauseControl(phoneBtn,'goat-phone-motion',function(p){document.body.classList.toggle('motion-paused',p);});
+  function tickerSpeed(){
+    if(!track)return;
+    var copy=track.querySelector('.hits-copy'); if(!copy)return;
+    var w=copy.scrollWidth; if(!w)return;
+    track.style.animation='none'; void track.offsetWidth;
+    track.style.animation='hitsRoll '+(w/41)+'s linear infinite';
+  }
+  var style=document.createElement('style');
+  style.textContent='@keyframes hitsRoll{from{transform:translateX(0)}to{transform:translateX(-50%)}}';
+  document.head.appendChild(style);
+  tickerSpeed();
+  if(document.fonts&&document.fonts.ready)document.fonts.ready.then(tickerSpeed);
+  var resizeT; addEventListener('resize',function(){clearTimeout(resizeT);resizeT=setTimeout(tickerSpeed,150);},{passive:true});
+  if(bar){
+    ['pointerdown','touchstart'].forEach(function(ev){bar.addEventListener(ev,function(){bar.classList.add('held');},{passive:true});});
+    ['pointerup','pointercancel','pointerleave','touchend'].forEach(function(ev){bar.addEventListener(ev,function(){bar.classList.remove('held');},{passive:true});});
+    if('IntersectionObserver' in window){
+      new IntersectionObserver(function(es){es.forEach(function(e){
+        if(track)track.style.animationPlayState=e.isIntersecting?'':'paused';
+      });}).observe(bar);
+    }
+  }
+  document.addEventListener('visibilitychange',function(){
+    if(track&&document.hidden)track.style.animationPlayState='paused';
+    else if(track&&bar&&!bar.classList.contains('paused'))track.style.animationPlayState='';
+  });
+  var clock=document.getElementById('phoneClock');
+  function tickClock(){
+    if(!clock)return;
+    try{clock.textContent=new Intl.DateTimeFormat('en-NG',{hour:'numeric',minute:'2-digit',hour12:false,timeZone:'Africa/Lagos'}).format(new Date())+' WAT';}catch(e){}
+  }
+  tickClock(); setInterval(tickClock,30000);
+  var phone=document.getElementById('chatCard');
+  if(phone&&window.matchMedia('(pointer:fine)').matches){
+    phone.addEventListener('pointermove',function(e){
+      var r=phone.getBoundingClientRect();
+      var x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5;
+      phone.style.transform='perspective(900px) rotateY('+(x*6)+'deg) rotateX('+(-y*4)+'deg)';
+    });
+    phone.addEventListener('pointerleave',function(){phone.style.transform='';});
+  }
 })();
 </script>
 </body>
