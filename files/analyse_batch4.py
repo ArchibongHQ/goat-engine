@@ -651,9 +651,29 @@ def build_cands(eid, md):
     # stays CUT (Amendment A2: only the H1 Over 0.5 legs are cut).
     h1 = get_markets(eid, "1st Half - Over/Under")
     h2 = get_markets(eid, "2nd Half - Total") or get_markets(eid, "2nd Half - Over/Under")
-    if h1 and "Over 1.5" in h1:
-        add("1H Over 1.5", "halves", "1st Half - Over/Under", "total=1.5", "Over 1.5",
-            1 - pois(md["l1"], 0) - pois(md["l1"], 1), [h1["Over 1.5"], h1["Under 1.5"]], 0)
+    # 16 Dec 2026: H1 Over 0.5 cut lifted; FH prices at EVERY offered
+    # Over line, family "halves", mirroring the SH loop below.
+    if h1:
+        for oc_key in sorted(h1.keys()):
+            mm = re.match(r'Over\s+(\d+(?:\.\d+)?)', oc_key)
+            if not mm: continue
+            line = float(mm.group(1))
+            under_key = "Under %s" % mm.group(1)
+            if under_key not in h1: continue
+            win, push = p_over(md["l1"], line)
+            if push > 0:
+                val = win + 0.5 * push
+                fair = 1.0 / val if val > 0 else 999
+                tis, _ = ti([h1[oc_key], h1[under_key]])
+                cands.append(dict(label=f"1H Over {mm.group(1)}", family="halves",
+                                  market="1st Half - Over/Under", specifier="total=%s" % mm.group(1),
+                                  outcome=oc_key, raw=val, odds=h1[oc_key], imp=tis[0],
+                                  edge=win * (h1[oc_key] - fair) * 100, ev=True, conf_extra=0,
+                                  in_set=True, not_lose=val, market_name="1st Half - Over/Under",
+                                  p_win=win, p_push=push))
+            else:
+                add(f"1H Over {mm.group(1)}", "halves", "1st Half - Over/Under",
+                    "total=%s" % mm.group(1), oc_key, win, [h1[oc_key], h1[under_key]], 0)
     # 2nd Half totals — Amendment A2 (5 Dec 2026): EVERY Over line
     # prices under the NEW family "second_half_goals" (not "halves"),
     # including Over 0.5 (back in) and whole-number lines (push as

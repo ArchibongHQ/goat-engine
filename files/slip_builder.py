@@ -326,8 +326,9 @@ CUT_FAMILIES = frozenset((
 # (any "1st Half"-prefixed market with outcome "Over 0.5") vetoed
 # them too, disagreeing with the merge (goat_merge._infer_family maps
 # those to team_totals, kept). FIX (review F9, 5 Dec 2026).
-HALF_TOTAL_MARKETS = ("1st Half - Over/Under", "1st Half - Total")
-HALF_TOTAL_OUTCOME = "Over 0.5"
+# 16 Dec 2026 (Peter 09:29 WAT): the H1 Over 0.5 cut is LIFTED.
+# First-half match-total Over 0.5 competes on merit like every other
+# half-total line; no market/outcome veto remains here.
 # Story-disagreement resolutions that release the D-d booking block.
 STORY_RESOLUTION_STANDS_PREFIX = "engine_stands:"
 STORY_RESOLUTION_MOVED = "moved_to_story"
@@ -1693,10 +1694,6 @@ def whitelist_check(v, cfg=None):
     fam = (v.get("market_family") or "").strip().lower()
     if fam and fam in _cut_families_of(cfg):
         return False, "cut_family:%s" % fam
-    market = v.get("market") or ""
-    if ((v.get("outcome") or "") == HALF_TOTAL_OUTCOME
-            and market in HALF_TOTAL_MARKETS):
-        return False, "cut_halves_over_0_5"
     return True, None
 
 
@@ -2267,7 +2264,7 @@ def _filtered_pool(cat, eligible, cfg):
 FAMILY_BEST_LINE_SOURCES = {
     "corners": ("corners",),
     "match_result": ("1x2", "draw_no_bet", "double_chance"),
-    "halves": ("halves", "both_halves"),
+    "halves": ("halves", "both_halves", "second_half_goals"),
 }
 
 

@@ -4364,7 +4364,7 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
     # a true half-TOTAL market may express the leg (see
     # _is_half_total_market); team-total and count halves markets are a
     # different price.
-    for half, key in (("h2", "p_2h_over05"),):
+    for half, key in (("h1", "p_1h_over05"), ("h2", "p_2h_over05")):
         for mk in idx["halves"].get(half, []):
             if not _is_half_total_market(mk["name"]):
                 continue
@@ -5860,6 +5860,7 @@ ENGINE_MARKET_FOR_STORY = {
     "DNB": "Draw No Bet",
     "AH": "Handicap",
     "Win Either Half": None,  # home -> "Home To Win Either Half", etc.
+    "H1 Over 0.5": "1st Half - Over/Under",
     "H2 Over 0.5": "2nd Half - Total",
     "Both Halves Under 1.5 - No": "Both Halves Under X.5",
     # F-309: engine candidates carry the book name "Corners -

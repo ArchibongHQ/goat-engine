@@ -313,8 +313,8 @@ def _infer_family(market, outcome):
                 return "team_totals"
             if "2nd half" in m or m.startswith("h2 "):
                 return "second_half_goals"
-            if ("1st half" in m or m.startswith("h1 ")) and o.startswith("over 0.5"):
-                return None
+            # 16 Dec 2026: H1 Over 0.5 cut lifted (Peter 09:29 WAT);
+            # first-half match totals file under halves, all lines.
             return "halves"
         return "halves"
     if "asian handicap" in m or "ah " in m or m.startswith("ah"):

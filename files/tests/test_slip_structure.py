@@ -1250,12 +1250,12 @@ class TestPreviewData(unittest.TestCase):
         # corners flag is OFF (14 Dec 2026), 6 kicked off,
         # 5 cut-family.
         self.assertTrue(board["swap_fallback"])
-        self.assertEqual(board["eligibility"]["eligible"], 165)
-        self.assertEqual(board["eligibility"]["ineligible"], 19)
+        self.assertEqual(board["eligibility"]["eligible"], 170)
+        self.assertEqual(board["eligibility"]["ineligible"], 14)
         self.assertEqual(board["eligibility"]["by_reason"], {
             "corners_flag_off": 8,
             "kicked_off": 6,
-            "cut_halves_over_0_5": 5})
+            })  # cut lifted 16 Dec 2026: 5 FH Over 0.5 now eligible
         # Tier 1 is empty on the preview data: the NE5-era verdicts
         # record no totals best_line (the field did not exist), so no
         # line can be sourced \u2014 fail-closed (NE25).

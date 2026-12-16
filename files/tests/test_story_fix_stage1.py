@@ -242,8 +242,7 @@ class TestCutRemovals(unittest.TestCase):
         # build legs again.
         v = ss.select_fixture(_event_with_new_arms(), {}, {}, {})
         markets = {(l.get("market")) for l in v.get("legs") or []}
-        for cut in ("H1 Over 0.5",
-                    "Total Cards", "Total Shots", "Total Fouls",
+        for cut in ("Total Cards", "Total Shots", "Total Fouls",
                     "Total Offsides", "Team Home Cards", "Team Away Cards",
                     "Team Home Shots", "Team Away Shots",
                     "Team Home Fouls", "Team Away Fouls",
@@ -256,6 +255,8 @@ class TestCutRemovals(unittest.TestCase):
         self.assertIn("BTTS", markets)
         self.assertIn("Team Over", markets)
         self.assertIn("H2 Over 0.5", markets)
+        # Test-change-reason: H1 Over 0.5 cut lifted 16 Dec 2026.
+        self.assertIn("H1 Over 0.5", markets)
         self.assertIn("BTTS", stories)
         self.assertIn("TEAM_GOALS", stories)
         # Corners stay; Win Either Half + Both Halves No stay.
@@ -265,8 +266,7 @@ class TestCutRemovals(unittest.TestCase):
                             for l in v.get("legs") or []))
 
     def test_engine_market_map_has_no_cut_entries(self):
-        for cut in ("H1 Over 0.5",
-                    "Total Cards", "Total Shots", "Total Fouls",
+        for cut in ("Total Cards", "Total Shots", "Total Fouls",
                     "Total Offsides", "Team Home Cards", "Team Away Cards",
                     "Team Home Shots", "Team Away Shots",
                     "Team Home Fouls", "Team Away Fouls",
@@ -336,7 +336,7 @@ class TestRestoredFamilies(unittest.TestCase):
                          "2nd Half - Total")
         h1 = [l for l in v.get("legs") or []
               if l.get("market") == "H1 Over 0.5"]
-        self.assertEqual(h1, [])
+        self.assertEqual(len(h1), 1)  # cut lifted 16 Dec 2026
 
 
 class TestGoalBoundsExcludedAgreement(unittest.TestCase):
