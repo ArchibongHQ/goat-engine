@@ -241,9 +241,10 @@ def _parity_or_die():
 
 
 def clean_early_legs(category, legs):
-    """Clean early slips (NONSENIOR) drop negative/missing lb_ev
-    legs and ship short; Overnight keeps them under its face label
-    (leg_parity label-only record rule)."""
+    """Clean early slips (NONSENIOR) drop legs failing the clean
+    gate (push-corrected lb_ev below -0.218, or lb_ev missing)
+    and ship short; Overnight keeps them
+    under its face label (leg_parity label-only record rule)."""
     kept, _removed, _label = _parity_or_die().apply_clean_lb_filter(
         category, legs)
     return kept

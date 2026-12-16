@@ -80,7 +80,9 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "kickoff_wat": f"2026-12-02 {kickoff}:00+01:00",
         "verdict": verdict, "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": (100.0 / odds if odds else None),
+        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
+        # ev_value on the c_hat basis, as real verdicts carry.
+        "ev_value": round(92.0 * odds - 100.0, 1), "implied_prob": (100.0 / odds if odds else None),
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": thin, "early_pass_done": early,
@@ -1216,7 +1218,22 @@ class TestNesting(unittest.TestCase):
 
 class TestPreviewData(unittest.TestCase):
     """Golden preview: real 2 Dec morning verdicts joined with NE5's
-    full-board goal_verifier output (stub-based audit/story). Read-only."""
+    full-board goal_verifier output (stub-based audit/story). Read-only.
+
+    Test-change-reason: Peter 16 Dec 2026 09:23 WAT made corners
+    default ON; this golden was measured under corners flag OFF
+    (8 corners legs ineligible), so pin the explicit kill switch
+    to keep the measurement comparable."""
+
+    def setUp(self):
+        self._old_corners = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
+
+    def tearDown(self):
+        if self._old_corners is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
+            os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old_corners
 
     @requires_fixture("runs_2026_12_02", "scratch_neural_engine")
     def test_preview_builds_twelve_slips_and_reports_shortfalls(self):

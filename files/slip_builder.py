@@ -4752,8 +4752,14 @@ def apply_halves_guard(built, eligible, cfg=None):
                       "thousand_odds": 1000.0,
                       "twenty_thousand_odds": 20000.0}.get(name)
         for leg in excess:
+            # Clean gate (16 Dec soften): a guard replacement must
+            # pass the same clean test as the leg it replaces;
+            # label-only slips keep labelled legs (clean_lb_ok
+            # returns True for them).
             repl = next((v for v in pool
-                         if v.get("eventId") not in on_ids), None)
+                         if v.get("eventId") not in on_ids
+                         and (_parity is None
+                              or _parity.clean_lb_ok(name, v))), None)
             idx = legs.index(leg)
             trial = list(legs)
             if repl is not None:
@@ -4985,7 +4991,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # carried Overnight slip is already booked -- never rebuilt.
         _cat = cats[name]
         _build = _cat.get("build") or {}
-        # Slice 2: clean slips exclude negative/missing lb_ev legs;
+        # Slice 2, softened 16 Dec: clean slips exclude legs
+        # failing the clean gate (push-corrected lb_ev below
+        # -0.218, or lb_ev missing; Peter, 16 Dec 09:15 WAT);
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
         # a passing parity record never ship on any slip.
@@ -5033,9 +5041,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     % _parity_removed)
             if _lb_removed:
                 notes.append(
-                    "clean-slip lb_ev gate: %d negative/missing "
-                    "lb_ev leg(s) excluded; ships short, never "
-                    "padded" % len(_lb_removed))
+                    "clean-slip gate: %d leg(s) excluded "
+                    "(push-corrected lb_ev below -0.218, or lb_ev "
+                    "missing); ships short, never padded"
+                    % len(_lb_removed))
             if _label:
                 notes.append(_label)
             # Removing lb_ev legs can push halves share over the
@@ -5053,7 +5062,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         break
                 if _trimmed:
                     notes.append(
-                        "halves cap after lb_ev gate: %d halves "
+                        "halves cap after clean gate: %d halves "
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
         if _doctrine is not None and legs and not (
@@ -5133,8 +5142,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             legs = _one_leg_per_fixture(_apply_direction_caps(
                 name, legs, _alts, _preserve_dc, notes,
                 run_dir=run_dir))
-        # Final clean-slip guard: doctrine swaps must not reintroduce
-        # negative-lb_ev or excess-halves legs after the parity gate.
+        # Final clean-slip guard: doctrine swaps must not
+        # reintroduce legs failing the clean gate, or excess
+        # halves legs, after the parity gate.
         if _parity is not None and name in _parity.CLEAN_CATEGORIES:
             legs, _removed, _ = _parity.apply_clean_lb_filter(
                 name, legs)
@@ -5388,6 +5398,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                  and not _is_halves_leg(v)
                  and _doctrine.leg_story_aligned(v)
                  and not v.get("early_pass_done")
+                 and (_parity is None
+                      or _parity.clean_lb_ok(_name, v))
                  and (is_nonsenior_leg(v) == (_name == "nonsenior"))),
                 key=lambda v: cplus_rank_key(v, _name))
             _preserve = bool(_build.get("quota")
@@ -5430,7 +5442,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _alts = sorted(
                 (v for v in _pool
                  if not _is_halves_leg(v)
-                 and not v.get("early_pass_done")),
+                 and not v.get("early_pass_done")
+                 and (_parity is None
+                      or _parity.clean_lb_ok(_name, v))),
                 key=lambda v: (
                     0 if (_doctrine is not None
                           and _doctrine.leg_story_aligned(v)) else 1,

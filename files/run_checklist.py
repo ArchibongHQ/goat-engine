@@ -2487,7 +2487,11 @@ def main():
                 if not sl_leg or isinstance(sl_leg, str):
                     continue
                 if not bound_triple_matches(bl, sl_leg):
-                    problems.append(f"{name}: booked leg {bl.get('eventId')} marketId/specifier "
+                    # bound_triple_matches judges market name +
+                    # specifier + outcome; market_id is not identity
+                    # (Oracle rule), so name the triple that failed.
+                    problems.append(f"{name}: booked leg {bl.get('eventId')} bound "
+                                    f"market/specifier/outcome triple "
                                     f"differs from the slip leg")
                 bo, so = str(bl.get("bound_outcome") or ""), str(sl_leg.get("outcome") or "")
                 if bo != so and not (bo.startswith(so + " ") or bo.startswith(so + " (")):
