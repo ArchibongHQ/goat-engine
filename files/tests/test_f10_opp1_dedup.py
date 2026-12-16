@@ -425,13 +425,15 @@ class TestReplay(unittest.TestCase):
         # Clean-slip lb_ev rule (Peter, 15 Dec 2026): every
         # non-Lottery slip excludes negative/missing lb_ev legs.
         # On this legacy board only one leg is clean, so the
-        # band slips ship short or empty (thousand 1) and
-        # twenty-thousand dedups against thousand; the Lottery
-        # keeps 40 labelled. Counts re-measured 15 Dec 2026.
+        # band slips ship short or empty and twenty-thousand
+        # dedups against thousand; the Lottery keeps 40 labelled.
+        # Test-change-reason (16 Dec fill rule): thousand fills
+        # from the admitted rest pool before the take, so it now
+        # holds 5 legs on this legacy board, not 1.
         expected_counts = {"three_odds": 0, "hundred_odds": 0,
-                           "thousand_odds": 1, "lottery_ticket": 40,
+                           "thousand_odds": 5, "lottery_ticket": 40,
                            "twenty_thousand_odds": 0,
-                           "defensible_10": 0, "match_result_10": 0,
+                           "defensible_10": 5, "match_result_10": 0,
                            "halves_10": 0, "corners_10": 0,
                            "xg_10": 0, "nonsenior": 0,
                            "overnight": 0}

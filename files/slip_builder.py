@@ -2161,6 +2161,32 @@ def is_nonsenior_leg(v):
     return not senior_eligible(v)[0]
 
 
+_CLEAN_EXCLUSIONS = {}
+
+
+def _clean_pool(cat_name, legs):
+    """Admitted legs only, judged before the take (Peter 16 Dec
+    2026: the slip builder fills each slip to its name from the
+    best admitted picks; it is a filler, not a second engine).
+    The clean lb_ev gate lives in leg_parity.clean_lb_ok alone;
+    this only moves it ahead of selection so below-floor legs
+    ranked in the top N are replaced by the next admitted legs
+    instead of leaving the slip short. Label-only slips (Lottery,
+    carried Overnight) keep every leg, labelled."""
+    if _parity is None:
+        return list(legs)
+    out = []
+    for leg in legs:
+        _parity.ensure_lb_fields(leg)
+        if _parity.clean_lb_ok(cat_name, leg):
+            out.append(leg)
+    excluded = len(legs) - len(out)
+    if excluded:
+        _CLEAN_EXCLUSIONS[cat_name] = max(
+            excluded, _CLEAN_EXCLUSIONS.get(cat_name, 0))
+    return out
+
+
 def _filtered_pool(cat, eligible, cfg):
     """The shared pool filter for top_n and accumulate: pool split,
     family, low-variance, Over 1.5-only, story agreement, thin-data
@@ -2210,7 +2236,8 @@ def _filtered_pool(cat, eligible, cfg):
         # whose fixture carries xG data (any source — PREV_XG,
         # Football Charts, APWin).
         pool = [v for v in pool if has_xg(v)]
-    return pool
+    # Fill to the name: clean slips take from admitted legs only.
+    return _clean_pool(cat.get("name") or "clean", pool)
 
 
 # --------------------------------------- family best-line pools (11 Dec)
@@ -2430,6 +2457,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         else:
             n_final += 1
         candidates.append(leg)
+    candidates = _clean_pool(cat.get("name") or "clean", candidates)
     if _phase7_on():
         candidates.sort(key=lambda x: (
             penalty_pts(x), *_ev_prefix(x),
@@ -2604,6 +2632,7 @@ def _extension_candidates(verdicts, legs, cfg):
         if not eligibility(v, cfg)[0]:
             continue
         out.append(v)
+    out = _clean_pool("twenty_thousand_odds", out)
     out.sort(key=lambda x: (-(_num(x.get("value_edge")) or 0.0),
                             -float(x["odds"]), x["eventId"]))
     return out
@@ -3597,6 +3626,12 @@ def _tier1_accumulate(ranked, build):
     fifth_min = build.get("fifth_min", 75.0)
     cap = build["cap"]
     no_band = bool(build.get("no_band_stop"))  # Goal Rush (Peter 13 Dec)
+    if no_band:
+        # Goal Rush fills past the 3-odds band to its cap / pool:
+        # no band ceiling and no 5th-leg quality gate (both are
+        # 3-odds band rules; applied here they capped Goal Rush
+        # at 4 legs under 4 odds on 16 Dec despite cap 50).
+        ceiling = None
     legs, prod = [], 1.0
     acc_notes = []
     i = 0
@@ -3608,7 +3643,8 @@ def _tier1_accumulate(ranked, build):
         odds = cand.get("ft_over15_odds")
         if not odds:
             continue
-        if len(legs) == 4 and (cand.get(fifth_key) or 0) < fifth_min:
+        if not no_band and len(legs) == 4 and (
+                cand.get(fifth_key) or 0) < fifth_min:
             continue  # 5th leg needs the quality gate
         if ceiling is not None and prod * odds >= ceiling:
             # try later legs for one that fits under the ceiling
@@ -3623,7 +3659,7 @@ def _tier1_accumulate(ranked, build):
             if fitted is None:
                 break
             cand, odds = fitted, fitted["ft_over15_odds"]
-        if len(legs) == 4:
+        if not no_band and len(legs) == 4:
             # 5th-leg prefix check (review critical #3, 4 Dec 2026):
             # take the 5th leg only if the 4-leg prefix fails the
             # book test, or the joint after taking it stays >= the
@@ -3940,6 +3976,29 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         exclude_event_ids=exclude_event_ids,
         enforce_strict_tier=enforce_strict_tier)
     qualified = len(ranked)
+    # Fill to the name: accumulate from admitted Tier 1 legs only,
+    # judged on the synthetic Over 1.5 leg's own numbers (c_hat at
+    # the live price), so a below-floor leg never leaves 3 odds /
+    # Goal Rush short while admitted legs sit in the pool.
+    if _parity is not None and ranked:
+        _admitted = []
+        for _r in ranked:
+            _probe = {"c_hat": _r.get("c_hat"),
+                      "confidence": _r.get("c_hat"),
+                      "odds": _r.get("ft_over15_odds"),
+                      "implied_prob": _r.get("p_market_pct"),
+                      "thin_data": False}
+            _parity.ensure_lb_fields(_probe)
+            if _parity.clean_lb_ok(cat["name"], _probe):
+                _admitted.append(_r)
+        if len(_admitted) < len(ranked):
+            notes.append(
+                "clean-slip fill: %d of %d Tier 1 pool leg(s) below "
+                "the clean lb_ev floor, excluded before the take; "
+                "slip fills from the %d admitted leg(s)"
+                % (len(ranked) - len(_admitted), len(ranked),
+                   len(_admitted)))
+        ranked = _admitted
     # F-352 goals-rich: shadow logs would-be accumulate, shipped
     # ranking unchanged; promoted (shadow=false, post-proof + Peter
     # decision) accumulates from the bonus order. Dead-rubber
@@ -4032,6 +4091,10 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         if not rated:
             shortfall = ("empty: no fixture could be rated for Tier 1 "
                          "(see exclusion reasons)")
+        elif qualified:
+            shortfall = ("empty: clean-slip lb_ev gate excluded all "
+                         "%d Tier 1 pool leg(s) before the take; no "
+                         "admitted leg to fill from" % qualified)
         else:
             shortfall = "empty: no fixture in the Tier 1 calibrated pool"
         return [], qualified, shortfall, notes
@@ -4127,7 +4190,8 @@ def _build_first_reach(cat, source_legs):
     build = cat["build"]
     floor, ceiling, cap = build["floor"], build["ceiling"], build["cap"]
     ranker = RANKERS[_effective_rank_key(cat)]
-    ranked = ranker(source_legs)
+    # Source may be label-only (Lottery): fill from admitted legs.
+    ranked = ranker(_clean_pool(cat.get("name") or "clean", source_legs))
     legs, prod = [], 1.0
     for v in ranked:
         if len(legs) >= cap or prod >= floor:
@@ -4198,7 +4262,9 @@ def _build_composite(cat, built, tier5_legs, cfg):
         seen_rest.add(key)
         rest_pool.append(v)
     rest_pool = RANKERS[_effective_rank_key(cat)](
-        rest_pool)
+        _clean_pool(cat.get("name") or "clean", rest_pool))
+    base = _clean_pool(cat.get("name") or "clean", base)
+    prod = combined_odds(base)
     legs = list(base)
     for v in rest_pool:
         if len(legs) >= cap or prod >= floor:
@@ -4985,6 +5051,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # carried Overnight slip is already booked -- never rebuilt.
         _cat = cats[name]
         _build = _cat.get("build") or {}
+        _pre_excluded = _CLEAN_EXCLUSIONS.pop(name, 0)
+        if _pre_excluded:
+            notes = list(notes or []) + [
+                "clean-slip lb_ev gate: %d below-floor leg(s) "
+                "excluded before the take; slip filled from "
+                "the admitted pool" % _pre_excluded]
         # Slice 2: clean slips exclude negative/missing lb_ev legs;
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
