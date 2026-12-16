@@ -1562,6 +1562,19 @@ body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-ba
 @media(max-width:1500px){.nav-links a{font-size:13.5px;padding-inline:7px}.wordmark small{display:none}.nav-age{display:none}}
 .voice figcaption{display:flex;flex-direction:column;gap:2px;align-items:flex-start}
 .stat{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+/* Reference-level dynamic enhancement: statement marquee, chip nav,
+   carousel control, moving layers. Patterns only, clean-room. */
+.statement-band{overflow:hidden;border-block:1px solid var(--line2);padding:18px 0;background:var(--bg2)}
+.statement-track{display:flex;gap:48px;width:max-content;animation:scrollx 30s linear infinite;will-change:transform}
+.statement-track span{font-family:var(--disp);font-weight:900;font-size:clamp(40px,6vw,84px);letter-spacing:-.03em;white-space:nowrap;color:transparent;-webkit-text-stroke:1.5px rgba(147,179,156,.55)}
+.statement-track span b{color:var(--green2);-webkit-text-stroke:0}
+body.site-motion-paused .statement-track,body.motion-hidden .statement-track{animation-play-state:paused}
+.nav-links a{border-radius:999px;transition:background .25s ease,color .25s ease,transform .25s ease}
+.nav-links a:hover{transform:translateY(-1px)}
+.voices-controls{display:flex;gap:10px;margin:14px 0 0}
+.voices-controls button{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:700 13px var(--font);cursor:pointer}
+.voices-controls button:hover{border-color:var(--green2)}
+.book,.voice{will-change:transform}
 </style>
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}, {"@type": "WebSite", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.", "inLanguage": "en-NG"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can GOAT AI guarantee a win?", "acceptedAnswer": {"@type": "Answer", "text": "No. No pick is a guaranteed win. GOAT AI shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."}}, {"@type": "Question", "name": "What is GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}}, {"@type": "Question", "name": "Why we built this", "acceptedAnswer": {"@type": "Answer", "text": "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. GOAT AI shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."}}, {"@type": "Question", "name": "What does Free Trial include?", "acceptedAnswer": {"@type": "Answer", "text": "The next day strongest ranked 3.0 odds pick by email and Telegram, with the reasoning shown. One day only. No queries, chat or support."}}, {"@type": "Question", "name": "What are the plans, quotas and response times?", "acceptedAnswer": {"@type": "Answer", "text": "Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither."}}, {"@type": "Question", "name": "Which bookies are supported?", "acceptedAnswer": {"@type": "Answer", "text": "SportyBet, 1xBet, PariPesa, Bet9ja, MSport, Football.com, Bangbet and BetKing, in both directions. Betway works by link."}}, {"@type": "Question", "name": "How does conversion work?", "acceptedAnswer": {"@type": "Answer", "text": "Send a code and name the destination. Most conversions finish in seconds when both bookies respond normally. Substitutions must be equivalent and flagged. A leg with no equivalent drops and is named."}}, {"@type": "Question", "name": "Can GOAT AI analyse games for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."}}, {"@type": "Question", "name": "What does importing mean?", "acceptedAnswer": {"@type": "Answer", "text": "Send a ticket screenshot, paste the text, or paste an X post link. GOAT AI extracts the games and markets, flags weak legs, and returns a ready-to-load code."}}, {"@type": "Question", "name": "Where do I use GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."}}, {"@type": "Question", "name": "How do I pay?", "acceptedAnswer": {"@type": "Answer", "text": "Naira uses Paystack hosted checkout. Stablecoins use Bachs checkout. JJC is local payment rails only. Access starts after provider confirmation."}}, {"@type": "Question", "name": "Can I get a refund?", "acceptedAnswer": {"@type": "Answer", "text": "Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "Which sports are supported?", "acceptedAnswer": {"@type": "Answer", "text": "Football only. Every fixture, market, example and report is football."}}]}]}</script>
 </head>
@@ -4002,6 +4015,51 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   },{rootMargin:'80px 0px'});
   document.querySelectorAll('.sec,.ch-sec,.hub-sec,footer,.foot').forEach(function(el){io.observe(el);});
  }
+})();
+</script>
+<script>
+/* Dynamic enhancement: statement marquee, testimonial carousel
+   control, card tilt, orb parallax. */
+(function(){
+ var header=document.querySelector('header');
+ if(header){
+  var band=document.createElement('div');band.className='statement-band';band.setAttribute('aria-hidden','true');
+  var phrase='<span>Every fixture checked. <b>One clear story.</b></span>';
+  band.innerHTML='<div class="statement-track">'+phrase.repeat(4)+'</div>';
+  header.parentNode.insertBefore(band,header.nextSibling);
+ }
+ var voices=document.getElementById('voicesRow');
+ if(voices){
+  var controls=document.createElement('div');controls.className='voices-controls';
+  var toggle=document.createElement('button');toggle.type='button';
+  toggle.textContent='Pause testimonials';toggle.setAttribute('aria-pressed','false');
+  toggle.addEventListener('click',function(){
+   var held=voices.classList.toggle('held');
+   toggle.textContent=held?'Play testimonials':'Pause testimonials';
+   toggle.setAttribute('aria-pressed',held?'true':'false');
+  });
+  controls.appendChild(toggle);
+  voices.parentNode.insertBefore(controls,voices.nextSibling);
+ }
+ if(window.matchMedia('(pointer:fine)').matches){
+  document.querySelectorAll('.book,.voice').forEach(function(el){
+   el.addEventListener('pointermove',function(e){
+    var r=el.getBoundingClientRect();
+    var x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5;
+    el.style.transform='perspective(800px) rotateY('+(x*7)+'deg) rotateX('+(-y*5)+'deg) translateY(-4px)';
+   });
+   el.addEventListener('pointerleave',function(){el.style.transform='';});
+  });
+ }
+ var orbs=document.querySelectorAll('.ambient-orb'), ticking=false;
+ addEventListener('scroll',function(){
+  if(ticking||window.__motionPaused)return;ticking=true;
+  requestAnimationFrame(function(){
+   ticking=false;
+   var y=window.pageYOffset||0;
+   orbs.forEach(function(o,i){o.style.translate='0 '+(y*(0.04+i*0.02))+'px';});
+  });
+ },{passive:true});
 })();
 </script>
 </body>
