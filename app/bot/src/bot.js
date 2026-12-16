@@ -6,7 +6,7 @@ import { dispatchCommand } from './commands.js';
 import { gateLLM } from './billing-gate.js';
 import { createRateLimiter } from './rate-limit.js';
 
-export function createBot({ config, llm, entitlementProvider, rateLimiter } = {}) {
+export function createBot({ config, llm, entitlementProvider, rateLimiter, parityProvider } = {}) {
   const limiter = rateLimiter || createRateLimiter();
   const llmFn = llm || (async () => 'Analysis chat is not live yet (beta setup).');
   const getEntitlement = entitlementProvider || (async () => null);
@@ -14,7 +14,7 @@ export function createBot({ config, llm, entitlementProvider, rateLimiter } = {}
   async function handle({ userId, text } = {}) {
     if (!limiter.allow(userId)) return 'Too many messages — please wait a moment.';
     const body = String(text || '').trim();
-    if (body.startsWith('/')) return dispatchCommand(body, { userId });
+    if (body.startsWith('/')) return dispatchCommand(body, { userId, parity: parityProvider ? await parityProvider(userId) : null });
     // Free text = analysis chat: billing verified BEFORE any LLM call.
     const entitlement = await getEntitlement(userId);
     const result = await gateLLM({ userId, text: body, entitlement }, llmFn);

@@ -400,7 +400,7 @@ def _load_fixtures_file(path):
 def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         fetch=None, deadline=None, checkpoint_every=CHECKPOINT_EVERY_N,
         breaker=None, out_path=None, fixtures_paths=None, tick_summary=None,
-        pace_seconds=0.0, sleep=None):
+        pace_seconds=0.0, sleep=None, booking_check=None):
     """One snapshot tick. Returns (prices_doc, n_events, n_entries,
     n_absorbed).
 
@@ -563,9 +563,18 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
 
     deadline_hit = False
     captured_events = set()
+    deferred_booking = []
     if sleep is None:
         sleep = time.sleep
     for idx, (event_id, (ko, mins, picks)) in enumerate(ordered):
+        if booking_check is not None and booking_check():
+            # Yield to the booking run (see closing_odds.booking_active).
+            # No urgency override here: this window is 25-35 min out, a
+            # later T-30 tick or the T-20 sweep still captures the close.
+            deferred_booking.append(event_id)
+            print(f"snapshot driver {event_id}: deferred, booking active",
+                  file=sys.stderr)
+            continue
         if deadline is not None and time.monotonic() >= deadline:
             deadline_hit = True
             # H3: deadline break -- checkpoint anything captured since
@@ -615,6 +624,7 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
             "missed_event_ids": sorted(set(by_event) - captured_events),
             "breaker_skipped": breaker.skipped,
             "deadline_hit": deadline_hit,
+            "deferred_booking_event_ids": sorted(deferred_booking),
         })
     return doc, n_attempted, n_entries, n_absorbed
 
@@ -680,6 +690,7 @@ def main(argv=None):
             breaker=breaker, out_path=out_path,
             fixtures_paths=fixtures_paths if fixtures_paths else None,
             tick_summary=tick_summary,
+            booking_check=lambda: co_mod.booking_active(args.run_dir),
             **({"pace_seconds": args.pace_seconds} if args.pace_seconds else {}))
         summary = (f"snapshot driver: {n_entries} entries for {n_events} events "
                    f"(window T-{args.window_min:.0f}..{args.window_max:.0f}m, now {now.isoformat()})")

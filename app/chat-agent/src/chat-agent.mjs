@@ -314,7 +314,8 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
     }
     // Delay is server stamped on first sight of this exact request.
     // A caller supplied enqueuedAtMs is never trusted: backdating it
-    // must not skip the tier delay.
+    // or pre-warming with a different message must not skip the
+    // JJC 60s or Obong Owo 10s tier delay.
     void enqueuedAtMs;
     const delayMs = g.policy.chat.delayMs || 0;
     const delayKey = delayMs > 0 ? `${userId}:${g.policy.id}:${sha(text)}` : null;

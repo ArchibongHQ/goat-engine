@@ -2,8 +2,8 @@
 // Reads the delivered run folder (codes.json + verdicts.json) from
 // GOAT_BOARD_DIR, or the newest daily-runs date with a final-* run.
 // Honest states only: missing or withheld board returns empty with a
-// reason, never invented picks, codes or wins. Feeling Lucky is never
-// served here (WhatsApp only by standing rule).
+// reason, never invented picks, codes or wins. Feeling Lucky is
+// WhatsApp only and is never served in app, dashboard or chat.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
   if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
-  const slips = (codes.slips || []).map((s) => ({
+  const slips = (codes.slips || []).filter((s) => !/feeling.?lucky/i.test(`${s.category || ''} ${s.display_name || s.name || ''}`)).map((s) => ({
     category: s.category || null,
     name: clean(s.display_name || s.name || s.category || 'Slip'),
     code: s.code || null,
@@ -69,6 +69,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
   }));
+  const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
   return {
     status: 'published',
@@ -76,7 +77,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source: 'local-run-folder',
-    slips, fixtures,
+    slips, fixtures, feelingLucky,
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
@@ -85,8 +86,10 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
 // Tiered delivery: free trial sees summary plus one strongest clean pick;
 // paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial') {
-  if (board.status !== 'published') return { ...board, tier, access: 'none' };
-  if (tier && tier !== 'free-trial') return { ...board, tier, access: 'full' };
+  const feelingLucky0 = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky: feelingLucky0 };
+  const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  if (tier && tier !== 'free-trial') return { ...board, tier, access: 'full', feelingLucky };
   const cleanPicks = board.fixtures.filter((f) => f.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
     .sort((a, b) => b.lbEv - a.lbEv);
   return {
@@ -96,5 +99,30 @@ export function boardForTier(board, tier = 'free-trial') {
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
     freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
+    feelingLucky,
   };
+}
+
+// Grounded chat prompt: the model may only use this bundle. Every
+// fixture claim must cite [S#] selection or [N#] no-bet. Relevant
+// fixtures first, then strongest selections, capped for prompt size.
+export function groundedChatPrompt(board, message = '') {
+  const q = String(message).toLowerCase();
+  const relevant = (f) => q && [f.home, f.away, f.league].some((x) => x && q.includes(String(x).toLowerCase().split(' ')[0]));
+  const rank = (a, b) => (relevant(b) - relevant(a)) || ((b.lbEv ?? -9) - (a.lbEv ?? -9)) || ((b.confidencePct ?? 0) - (a.confidencePct ?? 0));
+  const sels = (board?.fixtures || []).filter((f) => f.decision === 'selection').sort(rank).slice(0, 60);
+  const noBets = (board?.fixtures || []).filter((f) => f.decision !== 'selection').sort(rank).slice(0, 30);
+  const line = (tag, f) => `[${tag}] ${f.home} vs ${f.away} (${f.league || 'league not listed'})` +
+    (f.pick ? ` pick ${f.pick}` : ' no bet') +
+    (f.odds ? ` odds ${f.odds}` : '') + (f.confidencePct ? ` confidence ${f.confidencePct}%` : '') +
+    (f.rationale ? ` reason: ${String(f.rationale).replace(/shareCode=[A-Za-z0-9]+/g, 'shareCode=[redacted]').replace(/\b[A-Z0-9]{6,12}\b/g, '[redacted]')}` : '');
+  return [
+    `Today's board bundle, date ${board?.date || 'unknown'}, counts ${JSON.stringify(board?.counts || {})}.`,
+    'Answer only from the bundle below. Cite [S#] or [N#] for every fixture, pick, odds or reason you mention.',
+    "If a fixture, team, market or code is not in the bundle, say it is not in today's board. Never invent fixtures, picks, odds, codes, results or analysis.",
+    'Feeling Lucky is WhatsApp only. Never give its code or legs here.',
+    'Selections:', ...sels.map((f, i) => line(`S${i + 1}`, f)),
+    'No-bets:', ...noBets.map((f, i) => line(`N${i + 1}`, f)),
+    `User question: ${message}`,
+  ].join('\n');
 }

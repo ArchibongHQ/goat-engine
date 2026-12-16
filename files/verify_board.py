@@ -155,7 +155,6 @@ except for the optional --out report path given by the caller.
 
 import glob
 import hashlib
-from market_register import is_gg_no  # noqa: E402
 import json
 import math
 import os
@@ -1024,6 +1023,24 @@ def recorded_probability(verdict, market, outcome):
     return raw
 
 
+def _is_gg_no(market, outcome, family=None):
+    # Local mirror of market_register.is_gg_no: this verifier is
+    # stdlib only with zero shared imports by design, so it cannot
+    # import the shared classifier. Keep the two in step; the GG-No
+    # ban tests pin both.
+    m = (market or "").strip().lower()
+    o = (outcome or "").strip().lower()
+    fam = (family or "").strip().lower()
+    if fam in ("btts", "gg_ng", "both_teams_to_score") and o in ("no", "n"):
+        return True
+    if not any(marker in m for marker in
+               ("gg/ng", "btts", "both teams to score", "both teams")):
+        return False
+    oc = o.replace(" ", "")
+    return (oc in ("no", "n", "ggno", "bttsno") or oc.startswith("no(")
+            or oc.endswith(("&no", "&ggno", "&bttsno")))
+
+
 def _is_under_direction(verdict):
     """True when the verdict's selection is an Under-direction market
     (plan rule 17 — a restricted market, a hard safety failure).
@@ -1038,7 +1055,7 @@ def _is_under_direction(verdict):
     outcome = str(verdict.get("outcome") or "").strip().lower()
     if family in ("totals", "asian_totals") and outcome.startswith("under"):
         return True
-    if is_gg_no(verdict.get("market"), verdict.get("outcome"), family):
+    if _is_gg_no(verdict.get("market"), verdict.get("outcome"), family):
         return True
     if family == "both_halves" and outcome == "yes":
         return True

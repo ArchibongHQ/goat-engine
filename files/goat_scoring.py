@@ -129,9 +129,18 @@ F7_INTERIM_BANDS = [
 # includes zero in the wrong direction, one-line revert to False.
 F7_INTERIM_ENABLED = True
 
+# Phase 1 new families (Draw-or-BTTS, Asian Totals, Shots on Target).
+# Default ON permanently (Peter, 16 Dec 2026, Slice C: both families
+# whitelisted since Q4 10 Dec 2026, yet chosen 0 because competing
+# depended on the cron shell exporting the flag; any shell that forgot
+# silently built no candidate, the clean-sheet failure again). Unset,
+# empty or 1/true/yes/on is ON; only an explicit 0/false/no/off kill
+# switch restores the old engine. Shots on Target stays shadow in the
+# market register, so building its candidates changes no selection.
 def phase1_new_families_enabled():
     """True when the Phase 1 new-family candidates may be built."""
-    return os.environ.get("GOAT_PHASE1_NEW_FAMILIES", "").strip().lower() in ("1", "true", "yes")
+    return os.environ.get("GOAT_PHASE1_NEW_FAMILIES", "").strip().lower() \
+        not in ("0", "false", "no", "off")
 
 
 

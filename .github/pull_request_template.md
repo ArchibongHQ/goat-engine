@@ -25,6 +25,13 @@ does not apply.
 - [ ] 8. No test was deleted, skipped, or weakened to get green, or the
       reason is named below.
 
+## Definition of done (Q100)
+
+- [ ] No secret values in code, logs or this PR; env names only.
+- [ ] Money-path change has contract or property tests, or says why not.
+- [ ] Rollback named: previous digest, flag off, or previous bundle.
+- [ ] Public claim in this change links its evidence, or there is none.
+
 ## Test changes
 
 <!-- If any test was deleted, skipped, xfailed, or its assertions loosened,

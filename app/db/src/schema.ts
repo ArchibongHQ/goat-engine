@@ -47,3 +47,55 @@ export const auditLog = pgTable('audit_log', {
   detail: jsonb('detail').notNull().default({}),
   createdAt: timestamptz('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Migration 0002 (auth and data expand) mirror. RLS, grants, the column
+// guard trigger and quota_spend/fixture_lookup functions live in SQL only.
+export const quotaLedger = pgTable('quota_ledger', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  quota: text('quota').notNull(),
+  delta: bigint('delta', { mode: 'number' }).notNull(),
+  reason: text('reason').notNull().default(''),
+  createdAt: timestamptz('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const fixtures = pgTable('fixtures', {
+  eventId: text('event_id').primaryKey(),
+  home: text('home').notNull(),
+  away: text('away').notNull(),
+  league: text('league').notNull().default(''),
+  level: text('level').notNull().default('senior'),
+  source: text('source').notNull().default('sportybet_ng'),
+  kickoffAt: timestamptz('kickoff_at', { withTimezone: true }).notNull(),
+});
+
+export const fixtureAliases = pgTable('fixture_aliases', {
+  alias: text('alias').notNull(),
+  eventId: text('event_id').notNull().references(() => fixtures.eventId, { onDelete: 'cascade' }),
+});
+
+export const telegramLinkTokens = pgTable('telegram_link_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamptz('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamptz('used_at', { withTimezone: true }),
+  createdAt: timestamptz('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const dsrRequests = pgTable('dsr_requests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  kind: text('kind').notNull(),
+  status: text('status').notNull().default('open'),
+  dueAt: timestamptz('due_at', { withTimezone: true }).notNull(),
+  completedAt: timestamptz('completed_at', { withTimezone: true }),
+  createdAt: timestamptz('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const exclusionHashes = pgTable('exclusion_hashes', {
+  emailHash: text('email_hash').primaryKey(),
+  reason: text('reason').notNull().default('self_excluded'),
+  createdAt: timestamptz('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

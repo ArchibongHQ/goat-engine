@@ -396,9 +396,10 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 .voices-sec .sec-head{opacity:1;transform:none}
 @media(max-width:600px){.voices{mask-image:none;-webkit-mask-image:none;padding-inline:18px}.voices-track{animation-duration:34s}.voices-sec .voice{width:min(272px,82vw)}.voices-sec .kicker{font-size:13px}}
 .voice{flex:none;width:302px;margin:0;background:var(--panel);border:1px solid var(--line);border-bottom:5px solid var(--vc);padding:24px;display:flex;flex-direction:column;gap:16px}
-.voice-feature{margin:0;font-family:var(--disp);font-size:15px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;color:var(--vc)}
-.voice p{margin:0;font-family:var(--disp);font-size:19px;font-weight:700;line-height:1.35;flex:1}
-
+.voice-av{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:var(--disp);font-weight:900;color:#04120a;background:var(--vc)}
+.voice blockquote{margin:0;font-family:var(--disp);font-size:19px;font-weight:700;line-height:1.35;flex:1}
+.voice figcaption{display:flex;gap:8px;align-items:baseline}
+.voice figcaption span{color:var(--faint);font-size:13.5px;font-weight:600}
 @media(max-width:960px){.rules{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sec{padding:76px 0}.plan.pop{transform:none}}
 @media(max-width:600px){.rules{grid-template-columns:minmax(0,1fr)}.rule{min-height:0}.way-pad{padding:2px 22px 24px 22px}.way-head{padding:20px 22px;gap:14px}.way-head .n{min-width:44px;font-size:28px}.voice{width:272px}.book-chip{font-size:12px;padding:7px 12px}.book-chip.c1{left:0}.book-chip.c2{right:0}.book-chip.c3{left:0}.book-chip.c4{right:0}}
 
@@ -463,6 +464,7 @@ body .reveal.in{opacity:1;transform:translate3d(0,0,0)}
 .plan.pop::before,.cta-band::before{content:"";position:absolute;top:0;bottom:0;width:45%;left:-60%;background:linear-gradient(100deg,transparent,rgba(182,240,156,.14),transparent);transform:skewX(-18deg);animation:bandShine 5.5s ease-in-out infinite;pointer-events:none}
 @keyframes bandShine{0%,55%{left:-60%}88%,100%{left:125%}}
 .book small::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green2);margin-right:7px;animation:pulse 1.8s infinite}
+.voice-av{animation:iconBob 5s ease-in-out infinite}
 .hero .badge{animation:heroIn .95s cubic-bezier(.25,.46,.45,.94) both,drift 9s ease-in-out 1.2s infinite}
 @media(max-width:600px){.float-obj{font-size:11px;padding:6px 11px;opacity:.85}.float-obj.ball{width:36px;height:36px}.float-obj.ball::after{inset:11px}.float-obj.f0{top:18px;right:12px}.float-obj.f1{bottom:20px;left:10px}.float-obj.f2{right:8px}.pf-arrow{animation:none}.predict{height:176px}}
 
@@ -1536,6 +1538,7 @@ body.nav-scrolled nav{background:var(--bg);box-shadow:0 14px 40px rgba(0,0,0,.38
 .voices:hover .voices-track,.voices:focus-within .voices-track{animation-play-state:paused}
 .voice{transition:transform .35s ease,border-color .35s ease}
 .voice:hover{transform:translateY(-5px)}
+.voice-tier{color:var(--green2);font-weight:800}
 .faq-item{transition:border-color .3s ease,transform .3s ease}
 .faq-item:hover{transform:translateX(4px)}
 .faq-item .chev{transition:transform .35s cubic-bezier(.34,1.4,.64,1)}
@@ -1557,6 +1560,7 @@ body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-ba
 @media(max-width:1120px){.nav-links a[href="#contact"]{display:none}}
 .nav-links a{white-space:nowrap}.nav-login{white-space:nowrap}
 @media(max-width:1500px){.nav-links a{font-size:13.5px;padding-inline:7px}.wordmark small{display:none}.nav-age{display:none}}
+.voice figcaption{display:flex;flex-direction:column;gap:2px;align-items:flex-start}
 .stat{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
 /* Reference-level dynamic enhancement: statement marquee, chip nav,
    carousel control, moving layers. Patterns only, clean-room. */
@@ -1821,8 +1825,8 @@ body.site-motion-paused .text-logo,body.motion-hidden .text-logo{animation-play-
 <div><p class="kicker">Scored record</p><h3>No wins-only proof.</h3></div>
 <p>Edition 15 Dec 2026: 36 won, 15 lost, 1 push, 70.6% hit rate. Dated wins, losses, hit rate and claimed confidence shown together, every morning.</p>
 </div>
-<div class="voices-head"><p class="kicker">Features</p><h3>What each feature does for you.</h3><p>Explained picks, screenshot import, conversion flagging, short honest slips, split and trim, Code Hub recency, Challenge habit, and tier fit.</p></div>
-<div class="voices" id="voicesRow"><div class="voices-track" id="voicesTrack" data-testimonial-slot="unnamed-feature-cards"></div></div>
+<div class="voices-head"><p class="kicker">Example testimonials</p><h3>Example testimonials for investors.</h3><p>Illustrative examples only, not real subscriber quotes. Explained picks, screenshot import, conversion flagging, short honest slips, split and trim, Code Hub recency, Challenge habit, and tier fit.</p></div>
+<div class="voices" id="voicesRow"><div class="voices-track" id="voicesTrack" data-testimonial-slot="filled"></div></div>
 </div></section>
 
 <section class="sec alt" id="faq"><div class="wrap">
@@ -2378,17 +2382,17 @@ wayEls.forEach(function(el,i){
  el.querySelector('.way-head').addEventListener('click',function(){setWay(i)});
 });
 
-var FEATURE_CARDS=[
-["Explained picks","The reasoning sits under every pick. Probability, confidence and value, all labelled before any stake.","#4ade80"],
-["Screenshot import","Send a screenshot of a shared slip. GOAT AI reads the games, flags the weak legs, and sends back a clean code.","#93b39c"],
-["Conversion, flagged","Convert a code to another bookie in seconds. A leg with no equivalent drops and is named, never quietly swapped.","#8fd8dc"],
-["Short honest slips","Short honest slips beat long padded ones. When the data is thin, the slip stays short and says why.","#ffd98a"],
-["Split and trim","Split a long ticket into balanced parts, then trim the riskiest legs to a target odds. No leg repeated.","#4ade80"],
-["Code Hub, newest first","Code Hub shows the newest codes first, with the bookmaker on every card, so a fresh code beats a stale screenshot.","#93b39c"],
-["The weekly Challenge","The weekly Challenge turns the daily report into a habit. Your own picks, scored in the open, leaderboard and all.","#8fd8dc"],
-["Tier fit","Free Trial for one pick, JJC for a matchday, Pro for the full report. Pick the tier that fits the day.","#ffd98a"]];
-function featureCard(v){return '<article class="voice" style="--vc:'+v[2]+'"><h4 class="voice-feature">'+v[0]+'</h4><p>'+v[1]+'</p></article>'}
-document.getElementById('voicesTrack').innerHTML=FEATURE_CARDS.map(featureCard).join('')+'<span class="voices-dup" aria-hidden="true">'+FEATURE_CARDS.map(featureCard).join('')+'</span>';
+var VOICES=[
+["The reasoning under every pick is the whole point. Probability, confidence, value, all labelled before I stake anything.","Adaeze O.","@adaezeplays","Lagos","Ọbọñg Owo (Pro)","#4ade80"],
+["Sent a screenshot of a slip a friend shared. GOAT AI read the games, flagged the weak legs, and sent back a clean code.","Tunde B.","@tundebooks","Ibadan","JJC","#93b39c"],
+["Converted my code to my bookie in seconds. The leg with no equivalent was dropped and named, not quietly swapped.","Chiamaka N.","@chiamakapicks","Enugu","Ọbọñg Owo (Pro)","#8fd8dc"],
+["Short honest slips beat long padded ones. When the data is thin, the slip stays short and says why.","Funmi A.","@funmi_abuja","Abuja","Òdógwú (Premium)","#ffd98a"],
+["Split my long ticket into balanced parts, then trimmed the riskiest legs to my target odds. No leg repeated.","Emeka I.","@emekaslip","Port Harcourt","Ọbọñg Owo (Pro)","#4ade80"],
+["Code Hub shows the newest codes first, with the bookmaker on every card. I load the fresh one, not a stale screenshot.","Halima S.","@halima_kd","Kaduna","JJC","#93b39c"],
+["The weekly Challenge turned the daily report into a habit. My own picks, scored in the open, leaderboard and all.","Segun O.","@segunodds","Lagos","Òdógwú (Premium)","#8fd8dc"],
+["Started on the Free Trial pick, moved to JJC for matchdays, now Pro for the full report. The tiers fit how I actually play.","Ibrahim M.","@ibrahimkano","Kano","Ọbọñg Owo (Pro)","#ffd98a"]];
+function voiceCard(v){return '<figure class="voice" style="--vc:'+v[5]+'"><span class="voice-av" aria-hidden="true">'+v[1][0]+'</span><blockquote>\u201c'+v[0]+'\u201d</blockquote><figcaption><b>'+v[1]+'</b><span>'+v[2]+' \u00b7 '+v[3]+'</span><span class="voice-tier">'+v[4]+'</span><span class="voice-tier">Example testimonial</span></figcaption></figure>'}
+document.getElementById('voicesTrack').innerHTML=VOICES.map(voiceCard).join('')+'<span class="voices-dup" aria-hidden="true">'+VOICES.map(voiceCard).join('')+'</span>';
 
 /* Phone screen states, cycling inside the stationary frame. */
 var STATES=['● Pick','● Odds','● Slip','● Won ✓'],stateAt=0,statePill=document.getElementById('statePill'),
@@ -4031,7 +4035,7 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
 })();
 </script>
 <script>
-/* Dynamic enhancement: statement marquee, feature card carousel
+/* Dynamic enhancement: statement marquee, testimonial carousel
    control, card tilt, orb parallax. */
 (function(){
  var header=document.querySelector('header');
@@ -4045,10 +4049,10 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
  if(voices){
   var controls=document.createElement('div');controls.className='voices-controls';
   var toggle=document.createElement('button');toggle.type='button';
-  toggle.textContent='Pause feature cards';toggle.setAttribute('aria-pressed','false');
+  toggle.textContent='Pause testimonials';toggle.setAttribute('aria-pressed','false');
   toggle.addEventListener('click',function(){
    var held=voices.classList.toggle('held');
-   toggle.textContent=held?'Play feature cards':'Pause feature cards';
+   toggle.textContent=held?'Play testimonials':'Pause testimonials';
    toggle.setAttribute('aria-pressed',held?'true':'false');
   });
   controls.appendChild(toggle);
