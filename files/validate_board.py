@@ -536,31 +536,60 @@ def evidence_floor_failures(verdicts):
     strings; empty means the floors hold.
     """
     fails = []
+
+    def _finite(x):
+        # Finding 7: strings coerce, bool/NaN/inf never pass as
+        # numbers (a NaN delta compared False and slipped through).
+        n = _num(x)
+        return n if n is not None and n == n \
+            and abs(n) != float("inf") else None
+
     for v in verdicts or []:
-        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+        # Finding 9: NO_BET rationales ship too, so they floor too.
+        if not isinstance(v, dict) \
+                or v.get("verdict") not in ("SELECTION", "NO_BET"):
             continue
         who = "%s v %s" % (v.get("home"), v.get("away"))
-        delta = v.get("news_delta_pts")
-        verified = v.get("news_rows_verified")
-        if isinstance(delta, (int, float)) and abs(delta) > 1e-9 \
-                and not verified:
+        raw_delta = v.get("news_delta_pts")
+        delta = _finite(raw_delta)
+        verified = _finite(v.get("news_rows_verified"))
+        if raw_delta is not None and delta is None:
+            fails.append(
+                "R33 evidence floor: news delta %r is not a "
+                "finite number: %s" % (raw_delta, who))
+        elif delta is not None and abs(delta) > 1e-9 \
+                and not (verified is not None and verified > 0):
             fails.append(
                 "R33 evidence floor: news delta %s with zero "
                 "verified news rows: %s" % (delta, who))
         rationale = str(v.get("rationale") or "")
-        stated = [int(x) for x in re.findall(
-            r"[Pp]reviews:?\s*\(?\s*(\d+)\s+found", rationale)]
-        stated += [int(x) for x in re.findall(
-            r"previews_found\s*=\s*(\d+)", rationale)]
-        stated += [int(x) for x in re.findall(
-            r"[Pp]reviews found:\s*(\d+)", rationale)]
-        field = v.get("previews_found")
-        if stated and isinstance(field, (int, float)) \
-                and any(x != int(field) for x in stated):
+        stated = []
+        for pattern in (
+                r"[Pp]reviews:?\s*\(?\s*(\d+)\s+found",
+                r"previews_found\s*=\s*(\d+)",
+                r"[Pp]reviews found:?\s*(\d+)",
+                r"(\d+)\s+previews found",
+                r"[Pp]review count:?\s*(\d+)"):
+            stated += [int(x) for x in
+                       re.findall(pattern, rationale)]
+        field = _finite(v.get("previews_found"))
+        # Finding 8: a stated count with no usable field, a
+        # non-integer field, or "not available" beside a numeric
+        # field all disagree with the one field of truth.
+        unavailable = bool(re.search(
+            r"[Pp]reviews found:?\s*Not publicly available",
+            rationale))
+        if stated and (field is None or field != int(field)
+                       or any(x != int(field) for x in stated)):
             fails.append(
                 "R33 evidence floor: preview count in rationale %s "
                 "disagrees with previews_found %s: %s"
-                % (stated, field, who))
+                % (stated, v.get("previews_found"), who))
+        elif unavailable and field is not None:
+            fails.append(
+                "R33 evidence floor: preview count in rationale "
+                "says Not publicly available but previews_found "
+                "is %s: %s" % (v.get("previews_found"), who))
     return fails
 
 

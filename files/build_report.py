@@ -2639,10 +2639,14 @@ def xg_truth_line(verdicts, run_dir=None):
     would claim an engine input that does not exist."""
     sels = [v for v in verdicts or [] if isinstance(v, dict)
             and v.get("verdict") == "SELECTION"]
+    # Allowlist only (review finding 6): an unknown/missing kind is
+    # goals-only, never engine xG by elimination.
     engine = sum(1 for v in sels
-                 if str(v.get("xg_kind") or "none").lower()
-                 not in ("", "none", "apwin", "shadow", "apwin_shadow")
-                 and str(v.get("xg_source") or "").lower() != "apwin")
+                 if str(v.get("xg_kind") or "none").strip().lower()
+                 in ("real", "measured", "proxy", "proxy_shots",
+                     "shots-proxy", "mirrored", "copied")
+                 and str(v.get("xg_source") or "").strip().lower()
+                 != "apwin")
     goals_only = len(sels) - engine
     line = ("xG: engine xG %d/%d selections; goals-only on %d/%d "
             "selections (no engine xG input, labelled goals-only)"
@@ -2689,50 +2693,69 @@ def evidence_direction_monitor_line(verdicts):
         import direction_caps as _dc
     except Exception:
         _dc = None
-    supported = 0
+    supported = audited = 0
     classifiable = opposite = 0
     handicap = plus = 0
     families = Counter()
     for v in sels:
-        audit = ((v.get("goal_verifier") or {})
-                 .get("evidence_audit") or {})
-        if audit.get("verdict") == "SUPPORTED":
-            supported += 1
-        families[v.get("market_family") or "unknown"] += 1
+        # Finding 4: malformed audit/family shapes read as missing,
+        # never crash the board face.
+        gv = v.get("goal_verifier")
+        audit = gv.get("evidence_audit") if isinstance(gv, dict) \
+            else None
+        if isinstance(audit, dict) and audit.get("verdict"):
+            audited += 1
+            if audit.get("verdict") == "SUPPORTED":
+                supported += 1
+        fam_raw = v.get("market_family") or v.get("family")
+        fam = fam_raw.strip().lower().replace(" ", "_") \
+            if isinstance(fam_raw, str) and fam_raw.strip() \
+            else "unknown"
+        families[fam] += 1
         opp = v.get("opposite_favourite")
         pl = v.get("plus_line")
         cls_pl = None
         if _dc is not None:
+            # Finding 3: re-derived classification wins over a
+            # stale stamp; the stamp is fallback only.
             cls = _dc.classify(v)
-            if not isinstance(opp, bool):
-                opp = cls.get("opposite_favourite")
+            if isinstance(cls.get("opposite_favourite"), bool):
+                opp = cls["opposite_favourite"]
             cls_pl = cls.get("plus_line")
+            if isinstance(cls_pl, bool):
+                pl = cls_pl
         if isinstance(opp, bool):
             classifiable += 1
             opposite += 1 if opp else 0
-        fam = str(v.get("market_family") or "").lower()
         # A stamped plus_line=False on a totals pick is not a
         # handicap leg; denominator is handicap selections only.
         if "handicap" in fam or cls_pl is not None:
             handicap += 1
-            plus += 1 if (pl if isinstance(pl, bool)
-                          else cls_pl) else 0
+            plus += 1 if pl is True else 0
     def share(a, b):
         return "%.1f%%" % (100.0 * a / b) if b else "n/a"
     fam_text = ", ".join(
         "family %s %d/%d (%s)" % (fam, c, n, share(c, n))
         for fam, c in sorted(families.items(), key=lambda kv: -kv[1]))
+    # Findings 1-2, 5: caps named on their real bases. The
+    # plus-line cap is 35% of all legs (direction_caps), so that
+    # basis prints beside the handicap-only share; SUPPORTED
+    # prints its audited/unaudited split.
     return (
-        "Evidence and direction monitor: SUPPORTED %d/%d (%s); %s; "
+        "Evidence and direction monitor: SUPPORTED %d/%d (%s), "
+        "audited %d/%d, unaudited %d; %s; "
         "opposite-favourite %d/%d (%s) of side-classifiable "
-        "selections; plus-line handicap %d/%d (%s) of handicap "
-        "selections (handicap cap 35%% per slip); %s. "
+        "selections (opposite cap 50%% per slip); plus-line "
+        "handicap %d/%d (%s) of handicap selections, %d/%d (%s) "
+        "of all selections (plus-line cap 35%% of all legs per "
+        "slip); %s (family cap 35%% per slip). "
         "Tilt is monitored, not proven: no direction rule change "
         "until paired shadow bars clear."
-        % (supported, n, share(supported, n),
-           xg_truth_line(sels), opposite, classifiable,
-           share(opposite, classifiable), plus, handicap,
-           share(plus, handicap), fam_text))
+        % (supported, n, share(supported, n), audited, n,
+           n - audited, xg_truth_line(sels), opposite,
+           classifiable, share(opposite, classifiable), plus,
+           handicap, share(plus, handicap), plus, n,
+           share(plus, n), fam_text))
 
 
 def ad_wiring_section(verdicts, slips, events, coverage=None):
@@ -2764,7 +2787,8 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
                 ("%.1f%%" % (100 * _sup_share))
                 if _sup_share is not None else "Not publicly available",
                 esc(str(_r.get("evidence_audit_counts") or {}))))
-        parts.append("<p>%s</p>" % esc(xg_truth_line(verdicts)))
+        # Finding 6: xG truth line rides in the monitor above,
+        # printed once, not again here.
     if LAST_ELIGIBILITY_LINES:
         parts.append("<h3>Slip eligibility</h3><ul>" + "".join(
             f"<li>{esc(line)}</li>" for line in LAST_ELIGIBILITY_LINES)
