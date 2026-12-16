@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GOAT AI beta: daily football analysis</title>
+<meta name="description" content="Daily football fixture analysis, slip codes and reasoning. Beta, local build. 18+. Picks can lose.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="tokens.css">
+</head>
+<body data-motion="playing">
+<div class="wrap">
+<header>
+<h1>Analyze. Convert. Book. Minus the stress.</h1>
+<p>Reduce your bet losses: every scheduled fixture analysed daily, the market that fits the combined stats, codes converted between bookies, and a ready slip code with full reasoning.</p>
+<p class="muted">Local beta build. No hosting, no money moves here, no live subscriber data. 18+. Picks can lose. No guaranteed wins.</p>
+<button id="motion-pause" type="button" aria-pressed="false">Pause motion</button>
+<div class="ticker" aria-label="How it works">
+<div class="ticker-track" id="ticker-track">
+<span>Every fixture analysed</span><span>Reasoning under every pick</span><span>Clean slips never padded</span><span>Passes never auto-renew</span>
+<span aria-hidden="true">Every fixture analysed</span><span aria-hidden="true">Reasoning under every pick</span><span aria-hidden="true">Clean slips never padded</span><span aria-hidden="true">Passes never auto-renew</span>
+</div>
+</div>
+<nav aria-label="Screens">
+<a href="#home">Home and pricing</a><a href="#first-ten">First ten minutes</a><a href="#dashboard">Dashboard</a>
+<a href="#profile">Profile</a><a href="#subscription">Subscription</a><a href="#settings">Settings</a>
+<a href="#account">Account</a><a href="#help">Help</a><a href="#responsible">Responsible betting</a>
+<a href="#billing">Billing trust</a><a href="#pending">Pending payment</a><a href="#legal">Legal drafts</a>
+</nav>
+</header>
+<main>
+<section id="home" class="reveal">
+<h2>Home and pricing</h2>
+<div class="grid">
+<article class="card"><h3>Free Trial</h3><p>1 day, free. One trial pick immediately, no card. No chat.</p></article>
+<article class="card"><h3>JJC</h3><p>₦200 for 1 day. Chat answers after 60 seconds.</p></article>
+<article class="card"><h3>Ọbọñg Owo</h3><p>₦1,899 for 7 days, ₦5,999 for 30 days. Chat answers after 10 seconds.</p></article>
+<article class="card"><h3>Òdógwú</h3><p>₦599 for 1 day, ₦3,499 for 7 days, ₦9,999 for 30 days. Instant chat answers.</p></article>
+</div>
+<p>Lower-variance slips come first. Lottery slips sit behind an explicit tap and label, because long accumulators lose often.</p>
+<div class="card"><h3>Country</h3>
+<label for="country">Your country</label>
+<select id="country"><option value="NG">Nigeria (open)</option><option value="GH">Ghana (waitlist)</option><option value="KE">Kenya (waitlist)</option><option value="GB">United Kingdom (waitlist)</option></select>
+<p id="country-msg" class="muted">Nigeria is open. Other regions open one by one after checks.</p>
+</div>
+<div class="card"><h3>Claims policy</h3>
+<p>We publish a number only with its date range, minimum sample, coverage, hit rate against claimed confidence, and closing-line value where measured. Testimonials render only from a written permission log; empty slots do not render. There are no testimonials on this page.</p>
+<h3>Our never list</h3>
+<ul><li>Never bookmaker affiliate income. Subscriptions only.</li><li>Never guaranteed wins.</li><li>Never padded slips.</li><li>Never invented users or winning cards.</li><li>Never sell personal data.</li><li>Never auto-renew a pass.</li></ul>
+<p>Live scores are not in this beta. A licensed live feed comes first, then a date. Odds alerts are on the roadmap after conversion is stable, with no launch promise.</p>
+</div>
+</section>
+
+<section id="first-ten">
+<h2>First ten minutes</h2>
+<div class="card"><h3>Your trial pick</h3>
+<p>Shown immediately after signup, before any payment ask. No card needed to see it.</p>
+<p><strong>Example local placeholder:</strong> strongest clean pick of today appears here with probability, value edge and reasoning from the daily bundle. Placeholder data is labelled, never presented as a real pick.</p>
+<button type="button">Copy slip code</button>
+</div>
+<div class="card"><h3>Consent, no dark patterns</h3>
+<label for="consent-age"><input id="consent-age" type="checkbox"> I am 18 or older.</label>
+<label for="consent-terms"><input id="consent-terms" type="checkbox"> I agree to the terms draft and privacy draft.</label>
+<label for="consent-beta"><input id="consent-beta" type="checkbox"> I understand this is a beta and picks can lose.</label>
+<label for="consent-marketing"><input id="consent-marketing" type="checkbox"> Send me product news. Optional, off unless I tick it.</label>
+<p class="muted">Every box starts unticked. Age check comes before payment.</p>
+</div>
+</section>
+
+<section id="dashboard">
+<h2>Dashboard</h2>
+<div class="grid">
+<article class="card"><h3>Today report</h3><p>Reports by tier, Punter, All Fixtures, Score Card. Tier fences apply: trial sees summary plus strongest clean pick.</p></article>
+<article class="card"><h3>Slip codes</h3><p>Codes with copy buttons. Empty categories stay empty, never padded.</p><button type="button">Copy code</button></article>
+<article class="card"><h3>Feeling Lucky</h3><p>One small curated slip a day in app, tier fenced.</p></article>
+<article class="card"><h3>History</h3><p>Queries, conversions and imports, newest first.</p></article>
+<article class="card"><h3>Offline last report</h3><p>Offline: showing your last report. It may be stale. The date on the report is the truth; reconnect for today board.</p></article>
+<article class="card"><h3>Sharing</h3><p>Share cards carry zero account data: no email, no balance, no user id. Footer states 18+ and picks can lose.</p></article>
+</div>
+<div class="card"><h3>State catalogue</h3>
+<ul>
+<li><strong>Match void:</strong> pick is void. Next: see today board.</li>
+<li><strong>Match postponed:</strong> new date shown once confirmed.</li>
+<li><strong>Code expired:</strong> copy a fresh code from today board.</li>
+<li><strong>Board withheld:</strong> quality checks failed, no board published, credit day for active passes.</li>
+<li><strong>Queries used up:</strong> reset at 00:00 WAT.</li>
+<li><strong>Season break:</strong> boards are shorter, score card shows recent days.</li>
+</ul></div>
+</section>
+
+<section id="profile"><h2>Profile</h2>
+<div class="card">
+<label for="profile-name">Display name</label><input id="profile-name" autocomplete="name">
+<p>Plan: JJC. Email confirmed badge appears after verification. Telegram Connect status shown here once linked.</p>
+<p>Queries left and research balance with reset time 00:00 WAT.</p>
+</div></section>
+
+<section id="subscription"><h2>Subscription</h2>
+<div class="card"><p>Current plan and meters at the top. Tier cards above, duration picker 1, 7 or 30 days, exact price before you pay.</p>
+<label for="duration">Duration</label>
+<select id="duration"><option>1 day</option><option>7 days</option><option>30 days</option></select>
+<label for="pay-with">Pay with</label>
+<select id="pay-with"><option>Card or transfer (Nigeria)</option><option>Stablecoin (later phase)</option></select>
+<button type="button">Pay exact price shown</button>
+<p class="muted">Local placeholder checkout. No money moves in this build.</p></div></section>
+
+<section id="settings"><h2>Settings</h2>
+<div class="card">
+<label for="set-country">Country</label><select id="set-country"><option>Nigeria</option></select>
+<label for="set-bookmaker">Default bookmaker</label><select id="set-bookmaker"><option>Choose at conversion time</option></select>
+<label for="set-lang">Language</label><select id="set-lang"><option>English</option></select>
+<label for="set-notify"><input id="set-notify" type="checkbox"> Board notifications</label>
+<p>Thinking depth and Mode are top tier only and labelled as such. Data export and delete account live here; deletion covers vendors too, exclusion record kept as a hash.</p>
+<button type="button" class="secondary">Export my data</button>
+<button type="button" class="secondary">Delete my account</button>
+</div></section>
+
+<section id="account"><h2>Account</h2>
+<div class="card"><p>Plan, meters with progress bar, profile, upgrade, settings, help, clear chat, sign out. One account for web and Telegram, same entitlement.</p>
+<button type="button" class="secondary">Sign out</button></div></section>
+
+<section id="help"><h2>Help and support</h2>
+<div class="card"><p>Tier-aware routes: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, Free Trial no chat support. Payment help: keep your reference. Responsible betting links below.</p></div></section>
+
+<section id="responsible"><h2>Responsible betting controls</h2>
+<div class="card">
+<p>Pause or self-exclude at any time. Self-exclusion cannot be reversed early by support. Set daily, weekly and monthly limits. 18+ only.</p>
+<label for="pause-days">Pause for days</label><input id="pause-days" type="number" min="1" value="7">
+<button type="button">Pause my account</button>
+<label for="exclude-months">Self-exclude for months</label><input id="exclude-months" type="number" min="1" value="6">
+<button type="button" class="secondary">Self-exclude</button>
+<p class="muted">Long accumulators lose often. Read the variance explainer linked from every long-odds slip.</p>
+</div></section>
+
+<section id="billing"><h2>How billing works</h2>
+<div class="card"><p>You buy a pass for a set number of days. It does not auto-renew. You pay again only if you choose to buy another pass. No card is charged in the background. Your pass turns on only after the payment provider confirms. If a board is withheld on a day your pass is active, you get a credit day. This is our billing policy page in short form; the moat is honest analysis and billing, not affiliate income.</p></div></section>
+
+<section id="pending"><h2>Pending payment</h2>
+<div class="card"><p id="pending-msg">Confirming your payment. This usually takes under a minute. Do not pay again.</p>
+<p class="muted">After 2 minutes we show your reference here. A late confirmation is not an error and never charges you twice.</p></div></section>
+
+<section id="legal"><h2>Legal shell drafts</h2>
+<div class="grid">
+<article class="card"><h3>Privacy draft</h3><p>Draft for counsel. Final text is gated on counsel review.</p></article>
+<article class="card"><h3>Terms draft</h3><p>Draft for counsel. No guarantees, AI limits, conversion best-effort.</p></article>
+<article class="card"><h3>Refund draft</h3><p>Draft for counsel. Pass semantics and missed-board credit stated plainly.</p></article>
+<article class="card"><h3>Responsible betting draft</h3><p>Draft for counsel. 18+, pause, self-exclusion, limits.</p></article>
+</div>
+<p class="muted">Utility guides (local drafts): how accumulators work, reading probability and value, converting a slip code, variance explained. No tipster language, claims link to the scored ledger.</p>
+</section>
+</main>
+<footer><p class="muted">GOAT AI beta, local build. Football only at launch. 18+. Picks can lose.</p></footer>
+</div>
+<script>
+const btn = document.getElementById('motion-pause');
+btn.addEventListener('click', () => {
+  const paused = document.body.dataset.motion !== 'paused';
+  document.body.dataset.motion = paused ? 'paused' : 'playing';
+  btn.setAttribute('aria-pressed', String(paused));
+  btn.textContent = paused ? 'Play motion' : 'Pause motion';
+});
+// Offscreen pause: ticker animation stops when not visible, content stays readable.
+const ticker = document.getElementById('ticker-track');
+new IntersectionObserver((entries) => {
+  for (const e of entries) ticker.style.animationPlayState = e.isIntersecting && document.body.dataset.motion !== 'paused' ? 'running' : 'paused';
+}).observe(ticker);
+document.getElementById('country').addEventListener('change', (e) => {
+  document.getElementById('country-msg').textContent = e.target.value === 'NG'
+    ? 'Nigeria is open.'
+    : 'GOAT is not open in your country yet. Join the waitlist and regions open one by one.';
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
+</script>
+</body>
+</html>
