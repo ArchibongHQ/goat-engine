@@ -676,7 +676,8 @@ _LEG_FIELDS = (
     # alternative-market legs whose edge differs from the verdict's
     # final-selection value_edge, so dropping these made slip-build
     # verify the wrong number and fail a correctly ranked slip.
-    "value_edge", "c_hat", "bookAs", "level", "score_breakdown",
+    "value_edge", "c_hat", "confidence_calibrated", "ev_value",
+    "bookAs", "level", "score_breakdown",
     # F5b: the sharp edge record + the report-only flag ride on the
     # leg into slips.json (absent legs carry None, as every other
     # optional field does).

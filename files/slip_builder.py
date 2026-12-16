@@ -5617,6 +5617,7 @@ LEG_FIELDS = (
     "market_id", "odds", "outcome", "p_model_pct", "pivoted",
     "raw_edge", "raw_prob", "score_breakdown", "sourced_from",
     "specifier", "thin_data", "value_edge", "c_hat",
+    "confidence_calibrated", "ev_value",
     # F-351: penalty ranking must be auditable from slips.json alone.
     "ranking_penalty_pts", "combined_score_labelled",
     # F-354: the haircut ranking edge rides too, so the checklist
