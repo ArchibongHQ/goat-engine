@@ -21,7 +21,7 @@ const checks = [
   ['bookmaker proven wording', html.includes('Convert between the bookies you actually use') && html.includes('Betway works by link')],
   ['no coming soon bookies', !html.includes('13+ coming soon')],
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
-  ['faq raw html guarantee first', html.indexOf('Is any pick guaranteed') > -1 && html.indexOf('Is any pick guaranteed') < html.indexOf('What does Free Trial include')],
+  ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
   ['testimonial slots empty behaviour', html.includes('Subscribers, in their own words') && html.includes('data-testimonial-slot')],
   ['no progress bar', !html.includes('id="progress"')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
