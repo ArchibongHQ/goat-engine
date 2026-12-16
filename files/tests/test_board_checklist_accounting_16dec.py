@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 import book_slips_api as bk
 import leg_parity as lp
 import run_checklist as rc
+import slip_builder as sb
 import withheld_page as wp
 
 
@@ -185,3 +186,24 @@ class ProofFieldExclusion(unittest.TestCase):
         self.assertTrue(lp.verdict_r25_ok(
             {"market": "Double Chance", "p_win": 0.4, "p_draw": 0.25}))
         self.assertTrue(lp.verdict_r25_ok({"market": "Over/Under"}))
+
+
+class FinalProofFilter(unittest.TestCase):
+    def test_guard_reintroduced_r25_leg_dropped_at_final_pass(self):
+        # Halves/direction guard swaps reintroduced Double Chance
+        # verdicts without p_win/p_draw onto Lottery/twenty slips
+        # after the record gate (validator R25 FAIL, 16 Dec rebuild).
+        dc = leg("sr:match:9", market="Double Chance",
+                 outcome="Draw or Away", family="double_chance")
+        good = leg("sr:match:10")
+        out = {"lottery_ticket": {"legs": [dc, good], "notes": [],
+                                  "combined_odds": 2.25,
+                                  "display_name": "Lottery ticket"}}
+        verdicts = [dict(dc, verdict="SELECTION"),
+                    dict(good, verdict="SELECTION")]
+        sb.drop_unshippable_legs(out, verdicts)
+        self.assertEqual(
+            [l["eventId"] for l in out["lottery_ticket"]["legs"]],
+            ["sr:match:10"])
+        self.assertTrue(any("proof/R25" in n
+                            for n in out["lottery_ticket"]["notes"]))
