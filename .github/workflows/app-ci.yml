@@ -1,12 +1,8 @@
 # GOAT AI app CI (P1-07). Code only — GitHub is never a release target.
 name: App CI
+# Manual only: Actions minutes exhausted, local gate is the merge road.
 on:
-  push:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
-  pull_request:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
+  workflow_dispatch:
 concurrency:
   group: app-ci-${{ github.ref }}
   cancel-in-progress: true

@@ -3,9 +3,8 @@ name: QA nightly
 # Full suite once a night, both flag settings, even if nothing was pushed.
 # A red nightly means the main branch is broken: fix it before merging
 # anything else.
+# Manual only: nightly of record is local, 03:17 WAT, see docs/local-ci-gate.md.
 on:
-  schedule:
-    - cron: "17 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -22,10 +21,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Refuse banned patterns in prose (code exempt)
+        run: python3 .qa/qa_enforcement.py writing-scan --root .
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run full test suite (flags off and on)
         run: python3 .qa/qa_enforcement.py check --flag-mode both
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Run website and app tests
+        working-directory: app
+        run: |
+          npm test
+          npm run test:liveproof
       - name: Fail loudly
         if: failure()
         run: |
