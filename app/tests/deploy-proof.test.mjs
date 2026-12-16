@@ -77,7 +77,9 @@ test('admin boot log never prints the password value', async () => {
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
   try {
-    await new Promise((r) => setTimeout(r, 800));
+    for (let i = 0; i < 100 && !out.includes('ADMIN_UI_LOCAL_PASSWORD'); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
     assert.ok(out.includes('ADMIN_UI_LOCAL_PASSWORD'), out);
     assert.ok(!out.includes(secret), 'password value in boot log');
     assert.ok(!out.includes('local-admin-placeholder'), 'placeholder in boot log');
