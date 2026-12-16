@@ -184,10 +184,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user) return json(res, 401, { error: 'auth_required' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
+        if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
+          const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });
+          if (!init.ok) return json(res, 502, { ok: false, error: 'paystack_init_failed', detail: init.error || null, checkout: r.checkout });
+          return json(res, 201, { ...r, hostedCheckoutUrl: init.authorizationUrl, mode: 'paystack-test', note: 'Paystack test hosted checkout. Entitlement from verified webhook only.' });
+        }
         return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/payments/webhook' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (env.PAYSTACK_HELPER_PATH && body.event === 'charge.success') {
+          const reference = body.data?.reference;
+          const verified = await vendors.payments.paystackVerify(reference);
+          const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+          return json(res, r.ok ? 200 : 422, r);
+        }
         const r = payments.handleWebhook(req.rawBody, req.headers['x-local-signature']);
         return json(res, r.ok ? 200 : 422, r);
       }
@@ -195,7 +206,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // Phase out placeholders: simulate-success never exists in
         // production, nor once a real Paystack test key is wired.
         // Then entitlement comes from the real signed test webhook.
-        if (production || env.PAYSTACK_SECRET_KEY) return json(res, 404, { error: 'not_found' });
+        if (production || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.simulateProviderSuccess(body.reference);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });

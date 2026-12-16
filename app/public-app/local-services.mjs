@@ -223,6 +223,25 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       return { ok: true, checkout, hostedCheckoutUrl: `/pay/placeholder?reference=${checkout.reference}`, entitlementGranted: false, note: 'Local placeholder checkout. No money moves. Entitlement comes from the signed webhook only.' };
     },
     confirmFromClient() { return { ok: false, reason: 'webhook_only', entitlementGranted: false }; },
+    // Paystack webhook verified through the Secure Vault helper verify
+    // API (secret never in this process, so HMAC cannot be computed
+    // here; provider verify plus amount/currency/reference match is
+    // the proof). Entitlement only through this path.
+    grantVerifiedPaystack({ reference, amountMinor, currency = 'NGN', status } = {}) {
+      const checkout = db.data.checkouts.find((c) => c.reference === reference);
+      if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
+      if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
+      if (status !== 'success') return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
+      if (amountMinor !== checkout.amountMinor || currency !== checkout.currency) return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      const t = now();
+      checkout.status = 'paid';
+      const entitlement = { userId: checkout.userId, tier: checkout.tier, reference: checkout.reference, provider: 'paystack', grantedAt: t, expiresAt: t + checkout.days * 24 * 3600e3, source: 'paystack_webhook_verified' };
+      db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
+      db.data.entitlements.push(entitlement);
+      db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
+      db.save();
+      return { ok: true, entitlementGranted: true, entitlement };
+    },
     handleWebhook(rawBody, signature) {
       const expected = Buffer.from(sign(rawBody));
       const given = Buffer.from(signature || '');

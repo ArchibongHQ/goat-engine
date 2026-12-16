@@ -22,7 +22,7 @@ writeFileSync(join(dir, 'feeling_lucky.json'), JSON.stringify({
   date: '2026-12-16', total_odds: 1.82, qualifying_legs: 1,
   legs: [{ home: 'Gimnastic Manresa CF', away: 'SD Huesca', league: 'U19', market: 'Home O/U', outcome: 'Over 1.5', odds: 1.82, confidence: 73, rationale: 'edge' }],
 }));
-writeFileSync(join(dir, 'feeling_lucky_code.json'), JSON.stringify({ date: '2026-12-16', code: 'FLK123', totalOdds: 1.82, booked: 1 }));
+writeFileSync(join(dir, 'feeling_lucky_code.json'), JSON.stringify({ date: '2026-12-16', code: 'TESTFL', totalOdds: 1.82, booked: 1 }));
 
 async function withApp(fn, env = {}) {
   const server = createApp({ env, boardDir: dir, now: () => new Date('2026-12-16T12:00:00Z') });

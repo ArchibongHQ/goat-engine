@@ -18,15 +18,15 @@ import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
 // helper is run as `python3 <helper> chat <model> <prompt>` (prompt is
 // user text, not a secret) and prints one JSON line,
 // {status, model, text, error}, exiting non-zero on a non-200 status.
-function runGeminiHelper(helperPath, model, prompt, timeoutMs) {
+function runHelper(helperPath, args, timeoutMs) {
   return new Promise((resolve) => {
-    execFile('python3', [helperPath, 'chat', model, prompt],
+    execFile('python3', [helperPath, ...args],
       { timeout: timeoutMs, maxBuffer: 1024 * 1024 },
       (err, stdout) => {
         let data = null;
         try { data = JSON.parse(String(stdout).trim().split('\n').at(-1)); } catch { /* handled below */ }
         if (data && typeof data.status === 'number') return resolve(data);
-        resolve({ status: null, model, text: '', error: err?.code === 'ENOENT' ? 'gemini_helper_not_found' : 'gemini_helper_unavailable' });
+        resolve({ status: null, text: '', error: err?.code === 'ENOENT' ? 'helper_not_found' : 'helper_unavailable' });
       });
   });
 }
@@ -135,6 +135,11 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
 
     payments: {
       async paystackInitialize({ email, amountMinor, reference, callbackUrl } = {}) {
+        if (env.PAYSTACK_HELPER_PATH) {
+          const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['init', email, String(amountMinor), reference], 60000);
+          if (data.status === 200 && data.authorization_url) return { ok: true, mode: 'vendor-test', authorizationUrl: data.authorization_url, reference };
+          return { ok: false, mode: 'vendor-error', status: data.status, error: data.message || data.error || 'paystack_init_failed', reference };
+        }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: `/pay/placeholder?reference=${reference}` });
         if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         const data = await call('https://api.paystack.co/transaction/initialize', {
@@ -144,6 +149,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return { ok: true, mode: 'vendor', authorizationUrl: data.data?.authorization_url, reference };
       },
       async paystackVerify(reference) {
+        if (env.PAYSTACK_HELPER_PATH) {
+          const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
+          return { ok: data.status === 200, mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
+        }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, verified: false });
         const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
           method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
@@ -245,8 +254,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
         if (env.GEMINI_HELPER_PATH) {
           const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
-          const data = await runGeminiHelper(env.GEMINI_HELPER_PATH, model,
-            `${system}\n\n${prompt}`, Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
+          const data = await runHelper(env.GEMINI_HELPER_PATH, ['chat', model, `${system}\n\n${prompt}`], Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
           if (data.status === 200 && data.text) {
             return { ok: true, mode: 'vendor', provider: 'gemini', model: data.model || model, reply: data.text };
           }
