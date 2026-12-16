@@ -4,27 +4,29 @@
 Feeling Lucky plan (Peter approved 4 Dec 2026):
 ~/workspace/your_files/daily-oracle-plan/feeling-lucky-plan-2026-12-04.md
 
-Selection — a fixture qualifies only if ALL of these hold:
+Selection: a fixture qualifies only if ALL of these hold
+(thresholds approved by Peter 16 Dec 2026, permanent):
   1. Supported-only: slip_builder.eligibility() (engine self-check audit ==
-     SUPPORTED, no strong disagreement) — the same contract as the board.
-  2. Calibrated edge (verdict value_edge) >= +8.
-  3. Band-discounted confidence >= 70.
-  4. Combined score >= 60 — with the Phase 7 flag OFF only. With
-     GOAT_PHASE7_OBJECTIVE ON the combined score is reporting-only
-     and gates nothing, so this criterion is gone (edge >= +8 and
-     confidence >= 70 still apply).
-  5. No Under-direction market (defense check — rule 17 already forbids
+     SUPPORTED, no strong disagreement), the same contract as the board.
+  2. Calibrated edge (verdict value_edge) >= +5.
+  3. Band-discounted confidence >= 65.
+  4. Combined score >= 55 (applies with the Phase 7 flag on or off;
+     the 16 Dec approval supersedes the Phase 7 removal).
+  5. Point EV (verdict ev_value) > 0. A missing ev_value fails.
+  6. Lower-bound EV (verdict lb_ev) >= -0.20 when stamped. lb_ev is
+     stamped only on some boards, so a missing stamp passes and is
+     counted as lb_ev_missing_passed, never treated as a value.
+  7. No Under-direction market (defense check; rule 17 already forbids
      Under selections in the engine; a hit here would mean an engine
      violation, so it is logged, not silently dropped).
-  6. Kickoff more than 10 minutes after the booking time (--as-of,
+  8. Kickoff more than 10 minutes after the booking time (--as-of,
      default now), re-checked at build time.
-  7. Not SRL (defense check — SRL never reaches verdicts).
+  9. Not SRL (defense check; SRL never reaches verdicts).
 
 One pick per fixture (the board's selection). Legs rank by calibrated
 edge desc, then confidence desc, then combined score desc (flag OFF);
 with the flag ON the combined-score tie-break is gone and equal
-edge+confidence legs keep board order. Up to 50 legs
-(site max), never a quota. If 0 qualify, no slip is built and the
+edge+confidence legs keep board order. Up to 8 legs, never a quota. If 0 qualify, no slip is built and the
 "no slip today" message is what goes out (see send_feeling_lucky.py).
 
 Reads verdicts.json from --run-dir (default GOAT_RUN_DIR or today's run
@@ -45,7 +47,7 @@ import sys
 from datetime import datetime, timezone
 
 # slip_builder lives in the run folder (the copy the board used) with the
-# live files dir as fallback — the same pattern book_main_slips.py uses.
+# live files dir as fallback, the same pattern book_main_slips.py uses.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
@@ -71,10 +73,11 @@ def _phase7_off():
         if _gs is not None else None
     return not (fn and fn())
 
-EDGE_MIN = 8.0
-CONF_MIN = 70
-COMBINED_MIN = 60
-MAX_LEGS = 50
+EDGE_MIN = 5.0
+CONF_MIN = 65
+COMBINED_MIN = 55
+LB_EV_MIN = -0.20
+MAX_LEGS = 8
 KICKOFF_BUFFER_MIN = 10
 
 
@@ -146,20 +149,31 @@ def select_legs(verdicts, cfg, as_of):
                 excluded.get(f"eligibility:{why}", 0) + 1
             continue
         if (v.get("value_edge") if v.get("value_edge") is not None else -99) < EDGE_MIN:
-            excluded["edge_below_8"] = excluded.get("edge_below_8", 0) + 1
+            excluded["edge_below_5"] = excluded.get("edge_below_5", 0) + 1
             continue
         if (v.get("confidence") or 0) < CONF_MIN:
-            excluded["confidence_below_70"] = \
-                excluded.get("confidence_below_70", 0) + 1
+            excluded["confidence_below_65"] = \
+                excluded.get("confidence_below_65", 0) + 1
             continue
-        # Phase 7 (10 Dec 2026): with GOAT_PHASE7_OBJECTIVE ON the
-        # combined score is reporting-only and gates nothing — this
-        # criterion is gone (edge >= +8 and confidence >= 70 still
-        # apply). Flag OFF keeps it exactly as before.
-        if _phase7_off() and (v.get("combined_score") or 0) < COMBINED_MIN:
-            excluded["combined_below_60"] = \
-                excluded.get("combined_below_60", 0) + 1
+        # Combined gate applies with the Phase 7 flag on or off
+        # (Peter approval 16 Dec 2026 supersedes the Phase 7 removal).
+        if (v.get("combined_score") or 0) < COMBINED_MIN:
+            excluded["combined_below_55"] = \
+                excluded.get("combined_below_55", 0) + 1
             continue
+        ev = v.get("ev_value")
+        if ev is None or ev <= 0:
+            excluded["point_ev_not_positive"] = \
+                excluded.get("point_ev_not_positive", 0) + 1
+            continue
+        lb = v.get("lb_ev")
+        if lb is not None and lb < LB_EV_MIN:
+            excluded["lb_ev_below_-0.20"] = \
+                excluded.get("lb_ev_below_-0.20", 0) + 1
+            continue
+        if lb is None:
+            excluded["lb_ev_missing_passed"] = \
+                excluded.get("lb_ev_missing_passed", 0) + 1
         if _is_under_direction(v):
             excluded["under_direction"] = \
                 excluded.get("under_direction", 0) + 1
@@ -205,6 +219,8 @@ def _leg_record(v):
         "raw_edge": v.get("raw_edge"),
         "confidence": v.get("confidence"),
         "combined_score": v.get("combined_score"),
+        "ev_value": v.get("ev_value"),
+        "lb_ev": v.get("lb_ev"),
         "reason": _one_line_reason(v),
         "rationale": v.get("rationale") or "",
     }
@@ -255,9 +271,9 @@ def main():
         "thresholds": {
             "calibrated_edge_min": EDGE_MIN,
             "confidence_min": CONF_MIN,
-            # Phase 7: with the flag ON there is no combined-score
-            # gate, so the threshold records None, not 60.
-            "combined_score_min": COMBINED_MIN if _phase7_off() else None,
+            "combined_score_min": COMBINED_MIN,
+            "point_ev_min_exclusive": 0,
+            "lb_ev_min": LB_EV_MIN,
             "max_legs": MAX_LEGS,
             "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
         },
