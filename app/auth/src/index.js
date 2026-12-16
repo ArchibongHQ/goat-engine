@@ -11,7 +11,7 @@ export const ROLES = ['viewer', 'operator', 'admin'];
 // only in Clerk), never from client-writable unsafeMetadata.
 export function principalFromClaims(claims) {
   if (!claims?.sub) return null;
-  const meta = claims.publicMetadata ?? claims.metadata ?? {};
+  const meta = claims.publicMetadata ?? {}; // generic metadata is never trusted
   const tier = TIERS.includes(meta.tier) ? meta.tier : null;
   const orgRole = typeof claims.org_role === 'string' ? claims.org_role.replace(/^org:/, '') : claims.org_role;
   const roles = [meta.role, orgRole].filter(r => ROLES.includes(r));

@@ -110,7 +110,9 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       if (gate && gate.lockedUntil > now())
         return { ok: false, reason: 'login_locked', retryAfterMs: gate.lockedUntil - now() };
       const user = db.data.users.find((u) => u.email === key);
-      if (!user || !password || !passwordMatches(password, user.password)) {
+      // Dummy hash keeps unknown-email timing close to wrong-password.
+      const stored = user?.password || { salt: '0'.repeat(32), hash: '0'.repeat(128) };
+      if (!user || !password || !passwordMatches(password, stored)) {
         const count = (gate?.count || 0) + 1;
         failures.set(key, { count, lockedUntil: count >= maxLoginFailures ? now() + lockoutMs : 0 });
         return { ok: false, reason: 'invalid_credentials' };
