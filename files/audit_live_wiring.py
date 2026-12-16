@@ -596,23 +596,20 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         _apwin_promoted = False
         _apwin_unmet = ["promotion registry unavailable: %s" % exc]
     _edge = bool(_met)
-    _corners_on = str((os.environ if env is None else env).get(
-        "GOAT_BATCHC_CORNERS_NB", "")).strip().lower() in (
-            "1", "true", "yes")
+    # Raw flag is display only; promotion is the one slip gate
+    # (flag ON and recorded proof passing), proof taken from the
+    # run record when present, else the recorded proof file.
+    _corners_on = False
     _corners_promoted = False
-    if _corners_on:
-        try:
-            import corners_pricing as _corners
-            _proof = info.get("corners_proof")
-            _proof = _proof if isinstance(_proof, dict) else {}
-            _corners_promoted = bool(_corners.proof_bar_passes(
-                held_days=_proof.get("held_days"),
-                brier=_proof.get("brier"),
-                brier_implied=_proof.get("brier_implied"),
-                roi_pct=_proof.get("roi_pct"),
-                fair_clv_pct=_proof.get("fair_clv_pct")))
-        except Exception:  # noqa: BLE001 gate fails closed
-            _corners_promoted = False
+    try:
+        import corners_pricing as _corners
+        _corners_on = _corners.flag_on(env)
+        _proof = info.get("corners_proof")
+        _corners_promoted = bool(_corners.slip_allowed(
+            env, _proof if isinstance(_proof, dict) else None))
+    except Exception:  # noqa: BLE001 gate fails closed
+        _corners_on = False
+        _corners_promoted = False
     _w_ci = _overall.get("w_ci")
     _w_hat = _num(w_hat)
     report["claims"] = {

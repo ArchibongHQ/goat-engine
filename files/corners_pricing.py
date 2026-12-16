@@ -40,6 +40,7 @@ Phase 1 / D-27 family rollouts: flag off, drivers keep the old Poisson
 block byte-identical; flag on, they call price_corners().
 """
 
+import json
 import math
 import os
 import re
@@ -48,7 +49,8 @@ import goat_scoring as gs
 
 __all__ = [
     "VARIANCE_RATIO", "LEAGUE_MEAN_PER_TEAM", "CONFIDENCE_FLOOR",
-    "PROOF_BAR", "enabled", "proof_bar_passes", "nb_over_prob",
+    "PROOF_BAR", "enabled", "flag_on", "proof_bar_passes",
+    "recorded_proof_passes", "slip_allowed", "nb_over_prob",
     "distance_line", "low_line_penalty_pts", "distance_selectable",
     "team_expectations", "price_corners", "price_all_corner_markets",
 ]
@@ -92,10 +94,17 @@ _TEAM_MARKETS = (("home", "Home Team Total Corners"),
 _OVER_RE = re.compile(r"^Over\s+(\d+(?:\.\d+)?)$")
 
 
+def flag_on(env=None):
+    """Raw GOAT_BATCHC_CORNERS_NB flag. This alone never slips a
+    corners leg: see slip_allowed()."""
+    src = os.environ if env is None else env
+    return str(src.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
+        in ("1", "true", "yes")
+
+
 def enabled():
     """True when the Batch C NB corners pricing may be used."""
-    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
-        in ("1", "true", "yes")
+    return flag_on()
 
 
 def proof_bar_passes(held_days=None, brier=None, brier_implied=None,
@@ -114,6 +123,49 @@ def proof_bar_passes(held_days=None, brier=None, brier_implied=None,
             and brier <= brier_implied
             and roi_pct >= PROOF_BAR["roi_pct_min"]
             and fair_clv_pct >= PROOF_BAR["fair_clv_pct_min"])
+
+
+# Recorded proof: raw held-out metrics in corners_proof.json beside
+# this module (or GOAT_CORNERS_PROOF_FILE), as {"corners_proof":
+# {held_days, brier, brier_implied, roi_pct, fair_clv_pct}} or flat.
+# No such file exists until the bar is measured passing, so the
+# gate fails closed by default. A recorded boolean is never proof:
+# the bar is recomputed from the raw metrics every time.
+PROOF_FILE_ENV = "GOAT_CORNERS_PROOF_FILE"
+_DEFAULT_PROOF_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "corners_proof.json")
+
+
+def recorded_proof_passes(env=None, proof=None):
+    """True only when a recorded proof recomputes as passing
+    PROOF_BAR. Missing/corrupt/boolean-only records fail closed."""
+    record = proof if isinstance(proof, dict) and proof else None
+    if record is None:
+        src = os.environ if env is None else env
+        path = str(src.get(PROOF_FILE_ENV) or _DEFAULT_PROOF_FILE)
+        try:
+            with open(path) as fh:
+                record = json.load(fh)
+        except Exception:  # noqa: BLE001 gate fails closed
+            return False
+    if isinstance(record, dict) and isinstance(
+            record.get("corners_proof"), dict):
+        record = record["corners_proof"]
+    if not isinstance(record, dict):
+        return False
+    return proof_bar_passes(
+        held_days=record.get("held_days"), brier=record.get("brier"),
+        brier_implied=record.get("brier_implied"),
+        roi_pct=record.get("roi_pct"),
+        fair_clv_pct=record.get("fair_clv_pct"))
+
+
+def slip_allowed(env=None, proof=None):
+    """The one corners slip gate (16 Dec 2026): flag ON *and* a
+    recorded proof bar passing. Env flag alone slips nothing.
+    Every duplicate path (board_gate, slip_builder, p0_live,
+    validate_board, audit claims) delegates here."""
+    return flag_on(env) and recorded_proof_passes(env, proof)
 
 
 def distance_line(mu, offered_lines):

@@ -1734,11 +1734,14 @@ def is_under_direction(v):
 
 
 def corners_flag_on():
-    """Corners NB flag (corners_pricing.enabled is the definition;
-    env read here so the builder never crashes on a missing
-    sibling). Default OFF."""
-    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
-        in ("1", "true", "yes")
+    """Corners slip gate: corners_pricing.slip_allowed is the one
+    definition (flag ON and recorded proof bar passing; env flag
+    alone slips nothing). Missing sibling fails closed."""
+    try:
+        import corners_pricing
+        return corners_pricing.slip_allowed()
+    except Exception:  # noqa: BLE001 gate fails closed
+        return False
 
 
 def is_corners_leg(v):
@@ -4468,9 +4471,9 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
                 % (len(early), len(early_sel), detail)), counts
     if name == "corners_10" and not corners_flag_on():
         counts["corners_flag"] = "OFF"
-        return ("corners flag OFF (GOAT_BATCHC_CORNERS_NB): Corners 10 "
-                "not built, 0 legs; no corners-family leg on any "
-                "slip while the flag is OFF"), counts
+        return ("corners flag OFF or proof bar unrecorded/unmet: "
+                "Corners 10 not built, 0 legs; no corners-family "
+                "leg on any slip until both clear"), counts
     if name in ("corners_10", "match_result_10", "halves_10"):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))

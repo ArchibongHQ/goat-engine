@@ -856,8 +856,10 @@ def main():
 
     # R28 corners line-exact (F-328). Per-selection so F-348 severity
     # can route: labelled board-only legs WARN, shipping legs FAIL.
+    _corners_allowed = False
     try:
         import corners_pricing as _cp
+        _corners_allowed = _cp.slip_allowed()
         for _v in vs:
             if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
                 continue
@@ -870,13 +872,13 @@ def main():
         fail("R28 corners_pricing unavailable — line-exact check "
              "cannot be verified, do not book")
 
-    # R28b corners flag OFF (15 Dec 2026): no plain corners
-    # SELECTION at verdict level. Shadow-labelled corners
+    # R28b corners gate (15 Dec 2026; proof bar added 16 Dec): no
+    # plain corners SELECTION at verdict level unless flag ON and
+    # the recorded proof bar passes (corners_pricing.slip_allowed;
+    # env flag alone slips nothing). Shadow-labelled corners
     # (corners_shadow + corners_flag_off_shadow gate label) WARN;
     # unlabelled corners FAIL, however clean the rest of the pick.
-    import os as _os
-    if str(_os.environ.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
-            not in ("1", "true", "yes"):
+    if not _corners_allowed:
         for _v in vs:
             if not isinstance(_v, dict) or _v.get("verdict") != "SELECTION":
                 continue
