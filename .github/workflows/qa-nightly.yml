@@ -3,9 +3,8 @@ name: QA nightly
 # Full suite once a night, both flag settings, even if nothing was pushed.
 # A red nightly means the main branch is broken: fix it before merging
 # anything else.
+# Manual only: nightly of record is local, 03:17 WAT, see docs/local-ci-gate.md.
 on:
-  schedule:
-    - cron: "17 2 * * *"
   workflow_dispatch:
 
 permissions:

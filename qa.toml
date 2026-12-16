@@ -45,6 +45,8 @@ banned_patterns = ["\\u2014", "\\u2013"]
 paths = [
   "README.md",
   "AGENT-QA.md",
+  "docs/local-ci-gate.md",
+  "app/web-home/SPENDA-PASS.md",
   ".github/pull_request_template.md",
   ".qa/templates",
   "docs/qa-writing-scope-plan.md",
