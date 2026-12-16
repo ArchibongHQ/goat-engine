@@ -9,7 +9,7 @@ the provider, and from nothing else.
 Run the tests from `app/`:
 
 ```bash
-node --test tests/payments-entitlement.test.mjs tests/payments-reviewer.test.mjs tests/payments-wiring.test.mjs tests/payments-persistence.test.mjs tests/payments-persistence-reviewer.test.mjs
+node --test tests/payments-entitlement.test.mjs tests/payments-reviewer.test.mjs tests/payments-wiring.test.mjs tests/payments-persistence.test.mjs tests/payments-persistence-reviewer.test.mjs tests/payments-adversarial-reviewer.test.mjs
 ```
 
 ## Tiers
@@ -94,6 +94,22 @@ lock as a Postgres advisory lock. Callers do not change.
 - A client return grants nothing. Only the signed webhook or the
   poller verification grants.
 - Replay, a second event for a paid reference, and poller plus
-  webhook in either order all grant exactly once.
-- Refunded or disputed checkouts are terminal.
+  webhook in either order all grant exactly once. A webhook landing
+  while the poller awaits the provider persists before the poller
+  commits, so the poller dedupes instead of granting again.
+- A webhook on the wrong rail for a checkout is refused and does
+  not burn the event id. Parallel JJC checkout starts cannot bypass
+  the once-per-7-days rule; the check repeats inside the commit.
+- Refunded or disputed checkouts are terminal. Each checkout tracks
+  the slice of pass time it bought, so refunding one stacked pass
+  claws back only its slice. Ending the main pass promotes the
+  queued paid pass with its duration preserved, and queued passes
+  chain and shift when the main pass stacks or upgrades.
+- Underpaid crypto tops up cumulatively by the balance. The poller
+  has no Bachs verify adapter yet and fails closed for Bachs instead
+  of reporting a mock success. One failing provider verify does not
+  stall the rest of the poller batch.
+- Saved state is validated semantically at load: unknown tiers,
+  repriced checkouts, string expiries, negative quota use and
+  duplicate keys are corrupt state and fail closed.
 - No secret value is logged, returned or stored from a webhook body.
