@@ -2,8 +2,8 @@
 // Reads the delivered run folder (codes.json + verdicts.json) from
 // GOAT_BOARD_DIR, or the newest daily-runs date with a final-* run.
 // Honest states only: missing or withheld board returns empty with a
-// reason, never invented picks, codes or wins. Feeling Lucky is never
-// served here (WhatsApp only by standing rule).
+// reason, never invented picks, codes or wins. Feeling Lucky ships
+// in app by owner order 16 Dec 2026, tier-fenced like slip codes.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,20 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
   }));
+  const fl = readJson(join(dir, 'feeling_lucky.json'));
+  const flCode = readJson(join(dir, 'feeling_lucky_code.json'));
+  const feelingLucky = fl && Array.isArray(fl.legs) && fl.legs.length ? {
+    status: 'published', available: true, date: fl.date || null,
+    code: flCode?.code || fl.code || null,
+    bookmaker: (flCode?.code || fl.code) ? 'SportyBet' : null,
+    loadUrl: (flCode?.code || fl.code) ? `https://www.sportybet.com/ng/?shareCode=${flCode?.code || fl.code}` : null,
+    totalOdds: num(flCode?.totalOdds) ?? num(fl.total_odds),
+    legs: fl.legs.map((l) => ({ home: clean(l.home || ''), away: clean(l.away || ''), league: clean(l.league || ''),
+      kickoffWat: l.kickoff_wat || null, pick: clean([l.market, l.outcome].filter(Boolean).join(' ') || null),
+      odds: num(l.odds), confidencePct: num(l.confidence), rationale: clean(l.rationale || l.reason || null) })),
+    note: 'Feeling Lucky follows the morning board once daily. Small curated slip, never padded.',
+  } : { status: 'empty', available: false, date: null, code: null, loadUrl: null, totalOdds: null, legs: [],
+    note: 'No Feeling Lucky slip today. Empty is honest, never padded.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
   return {
     status: 'published',
@@ -76,7 +90,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source: 'local-run-folder',
-    slips, fixtures,
+    slips, fixtures, feelingLucky,
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
@@ -96,5 +110,6 @@ export function boardForTier(board, tier = 'free-trial') {
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
     freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
+    feelingLucky: board.feelingLucky ? { ...board.feelingLucky, code: null, loadUrl: null, bookmaker: null } : null,
   };
 }
