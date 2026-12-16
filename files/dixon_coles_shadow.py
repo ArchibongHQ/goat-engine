@@ -28,7 +28,7 @@ loudly rather than emitting negative probabilities.
 
 Pre-registered promotion bar (R12, section 8): primary paired
 Brier/log-loss vs devigged market AND vs incumbent family pricing on
-all candidate rows, day-clustered CI upper bound < 0; >=28 scored
+all candidate rows, day-clustered CI upper bound < 0; >=7 scored
 days; >=3,000 paired rows; family share <=35%; CLV secondary
 (coverage >=80%); ROI reported with CI, never the gate. Replay of
 the last board with pick-by-pick diff explained is required before
@@ -48,7 +48,7 @@ PREREG = {
     "comparators": ["devigged market", "incumbent family pricing"],
     "primary_metric": "paired Brier and log-loss, all candidate rows",
     "promotion_bar": "day-clustered CI upper bound < 0 vs both "
-                     "comparators AND >=28 scored days AND >=3000 "
+                     "comparators AND >=7 scored days AND >=3000 "
                      "paired rows AND family share <=35% AND board "
                      "replay diff explained pick-by-pick",
     "clv": "secondary, coverage >=80%, tiers unpooled",

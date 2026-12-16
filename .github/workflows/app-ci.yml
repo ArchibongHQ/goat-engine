@@ -1,12 +1,8 @@
 # GOAT AI app CI (P1-07). Code only — GitHub is never a release target.
 name: App CI
+# Manual only: Actions minutes exhausted, local gate is the merge road.
 on:
-  push:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
-  pull_request:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
+  workflow_dispatch:
 concurrency:
   group: app-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -24,6 +20,8 @@ jobs:
           node-version: '26'
       - name: Test
         run: npm test
+      - name: Liveproof and P0 guard tests
+        run: npm run test:liveproof
       - name: Lint (secret-pattern + forbidden-term gate)
         run: npm run lint
       - name: Typecheck gate

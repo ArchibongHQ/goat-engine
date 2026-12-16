@@ -133,9 +133,9 @@ def main():
     atomic_write(os.path.join(RUN, "early_verdicts.json"),
                  {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                   "verdicts": verdicts})
-    legs = [ME.leg(v) for v in sorted(
-        [v for v in verdicts if v.get("verdict") == "SELECTION"],
-        key=lambda v: v["combined_score"], reverse=True)]
+    legs = [ME.leg(v) for v in ME.ranked_verdicts(
+        "overnight",
+        [v for v in verdicts if v.get("verdict") == "SELECTION"])]
     s = ME.slip_doc("Overnight", "Overnight", legs,
                     hit_rate_note="All early selections as one slip (pre-verifier board); "
                                   "the post-verifier rebuild keeps supported legs only.")

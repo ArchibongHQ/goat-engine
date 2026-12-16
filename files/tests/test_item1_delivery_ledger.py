@@ -464,7 +464,7 @@ class TestWithheldPage(unittest.TestCase):
         return {"run_dir": "/tmp/run", "version": "2",
                 "summary": {"PASS": 1, "FAIL": len(items), "WARN": 0,
                             "N/A": 0, "PENDING": 0},
-                "items": items}
+                "validator_exit": 0, "items": items}
 
     def test_withheld_page_names_failing_checks_and_artifact(self):
         items = [
@@ -531,6 +531,12 @@ class TestPicksTextFlag(unittest.TestCase):
     passes the flag; nothing else may send picks as text."""
 
     def _text_file(self, tmp):
+        # Hard gate: board delivery needs a passing checklist beside
+        # the file (validator_exit 0), so the picks-text flag is the
+        # refusal under test, not the checklist gate.
+        with open(os.path.join(tmp, "checklist.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
         path = os.path.join(tmp, "codes.txt")
         with open(path, "w", encoding="utf-8") as f:
             f.write("GOAT AI codes\nQV2EF0\n")

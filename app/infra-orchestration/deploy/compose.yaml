@@ -1,0 +1,11 @@
+# Placeholder only. Coolify or Dokploy on Hetzner Frankfurt at deploy.
+# Secrets come from the platform secret store, never from this file.
+services:
+  app:
+    build: .
+    environment:
+      GOAT_ENV: production
+      PORT: "8789"
+    ports:
+      - "8789:8789"
+    restart: unless-stopped

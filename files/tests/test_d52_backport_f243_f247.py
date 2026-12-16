@@ -144,7 +144,12 @@ EVENTS = {
 def leg(**kw):
     x = {"eventId": "sr:match:1", "home": "Home FC", "away": "Away FC",
          "market": "Over/Under", "market_id": "18", "specifier": "total=1.5",
-         "outcome": "Over 1.5", "odds": 1.50}
+         "outcome": "Over 1.5", "odds": 1.50,
+         # Clean-slip lb_ev fields (15 Dec 2026): every
+         # non-Lottery slip excludes negative/missing lb_ev, so a
+         # bookable synthetic leg carries them.
+         "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
+         "implied_prob": 66.7}
     x.update(kw)
     return x
 

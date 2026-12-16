@@ -13,8 +13,10 @@ Run tests: `node --test challenge.test.js` (from this directory).
   under 40 legs) it is rejected. Max 50 legs, no repeated event in a slip.
 - Submission validation: every leg must kick off at least 30 minutes after
   the server submission time (exactly 30 minutes passes), and each user
-  gets at most 3 accepted submissions per Africa/Lagos (WAT) day. Voided
-  slips still count toward the 3.
+  may enter all five categories each Africa/Lagos (WAT) day, one entry
+  per category, at most 5 accepted submissions. Voided slips still count.
+  Prize multipliers double literally per category: x1, x2, x4, x8, x16
+  (`PRIZE_MULTIPLIERS`); prize amounts themselves live in a later slice.
 - Pooling: entries compete in the pool for their category and period
   (day, Monday-start week, calendar month, all WAT boundaries, keyed by
   submission time). `pool()` returns counts by status and category;

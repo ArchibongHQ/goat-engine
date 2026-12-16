@@ -1,0 +1,167 @@
+{
+ "categories": [
+  "2-odds",
+  "3-odds",
+  "5-odds",
+  "10-odds",
+  "goal-rush",
+  "btts",
+  "over-25",
+  "home-wins",
+  "away-wins",
+  "draws",
+  "asian-handicap",
+  "specialist",
+  "all-fixtures"
+ ],
+ "cohort": [
+  "user-founding-1"
+ ],
+ "fixtures": [
+  {
+   "fixtureId": "fx-1",
+   "name": "Alpha vs Beta",
+   "pricesByBookmaker": {
+    "book-a": {
+     "1X2 Alpha": 1.8
+    },
+    "book-b": {
+     "1X2 Alpha": 1.85
+    }
+   }
+  },
+  {
+   "fixtureId": "fx-2",
+   "name": "Gamma vs Delta",
+   "pricesByBookmaker": {
+    "book-a": {
+     "Over 2.5": 1.9
+    }
+   }
+  }
+ ],
+ "ledger": [
+  {
+   "category": "3-odds",
+   "claimedConfidence": 0.6,
+   "date": "2026-12-10",
+   "legs": 3,
+   "won": 2
+  },
+  {
+   "category": "3-odds",
+   "claimedConfidence": 0.62,
+   "date": "2026-12-11",
+   "legs": 3,
+   "won": 3
+  }
+ ],
+ "legs": [
+  {
+   "fixture": "Alpha vs Beta",
+   "fixtureId": "fx-1",
+   "lbEv": 0.08,
+   "market": "1X2",
+   "odds": 1.8,
+   "probability": 0.6,
+   "rationale": "Fixture rationale one.",
+   "selection": "Alpha",
+   "story": "home-dominant",
+   "storyAligned": true
+  },
+  {
+   "fixture": "Gamma vs Delta",
+   "fixtureId": "fx-2",
+   "lbEv": 0.04,
+   "market": "Over 2.5",
+   "odds": 1.9,
+   "probability": 0.55,
+   "rationale": "Fixture rationale two.",
+   "selection": "Over",
+   "story": "goals-rich",
+   "storyAligned": true
+  },
+  {
+   "fixture": "Epsilon vs Zeta",
+   "fixtureId": "fx-3",
+   "lbEv": -0.05,
+   "market": "BTTS",
+   "odds": 1.7,
+   "probability": 0.5,
+   "rationale": "Fixture rationale three.",
+   "selection": "Yes",
+   "story": "goals-rich",
+   "storyAligned": true
+  },
+  {
+   "fixture": "Eta vs Theta",
+   "fixtureId": "fx-4",
+   "lbEv": 0.01,
+   "market": "1X2",
+   "odds": 2.1,
+   "probability": 0.45,
+   "selection": "Eta",
+   "story": "home-dominant",
+   "storyAligned": true
+  }
+ ],
+ "mappingEntries": [
+  {
+   "sourceBookmaker": "book-a",
+   "sourceMarket": "1X2",
+   "targetBookmaker": "book-b",
+   "targetMarket": "1X2",
+   "equivalence": "exact",
+   "flags": [
+    "odds-may-differ"
+   ]
+  },
+  {
+   "sourceBookmaker": "book-a",
+   "sourceMarket": "Over 2.5",
+   "targetBookmaker": "book-b",
+   "targetMarket": "Total Over 2.5",
+   "equivalence": "equivalent",
+   "flags": [
+    "odds-may-differ"
+   ]
+  },
+  {
+   "sourceBookmaker": "book-a",
+   "sourceMarket": "1X2",
+   "targetBookmaker": "book-c",
+   "targetMarket": "Match Winner",
+   "equivalence": "equivalent",
+   "flags": [
+    "odds-may-differ"
+   ]
+  }
+ ],
+ "note": "Synthetic local fixtures only. No live bookmaker data, no real fixtures, no booking codes.",
+ "pasteText": "Alpha vs Beta 1X2 Alpha @1.80\nGamma vs Delta Over 2.5 @1.90\nsome unreadable line",
+ "researchSources": [
+  {
+   "label": "fixture source A",
+   "topic": "form"
+  }
+ ],
+ "snapshotId": "snap-fixture-1",
+ "swapCandidate": {
+  "lbEv": 0.11,
+  "market": "Asian Handicap -0.5",
+  "odds": 1.95,
+  "probability": 0.57,
+  "selection": "Alpha",
+  "snapshotId": "snap-fixture-1",
+  "storyAligned": true
+ },
+ "swapCandidateWrongStory": {
+  "lbEv": 0.0,
+  "market": "Under 2.5",
+  "odds": 2.0,
+  "probability": 0.5,
+  "selection": "Under",
+  "snapshotId": "snap-fixture-1",
+  "storyAligned": false
+ }
+}

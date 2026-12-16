@@ -1,4 +1,4 @@
-# Spenda pass notes (P1-29) — local/private only
+# Spenda pass notes (P1-29), local/private only
 
 Patterns adopted (KB Spenda REA, rebuilt not copied): stationary phone with cycling
 screen inside (never shape-shifts/pushes content), props/panels inside media not

@@ -23,6 +23,7 @@ def _checklist(items):
               "sha256": hashlib.sha256(b.encode()).hexdigest()}
           for k, b in (("verdicts", "[]"), ("slips", "{}"))}
     return {"run_dir": "2026-12-02", "version": "2",
+            "validator_exit": 0,
             "board_fingerprint": fp,
             "summary": {"PASS": 1, "FAIL": 1, "WARN": 0, "N/A": 0,
                         "PENDING": 1},
@@ -37,16 +38,19 @@ def _item(iid, status, blocking=True, evidence="some evidence"):
 
 class TestGateFailureItems(unittest.TestCase):
     def test_blocking_fail_and_pending_included(self):
-        items = [_item("a", "FAIL"), _item("b", "PENDING"),
-                 _item("c", "FAIL", blocking=False), _item("d", "PASS"),
+        items = [_item("an-dnb", "FAIL"), _item("slip-validate", "PENDING"),
+                 _item("an-previews", "FAIL", blocking=False),
+                 _item("acq-count", "PASS"),
                  _item("rep-deliver", "PENDING")]
         got = [it["id"] for it in gate_failure_items(items)]
         # rep-deliver is PENDING by design at checklist time and exempt
         # from the --final PENDING check, so it never withholds.
-        self.assertEqual(got, ["a", "b"])
+        # an-previews is cosmetic in the written classification.
+        self.assertEqual(got, ["an-dnb", "slip-validate"])
 
     def test_empty_when_nothing_blocking_failed(self):
-        items = [_item("a", "FAIL", blocking=False), _item("b", "PASS")]
+        items = [_item("an-previews", "FAIL", blocking=False),
+                 _item("acq-count", "PASS")]
         self.assertEqual(gate_failure_items(items), [])
 
 
@@ -81,6 +85,14 @@ class TestWithheldPageFixNote(unittest.TestCase):
 
 
 class TestEmitWithheld(unittest.TestCase):
+    def _main(self, d, *extra):
+        # Never the default ledger: writing it pollutes the live
+        # ledger locally and breaks the live-ledger copy test in CI
+        # shard order (16 Dec 2026 early withheld fix).
+        return emit_withheld.main(
+            [d, "--run-date", "2026-12-02", "--ledger",
+             os.path.join(d, "ledger.json"), *extra])
+
     def _run_dir(self, items):
         d = tempfile.mkdtemp(prefix="emit_withheld_")
         for name, body in (("verdicts.json", "[]"),
@@ -92,8 +104,9 @@ class TestEmitWithheld(unittest.TestCase):
         return d
 
     def test_no_gate_failure_exits_2_and_writes_nothing(self):
-        d = self._run_dir([_item("a", "PASS"), _item("b", "WARN")])
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 2)
+        d = self._run_dir([_item("acq-count", "PASS"),
+                           _item("slip-validate", "WARN")])
+        self.assertEqual(self._main(d), 2)
         self.assertFalse(os.path.exists(
             os.path.join(d, "withheld_2026-12-02.json")))
         self.assertFalse(os.path.exists(os.path.join(d, "withheld.html")))
@@ -102,7 +115,7 @@ class TestEmitWithheld(unittest.TestCase):
         d = self._run_dir([_item("an-dnb", "FAIL"),
                            _item("slip-validate", "PENDING"),
                            _item("an-previews", "FAIL", blocking=False)])
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
+        self.assertEqual(self._main(d), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
         self.assertEqual(ev["status"], "withheld")
         self.assertEqual(ev["run_date"], "2026-12-02")
@@ -118,21 +131,19 @@ class TestEmitWithheld(unittest.TestCase):
 
     def test_reemit_preserves_fix_attempts(self):
         d = self._run_dir([_item("an-dnb", "FAIL")])
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
-        self.assertEqual(emit_withheld.main(
-            [d, "--run-date", "2026-12-02", "--record-attempt",
-             "fixed the DNB fields"]), 0)
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
+        self.assertEqual(self._main(d), 0)
+        self.assertEqual(self._main(d, "--record-attempt",
+             "fixed the DNB fields"), 0)
+        self.assertEqual(self._main(d), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
         self.assertEqual(len(ev["fix_attempts"]), 1)
         self.assertIn("fixed the DNB fields", ev["fix_attempts"][0]["note"])
 
     def test_resolve_marks_fixed(self):
         d = self._run_dir([_item("an-dnb", "FAIL")])
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 0)
-        self.assertEqual(emit_withheld.main(
-            [d, "--run-date", "2026-12-02", "--resolve",
-             "--superseded-by", "corrected board 06:40"]), 0)
+        self.assertEqual(self._main(d), 0)
+        self.assertEqual(self._main(d, "--resolve",
+             "--superseded-by", "corrected board 06:40"), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
         self.assertEqual(ev["status"], "fixed")
         self.assertTrue(ev["fixed"])
@@ -141,18 +152,17 @@ class TestEmitWithheld(unittest.TestCase):
 
     def test_resolve_without_event_exits_1(self):
         d = self._run_dir([_item("a", "PASS")])
-        self.assertEqual(emit_withheld.main(
-            [d, "--run-date", "2026-12-02", "--resolve"]), 1)
+        self.assertEqual(self._main(d, "--resolve"), 1)
 
     def test_missing_checklist_exits_1(self):
         d = tempfile.mkdtemp(prefix="emit_withheld_no_checklist_")
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 1)
+        self.assertEqual(self._main(d), 1)
 
     def test_corrupt_checklist_exits_1(self):
         d = tempfile.mkdtemp(prefix="emit_withheld_corrupt_")
         with open(os.path.join(d, "checklist.json"), "w") as f:
             f.write("{not json")
-        self.assertEqual(emit_withheld.main([d, "--run-date", "2026-12-02"]), 1)
+        self.assertEqual(self._main(d), 1)
 
 
 class TestWithheldCodeFree(unittest.TestCase):

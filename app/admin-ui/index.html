@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAT AI admin (local beta)</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0f14; --panel:#121922; --line:#223041; --text:#e8eef4; --muted:#93a5b5; --accent:#f2b705; --ok:#3fb96f; --bad:#e5534b; --warn:#e8a13a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; }
+  .badge { border:1px solid var(--warn); color:var(--warn); border-radius:999px; padding:2px 10px; font-size:12px; }
+  .badge.ok { border-color:var(--ok); color:var(--ok); }
+  .badge.bad { border-color:var(--bad); color:var(--bad); }
+  main { display:grid; grid-template-columns:230px 1fr; min-height:calc(100vh - 61px); }
+  nav { border-right:1px solid var(--line); padding:14px; display:flex; flex-direction:column; gap:4px; }
+  nav button { text-align:left; background:none; border:0; color:var(--muted); padding:9px 11px; border-radius:8px; cursor:pointer; font:inherit; }
+  nav button.active { background:var(--panel); color:var(--text); outline:1px solid var(--line); }
+  section.screen { padding:22px; display:none; max-width:1100px; }
+  section.screen.active { display:block; }
+  h2 { margin:0 0 6px; font-size:22px; }
+  .sub { color:var(--muted); margin:0 0 18px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card b { font-size:26px; display:block; }
+  .card span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:18px; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  .empty { border:1px dashed var(--line); border-radius:12px; padding:22px; color:var(--muted); margin-bottom:18px; }
+  button.act { background:var(--accent); color:#111; border:0; border-radius:8px; padding:7px 13px; font:inherit; font-weight:600; cursor:pointer; margin-right:6px; }
+  button.act.ghost { background:none; color:var(--text); outline:1px solid var(--line); }
+  button.act.danger { background:var(--bad); color:#fff; }
+  button.act:disabled { opacity:.45; cursor:not-allowed; }
+  input, select, textarea { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 11px; font:inherit; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .bar label { color:var(--muted); font-size:13px; }
+  #reason { flex:1; min-width:260px; }
+  #msg { padding:0 20px; color:var(--warn); min-height:24px; }
+  #login { max-width:430px; margin:8vh auto; background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:28px; }
+  #login form { display:grid; gap:12px; }
+  .hidden { display:none !important; }
+  code { color:var(--accent); }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } nav { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>GOAT AI admin</h1>
+  <span class="badge">Local placeholder state</span>
+  <span class="badge">No money moves here</span>
+  <span id="who" class="badge ok hidden"></span>
+  <span style="flex:1"></span>
+  <button id="logout" class="act ghost hidden">Sign out</button>
+</header>
+
+<div id="login">
+  <h2>Admin sign in</h2>
+  <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>operator</code>, <code>admin</code>.
+  Password: <code>local-admin-placeholder</code> unless the local env override is set.
+  Real auth, roles and MFA plug in at deploy.</p>
+  <form id="loginForm">
+    <label>Username <input id="username" autocomplete="username" required value="admin"></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <button class="act" type="submit">Sign in</button>
+    <p id="loginMsg" class="sub"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <div class="bar">
+    <label for="reason">Reason for next action (required, written to audit log)</label>
+    <input id="reason" placeholder="Example: rehearsing the moderation queue before beta">
+    <label for="stepup">Step-up password</label>
+    <input id="stepup" type="password" placeholder="Placeholder MFA">
+    <button class="act ghost" id="stepupBtn">Step up</button>
+    <span id="stepupState" class="badge">Not stepped up</span>
+  </div>
+  <p id="msg" role="status"></p>
+  <main>
+    <nav id="nav"></nav>
+    <div id="screens"></div>
+  </main>
+</div>
+
+<script>
+const SCREENS = [
+  ['overview', 'Overview', '/api/overview'],
+  ['users', 'Users and tiers', '/api/users'],
+  ['entitlements', 'Entitlements', '/api/entitlements'],
+  ['payments', 'Payments and reconciliation', '/api/payments'],
+  ['board', 'Board runs and withheld incidents', '/api/board-runs'],
+  ['challenge', 'Challenge moderation and prizes', '/api/challenge'],
+  ['codehub', 'Code Hub moderation queue', '/api/code-hub'],
+  ['support', 'Support queue and draft approval', '/api/support'],
+  ['costs', 'Costs vs caps', '/api/costs'],
+  ['kill', 'Kill switches', '/api/kill-switches'],
+  ['audit', 'Audit log viewer', '/api/audit'],
+  ['vendors', 'Vendor status', '/api/vendors'],
+  ['flags', 'Feature flags', '/api/feature-flags'],
+];
+const SUBS = {
+  overview: 'Counts from the local store. Empty is honest: no users, wins or money are invented.',
+  users: 'Tier catalogue as decided, with local user records below. Tier changes and suspension need admin, step-up and a reason.',
+  entitlements: 'What each account may access. Entitlement comes from a signed payment webhook at deploy, never from this screen alone.',
+  payments: 'Payment records and reconciliation state. No money moves in this local UI.',
+  board: 'Daily board runs and withheld incidents. A withheld board is an incident to acknowledge, never a silent fallback.',
+  challenge: 'Moderate Challenge entries and fulfil prizes. Prize fulfilment needs admin, step-up and a reason.',
+  codehub: 'Moderate shared codes. Bookmaker is compulsory on every post in the public app.',
+  support: 'Approve or reject drafted replies. Approval here sends nothing; sending plugs in at deploy.',
+  costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
+  kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
+  audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
+  vendors: 'Every vendor is a placeholder until its key is wired through the secure vault at deploy.',
+  flags: 'Local feature flags. Toggling needs admin, step-up and a reason, and writes an audit entry.',
+};
+let token = sessionStorage.getItem('adminToken') || '';
+let account = null;
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reason = () => $('#reason').value.trim();
+function msg(text) { $('#msg').textContent = text; }
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error + (body.hint ? ': ' + body.hint : '') + (body.need ? ' (needs ' + body.need + ', you are ' + body.have + ')' : ''));
+  return body;
+}
+const post = (path, data) => api(path, { method: 'POST', body: JSON.stringify({ ...data, reason: reason() }) });
+function needReason() { if (!reason()) { msg('Write a reason first. Every privileged action needs one.'); $('#reason').focus(); return false; } return true; }
+
+function table(headers, rows) {
+  if (!rows.length) return '<div class="empty">No records. Local placeholder state is empty until real records exist.</div>';
+  return '<table><thead><tr>' + headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+}
+const badge = (t, cls) => '<span class="badge ' + (cls || '') + '">' + esc(t) + '</span>';
+const ph = (item) => item.placeholder ? ' ' + badge('local placeholder') : '';
+const seedBtn = (kind, label) => '<button class="act ghost" data-seed="' + kind + '">' + label + '</button>';
+
+const RENDER = {
+  overview(d) {
+    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + v + '</b><span>' + esc(k) + '</span></div>').join('');
+    return '<div class="cards">' + cards + '</div>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users])) +
+      table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
+  },
+  users(d) {
+    return table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
+      table(['User', 'Tier', 'Status', 'Actions'], d.users.map((u) => [esc(u.id), esc(u.tier), esc(u.status || 'active'),
+        '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>']));
+  },
+  entitlements(d) {
+    return table(['Entitlement', 'User', 'Tier', 'Status', 'Actions'], d.entitlements.map((e) => [esc(e.id), esc(e.userId), esc(e.tier), esc(e.status),
+      e.status === 'revoked' ? '' : '<button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>']));
+  },
+  payments(d) {
+    const r = d.reconciliation;
+    return '<div class="cards"><div class="card"><b>' + r.total + '</b><span>payments</span></div>' +
+      '<div class="card"><b>' + r.mismatches + '</b><span>unreconciled</span></div></div><p class="sub">' + esc(r.rule) + '</p>' +
+      table(['Payment', 'User', 'Amount', 'Status', 'Reconciled', 'Actions'], d.payments.map((p) => [esc(p.id), esc(p.userId), esc(p.amount ?? 'unknown'), esc(p.status),
+        p.reconciled ? badge('yes', 'ok') : badge('no', 'bad'),
+        p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>']));
+  },
+  board(d) {
+    return '<h3>Runs</h3>' + table(['Run', 'Date', 'Status', 'Fixtures'], d.runs.map((r) => [esc(r.id), esc(r.date), esc(r.status), esc(r.fixtures ?? 'unknown')])) +
+      '<h3>Withheld incidents</h3>' + seedBtn('incident', 'Add local placeholder incident') +
+      table(['Incident', 'Status', 'Actions'], d.incidents.map((i) => [esc(i.title || i.id) + ph(i), esc(i.status),
+        i.status === 'open' ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '']));
+  },
+  challenge(d) {
+    return seedBtn('challenge', 'Add local placeholder entry') + ' ' + seedBtn('prize', 'Add local placeholder prize') +
+      '<h3>Moderation queue</h3>' + table(['Entry', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i), esc(i.status),
+        i.status === 'pending' ? '<button class="act" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : ''])) +
+      '<h3>Prize fulfilment</h3>' + table(['Prize', 'Status', 'Actions'], d.prizes.map((p) => [esc(p.title || p.id) + ph(p), esc(p.status),
+        p.status === 'pending' ? '<button class="act" data-prize="' + esc(p.id) + '">Mark fulfilled</button>' : '']));
+  },
+  codehub(d) {
+    return seedBtn('code-hub', 'Add local placeholder post') +
+      table(['Post', 'Bookmaker', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i), esc(i.bookmaker || 'not recorded'), esc(i.status),
+        i.status === 'pending' ? '<button class="act" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="code-hub" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : '']));
+  },
+  support(d) {
+    return '<p class="sub">' + esc(d.rule) + '</p>' + seedBtn('support', 'Add local placeholder thread') +
+      table(['Thread', 'Draft', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i), esc(i.draft || ''), esc(i.status),
+        i.status === 'pending' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-approve">Approve draft</button><button class="act danger" data-support="' + esc(i.id) + '" data-decision="draft-reject">Reject draft</button>' : '']));
+  },
+  costs(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      table(['Vendor', 'Spent', 'Cap', 'Status', 'Warn at', 'Breach at'], d.rows.map((r) => [esc(r.vendor), 'unknown', 'not set', badge(r.status), r.warnAtPercent + '%', r.breachAtPercent + '%']));
+  },
+  kill(d) {
+    return table(['Switch', 'State', 'Actions'], d.switches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok'),
+      '<button class="act ' + (s.engaged ? '' : 'danger') + '" data-kill="' + esc(s.name) + '" data-engaged="' + (!s.engaged) + '">' + (s.engaged ? 'Release' : 'Engage') + '</button>']));
+  },
+  audit(d) {
+    return table(['When', 'Actor', 'Role', 'Action', 'Target', 'Reason'], d.entries.map((e) => [esc(e.at), esc(e.actor), esc(e.role), esc(e.action), esc(e.target), esc(e.reason)]));
+  },
+  vendors(d) {
+    return table(['Vendor', 'Purpose', 'Env var', 'Status', 'Note'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', badge(v.status), esc(v.note)]));
+  },
+  flags(d) {
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      table(['Flag', 'State', 'Actions'], d.flags.map((f) => [esc(f.name), f.enabled ? badge('on', 'ok') : badge('off'),
+        '<button class="act ghost" data-flag="' + esc(f.name) + '" data-enabled="' + (!f.enabled) + '">' + (f.enabled ? 'Turn off' : 'Turn on') + '</button>']));
+  },
+};
+
+async function loadScreen(id) {
+  const [, label, path] = SCREENS.find((s) => s[0] === id);
+  const el = $('#screen-' + id);
+  el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><p class="sub">Loading.</p>';
+  try {
+    const data = await api(path);
+    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p>' + RENDER[id](data);
+  } catch (e) {
+    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><div class="empty">' + esc(e.message) + '</div>';
+  }
+}
+function show(id) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.screen === id));
+  document.querySelectorAll('section.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + id));
+  loadScreen(id);
+}
+async function act(fn, okText, screen) {
+  if (!needReason()) return;
+  try { const r = await fn(); msg(okText + (r.auditId ? ' Audit entry ' + r.auditId + '.' : '')); show(screen); }
+  catch (e) { msg(e.message); }
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
+  if (b.dataset.screen) show(b.dataset.screen);
+  else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
+  else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
+  else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
+  else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
+  else if (b.dataset.support) act(() => post('/api/support/' + encodeURIComponent(b.dataset.support) + '/' + b.dataset.decision, {}), 'Draft decision recorded. Nothing was sent.', 'support');
+  else if (b.dataset.prize) act(() => post('/api/challenge/prizes/' + encodeURIComponent(b.dataset.prize) + '/fulfil', {}), 'Prize marked fulfilled.', 'challenge');
+  else if (b.dataset.incAck) act(() => post('/api/board-runs/incidents/' + encodeURIComponent(b.dataset.incAck) + '/acknowledge', {}), 'Incident acknowledged.', 'board');
+  else if (b.dataset.payReconcile) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payReconcile) + '/reconcile', {}), 'Payment marked reconciled.', 'payments');
+  else if (b.dataset.entRevoke) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entRevoke) + '/revoke', {}), 'Entitlement revoked.', 'entitlements');
+  else if (b.dataset.userSuspend) act(() => post('/api/users/' + encodeURIComponent(b.dataset.userSuspend) + '/suspend', { suspended: true }), 'User suspended.', 'users');
+});
+$('#stepupBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password: $('#stepup').value }) });
+    $('#stepupState').textContent = 'Stepped up for 5 minutes';
+    $('#stepupState').className = 'badge ok';
+    msg('Step-up confirmed. Privileged actions are open for 5 minutes, still with a reason each.');
+  } catch (e) { msg(e.message); }
+});
+$('#logout').addEventListener('click', async () => {
+  try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+  token = ''; sessionStorage.removeItem('adminToken'); location.reload();
+});
+function enterApp() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  $('#logout').classList.remove('hidden');
+  const who = $('#who');
+  who.classList.remove('hidden');
+  who.textContent = account.id + ' (' + account.role + ')';
+  $('#nav').innerHTML = SCREENS.map(([id, label]) => '<button data-screen="' + id + '">' + esc(label) + '</button>').join('');
+  $('#screens').innerHTML = SCREENS.map(([id]) => '<section class="screen" id="screen-' + id + '"></section>').join('');
+  if (account.role === 'viewer') msg('Viewer role: read only. Mutations will be refused by the server.');
+  show('overview');
+}
+$('#loginForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: $('#username').value, password: $('#password').value }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'login failed');
+    token = body.token; account = body.account;
+    sessionStorage.setItem('adminToken', token);
+    enterApp();
+  } catch (e) { $('#loginMsg').textContent = e.message; }
+});
+if (token) {
+  api('/api/auth/me').then((d) => { account = d.account; enterApp(); }).catch(() => { token = ''; sessionStorage.removeItem('adminToken'); });
+}
+</script>
+</body>
+</html>

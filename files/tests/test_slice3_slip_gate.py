@@ -32,7 +32,8 @@ def leg(eid, odds=1.25, family="totals", market="Over/Under",
             "market_id": "18", "specifier": "total=1.5",
             "outcome": outcome, "odds": odds,
             "kickoff_wat": "2027-12-12T21:00:00+01:00",
-            "c_hat": 95.0, "confidence": 95.0, "lb_ev": 0.1}
+            "c_hat": 95.0, "confidence": 95.0, "lb_ev": 0.1,
+            "ev_value": round(95.0 * odds - 100.0, 1)} # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
 
 
 def ah(eid, odds=1.4):

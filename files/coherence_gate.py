@@ -520,6 +520,11 @@ def normalise(v):
         # convention); p_push_pct is the percent form.
         v["p_push"] = round(split["push"] / 100.0, 4)
         v["p_lose"] = round(split["lose"] / 100.0, 4)
+        if is_dnb(v):
+            # R25 structured split: validator needs p_win/p_draw;
+            # a recovered split must be stamped, not left implicit
+            # in p_push (15 Dec Omonia DNB fall-through).
+            v["p_draw"] = round(split["push"] / 100.0, 4)
     else:
         v["p_win_pct"] = v["p_push_pct"] = v["p_lose_pct"] = None
         v["p_conditional_win_pct"] = None
@@ -539,6 +544,20 @@ def normalise(v):
                          % (win_cal, split["push"],
                             max(0.0, 100.0 - win_cal - split["push"]),
                             win_cal, ev))
+    # Final-1710 audit: lb_*/direction/market-shrunk stamps are
+    # pick-derived; every mutation that recomputes c_hat/EV here
+    # (board-gate swap, odds refresh, verifier swap) must restamp
+    # them from the shipped pick, or they describe a superseded
+    # market/price (38/40 lb_ev identities broken on that board).
+    # A missing audit module clears the stamps rather than shipping
+    # stale ones: missing is labelled, stale is a false claim.
+    try:
+        import audit_live_wiring as _alw
+        _alw.restamp_selection(v)
+    except Exception:  # noqa: BLE001 stamps cleared, never stale
+        for _key in ("lb_chance", "lb_ev", "lb_rank_score", "lb_sd",
+                     "lb_shrink_weight"):
+            v[_key] = None
     return {"c_hat": win_cal, "raw_edge": v["raw_edge"],
             "value_edge": v["value_edge"], "ev_value": ev,
             "p_win_pct": v["p_win_pct"], "p_push_pct": v["p_push_pct"],

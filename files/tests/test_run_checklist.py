@@ -25,7 +25,7 @@ def verdict(**kw):
          "kickoff_wat": "2026-12-02 18:00:00+01:00",
          "verdict": "SELECTION", "market": "Over/Under", "market_family": "totals",
          "market_id": "5", "specifier": "", "outcome": "Over 1.5", "odds": 1.30,
-         "raw_prob": 80, "raw_edge": 5.0, "confidence": 70, "implied_prob": 0.77,
+         "raw_prob": 88, "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
          "combined_score": 70.0, "previews_found": 10, "thin_data": False,
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70, "lowvar": 70, "news": 70},
          # Real shape: dict per family with combined_score; the selected
@@ -41,13 +41,33 @@ def verdict(**kw):
          "pivoted": False,
          # F-348/F-349: board_gate stamps every selection.
          "gate_labels": [], "slip_eligible": True,
-         "slip_ineligible_reason": None}
+         "slip_ineligible_reason": None,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": 1.30,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     v.update(kw)
     # R29 story gate: clean selection is story-directed by default.
     if "story_pick" not in kw:
         v["story_pick"] = {"market": v["market"], "outcome": v["outcome"]}
     if "story_disagrees" not in kw:
         v["story_disagrees"] = False
+
+    # Slice A proof fields: a clean shipped leg carries one
+    # probability truth. Derive them from the final confidence/odds
+    # unless a test sets them explicitly, so each rule test exercises
+    # its own rule, not the proof gate.
+    _conf, _odds = v.get("confidence"), v.get("odds")
+    if v.get("verdict") == "SELECTION" \
+            and isinstance(_conf, (int, float)) \
+            and isinstance(_odds, (int, float)) and _odds > 1:
+        v.setdefault("c_hat", float(_conf))
+        v.setdefault("confidence_calibrated", float(_conf))
+        v.setdefault("ev_value", round(float(_conf) * _odds - 100, 4))
+        _lb = min(0.99, max(float(_conf) / 100 - 0.05, 1 / _odds + 0.02))
+        v.setdefault("lb_chance", round(_lb, 4))
+        v.setdefault("lb_ev", round(_lb * _odds - 1, 4))
     return v
 
 
@@ -478,8 +498,11 @@ class TestBookVerify(ChecklistCase):
                          items["book-verify"]["evidence"])
 
     def test_triple_mismatch_fails(self):
+        # Test-change-reason: identity is name+specifier+outcome
+        # (Oracle rule); an id-only change is the same product.
+        # Mutate the specifier, a real triple difference.
         b = self.booking_for([dict(self.vs[0])])
-        b["slips"]["top_10"]["booked_legs"][0]["bound_market_id"] = "999"
+        b["slips"]["top_10"]["booked_legs"][0]["bound_specifier"] = "total=9.5"
         self.booking = b
         code, items = self.check()
         self.assertEqual(items["book-verify"]["status"], "FAIL")
@@ -600,6 +623,7 @@ class TestSlipBuild(ChecklistCase):
     def _tier1_leg(self, event_id, c_hat, combined_score):
         return dict(self.vs[0], eventId=event_id, home="Home " + event_id[-3:],
                     combined_score=combined_score, confidence=c_hat,
+                    c_hat=c_hat, confidence_calibrated=c_hat,
                     sourced_from="tier1_calibrated_pool",
                     market="Over/Under", outcome="Over 1.5",
                     specifier="total=1.5", market_id="18")

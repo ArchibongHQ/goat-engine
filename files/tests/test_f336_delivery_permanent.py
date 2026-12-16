@@ -83,7 +83,8 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
         open(os.path.join(self.run, "feeling_lucky_message.txt"),
              "w").write("Feeling Lucky\n")
         # Slice 3: board delivery requires a passing checklist.
-        json.dump({"items": [{"id": "book-verify", "status": "PASS",
+        json.dump({"validator_exit": 0,
+                   "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]},
                   open(os.path.join(self.run, "checklist.json"), "w"))
 
@@ -128,8 +129,24 @@ class DeliverValidationTest(unittest.TestCase):
         self.ledger = os.path.join(self.tmp, "ledger.json")
 
     def _sent(self, artifact, chat=111):
-        key = dl.record_intent(self.ledger, DATE, artifact, chat)
-        dl.record_result(self.ledger, key, ok=True, message_id=1)
+        # Slice G (16 Dec 2026): SENT binds to the current
+        # artefact fingerprint, so the fixture writes the
+        # artefact and records its proof.
+        source = {
+            "codes_text": "telegram_codes_message.txt",
+            "report.html": "report.html",
+            "all_fixtures_withheld":
+                f"all_fixtures_withheld_{DATE}.txt",
+            "all_fixtures": f"all_fixtures_{DATE}.html",
+        }[artifact]
+        path = os.path.join(self.run, source)
+        with open(path, "w") as f:
+            f.write(artifact)
+        proof = dl.proof_for_file(path)
+        key = dl.record_intent(self.ledger, DATE, artifact, chat,
+                               content=proof)
+        dl.record_result(self.ledger, key, ok=True, message_id=1,
+                         content=proof)
 
     def test_gaps_named(self):
         plan = health.validate_delivery_plan(

@@ -21,10 +21,34 @@ selection must carry a parity record proving, for THAT leg:
 - evidence clears the floor (SUPPORTED or WEAKLY_SUPPORTED;
   UNVERIFIABLE / NOT_SUPPORTED / missing fails parity).
 
-Clean-slip rule (same slice): a clean (non-Lottery) slip excludes
-negative-lb_ev legs, and legs whose lb_ev is missing (unverifiable
-is not clean). The Lottery ticket keeps them, labelled on its face
-as negative lb_ev with no edge claimed.
+Clean-slip rule (Peter, 15 Dec 2026; floor set 16 Dec 2026
+09:15 WAT, superseding the same-morning option 2): a leg may
+sit on a clean slip when its push-corrected lower-bound EV is
+at least -0.218, the full range of the 15 Dec winning
+Defensible 10 legs (-3.5% to -21.8%), ranked cleanest-first by
+the existing ranking keys. Below -0.218 a leg is Lottery-only
+and labelled. There is no point-EV requirement in the clean
+test: the slip builder is a filler, not a second engine, and
+point EV stays a ranking and label input only. Push-corrected
+means stamped lb_ev + p_push, the same basis as ev_value,
+because the stamped lb_ev omits the push (refund) probability;
+where no push chance is recorded the stamped lb_ev stands.
+The boundary is exact on the corrected value: -0.218 admitted,
+below excluded. On the 16 Dec verdicts the raw floor admits
+44 of 125 selections and the push-corrected floor admits 78;
+the corrected basis is used because the push omission is a
+basis bug, not caution. It is not recomputed as
+lb_chance * odds + p_push - 1: on some legs the recorded
+lb_chance is inconsistent with the stamped lb_ev, and that
+formula would double count (evidence slice E, 16 Dec). A
+missing lb_ev is excluded (unverifiable is not clean). The
+lb_ev stamp itself and all ranking keys are unchanged. The
+Lottery ticket alone keeps excluded legs, labelled on its
+face as negative lb_ev with no edge claimed. The one other
+exception is the Overnight slip when it is the already-booked
+early-pass record: its legs cannot be unbooked, so they ship
+labelled, never as clean. A face label on any other slip does
+not make an excluded leg acceptable.
 
 Pure module, no I/O: slip_builder, book_slips_api, slip_gate and
 validate_board all judge the same legs by the same rules.
@@ -33,32 +57,40 @@ import math
 import re
 
 LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
-# Already-booked record slips: legs cannot be unbooked at build time,
-# so they are labelled, not filtered. They still face the shipped
-# audit as labelled, never as clean.
-# Clean slips are the quality slips presented as defensible picks:
-# they exclude negative-lb_ev legs outright. Accumulator, band,
-# Tier 1 calibrated-pool and NONSENIOR slips are labelled products
-# (like the Lottery): they keep negative-lb_ev legs only under a
-# face label naming the count, never as clean. Overnight is an
-# already-booked record, labelled for the same reason. Unknown or
-# custom categories are not judged clean: their definition is
-# unknown, so the gate cannot call them clean or dirty.
+# Label-only slips keep legs failing the clean gate under a face
+# label, never as clean: the Lottery ticket, and Overnight as the
+# already-booked early-pass record (its legs cannot be unbooked
+# at build time; they still face the shipped audit as labelled).
+# Every other approved slip is clean and excludes such legs
+# outright, accumulator, band, Tier 1 and NONSENIOR slips
+# included. An unknown or custom category is judged clean too:
+# only the two named exceptions may carry an excluded leg, so a
+# new slip cannot become label-only by omission.
+LABEL_ONLY_CATEGORIES = frozenset({"lottery_ticket", "overnight"})
 CLEAN_CATEGORIES = frozenset({
-    "top_5", "defensible_10", "match_result_10", "halves_10",
-    "corners_10", "xg_10"})
-LABEL_ONLY_CATEGORIES = frozenset({
-    "lottery_ticket", "overnight", "three_odds", "goal_rush",
-    "hundred_odds", "thousand_odds", "twenty_thousand_odds",
+    "three_odds", "goal_rush", "top_5", "hundred_odds",
+    "thousand_odds", "twenty_thousand_odds", "defensible_10",
+    "match_result_10", "halves_10", "corners_10", "xg_10",
     "nonsenior"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
 EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
 
 
 def _num(x):
-    if isinstance(x, bool) or not isinstance(x, (int, float)):
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, str):
+        try: x=float(x.strip())
+        except Exception: return None
+    if not isinstance(x,(int,float)) or not math.isfinite(float(x)):
         return None
     return float(x)
+
+def _cat(category):
+    if not isinstance(category,str): return "?"
+    c=category.strip().lower().replace(" ","_").replace("-","_")
+    c=re.sub(r"_part_?\d+$","",c); c=re.sub(r"_part\d+$","",c)
+    return {"lottery":"lottery_ticket"}.get(c,c)
 
 
 def _pct(x):
@@ -132,8 +164,8 @@ def compute_lb(leg, odds=None):
     chance = _pct(leg.get("c_hat"))
     if chance is None:
         chance = _pct(leg.get("confidence"))
-    price = _num(odds) or _num(leg.get("odds"))
-    if chance is None or not price or price <= 1.0:
+    price = _num(odds) if odds is not None else _num(leg.get("odds"))
+    if chance is None or not (0 < chance <= 1) or not price or price <= 1.0:
         return {}
     fair = _pct(leg.get("implied_prob"))
     if fair is not None:
@@ -158,12 +190,41 @@ def ensure_lb_fields(leg, odds=None):
     An existing lb_ev at the analysed odds is kept when no bound
     odds are given; a bound price always reprices, because a leg
     shortened at booking (Peterborough 2.25 analysed, 2.10 bound)
-    must not ship on the analysed number."""
+    must not ship on the analysed number. ev_value reprices at
+    the same price in the same place (16 Dec soften): the clean
+    ranking reads point EV, so a stale analysed ev_value at bound
+    odds would ship on a point EV the bound price has already
+    turned negative (ranking and labels read ev_value)."""
     if odds is None and _num(leg.get("lb_ev")) is not None:
         return leg
     scored = compute_lb(leg, odds=odds)
+    if not scored:
+        # Failed reprice (no usable chance/price): clear the stale
+        # stamps. A kept positive lb_ev would pass the clean gate
+        # on a number nothing can still prove (Slice A, 16 Dec).
+        # A failed bound reprice clears ev_value too, for the same
+        # reason: the analysed point EV no longer prices the leg.
+        for key in ("lb_chance", "lb_ev", "lb_sd",
+                    "lb_shrink_weight", "lb_rank_score"):
+            leg[key] = None
+        if odds is not None:
+            leg["ev_value"] = None
+        return leg
     for key, value in scored.items():
         leg[key] = value
+    price = _num(odds) if odds is not None else _num(leg.get("odds"))
+    chance = _pct(leg.get("c_hat"))
+    if chance is None:
+        chance = _pct(leg.get("confidence"))
+    if leg.get("push_split_known") is False or chance is None \
+            or not price:
+        # Point EV is unprovable on this basis; ev_value stays
+        # missing rather than assumed, and probability-truth
+        # checks judge the shipped leg on it.
+        leg["ev_value"] = None
+    else:
+        leg["ev_value"] = round(
+            chance * 100.0 * price + _push_pct(leg) - 100.0, 1)
     return leg
 
 
@@ -181,24 +242,56 @@ def evidence_verdict_of(leg, verdict=None):
     return None
 
 
+def parity_required(leg):
+    """True when a leg must carry a PASSING parity record to ship.
+
+    Any sourced_from other than family_final_selection (which is
+    the verdict selection itself, copied into a themed pool) marks
+    a non-verdict leg: family best lines, Tier 1 / totals pool
+    legs, booking backfill, and any future source (runner-up,
+    mint refill) by default, never by whitelist. A leg carrying a
+    parity record must also pass it, whatever its sourcing: a
+    recorded parity failure is never ignored because the source
+    label was absent or unexpected (slice B, 16 Dec 2026)."""
+    if not isinstance(leg, dict):
+        return True
+    if isinstance(leg.get("parity"), dict):
+        return True
+    sourced = str(leg.get("sourced_from") or "")
+    return bool(sourced) and sourced != "family_final_selection"
+
+
 def is_verdict_leg(leg, verdict):
     """True when the leg IS the fixture's verdict selection."""
     if not isinstance(leg, dict) or not isinstance(verdict, dict):
         return False
     sourced = str(leg.get("sourced_from") or "")
-    if sourced.startswith("family_best_line:") or sourced in (
-            "tier1_calibrated_pool", "totals_best_line", "backfill"):
+    if sourced and sourced != "family_final_selection":
         return False
-    if str(leg.get("market_id") or "") and \
-            str(leg.get("market_id")) == str(verdict.get("market_id")) \
-            and str(leg.get("specifier") or "") == \
-            str(verdict.get("specifier") or "") \
-            and str(leg.get("outcome") or "") == \
-            str(verdict.get("outcome") or ""):
-        return True
+    if str(leg.get("market_id") or "") or \
+            str(verdict.get("market_id") or ""):
+        # Exact triple only: same market+outcome text on a
+        # different specifier is a different selection (a
+        # different handicap/total line), never the verdict leg.
+        return (str(leg.get("market_id") or "") ==
+                str(verdict.get("market_id") or "")
+                and str(leg.get("specifier") or "") ==
+                str(verdict.get("specifier") or "")
+                and str(leg.get("outcome") or "") ==
+                str(verdict.get("outcome") or ""))
     return (leg.get("market") == verdict.get("market")
+            and str(leg.get("specifier") or "") ==
+            str(verdict.get("specifier") or "")
             and leg.get("outcome") == verdict.get("outcome"))
 
+
+def _push_pct(leg):
+    market=str(leg.get("market") or "").lower()
+    if "double chance" in market: return 0.0
+    raw=leg.get("p_draw") if ("draw no bet" in market or "dnb" in market) else leg.get("p_push")
+    n=_num(raw)
+    if n is None: return 0.0
+    return n if n>1 else n*100
 
 def stamp_parity(leg, verdict, bound_odds=None):
     """Stamp calibration + lb fields and the parity record on a leg.
@@ -222,6 +315,7 @@ def stamp_parity(leg, verdict, bound_odds=None):
         reasons.append("calibration_missing")
     else:
         leg["c_hat"] = c_hat
+        leg["confidence"] = c_hat
         leg["confidence_calibrated"] = c_hat
         leg.setdefault("calibration_basis", "leg_parity_c_hat")
         for key in ("cal_rung", "cal_family", "cal_family_n",
@@ -231,7 +325,10 @@ def stamp_parity(leg, verdict, bound_odds=None):
         if c_hat <= C_HAT_FLOOR:
             reasons.append("c_hat_floor")
     analysed_odds = _num(leg.get("odds"))
-    price = _num(bound_odds) or analysed_odds
+    price = _num(bound_odds) if bound_odds is not None else analysed_odds
+    if c_hat is not None and price:
+        _ev=_num(leg.get("ev_value")); _want=(c_hat*100 if c_hat<=1 else c_hat)*price+_push_pct(leg)-100
+        if _ev is None or abs(_ev-_want)>0.2: reasons.append("ev_basis_mismatch")
     ensure_lb_fields(leg, odds=price)
     if _num(leg.get("lb_ev")) is None:
         reasons.append("lb_ev_missing")
@@ -266,44 +363,173 @@ def stamp_parity(leg, verdict, bound_odds=None):
     return record
 
 
-def clean_lb_ok(category, leg):
-    """True when a leg may sit on this slip under the lb_ev rule."""
-    if category not in CLEAN_CATEGORIES:
-        return True
+CLEAN_LB_FLOOR = -0.218  # push-corrected lb_ev floor (Peter, 16 Dec 09:15 WAT)
+
+
+def _push_frac(leg):
+    """Recorded push (refund) probability as a fraction, or None.
+
+    Verdicts stamp p_push as a fraction and p_push_pct in percent;
+    DNB legs may carry the refund chance as p_draw. A missing push
+    field is None, not zero: the caller then judges the stamped
+    lb_ev as recorded."""
+    leg = leg or {}
+    market = str(leg.get("market") or "").lower()
+    if "double chance" in market:
+        return 0.0
+    if "draw no bet" in market or "dnb" in market:
+        raw = leg.get("p_draw")
+        if _num(raw) is None:
+            raw = leg.get("p_push")
+    else:
+        raw = leg.get("p_push")
+    n = _num(raw)
+    if n is not None:
+        return n / 100.0 if n > 1.0 else n
+    n = _num(leg.get("p_push_pct"))
+    if n is not None:
+        return n / 100.0
+    return None
+
+
+def push_corrected_lb_ev(leg):
+    """lb_ev on the ev_value basis, or None when lb_ev is missing.
+
+    Stamped lb_ev + p_push where a push chance is recorded, else
+    the stamped lb_ev. Not lb_chance * odds + p_push - 1: the
+    recorded lb_chance is inconsistent with the stamped lb_ev on
+    some legs (that formula double counts), and after a bound
+    reprice leg odds may still hold the analysed price while the
+    stamp prices the bound odds, so the sum stays bound-correct.
+    Verified on the 16 Dec verdicts: the raw -0.218 floor admits
+    44 of 125 selections, the push-corrected floor admits 78."""
     lb_ev = _num((leg or {}).get("lb_ev"))
-    return lb_ev is not None and lb_ev >= 0
+    if lb_ev is None:
+        return None
+    push = _push_frac(leg)
+    return round(lb_ev + push, 4) if push is not None else lb_ev
+
+
+def clean_lb_ok(category, leg):
+    """True when a leg may sit on this slip under the clean rule.
+
+    Peter, 16 Dec 2026 09:15 WAT (superseding option 2): clean
+    eligibility is push-corrected lb_ev >= -0.218, exact boundary
+    admitted. No point-EV requirement: ev_value stays ranking and
+    label only, the slip builder fills from engine selections
+    and does not re-gate them beyond this floor and the hard
+    rules elsewhere. Missing lb_ev is excluded. Only the
+    label-only exceptions (Lottery, already-booked Overnight
+    record) may carry a leg below the floor. Every other
+    category, known or not, is clean."""
+    if _cat(category) in LABEL_ONLY_CATEGORIES:
+        return True
+    lb_pc = push_corrected_lb_ev(leg)
+    return lb_pc is not None and lb_pc >= CLEAN_LB_FLOOR
 
 
 def lottery_label(category, legs):
-    """Face label when a Lottery/record slip carries negative lb_ev."""
+    """Face label when a Lottery/record slip carries legs failing
+    the clean gate. Counts only those legs: a leg inside the
+    -0.218 floor is clean-eligible and is not counted as
+    negative lb_ev. The literal 'negative lb_ev' text stays:
+    the shipped audit (R31) checks the label carries it."""
     negative = [l for l in legs or []
-                if _num((l or {}).get("lb_ev")) is None
-                or _num(l.get("lb_ev")) < 0]
+                if not clean_lb_ok("top_5", l)]
     if not negative:
         return None
-    name = "Lottery ticket" if category in LOTTERY_CATEGORIES \
+    name = "Lottery ticket" if _cat(category) in LOTTERY_CATEGORIES \
         else str(category)
-    return ("%s: %d of %d leg(s) negative lb_ev (or lb_ev missing), "
+    return ("%s: %d of %d leg(s) failing the clean gate "
+            "(negative lb_ev below -0.218, or lb_ev missing), "
             "labelled, no edge claimed"
             % (name, len(negative), len(legs or [])))
 
 
 def apply_clean_lb_filter(category, legs):
-    """(kept, removed, label): clean slips drop negative/missing
-    lb_ev legs; Lottery and already-booked record slips keep them
+    """(kept, removed, label): clean slips drop legs failing the
+    clean gate (push-corrected lb_ev below -0.218, or lb_ev
+    missing); Lottery and already-booked record slips keep them
     under a face label."""
     legs = list(legs or [])
-    if category not in CLEAN_CATEGORIES:
+    if _cat(category) in LABEL_ONLY_CATEGORIES:
         return legs, [], lottery_label(category, legs)
     kept = [l for l in legs if clean_lb_ok(category, l)]
     removed = [l for l in legs if not clean_lb_ok(category, l)]
     return kept, removed, None
 
 
+def leg_probability_truth_violations(leg):
+    """One-probability-truth defects on a shipped slip leg.
+
+    Verdicts were judged by coherence_gate; leg copies in slips
+    were not, so a diverged confidence, a c_hat 0, a raw-basis EV
+    or a stale lb_ev stamp shipped unproven (Slice A, 16 Dec).
+    Same tolerances as coherence_gate: confidence fields within
+    1 point, EV within 0.2 points of c_hat*odds + P(push) - 100.
+    """
+    out = []
+    required=("confidence","c_hat","confidence_calibrated","ev_value","odds","lb_ev","lb_chance")
+    vals={k:_num(leg.get(k)) for k in required}
+    if any(v is None for v in vals.values()):
+        out.append("proof_fields_missing_or_nonfinite")
+    fields=[x*100 if x<=1 else x for x in (vals[k] for k in ("confidence","c_hat","confidence_calibrated")) if x is not None]
+    if any(x<=0 or x>100 for x in fields): out.append("probability_out_of_range")
+    if len(fields)>1 and max(fields)-min(fields)>1.0: out.append("confidence_field_mismatch")
+    c_hat=fields[1] if len(fields)>1 else None
+    if c_hat is not None and c_hat<=0: out.append("c_hat_zero_shipped")
+    ev,odds=vals["ev_value"],vals["odds"]
+    push=_push_pct(leg)
+    if push<0 or push>100 or (c_hat is not None and c_hat+push>100.2): out.append("push_out_of_range")
+    if ev is not None and c_hat is not None and odds:
+        if leg.get("push_split_known") is False or abs(ev-(c_hat*odds+push-100))>0.2: out.append("ev_basis_mismatch")
+    lb_ev,lb_chance=vals["lb_ev"],vals["lb_chance"]
+    if lb_chance is not None and not (0<=lb_chance<=1): out.append("lb_chance_out_of_range")
+    if lb_ev is not None and lb_chance is not None and odds and abs(lb_ev-(lb_chance*odds-1))>0.001: out.append("lb_ev_identity_mismatch")
+    return out
+
+
+def shippable_proof_ok(leg):
+    """True when a leg carries complete probability proof (R31).
+
+    A verdict leg with ev_value missing / push split unknown
+    shipped on NONSENIOR at the 16 Dec rebuild and FAILed R31:
+    the parity gate judged non-verdict legs only. Proof-missing
+    legs ship on no slip, Lottery included (audit applies to
+    every slip); the builder fills from the next admitted leg."""
+    if not isinstance(leg, dict):
+        return False
+    if leg.get("push_split_known") is False:
+        return False
+    if _num(leg.get("ev_value")) is None:
+        return False
+    chance = _num(leg.get("c_hat"))
+    if chance is None:
+        chance = _num(leg.get("confidence"))
+    return chance is None or chance > 0
+
+
+def verdict_r25_ok(verdict):
+    """True when a DNB/Double Chance verdict carries p_win/p_draw.
+
+    Validator R25 FAILs (not WARNs) once the fixture ships on any
+    slip, whatever market the slip leg bets: a DC verdict without
+    structured probabilities shipped via Tier 1 Over 1.5 at the
+    16 Dec rebuild. Such a fixture ships on no slip."""
+    market = str((verdict or {}).get("market") or "").lower()
+    if "double chance" not in market and "draw no bet" not in market \
+            and market.strip() != "dnb":
+        return True
+    return (_num((verdict or {}).get("p_win")) is not None
+            and _num((verdict or {}).get("p_draw")) is not None)
+
+
 def audit_shipped_legs(slips, verdicts):
     """Violations for shipped slips: no shipped leg absent from the
-    verdicts without a passing parity record, no negative-lb_ev leg
-    on a clean slip, Lottery negative legs only under their label."""
+    verdicts without a passing parity record, no leg failing the
+    clean gate on a clean slip (labelled or not), and Lottery /
+    already-booked Overnight excluded legs only under their face
+    label."""
     by_id = {}
     for v in verdicts or []:
         if isinstance(v, dict) and v.get("eventId"):
@@ -322,7 +548,7 @@ def audit_shipped_legs(slips, verdicts):
         notes = " ".join(str(n) for n in slip.get("notes") or [])
         notes = (notes + " " + str(slip.get("note") or "")).strip()
         label = lottery_label(category, legs)
-        if label and category in LABEL_ONLY_CATEGORIES and \
+        if label and _cat(category) in LABEL_ONLY_CATEGORIES and \
                 "negative lb_ev" not in notes:
             violations.append(
                 "%s: negative lb_ev legs shipped without the Lottery "
@@ -346,8 +572,15 @@ def audit_shipped_legs(slips, verdicts):
                            leg.get("outcome"),
                            ", ".join(record.get("reasons") or [])
                            or "parity absent"))
+            for _viol in leg_probability_truth_violations(leg):
+                violations.append(
+                    "%s: shipped leg %s probability truth: %s"
+                    % (name, match, _viol))
             if not clean_lb_ok(category, leg):
                 violations.append(
-                    "%s: clean slip ships negative/missing lb_ev leg "
-                    "%s (lb_ev=%s)" % (name, match, leg.get("lb_ev")))
+                    "%s: clean slip ships leg failing the clean "
+                    "gate (negative lb_ev below -0.218, or lb_ev "
+                    "missing) %s (lb_ev=%s, ev_value=%s)"
+                    % (name, match, leg.get("lb_ev"),
+                       leg.get("ev_value")))
     return violations

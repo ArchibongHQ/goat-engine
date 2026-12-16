@@ -57,6 +57,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -333,6 +334,129 @@ def promote_and_gate(run_dir, date):
     return result
 
 
+# Snapshot coherence (14 Dec 2026 an-verifier HARD withhold):
+# verdict prices refreshed late morning were D8-checked against a
+# 01:25 WAT events.json payload, so 57 moved prices read as
+# fabricated and the systemic cap withheld a coherent board. The
+# refresh now writes events_fresh_<date>.json (exact payloads
+# priced from); this entry point points --events at that snapshot
+# when it exists, and fails closed with a named SNAPSHOT_MISMATCH
+# when a verdict's odds_check.checked_at is materially newer than
+# the snapshot timestamp for its fixture -- instead of emitting
+# misleading D8s. D8 tolerance and hard status are unchanged: a
+# price absent from its OWN snapshot still hard-fails.
+SNAPSHOT_MISMATCH_TOLERANCE_SECONDS = 300
+
+
+def _parse_ts(text):
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def fresh_snapshot_path(run_dir, date, events_path=None):
+    """events_fresh_<date>.json beside the run/events, or None."""
+    candidates = []
+    if run_dir and date:
+        candidates.append(os.path.join(
+            run_dir, "events_fresh_%s.json" % date))
+    if events_path and date:
+        candidates.append(os.path.join(
+            os.path.dirname(os.path.abspath(events_path)),
+            "events_fresh_%s.json" % date))
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def resolve_events_arg(argv):
+    """Point --events at the fresh snapshot when one exists.
+
+    Only the plain events.json default is rewritten; an explicit
+    --events naming anything else is the caller's choice and is
+    left alone (the coherence preflight still guards it).
+    Returns (argv, snapshot_path_or_None)."""
+    events = _arg_value(argv, "--events")
+    if not events or os.path.basename(events) != "events.json":
+        return argv, None
+    snapshot = fresh_snapshot_path(
+        _arg_value(argv, "--run-dir"), _arg_value(argv, "--date"),
+        events)
+    if not snapshot or os.path.abspath(snapshot) == os.path.abspath(events):
+        return argv, None
+    out = list(argv)
+    out[out.index("--events") + 1] = snapshot
+    return out, snapshot
+
+
+def snapshot_coherence_problems(verdicts_path, events_path):
+    """Named mismatch problems, [] when coherent/uncheckable.
+
+    Per SELECTION: odds_check.checked_at must not be materially
+    newer than the fixture's snapshot timestamp
+    (snapshot_retrieved_at, else odds.retrieved_at). A fresh-source
+    check with no snapshot timestamp at all is a mismatch. Files
+    that cannot be loaded return [] -- the verifier's own strict
+    loaders report those; this preflight only adds the coherence
+    verdict on inputs it can actually read."""
+    try:
+        verdicts_doc = _load_json(verdicts_path)
+        events_doc = _load_json(events_path)
+    except Exception:
+        return []
+    verdicts = (verdicts_doc.get("verdicts")
+                if isinstance(verdicts_doc, dict) else verdicts_doc)
+    events = (events_doc.get("events")
+              if isinstance(events_doc, dict) else events_doc)
+    if not isinstance(verdicts, list) or not isinstance(events, list):
+        return []
+    snapshot_at = {}
+    for event in events:
+        if not isinstance(event, dict) or not event.get("eventId"):
+            continue
+        stamp = event.get("snapshot_retrieved_at") or (
+            (event.get("odds") or {}).get("retrieved_at")
+            if isinstance(event.get("odds"), dict) else None)
+        snapshot_at[event["eventId"]] = _parse_ts(stamp)
+    problems = []
+    for verdict in verdicts:
+        if not isinstance(verdict, dict) \
+                or verdict.get("verdict") != "SELECTION":
+            continue
+        check = verdict.get("odds_check") or {}
+        checked_at = _parse_ts(check.get("checked_at"))
+        if checked_at is None:
+            continue
+        event_id = verdict.get("eventId")
+        if event_id not in snapshot_at:
+            continue  # phantom fixture: D9's verdict, not this one
+        stamp = snapshot_at[event_id]
+        source = str(check.get("odds_source") or "")
+        if stamp is None:
+            if source.startswith("book_fresh"):
+                problems.append(
+                    "%s: odds checked %s from %s but the events "
+                    "snapshot carries no timestamp for this fixture"
+                    % (event_id, check.get("checked_at"), source))
+            continue
+        lag = (checked_at - stamp).total_seconds()
+        if lag > SNAPSHOT_MISMATCH_TOLERANCE_SECONDS:
+            problems.append(
+                "%s: odds checked %s but snapshot retrieved %s "
+                "(%.1f hours stale) -- D8 would compare a fresh "
+                "price against a stale payload"
+                % (event_id, check.get("checked_at"),
+                   stamp.isoformat(), lag / 3600.0))
+    return problems
+
+
 def _arg_value(argv, name):
     for i, token in enumerate(argv):
         if token == name and i + 1 < len(argv):
@@ -377,6 +501,22 @@ def main(argv=None):
     promote = "--promote" in argv
     run_dir = _arg_value(argv, "--run-dir")
     date = _arg_value(argv, "--date")
+    argv, snapshot = resolve_events_arg(argv)
+    if snapshot:
+        print("engine_selfcheck: --events pointed at fresh "
+              "snapshot %s (snapshot coherence)" % snapshot)
+    verdicts_path = _arg_value(argv, "--verdicts")
+    events_path = _arg_value(argv, "--events")
+    if verdicts_path and events_path:
+        problems = snapshot_coherence_problems(
+            verdicts_path, events_path)
+        if problems:
+            print("engine_selfcheck: SNAPSHOT_MISMATCH -- "
+                  "fail-closed, self-check not run, nothing "
+                  "promoted (%d fixture(s)):" % len(problems))
+            for problem in problems[:10]:
+                print("  SNAPSHOT_MISMATCH: %s" % problem)
+            return 2
     if promote and (not run_dir or not date):
         print("engine_selfcheck: --promote needs --run-dir and --date")
         return 2

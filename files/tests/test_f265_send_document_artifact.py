@@ -18,6 +18,7 @@ Run targeted only:
     cd files && python3 -m unittest tests.test_f265_send_document_artifact -v
 """
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -50,6 +51,12 @@ class TestSendDocumentArtifact(unittest.TestCase):
         st.api_post_multipart = self._real
 
     def _send(self, tmp, ledger, filename):
+        # Hard gate: a report send needs a passing checklist beside
+        # the file (validator_exit 0); withheld is exempt but the
+        # fixture is the same run folder either way.
+        with open(os.path.join(tmp, "checklist.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
         path = os.path.join(tmp, filename)
         with open(path, "w", encoding="utf-8") as f:
             f.write("<html>test</html>")

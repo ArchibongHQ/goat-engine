@@ -1,0 +1,1 @@
+{"description":"Deterministic live-proof contract harness for Section A engine checklist items.","name":"@goat-ai/liveproof-engine","private":true,"scripts":{"check":"node src/cli.mjs","test":"node --test --test-concurrency=1 test/engine.test.mjs"},"type":"module","version":"0.1.0"}

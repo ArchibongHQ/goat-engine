@@ -28,7 +28,8 @@ def leg(eid, odds=1.25, market="Over/Under", outcome="Over 1.5",
             "outcome": outcome, "odds": odds,
             "kickoff_wat": "2027-12-12T21:00:00+01:00",
             "ranking_penalty_pts": 0.0, "value_edge": 1.0,
-            "c_hat": 90.0, "confidence": 90.0, "lb_ev": 0.05}
+            "c_hat": 90.0, "confidence": 90.0, "lb_ev": 0.05,
+            "ev_value": round(90.0 * odds - 100.0, 1)} # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
 
 
 def ah_leg(eid, odds=1.43):
@@ -163,7 +164,9 @@ class TestRefillGate(unittest.TestCase):
                               "market_id": "18",
                               "specifier": "total=1.5",
                               "outcome": "Over 1.5", "odds": 1.25,
-                              "confidence": 95.0, "raw_prob": 95.0,
+                              "confidence": 95.0, "c_hat": 95.0,
+                              "confidence_calibrated": 95.0,
+                              "ev_value": 18.75, "raw_prob": 95.0,
                               "implied_prob": 85.0,
                               "value_edge": 1.0, "raw_edge": 1.0,
                               "p_model": 0.8}}}})
