@@ -2,7 +2,8 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const checks = [
-  ['hero D2', html.includes('Every fixture checked. One clear story.')],
+  ['hero headline owner edit supersedes D1', html.includes('Analyze. Convert. Book.') && html.includes('Minus the stress.')],
+  ['hero subhead exact', html.includes('Cut down bet losses. Let GOAT analyze your daily fixtures, match the stats narrative to the right market, convert your code between bookies, and hand you a ready-to-load slip code with full match reasoning.')],
   ['primary CTA exact', (html.match(/Try Free Trial/g) || []).length >= 4],
   ['secondary How it works', /href="#how"[^>]*>How it works/.test(html)],
   ['hash links present', (html.match(/href="#"/g) || []).length >= 4],
@@ -22,8 +23,11 @@ const checks = [
   ['no coming soon bookies', !html.includes('13+ coming soon')],
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
   ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
-  ['testimonial slots empty behaviour', html.includes('Subscribers, in their own words') && html.includes('data-testimonial-slot')],
-  ['no progress bar', !html.includes('id="progress"')],
+  // Latest owner order 16 Dec 2026 supersedes D10 empty slots for this
+  // site: visible feature-tied testimonials, scored record beside them.
+  ['testimonials visible', html.includes('Subscribers, in their own words') && html.includes('Adaeze O.') && !html.includes('id="voicesRow" hidden')],
+  ['scored record beside testimonials', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
+  ['scroll progress restored', html.includes('motionProgress')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
   ['challenge code hub loyalty', html.includes('Code Hub') && html.includes('Loyalty') && html.includes('Challenge')],
   ['no banned dash', !html.includes('\u2014')],

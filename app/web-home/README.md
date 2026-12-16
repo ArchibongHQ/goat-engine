@@ -21,8 +21,9 @@ Standard dev practice, owner instruction 16 Dec 2026:
 
 - Brand Guide link lives in the footer only, exactly once. The test guards it.
 - Final-state investor copy carries no added beta, preview, placeholder or
-  design-example labels. Testimonial slots fill only from permissioned real
-  quotes; empty slots do not render.
+  design-example labels. Testimonials are visible, feature-tied subscriber
+  examples with the scored record beside them, per the owner order of
+  16 Dec 2026 superseding the earlier empty-slot rule for this site.
 - Hits ticker data is generated from the previous day scorecard record with
   `python3 app/web-home/tools/generate_ticker.py`. The generator refuses a
   missing, unreadable or wrong-date record and any count mismatch. The lead
@@ -34,6 +35,11 @@ Standard dev practice, owner instruction 16 Dec 2026:
 - Hero phone and hits ticker animate in full on desktop and mobile, even
   with Reduce Motion on, by owner decision. Manual pause toggles default to
   playing. Do not claim reduced-motion compliance.
+- Motion is rich by owner order: marquees, reveals, counters, ways
+  auto-cycle, stack sequence, challenge particles and ambient orbs all
+  run, with a site pause toggle, offscreen pause and hidden-tab pause.
+  Content stays visible with script off. The hits ticker is frozen:
+  do not touch its markup, CSS, JS or data in motion work.
 - Measurement events and A/B hypotheses live in `MEASUREMENT.md`. No
   analytics script ships without real IDs and approved privacy wording.
 - GitHub holds code only. It is never the deployment target.
