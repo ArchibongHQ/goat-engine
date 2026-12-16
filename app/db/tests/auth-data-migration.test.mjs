@@ -82,6 +82,51 @@ test('user session cannot rewrite own role or legal acceptance', () => {
   assert.match(m2, /protected_column_update_refused/);
 });
 
+// Execution proof 16 Dec 2026 (PGlite, real Postgres WASM, plus a
+// non-superuser owner simulation): the four tests below failed against
+// the SQL as first shipped. A superuser owner masks every one of them,
+// because superusers bypass forced RLS and own every grant.
+test('quota_spend insert has an RLS policy for the definer owner', () => {
+  // quota_spend is SECURITY DEFINER, so its INSERT runs as the table
+  // owner. Forced RLS binds a non-bypass owner, and with no INSERT
+  // policy every spend and grant is refused. The policy must still
+  // bind the row to the caller context, and goat_app must keep no
+  // direct INSERT grant (asserted above), so the function stays the
+  // only write path.
+  assert.match(m2, /CREATE POLICY quota_ledger_insert ON quota_ledger FOR INSERT/);
+  assert.match(m2, /quota_ledger_insert[\s\S]*?WITH CHECK \(user_id = NULLIF\(current_setting\('app\.user_id', true\),''\)::uuid\s+OR current_setting\('app\.role', true\) = 'service'\)/);
+});
+
+test('service write policies have matching grants, delete stays denied', () => {
+  // Policies promised service writes that grants denied: service
+  // sessions as goat_app could not insert subscriptions, bundles,
+  // fixtures or aliases at all (permission denied, proven by
+  // execution). Grants must match policies without opening DELETE.
+  assert.match(m2, /GRANT INSERT, UPDATE ON subscriptions, fixtures, fixture_aliases TO goat_app/);
+  assert.match(m2, /GRANT INSERT ON bundles TO goat_app/);
+  assert.doesNotMatch(m2, /GRANT[^;]*DELETE[^;]*TO goat_app/);
+});
+
+test('migration user can SET ROLE goat_app on plain Postgres', () => {
+  // rls.mjs runs SET LOCAL ROLE goat_app from the owner session.
+  // Creating a role does not grant membership on older Postgres, so
+  // the migration must grant it explicitly or every app transaction
+  // fails with permission denied on a plain local database.
+  assert.match(m2, /GRANT goat_app TO CURRENT_USER/);
+});
+
+test('seed sets service RLS context; rollback drops embeddings policy', () => {
+  // Seed inserts run as the owner under forced RLS: without a
+  // transaction-local service context the users insert is refused,
+  // and the quota insert needs the service branch of its policy.
+  assert.match(seed, /set_config\('app\.role', 'service', true\)/);
+  // 0002 creates bundle_embeddings_service when pgvector exists, so
+  // the compensating script must drop it or re-applying 0002 after a
+  // rollback fails on a duplicate policy.
+  assert.match(down, /bundle_embeddings_service/);
+  assert.match(m2, /GRANT SELECT, INSERT, UPDATE ON bundle_embeddings TO goat_app/);
+});
+
 test('seed is fake, local only, idempotent; compensating script reverses expand', () => {
   assert.match(seed, /LOCAL ONLY/);
   assert.match(seed, /@example\.invalid/);

@@ -3,6 +3,11 @@
 -- until launch gates clear. Idempotent: safe to re-run.
 BEGIN;
 
+-- Seed inserts run as the owner under forced RLS, so set the service
+-- context transaction-locally or the users and quota inserts are
+-- refused on any non-bypass owner (plain Postgres, Neon branch).
+SELECT set_config('app.role', 'service', true);
+
 INSERT INTO users(id, clerk_id, email, age_declared_at, display_name, role, legal_version, legal_accepted_at)
 VALUES
   ('11111111-1111-4111-8111-111111111111', 'user_local_seed_1', 'seed-one@example.invalid', now(), 'Seed One', 'viewer', '2026-12-draft', now()),

@@ -31,7 +31,15 @@ closing the 0001 user-delete hole, and a column guard trigger.
 pooling. `seeds/local_seed.sql` is fake and local only.
 `migrations/compensating/` holds the rollback script.
 
-Not yet proven live: no local Postgres on this box and live Neon
-writes are gated. Next step is apply on a Neon branch, run cross-user
-checks per table, then apply to main. Owner: coordinator with Peter
-approval for the live write.
+Execution proof 16 Dec 2026: no system Postgres, Docker or Podman on
+this box, so 0001, 0002, seed, cross-user RLS checks per table,
+quota_spend idempotency and balance floor, fixture_lookup, rollback
+and re-apply ran on disposable PGlite (real Postgres, WASM) in /tmp,
+64/64 checks, plus a non-superuser owner simulation. That found and
+fixed four defects a superuser owner masks: quota_ledger had no
+INSERT policy for the SECURITY DEFINER owner, service write policies
+had no matching grants, goat_app membership was never granted to the
+migration user, and the seed set no service RLS context. Still not
+proven: parallel-connection double-spend, the pgvector
+bundle_embeddings path, and any Neon apply. Live Neon writes stay
+gated on Peter approval, branch first (see NEON-RUNBOOK.md).

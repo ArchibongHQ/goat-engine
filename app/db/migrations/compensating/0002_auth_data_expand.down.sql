@@ -6,6 +6,14 @@
 -- row matters. After launch this file is history, fixes go forward.
 BEGIN;
 
+-- 0002 added this policy only when pgvector was present; drop it so
+-- re-applying 0002 after this rollback cannot hit a duplicate policy.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'bundle_embeddings') THEN
+    EXECUTE 'DROP POLICY IF EXISTS bundle_embeddings_service ON bundle_embeddings';
+  END IF;
+END $$;
+
 DROP TRIGGER IF EXISTS users_column_guard ON users;
 DROP FUNCTION IF EXISTS guard_user_columns();
 DROP FUNCTION IF EXISTS fixture_lookup(text, text, date, integer);

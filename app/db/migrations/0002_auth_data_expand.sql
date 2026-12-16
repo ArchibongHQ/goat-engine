@@ -16,6 +16,10 @@ DO $$ BEGIN
   CREATE ROLE goat_app NOLOGIN;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+-- Creating a role does not grant membership on older Postgres, and
+-- rls.mjs runs SET LOCAL ROLE goat_app from the owner session, so
+-- grant membership explicitly. Harmless where it already exists.
+GRANT goat_app TO CURRENT_USER;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 
@@ -161,13 +165,22 @@ CREATE TABLE exclusion_hashes (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- RLS on every new table, forced, split by command. No DELETE policy
--- anywhere for the app role: erasure runs as service with audit.
+-- RLS on every new table, forced, split by command. No DELETE grant
+-- anywhere for the app role: erasure runs as owner with audit, and
+-- the service FOR ALL policies below stay delete-denied by grant.
 ALTER TABLE quota_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE quota_ledger FORCE ROW LEVEL SECURITY;
 CREATE POLICY quota_ledger_select ON quota_ledger FOR SELECT
   USING (user_id = NULLIF(current_setting('app.user_id', true),'')::uuid
     OR current_setting('app.role', true) IN ('admin','service'));
+-- quota_spend is SECURITY DEFINER, so its INSERT runs as the table
+-- owner and forced RLS binds a non-bypass owner: without this policy
+-- every spend and grant is refused. goat_app still has no INSERT
+-- grant, so the function remains the only write path, and the check
+-- binds each row to the caller context or the service role.
+CREATE POLICY quota_ledger_insert ON quota_ledger FOR INSERT
+  WITH CHECK (user_id = NULLIF(current_setting('app.user_id', true),'')::uuid
+    OR current_setting('app.role', true) = 'service');
 
 ALTER TABLE fixtures ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fixtures FORCE ROW LEVEL SECURITY;
@@ -236,9 +249,14 @@ DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'bundle_embeddings') THEN
     EXECUTE 'ALTER TABLE bundle_embeddings ENABLE ROW LEVEL SECURITY';
     EXECUTE 'ALTER TABLE bundle_embeddings FORCE ROW LEVEL SECURITY';
-    EXECUTE 'CREATE POLICY bundle_embeddings_service ON bundle_embeddings FOR ALL
-      USING (current_setting(''app.role'', true) = ''service'')
-      WITH CHECK (current_setting(''app.role'', true) = ''service'')';
+    IF NOT EXISTS (SELECT 1 FROM pg_policies
+        WHERE tablename = 'bundle_embeddings'
+          AND policyname = 'bundle_embeddings_service') THEN
+      EXECUTE 'CREATE POLICY bundle_embeddings_service ON bundle_embeddings FOR ALL
+        USING (current_setting(''app.role'', true) = ''service'')
+        WITH CHECK (current_setting(''app.role'', true) = ''service'')';
+    END IF;
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE ON bundle_embeddings TO goat_app';
   END IF;
 END $$;
 
@@ -267,6 +285,10 @@ CREATE TRIGGER users_column_guard BEFORE UPDATE ON users
 -- rewriting its own role, tier link or legal acceptance.
 GRANT SELECT, INSERT, UPDATE ON users TO goat_app;
 GRANT SELECT ON subscriptions, bundles, quota_ledger, fixtures, fixture_aliases TO goat_app;
+-- Service write policies need matching grants or every service write
+-- as goat_app is permission denied. No DELETE grant anywhere.
+GRANT INSERT, UPDATE ON subscriptions, fixtures, fixture_aliases TO goat_app;
+GRANT INSERT ON bundles TO goat_app;
 GRANT INSERT, SELECT ON audit_log TO goat_app;
 GRANT SELECT, INSERT, UPDATE ON telegram_link_tokens, dsr_requests TO goat_app;
 GRANT SELECT, INSERT ON exclusion_hashes TO goat_app;
