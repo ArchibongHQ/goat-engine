@@ -71,6 +71,9 @@ STAGE_FILES = (
     "goat_pricing.py",
     "model_core.py",
     "xg_provenance.py",
+    # Issue #489: acquire.py runs this beside itself to emit the
+    # football-data proof; unstaged, every run skipped the proof.
+    "verify_football_data_uses.py",
 )
 
 
