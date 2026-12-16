@@ -36,6 +36,7 @@ retry_after and retries once. A 403 fails clearly (bot blocked, or
 Start never pressed) and is never retried silently.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -521,6 +522,68 @@ def with_cosmetic_disclosure(text, disclosure):
     return disclosure + ("\n\n" + text if text else "")
 
 
+SENT_MANIFEST = "telegram_sent_manifest.json"
+SENT_SNAPSHOT = "telegram_codes_sent.txt"
+
+
+def write_sent_snapshot(run_dir, artifact, source_file, source_text,
+                        sent_text, disclosure, evidence=None):
+    """F-365: bind the exact sent text to its source file at send time.
+
+    The ledger hashes sent_text, which may carry a prepended cosmetic
+    disclosure the raw source file does not. Without this snapshot,
+    health can only hash the raw file and a proven SENT reads as a
+    fingerprint mismatch once checklist.json is refreshed. The
+    manifest records source sha -> sent sha; health trusts the sent
+    sha only while the current source still hashes to source sha,
+    so a regenerated board still alerts. Atomic writes, run folder
+    only. Returns the manifest entry."""
+    os.makedirs(run_dir, exist_ok=True)
+    def digest(text):
+        data = text.encode("utf-8")
+        return hashlib.sha256(data).hexdigest(), len(data)
+    source_sha, _ = digest(source_text)
+    sent_sha, sent_len = digest(sent_text)
+    sent_file = (SENT_SNAPSHOT if artifact == "codes_text"
+                 else "telegram_artifact_%s_sent.txt" % artifact)
+    entry = {
+        "artifact": artifact,
+        "source_file": os.path.basename(source_file),
+        "source_sha256": source_sha,
+        "sent_file": sent_file,
+        "sent_sha256": sent_sha,
+        "sent_byte_length": sent_len,
+        "disclosure": disclosure or None,
+        "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    if evidence:
+        entry["evidence"] = evidence
+    snap = os.path.join(run_dir, sent_file)
+    tmp = snap + ".tmp-%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8", newline="") as fh:
+        fh.write(sent_text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, snap)
+    manifest_path = os.path.join(run_dir, SENT_MANIFEST)
+    manifest = {}
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            manifest = loaded
+    except (OSError, ValueError):
+        manifest = {}
+    manifest[artifact] = entry
+    tmp = manifest_path + ".tmp-%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=1, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, manifest_path)
+    return entry
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
@@ -556,6 +619,7 @@ def cmd_send_text(args):
         raise TelegramError("cannot read %s: %s" % (args.file, exc))
     if not text.strip():
         raise TelegramError("nothing to send: %s is empty" % args.file)
+    source_text = text
     text = with_cosmetic_disclosure(
         text, getattr(args, "cosmetic_disclosure", None))
     # Path A (4 Dec 2026, board v2 test send): an inline keyboard file
@@ -648,6 +712,18 @@ def cmd_send_text(args):
               "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
               "read-back before re-sending.", file=sys.stderr)
         return 1
+    # F-365: snapshot only after a proven SENT. A snapshot failure
+    # must never turn a delivered board into a resend risk, so warn.
+    try:
+        run_dir = getattr(args, "run_dir", None) or os.path.dirname(
+            os.path.abspath(args.file))
+        write_sent_snapshot(
+            run_dir, artifact, args.file, source_text, text,
+            getattr(args, "cosmetic_disclosure", None))
+    except OSError as exc:
+        print("WARNING: sent snapshot not written (%r); health may "
+              "alert on fingerprint until reconciled, do not resend"
+              % (exc,), file=sys.stderr)
     return 0
 
 
