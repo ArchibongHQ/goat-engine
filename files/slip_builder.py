@@ -2178,7 +2178,8 @@ def _clean_pool(cat_name, legs):
     out = []
     for leg in legs:
         _parity.ensure_lb_fields(leg)
-        if _parity.clean_lb_ok(cat_name, leg):
+        if _parity.clean_lb_ok(cat_name, leg) and \
+                _parity.shippable_proof_ok(leg):
             out.append(leg)
     excluded = len(legs) - len(out)
     if excluded:
@@ -5100,6 +5101,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         _parity_removed += 1
                         continue
                 _parity.ensure_lb_fields(_leg)
+                if not _parity.shippable_proof_ok(_leg) or \
+                        not _parity.verdict_r25_ok(_v):
+                    _parity_removed += 1
+                    continue
                 _kept.append(_leg)
             legs = _kept
             legs, _lb_removed, _label = \

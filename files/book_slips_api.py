@@ -832,6 +832,16 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 seen_events.add(eid)
                 continue
             _parity_mod.ensure_lb_fields(cand)
+            if not _parity_mod.shippable_proof_ok(cand):
+                drops.append({
+                    "eventId": eid, "match": f"{cand.get('home')} v "
+                    f"{cand.get('away')}", "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": "parity_fail", "stage": "backfill"})
+                seen_events.add(eid)
+                continue
             if not _parity_mod.clean_lb_ok(category, cand):
                 drops.append({
                     "eventId": eid, "match": f"{cand.get('home')} v "
@@ -1182,6 +1192,9 @@ def backfill_pool_for_category(category, verdicts, cfg,
                     continue
             _parity_mod.ensure_lb_fields(leg)
             if not _parity_mod.clean_lb_ok(category, leg):
+                continue
+            if not _parity_mod.shippable_proof_ok(leg) or \
+                    not _parity_mod.verdict_r25_ok(verdict):
                 continue
             gated.append(leg)
         pool = gated
