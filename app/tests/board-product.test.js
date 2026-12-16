@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   CATEGORIES_13, boardFromCodes, signBundle, createBundleConsumer, fingerprint,
   tierReadModel, surfaces, challengeView, codeHubView, rewardsView,
@@ -30,6 +32,24 @@ test('13 categories, empty clean honest, real 16 Dec codes only', () => {
   for (const c of board.categories.filter(c => !c.code)) {
     assert.equal(c.status, 'empty');
     assert.match(c.label, /empty.*never padded/i);
+  }
+});
+
+test('fixture codes are synthetic and labelled, no real booking codes in board-product', () => {
+  assert.equal(fixture.synthetic, true);
+  assert.match(fixture.code_label, /synthetic/i);
+  assert.match(fixture.source, /synthetic/i);
+  const booked = board.categories.filter(c => c.code);
+  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]),
+    [['Lottery ticket', 'TEST40', 40], ['NONSENIOR', 'TEST01', 1]]);
+  // Split so this guard never re-commits the real codes it bans.
+  const banned = ['KA5' + 'KXH', 'HVU' + '50T'];
+  const root = fileURLToPath(new URL('../board-product/', import.meta.url));
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true })
+    .flatMap(e => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]);
+  for (const file of walk(root)) {
+    const text = readFileSync(file, 'utf8');
+    for (const code of banned) assert.ok(!text.includes(code), `${file} contains a real booking code`);
   }
 });
 
