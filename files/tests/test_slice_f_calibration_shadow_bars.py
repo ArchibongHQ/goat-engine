@@ -15,12 +15,15 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import audit_live_wiring as alw
+import board_gate
 import claims_policy as cp
 import corners_pricing as corners
 import direction_caps as dc
 import goals_rich_harm_monitor as harm
 import information_test as it
+import p0_live
 import promotion_bars as pb
+import slip_builder
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -321,6 +324,105 @@ class TestBlockAuditRecomputeAndPromotionGate(unittest.TestCase):
                                    "paired_ci_upper": float("nan")}}
         # json round-trip keeps NaN; evaluate must reject it.
         self.assertFalse(self._claims(bad)["apwin_promoted"])
+
+
+class TestCornersEnvAloneNeverSlips(unittest.TestCase):
+    """Env flag alone must not slip corners legs on any duplicate
+    gate path: board_gate, slip_builder, p0_live and the validator
+    all need flag ON *and* a recorded proof bar that recomputes as
+    passing from its raw metrics (a recorded boolean is not proof).
+    """
+
+    GOOD = {"held_days": 7, "brier": 0.20, "brier_implied": 0.21,
+            "roi_pct": 1.0, "fair_clv_pct": 1.0}
+    VERDICT = {"eventId": "sr:match:9001", "home": "H", "away": "A",
+               "league": "Test League", "level": "Senior",
+               "verdict": "SELECTION",
+               "market": "Corners - Over/Under",
+               "market_family": "corners", "market_id": "166",
+               "specifier": "total=6.5", "outcome": "Over 6.5",
+               "odds": 1.90, "confidence": 60.0, "value_edge": 10.0}
+
+    def _gates(self, record, flag="1"):
+        """(slip_allowed, board_gate, slip_builder, p0_live,
+        eligibility) under flag + recorded proof `record`
+        (None = no record file at all)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "corners_proof.json")
+            if record is not None:
+                with open(path, "w") as fh:
+                    json.dump(record, fh)
+            env = {"GOAT_BATCHC_CORNERS_NB": flag,
+                   "GOAT_CORNERS_PROOF_FILE": path}
+            old = {k: os.environ.get(k) for k in env}
+            os.environ.update(env)
+            try:
+                return (corners.slip_allowed(),
+                        board_gate._corners_flag_on(),
+                        slip_builder.corners_flag_on(),
+                        p0_live._corners_flag_on(env),
+                        slip_builder.eligibility(
+                            dict(self.VERDICT),
+                            slip_builder.load_config()))
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_env_flag_alone_slips_nothing(self):
+        allowed, bg, sb, p0, elig = self._gates(None)
+        self.assertFalse(allowed)
+        self.assertFalse(bg)
+        self.assertFalse(sb)
+        self.assertFalse(p0)
+        self.assertEqual(elig, (False, "corners_flag_off"))
+
+    def test_recorded_boolean_or_failing_metrics_slip_nothing(self):
+        for record in ({"passed": True},
+                       {"corners_proof": {"passed": True}},
+                       {"corners_proof": {**self.GOOD,
+                                          "roi_pct": -4.4}},
+                       {"corners_proof": {**self.GOOD,
+                                          "held_days": 6}},
+                       "not a dict"):
+            allowed, bg, sb, p0, elig = self._gates(record)
+            self.assertFalse(allowed, record)
+            self.assertFalse(bg, record)
+            self.assertFalse(sb, record)
+            self.assertFalse(p0, record)
+            self.assertEqual(elig, (False, "corners_flag_off"), record)
+
+    def test_flag_and_recorded_passing_proof_release(self):
+        allowed, bg, sb, p0, elig = self._gates(
+            {"corners_proof": self.GOOD})
+        self.assertTrue(allowed)
+        self.assertTrue(bg)
+        self.assertTrue(sb)
+        self.assertTrue(p0)
+        self.assertTrue(elig[0], elig)
+        # Proof alone, flag OFF, still slips nothing.
+        allowed, bg, sb, p0, elig = self._gates(
+            {"corners_proof": self.GOOD}, flag="0")
+        self.assertFalse(allowed)
+        self.assertFalse(bg)
+        self.assertFalse(sb)
+        self.assertFalse(p0)
+        self.assertEqual(elig, (False, "corners_flag_off"))
+
+    def test_no_duplicate_env_reads_in_gate_paths(self):
+        # One definition (corners_pricing); every duplicate path
+        # delegates, so no gate module reads the flag env itself.
+        for name in ("board_gate.py", "slip_builder.py",
+                     "p0_live.py", "validate_board.py",
+                     "audit_live_wiring.py"):
+            with open(os.path.join(HERE, name)) as fh:
+                src = fh.read()
+            self.assertNotIn(
+                'environ.get("GOAT_BATCHC_CORNERS_NB"', src, name)
+            self.assertNotIn(
+                ".get(\n        \"GOAT_BATCHC_CORNERS_NB\"", src, name)
 
 
 if __name__ == "__main__":
