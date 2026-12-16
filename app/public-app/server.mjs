@@ -211,6 +211,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = payments.simulateProviderSuccess(body.reference);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
       }
+      if (path === '/api/payments/verify-reference' && req.method === 'POST') {
+        // Localhost cannot receive Paystack webhooks. After hosted
+        // checkout return, provider verify API is the proof; client
+        // claim alone grants nothing.
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
+        const body = await readBody(req); if (!body?.reference) return json(res, 400, { error: 'reference_required' });
+        const verified = await vendors.payments.paystackVerify(body.reference);
+        const r = payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+        return json(res, r.ok ? 200 : 422, r);
+      }
       if (path === '/api/payments/entitlement') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
