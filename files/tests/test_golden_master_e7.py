@@ -350,13 +350,24 @@ class TestAsofPatch(unittest.TestCase):
             # goat_scoring.py (rule R22 weights) from its own directory;
             # without them the patched copy FAILs R27 "board_gate.py
             # unavailable" on every board, which is a harness artefact,
-            # not the --as-of behaviour under test.
+            # not the --as-of behaviour under test. Same for the R32
+            # D-42 gate (15 Dec): it imports goat_merge.py, which
+            # imports coherence_check.py -> model_core.py ->
+            # xg_provenance.py, and FAILs "R32 check unavailable"
+            # when they are missing (16 Dec suite: r3 exit 1 instead
+            # of 0). story_validator.py and calibration_freeze.py are
+            # the remaining lazy local imports; stage them too so the
+            # copy is faithful whatever path the board takes.
             for dep in ("board_gate.py", "goat_scoring.py",
                         "story_gate.py", "no_bet_codes.py",
                         "coherence_gate.py", "data_honesty.py",
                         "fixture_stream.py", "corners_pricing.py",
                         "leg_parity.py", "direction_caps.py",
-                        "goals_rich.py", "slip_league_audit.py"):
+                        "goals_rich.py", "slip_league_audit.py",
+                        "goat_merge.py", "coherence_check.py",
+                        "model_core.py", "xg_provenance.py",
+                        "story_validator.py",
+                        "calibration_freeze.py"):
                 dep_src = os.path.join(LIVE_FILES, dep)
                 if os.path.isfile(dep_src):
                     shutil.copy(dep_src, os.path.join(td, dep))

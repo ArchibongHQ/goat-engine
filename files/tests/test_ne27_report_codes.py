@@ -32,7 +32,13 @@ import unittest
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
 sys.path.insert(0, STAGE)
-sys.path.insert(0, os.path.join(STAGE, "run-folder"))
+# Never insert STAGE/run-folder: it does not exist in this repo, but
+# the live files dir carries a stale 11 Dec copy there whose
+# regenerate_board.py predates apply_post_verify_gate. Putting it
+# ahead of STAGE shadowed the real module in sys.modules for every
+# later test in the shard (16 Dec suite: selfcheck swap gate ERROR
+# and regen e2e step list missing the board gate). Everything this
+# file imports lives in STAGE or beside it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import slip_builder  # noqa: E402
