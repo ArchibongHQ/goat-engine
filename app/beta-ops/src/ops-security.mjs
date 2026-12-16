@@ -70,8 +70,14 @@ export function sentryEnvelope(error, context = {}, { dsn } = {}) {
     body: `${JSON.stringify({ sent_at: new Date().toISOString() })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify(event)}`,
   };
 }
-export function llmObservation({ route, model, tokensIn = 0, tokensOut = 0, latencyMs = 0, prompt = '' } = {}) {
-  return { route, model, tokensIn, tokensOut, latencyMs, promptHash: sha256(prompt), retentionDays: 14 };
+// Prompt hash is HMAC keyed, never unsalted SHA-256: short prompts are
+// dictionary-reversible from a plain hash. Callers that need hashes
+// comparable across restarts pass hashKey from Secure Vault; without one
+// an ephemeral per-process key is used and hashes die with the process.
+const EPHEMERAL_HASH_KEY = randomBytes(32);
+export function llmObservation({ route, model, tokensIn = 0, tokensOut = 0, latencyMs = 0, prompt = '', hashKey } = {}) {
+  const promptHash = createHmac('sha256', hashKey || EPHEMERAL_HASH_KEY).update(String(prompt)).digest('hex');
+  return { route, model, tokensIn, tokensOut, latencyMs, promptHash, promptHashKeyed: true, retentionDays: 14 };
 }
 
 // --- Tracing: reference id equals trace id (Q78) ---
@@ -82,18 +88,26 @@ export function startSpan(name, { parentTraceId = null } = {}) {
 
 // --- Local rate limiter, same contract as Upstash shape (F) ---
 export function createRateLimiter({ limit = 60, windowMs = 60000 } = {}) {
+  // Sliding window of hit timestamps per key: a burst across a fixed
+  // window boundary cannot double the limit. Expired keys are swept at
+  // most once per window, not on every check.
   const hits = new Map();
+  let lastSweep = null;
   return {
     size() { return hits.size; },
     check(key, now = Date.now()) {
-      const start = now - (now % windowMs);
-      for (const id of hits.keys()) if (Number(id.slice(id.lastIndexOf(':') + 1)) < start) hits.delete(id);
-      const id = `${key}:${start}`;
-      const count = (hits.get(id) || 0) + 1;
-      hits.set(id, count);
-      return count <= limit
-        ? { allowed: true, remaining: limit - count }
-        : { allowed: false, remaining: 0, retryAfterMs: start + windowMs - now };
+      if (lastSweep === null || now - lastSweep >= windowMs) {
+        for (const [id, times] of hits) if (!times.some((t) => t > now - windowMs)) hits.delete(id);
+        lastSweep = now;
+      }
+      const times = (hits.get(key) || []).filter((t) => t > now - windowMs);
+      if (times.length >= limit) {
+        hits.set(key, times);
+        return { allowed: false, remaining: 0, retryAfterMs: times[0] + windowMs - now };
+      }
+      times.push(now);
+      hits.set(key, times);
+      return { allowed: true, remaining: limit - times.length };
     },
   };
 }
@@ -106,6 +120,14 @@ export function createEmailOutbox({ suppressed = [] } = {}) {
     outbox,
     send({ to, subject, text, listUnsubscribe } = {}) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to || '')) return { status: 'rejected', reason: 'bad_address' };
+      // Header injection guard: no CRLF or control chars in subject or
+      // unsubscribe URL, and the URL must be a plain https URL.
+      if (/[\r\n\x00-\x1f\x7f]/.test(String(subject ?? ''))) return { status: 'rejected', reason: 'bad_header' };
+      if (listUnsubscribe !== undefined && listUnsubscribe !== null && listUnsubscribe !== '') {
+        let unsubOk = false;
+        try { unsubOk = new URL(listUnsubscribe).protocol === 'https:' && !/[\s<>]/.test(listUnsubscribe); } catch { unsubOk = false; }
+        if (!unsubOk) return { status: 'rejected', reason: 'bad_header' };
+      }
       if (suppressedSet.has(to.toLowerCase())) return { status: 'suppressed' };
       const headers = listUnsubscribe
         ? { 'List-Unsubscribe': `<${listUnsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : {};
@@ -128,12 +150,16 @@ export function lifecycleReminders({ expiresAt, consented } = {}) {
 export function r2PresignGet({ endpoint, bucket, key, accessKeyId, secretAccessKey, expiresSec = 900, now = new Date(), region = 'auto' } = {}) {
   if (!String(endpoint).startsWith('https://')) throw new Error('r2 endpoint must be https');
   if (!Number.isFinite(expiresSec)) throw new Error('expiresSec must be a finite number');
+  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(String(bucket ?? ''))) throw new Error('bucket must be a valid S3 bucket name');
+  if (!key || typeof key !== 'string' || key.startsWith('/') || /[\x00-\x1f\x7f]/.test(key)) throw new Error('key must be a non-empty object key without a leading slash');
   const expires = Math.min(Math.max(1, Math.floor(expiresSec)), 900);
   const host = new URL(endpoint).host;
   const date = now.toISOString().replace(/[-:]/g, '').slice(0, 8);
   const stamp = `${date}T${now.toISOString().slice(11, 19).replace(/:/g, '')}Z`;
   const scope = `${date}/${region}/s3/aws4_request`;
-  const uri = `/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`;
+  // SigV4 URI encoding: encodeURIComponent leaves !'()* unescaped.
+  const sigv4Encode = (seg) => encodeURIComponent(seg).replace(/[!\'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const uri = `/${bucket}/${key.split('/').map(sigv4Encode).join('/')}`;
   const query = new URLSearchParams({
     'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${accessKeyId}/${scope}`,
     'X-Amz-Date': stamp, 'X-Amz-Expires': String(expires), 'X-Amz-SignedHeaders': 'host',

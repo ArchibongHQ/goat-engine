@@ -1,5 +1,10 @@
 # Host as code, local shape only (Q64 Q65 Q105). Production host is gated
 # on spend. Deploy pulls a prebuilt image by digest, never builds on host.
+# Limits, stated plainly: the default APP_DIGEST below is not a valid digest
+# (sha256:local-placeholder), so a real sha256 digest must be supplied
+# before any deploy; only the app service is hardened (read-only,
+# cap-dropped, no-new-privileges). The db service is local shape only:
+# floating postgres tag, no digest pin and no hardening flags yet.
 services:
   app:
     image: ${APP_IMAGE:-goat-app:local}@${APP_DIGEST:-sha256:local-placeholder}

@@ -81,8 +81,10 @@ items name their owner at the end.
 - Q70 preview and staging synthetic: `syntheticSeedCheck` refuses
   non-example emails in seed data. No production data or keys outside
   production. Neon branch previews gated on deploy.
-- Q71 supply chain: SBOM emit (CycloneDX shape), secret scan blocking in
-  CI, zero dependencies in this package. Pin Actions by SHA and add
+- Q71 supply chain: SBOM emit (CycloneDX shape) from
+  every package.json under app/, secret scan blocking in CI, zero
+  dependencies in this package. Lockfile-level transitive inventory
+  lands with the first lockfile. Pin Actions by SHA and add
   vulnerability scan when the first lockfile lands. Critical patch 24h.
 - Q72 edge checklist: DNSSEC on, CAA limited to the chosen CA, TLS 1.2 or
   newer, HSTS staged then full, WAF managed rules, Turnstile on auth and
@@ -104,7 +106,9 @@ items name their owner at the end.
   reference finds the trace. Instrument web, worker, bot and adapters at
   wiring time.
 - Q79 LLM observability: route, model, tokens, latency and prompt hash
-  only. Prompt text never logged. Debug retention 14 to 30 days.
+  only, HMAC keyed (caller key from Secure Vault, else an ephemeral
+  per-process key), never an unsalted hash. Prompt text never logged.
+  Debug retention 14 to 30 days.
   Structured logs are allowlist based, tested against email and password
   fields.
 - Q80 SLOs: board by 07:00 WAT on 99 percent of days, webhook to

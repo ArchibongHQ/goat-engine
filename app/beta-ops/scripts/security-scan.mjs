@@ -74,6 +74,17 @@ const headers = dastHeadersScan(securityHeaders({ nonce: 'ci' }));
 if (!headers.ok) { console.error(`headers: ${headers.problems.join(',')}`); fail = 1; }
 const openapi = validateOpenApi(JSON.parse(readFileSync(join(root, 'openapi.json'), 'utf8')));
 if (!openapi.ok) { console.error(`openapi: ${openapi.problems.join(',')}`); fail = 1; }
-const sbom = buildSbom([JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))]);
-console.log(`security-scan: files=${scanned} allowlisted=${allowlisted} boundary=${boundaryFiles} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom components=${sbom.components.length}`);
+// SBOM covers every package.json under app/, not only this package.
+const manifests = [];
+const collectManifests = (d) => {
+  for (const e of readdirSync(d)) {
+    if (e === 'node_modules' || e === '.git') continue;
+    const p = join(d, e);
+    if (statSync(p).isDirectory()) collectManifests(p);
+    else if (e === 'package.json') { try { manifests.push(JSON.parse(readFileSync(p, 'utf8'))); } catch { console.error(`sbom: unreadable manifest ${relative(appRoot, p)}`); fail = 1; } }
+  }
+};
+collectManifests(appRoot);
+const sbom = buildSbom(manifests);
+console.log(`security-scan: files=${scanned} allowlisted=${allowlisted} boundary=${boundaryFiles} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom manifests=${manifests.length} components=${sbom.components.length}`);
 process.exit(fail);

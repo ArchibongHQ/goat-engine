@@ -42,11 +42,14 @@ are named, not smoothed over.
 20. Debug off in production: Verified in shape. Sentry envelope carries
     redacted message and route only, no stack or context dump.
 21. Vulnerable dependencies: Verified. Zero dependencies in this package,
-    SBOM emitted in scan.
+    SBOM emitted in scan from every package.json under app/.
 22. Unused packages removed: Verified. Nothing to remove, zero deps.
 23. No exposed files: Verified locally in scope. Scan covers app/
-    source files as item 11; host compose is read-only, cap-dropped,
-    no-new-privileges. Deployed file exposure is unproven until deploy.
+    source files as item 11; in host compose the app service is read-only,
+    cap-dropped and no-new-privileges, while the db service is local shape
+    only (floating tag, no digest pin, no hardening flags) and the default
+    app digest is a placeholder, not a valid digest. Deployed file
+    exposure is unproven until deploy.
 24. Git history scanned: Open, not done. The CI scan blocks new leaks in
     app/ source; no history scan has run. Full history scan is owed at
     the staging gate. Known limit: the pattern scan misses space-split
@@ -55,7 +58,7 @@ are named, not smoothed over.
     built; any real leak is his revocation step, flagged at once.
 26. Full review across auth, secrets, data, inputs, files, payments,
     headers, packages: Verified for this pack scope, gaps named above.
-27. Test every fix and report: Verified locally. 27 ops-security tests
+27. Test every fix and report: Verified locally. 30 ops-security tests
     plus the package suite, this file is the report. CI on the exact
     head is blocked by GitHub billing, so CI green is not claimed.
 

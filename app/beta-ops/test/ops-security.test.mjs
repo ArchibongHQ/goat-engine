@@ -393,3 +393,54 @@ test('ops low 18: secret scan covers py, cjs, mts, css, svg and Dockerfile', () 
     assert.ok(docs.includes(ext), `Q56 docs must list ${ext}`);
   }
 });
+
+test('ops lows 20-21: email headers refuse CRLF, R2 presign validates and SigV4-encodes', () => {
+  const box = ops.createEmailOutbox({});
+  assert.equal(box.send({ to: 'user@example.com', subject: 'hi\r\nBcc: x@example.com', text: 'y' }).status, 'rejected');
+  assert.equal(box.send({ to: 'user@example.com', subject: 'hi', text: 'y', listUnsubscribe: 'https://example.invalid/u\r\nX-Evil: 1' }).status, 'rejected');
+  assert.equal(box.send({ to: 'user@example.com', subject: 'hi', text: 'y', listUnsubscribe: 'not a url' }).status, 'rejected');
+  assert.equal(box.outbox.length, 0);
+  const base = { endpoint: 'https://acct.r2.cloudflarestorage.com', accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'topsecretvalue', now: new Date('2026-12-16T08:00:00Z') };
+  assert.throws(() => ops.r2PresignGet({ ...base, bucket: 'a/b', key: 'k' }), /bucket/);
+  assert.throws(() => ops.r2PresignGet({ ...base, bucket: 'Bad_Bucket', key: 'k' }), /bucket/);
+  assert.throws(() => ops.r2PresignGet({ ...base, bucket: 'goat-backups', key: '' }), /key/);
+  assert.throws(() => ops.r2PresignGet({ ...base, bucket: 'goat-backups', key: '/lead' }), /key/);
+  const url = ops.r2PresignGet({ ...base, bucket: 'goat-backups', key: "a b!'()*" });
+  assert.ok(url.includes('/goat-backups/a%20b%21%27%28%29%2A?'), url);
+});
+
+test('ops lows 25-26: prompt hash is keyed, rate limiter is sliding window', async () => {
+  const { createHash } = await import('node:crypto');
+  const prompt = 'predictable prompt';
+  const a = ops.llmObservation({ route: '/chat', model: 'm', prompt, hashKey: 'key-a' });
+  const b = ops.llmObservation({ route: '/chat', model: 'm', prompt, hashKey: 'key-b' });
+  const plain = createHash('sha256').update(prompt).digest('hex');
+  assert.notEqual(a.promptHash, plain);
+  assert.notEqual(a.promptHash, b.promptHash);
+  assert.equal(a.promptHashKeyed, true);
+  const unkeyed = ops.llmObservation({ route: '/chat', model: 'm', prompt });
+  assert.notEqual(unkeyed.promptHash, plain);
+  const rl = ops.createRateLimiter({ limit: 2, windowMs: 1000 });
+  assert.equal(rl.check('u', 900).allowed, true);
+  assert.equal(rl.check('u', 999).allowed, true);
+  assert.equal(rl.check('u', 1000).allowed, false); // no boundary double burst
+  assert.equal(rl.check('u', 1901).allowed, true);
+});
+
+test('ops lows 22-24 and 27: compose and SBOM scope honest, count current, drill cleans up', async () => {
+  const compose = readFileSync(new URL('../host/compose.local.yml', import.meta.url), 'utf8');
+  const docs = readFileSync(new URL('../docs/OPS-SECURITY.md', import.meta.url), 'utf8');
+  const checklist = readFileSync(new URL('../docs/SECURITY-CHECKLIST-27.md', import.meta.url), 'utf8');
+  const scan = readFileSync(new URL('../scripts/security-scan.mjs', import.meta.url), 'utf8');
+  assert.ok(compose.includes('not a valid digest'), 'compose names placeholder digest limit');
+  assert.ok(compose.includes('db service is local shape only'), 'compose names db hardening limit');
+  assert.ok(checklist.includes('app service is read-only'), 'checklist scopes hardening to app service');
+  assert.ok(scan.includes("e === 'package.json'"), 'scan collects app-wide manifests for SBOM');
+  assert.ok(docs.includes('every package.json under app/'), 'Q71 states SBOM scope');
+  const testCount = (readFileSync(new URL('./ops-security.test.mjs', import.meta.url), 'utf8').match(/^test\(/gm) || []).length;
+  assert.ok(checklist.includes(`${testCount} ops-security tests`), `checklist count must be ${testCount}`);
+  const { execFileSync } = await import('node:child_process');
+  const out = JSON.parse(execFileSync(process.execPath, [new URL('../scripts/backup-drill.mjs', import.meta.url).pathname], { encoding: 'utf8' }));
+  assert.equal(out.ok, true);
+  assert.equal(out.tempDirCleaned, true);
+});
