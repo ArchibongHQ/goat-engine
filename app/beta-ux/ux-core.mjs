@@ -16,7 +16,21 @@ export const COUNTRIES = [
   { code: 'GB', name: 'United Kingdom', status: 'waitlist' },
   { code: 'US', name: 'United States', status: 'waitlist' },
 ];
-export const isCountryAllowed = (code) => typeof code === 'string' && COUNTRIES.some(c => c.code === code.trim().toUpperCase() && c.status === 'open');
+export const normalizeCountryCode = (code) => {
+  if (typeof code !== 'string') return null;
+  const c = code.trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(c) ? c : null;
+};
+export const isCountryAllowed = (code) => COUNTRIES.some(c => c.code === normalizeCountryCode(code) && c.status === 'open');
+
+// Checkout gate: required consent ticked by the user (marketing optional,
+// never required) and an open country. Anything missing fails closed.
+export const REQUIRED_CONSENT = ['age-18', 'terms', 'beta'];
+export const canCheckout = ({ consent, country } = {}) =>
+  Boolean(consent) && REQUIRED_CONSENT.every(id => consent[id] === true) && isCountryAllowed(country);
+
+// A pass turns on only on provider confirmation. Pending grants nothing.
+export const paymentGrantsPass = (status) => status === 'confirmed';
 
 export const CONSENT = [
   { id: 'age-18', label: 'I am 18 or older.', defaultChecked: false },
@@ -58,7 +72,7 @@ export const pendingCopy = (secondsWaiting) => {
     'If it stays pending, contact help with the reference.';
 };
 
-export const trialPick = ({ signedUpAt }) => ({
+export const trialPick = ({ signedUpAt } = {}) => ({
   shownImmediately: true,
   cardRequired: false,
   signedUpAt,
@@ -66,7 +80,23 @@ export const trialPick = ({ signedUpAt }) => ({
   body: 'Here is today strongest clean pick with its reasoning. No card needed to see it.',
 });
 
-export const shareCard = ({ pick }) => ({ pick: typeof pick === 'string' ? pick : String(pick?.label ?? 'Shared pick'), footer: 'Shared pick. No account data on this card. 18+. Picks can lose.' });
+// Share cards carry the pick label only. Account data embedded in the
+// label text (email, user id, balance, payment reference, phone) is
+// stripped, and any non-text label falls back to a generic title.
+const stripAccountData = (text) => text
+  .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, ' ')
+  .replace(/\+?\d[\d\s-]{7,}\d/g, ' ')
+  .replace(/\b(balance|ref|reference|user|userid|account)\b\s*[:#]?\s*\S+/gi, ' ')
+  .replace(/\b[A-Za-z]{2,}[-_]\d+\b/g, ' ')
+  .replace(/\b[a-z]\d{4,}\b/g, ' ')
+  .replace(/\b\d{4,}\b/g, ' ')
+  .replace(/\s+/g, ' ').trim();
+export const shareCard = (input) => {
+  const { pick } = input ?? {};
+  const raw = typeof pick === 'string' ? pick : (typeof pick?.label === 'string' ? pick.label : '');
+  const clean = stripAccountData(raw).slice(0, 120).trim();
+  return { pick: clean || 'Shared pick', footer: 'Shared pick. No account data on this card. 18+. Picks can lose.' };
+};
 
 export const claimsPolicy = () =>
   'Claims policy: we publish a number only with its date range, minimum sample, coverage, ' +

@@ -17,6 +17,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);lin
 a{color:var(--accent)}
 button,input,select,textarea{min-height:var(--target-min);font:inherit;border-radius:10px}
 button{background:var(--accent);color:var(--on-accent);border:0;padding:.6rem 1rem;font-weight:700;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}
 button.secondary{background:var(--surface);color:var(--text);border:1px solid var(--border)}
 input,select,textarea{background:var(--surface);color:var(--text);border:1px solid var(--border);padding:.6rem;width:100%}
 label{display:block;margin:.6rem 0}
@@ -35,5 +36,6 @@ nav a{min-height:var(--target-min);display:inline-flex;align-items:center;paddin
 @keyframes tick{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 .reveal{animation:rise .6s ease-out both}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-[data-motion="paused"] .ticker-track,[data-motion="paused"] .reveal{animation-play-state:paused}
+[data-motion="paused"] .ticker-track{animation-play-state:paused}
+[data-motion="paused"] .reveal{animation:none;opacity:1;transform:none}
 @media (max-width:640px){.wrap{padding:.8rem}h1{font-size:1.7rem}}

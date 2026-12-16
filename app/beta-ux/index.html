@@ -40,7 +40,7 @@
 <p>Lower-variance slips come first. Lottery slips sit behind an explicit tap and label, because long accumulators lose often.</p>
 <div class="card"><h3>Country</h3>
 <label for="country">Your country</label>
-<select id="country"><option value="NG">Nigeria (open)</option><option value="GH">Ghana (waitlist)</option><option value="KE">Kenya (waitlist)</option><option value="GB">United Kingdom (waitlist)</option></select>
+<select id="country"><option value="NG">Nigeria (open)</option><option value="GH">Ghana (waitlist)</option><option value="KE">Kenya (waitlist)</option><option value="ZA">South Africa (waitlist)</option><option value="GB">United Kingdom (waitlist)</option><option value="US">United States (waitlist)</option></select>
 <p id="country-msg" class="muted">Nigeria is open. Other regions open one by one after checks.</p>
 </div>
 <div class="card"><h3>Claims policy</h3>
@@ -101,7 +101,8 @@
 <select id="duration"><option>1 day</option><option>7 days</option><option>30 days</option></select>
 <label for="pay-with">Pay with</label>
 <select id="pay-with"><option>Card or transfer (Nigeria)</option><option>Stablecoin (later phase)</option></select>
-<button type="button">Pay exact price shown</button>
+<button type="button" id="pay-button" disabled>Pay exact price shown</button>
+<p id="pay-gate-msg" class="muted">Tick age, terms and beta consent above, with Nigeria selected, to enable payment. Product news stays optional.</p>
 <p class="muted">Local placeholder checkout. No money moves in this build.</p></div></section>
 
 <section id="settings"><h2>Settings</h2>
@@ -120,7 +121,7 @@
 <button type="button" class="secondary">Sign out</button></div></section>
 
 <section id="help"><h2>Help and support</h2>
-<div class="card"><p>Tier-aware routes: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, Free Trial no chat support. Payment help: keep your reference. Responsible betting links below.</p></div></section>
+<div class="card"><p>Tier-aware routes: Òdógwú instant chat, Ọbọñg Owo chat with a 4 hour reply target, JJC chat with a 24 hour reply target, Free Trial no chat support. Targets are aims, not guarantees, until measured. Payment help: keep your reference. Responsible betting links below.</p></div></section>
 
 <section id="responsible"><h2>Responsible betting controls</h2>
 <div class="card">
@@ -169,6 +170,20 @@ document.getElementById('country').addEventListener('change', (e) => {
     ? 'Nigeria is open.'
     : 'GOAT is not open in your country yet. Join the waitlist and regions open one by one.';
 });
+// Checkout gate, mirrors canCheckout in ux-core.mjs: required consent
+// ticked (marketing optional) and an open country. Fails closed.
+const payButton = document.getElementById('pay-button');
+const gateInputs = ['consent-age', 'consent-terms', 'consent-beta'].map(id => document.getElementById(id));
+const refreshGate = () => {
+  const ok = gateInputs.every(el => el.checked) && document.getElementById('country').value === 'NG';
+  payButton.disabled = !ok;
+  document.getElementById('pay-gate-msg').textContent = ok
+    ? 'Consent recorded for this checkout. Your pass turns on only after the payment provider confirms.'
+    : 'Tick age, terms and beta consent above, with Nigeria selected, to enable payment. Product news stays optional.';
+};
+for (const el of gateInputs) el.addEventListener('change', refreshGate);
+document.getElementById('country').addEventListener('change', refreshGate);
+refreshGate();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
 </script>
 </body>
