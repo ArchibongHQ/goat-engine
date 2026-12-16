@@ -38,7 +38,11 @@ and re-apply run on PGlite (real Postgres, WASM), 70/70 checks, plus
 a non-superuser owner simulation. The harness is committed at
 `pglite-harness/harness.mjs` and is opt-in, so the default test suite
 stays zero-dependency. Run it with
-`cd app/db/pglite-harness && npm install && node harness.mjs`. That found and
+`cd app/db/pglite-harness && npm ci && node harness.mjs`, or in CI via
+the opt-in `pglite-sql-proof.yml` workflow (manual dispatch, or the
+`sql-proof` label on a pull request touching `app/db/**`). The
+harness refuses to run if `DATABASE_URL` or any Neon variable is
+set. That found and
 fixed four defects a superuser owner masks: quota_ledger had no
 INSERT policy for the SECURITY DEFINER owner, service write policies
 had no matching grants, goat_app membership was never granted to the

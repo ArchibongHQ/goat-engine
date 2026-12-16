@@ -10,6 +10,18 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { readFileSync } from 'node:fs';
 
+// Guard rail: this harness only ever runs on disposable in-memory
+// PGlite. If a live-database variable is present, refuse before any
+// work, so a copied CI or shell environment can never point the
+// proof at a real database. Names only in the message, never values.
+const liveDbVars = Object.keys(process.env).filter(
+  (k) => k === 'DATABASE_URL' || k.endsWith('_DATABASE_URL') || k.startsWith('NEON_'));
+if (liveDbVars.length) {
+  console.error(`REFUSED: live database variable(s) set: ${liveDbVars.join(', ')}. ` +
+    'Unset them; this harness runs on in-memory PGlite only.');
+  process.exit(2);
+}
+
 const sql = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const m1 = sql('migrations/0001_schema_v1.sql');
 const m2 = sql('migrations/0002_auth_data_expand.sql');
