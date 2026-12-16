@@ -22,6 +22,7 @@ const checks = [
   ['bookmaker proven wording', html.includes('Convert between the bookies you actually use') && html.includes('Betway works by link')],
   ['no coming soon bookies', !html.includes('13+ coming soon')],
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
+  ['faq slip builder gate in all three surfaces', (html.match(/What is our gate for slip builders\?/g) || []).length === 3 && (html.match(/-21\.8%/g) || []).length >= 3 && html.includes('never padded with legs below the floor')],
   ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
   // Latest owner order 16 Dec 2026 supersedes D10 empty slots for this
   // site: visible feature-tied testimonials, scored record beside them.
