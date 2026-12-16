@@ -271,6 +271,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   });
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
+  // A written reason is text a person typed: no coercion of objects,
+  // arrays, numbers or booleans, and zero-width format characters alone
+  // are blank. Same rule the liveproof guard enforces, so the direct
+  // admin surface cannot be used to bypass it.
+  const writtenReason = (value) => (typeof value === 'string'
+    ? value.replace(/\p{Cf}/gu, '').trim() : '');
+
   // Gate helper. Returns the session, or sends the error and returns null.
   // Order matters: auth, then role, then step-up, then reason. Every
   // mutation needs a non-empty reason and writes an audit entry.
@@ -285,7 +292,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       fail(res, 403, 'step_up_required', { hint: 'Confirm the local placeholder password again, then retry within 5 minutes. Real MFA plugs in at deploy.' });
       return null;
     }
-    if (mutation && !String(reason || '').trim()) {
+    if (mutation && !writtenReason(reason)) {
       fail(res, 422, 'reason_required', { hint: 'Every privileged action needs a written reason. It is stored in the audit log.' });
       return null;
     }
@@ -581,7 +588,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           createdAt: now().toISOString(),
         };
         state[spec[0]].push(item);
-        audit(session, 'local_placeholder.create', item.id, body.reason.trim(), { kind: body.kind });
+        audit(session, 'local_placeholder.create', item.id, writtenReason(body.reason), { kind: body.kind });
         return json(res, 201, { ok: true, item });
       }
 
@@ -589,7 +596,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
       if (req.method === 'POST' && seg[0] === 'api') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
-        const reason = String(body.reason || '').trim();
+        const reason = writtenReason(body.reason);
 
         if (seg[1] === 'kill-switches' && seg[2]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -805,6 +812,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
           if (!['pending', 'draft_prepared'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
           if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim();
+          // Approving nothing is not a decision: an empty or blank draft
+          // cannot be approved (rejecting one stays allowed).
+          if (seg[3] === 'draft-approve' && !String(item.draft || '').trim()) {
+            return fail(res, 422, 'draft_required');
+          }
           item.status = seg[3] === 'draft-approve' ? 'draft_approved' : 'draft_rejected';
           item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
           item.approvedByRole = seg[3] === 'draft-approve' ? session.account.role : null;
@@ -818,6 +830,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             audit(session, 'support.send_denied', item.id, reason, { status: item.status, why: 'owner_approval_required' });
             return fail(res, 409, 'owner_approval_required', { status: item.status });
           }
+          if (!String(item.draft || '').trim()) return fail(res, 422, 'draft_required');
           item.status = 'queued_not_sent';
           item.queuedAt = now().toISOString();
           const entry = audit(session, 'support.queued_not_sent', item.id, reason, { sent: false });
