@@ -16,15 +16,20 @@ export const VENDOR_SLOTS = Object.freeze({
   cache: ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
   errors: ['SENTRY_DSN'],
   storage: ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ENDPOINT'],
-  ai: ['GEMINI_API_KEY', 'DEEPSEEK_API_KEY'],
+  ai: ['GEMINI_HELPER_PATH', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'],
 });
 
 // Reports only whether each vendor slot is configured. Values never leave.
+// AI is any-of: the Secure Vault helper route (GEMINI_HELPER_PATH, no
+// raw key in this process), a direct Gemini key, or DeepSeek alone
+// each make chat a real vendor call.
 export function vendorStatus(env = process.env) {
-  return Object.fromEntries(Object.entries(VENDOR_SLOTS).map(([group, names]) => [
-    group,
-    { configured: names.every((n) => Boolean(env[n])), slots: names, mode: names.every((n) => Boolean(env[n])) ? 'vendor' : 'local-placeholder' },
-  ]));
+  return Object.fromEntries(Object.entries(VENDOR_SLOTS).map(([group, names]) => {
+    const configured = group === 'ai'
+      ? names.some((n) => Boolean(env[n]))
+      : names.every((n) => Boolean(env[n]));
+    return [group, { configured, slots: names, mode: configured ? 'vendor' : 'local-placeholder' }];
+  }));
 }
 
 export const LEGAL_VERSION = '2026-12-draft';
