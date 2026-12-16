@@ -8,10 +8,7 @@ this folder proves a live service.
 
 - `src/routes.mjs` plus `src/catalogue.mjs`: internal route list and the
   OpenAPI 3.1 shaped catalogue generated from it (Q109). Run
-  `npm run catalogue
-npm run scan
-npm run drill
-npm run setup` to regenerate `openapi.json`. Listing a route does not
+  `npm run catalogue` to regenerate `openapi.json`. Listing a route does not
   mean the route is live.
 - `src/security-headers.mjs`: security response headers and a validator that
   fails a deploy missing any of them (Q56).

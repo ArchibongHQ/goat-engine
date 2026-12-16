@@ -8,8 +8,11 @@ items name their owner at the end.
 ## Owned items and where each lands
 
 - Q07 backup restore, Q40 encrypted backups and PITR, Q75 RPO and RTO:
-  AES-256-GCM backup plus restore drill with SHA-256 checksum and timed
-  RTO in code; `npm run drill` prints dated evidence. Targets: RPO 1h
+  AES-256-GCM backup (file mode 0600, plaintext hash kept separate from
+  the ciphertext) plus a drill that restores to a temp file on disk,
+  verifies checksum and byte equality, and times that restore only.
+  `npm run drill` prints dated evidence. The timed number is a local
+  synthetic restore time, not a real R2 or database restore RTO. Targets: RPO 1h
   money tables, RTO 4h beta. Honest PITR limit: hourly money-table dumps
   plus daily full is point-in-time to the last dump, not continuous WAL,
   until the database plan proves otherwise. Alert when backup age passes
@@ -30,11 +33,16 @@ items name their owner at the end.
   private paste and alert if it is ever used. Agents hold no production
   secrets. Rotation itself is Peter's step in Secure Vault.
 - Q56 headers and no-secrets CI: `security-headers.mjs` validator plus
-  `scripts/security-scan.mjs` in App CI. Source maps go to Sentry only,
+  `scripts/security-scan.mjs` in App CI, scanning app/ source across
+  .mjs/.js/.ts/.tsx/.jsx/.json/.md/.yml/.yaml/.html/.sql/.sh/.env files,
+  tests included, with a short named fixture allowlist in the script. Source maps go to Sentry only,
   never public. DAST prep is the local headers scan; a real DAST run
   against staging is gated on staging existing.
-- Q57 CODEOWNERS: `.github/CODEOWNERS` names the human owner on auth,
-  payments, entitlement, signing and workflow paths. Branch protection
+- Q57 CODEOWNERS: `.github/CODEOWNERS` names the human owner on
+  `app/auth/`, `app/packages/payments/`, `app/backend/platform/`
+  (billing and entitlement), `app/packages/bundle/` and
+  `app/bundle-bridge/` (bundle signing paths), vendors, ops-security
+  and workflow paths. Branch protection
   turning it into a required review is a GitHub settings step, owner Peter.
 - Q59 signing key drill: custody is two encrypted offline copies until an
   HSM or KMS is bought. Drill: quarterly, restore a copy on a clean
@@ -74,7 +82,8 @@ items name their owner at the end.
   loadable, ledger agrees. Manual re-run steps live with the engine
   runbooks; this pack only records the alert route, Sev-2 message.
 - Q76 load and soak local: `loadSoakLocal` small in-process run only,
-  200 jobs, bounded concurrency. Board-release burst and 10x beta
+  200 jobs, bounded worker pool honouring the concurrency argument,
+  peak concurrency reported and tested. Board-release burst and 10x beta
   concurrency run against staging later, gated. Nigerian mobile budget:
   LCP 2.5s on mid-range Android 4G is the gate.
 - Q77 vendor exit: `VENDOR_EXIT` in code plus `VENDOR-EXIT-TABLE.md`.
@@ -87,8 +96,8 @@ items name their owner at the end.
   Structured logs are allowlist based, tested against email and password
   fields.
 - Q80 SLOs: board by 07:00 WAT on 99 percent of days, webhook to
-  activation 60s p95. Public wording stays "typically under 30 seconds"
-  until measured.
+  activation 60s p95. Public wording is gated on measurement: unmeasured
+  says so, measured quotes the measured p95. No unmeasured speed claim.
 - Q81 monitoring and status: `status.html` placeholder exists. External
   synthetic monitors and a hosted status page outside the main host are
   gated on deploy.

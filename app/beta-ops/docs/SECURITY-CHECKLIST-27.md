@@ -22,8 +22,11 @@ are named, not smoothed over.
    decision recorded; live admin auth proof gated on deploy.
 10. Parameterized queries: Verified in metrics SQL, no string-built SQL
     in this pack.
-11. Environment variables checked: Verified. Secret scan in CI, examples
-    are names only.
+11. Environment variables checked: Verified in scope. Secret scan in CI
+    covers app/ source files (source extensions listed in
+    OPS-SECURITY.md Q56, tests included, short named fixture allowlist);
+    examples are names only. Files outside app/ and git history are not
+    covered, see item 24.
 12. Rate limiting: Verified locally. Limiter denies over limit with retry
     time; Upstash shape recorded for deploy.
 13. CORS restricted: Open: Peter. No server in this pack; policy is
@@ -41,18 +44,20 @@ are named, not smoothed over.
 21. Vulnerable dependencies: Verified. Zero dependencies in this package,
     SBOM emitted in scan.
 22. Unused packages removed: Verified. Nothing to remove, zero deps.
-23. No exposed files: Verified locally. Scan covers package files; host
-    compose is read-only, cap-dropped, no-new-privileges.
-24. Git history scanned: Fixed in CI shape. Secret scan blocks new leaks;
-    full history scan at staging gate. Known limit: the pattern scan
-    misses space-split or concatenated secrets in source, found in
-    adversarial review and recorded here.
+23. No exposed files: Verified locally in scope. Scan covers app/
+    source files as item 11; host compose is read-only, cap-dropped,
+    no-new-privileges. Deployed file exposure is unproven until deploy.
+24. Git history scanned: Open, not done. The CI scan blocks new leaks in
+    app/ source; no history scan has run. Full history scan is owed at
+    the staging gate. Known limit: the pattern scan misses space-split
+    or concatenated secrets in source.
 25. Leaked key revoked and rotated: Open: Peter. Rotation calendar check
     built; any real leak is his revocation step, flagged at once.
 26. Full review across auth, secrets, data, inputs, files, payments,
     headers, packages: Verified for this pack scope, gaps named above.
-27. Test every fix and report: Verified. 14 ops-security tests plus the
-    package suite in App CI, this file is the report.
+27. Test every fix and report: Verified locally. 20 ops-security tests
+    plus the package suite, this file is the report. CI on the exact
+    head is blocked by GitHub billing, so CI green is not claimed.
 
 Critical open locally: 0. Open: Peter items are deploy, domain, keys and
 settings steps, listed in OPS-SECURITY.md gated section.

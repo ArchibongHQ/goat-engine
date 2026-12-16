@@ -12,7 +12,7 @@ writeFileSync(src, JSON.stringify({ synthetic: true, rows: [{ id: 1, amountMinor
 const drill = backupRestoreDrill({ sourcePath: src, workDir: dir, key: randomBytes(32) });
 console.log(JSON.stringify({
   drill: 'local-synthetic', ok: drill.ok, checksumMatch: drill.checksumMatch,
-  sha256: drill.sha256, rtoMs: drill.rtoMs, drilledAt: drill.drilledAt,
+  sha256: drill.sha256, restoredToDisk: Boolean(drill.restoredPath), rtoMs: drill.rtoMs, rtoScope: drill.rtoScope, drilledAt: drill.drilledAt,
   freshnessAlertExample: backupFreshness({ lastBackupAt: drill.drilledAt }).alert,
   targets: { rpoMoneyTables: '1h', rtoBeta: '4h' },
 }, null, 2));
