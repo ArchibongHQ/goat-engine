@@ -6,6 +6,13 @@
 // any code a tier may not see is scrubbed from every reply surface.
 import { createBundleConsumer, tierReadModel, telegramParity } from '../../board-product/src/index.js';
 import { createChatAgent, DISCLOSURE } from '../../chat-agent/src/chat-agent.mjs';
+import {
+  createFileSequenceStore, createPersistedBundleConsumer,
+} from './sequence-store.js';
+
+export {
+  createFileSequenceStore, createMemorySequenceStore, createPersistedBundleConsumer,
+} from './sequence-store.js';
 
 function toChatBundle(board) {
   return {
@@ -32,13 +39,25 @@ function toChatBundle(board) {
 export function createBoardChat({
   envelope, consumer, keyring, billing, providers = {},
   now = () => Date.now(), secret, telegram = {},
+  sequenceStore, sequenceStorePath,
 } = {}) {
   if (!envelope) throw new Error('missing envelope/signature');
-  const bundleConsumer = consumer ?? createBundleConsumer({ keyring });
-  // Verify first. Throws on tamper, expiry, replay, unknown key or a
-  // key outside its window, before billing or any provider is touched.
-  // Callers that restart must pass the same consumer (or a persisted
-  // lastSequence) so replay protection survives the restart.
+  if (consumer && (sequenceStore || sequenceStorePath)) {
+    throw new Error('pass either consumer or a sequence store, not both');
+  }
+  if (sequenceStore && sequenceStorePath) {
+    throw new Error('pass either sequenceStore or sequenceStorePath, not both');
+  }
+  // Replay state: a sequence store (or store file path) persists the
+  // last consumed sequence across restarts. Without one, protection
+  // is in-memory only and a fresh process cannot see old replays.
+  const store = sequenceStore
+    ?? (sequenceStorePath ? createFileSequenceStore(sequenceStorePath) : null);
+  const bundleConsumer = consumer
+    ?? (store ? createPersistedBundleConsumer({ keyring, store }) : createBundleConsumer({ keyring }));
+  // Verify first. Throws on tamper, expiry, replay, unknown key, a
+  // key outside its window or a corrupt sequence store, before
+  // billing or any provider is touched.
   const verified = bundleConsumer.consume(envelope, { now: new Date(now()).toISOString() });
   const board = verified.payload;
   const agent = createChatAgent({ billing, bundle: toChatBundle(board), providers, now, secret });
