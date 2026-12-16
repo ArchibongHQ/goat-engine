@@ -3,7 +3,7 @@ import assert from 'node:assert';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const checks = [
   ['hero headline owner edit supersedes D1', html.includes('Analyze. Convert. Book.') && html.includes('Minus the stress.')],
-  ['hero subhead exact', html.includes('Reduce your bet losses, let GOAT analyze every scheduled match fixture daily, pick the market that fits the combined stats narrative, convert your code between bookies, and hand you a ready-to-load slip code with the reasoning and research guaranteed!')],
+  ['hero subhead exact', html.includes('Reduce your bet losses, let GOAT analyze every scheduled match fixture daily, pick the market that fits the combined stats narrative, convert your code between bookies, and hand you a ready-to-load slip code with full match reasoning.')],
   ['primary CTA exact', (html.match(/Try Free Trial/g) || []).length >= 4],
   ['secondary How it works', /href="#how"[^>]*>How it works/.test(html)],
   ['hash links present', (html.match(/href="#"/g) || []).length >= 4],
