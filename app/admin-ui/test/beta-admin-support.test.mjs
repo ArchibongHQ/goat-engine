@@ -485,14 +485,21 @@ test('board incidents carry fix agent status, unknown when not recorded', async 
 test('private admin separation: public app carries no admin surface', () => {
   const publicDir = new URL('../../public-app/', import.meta.url).pathname;
   const files = [];
+  // Shipped public-app code only. Test files are not a shipped surface,
+  // and the auth review tests legitimately name the admin step-up gate
+  // they prove is fresh. The ban itself is unchanged for shipped files.
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
+      if (name === 'test' || name === 'tests' || name.includes('.test.')) continue;
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p); else files.push(p);
     }
   };
   walk(publicDir);
   assert.ok(files.length > 0);
+  for (const shipped of ['server.mjs', 'index.html']) {
+    assert.ok(files.some((f) => f.endsWith(`/${shipped}`)), `scan covers shipped ${shipped}`);
+  }
   for (const f of files) {
     const text = readFileSync(f, 'utf8');
     for (const banned of ['admin-ui', '/api/kill-switches', 'local-admin-placeholder', '/api/audit', 'step-up']) {
