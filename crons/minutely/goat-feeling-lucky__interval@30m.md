@@ -28,7 +28,7 @@ Work from today's run folder ~/workspace/daily-runs/<today's date, YYYY-MM-DD>/.
 
 STEPS (only if the guard passes):
 1. Build: python3 ~/workspace/goals/daily-oracle-report-pipeline/files/build_feeling_lucky.py --run-dir <run folder>
-   Selection (all must hold): supported-only (slip_builder.eligibility), calibrated edge (value_edge) >= +8, confidence >= 70, combined score >= 60, no Under-direction market, kickoff > booking time + 10 min, not SRL. Up to 50 legs (site max), never a quota.
+   Selection (all must hold; thresholds approved by Peter 16 Dec 2026, permanent): supported-only (slip_builder.eligibility), calibrated edge (value_edge) >= +5, confidence >= 65, combined score >= 55 (flag on or off), point EV (ev_value) > 0, lb_ev >= -0.20 when stamped (missing stamp passes and is counted), no Under-direction market, kickoff > booking time + 10 min, not SRL. Up to 8 legs, never a quota.
 2. Book (only if legs qualify): python3 ~/workspace/goals/daily-oracle-report-pipeline/files/book_feeling_lucky.py --run-dir <run folder>
    Same E3 share-code route as the main slips, own journal feeling_lucky_journal.json (a re-run never mints a duplicate). Legs whose market no longer exists or whose kickoff is inside 10 min are dropped; the slip books short. One paced retry on bizCode 19411 (180 s wait). Never create a zero-leg code. If the booking fails, record the error and still send the WhatsApp failure message (no silent failure).
 3. Message: python3 ~/workspace/goals/daily-oracle-report-pipeline/files/send_feeling_lucky.py --run-dir <run folder>
