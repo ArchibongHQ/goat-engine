@@ -79,10 +79,14 @@ export function createBoardChat({
 
   // Scrub codes this tier may not see from reply-bearing strings.
   // Token and hash fields are left alone so confirm integrity holds.
+  const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   function scrub(value, allowed) {
     if (typeof value === 'string') {
       let out = value;
-      for (const code of allCodes) if (!allowed.has(code)) out = out.split(code).join('[not on your tier]');
+      // Case-insensitive: a model echo in lower case is the same code.
+      for (const code of allCodes) {
+        if (!allowed.has(code)) out = out.replace(new RegExp(escapeRe(code), 'gi'), '[not on your tier]');
+      }
       return out;
     }
     if (Array.isArray(value)) return value.map((v) => scrub(v, allowed));
@@ -91,6 +95,23 @@ export function createBoardChat({
         [k, (k === 'token' || k === 'hash') ? v : scrub(v, allowed)]));
     }
     return value;
+  }
+
+  // A synthetic code on any surface carries the label. Template
+  // replies already append it when slips ship; this covers model
+  // echoes, confirm cards and a Feeling Lucky code with no slips.
+  function labelled(result, allowed) {
+    const out = scrub(result, allowed);
+    if (board.synthetic !== true || !out || typeof out !== 'object') return out;
+    const label = board.codeLabel ?? 'Synthetic fixture codes. Not real booking codes, not bookable.';
+    const whole = JSON.stringify(out);
+    const carriesCode = [...allowed].some((code) => new RegExp(escapeRe(code), 'i').test(whole));
+    if (!carriesCode || whole.includes(label)) return out;
+    return {
+      ...out,
+      codeLabel: label,
+      ...(typeof out.reply === 'string' ? { reply: `${out.reply}\n${label}` } : {}),
+    };
   }
 
   async function handle(input = {}) {
@@ -102,7 +123,7 @@ export function createBoardChat({
       // Empty board: explain has no pick to explain. Billing, tier and
       // delay already ran inside the agent before this point.
       if ((board.selections ?? []).length > 0) throw err;
-      return scrub({
+      return labelled({
         ok: false, route: 'refused', reason: 'no_pick_today', disclosure: DISCLOSURE,
         reply: 'No pick qualified on the verified board today. Nothing invented.',
         receipt: { provider: null, route: 'refused', queriesCharged: 0, tokensInEst: 0, tokensOutEst: 0 },
@@ -127,15 +148,15 @@ export function createBoardChat({
       const syntheticNote = rm.synthetic && rm.slips.length ? `\n${rm.codeLabel}` : '';
       result = { ...result, reply: `${rm.freshness.label}\n${picksLine}${result.reply}\n${slips}${syntheticNote}${lucky}` };
     }
-    return scrub(result, allowed);
+    return labelled(result, allowed);
   }
 
   return {
     handle,
     // Confirm results pass the same tier scrub as every other surface.
     // No tier on the input means no codes are allowed through.
-    confirm: async (input = {}) => scrub(await agent.confirm(input), allowedCodes(input.tier).allowed),
-    importScreenshot: async (input = {}) => scrub(await agent.importScreenshot(input), allowedCodes(input.tier).allowed),
+    confirm: async (input = {}) => labelled(await agent.confirm(input), allowedCodes(input.tier).allowed),
+    importScreenshot: async (input = {}) => labelled(await agent.importScreenshot(input), allowedCodes(input.tier).allowed),
     readModel: (tier) => tierReadModel(board, tier, { now: new Date(now()).toISOString() }),
     telegram: tg,
     fingerprint: verified.fingerprint,

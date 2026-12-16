@@ -54,6 +54,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // composition, before the server exists or any billing check runs.
   // Default billing reads the same entitlement store as /api/chat; an
   // injected billing in boardChatDeps overrides it.
+  if (boardChatEnabled !== undefined && typeof boardChatEnabled !== 'boolean') {
+    throw new Error('boardChatEnabled must be a boolean when provided, failing closed');
+  }
   const boardChatOn = boardChatEnabled
     ?? ['1', 'true'].includes(String(env[BOARD_CHAT_FLAG_ENV] ?? '').trim().toLowerCase());
   let boardChat = null;
@@ -61,27 +64,47 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     if (!boardChatDeps?.envelope || !boardChatDeps?.keyring) {
       throw new Error('board-chat flag on but boardChatDeps envelope/keyring missing, failing closed');
     }
+    // Deps supply envelope, keyring and providers, and may override
+    // billing. Env and clock stay the composing app's own: a deps
+    // object must not redirect the sequence store or the clock.
     boardChat = createLocalBoardChat({
+      ...boardChatDeps,
       env,
       now: () => now().getTime(),
-      billing: {
+      billing: boardChatDeps.billing ?? {
         check: async ({ userId, tier }) => {
           const e = payments.entitlementFor(userId);
           return e && e.tier === tier ? { ok: true } : { ok: false, reason: 'unpaid' };
         },
       },
-      ...boardChatDeps,
     });
   }
 
+  // Server-side enqueue stamps for the tier delay. The request body
+  // never sets enqueue time: a client clock could skip the delay.
+  // First request stamps, a later request after the delay is ready
+  // and clears the stamp, so the next query queues again.
+  // shortcut: in-memory stamps, lost on restart; upgrade to the
+  // persisted queue when the subscriber queue lands.
+  const boardChatEnqueuedAt = new Map();
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
   };
   const readBody = (req) => new Promise((resolve) => {
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 65536) req.destroy(); });
-    req.on('end', () => { req.rawBody = data; try { resolve(JSON.parse(data || '{}')); } catch { resolve(null); } });
+    let oversize = false;
+    req.on('data', (c) => {
+      if (oversize) return; // drain and discard, memory stays bounded
+      data += c;
+      if (data.length > 65536) { oversize = true; data = ''; }
+    });
+    req.on('end', () => {
+      req.rawBody = data;
+      if (oversize) return resolve(null);
+      try { resolve(JSON.parse(data || '{}')); } catch { resolve(null); }
+    });
+    req.on('error', () => resolve(null));
   });
 
   return createServer(async (req, res) => {
@@ -158,20 +181,31 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
         const body = await readBody(req);
-        if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'invalid_json' });
+        if (!body || typeof body !== 'object' || Array.isArray(body)
+          || typeof body.message !== 'string'
+          || (body.slip !== undefined && !Array.isArray(body.slip))) {
+          return json(res, 400, { error: 'invalid_json' });
+        }
         // Tier and identity come from the verified session and its
         // entitlement only, never the request body. No session means
         // Free Trial fencing, so no codes can leak.
         const user = auth.verify(bearer(req));
         const entitlement = user ? payments.entitlementFor(user.id) : null;
+        const userId = user ? user.id : 'anonymous';
+        const tier = entitlement ? entitlement.tier : 'free-trial';
+        const queueKey = `${userId}:${tier}`;
+        const enqueuedAtMs = boardChatEnqueuedAt.get(queueKey) ?? now().getTime();
+        boardChatEnqueuedAt.set(queueKey, enqueuedAtMs);
         try {
-          return json(res, 200, await boardChat.handle({
-            userId: user ? user.id : 'anonymous',
-            tier: entitlement ? entitlement.tier : 'free-trial',
+          const result = await boardChat.handle({
+            userId,
+            tier,
             message: body.message,
-            enqueuedAtMs: body.enqueuedAtMs,
+            enqueuedAtMs,
             slip: body.slip,
-          }));
+          });
+          if (result.route !== 'queued') boardChatEnqueuedAt.delete(queueKey);
+          return json(res, 200, result);
         } catch {
           // Generic error only: detail could carry board content a
           // tier may not see.

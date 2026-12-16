@@ -97,8 +97,12 @@ test('flag on: restart replay rejected through the public-app composition', asyn
 });
 
 test('flag on: Free Trial gets no codes, entitled tier does, body tier cannot spoof', async () => {
+  // Test-change-reason: enqueue time is server-stamped now, so the
+  // JJC delay is waited out on the clock instead of claimed in the
+  // request body. Assertions below are unchanged in strength.
+  let clockMs = CLOCK;
   const path = join(tmp(), 'sequence.json');
-  const app = createApp({ now: () => new Date(CLOCK), env: envOn(path), boardChatDeps: deps() });
+  const app = createApp({ now: () => new Date(clockMs), env: envOn(path), boardChatDeps: deps() });
   const base = await serve(app);
   try {
     // No session, body claims the top tier: still Free Trial fencing.
@@ -118,6 +122,9 @@ test('flag on: Free Trial gets no codes, entitled tier does, body tier cannot sp
     assert.equal(checkout.status, 201);
     const sim = await post(base, '/api/payments/simulate-success', { reference: checkout.body.checkout.reference });
     assert.equal(sim.status, 200);
+    const queued = await post(base, '/api/board-chat', { ...msg, tier: 'free-trial' }, token);
+    assert.equal(queued.body.route, 'queued', 'JJC delay runs from the server stamp');
+    clockMs += 61_000;
     const paid = await post(base, '/api/board-chat', { ...msg, tier: 'free-trial' }, token);
     assert.equal(paid.status, 200);
     assert.match(paid.body.reply, /TEST40/, 'entitled tier gets its slips');
