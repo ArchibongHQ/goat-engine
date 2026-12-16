@@ -63,8 +63,10 @@ class ExplicitFamilySetsTest(unittest.TestCase):
 
     def test_shadow_and_not_priced_families_named(self):
         # Shadow = priced/recorded for proof, never ships.
+        # Test-change-reason: clean_sheet selectable since Peter
+        # 16 Dec 2026 (offered 119/120, chosen 0 while shadow).
         self.assertEqual(mc.SHADOW_FAMILIES,
-                         {"corners", "clean_sheet", "shots_on_target"})
+                         {"corners", "shots_on_target"})
         self.assertEqual(mc.NOT_PRICED_FAMILIES,
                          {"anytime_goalscorer",
                           "cards_shots_fouls_offsides"})
@@ -92,7 +94,7 @@ class ExplicitFamilySetsTest(unittest.TestCase):
             mc.FAMILY_REGISTER_STAGE["cards_shots_fouls_offsides"],
             "record_only")  # cut family F-226, despite Shots names
         self.assertEqual(mc.FAMILY_REGISTER_STAGE["clean_sheet"],
-                         "shadow")  # incl. win-to-nil names
+                         "selectable")  # incl. win-to-nil names
 
 
 class FunnelTest(unittest.TestCase):
@@ -208,18 +210,17 @@ class ContradictionFailTest(unittest.TestCase):
         self.assertTrue(any("anytime_goalscorer" in c
                             for c in board["contradictions"]))
 
-    def test_selected_shadow_family_fails(self):
-        # clean_sheet is shadow with no selectable path: a selected
-        # clean-sheet pick contradicts the register.
+    def test_selected_clean_sheet_no_longer_contradicts(self):
+        # Test-change-reason: clean_sheet selectable since Peter
+        # 16 Dec 2026, so a selected pick is consistent now.
         board = mc.board_coverage([_fx(
             markets_offered=["Home Team Clean Sheet"],
             evaluated_families={
                 "clean_sheet": {"best_line": {
                     "market": "Home Team Clean Sheet"}, "selected": True}},
             selected_family="clean_sheet")])
-        self.assertEqual(board["checklist"]["status"], "FAIL")
-        self.assertTrue(any("clean_sheet" in c and "selected" in c
-                            for c in board["contradictions"]))
+        self.assertFalse(any("clean_sheet" in c and "selected" in c
+                             for c in board["contradictions"]))
 
     def test_corners_nb_over_path_is_the_only_shadow_exception(self):
         # Corners register stage is shadow (extended types record-only,

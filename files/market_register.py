@@ -82,8 +82,10 @@ _FAMILY_STAGE = {
     "to_qualify": ("selectable", "derived, labelled cup_tie_derived"),
     "corners": ("shadow", "NB proof bar not met; existing total/team "
                           "Over path unchanged, extended types shadow"),
-    "clean_sheet": ("shadow", "grid-priced, no family proof yet"),
-    "win_to_nil": ("shadow", "grid-priced, no family proof yet"),
+    "clean_sheet": ("selectable", "score grid P(opponent 0); on by "
+                    "Peter 16 Dec 2026, proof tracked not gating"),
+    "win_to_nil": ("selectable", "score grid joint; on by Peter "
+                   "16 Dec 2026, proof tracked not gating"),
     "exact_goals": ("shadow", "grid-priced, no family proof yet"),
     "winning_margin": ("shadow", "grid-priced, no family proof yet"),
     "odd_even": ("shadow", "grid-priced, no family proof yet"),
