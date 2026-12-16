@@ -235,6 +235,35 @@ def _env_flag(name):
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
 
 
+# Flags whose value changes how a built board must be judged: slip
+# rank order (Phase 4) and combined_score weights (Phase 7).
+BOARD_FLAG_NAMES = ("GOAT_PHASE4_PRICE_BLIND_RANKING",
+                    "GOAT_PHASE7_OBJECTIVE")
+
+
+def apply_board_flags(sdata):
+    """Apply the board's stamped build_flags over the shell env.
+
+    16 Dec 2026: the replacement board was built with the rollout
+    flags ON, the final checklist ran without them, and a correct
+    board FAILed an-score (R22 LowVar weight), slip-build (lottery
+    rank order) and slip-validate. The stamp in slips.json is the
+    board's own record; it wins over the checker shell for both
+    this process (rank checks) and the validator subprocess
+    (inherited env). No stamp (legacy board) changes nothing, so
+    the flag-OFF rollback path keeps shell behaviour. Returns True
+    when a stamp was applied."""
+    flags = sdata.get("build_flags") if isinstance(sdata, dict) else None
+    if not isinstance(flags, dict):
+        return False
+    applied = False
+    for name in BOARD_FLAG_NAMES:
+        if isinstance(flags.get(name), bool):
+            os.environ[name] = "1" if flags[name] else "0"
+            applied = True
+    return applied
+
+
 def load_slip_categories():
     """{normalized name: category} from slips_config.json beside this
     script — the source of truth for slip definitions, rank keys
@@ -1106,6 +1135,10 @@ def main():
     verdicts_path = p(opt["verdicts"])
     verdicts_exists = bool(verdicts_path and os.path.exists(verdicts_path))
     sdata, s_err = safe_load(p(opt["slips"]))
+    # Judge the board under its own stamped build flags, not the
+    # checker shell (16 Dec 2026 false FAILs). Must run before the
+    # validator subprocess and every rank check below.
+    apply_board_flags(sdata)
     # F-339: events.json is ~774MB of market inventory; whole-loading it
     # here AND in the validator subprocess OOM-killed the validator
     # (exit -9, 12 Dec checklist 8 FAIL cascade). Stream slim gate rows.

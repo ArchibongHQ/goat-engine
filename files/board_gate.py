@@ -997,6 +997,12 @@ def _label_selection(v, violations):
                     _w = (0.40, 0.20, 0.15, 0.15, 0.10)
             _total = round(sum(a*b for a, b in zip(_w, _parts)), 2)
             _bd["total"] = _total
+            # Stamp the weights actually used (F-354, completed
+            # 16 Dec 2026): without the stamp, a validator shell
+            # missing GOAT_PHASE7_OBJECTIVE recomputed 96 unstamped
+            # verdicts with LowVar 0.15 and FAILed a correct board.
+            _bd["weights"] = dict(zip(
+                ("edge", "confidence", "data", "lowvar", "news"), _w))
             v["combined_score"] = _total
     if isinstance(v.get("combined_score"), (int, float)):
         v["combined_score_labelled"] = round(
