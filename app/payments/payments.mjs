@@ -481,7 +481,7 @@ export function createPayments({
         if (creditedBoards.has(key)) continue;
         creditedBoards.add(key);
         e.expiresAtMs += DAY_MS;
-        if (e.queued) e.queued.startsAtMs += DAY_MS;
+        if (e.queued) { e.queued.startsAtMs += DAY_MS; e.queued.expiresAtMs += DAY_MS; }
         audit(e.userId, 'credit.missed_board', { boardDate, days: 1, message: 'Board missed. One day added to your pass.' });
         credited += 1;
       }
