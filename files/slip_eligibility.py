@@ -425,7 +425,7 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
         if not leg_parity.clean_lb_ok(ROUTE_CATEGORY, leg):
             entry["exclusion_reason"] = (
                 "clean-slip lb_ev gate: lb_ev %s fails the clean "
-                test for %s: route-in would reintroduce a leg "
+                "test for %s: route-in would reintroduce a leg "
                 "the builder excluded"
                 % (leg.get("lb_ev"), ROUTE_CATEGORY))
             continue
