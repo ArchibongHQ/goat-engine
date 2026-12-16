@@ -39,16 +39,19 @@ EXPECTED_LIVE_HITS = {
     "model_core.py": [],
     "story_selector.py": [(1747, "league_position"),
                           (1750, "league_position"),
-                          (3898, "league_position"),
-                          (3899, "league_position"),
-                          (3901, "league_position"),
-                          (3902, "league_position")],  # 14 Dec livescore wiring
+                          (3940, "league_position"),
+                          (3941, "league_position"),
+                          (3943, "league_position"),
+                          (3944, "league_position")],  # 14 Dec livescore wiring
                         # (d4ba4c4): position read into feats["livescore"]
                         # (1747/1750) and cited in rationale only
-                        # (3898-3902); form_rating is the story signal,
+                        # (3940-3944); form_rating is the story signal,
                         # league_position never feeds a rating/probability.
                         # Verified by grep: no other league_position use
-                        # in story_selector.py.
+                        # in story_selector.py. Re-pinned 16 Dec 2026:
+                        # +42 line shift above the rationale reads; same
+                        # four reads, verified line by line in live and
+                        # repo copies (identical files), no new use.
     "goat_scoring.py": [],
     "goat_merge.py": [],
     "ne2_packet_adapter.py": [],
