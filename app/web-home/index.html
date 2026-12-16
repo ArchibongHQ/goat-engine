@@ -1576,6 +1576,22 @@ body.site-motion-paused .statement-track,body.motion-hidden .statement-track{ani
 .voices-controls button:hover{border-color:var(--green2)}
 .book,.voice{will-change:transform}
 .stat b{font-size:clamp(24px,2.6vw,34px);padding:6px 14px}.stat b em{font-size:.62em;font-style:normal;margin-left:5px}
+/* Logo restoration: brand mark presentation, bookmaker text-logos
+   where the PNG assets are absent from the single-file export. */
+.logo svg,.wordmark svg{filter:drop-shadow(0 0 10px rgba(74,222,128,.45))}
+.book-logo{display:flex;align-items:center;justify-content:center;min-height:56px}
+.text-logo{display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border-radius:12px;background:#fff;font-family:var(--disp);font-weight:900;font-style:italic;font-size:21px;letter-spacing:-.02em;box-shadow:0 10px 26px rgba(0,0,0,.35);animation:mr-logo-float 5.5s ease-in-out infinite alternate}
+@keyframes mr-logo-float{from{transform:translateY(0)}to{transform:translateY(-5px)}}
+.text-logo.sportybet{color:#d81f26}.text-logo.xbet{color:#1b6ac9}.text-logo.paripesa{color:#5b2ea6}
+.text-logo.bet9ja{color:#1d7a3a}.text-logo.msport{color:#e07b12}.text-logo.football-com{color:#14213d}
+.text-logo.bangbet{color:#0d8a4c}.text-logo.betking{color:#123a8f}.text-logo.betway{color:#0a7a42}
+.book{gap:8px}
+.book b{font-size:17px}
+.hub-book-logo .text-logo{font-size:15px;padding:7px 12px}
+.pay-chips{display:flex;gap:8px;justify-content:center;margin:18px auto 0;flex-wrap:wrap}
+.pay-chips span{padding:8px 16px;border-radius:999px;background:#fff;color:#0b1710;font-family:var(--disp);font-weight:900;font-size:14px;box-shadow:0 8px 22px rgba(0,0,0,.3)}
+body.site-motion-paused .text-logo,body.motion-hidden .text-logo{animation-play-state:paused}
+.book-logo{background:transparent!important;padding:0!important}.book .text-logo{width:100%;padding:17px 10px}
 </style>
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}, {"@type": "WebSite", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.", "inLanguage": "en-NG"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can GOAT AI guarantee a win?", "acceptedAnswer": {"@type": "Answer", "text": "No. No pick is a guaranteed win. GOAT AI shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."}}, {"@type": "Question", "name": "What is GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}}, {"@type": "Question", "name": "Why we built this", "acceptedAnswer": {"@type": "Answer", "text": "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. GOAT AI shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."}}, {"@type": "Question", "name": "What does Free Trial include?", "acceptedAnswer": {"@type": "Answer", "text": "The next day strongest ranked 3.0 odds pick by email and Telegram, with the reasoning shown. One day only. No queries, chat or support."}}, {"@type": "Question", "name": "What are the plans, quotas and response times?", "acceptedAnswer": {"@type": "Answer", "text": "Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither."}}, {"@type": "Question", "name": "Which bookies are supported?", "acceptedAnswer": {"@type": "Answer", "text": "SportyBet, 1xBet, PariPesa, Bet9ja, MSport, Football.com, Bangbet and BetKing, in both directions. Betway works by link."}}, {"@type": "Question", "name": "How does conversion work?", "acceptedAnswer": {"@type": "Answer", "text": "Send a code and name the destination. Most conversions finish in seconds when both bookies respond normally. Substitutions must be equivalent and flagged. A leg with no equivalent drops and is named."}}, {"@type": "Question", "name": "Can GOAT AI analyse games for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."}}, {"@type": "Question", "name": "What does importing mean?", "acceptedAnswer": {"@type": "Answer", "text": "Send a ticket screenshot, paste the text, or paste an X post link. GOAT AI extracts the games and markets, flags weak legs, and returns a ready-to-load code."}}, {"@type": "Question", "name": "Where do I use GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."}}, {"@type": "Question", "name": "How do I pay?", "acceptedAnswer": {"@type": "Answer", "text": "Naira uses Paystack hosted checkout. Stablecoins use Bachs checkout. JJC is local payment rails only. Access starts after provider confirmation."}}, {"@type": "Question", "name": "Can I get a refund?", "acceptedAnswer": {"@type": "Answer", "text": "Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "Which sports are supported?", "acceptedAnswer": {"@type": "Answer", "text": "Football only. Every fixture, market, example and report is football."}}]}]}</script>
 </head>
@@ -3966,7 +3982,7 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   frame.appendChild(glass);
  }
  /* Country chips under pricing, drifting gently. */
- var note=document.querySelector('.pay-note');
+ var note=document.querySelector('#pricing .pay-note');
  if(note){
   var chips=document.createElement('div');chips.className='country-chips';
   chips.setAttribute('aria-label','Countries served');
@@ -4061,6 +4077,37 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
    orbs.forEach(function(o,i){o.style.translate='0 '+(y*(0.04+i*0.02))+'px';});
   });
  },{passive:true});
+})();
+</script>
+<script>
+/* Logo restoration: bookmaker PNG assets are absent from the repo and
+   the single-file export, so broken asset images become clean
+   text-logos with the visible name and route label beside them.
+   Betway keeps its inline image. Payment providers get text chips. */
+(function(){
+ var COLORS={'SportyBet':'sportybet','1xBet':'xbet','PariPesa':'paripesa','Bet9ja':'bet9ja','MSport':'msport','Football.com':'football-com','Bangbet':'bangbet','BetKing':'betking','Betway':'betway'};
+ function toTextLogo(img){
+  var name=(img.getAttribute('alt')||'').replace(/ logo$/,'');
+  var span=document.createElement('span');
+  span.className='text-logo '+(COLORS[name]||'');
+  span.textContent=name;span.setAttribute('role','img');
+  span.setAttribute('aria-label',name+' logo');
+  img.replaceWith(span);
+ }
+ document.querySelectorAll('img[src^="assets/"]').forEach(toTextLogo);
+ document.addEventListener('error',function(e){
+  var t=e.target;
+  if(t&&t.tagName==='IMG'&&(t.getAttribute('src')||'').indexOf('assets/')===0)toTextLogo(t);
+ },true);
+ var note=document.querySelector('.cur-note');
+ if(note){
+  var chips=document.createElement('div');chips.className='pay-chips';
+  chips.setAttribute('aria-label','Payment providers');
+  ['Paystack','Bachs'].forEach(function(c){
+   var s=document.createElement('span');s.textContent=c;chips.appendChild(s);
+  });
+  note.parentNode.insertBefore(chips,note.nextSibling);
+ }
 })();
 </script>
 </body>
