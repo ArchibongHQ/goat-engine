@@ -208,6 +208,59 @@ class RateLimitBreaker:
         return self.rate_limited_until is not None
 
 
+# Booking yield (16 Dec 2026): booking and the closing sweeps share
+# one SportyBet rate budget. On 16 Dec a 24.7 min booking overlapped
+# 23 sweep event fetches (T-20 15 + T-30 8, 12:18-12:40 WAT); the
+# 12:29 WAT T-20 tick tripped its breaker and missed 4 of 5. The
+# booker holds <run-dir>/booking.lock (flock) for its whole run, so
+# the sweeps can see it and yield. The probe must NEVER take that
+# lock, not even shared or briefly: BookingLock uses LOCK_EX|LOCK_NB
+# and exits minting nothing if anything else holds it, so a probe
+# lock held at the instant a booking starts would kill the booking.
+# Instead scan /proc for another process holding the lock file open
+# (the booker keeps the fd for the whole run; a crashed booker closes
+# it). Measured 12 ms for a full fd scan on this box, 16 Dec 2026.
+# Race left: a booking starting between probe and fetch overlaps one
+# fetch; the next event yields. That is the safe direction.
+BOOKING_YIELD_URGENT_MIN = 6.0
+
+
+def booking_active(run_dir, proc_root="/proc"):
+    """True when another process holds <run_dir>/booking.lock open.
+
+    Read-only: creates nothing, locks nothing. A missing lock file
+    means no booking has run in this folder yet. Own pid is excluded
+    so a caller holding the file open does not yield to itself.
+    """
+    lock_path = os.path.join(run_dir, "booking.lock")
+    try:
+        st = os.stat(lock_path)
+    except OSError:
+        return False
+    target = (st.st_dev, st.st_ino)
+    own = str(os.getpid())
+    try:
+        pids = os.listdir(proc_root)
+    except OSError:
+        return False
+    for pid in pids:
+        if not pid.isdigit() or pid == own:
+            continue
+        fd_dir = os.path.join(proc_root, pid, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                fst = os.stat(os.path.join(fd_dir, fd))
+            except OSError:
+                continue
+            if (fst.st_dev, fst.st_ino) == target:
+                return True
+    return False
+
+
 def _num(v):
     if isinstance(v, bool) or v is None:
         return None
@@ -870,7 +923,8 @@ def resolve_market_id(market_id, market_name, spec, picks):
 def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 deadline=None, on_event_rows=None, breaker=None,
                 fixtures=None, attempted_out=None,
-                pace_seconds=0.0, sleep=None):
+                pace_seconds=0.0, sleep=None, booking_check=None,
+                deferred_out=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
 
     fixtures (D-14): when given, the due universe is the fixture
@@ -995,6 +1049,23 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
     for idx, (event_id, picks) in enumerate(ordered):
         if deadline is not None and time.monotonic() >= deadline:
             break
+        if booking_check is not None and booking_check():
+            # Yield the shared rate budget to the booking run, checked
+            # per event so a booking starting mid-tick stops later
+            # fetches. One override: a shipped selection inside
+            # BOOKING_YIELD_URGENT_MIN of kickoff fetches anyway, its
+            # close is unrecoverable after kickoff and the next tick
+            # may land after it. Everything else defers to a later
+            # tick (still inside the 20 min window) and is named in
+            # deferred_out, never silently dropped.
+            urgent_shipped = (_shipped(picks)
+                              and picks[0][2] <= BOOKING_YIELD_URGENT_MIN)
+            if not urgent_shipped:
+                if deferred_out is not None:
+                    deferred_out.append(event_id)
+                print(f"capture_due {event_id}: deferred, booking active",
+                      file=sys.stderr)
+                continue
         if idx and pace_seconds and pace_seconds > 0:
             # Stagger requests; never pace past the tick deadline.
             wait = pace_seconds
@@ -1322,19 +1393,24 @@ def main(argv=None):
         return 0
     try:
         attempted = []
+        deferred_booking = []
         pace_kw = ({"pace_seconds": args.pace_seconds}
                    if args.pace_seconds else {})
         if args.dry_run:
             rows = capture_due(verdicts, now, window_min=args.window_min,
                                deadline=deadline, breaker=breaker,
                                fixtures=fixtures if fixtures else None,
-                               attempted_out=attempted, **pace_kw)
+                               attempted_out=attempted, **pace_kw,
+                               booking_check=lambda: booking_active(args.run_dir),
+                               deferred_out=deferred_booking)
             display_rows = [r for r in rows if _row_key(r) not in seen]
         else:
             rows = capture_due(verdicts, now, window_min=args.window_min,
                                deadline=deadline, breaker=breaker,
                                fixtures=fixtures if fixtures else None,
                                attempted_out=attempted, **pace_kw,
+                               booking_check=lambda: booking_active(args.run_dir),
+                               deferred_out=deferred_booking,
                                on_event_rows=_append_event_rows)
             # Safety net: the callback above is what makes the write
             # incremental (kill-safe), but the returned rows are still
@@ -1412,6 +1488,7 @@ def main(argv=None):
             "missed_event_ids": sorted(set(due_ids) - captured_ids),
             "breaker_skipped": breaker.skipped,
             "deadline_hit": time.monotonic() >= deadline,
+            "deferred_booking_event_ids": sorted(deferred_booking),
         })
         sweep_summary.maybe_finalize(args.run_dir, now=now)
     if args.dry_run or not display_rows:
