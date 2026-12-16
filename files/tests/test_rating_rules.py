@@ -37,21 +37,24 @@ LIVE = os.path.expanduser(
 #       no new use, verified by grep + scan.
 EXPECTED_LIVE_HITS = {
     "model_core.py": [],
-    "story_selector.py": [(1747, "league_position"),
-                          (1750, "league_position"),
-                          (3940, "league_position"),
-                          (3941, "league_position"),
-                          (3943, "league_position"),
-                          (3944, "league_position")],  # 14 Dec livescore wiring
+    "story_selector.py": [(1751, "league_position"),
+                          (1754, "league_position"),
+                          (4195, "league_position"),
+                          (4196, "league_position"),
+                          (4198, "league_position"),
+                          (4199, "league_position")],  # 14 Dec livescore wiring
                         # (d4ba4c4): position read into feats["livescore"]
-                        # (1747/1750) and cited in rationale only
-                        # (3940-3944); form_rating is the story signal,
+                        # (1751/1754) and cited in rationale only
+                        # (4195-4199); form_rating is the story signal,
                         # league_position never feeds a rating/probability.
                         # Verified by grep: no other league_position use
-                        # in story_selector.py. Re-pinned 16 Dec 2026:
-                        # +42 line shift above the rationale reads; same
-                        # four reads, verified line by line in live and
-                        # repo copies (identical files), no new use.
+                        # in story_selector.py. Re-pinned 16 Dec 2026
+                        # twice as main moved: first +42 above the
+                        # rationale reads, then the all-markets story
+                        # expansion shifted the livescore reads +4 and
+                        # the rationale reads to 4195-4199. Same six
+                        # reads, verified line by line in live and repo
+                        # copies (identical files), no new use.
     "goat_scoring.py": [],
     "goat_merge.py": [],
     "ne2_packet_adapter.py": [],
