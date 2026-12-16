@@ -10,7 +10,7 @@ const bundle = { date: '2026-12-16', picks: [
 ] };
 let clock = 10_000_000;
 const mk = (over = {}) => createChatAgent({
-  billing: { check: async () => ({ ok: true }) }, bundle, now: () => clock, secret: 'independent-review',
+  billing: { check: async () => ({ ok: true }) }, bundle, now: () => clock, secret: 'fake_not_a_real_test_secret',
   providers: { gemini: async () => ({ ok: true, text: 'Arsenal at 1.85.' }), deepseek: async () => ({ ok: true, text: 'Fallback.' }) },
   ...over,
 });
