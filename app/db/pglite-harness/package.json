@@ -1,0 +1,13 @@
+{
+  "name": "@goat-ai/db-pglite-harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Opt-in PGlite execution harness for app/db migrations. Not part of the zero-dependency default test suite.",
+  "scripts": {
+    "test": "node harness.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

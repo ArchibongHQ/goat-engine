@@ -34,8 +34,11 @@ pooling. `seeds/local_seed.sql` is fake and local only.
 Execution proof 16 Dec 2026: no system Postgres, Docker or Podman on
 this box, so 0001, 0002, seed, cross-user RLS checks per table,
 quota_spend idempotency and balance floor, fixture_lookup, rollback
-and re-apply ran on disposable PGlite (real Postgres, WASM) in /tmp,
-64/64 checks, plus a non-superuser owner simulation. That found and
+and re-apply run on PGlite (real Postgres, WASM), 70/70 checks, plus
+a non-superuser owner simulation. The harness is committed at
+`pglite-harness/harness.mjs` and is opt-in, so the default test suite
+stays zero-dependency. Run it with
+`cd app/db/pglite-harness && npm install && node harness.mjs`. That found and
 fixed four defects a superuser owner masks: quota_ledger had no
 INSERT policy for the SECURITY DEFINER owner, service write policies
 had no matching grants, goat_app membership was never granted to the
