@@ -27,8 +27,17 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ? { name, code, legs: slip?.legs ?? null, combinedOdds: slip?.combined_odds ?? null, status: 'booked', label: name === 'Lottery ticket' ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.' }
       : { name, code: null, legs: 0, combinedOdds: null, status: 'empty', label: 'Empty today: no clean legs qualified. Ships empty, never padded.' };
   });
+  const synthetic = codesJson.synthetic === true;
   return {
     date: codesJson.date, generatedAt: codesJson.generated_at_utc ?? null,
+    // Synthetic fixture codes stay labelled through signing and every
+    // read model, so no surface can present them as real bookable codes.
+    synthetic,
+    // Generic label only: a fixture label may name the codes, and the
+    // label reaches fenced tiers that must never see a code.
+    codeLabel: synthetic
+      ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
+      : null,
     categories, selections: structuredClone(selections),
     feelingLucky, earlyReport: earlyReport ?? { date: codesJson.date, note: 'Early report: first look before the full board.' },
   };
@@ -90,6 +99,10 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
   const fresh = board.date === today;
   const base = {
     tier, date: board.date,
+    synthetic: board.synthetic === true,
+    codeLabel: board.synthetic === true
+      ? (board.codeLabel ?? 'Synthetic fixture codes. Not real booking codes, not bookable.')
+      : null,
     freshness: fresh
       ? { state: 'fresh', label: `Board for ${board.date} (WAT).` }
       : { state: 'stale', label: `Stale: last verified board is ${board.date}, not today. Showing it labelled, never as today.` },
@@ -101,7 +114,11 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
       slips: [] };
   }
   const rm = { ...base, categories: structuredClone(board.categories),
-    slips: board.categories.filter((c) => c.code).map((c) => ({ name: c.name, code: c.code, legs: c.legs, label: c.label })),
+    slips: board.categories.filter((c) => c.code).map((c) => ({
+      name: c.name, code: c.code, legs: c.legs,
+      synthetic: board.synthetic === true,
+      label: board.synthetic === true ? `${c.label} Synthetic fixture code, not bookable.` : c.label,
+    })),
     selections: structuredClone(board.selections),
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;
@@ -220,6 +237,7 @@ export function telegramParity({ board, secretToken, killSwitch = { enabled: fal
       let reply;
       if (text.startsWith('/slips')) reply = rm.slips.length
         ? rm.slips.map((s) => `${s.name}: ${s.code} (${s.legs} legs)`).join('\n')
+          + (rm.synthetic ? `\n${rm.codeLabel}` : '')
         : 'No slip codes on your tier today. Clean categories ship empty, never padded.';
       else if (text.startsWith('/today')) reply = `${rm.freshness.label} ${rm.pick ? `Pick: ${rm.pick.pick}.` : `${rm.slips.length} booked slip(s).`}`;
       else if (text.startsWith('/lucky')) reply = rm.feelingLucky?.label ?? 'Feeling Lucky is not on your tier.';

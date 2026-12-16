@@ -115,7 +115,7 @@ test('tamper and replay on the synthetic board are rejected before billing or pr
 test('model prompt carries no synthetic codes', async () => {
   const prompts = [];
   const { bc } = setup({
-    providers: { gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try TEST40 today.' }; } },
+    providers: { gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Arsenal vs Chelsea at 1.85.' }; } },
   });
   const r = await bc.handle(msg('Arsenal football story market leg thoughts please', { tier: 'jjc' }));
   assert.equal(r.route, 'model');

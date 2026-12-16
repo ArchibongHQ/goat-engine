@@ -39,7 +39,7 @@ function setup(over = {}) {
   return { bc, calls };
 }
 const msg = (message, over = {}) => ({ userId: 'u1', tier: 'odogwu', message, enqueuedAtMs: CLOCK - 120_000, ...over });
-const CODES = ['KA5KXH', 'HVU50T', 'LUCKY1'];
+const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
 
 test('verified bundle feeds chat: template answer carries picks and tier slips, no model call', async () => {
   const { bc, calls } = setup();
@@ -48,8 +48,8 @@ test('verified bundle feeds chat: template answer carries picks and tier slips, 
   const r = await bc.handle(msg('show me today code'));
   assert.equal(r.route, 'template');
   assert.match(r.reply, /Arsenal vs Chelsea/);
-  assert.match(r.reply, /Lottery ticket: KA5KXH \(40 legs\)/);
-  assert.match(r.reply, /NONSENIOR: HVU50T \(1 legs\)/);
+  assert.match(r.reply, /Lottery ticket: TEST40 \(40 legs\)/);
+  assert.match(r.reply, /NONSENIOR: TEST01 \(1 legs\)/);
   assert.match(r.reply, /LUCKY1/);
   assert.equal(calls.gemini.length, 0);
 });
@@ -70,7 +70,7 @@ test('tampered, expired and replayed bundles are rejected before chat exists', a
   };
   const tampered = envelope();
   tampered.payload = structuredClone(tampered.payload);
-  tampered.payload.categories.find((c) => c.code === 'KA5KXH').code = 'HACKED';
+  tampered.payload.categories.find((c) => c.code === 'TEST40').code = 'HACKED';
   assert.throws(() => createBoardChat({ envelope: tampered, ...deps }), /fingerprint|signature/);
   assert.throws(() => createBoardChat({ envelope: envelope({ expiresAt: '2026-12-16T07:00:00Z' }), ...deps }), /expired/);
   const consumer = createBundleConsumer({ keyring });
@@ -115,7 +115,7 @@ test('tier fencing: Free Trial and unpaid and queued replies carry no codes', as
 test('jjc sees slips but not Feeling Lucky; obong-owo and odogwu see it', async () => {
   const { bc } = setup();
   const jjc = await bc.handle(msg('show me today code', { tier: 'jjc' }));
-  assert.match(jjc.reply, /KA5KXH/);
+  assert.match(jjc.reply, /TEST40/);
   assert.ok(!jjc.reply.includes('LUCKY1'));
   const obong = await bc.handle(msg('show me today code', { tier: 'obong-owo', userId: 'u2' }));
   assert.match(obong.reply, /LUCKY1/);
@@ -170,7 +170,7 @@ test('empty selections board stays honest: no invented pick, no empty confirm ca
   const empty = boardFromCodes(fixture, { selections: [] });
   const { bc } = setup({ envelope: envelope({ payload: empty }) });
   const codes = await bc.handle(msg('show me today code'));
-  assert.match(codes.reply, /KA5KXH/);
+  assert.match(codes.reply, /TEST40/);
   assert.match(codes.reply, /no picks|No pick/i);
   const explain = await bc.handle(msg('why this pick? explain', { userId: 'u9' }));
   assert.equal(explain.ok, false);

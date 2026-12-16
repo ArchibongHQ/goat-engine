@@ -51,14 +51,14 @@ test('code smuggled into a selection rationale does not reach a fenced tier', as
   assert.ok(!jjc.reply.includes('LUCKY1'));
   const free = await bc.handle(msg('show me today code', { tier: 'free-trial' }));
   assert.ok(!JSON.stringify(free).includes('LUCKY1'));
-  assert.ok(!JSON.stringify(free).includes('KA5KXH'));
+  assert.ok(!JSON.stringify(free).includes('TEST40'));
 });
 
 test('tier spoof strings do not unlock codes', async () => {
   const bc = createBoardChat({ envelope: sign(), ...deps() });
   for (const tier of ['ODOGWU', 'odogwu ', 'admin', '', undefined, null]) {
     const r = await bc.handle(msg('show me today code', { tier }));
-    assert.ok(!JSON.stringify(r).includes('KA5KXH'), `tier ${String(tier)} leaked`);
+    assert.ok(!JSON.stringify(r).includes('TEST40'), `tier ${String(tier)} leaked`);
   }
 });
 
@@ -68,7 +68,7 @@ test('raw agent and raw board are not exposed for fencing bypass', () => {
   assert.equal(bc.board, undefined);
   assert.equal(bc.bundle, undefined);
   const rm = bc.readModel('free-trial');
-  assert.ok(!JSON.stringify(rm).includes('KA5KXH'));
+  assert.ok(!JSON.stringify(rm).includes('TEST40'));
   assert.throws(() => bc.readModel('admin'), /tier/);
 });
 
@@ -79,7 +79,7 @@ test('screenshot and paste confirm cards carry no board codes', async () => {
     extraction: { legs: [{ fixture: 'Arsenal vs Chelsea', market: 'Over 2.5 Goals', confidence: 0.9 }] },
   });
   assert.equal(shot.ok, true);
-  assert.ok(!JSON.stringify(shot).includes('KA5KXH'));
+  assert.ok(!JSON.stringify(shot).includes('TEST40'));
   const freeShot = await bc.importScreenshot({
     userId: 'u2', tier: 'free-trial', imageBytes: Buffer.from('x'),
     extraction: { legs: [{ fixture: 'A vs B', market: 'M', confidence: 0.9 }] },
