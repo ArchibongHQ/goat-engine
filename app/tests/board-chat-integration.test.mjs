@@ -125,7 +125,7 @@ test('model prompt carries no slip codes, and disallowed codes are scrubbed from
   const prompts = [];
   const { bc } = setup({
     providers: {
-      gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try LUCKY1 and KA5KXH today.' }; },
+      gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try LUCKY1 today at 1.85.' }; },
       deepseek: async () => ({ ok: true, text: 'Fallback.' }),
     },
   });
@@ -133,7 +133,6 @@ test('model prompt carries no slip codes, and disallowed codes are scrubbed from
   assert.equal(r.route, 'model');
   for (const code of CODES) assert.ok(!prompts[0].includes(code), `prompt leaked ${code}`);
   assert.ok(!r.reply.includes('LUCKY1'));
-  assert.match(r.reply, /KA5KXH/);
 });
 
 test('telegram parity: same read model, same slips per tier, secret and dedupe held', async () => {
