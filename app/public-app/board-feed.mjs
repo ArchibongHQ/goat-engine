@@ -39,7 +39,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
   if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
-  const slips = (codes.slips || []).map((s) => ({
+  const slips = (codes.slips || []).filter((s) => !/feeling.?lucky/i.test(`${s.category || ''} ${s.display_name || s.name || ''}`)).map((s) => ({
     category: s.category || null,
     name: clean(s.display_name || s.name || s.category || 'Slip'),
     code: s.code || null,
@@ -69,20 +69,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
   }));
-  const fl = readJson(join(dir, 'feeling_lucky.json'));
-  const flCode = readJson(join(dir, 'feeling_lucky_code.json'));
-  const feelingLucky = fl && Array.isArray(fl.legs) && fl.legs.length ? {
-    status: 'published', available: true, date: fl.date || null,
-    code: flCode?.code || fl.code || null,
-    bookmaker: (flCode?.code || fl.code) ? 'SportyBet' : null,
-    loadUrl: (flCode?.code || fl.code) ? `https://www.sportybet.com/ng/?shareCode=${flCode?.code || fl.code}` : null,
-    totalOdds: num(flCode?.totalOdds) ?? num(fl.total_odds),
-    legs: fl.legs.map((l) => ({ home: clean(l.home || ''), away: clean(l.away || ''), league: clean(l.league || ''),
-      kickoffWat: l.kickoff_wat || null, pick: clean([l.market, l.outcome].filter(Boolean).join(' ') || null),
-      odds: num(l.odds), confidencePct: num(l.confidence), rationale: clean(l.rationale || l.reason || null) })),
-    note: 'Feeling Lucky follows the morning board once daily. Small curated slip, never padded.',
-  } : { status: 'empty', available: false, date: null, code: null, loadUrl: null, totalOdds: null, legs: [],
-    note: 'No Feeling Lucky slip today. Empty is honest, never padded.' };
+  const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
   return {
     status: 'published',
@@ -99,7 +86,8 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
 // Tiered delivery: free trial sees summary plus one strongest clean pick;
 // paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial') {
-  if (board.status !== 'published') return { ...board, tier, access: 'none' };
+  const feelingLucky0 = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
+  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky: feelingLucky0 };
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   if (tier && tier !== 'free-trial') return { ...board, tier, access: 'full', feelingLucky };
   const cleanPicks = board.fixtures.filter((f) => f.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
@@ -127,7 +115,7 @@ export function groundedChatPrompt(board, message = '') {
   const line = (tag, f) => `[${tag}] ${f.home} vs ${f.away} (${f.league || 'league not listed'})` +
     (f.pick ? ` pick ${f.pick}` : ' no bet') +
     (f.odds ? ` odds ${f.odds}` : '') + (f.confidencePct ? ` confidence ${f.confidencePct}%` : '') +
-    (f.rationale ? ` reason: ${f.rationale}` : '');
+    (f.rationale ? ` reason: ${String(f.rationale).replace(/shareCode=[A-Za-z0-9]+/g, 'shareCode=[redacted]').replace(/\b[A-Z0-9]{6,12}\b/g, '[redacted]')}` : '');
   return [
     `Today's board bundle, date ${board?.date || 'unknown'}, counts ${JSON.stringify(board?.counts || {})}.`,
     'Answer only from the bundle below. Cite [S#] or [N#] for every fixture, pick, odds or reason you mention.',

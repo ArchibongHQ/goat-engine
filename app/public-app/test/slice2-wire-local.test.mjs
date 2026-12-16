@@ -50,8 +50,7 @@ async function paidUser(base, email) {
 // Test-change-reason: Feeling Lucky WhatsApp-only hold supersedes in-app wiring; code never served in app.
 test('board bundle Feeling Lucky is WhatsApp only, code never served', () => {
   const b = loadBoard({ dir });
-  assert.equal(b.feelingLucky.code, 'FLK123');
-  assert.equal(b.feelingLucky.legs[0].home, 'Gimnastic Manresa CF');
+  assert.equal(b.feelingLucky.status, 'whatsapp_only'); assert.equal(b.feelingLucky.code, null); assert.equal(b.feelingLucky.legs.length, 0);
   const free = boardForTier(b, 'free-trial');
   assert.equal(free.feelingLucky.code, null);
   assert.equal(free.feelingLucky.status, 'whatsapp_only');

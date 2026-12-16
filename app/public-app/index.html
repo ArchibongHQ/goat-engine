@@ -127,7 +127,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'Queries today: '+m.queries.used+' of '+m.queries.limit+' (resets '+m.queries.resetsAt+')',
 'Conversions today: '+m.conversions.used+' of '+m.conversions.limit,
 'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
-'Feeling Lucky: '+(d.feelingLucky.available?d.feelingLucky.legs.length+' leg(s) @ '+d.feelingLucky.totalOdds+(d.feelingLucky.code?' code '+d.feelingLucky.code:' (code on paid plans)'):'none today'),
+'Feeling Lucky: WhatsApp only, sent once daily',
 'Telegram: '+(d.profile.telegram.linked?'linked':'not linked'),
 'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;

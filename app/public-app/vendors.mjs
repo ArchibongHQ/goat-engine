@@ -86,7 +86,8 @@ export function stripPersonalData(text = '') {
     // bank account and card numbers. Short runs (scores, odds
     // counts, years, fixture dates) survive.
     .replace(/\+?\d(?:[\s().-]*\d)+/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '[redacted]' : m))
-    .replace(/\b\d{9,}\b/g, '[redacted]');
+    .replace(/\b\d{9,}\b/g, '[redacted]')
+    .replace(/^\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s+here\b,?/gm, '[redacted]');
   return RESIDUAL_RISK.test(stripped) ? '[redacted]' : stripped;
 }
 
@@ -272,6 +273,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             if (reply) return { ok: true, mode: 'vendor', provider: 'gemini', reply };
             throw new Error('gemini_empty_reply');
           } catch (e) {
+            const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
+            if (status !== null && status < 500) throw e;
+            if (e?.message === 'gemini_empty_reply') throw e;
             if (!env.DEEPSEEK_API_KEY) throw e;
           }
         }
