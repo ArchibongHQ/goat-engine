@@ -9,7 +9,7 @@ the provider, and from nothing else.
 Run the tests from `app/`:
 
 ```bash
-node --test tests/payments-entitlement.test.mjs tests/payments-reviewer.test.mjs tests/payments-wiring.test.mjs
+node --test tests/payments-entitlement.test.mjs tests/payments-reviewer.test.mjs tests/payments-wiring.test.mjs tests/payments-persistence.test.mjs tests/payments-persistence-reviewer.test.mjs
 ```
 
 ## Tiers
@@ -58,9 +58,35 @@ The admin screens are a separate slice and call `issueConfirmCard`,
 - Receipts and VAT treatment: gated on registration and accountant
   sign-off. The how-billing screen says so plainly.
 - Bachs enablement: gated on written provider terms.
-- Persistence: state is in memory in this slice. The Neon schema
-  slice owns durable tables; the shapes here (checkouts, entitlements,
-  webhook events, audit) map onto them.
+- Neon tables: gated with the database slice. The store adapter seam
+  below is where they land; no live database is touched here.
+
+## Persistence seam
+
+`createPayments({ store })` takes a sync store adapter from
+`store.mjs`: `load()` returns the saved state or null, `save(state)`
+replaces it durably and atomically, and optional `lock(fn)` makes a
+reload, mutate, save cycle exclusive across processes. No store
+keeps the original in-memory behaviour exactly.
+
+Built adapters: `createMemoryStore()` (shared in-process state) and
+`createFileStore(path)` (localhost JSON file, temp file plus fsync
+plus rename, mkdir spin lock). The public app uses the file store
+only when `GOAT_PAYMENTS_STORE_PATH` is set.
+
+With a store, every outermost call reloads first and mutating calls
+save before returning. Entitlement, checkout state, webhook replay
+guard, mismatch queue, audit, quota use, confirm-card single-use,
+missed-board credits and disputes all survive a restart. Corrupt,
+tampered or vanished saved state fails closed with
+`payments_store_corrupt`; it never falls back to empty state.
+Concurrent duplicate webhooks across instances grant exactly once.
+
+The Neon adapter implements the same contract when the database
+slice opens: one row per collection entry (checkouts, entitlements,
+webhook events, mismatches, audit, usage, confirm cards, board
+credits, disputes), load as a snapshot read, save as one transaction,
+lock as a Postgres advisory lock. Callers do not change.
 
 ## Money rules
 
