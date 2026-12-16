@@ -55,7 +55,7 @@ are named, not smoothed over.
     built; any real leak is his revocation step, flagged at once.
 26. Full review across auth, secrets, data, inputs, files, payments,
     headers, packages: Verified for this pack scope, gaps named above.
-27. Test every fix and report: Verified locally. 20 ops-security tests
+27. Test every fix and report: Verified locally. 27 ops-security tests
     plus the package suite, this file is the report. CI on the exact
     head is blocked by GitHub billing, so CI green is not claimed.
 

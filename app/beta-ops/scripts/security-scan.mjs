@@ -29,7 +29,7 @@ const FIXTURE_ALLOWLIST = new Map(Object.entries({
   'liveproof-userdash/test/review.test.mjs': '68214a86c90756f976b5297d983358b8a43bdcbd23f47f2a2a51a92944bdaf4c',
   'qqueue/infra-obs/test/observability.test.mjs': 'f0436e6b36d4e7e4f5d97f2beab8df74e6539ac0d011613f8162e619adfbff84',
 }).map(([path, sha256]) => [path, { sha256, ...ALLOWLIST_META }]));
-const SOURCE = /\.(mjs|js|ts|tsx|jsx|json|md|yml|yaml|html|sql|sh|env|example|toml)$/;
+const SOURCE = /^Dockerfile$|\.(mjs|cjs|js|ts|mts|tsx|jsx|json|md|yml|yaml|html|css|svg|sql|sh|py|env|example|toml)$/;
 const CODE = /\.(mjs|js|ts|tsx|jsx)$/;
 const POLICY_LAYERS = [
   ['bot/', 'bot'],

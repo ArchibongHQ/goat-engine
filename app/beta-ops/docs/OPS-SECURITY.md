@@ -34,7 +34,7 @@ items name their owner at the end.
   secrets. Rotation itself is Peter's step in Secure Vault.
 - Q56 headers and no-secrets CI: `security-headers.mjs` validator plus
   `scripts/security-scan.mjs` in App CI, scanning app/ source across
-  .mjs/.js/.ts/.tsx/.jsx/.json/.md/.yml/.yaml/.html/.sql/.sh/.env files,
+  .mjs/.cjs/.js/.ts/.mts/.tsx/.jsx/.json/.md/.yml/.yaml/.html/.css/.svg/.sql/.sh/.py/.env files and Dockerfile,
   tests included, with a short named fixture allowlist in the script. Source maps go to Sentry only,
   never public. DAST prep is the local headers scan; a real DAST run
   against staging is gated on staging existing.

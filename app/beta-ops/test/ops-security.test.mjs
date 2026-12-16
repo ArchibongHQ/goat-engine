@@ -380,3 +380,16 @@ test('ops finding 7: queue bounds, prune, capped non-blocking backoff, lanes', a
   assert.deepEqual(seen, ['flaky', 'ready', 'flaky']);
   assert.ok(Date.now() - started < 1000, `elapsed ${Date.now() - started}`);
 });
+
+test('ops low 18: secret scan covers py, cjs, mts, css, svg and Dockerfile', () => {
+  const scan = readFileSync(new URL('../scripts/security-scan.mjs', import.meta.url), 'utf8');
+  const docs = readFileSync(new URL('../docs/OPS-SECURITY.md', import.meta.url), 'utf8');
+  const literal = scan.match(/const SOURCE = \/(.+)\/;/)[1];
+  const source = new RegExp(literal);
+  for (const name of ['tool.py', 'tool.cjs', 'tool.mts', 'styles.css', 'icon.svg', 'Dockerfile']) {
+    assert.ok(source.test(name), `scan must cover ${name}`);
+  }
+  for (const ext of ['.py', '.cjs', '.mts', '.css', '.svg', 'Dockerfile']) {
+    assert.ok(docs.includes(ext), `Q56 docs must list ${ext}`);
+  }
+});
