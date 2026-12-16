@@ -982,6 +982,14 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
         added.append(cand)
         seen_events.add(eid)
         seen_keys.add(_leg_key(cand))
+    # Rank order is the presentation contract (slip-build): a
+    # backfill leg appended at the end broke rank verification on
+    # 9 slips (16 Dec). Sort the final pairs by the category key.
+    if category is not None and _slip_builder_mod is not None:
+        _cat = next((c for c in (cfg or {}).get("categories") or []
+                     if c.get("name") == category), None)
+        legs = sorted(legs, key=lambda p: _slip_builder_mod
+                      .category_rank_key(_cat, p[0]))
     shortfall = None
     if floor is not None and not satisfied():
         shortfall = (
@@ -1013,6 +1021,11 @@ def backfill_leg_record(leg):
         "ranking_penalty_pts", "combined_score_labelled",
         "sourced_from", "c_hat", "confidence",
         "confidence_calibrated", "ev_value", "lb_ev",
+        # Push fields ride along: the clean floor is push-corrected
+        # (lb_ev + p_push >= -0.218), so a record without p_push
+        # reads below-floor even when the leg was admitted on the
+        # corrected basis (16 Dec hundred_odds -0.4225 + 0.2706).
+        "p_push", "p_push_pct", "p_draw", "implied_prob",
         "lb_chance", "evidence_verdict", "parity")}
 
 
@@ -1228,7 +1241,14 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
     kept, removed, record = _slip_gate_mod.enforce_post_backfill(
         category, pairs, requested, cfg)
     drops = [_gate_drop(leg, reason, name) for leg, reason in removed]
-    if others_by_category and (category == _slip_gate_mod.OVERLAP_SLIP or _slip_gate_mod.OVERLAP_SLIP in others_by_category):
+    # Overlap trims Defensible alone: enforce_overlap returns
+    # Defensible's kept legs, so running it while minting another
+    # slip replaced that slip's legs with Defensible's and the
+    # definition gate then emptied three_odds/goal_rush/Corners
+    # (16 Dec replacement board). Other slips' mint refill is
+    # judged by the checklist overlap recompute, never by
+    # rewriting them here.
+    if others_by_category and category == _slip_gate_mod.OVERLAP_SLIP:
         by_category = dict(others_by_category)
         by_category[category] = kept
         kept2, removed2 = _slip_gate_mod.enforce_overlap(
@@ -1990,12 +2010,42 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     protected = set(protected_canons or ())
     kept = {}
     for key, entry in existing.items():
-        canon = _canonical_slip_key(key, internal_by_name)
+        canon = ((entry or {}).get("category")
+                 or _canonical_slip_key(key, internal_by_name))
         new_key = new_by_canon.get(canon)
         if new_key is not None and key != new_key and canon not in protected:
             continue  # superseded alias for a re-booked slip
         kept[key] = entry
     return kept
+
+
+def _internal_by_name(slips, display_by_internal):
+    """Display/renamed name -> internal category for every slip.
+
+    Config display names resolve too, not only today's slips.json
+    names: a renamed slip ("1.83 odds") must supersede the stale
+    config-name entry ("3 odds") a previous booking merged in,
+    or the booking file holds both and checklist joins the stale
+    empty one (16 Dec slip-merge/book-verify FAIL)."""
+    out = {disp: internal for internal, disp
+           in (display_by_internal or {}).items()}
+    for slip in slips or []:
+        nm = slip.get("name") or "?"
+        out[nm] = slip.get("category") or out.get(nm, nm)
+    return out
+
+
+def _drop_stale_code_keys(codes, internal, disp, display_by_internal):
+    """Drop codes-map keys naming this category under another name.
+
+    A renamed booking ("2,169.46 odds") beside the stale config
+    key ("20,000 odds": "") made checklist read the config key
+    against the renamed booking entry (16 Dec book-verify)."""
+    config_disp = (display_by_internal or {}).get(internal)
+    for key in list(codes or {}):
+        if key != disp and key in (internal, config_disp):
+            del codes[key]
+    return codes
 
 
 def _display_name_for(log_key, total_odds, cfg, internal_by_name):
@@ -2386,11 +2436,8 @@ def main():
             display_by_internal = {}
         display_to_internal = {d: i for i, d in
                                display_by_internal.items()}
-        internal_by_name = {}
-        for slip in slips:
-            nm = slip.get("name") or "?"
-            internal_by_name[nm] = (slip.get("category")
-                                    or display_to_internal.get(nm, nm))
+        internal_by_name = _internal_by_name(
+            slips, display_by_internal)
         slips_by_name = {s.get("name"): s for s in slips}
         print(f"run date: {date} (from run folder); journal: {journal_path}")
         print(f"slips.json: {len(slips)} slips")
@@ -3380,6 +3427,8 @@ def main():
             internal = entry.get("category") or _internal_name_for(
                 name, internal_by_name)
             code = entry.get("code") or ""
+            _drop_stale_code_keys(merged_codes, internal, disp,
+                                  display_by_internal)
             if code:
                 merged_codes[disp] = code
             elif disp not in merged_codes:
