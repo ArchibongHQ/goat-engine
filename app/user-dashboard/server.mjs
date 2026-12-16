@@ -15,6 +15,10 @@ import {
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
 export function createApp({ now = () => Date.now(), env = process.env } = {}) {
+  // Data routes serve local placeholder state with no sign-in yet, so a
+  // production start would expose them unauthenticated. Fail closed
+  // until real auth is wired; local development is unchanged.
+  if (env.NODE_ENV === 'production') throw new Error('user-dashboard: auth is not wired, refusing to start in production');
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   const store = createDashboardStore({ now });
   const json = (res, code, body) => {

@@ -104,3 +104,17 @@ test('public /pricing serves signed out and matches /api/tiers prices', async ()
     assert.ok(!html.includes('\u2014'), 'no em dash');
   });
 });
+
+test('user-dashboard and backend refuse production start while auth is not wired', async () => {
+  const dash = await import('../user-dashboard/server.mjs');
+  const backend = await import('../backend/server.mjs');
+  assert.throws(() => dash.createApp({ env: { NODE_ENV: 'production' } }), /auth is not wired/);
+  assert.throws(() => backend.createApp({ env: { NODE_ENV: 'production' } }), /auth is not wired/);
+  // Local development stays unchanged.
+  await withServer(dash.createApp({ env: {} }), async (base) => {
+    assert.equal((await fetch(base + '/health')).status, 200);
+  });
+  await withServer(backend.createApp({ env: {} }), async (base) => {
+    assert.equal((await fetch(base + '/health')).status, 200);
+  });
+});

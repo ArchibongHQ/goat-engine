@@ -11,6 +11,10 @@ const json = (res, code, body) => {
 };
 
 export function createApp({ env = process.env } = {}) {
+  // Data routes have no sign-in yet, so a production start would expose
+  // them unauthenticated. Fail closed until real auth is wired; local
+  // development is unchanged.
+  if (env.NODE_ENV === 'production') throw new Error('backend: auth is not wired, refusing to start in production');
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   return createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
