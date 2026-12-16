@@ -91,6 +91,12 @@ class TestStoryAlignment(unittest.TestCase):
         v = self._verdict("1X2", "Away", "1x2")
         self.assertTrue(doctrine.story_aligned(cand, v))
 
+    def test_clean_sheet_no_side_never_aligned(self):
+        cand = {"family": "clean_sheet",
+                "market": "Home Team Clean Sheet", "outcome": "No"}
+        v = self._verdict("Handicap", "Home (-1)", "handicap_3way")
+        self.assertFalse(doctrine.story_aligned(cand, v))
+
     def test_clean_sheet_not_aligned_goals_story(self):
         cand = {"family": "clean_sheet",
                 "market": "Home Team Clean Sheet", "outcome": "Yes"}

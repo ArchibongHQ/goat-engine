@@ -204,6 +204,11 @@ def story_aligned(cand, verdict):
         sp_fam = family_of({"market": sp.get("market")})
     if not families_aligned(family_of(cand), sp_fam):
         return False
+    if family_of(cand) in ("clean_sheet", "win_to_nil") and \
+            str(cand.get("outcome") or "").strip().lower() in ("no", "n"):
+        # The No side is the opposite shape (opponent scores); it is
+        # never the dominant-side clean-sheet expression.
+        return False
     story_sides = _outcome_sides(sp.get("outcome"))
     cand_sides = _outcome_sides(cand_outcome)
     if not cand_sides:
