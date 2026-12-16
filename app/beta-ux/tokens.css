@@ -1,11 +1,11 @@
 /* GOAT beta design tokens Q88. Contrast pairs computed, ratio in comment. */
 :root{
-  --bg:#071009;            /* on text contrast 15.9:1 */
-  --surface:#0e1a11;       /* on text contrast 13.8:1 */
-  --text:#f2f7f2;          /* on bg contrast 15.9:1 */
-  --muted:#c4d8c6;         /* on bg contrast 11.2:1 */
-  --accent:#7ee787;        /* on bg contrast 9.8:1 */
-  --on-accent:#071009;     /* on accent contrast 9.8:1 */
+  --bg:#071009;            /* on text contrast 17.8:1 */
+  --surface:#0e1a11;       /* on text contrast 16.5:1 */
+  --text:#f2f7f2;          /* on bg contrast 17.8:1 */
+  --muted:#c4d8c6;         /* on bg contrast 12.9:1 */
+  --accent:#7ee787;        /* on bg contrast 12.6:1 */
+  --on-accent:#071009;     /* on accent contrast 12.6:1 */
   --border:#3a5a40;
   --target-min:44px;
   --radius:14px;
@@ -20,6 +20,8 @@ button{background:var(--accent);color:var(--on-accent);border:0;padding:.6rem 1r
 button.secondary{background:var(--surface);color:var(--text);border:1px solid var(--border)}
 input,select,textarea{background:var(--surface);color:var(--text);border:1px solid var(--border);padding:.6rem;width:100%}
 label{display:block;margin:.6rem 0}
+label:has(>input[type="checkbox"]){display:flex;align-items:center;gap:.6rem;min-height:var(--target-min);cursor:pointer}
+input[type="checkbox"]{width:1.5rem;height:1.5rem;min-height:1.5rem;flex:none;padding:0}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space);margin:.7rem 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.7rem}

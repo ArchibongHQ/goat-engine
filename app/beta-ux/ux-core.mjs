@@ -16,7 +16,7 @@ export const COUNTRIES = [
   { code: 'GB', name: 'United Kingdom', status: 'waitlist' },
   { code: 'US', name: 'United States', status: 'waitlist' },
 ];
-export const isCountryAllowed = (code) => COUNTRIES.some(c => c.code === code && c.status === 'open');
+export const isCountryAllowed = (code) => typeof code === 'string' && COUNTRIES.some(c => c.code === code.trim().toUpperCase() && c.status === 'open');
 
 export const CONSENT = [
   { id: 'age-18', label: 'I am 18 or older.', defaultChecked: false },
@@ -52,7 +52,7 @@ export const billingTrustCopy = () =>
   'your pass is active, you get a credit day.';
 
 export const pendingCopy = (secondsWaiting) => {
-  if (secondsWaiting < 120) return 'Confirming your payment. This usually takes under a minute. Do not pay again.';
+  if (Number.isFinite(secondsWaiting) && secondsWaiting >= 0 && secondsWaiting < 120) return 'Confirming your payment. This usually takes under a minute. Do not pay again.';
   return 'Still confirming your payment. This is not an error and you have not been charged twice. ' +
     'Keep your payment reference and check subscription again in a few minutes. ' +
     'If it stays pending, contact help with the reference.';
@@ -66,7 +66,7 @@ export const trialPick = ({ signedUpAt }) => ({
   body: 'Here is today strongest clean pick with its reasoning. No card needed to see it.',
 });
 
-export const shareCard = ({ pick }) => ({ pick, footer: 'Shared pick. No account data on this card. 18+. Picks can lose.' });
+export const shareCard = ({ pick }) => ({ pick: typeof pick === 'string' ? pick : String(pick?.label ?? 'Shared pick'), footer: 'Shared pick. No account data on this card. 18+. Picks can lose.' });
 
 export const claimsPolicy = () =>
   'Claims policy: we publish a number only with its date range, minimum sample, coverage, ' +
