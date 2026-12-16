@@ -2643,7 +2643,10 @@ def xg_truth_line(verdicts, run_dir=None):
                  if str(v.get("xg_kind") or "none").lower()
                  not in ("", "none", "apwin", "shadow", "apwin_shadow")
                  and str(v.get("xg_source") or "").lower() != "apwin")
-    line = "xG: engine xG %d/%d selections" % (engine, len(sels))
+    goals_only = len(sels) - engine
+    line = ("xG: engine xG %d/%d selections; goals-only on %d/%d "
+            "selections (no engine xG input, labelled goals-only)"
+            % (engine, len(sels), goals_only, len(sels)))
     cov = None
     try:
         with open(os.path.join(run_dir or BASE,
@@ -2665,12 +2668,81 @@ def xg_truth_line(verdicts, run_dir=None):
     return line
 
 
+def evidence_direction_monitor_line(verdicts):
+    """Items 8-9 board face monitor (16 Dec 2026 review).
+
+    One line, every board: SUPPORTED share, goals-only xG count,
+    opposite-favourite share of side-classifiable selections,
+    plus-line share of handicap selections (35% handicap cap
+    named), and every family share. Denominators always printed;
+    missing stamps read as unclassifiable, never as zero tilt.
+    Monitor only: no pick changes here, caps stay in slip build.
+    """
+    sels = [v for v in verdicts or [] if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"]
+    n = len(sels)
+    if not n:
+        return ("Evidence and direction monitor: 0 selections; "
+                "SUPPORTED, opposite-favourite, plus-line handicap "
+                "and family shares not applicable.")
+    try:
+        import direction_caps as _dc
+    except Exception:
+        _dc = None
+    supported = 0
+    classifiable = opposite = 0
+    handicap = plus = 0
+    families = Counter()
+    for v in sels:
+        audit = ((v.get("goal_verifier") or {})
+                 .get("evidence_audit") or {})
+        if audit.get("verdict") == "SUPPORTED":
+            supported += 1
+        families[v.get("market_family") or "unknown"] += 1
+        opp = v.get("opposite_favourite")
+        pl = v.get("plus_line")
+        cls_pl = None
+        if _dc is not None:
+            cls = _dc.classify(v)
+            if not isinstance(opp, bool):
+                opp = cls.get("opposite_favourite")
+            cls_pl = cls.get("plus_line")
+        if isinstance(opp, bool):
+            classifiable += 1
+            opposite += 1 if opp else 0
+        fam = str(v.get("market_family") or "").lower()
+        # A stamped plus_line=False on a totals pick is not a
+        # handicap leg; denominator is handicap selections only.
+        if "handicap" in fam or cls_pl is not None:
+            handicap += 1
+            plus += 1 if (pl if isinstance(pl, bool)
+                          else cls_pl) else 0
+    def share(a, b):
+        return "%.1f%%" % (100.0 * a / b) if b else "n/a"
+    fam_text = ", ".join(
+        "family %s %d/%d (%s)" % (fam, c, n, share(c, n))
+        for fam, c in sorted(families.items(), key=lambda kv: -kv[1]))
+    return (
+        "Evidence and direction monitor: SUPPORTED %d/%d (%s); %s; "
+        "opposite-favourite %d/%d (%s) of side-classifiable "
+        "selections; plus-line handicap %d/%d (%s) of handicap "
+        "selections (handicap cap 35%% per slip); %s. "
+        "Tilt is monitored, not proven: no direction rule change "
+        "until paired shadow bars clear."
+        % (supported, n, share(supported, n),
+           xg_truth_line(sels), opposite, classifiable,
+           share(opposite, classifiable), plus, handicap,
+           share(plus, handicap), fam_text))
+
+
 def ad_wiring_section(verdicts, slips, events, coverage=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
     pricing coverage table, and selection family distribution.
     Every block fail-open with a plain unavailable line."""
     parts = ["<h2 id='board-honesty'>Board honesty, eligibility and coverage</h2>"]
+    parts.append("<p>%s</p>" % esc(
+        evidence_direction_monitor_line(verdicts)))
     if data_honesty is not None:
         _r = data_honesty.board_rates(verdicts)
         parts.append(

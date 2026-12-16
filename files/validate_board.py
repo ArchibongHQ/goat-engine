@@ -527,6 +527,43 @@ def snapshot_coherence_violations(vs):
     return problems
 
 
+def evidence_floor_failures(verdicts):
+    """R33 evidence floors on the shipped artefact (items 8-9).
+
+    News delta must be zero when verified news rows are zero, and
+    any preview count stated in the rationale must equal the
+    previews_found field it was generated from. Returns failure
+    strings; empty means the floors hold.
+    """
+    fails = []
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        who = "%s v %s" % (v.get("home"), v.get("away"))
+        delta = v.get("news_delta_pts")
+        verified = v.get("news_rows_verified")
+        if isinstance(delta, (int, float)) and abs(delta) > 1e-9 \
+                and not verified:
+            fails.append(
+                "R33 evidence floor: news delta %s with zero "
+                "verified news rows: %s" % (delta, who))
+        rationale = str(v.get("rationale") or "")
+        stated = [int(x) for x in re.findall(
+            r"[Pp]reviews:?\s*\(?\s*(\d+)\s+found", rationale)]
+        stated += [int(x) for x in re.findall(
+            r"previews_found\s*=\s*(\d+)", rationale)]
+        stated += [int(x) for x in re.findall(
+            r"[Pp]reviews found:\s*(\d+)", rationale)]
+        field = v.get("previews_found")
+        if stated and isinstance(field, (int, float)) \
+                and any(x != int(field) for x in stated):
+            fails.append(
+                "R33 evidence floor: preview count in rationale %s "
+                "disagrees with previews_found %s: %s"
+                % (stated, field, who))
+    return fails
+
+
 def main():
     args = sys.argv[1:]
     # Positional form: verdicts.json [slips.json] [events.json]; flag form:
@@ -1173,6 +1210,9 @@ def main():
     except Exception as e:
         fail("R32 D-42 check unavailable (%s: %s): do not book"
              % (type(e).__name__, e))
+
+    for _msg in evidence_floor_failures(vs):
+        fail(_msg)
 
     # D-19 (10 Dec 2026): calibration freeze — a real board may only be
     # booked from a calibration map frozen before the day's price scrape.
