@@ -417,6 +417,33 @@ class TestBookVerify(ChecklistCase):
         self.assertEqual(items["slip-merge"]["status"], "PASS",
                          items["slip-merge"]["evidence"])
 
+    def test_stale_placeholder_beside_renamed_entry_slip_merge(self):
+        # 16 Dec 2026: booking file held BOTH the stale canonical
+        # placeholder ("3 odds", requested 0, unmatched []) and the
+        # renamed actual entry ("1.83 odds", category three_odds).
+        # slip-merge resolved the placeholder first and reported
+        # the slip legs vs unmatched [] as unaccounted, masking
+        # the actual entry whose shortfall is fully recorded.
+        leg = dict(self.vs[0])
+        other = dict(leg, eventId="sr:match:200", home="Other FC")
+        self.slips = {"three_odds": {"legs": [leg, other]}}
+        actual = self.booking_for(
+            [leg], requested=2,
+            unmatched=[{"eventId": "sr:match:200", "stage": "bind",
+                        "reason": "kickoff_too_close"}])
+        entry = actual["slips"]["top_10"]
+        entry["category"] = "three_odds"
+        self.booking = {"slips": {
+            "3 odds": {"code": None, "requested": 0, "booked": 0,
+                       "totalOdds": None, "booked_legs": [],
+                       "unmatched": [], "error": None,
+                       "category": "three_odds"},
+            "1.83 odds": entry}}
+        code, items = self.check()
+        self.assertEqual(items["slip-merge"]["status"], "WARN",
+                         items["slip-merge"]["evidence"])
+        self.assertIn("1/2 booked", items["slip-merge"]["evidence"])
+
     def test_unaccounted_shortfall_fails_slip_merge(self):
         # A slip leg that is neither booked nor unmatched is a merge failure:
         # the booking does not account for the board's slip.

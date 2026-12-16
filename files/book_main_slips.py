@@ -408,14 +408,25 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     thin pool-empty entry and must never displace the good early-pass
     record). Returns a new dict.
     """
+    def _canon(key, entry):
+        # Category is the identity when stamped: an achieved-odds
+        # key ("1.83 odds") resolves to no internal name, so keying
+        # on the name alone left the stale canonical placeholder
+        # ("3 odds", requested 0) beside the renamed entry
+        # (16 Dec 2026 slip-merge FAIL).
+        if isinstance(entry, dict) and entry.get("category"):
+            return entry["category"]
+        return _canonical_slip_key(key, internal_by_name)
+
     new_by_canon = {}
-    for name in new_names:
-        new_by_canon.setdefault(
-            _canonical_slip_key(name, internal_by_name), name)
+    _new_items = (new_names.items() if isinstance(new_names, dict)
+                  else ((n, None) for n in new_names))
+    for name, entry in _new_items:
+        new_by_canon.setdefault(_canon(name, entry), name)
     protected = set(protected_canons or ())
     kept = {}
     for key, entry in existing.items():
-        canon = _canonical_slip_key(key, internal_by_name)
+        canon = _canon(key, entry)
         new_key = new_by_canon.get(canon)
         if new_key is not None and key != new_key and canon not in protected:
             continue  # superseded alias for a re-booked slip

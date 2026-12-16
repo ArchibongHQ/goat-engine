@@ -2036,6 +2036,16 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     faithful carried record (F-244/F-259), so a thin alias IS
     superseded by it. Returns a new dict; the input is untouched.
     """
+    def _canon(key, entry):
+        # Category is the identity when stamped: an achieved-odds
+        # key ("1.83 odds") resolves to no internal name, so keying
+        # on the name alone left the stale canonical placeholder
+        # ("3 odds", requested 0) beside the renamed entry
+        # (16 Dec 2026 slip-merge FAIL).
+        if isinstance(entry, dict) and entry.get("category"):
+            return entry["category"]
+        return _canonical_slip_key(key, internal_by_name)
+
     new_by_canon = {}
     items = (new_names.items() if isinstance(new_names, dict)
              else ((name, None) for name in new_names))
