@@ -44,9 +44,24 @@ node --test --test-concurrency=1 test/*.test.mjs   # 17 tests
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
-- Chat: billing checked before AI; entitled tier drives the delay
-  (Free Trial none, JJC 60s, Obong Owo 10s, Odogwu instant). Model
-  answers plug in with the Gemini key at deploy.
+- Chat: sign-in required, tier from entitlement only. Billing, then
+  capability, then quota, then delay queue, then AI. Free Trial no
+  chat; JJC 60s, Obong Owo 10s, Odogwu instant; quotas Free 0+0,
+  JJC 10+1, Obong Owo 50+10, Odogwu 200+50 queries plus conversions
+  per Lagos day, charged at enqueue. Queued answers land at
+  `GET /api/chat/status?id=`, shared history at `/api/chat/history`.
+  Gemini primary, DeepSeek fallback with personal data stripped;
+  no live key means an honest labelled placeholder reply.
+- Telegram link: start from the web dashboard profile
+  (`POST /api/telegram/link-start`, 6-digit code, 10 minutes, stored
+  hashed, single use), bot confirms identity with `/link CODE`
+  showing account, plan and quotas. Same store, so account, plan,
+  quota and history are shared. Unlink and relink work; a Telegram
+  account already linked elsewhere is rejected. Webhook
+  `POST /api/telegram/webhook` checks the secret header, dedupes
+  update_id, and a kill switch (`GOAT_TELEGRAM_BOT_DISABLED=1`)
+  stops the bot without touching the web. Live still needs a bot
+  token and webhook secret through Secure Vault plus a public URL.
 
 ## Launch gates remaining
 

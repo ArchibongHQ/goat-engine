@@ -61,11 +61,13 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
           checkouts: db.data.checkouts.filter((c) => c.userId === userId),
           audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
         },
+        telegram: (() => { const l = (db.data.telegramLinks || []).find((x) => x.userId === userId); return l ? { linked: true, handle: l.handle, linkedAt: new Date(l.linkedAt).toISOString() } : { linked: false, handle: null }; })(),
+        chatHistory: (db.data.chatJobs || []).filter((j) => j.userId === userId).slice(-20).map((j) => ({ jobId: j.id, channel: j.channel, message: j.message, status: j.status, reply: j.reply, at: new Date(j.enqueuedAt).toISOString() })),
         settings: user.settings || { notifications: true, dailySpendLimitNaira: null },
         responsibleBetting: { paused: Boolean(user.paused), selfExcluded: Boolean(user.excluded) },
         help: {
           supportWindow: policy.support,
-          routes: ['In-app chat by tier', 'Email support (Resend at deploy)', 'Telegram parity at deploy'],
+          routes: ['In-app chat by tier', 'Email support (Resend at deploy)', 'Telegram linked account, same plan and quota'],
           note: 'Support drafts are prepared for human send. 18+. T & C apply.',
         },
       };

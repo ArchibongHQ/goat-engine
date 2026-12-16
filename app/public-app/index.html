@@ -36,6 +36,11 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <button onclick="exportData()">Export my data</button>
 <button onclick="deleteAccount()">Delete my account</button>
 <pre id="dashActionOut"></pre></div>
+<div class="card"><h3>Telegram link</h3>
+<p><small>Same account, plan, quota and chat history on web and Telegram. Start here, then send the code to the GOAT AI bot as /link CODE within 10 minutes. Local beta: the bot is simulated locally until deploy.</small></p>
+<pre id="tgOut">Not checked yet.</pre>
+<button onclick="tgStart()">Start Telegram linking</button>
+<button onclick="tgUnlink()">Unlink Telegram</button></div>
 <div class="card"><h3>Help</h3><p><small>Support window follows your tier: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, Free Trial no chat support. Ask in Chat, or check Daily Board, Challenge, Code Hub and Rewards above.</small></p></div></section>
 
 <section id="board"><h2>Daily Board</h2>
@@ -127,7 +132,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'Queries today: '+m.queries.used+' of '+m.queries.limit+' (resets '+m.queries.resetsAt+')',
 'Conversions today: '+m.conversions.used+' of '+m.conversions.limit,
 'Feeling Lucky: '+d.feelingLucky.note,
-'History: '+d.history.checkouts.length+' checkout(s)'].join('\n');
+'History: '+d.history.checkouts.length+' checkout(s)','Telegram: '+(d.telegram&&d.telegram.linked?('linked as '+d.telegram.handle):'not linked')].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 const b=await api('/api/board/slips',{headers:authHeaders()});
 const slips=(b.body.slips||[]).filter(s=>s.code);
@@ -142,7 +147,17 @@ $('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
 async function deleteAccount(){if(!confirm('Delete your account for good?'))return;
 const r=await api('/api/dashboard/account',{method:'DELETE',headers:authHeaders()});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
-async function sendChat(){const r=await api('/api/chat',{method:'POST',headers:authHeaders(),body:JSON.stringify({tier:$('tier').value,message:$('msg').value})});
-$('chatOut').textContent=JSON.stringify(r.body,null,2)}
+async function tgStart(){const r=await api('/api/telegram/link-start',{method:'POST',headers:authHeaders(),body:'{}'});
+$('tgOut').textContent=r.body.ok?('Send this to the GOAT AI bot within 10 minutes:\n/link '+r.body.linkCode+'\nThe bot will confirm your account, plan and quotas.'):JSON.stringify(r.body,null,2)}
+async function tgUnlink(){const r=await api('/api/telegram/unlink',{method:'POST',headers:authHeaders(),body:'{}'});
+$('tgOut').textContent=r.body.ok?'Telegram unlinked. You can relink any time.':JSON.stringify(r.body,null,2)}
+async function sendChat(){const r=await api('/api/chat',{method:'POST',headers:authHeaders(),body:JSON.stringify({message:$('msg').value})});
+const b=r.body;
+if(!b.ok){$('chatOut').textContent=b.reason==='tier_no_chat'?'Free Trial has no chat. Subscribe under Account to chat.':b.reason==='quota_exceeded'?'Daily quota reached. It resets at Lagos midnight.':JSON.stringify(b,null,2);return}
+if(b.status==='answered'){$('chatOut').textContent=b.reply;return}
+$('chatOut').textContent='Queued. Your plan delay is '+Math.ceil(b.waitMs/1000)+' seconds. Waiting for your answer...';
+const poll=async()=>{const s=await api('/api/chat/status?id='+b.jobId,{headers:authHeaders()});
+if(s.body.status==='answered'){$('chatOut').textContent=s.body.reply}else{setTimeout(poll,2000)}};
+setTimeout(poll,Math.min(b.waitMs+500,65000))}
 async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt}
 </script></body></html>

@@ -1,0 +1,228 @@
+// Shared chat and Telegram link service for the local beta. One store,
+// one entitlement lookup, one quota counter and one history for web
+// and Telegram, so parity is structural, not copied. Billing is
+// checked before any AI call. Tier delay queues the job; the reply is
+// produced only after the delay elapses. No live keys locally: the AI
+// adapter returns an honest placeholder and this service labels it.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
+import { lagosDayKey } from './dashboard.mjs';
+
+const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is configured in this local build, so no model answer was generated. Your billing, delay and quota checks passed for real.';
+const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
+const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export function createChatTelegram({ db, payments, vendors, now = () => Date.now() } = {}) {
+  db.data.usage = db.data.usage || [];
+  db.data.chatJobs = db.data.chatJobs || [];
+  db.data.telegramLinks = db.data.telegramLinks || [];
+  db.data.telegramLinkCodes = db.data.telegramLinkCodes || [];
+  db.data.telegramUpdates = db.data.telegramUpdates || [];
+
+  const usageFor = (userId) => {
+    const day = lagosDayKey(now());
+    let row = db.data.usage.find((x) => x.userId === userId && x.day === day);
+    if (!row) { row = { userId, day, queries: 0, conversions: 0 }; db.data.usage.push(row); }
+    return row;
+  };
+  const quotaView = (userId, tier) => {
+    const policy = getTierPolicy(tier);
+    const usage = usageFor(userId);
+    return {
+      queries: { used: usage.queries, limit: policy.quotas.queriesPerDay, remaining: Math.max(0, policy.quotas.queriesPerDay - usage.queries) },
+      conversions: { used: usage.conversions, limit: policy.quotas.conversionsPerDay, remaining: Math.max(0, policy.quotas.conversionsPerDay - usage.conversions) },
+    };
+  };
+  const publicJob = (job) => ({
+    ok: true, jobId: job.id, status: job.status, tier: job.tier, action: job.action,
+    channel: job.channel, waitMs: Math.max(0, job.releaseAt - now()),
+    releaseAt: new Date(job.releaseAt).toISOString(),
+    reply: job.reply, aiMode: job.aiMode, aiProvider: job.aiProvider,
+    quota: quotaView(job.userId, job.tier),
+  });
+
+  async function processDue() {
+    for (const job of db.data.chatJobs) {
+      if (job.status !== 'queued' || job.releaseAt > now()) continue;
+      job.status = 'processing';
+      try {
+        const ai = await vendors.ai.chat({ prompt: job.message });
+        job.aiMode = ai.mode; job.aiProvider = ai.provider || null;
+        job.reply = ai.reply || PLACEHOLDER_REPLY;
+      } catch (e) {
+        await vendors.errors.capture(e, { route: 'chat', jobId: job.id });
+        job.aiMode = 'vendor-error'; job.aiProvider = null;
+        job.reply = 'The AI provider could not be reached. No answer was generated. Please try again.';
+      }
+      job.status = 'answered'; job.answeredAt = now();
+      db.audit('chat.answered', { userId: job.userId, jobId: job.id, channel: job.channel }, now());
+    }
+    db.save();
+  }
+
+  // Billing first, then capability, then quota, then delay queue.
+  // The AI adapter is unreachable from every rejection path.
+  async function submitChat({ userId, message, action = 'chat', channel = 'web' } = {}) {
+    const entitlement = userId ? payments.entitlementFor(userId) : null;
+    const tier = entitlement ? entitlement.tier : 'free-trial';
+    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, quota: userId ? quotaView(userId, tier) : null });
+    if (!userId) return reject('auth_required');
+    if (!['chat', 'convert'].includes(action)) return reject('unknown_action');
+    if (!message || !String(message).trim()) return reject('message_required');
+    const policy = getTierPolicy(tier);
+    if (!policy.chat.enabled) return reject('tier_no_chat');
+    if (!entitlement) return reject('billing_not_verified');
+    if (action === 'convert' && !policy.capabilities.convert) return reject('capability_not_in_tier');
+    const usage = usageFor(userId);
+    const kind = action === 'convert' ? 'conversions' : 'queries';
+    const limit = action === 'convert' ? policy.quotas.conversionsPerDay : policy.quotas.queriesPerDay;
+    if (usage[kind] >= limit) return reject('quota_exceeded');
+    const t = now();
+    const gate = enforceDelay({ tier, action: 'chat', enqueuedAtMs: t, nowMs: t });
+    usage[kind] += 1; // charged at enqueue; conversions charge on any attempt
+    const job = {
+      id: `job_${randomBytes(8).toString('hex')}`, userId, tier, action, channel,
+      message: String(message).slice(0, 4000), enqueuedAt: t,
+      releaseAt: gate.releaseAtMs, status: 'queued', reply: null,
+      aiMode: 'not-called', aiProvider: null,
+    };
+    db.data.chatJobs.push(job);
+    db.audit('chat.queued', { userId, jobId: job.id, channel, action }, t);
+    db.save();
+    await processDue();
+    return { ...publicJob(job), entitled: true, gate };
+  }
+
+  async function jobStatus(userId, jobId) {
+    await processDue();
+    const job = db.data.chatJobs.find((j) => j.id === jobId && j.userId === userId);
+    return job ? publicJob(job) : { ok: false, reason: 'not_found' };
+  }
+
+  const history = (userId) => db.data.chatJobs
+    .filter((j) => j.userId === userId)
+    .slice(-50)
+    .map((j) => ({ jobId: j.id, channel: j.channel, action: j.action, message: j.message, status: j.status, reply: j.reply, at: new Date(j.enqueuedAt).toISOString() }));
+
+  // --- Telegram link (Q55 link flow, local) ---
+  const linkForUser = (userId) => db.data.telegramLinks.find((l) => l.userId === userId) || null;
+  const linkForTelegram = (telegramUserId) => db.data.telegramLinks.find((l) => String(l.telegramUserId) === String(telegramUserId)) || null;
+
+  function linkStart(userId) {
+    const existing = linkForUser(userId);
+    if (existing) return { ok: false, reason: 'already_linked', telegram: { linked: true, handle: existing.handle } };
+    const code = String(100000 + (randomBytes(3).readUIntBE(0, 3) % 900000));
+    db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c.userId !== userId);
+    const expiresAt = now() + 10 * 60e3;
+    db.data.telegramLinkCodes.push({ userId, codeHash: hashCode(code), expiresAt });
+    db.audit('telegram.link_started', { userId }, now());
+    db.save();
+    return {
+      ok: true, linkCode: code, expiresAt: new Date(expiresAt).toISOString(),
+      steps: ['Open the GOAT AI bot in Telegram.', `Send /link ${code} within 10 minutes.`, 'The bot confirms your account, plan and quotas.'],
+      note: 'Local beta: the bot is simulated locally until a bot token is set through Secure Vault at deploy.',
+    };
+  }
+
+  function identityText(userId) {
+    const user = db.data.users.find((u) => u.id === userId);
+    const entitlement = payments.entitlementFor(userId);
+    const tier = entitlement ? entitlement.tier : 'free-trial';
+    const q = quotaView(userId, tier);
+    return { user, tier, displayName: getTierPolicy(tier).displayName, quota: q };
+  }
+
+  function linkConfirm({ code, telegramUserId, handle } = {}) {
+    const given = hashCode(code || '');
+    const pending = db.data.telegramLinkCodes.find((c) => sameHash(c.codeHash, given));
+    if (!pending || now() > pending.expiresAt) {
+      if (pending) { db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending); db.save(); }
+      return { ok: false, reason: 'link_code_not_recognised_or_expired' };
+    }
+    const other = linkForTelegram(telegramUserId);
+    if (other && other.userId !== pending.userId) return { ok: false, reason: 'telegram_already_linked_to_different_account' };
+    const mine = linkForUser(pending.userId);
+    if (mine && String(mine.telegramUserId) !== String(telegramUserId)) return { ok: false, reason: 'account_already_linked_to_different_telegram' };
+    db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending);
+    const link = mine || { userId: pending.userId, telegramUserId: String(telegramUserId), handle: handle ? `@${String(handle).replace(/^@/, '')}` : null, linkedAt: now() };
+    if (!mine) db.data.telegramLinks.push(link);
+    db.audit('telegram.linked', { userId: pending.userId }, now());
+    db.save();
+    const id = identityText(pending.userId);
+    return { ok: true, userId: pending.userId, ...id, handle: link.handle };
+  }
+
+  function unlink(userId) {
+    const before = db.data.telegramLinks.length;
+    db.data.telegramLinks = db.data.telegramLinks.filter((l) => l.userId !== userId);
+    db.audit('telegram.unlinked', { userId }, now());
+    db.save();
+    return { ok: true, unlinked: db.data.telegramLinks.length < before };
+  }
+
+  function telegramStatus(userId) {
+    const link = linkForUser(userId);
+    return link
+      ? { linked: true, handle: link.handle, linkedAt: new Date(link.linkedAt).toISOString() }
+      : { linked: false, handle: null };
+  }
+
+  // --- Bot text dispatch (Q96 parity: same service, same words) ---
+  async function handleTelegramText({ telegramUserId, handle, text } = {}) {
+    const body = String(text || '').trim();
+    if (body.startsWith('/link')) {
+      const code = body.split(/\s+/)[1] || '';
+      const r = linkConfirm({ code, telegramUserId, handle });
+      if (!r.ok) {
+        return r.reason === 'telegram_already_linked_to_different_account'
+          ? 'This Telegram account is already linked to a different account. Unlink it there first, then try again.'
+          : 'That link code was not recognised or has expired. Start again from your web profile and send the new code within 10 minutes.';
+      }
+      return `Linked. Account ${r.user.email}, plan ${r.displayName}. Same account, plan, quota and history on web and Telegram. ${r.quota.queries.remaining} of ${r.quota.queries.limit} queries left today. 18+ only.`;
+    }
+    const link = linkForTelegram(telegramUserId);
+    if (body === '/start' || body === '/help') {
+      return 'Welcome to GOAT AI. Link your web account first: open your web profile, start Telegram linking, then send /link CODE here. Commands: /account, /history, /unlink, /help. 18+ only. Analysis is not a promise of winnings.';
+    }
+    if (!link) return 'This Telegram account is not linked yet. Open your web profile, start Telegram linking, then send /link CODE here.';
+    if (body === '/unlink') { unlink(link.userId); return 'Unlinked. This Telegram account no longer has access to your GOAT AI account. You can relink any time from your web profile.'; }
+    if (body === '/account') {
+      const id = identityText(link.userId);
+      return `Account ${id.user.email}, plan ${id.displayName}. ${id.quota.queries.remaining} of ${id.quota.queries.limit} queries left today, ${id.quota.conversions.remaining} of ${id.quota.conversions.limit} conversions left. Resets at Lagos midnight.`;
+    }
+    if (body === '/history') {
+      const rows = history(link.userId).slice(-5);
+      return rows.length ? rows.map((r) => `[${r.channel}] ${r.message}`).join('\n') : 'No chat history yet.';
+    }
+    if (body.startsWith('/status')) {
+      const st = await jobStatus(link.userId, body.split(/\s+/)[1] || '');
+      if (!st.ok) return 'That job was not found on your account.';
+      return st.status === 'answered' ? st.reply : `Still queued. Your plan delay releases it in ${Math.ceil(st.waitMs / 1000)} seconds. Send /status ${st.jobId} again after that.`;
+    }
+    const r = await submitChat({ userId: link.userId, message: body, channel: 'telegram' });
+    if (!r.ok) {
+      if (r.reason === 'quota_exceeded') return 'You have reached your plan quota for today. It resets at Lagos midnight. See /account.';
+      if (r.reason === 'tier_no_chat') return 'Free Trial has no chat. Subscribe on the web to chat here. See /account.';
+      return 'Chat is not available on your account right now. See /account.';
+    }
+    if (r.status === 'answered') return r.reply;
+    return `Queued. Your plan delay is ${Math.ceil(r.waitMs / 1000)} seconds. Send /status ${r.jobId} after that for your answer.`;
+  }
+
+  // --- Webhook (Q67, local): secret, dedupe, kill switch upstream ---
+  async function handleWebhookUpdate(update) {
+    const updateId = update?.update_id;
+    if (!Number.isInteger(updateId)) return { status: 400, action: 'rejected-no-update-id' };
+    if (db.data.telegramUpdates.includes(updateId)) return { status: 200, action: 'duplicate-ignored', updateId };
+    db.data.telegramUpdates.push(updateId);
+    if (db.data.telegramUpdates.length > 10000) db.data.telegramUpdates.splice(0, db.data.telegramUpdates.length - 10000);
+    db.save();
+    const msg = update.message || {};
+    const reply = await handleTelegramText({
+      telegramUserId: msg.from?.id, handle: msg.from?.username, text: msg.text || '',
+    });
+    return { status: 200, action: 'handled', updateId, reply };
+  }
+
+  return { submitChat, jobStatus, history, processDue, quotaView, linkStart, linkConfirm, unlink, telegramStatus, handleTelegramText, handleWebhookUpdate };
+}
