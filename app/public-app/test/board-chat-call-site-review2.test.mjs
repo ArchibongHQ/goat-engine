@@ -326,3 +326,44 @@ test('error leak: billing and provider failures return a generic error only', as
     assert.ok(!/TEST40|LUCKY1|secret-value|exploded/i.test(JSON.stringify(r.body)));
   } finally { await close(app); }
 });
+
+test('reconcile reviewer: false override beats env on and consumes no sequence', async () => {
+  const path = join(tmp(), 'sequence.json');
+  const shared = deps();
+  const off = createApp({
+    now: () => new Date(CLOCK), env: envOn(path), boardChatDeps: shared, boardChatEnabled: false,
+  });
+  const offBase = await serve(off);
+  try {
+    const r = await post(offBase, '/api/board-chat', { message: 'show me today code' });
+    assert.equal(r.status, 404, 'explicit false must beat an env flag set to on');
+  } finally { await close(off); }
+  assert.equal(existsSync(path), false, 'flag off composition consumed a sequence');
+  const on = createApp({ now: () => new Date(CLOCK), env: envOn(path), boardChatDeps: shared });
+  const onBase = await serve(on);
+  try {
+    const r = await post(onBase, '/api/board-chat', { message: 'show me today code' });
+    assert.equal(r.status, 200, 'same envelope still composes after the flag off pass');
+    assert.ok(!CODES.test(JSON.stringify(r.body)), 'anonymous caller stays fenced');
+  } finally { await close(on); }
+});
+
+test('reconcile reviewer: tier delay stamp is per user, never shared', async () => {
+  let clockMs = CLOCK;
+  const path = join(tmp(), 'sequence.json');
+  const app = createApp({ now: () => new Date(clockMs), env: envOn(path), boardChatDeps: deps() });
+  const base = await serve(app);
+  try {
+    const first = await paidToken(base, 'jjc', 'queue-first@example.com');
+    const queued = await post(base, '/api/board-chat', { message: 'show me today code' }, { token: first });
+    assert.equal(queued.body.route, 'queued');
+    clockMs += 61_000;
+    const second = await paidToken(base, 'jjc', 'queue-second@example.com');
+    const rider = await post(base, '/api/board-chat', { message: 'show me today code' }, { token: second });
+    assert.equal(rider.body.route, 'queued', 'second user rode the first user delay stamp');
+    assert.ok(!CODES.test(JSON.stringify(rider.body)));
+    const waited = await post(base, '/api/board-chat', { message: 'show me today code' }, { token: first });
+    assert.match(waited.body.reply, /TEST40/);
+    assert.match(waited.body.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/);
+  } finally { await close(app); }
+});

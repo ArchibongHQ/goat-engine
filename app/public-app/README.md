@@ -13,7 +13,7 @@ Frankfurt with Coolify or Dokploy, after the rebrand name is chosen.
 cd app/public-app
 node server.mjs                              # http://127.0.0.1:8788
 GOAT_LOCAL_DB=/tmp/goat-beta-db.json node server.mjs   # persistent local db
-node --test --test-concurrency=1 test/*.test.mjs   # 38 tests
+node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
 ```
 
 ## Beta ready locally
