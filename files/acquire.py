@@ -1260,6 +1260,14 @@ try:
                     note("football_data",
                          f"fd proof verification exited {_vp.returncode}")
             else:
+                # Issue #489: fail loudly, checklist-visible, never a
+                # quiet note. The missing proof file keeps acq-fd-proof
+                # at WARN/FAIL on the checklist face.
+                for _n in range(1, 7):
+                    print(f"FD-USE{_n}: FAIL - "
+                          "verify_football_data_uses.py not beside "
+                          "acquire.py; proof not emitted (issue #489)",
+                          flush=True)
                 note("football_data",
                      "verify_football_data_uses.py not beside acquire.py; "
                      "FD-USE proof lines not emitted")
