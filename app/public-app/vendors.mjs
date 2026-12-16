@@ -8,7 +8,6 @@
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
 import { vendorStatus } from './local-services.mjs';
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
-import { buildRlsTransaction } from '../db/src/rls.mjs';
 
 // Personal data must never reach the DeepSeek fallback. Structured
 // identifiers (emails in plain or obfuscated form, phone, national
@@ -59,7 +58,12 @@ export function stripPersonalData(text = '') {
   return RESIDUAL_RISK.test(stripped) ? '[redacted]' : stripped;
 }
 
-export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+// The database client is injected by a composition root outside
+// public-app (created in app/db). The web layer imports no db module
+// and owns no database adapter; without an injected client the
+// database stays a local placeholder and makes no network call, even
+// when DATABASE_URL is set.
+export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database } = {}) {
   const outbox = { emails: [], events: [], errors: [], objects: [], ai: [] };
   const call = async (url, { method = 'POST', headers = {}, body } = {}) => {
     const res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -91,28 +95,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       },
     },
 
-    database: {
-      // Neon SQL over HTTP. Migration and RLS proof are deploy steps.
-      // RLS batch: transaction-local context per statement set, so a
-      // pooled Neon connection cannot leak one user into the next.
-      async neonRlsQuery({ userId, role, statements } = {}) {
-        const batch = buildRlsTransaction({ userId, role, statements });
-        if (!env.DATABASE_URL) return placeholder('neon', { rows: [], statements: batch });
-        const host = new URL(env.DATABASE_URL).host;
-        const data = await call(`https://${host}/sql`, {
-          headers: { 'Neon-Connection-String': env.DATABASE_URL },
-          body: { queries: batch.map((st) => ({ query: st.sql, params: st.params })) },
-        });
-        return { ok: true, mode: 'vendor', rows: data.rows || [], results: data.results || [] };
-      },
-      async neonQuery(query, params = []) {
-        if (!env.DATABASE_URL) return placeholder('neon', { rows: [] });
-        const host = new URL(env.DATABASE_URL).host;
-        const data = await call(`https://${host}/sql`, {
-          headers: { 'Neon-Connection-String': env.DATABASE_URL }, body: { query, params },
-        });
-        return { ok: true, mode: 'vendor', rows: data.rows || [] };
-      },
+    database: database || {
+      async neonRlsQuery() { return placeholder('neon', { rows: [] }); },
+      async neonQuery() { return placeholder('neon', { rows: [] }); },
     },
 
     payments: {

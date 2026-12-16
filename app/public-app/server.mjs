@@ -25,7 +25,7 @@ export const PRICES = Object.freeze({
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, database = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const production = validateEnv(env).mode === 'production';
@@ -36,7 +36,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const challenge = createChallengeStore({ now });
   const codeHub = createCodeHub({ now: () => now().getTime() });
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
-  const vendors = createVendorClients({ env });
+  // Database client injected from outside public-app; see vendors.mjs.
+  const vendors = createVendorClients({ env, database });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime() });
   // P0: write routes take identity from the verified session only.
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
