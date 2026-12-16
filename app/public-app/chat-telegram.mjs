@@ -12,11 +12,12 @@ const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is config
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export function createChatTelegram({ db, payments, vendors, now = () => Date.now() } = {}) {
+export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator } = {}) {
   db.data.usage = db.data.usage || [];
   db.data.chatJobs = db.data.chatJobs || [];
   db.data.telegramLinks = db.data.telegramLinks || [];
   db.data.telegramLinkCodes = db.data.telegramLinkCodes || [];
+  db.data.telegramLinkAttempts = db.data.telegramLinkAttempts || [];
   db.data.telegramUpdates = db.data.telegramUpdates || [];
 
   const usageFor = (userId) => {
@@ -43,7 +44,19 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
 
   async function processDue() {
     for (const job of db.data.chatJobs) {
-      if (job.status !== 'queued' || job.releaseAt > now()) continue;
+      if (job.status !== 'queued') continue;
+      // Owner state is rechecked at release, not only at enqueue:
+      // exclusion or deletion after queueing cancels the job before
+      // any AI call; pause skips it until the account is active.
+      const owner = db.data.users.find((u) => u.id === job.userId) || null;
+      if (!owner || owner.excluded) {
+        job.status = 'cancelled'; job.reply = null;
+        job.aiMode = 'not-called'; job.aiProvider = null;
+        job.cancelledAt = now();
+        db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel }, now());
+        continue;
+      }
+      if (owner.paused || job.releaseAt > now()) continue;
       job.status = 'processing';
       try {
         const ai = await vendors.ai.chat({ prompt: job.message });
@@ -112,14 +125,64 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     .map((j) => ({ jobId: j.id, channel: j.channel, action: j.action, message: j.message, status: j.status, reply: j.reply, at: new Date(j.enqueuedAt).toISOString() }));
 
   // --- Telegram link (Q55 link flow, local) ---
-  const linkForUser = (userId) => db.data.telegramLinks.find((l) => l.userId === userId) || null;
-  const linkForTelegram = (telegramUserId) => db.data.telegramLinks.find((l) => String(l.telegramUserId) === String(telegramUserId)) || null;
+  const validTelegramId = (id) => (/^[1-9]\d*$/.test(String(id ?? '')) ? String(id) : null);
+  // Legacy reconcile: auth redeem used to write user.telegramId only,
+  // this service writes link rows. Materialise whichever side is
+  // missing so dashboard, bot and export read one truth. A link row
+  // wins a conflict; unlink clears both sides so nothing resurrects.
+  function syncLegacy() {
+    for (const user of db.data.users) {
+      const row = db.data.telegramLinks.find((l) => l.userId === user.id);
+      if (row) { user.telegramId = String(row.telegramUserId); continue; }
+      const legacyId = validTelegramId(user.telegramId);
+      if (legacyId && !db.data.telegramLinks.some((l) => String(l.telegramUserId) === legacyId)) {
+        db.data.telegramLinks.push({ userId: user.id, telegramUserId: legacyId, handle: null, linkedAt: null });
+      }
+    }
+  }
+  syncLegacy();
+  const linkForUser = (userId) => { syncLegacy(); return db.data.telegramLinks.find((l) => l.userId === userId) || null; };
+  const linkForTelegram = (telegramUserId) => { syncLegacy(); return db.data.telegramLinks.find((l) => String(l.telegramUserId) === String(telegramUserId)) || null; };
+  const pruneCodes = () => {
+    db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => now() <= c.expiresAt);
+  };
+  // Guessing lockout is per Telegram user, never per code: five wrong
+  // guesses in 10 minutes lock that Telegram account for 10 minutes.
+  // Nobody else pending code is touched.
+  const attemptRow = (telegramUserId) => {
+    db.data.telegramLinkAttempts = db.data.telegramLinkAttempts.filter(
+      (a) => now() - a.firstAt < 10 * 60e3 || a.lockedUntil > now());
+    return db.data.telegramLinkAttempts.find((a) => a.telegramUserId === telegramUserId) || null;
+  };
+  function recordLinkFailure(telegramUserId) {
+    let row = attemptRow(telegramUserId);
+    if (!row) {
+      row = { telegramUserId, failures: 0, firstAt: now(), lockedUntil: 0 };
+      db.data.telegramLinkAttempts.push(row);
+    }
+    row.failures += 1;
+    if (row.failures >= 5) row.lockedUntil = now() + 10 * 60e3;
+  }
 
   function linkStart(userId) {
+    const owner = db.data.users.find((u) => u.id === userId) || null;
+    if (!owner) return { ok: false, reason: 'account_not_found' };
+    if (owner.excluded) return { ok: false, reason: 'account_self_excluded' };
+    if (owner.paused) return { ok: false, reason: 'account_paused' };
     const existing = linkForUser(userId);
     if (existing) return { ok: false, reason: 'already_linked', telegram: { linked: true, handle: existing.handle } };
-    const code = String(100000 + (randomBytes(3).readUIntBE(0, 3) % 900000));
+    pruneCodes();
     db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c.userId !== userId);
+    // A code hash must be unique among pending codes, or confirming
+    // it could link the wrong account. Regenerate on collision.
+    let code = null;
+    for (let i = 0; i < 20 && !code; i++) {
+      const candidate = codeGenerator
+        ? String(codeGenerator())
+        : String(100000 + (randomBytes(3).readUIntBE(0, 3) % 900000));
+      if (!db.data.telegramLinkCodes.some((c) => sameHash(c.codeHash, hashCode(candidate)))) code = candidate;
+    }
+    if (!code) return { ok: false, reason: 'link_code_unavailable' };
     const expiresAt = now() + 10 * 60e3;
     db.data.telegramLinkCodes.push({ userId, codeHash: hashCode(code), expiresAt, attempts: 0 });
     db.audit('telegram.link_started', { userId }, now());
@@ -140,33 +203,38 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
   }
 
   function linkConfirm({ code, telegramUserId, handle } = {}) {
+    const tgId = validTelegramId(telegramUserId);
+    if (!tgId) return { ok: false, reason: 'missing_telegram_id' };
+    const locked = attemptRow(tgId);
+    if (locked && locked.lockedUntil > now()) {
+      return { ok: false, reason: 'link_code_locked', retryAfterMs: locked.lockedUntil - now() };
+    }
     const given = hashCode(code || '');
+    const expiredMatch = db.data.telegramLinkCodes.some(
+      (c) => now() > c.expiresAt && sameHash(c.codeHash, given));
+    pruneCodes();
     const pending = db.data.telegramLinkCodes.find((c) => sameHash(c.codeHash, given));
-    if (!pending || now() > pending.expiresAt) {
-      if (pending) {
-        db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending);
-      } else {
-        // A wrong guess names no code, so every pending code takes
-        // the attempt. Five wrong guesses invalidate a code, which
-        // caps guessing a 6-digit code inside its 10 minute life.
-        for (const c of db.data.telegramLinkCodes) c.attempts = (c.attempts || 0) + 1;
-        db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c.attempts < 5);
-      }
+    if (!pending) {
+      if (!expiredMatch) recordLinkFailure(tgId);
       db.save();
       return { ok: false, reason: 'link_code_not_recognised_or_expired' };
     }
-    if (!db.data.users.some((u) => u.id === pending.userId)) {
+    const owner = db.data.users.find((u) => u.id === pending.userId) || null;
+    if (!owner || owner.excluded) {
       db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending);
       db.save();
-      return { ok: false, reason: 'link_code_not_recognised_or_expired' };
+      return { ok: false, reason: owner ? 'account_self_excluded' : 'link_code_not_recognised_or_expired' };
     }
-    const other = linkForTelegram(telegramUserId);
+    if (owner.paused) return { ok: false, reason: 'account_paused' };
+    const other = linkForTelegram(tgId);
     if (other && other.userId !== pending.userId) return { ok: false, reason: 'telegram_already_linked_to_different_account' };
     const mine = linkForUser(pending.userId);
-    if (mine && String(mine.telegramUserId) !== String(telegramUserId)) return { ok: false, reason: 'account_already_linked_to_different_telegram' };
+    if (mine && String(mine.telegramUserId) !== tgId) return { ok: false, reason: 'account_already_linked_to_different_telegram' };
     db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending);
-    const link = mine || { userId: pending.userId, telegramUserId: String(telegramUserId), handle: handle ? `@${String(handle).replace(/^@/, '')}` : null, linkedAt: now() };
+    db.data.telegramLinkAttempts = db.data.telegramLinkAttempts.filter((a) => a.telegramUserId !== tgId);
+    const link = mine || { userId: pending.userId, telegramUserId: tgId, handle: handle ? `@${String(handle).replace(/^@/, '')}` : null, linkedAt: now() };
     if (!mine) db.data.telegramLinks.push(link);
+    owner.telegramId = tgId;
     db.audit('telegram.linked', { userId: pending.userId }, now());
     db.save();
     const id = identityText(pending.userId);
@@ -176,6 +244,8 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
   function unlink(userId) {
     const before = db.data.telegramLinks.length;
     db.data.telegramLinks = db.data.telegramLinks.filter((l) => l.userId !== userId);
+    const owner = db.data.users.find((u) => u.id === userId);
+    if (owner) owner.telegramId = null;
     db.audit('telegram.unlinked', { userId }, now());
     db.save();
     return { ok: true, unlinked: db.data.telegramLinks.length < before };
@@ -184,7 +254,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
   function telegramStatus(userId) {
     const link = linkForUser(userId);
     return link
-      ? { linked: true, handle: link.handle, linkedAt: new Date(link.linkedAt).toISOString() }
+      ? { linked: true, handle: link.handle, linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
       : { linked: false, handle: null };
   }
 
@@ -195,9 +265,13 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       const code = body.split(/\s+/)[1] || '';
       const r = linkConfirm({ code, telegramUserId, handle });
       if (!r.ok) {
-        return r.reason === 'telegram_already_linked_to_different_account'
-          ? 'This Telegram account is already linked to a different account. Unlink it there first, then try again.'
-          : 'That link code was not recognised or has expired. Start again from your web profile and send the new code within 10 minutes.';
+        if (r.reason === 'telegram_already_linked_to_different_account') {
+          return 'This Telegram account is already linked to a different account. Unlink it there first, then try again.';
+        }
+        if (r.reason === 'link_code_locked') {
+          return 'That link code was not recognised. Too many wrong attempts from this Telegram account, so linking is locked for 10 minutes. Wait, then start again from your web profile.';
+        }
+        return 'That link code was not recognised or has expired. Start again from your web profile and send the new code within 10 minutes.';
       }
       return `Linked. Account ${r.user.email}, plan ${r.displayName}. Same account, plan, quota and history on web and Telegram. ${r.quota.queries.remaining} of ${r.quota.queries.limit} queries left today. 18+ only.`;
     }
@@ -210,6 +284,11 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       return 'This Telegram account is not linked yet. Open your web profile, start Telegram linking, then send /link CODE here.';
     }
     if (body === '/unlink') { unlink(link.userId); return 'Unlinked. This Telegram account no longer has access to your GOAT AI account. You can relink any time from your web profile.'; }
+    // Paused or self-excluded owners get no account, history, status
+    // or chat reads here. Only /help and /unlink stay open.
+    const owner = db.data.users.find((u) => u.id === link.userId);
+    if (owner.excluded) return 'Your account is self-excluded, so account, history, status and chat are off here. No quota was used. Send /unlink to unlink this Telegram account, or /help for commands.';
+    if (owner.paused) return 'Your account is paused, so account, history, status and chat are off here. No quota was used. Send /unlink to unlink this Telegram account, or /help for commands.';
     if (body === '/account') {
       const id = identityText(link.userId);
       return `Account ${id.user.email}, plan ${id.displayName}. ${id.quota.queries.remaining} of ${id.quota.queries.limit} queries left today, ${id.quota.conversions.remaining} of ${id.quota.conversions.limit} conversions left. Resets at Lagos midnight.`;
