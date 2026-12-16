@@ -24,11 +24,11 @@ const board = boardFromCodes(fixture, {
 const keys = () => generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
 
-test('13 categories, empty clean honest, real 16 Dec codes only', () => {
+test('13 categories, empty clean honest, synthetic codes only', () => {
   assert.equal(CATEGORIES_13.length, 13);
   assert.equal(board.categories.length, 13);
   const booked = board.categories.filter(c => c.code);
-  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]), [['Lottery ticket', 'KA5KXH', 40], ['NONSENIOR', 'HVU50T', 1]]);
+  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]), [['Lottery ticket', 'TEST40', 40], ['NONSENIOR', 'TEST01', 1]]);
   for (const c of board.categories.filter(c => !c.code)) {
     assert.equal(c.status, 'empty');
     assert.match(c.label, /empty.*never padded/i);
@@ -80,9 +80,9 @@ test('tier fencing: Free Trial one pick, no codes; paid tiers fenced by report',
   const free = tierReadModel(board, 'free-trial', { now: '2026-12-16T08:00:00Z' });
   assert.equal(free.pick.pick, 'Over 1.5');
   assert.equal(free.slips.length, 0);
-  assert.ok(!JSON.stringify(free).includes('KA5KXH'));
+  assert.ok(!JSON.stringify(free).includes('TEST40'));
   const jjc = tierReadModel(board, 'jjc', { now: '2026-12-16T08:00:00Z' });
-  assert.ok(jjc.slips.some(s => s.code === 'KA5KXH'));
+  assert.ok(jjc.slips.some(s => s.code === 'TEST40'));
   assert.equal(jjc.feelingLucky, undefined);
   assert.equal(jjc.earlyReport, undefined);
   const od = tierReadModel(board, 'odogwu', { now: '2026-12-16T08:00:00Z' });
@@ -162,10 +162,10 @@ test('telegram parity contract, webhook dedupe, failure behaviour, whatsapp shap
   const tg = telegramParity({ board, secretToken: 's3cret-local', killSwitch: { enabled: false } });
   assert.equal(tg.webhook({ headers: {}, update: { update_id: 1, message: { chat: { id: 9 }, text: '/today' } }, tier: 'jjc' }).status, 401);
   const ok = tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 's3cret-local' }, update: { update_id: 2, message: { chat: { id: 9 }, text: '/slips' } }, tier: 'jjc' });
-  assert.match(ok.reply, /KA5KXH/);
+  assert.match(ok.reply, /TEST40/);
   assert.equal(tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 's3cret-local' }, update: { update_id: 2, message: { chat: { id: 9 }, text: '/slips' } }, tier: 'jjc' }).deduped, true);
   const free = tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 's3cret-local' }, update: { update_id: 3, message: { chat: { id: 9 }, text: '/slips' } }, tier: 'free-trial' });
-  assert.ok(!free.reply.includes('KA5KXH'));
+  assert.ok(!free.reply.includes('TEST40'));
   assert.deepEqual(tg.onSendFailure({ errorCode: 403 }), { unreachable: true, fallback: 'email', retry: false });
   const wa = whatsappAutoReply({ text: 'today' });
   assert.equal(wa.status, 'shape-only-gated'); assert.ok(wa.reply);

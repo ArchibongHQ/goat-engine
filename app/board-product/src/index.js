@@ -1,6 +1,7 @@
 // Board product wiring: local read models only. No engine delivery files,
-// no live bookmaker calls, no invented codes, winners or proof.
-// Real board input shape mirrors codes.json (13 categories, empty means empty).
+// no live bookmaker calls, no invented winners or proof. Fixture codes are
+// synthetic and labelled; real booking codes are never committed.
+// Board input shape mirrors codes.json (13 categories, empty means empty).
 import { createHash, sign, verify, timingSafeEqual } from 'node:crypto';
 import { canonicalJson } from '../../bundle-bridge/src/schema.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS } from '../../backend/challenge/index.js';

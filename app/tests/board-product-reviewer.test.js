@@ -30,5 +30,5 @@ test('reviewer: tier leak, free trial and jjc see no higher tier surfaces', () =
     assert.ok(!s.includes('earlyReport') && !s.includes('cornersShadow'), tier);
   }
   const free = JSON.stringify(tierReadModel(board, 'free-trial', { now: '2026-12-16T08:00:00Z' }));
-  assert.ok(!free.includes('KA5KXH') && !free.includes('HVU50T'));
+  assert.ok(!free.includes('TEST40') && !free.includes('TEST01'));
 });
