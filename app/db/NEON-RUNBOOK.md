@@ -1,17 +1,17 @@
-# Neon runbook — GOAT AI database (Frankfurt)
+# Neon runbook: GOAT AI database (Frankfurt)
 
 Project: `holy-waterfall-03633831`, AWS Europe Central 1 (Frankfurt),
-created 13 Dec 2026. Postgres only — no Better Auth, object storage,
+created 13 Dec 2026. Postgres only, no Better Auth, object storage,
 Functions, AI Gateway or Realtime (Clerk, R2 and direct model adapters
 cover those). Connection string lives in Secure Vault (`custom.neon`)
 only: never in chat, files, logs or code.
 
 ## Connection strings
 
-- `DATABASE_URL` — pooled string (host contains `-pooler`), used by the
+- `DATABASE_URL`: pooled string (host contains `-pooler`), used by the
   app at runtime. Serverless/app traffic must pool; free-tier compute
   autosuspends when idle, first query after idle pays a cold start.
-- `DATABASE_URL_DIRECT` — direct (non-pooled) string, used only for
+- `DATABASE_URL_DIRECT`: direct (non-pooled) string, used only for
   migrations. DDL through the pooler can fail or half-apply.
 - Both must carry `sslmode=require` and an `eu-central-1` host.
   `src/preflight.mjs` enforces shape before any connection attempt and
@@ -20,14 +20,14 @@ only: never in chat, files, logs or code.
 ## First migration (one-time, in order)
 
 1. In the Neon console, create a branch snapshot of `main` before
-   touching anything — that branch is the rollback.
+   touching anything; that branch is the rollback.
 2. Enable pgvector: `CREATE EXTENSION IF NOT EXISTS vector;`
    (migration 0001 also guards it, so a plain Postgres still migrates).
 3. Run migrations in filename order against the direct string:
    `psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 -f migrations/0001_schema_v1.sql`
    The SQL is transactional (BEGIN/COMMIT): a failure applies nothing.
 4. Seed nothing. No subscriber data, no payment fields, no test users
-   in the live database — money stays gated on counsel, company
+   in the live database; money stays gated on counsel, company
    registration and Paystack/Bachs approval.
 
 ## Verify after migrating
