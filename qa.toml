@@ -35,13 +35,18 @@ paths = ["files"]
 # Expansion rule: a surface joins paths only when cleaned to zero,
 # and no new prose file ships outside the scan. Slice C (15 Dec
 # 2026) added the clean app READMEs and the Slice C docs, all
-# already at zero. En dash coverage is proven by test, not claimed:
+# already at zero. Website surfaces joined 16 Dec 2026, all measured
+# zero first: web-home, public-app, user-dashboard and admin-ui HTML
+# and READMEs (app/web-home/SPENDA-PASS.md stays out, 1 banned hit).
+# En dash coverage is proven by test, not claimed:
 # files/tests/test_qa_gates_slice_c.py.
 enabled = true
 banned_patterns = ["\\u2014", "\\u2013"]
 paths = [
   "README.md",
   "AGENT-QA.md",
+  "docs/local-ci-gate.md",
+  "app/web-home/SPENDA-PASS.md",
   ".github/pull_request_template.md",
   ".qa/templates",
   "docs/qa-writing-scope-plan.md",
@@ -63,5 +68,14 @@ paths = [
   "app/packages/policy/README.md",
   "app/packages/tools/README.md",
   "app/packages/ui/README.md",
+  "app/web-home/index.html",
+  "app/web-home/README.md",
+  "app/web-home/MEASUREMENT.md",
+  "app/public-app/index.html",
+  "app/public-app/README.md",
+  "app/user-dashboard/index.html",
+  "app/user-dashboard/README.md",
+  "app/admin-ui/index.html",
+  "app/admin-ui/README.md",
 ]
 exclude = []
