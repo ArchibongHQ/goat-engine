@@ -47,4 +47,8 @@ and ToS clearance), live Telegram webhook deployment and WhatsApp send
 
 Tests: app/tests/board-product.test.js and
 app/tests/board-product-reviewer.test.js (tampered bundle, stale board
-label, tier leak). They run under the app CI npm test step.
+label, tier leak). They run under the app CI npm test step. A scanner
+(app/scripts/scan-fixture-codes.mjs, CI step plus
+app/tests/fixture-code-scan.test.js) rejects real-looking booking
+codes in fixtures, tests and READMEs, allows synthetic TEST40 and
+TEST01, and reports file and line only, never the code value.

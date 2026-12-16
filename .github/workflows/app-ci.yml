@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
+      - name: Fixture booking code scan
+        run: node scripts/scan-fixture-codes.mjs
       - name: Test
         run: npm test
       - name: Liveproof and P0 guard tests
