@@ -52,7 +52,7 @@ GATED (live wiring is not a false claim):
   * learned blend weight w_hat is recorded, never applied, while it
     is 0 / its CI includes 0 -- no forecasting-edge claim is allowed.
   * corners flag stays OFF and APWin stays unpromoted until their
-    R12 bars clear (paired Brier/log-loss CI, >=28 days, >=3,000
+    R12 bars clear (paired Brier/log-loss CI, >=7 scored days, >=3,000
     paired rows, family share <=35%, explicit owner approval).
   * NB corners / Dixon-Coles remain record-only probability spaces;
     nothing here makes a corners or DC-derived pick selectable.
@@ -522,13 +522,31 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         "note": "printed claim shrunk toward de-vigged market; "
                 "effective weight 0 while w-hat CI includes 0, so "
                 "no confidence above market is claimed"}
+    # Item 10/11: claims state is derived from the information
+    # test and the actual corners flag, never hardcoded. A passed
+    # flag without its bars recorded still blocks (fail closed).
+    _bars = info.get("r12_bars") or {}
+    _edge = bool(info.get("passed")) and all(
+        _bars.get(k) for k in ("days_met", "picks_met", "clv_met",
+                               "interval_met"))
+    _corners_on = str((os.environ if env is None else env).get(
+        "GOAT_BATCHC_CORNERS_NB", "")).strip().lower() in (
+            "1", "true", "yes")
+    _w_ci = (info.get("overall") or {}).get("w_ci")
     report["claims"] = {
-        "w_hat": w_hat, "w_hat_applied_live": False,
-        "edge_claim_allowed": False,
-        "note": "w_hat=0 / CI includes 0 on the settled sample: no "
-                "proven incremental information beyond the de-vigged "
-                "market price, no forecasting-edge claim. Corners "
-                "flag OFF; APWin unpromoted (R12 bars unmet)."}
+        "w_hat": w_hat, "w_ci": _w_ci,
+        "w_hat_applied_live": False,
+        "edge_claim_allowed": _edge,
+        "corners_flag_on": _corners_on,
+        "apwin_promoted": False,
+        "note": ("w_hat %s, CI %s: %s. Corners flag %s; APWin "
+                 "unpromoted (shadow only until its bars clear)."
+                 % (w_hat if w_hat is not None else "unknown",
+                    _w_ci if _w_ci else "unknown",
+                    "promotion bars clear" if _edge else
+                    "no forecasting-edge claim (bars unmet or "
+                    "unrecorded)",
+                    "ON" if _corners_on else "OFF"))}
     try:
         report["ledger"] = _ledger_status(run_dir, env)
     except Exception as exc:  # corrupt ledger must surface, not hide

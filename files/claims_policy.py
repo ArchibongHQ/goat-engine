@@ -14,6 +14,7 @@ import re
 MIN_N_PER_BIN = 300
 MIN_DAYS = 7
 MIN_CLV_COVERAGE = 0.80
+MIN_PAIRED_PICKS = 3000
 _PROFIT = re.compile(r"\bprofit(s|able|ability)?\b", re.IGNORECASE)
 
 
@@ -42,11 +43,30 @@ def check_claim(claim):
         if claim.get("used_as_gate"):
             v.append("ROI is never a promotion/claims gate")
     elif kind == "forecasting_edge":
-        # Narrowed by the incremental-information test result per tier/family;
-        # until that result exists for the claimed scope, no edge claim.
+        # Item 10 (16 Dec 2026): a passed flag alone never licenses
+        # an edge claim. The claim must carry its own bars for the
+        # claimed tier/family scope: >=7 scored days, >=3,000 paired
+        # picks, paired Brier/log-loss interval upper bound < 0 and
+        # >=80% CLV coverage. Missing numbers fail closed.
         if not claim.get("information_test_passed"):
             v.append("forecasting-edge claim needs a passed incremental-"
                      "information test for the claimed tier/family")
+        if (claim.get("days") or 0) < MIN_DAYS:
+            v.append(f"forecasting-edge claim needs >={MIN_DAYS} scored days")
+        if (claim.get("paired_picks") or 0) < MIN_PAIRED_PICKS:
+            v.append("forecasting-edge claim needs "
+                     f">={MIN_PAIRED_PICKS} paired picks")
+        upper = claim.get("paired_ci_upper")
+        if not isinstance(upper, (int, float)) or isinstance(upper, bool) \
+                or upper >= 0:
+            v.append("forecasting-edge claim needs paired interval "
+                     "upper bound < 0")
+        coverage = claim.get("clv_coverage", claim.get("coverage"))
+        if not isinstance(coverage, (int, float)) \
+                or isinstance(coverage, bool) \
+                or coverage < MIN_CLV_COVERAGE:
+            v.append("forecasting-edge claim needs "
+                     f">={MIN_CLV_COVERAGE:.0%} CLV coverage")
     else:
         v.append(f"unknown claim kind {kind!r}: add it to the policy first")
     return v

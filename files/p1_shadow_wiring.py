@@ -72,7 +72,7 @@ PROMOTION_BARS = {
                           "beats identity and market; owner approval",
     "p3_conditional_dependence": "diagnostic only; a fitted model needs "
                                  "its own hypothesis-registry entry + R12 bar",
-    "p3_learned_blend": "w_hat CI excluding 0 on >=28 days / >=3000 paired "
+    "p3_learned_blend": "w_hat CI excluding 0 on >=7 scored days / >=3000 paired "
                         "picks (R12) before any live blend; owner approval",
 }
 

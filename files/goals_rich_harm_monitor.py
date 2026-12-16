@@ -23,7 +23,7 @@ PREREG. Primary = pooled three_odds+goal_rush; per-category is
 secondary/descriptive. ROI is the monitored quantity here because
 the question is harm from a ranking change, not promotion; any
 promotion/doctrine decision still needs the R12 bar (paired
-Brier/log-loss day-clustered CI, >=28 days, >=3,000 paired picks).
+Brier/log-loss day-clustered CI, >=7 scored days, >=3,000 paired picks).
 """
 import hashlib
 import json
