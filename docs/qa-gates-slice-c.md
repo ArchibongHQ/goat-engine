@@ -109,3 +109,70 @@ directives need post-delivery artefacts such as the delivery
 completeness record; wiring it before delivery would withhold
 every board. It belongs in a post-delivery audit that supplies
 those artefacts.
+
+Adversarial review of Slice G (16 Dec 2026) found the gate still
+passed shapes it should refuse, and each now FAILs with a test:
+a register entry with no id, no status, no directive text, or
+malformed checks (the old code defaulted status to pending and
+crashed on a string check); a whitespace needle; a checklist
+fingerprint path holding null or a non-hash string (the register
+now checks verdicts and slips hashes as sha256 values); a
+json_path_equals with no equals value; a board artefact whose
+verdicts is not a list; a priority audit with the pool artefact
+missing or empty, which judged bypass against nothing; and
+Under legs carried by the market name (Both Halves Under Yes,
+GG/NG No), which the outcome-only check missed while R17 caught
+them. D-EVERY-FIXTURE-ANALYSED no longer rests on a count of one:
+board_verdicts_sound requires unique eventIds and SELECTION or
+NO_BET on every row. It still does not prove coverage against
+the fixture universe; that needs the universe artefact named in
+the wiring plan below, and the register must not claim more
+than the check proves. D-WRITING-SCAN now binds the scan's own
+output line, not the bare words prose clean anywhere in a file.
+
+## Post-delivery audit wiring plan
+
+The audit exists: files/post_delivery_audit.py. It assembles
+slips, board, checklist and pool from the run folder, computes
+delivery completeness fresh from the ledger and the current
+artefact fingerprints, runs the writing scan fresh, traces the
+register, and writes post_delivery_audit.json into the run
+folder. It never reads a saved completeness or scan report, so
+a stale file in the run folder cannot pass as proof.
+
+Wiring, in order, with the owner of each step:
+
+1. Slip builder emits pool.json, the eligible priority pool for
+   three_odds and goal_rush, beside slips.json. Owner: the
+   slip builder change. Until it lands, the audit FAILs the
+   goals-rich directive by name, because bypass cannot be
+   judged. That FAIL is the honest state, not a reason to
+   weaken the check or supply verdicts as a pretend pool.
+2. The daily pipeline close-out runs the audit after WhatsApp
+   and main-chat recording close and after the 06:05 health
+   check, and again after any revised board delivery:
+   python3 files/post_delivery_audit.py --run-dir <run>
+   --date <date>. Owner: the close-out agent named in the
+   daily cron body. The cron body change goes through
+   files/sync_saved_crons.py, dry run first, and the saved job
+   body is read back after applying; a disk copy alone does
+   not prove the scheduler changed.
+3. A FAIL alerts Peter in the delivery chat with the finding
+   lines and dispatches a fix agent. It never triggers a
+   resend, because delivery already happened; the correction
+   is a note, and the audit file stays as the record. A WARN
+   is reported with the board review, never silently dropped.
+4. Live sync copies post_delivery_audit.py,
+   directive_trace_gate.py, directive_trace_register.json,
+   delivery_ledger.py, pipeline_health.py, send_telegram.py,
+   send_document_telegram.py, send_late_added_telegram.py and
+   build_telegram_codes_message.py to the live files dir in
+   the same round as the merge, then a dry audit runs against
+   the latest delivered run folder. Merged is not live, and
+   live is not called: the first scheduled audit file in a
+   run folder is the proof the wiring fired.
+5. Coverage proof for D-EVERY-FIXTURE-ANALYSED joins when the
+   run folder carries a slim fixture universe artefact (event
+   ids only, streamed from events.json at acquire time). The
+   register check then compares verdict eventIds against that
+   set. Until then board_verdicts_sound is the named limit.

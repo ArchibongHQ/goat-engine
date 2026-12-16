@@ -254,7 +254,19 @@ def build(run_dir, date, old_code_specs=None):
         if isinstance(val, dict) and val.get("status") == "unbooked":
             unbooked.setdefault(disp, val.get("reason")
                                 or "no reason recorded")
+    def _refuse_stale_date(label, doc):
+        # Adversarial review (16 Dec 2026): codes.json was bound
+        # to the build date but slips, verdicts and the booking
+        # file were not, so a stale slips/verdicts pair under a
+        # fresh header printed yesterday's selections as today's.
+        doc_date = doc.get("date") if isinstance(doc, dict) else None
+        if doc_date and str(doc_date) != str(date):
+            raise SystemExit(
+                "%s is dated %s but the build date is %s; refusing "
+                "to build a mixed-date message"
+                % (label, doc_date, date))
     slips_raw = load_json(slips_path)
+    _refuse_stale_date("slips.json", slips_raw)
     slips_list = slips_raw.get("slips", []) if isinstance(
         slips_raw, dict) else slips_raw
     slips_by_name = {}
@@ -271,9 +283,11 @@ def build(run_dir, date, old_code_specs=None):
     booking = {}
     if os.path.exists(booking_path):
         booking_raw = load_json(booking_path)
+        _refuse_stale_date(os.path.basename(booking_path), booking_raw)
         if isinstance(booking_raw, dict):
             booking = booking_raw.get("slips", {}) or {}
     verdicts_data = load_json(verdicts_path)
+    _refuse_stale_date("verdicts.json", verdicts_data)
     verdicts = verdicts_list(verdicts_data)
 
     selections = [v for v in verdicts if v.get("verdict") == "SELECTION"]
@@ -403,10 +417,12 @@ def build(run_dir, date, old_code_specs=None):
             _values = set()
             for _src, _val in _sources:
                 if isinstance(_val, bool) \
-                        or not isinstance(_val, int) or _val < 0:
+                        or not isinstance(_val, int) or _val < 0 \
+                        or _val > 50 or (code and _val == 0):
                     raise SystemExit(
                         "%s booked leg count %r from %s is not a "
-                        "valid count; refusing" % (name, _val, _src))
+                        "valid count for a coded slip (1 to 50 "
+                        "legs); refusing" % (name, _val, _src))
                 _values.add(_val)
             if len(_values) > 1:
                 raise SystemExit(

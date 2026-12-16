@@ -136,6 +136,7 @@ class DeliverValidationTest(unittest.TestCase):
             "report.html": "report.html",
             "all_fixtures_withheld":
                 f"all_fixtures_withheld_{DATE}.txt",
+            "all_fixtures": f"all_fixtures_{DATE}.html",
         }[artifact]
         path = os.path.join(self.run, source)
         with open(path, "w") as f:

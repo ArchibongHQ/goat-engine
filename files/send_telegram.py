@@ -459,14 +459,18 @@ def validate_artifact_family(artifact, filename):
     different artefact family from the file actually sent. A
     withheld page labelled report.html, or a feeling-lucky text
     labelled codes_text, would satisfy completeness for a board
-    artefact that never went out. Unclassifiable names stay
-    allowed; only a known mismatch refuses, before any ledger
-    write or network call."""
+    artefact that never went out. When either side names a known
+    board family, both sides must name the same family: a board
+    label over an unclassifiable file, and a correction label over
+    a board file, both refuse. Two unclassifiable names (a
+    withheld page, a late-added text) stay allowed. Refusal is
+    before any ledger write or network call."""
     label = str(artifact or "")
     base = os.path.basename(str(filename or ""))
     label_family = dl.artifact_family(label)
     file_family = dl.artifact_family(base)
-    if label_family and file_family and label_family != file_family:
+    if (label_family or file_family) \
+            and label_family != file_family:
         raise TelegramError(
             "--artifact %r is family %s but file %r is family %s; "
             "refusing to mislabel the delivery"

@@ -120,7 +120,35 @@ class DeliveryFingerprintTest(unittest.TestCase):
         self.assertIsNone(wanted[("telegram", "codes")])
         self.assertIsNone(wanted[("main", "report")])
 
-    def test_main_codes_accepts_any_package_candidate(self):
+    def test_latest_sent_uses_absolute_time_and_attempt(self):
+        # A mismatched re-send later in absolute time but with a
+        # smaller local-time string must not hide behind the older
+        # matching send; same-timestamp ties break by attempt.
+        book = led(
+            entry("codes_text", sha=GOOD,
+                  when="2026-12-16T05:00:00+00:00"),
+            entry("codes_text", sha=BAD,
+                  when="2026-12-16T04:30:00-01:00", attempt=2),
+            entry("report.html"), entry("all_fixtures"))
+        r = self.completeness(book, {"codes": GOOD, "report": GOOD,
+                                     "all_fixtures": GOOD})
+        self.assertFalse(r["ok"], r)
+        book = led(
+            entry("codes_text", sha=GOOD, when=FRESH, attempt=2),
+            entry("codes_text", sha=BAD, when=FRESH, attempt=10),
+            entry("report.html"), entry("all_fixtures"))
+        r = self.completeness(book, {"codes": GOOD, "report": GOOD,
+                                     "all_fixtures": GOOD})
+        self.assertFalse(r["ok"], r)
+
+    def test_withheld_notice_does_not_hide_fingerprint_mismatch(self):
+        book = led(entry("withheld.html", sha=BAD),
+                   entry("codes_text", sha=BAD))
+        r = ledger.delivery_completeness(
+            book, DATE, expected_fingerprints={"codes": GOOD})
+        self.assertFalse(r["ok"], r)
+
+    def test_main_codes_binds_first_package_candidate_only(self):
         with tempfile.TemporaryDirectory() as td:
             hashes = {}
             for name in ("main_chat_fresh_board_delivery.txt",
@@ -130,6 +158,8 @@ class DeliveryFingerprintTest(unittest.TestCase):
                     fh.write(data)
                 hashes[name] = hashlib.sha256(data).hexdigest()
             wanted = health._expected_fingerprints(td, DATE)
+            # The fresh package exists, so the stale package hash
+            # must not satisfy codes: one canonical candidate.
             second = hashes["main_chat_board_delivery.txt"]
             book = led(
                 entry("codes_text", chat="main:1", sha=second,
@@ -144,7 +174,7 @@ class DeliveryFingerprintTest(unittest.TestCase):
                 book, DATE, board_generated_at=BOARD_AT,
                 expected_channel_kinds=["main"],
                 expected_fingerprints=wanted)
-        self.assertTrue(r["ok"], r["missing"])
+        self.assertFalse(r["ok"], r["missing"])
 
 
 def write_run(td, codes_date=DATE, booked=None, codes_legs=None,
@@ -220,6 +250,39 @@ class TelegramLegCountFilenameTest(unittest.TestCase):
             text = builder.build(run, DATE)
         self.assertIn("2/3 legs", text)
 
+    def test_stale_artefact_dates_refuse(self):
+        for fname, mutate in (
+                ("slips.json", lambda d: d.update(date="2026-12-15")),
+                ("verdicts.json",
+                 lambda d: d.update(date="2026-12-15"))):
+            with tempfile.TemporaryDirectory() as td:
+                run = write_run(td, booked=2, codes_legs=2)
+                path = os.path.join(run, fname)
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                mutate(doc)
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+                with self.assertRaises(SystemExit, msg=fname):
+                    builder.build(run, DATE)
+        with tempfile.TemporaryDirectory() as td:
+            run = write_run(td, booked=2, codes_legs=2)
+            path = os.path.join(run, "booking_%s.json" % DATE)
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            doc["date"] = "2026-12-15"
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+            with self.assertRaises(SystemExit):
+                builder.build(run, DATE)
+
+    def test_impossible_booked_leg_counts_refuse(self):
+        for legs in (0, 51):
+            with tempfile.TemporaryDirectory() as td:
+                run = write_run(td, booked=legs, codes_legs=legs)
+                with self.assertRaises(SystemExit, msg=str(legs)):
+                    builder.build(run, DATE)
+
     def test_artifact_family_mismatch_refused(self):
         send = load("send_telegram")
         with self.assertRaises(send.TelegramError):
@@ -234,10 +297,26 @@ class TelegramLegCountFilenameTest(unittest.TestCase):
             "codes_text", "telegram_codes_message.txt")
         send.validate_artifact_family(
             "all_fixtures", "all_fixtures_%s.html" % DATE)
+        # A known board label over an unclassifiable or differently
+        # classified file refuses; display names classify.
+        with self.assertRaises(send.TelegramError):
+            send.validate_artifact_family(
+                "report.html", "telegram_codes_message.txt")
+        with self.assertRaises(send.TelegramError):
+            send.validate_artifact_family("codes_text", "notes.txt")
+        with self.assertRaises(send.TelegramError):
+            send.validate_artifact_family("correction", "report.html")
+        send.validate_artifact_family(
+            "all_fixtures",
+            "G.O.A.T. All Fixtures - Wednesday - 16-12-2026.html")
+        send.validate_artifact_family(
+            "report.html",
+            "G.O.A.T. Punter Report - Wednesday - 16-12-2026.html")
 
 
 def directive(check, status="live", did="D-TEST"):
     return {"directives": [{"id": did, "status": status,
+                            "directive": "test directive",
                             "artefact_checks": [check]}]}
 
 
@@ -250,8 +329,10 @@ class DirectiveTraceRegisterTest(unittest.TestCase):
     def test_duplicate_ids_fail(self):
         check = {"kind": "artefact_present", "artefact": "board"}
         register = {"directives": [
-            {"id": "D-X", "status": "live", "artefact_checks": [check]},
-            {"id": "D-X", "status": "live", "artefact_checks": [check]}]}
+            {"id": "D-X", "status": "live", "directive": "x",
+             "artefact_checks": [check]},
+            {"id": "D-X", "status": "live", "directive": "x",
+             "artefact_checks": [check]}]}
         r = gate.trace(register, {"board": {"verdicts": [1]}})
         self.assertEqual(r["verdict"], "FAIL", r)
 
@@ -282,6 +363,97 @@ class DirectiveTraceRegisterTest(unittest.TestCase):
                 r = gate.trace(directive(check), artefacts)
                 self.assertEqual(r["verdict"], "FAIL", r)
 
+    def test_malformed_register_entries_fail_not_crash(self):
+        check = {"kind": "artefact_present", "artefact": "board"}
+        registers = [
+            {"directives": [{"status": "live",
+                             "directive": "x",
+                             "artefact_checks": [check]}]},
+            {"directives": [{"id": "D-X", "directive": "x",
+                             "artefact_checks": [check]}]},
+            {"directives": [{"id": "D-X", "status": "live",
+                             "artefact_checks": [check]}]},
+            {"directives": [{"id": "D-X", "status": "live",
+                             "directive": "x",
+                             "artefact_checks": ["x"]}]},
+            {"directives": [{"id": "D-X", "status": "live",
+                             "directive": "x",
+                             "artefact_checks": "x"}]},
+            {"directives": [{"id": "D-X", "status": "live",
+                             "directive": "x",
+                             "artefact_checks": [
+                                 {"kind": "artefact_present"}]}]},
+        ]
+        for register in registers:
+            with self.subTest(register=register):
+                r = gate.trace(register, {"board": {"x": 1}})
+                self.assertEqual(r["verdict"], "FAIL", r)
+
+    def test_more_vacuous_checks_fail(self):
+        cases = [
+            ({"kind": "text_contains", "artefact": "r",
+              "contains": " "}, {"r": "a b"}),
+            ({"kind": "json_path_sha256", "artefact": "b",
+              "path": "a.sha"}, {"b": {"a": {"sha": None}}}),
+            ({"kind": "json_path_sha256", "artefact": "b",
+              "path": "a.sha"}, {"b": {"a": {"sha": "xyz"}}}),
+            ({"kind": "json_path_equals", "artefact": "b",
+              "path": "ok"}, {"b": {"ok": None}}),
+            ({"kind": "artefact_count_at_least", "artefact": "b",
+              "count": 1}, {"b": {"verdicts": "nope", "x": 1}}),
+            ({"kind": "artefact_count_at_least", "artefact": "b",
+              "count": True}, {"b": [1]}),
+            ({"kind": "slip_priority_audit", "artefact": "s",
+              "pool_artefact": "pool"},
+             {"s": {"slips": []}}),
+            ({"kind": "slip_priority_audit", "artefact": "s",
+              "pool_artefact": "pool"},
+             {"s": {"slips": []}, "pool": []}),
+            ({"kind": "board_verdicts_sound", "artefact": "b"},
+             {"b": {"verdicts": [{"eventId": "1",
+                                  "verdict": "SELECTION"},
+                                 {"eventId": "1",
+                                  "verdict": "NO_BET"}]}}),
+        ]
+        for check, artefacts in cases:
+            with self.subTest(check=check):
+                reg = {"directives": [{
+                    "id": "D-X", "status": "live", "directive": "x",
+                    "artefact_checks": [check]}]}
+                r = gate.trace(reg, artefacts)
+                self.assertEqual(r["verdict"], "FAIL", r)
+
+    def test_under_market_forms_detected(self):
+        slips = {"slips": [{"name": "3 odds", "legs": [
+            {"eventId": "1", "market": "Both Halves Under 1.5",
+             "outcome": "Yes"},
+            {"eventId": "2", "market": "GG/NG", "outcome": "No"}]}]}
+        reg = {"directives": [{
+            "id": "D-X", "status": "live", "directive": "x",
+            "artefact_checks": [{"kind": "no_under_legs",
+                                 "artefact": "s"}]}]}
+        self.assertEqual(gate.trace(reg, {"s": slips})["verdict"],
+                         "FAIL")
+
+    def test_register_entries_are_strengthened(self):
+        with open(os.path.join(FILES, "directive_trace_register.json"),
+                  encoding="utf-8") as fh:
+            register = json.load(fh)
+        by_id = {d["id"]: d for d in register["directives"]}
+        checklist = by_id["D-CHECKLIST-WITHHOLD-2026-12-15"]
+        kinds = {(c["kind"], c.get("path"))
+                 for c in checklist["artefact_checks"]}
+        self.assertIn(("json_path_sha256",
+                       "board_fingerprint.verdicts.sha256"), kinds)
+        self.assertIn(("json_path_sha256",
+                       "board_fingerprint.slips.sha256"), kinds)
+        writing = by_id["D-WRITING-SCAN"]["artefact_checks"][0]
+        self.assertEqual(writing["contains"],
+                         "writing-scan: prose clean")
+        every = by_id["D-EVERY-FIXTURE-ANALYSED"]["artefact_checks"]
+        self.assertIn("board_verdicts_sound",
+                      {c["kind"] for c in every})
+
     def test_under_outcome_forms_detected(self):
         slips = {"slips": [{"name": "3 odds", "legs": [
             {"eventId": "1", "outcome": "Under_2.5"},
@@ -293,3 +465,36 @@ class DirectiveTraceRegisterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class PostDeliveryAuditTest(unittest.TestCase):
+    def test_missing_artefacts_fail_by_name_and_write_audit(self):
+        audit_mod = load("post_delivery_audit")
+        with tempfile.TemporaryDirectory() as td:
+            run = os.path.join(td, DATE)
+            os.makedirs(run)
+            # A stale completeness file in the run folder must
+            # never be read as proof.
+            with open(os.path.join(run, "delivery_completeness.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump({"ok": True, "missing": []}, fh)
+            doc = audit_mod.audit(
+                run, DATE,
+                ledger_path=os.path.join(td, "no_ledger.json"),
+                repo_root=td)
+            self.assertEqual(doc["verdict"], "FAIL", doc)
+            self.assertFalse(
+                doc["artefacts_present"]["delivery_completeness"])
+            self.assertFalse(doc["artefacts_present"]["pool"])
+            codes = {f["code"] for f in doc["findings"]}
+            self.assertIn("artefact_missing", codes)
+            rc = audit_mod.main([
+                "--run-dir", run, "--date", DATE,
+                "--ledger", os.path.join(td, "no_ledger.json"),
+                "--repo-root", td])
+            self.assertEqual(rc, 1)
+            with open(os.path.join(run, "post_delivery_audit.json"),
+                      encoding="utf-8") as fh:
+                written = json.load(fh)
+            self.assertEqual(written["verdict"], "FAIL")
+            self.assertEqual(written["date"], DATE)

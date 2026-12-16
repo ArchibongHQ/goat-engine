@@ -166,19 +166,19 @@ def _expected_fingerprints(run_dir, date):
     different file per channel (Telegram codes text, main package,
     WhatsApp board attachment). Slice G (16 Dec 2026): every family
     is named, with None when its current file is missing, so an
-    older SENT cannot pass against a missing artefact. Families
-    with candidate files accept any candidate hash present."""
+    older SENT cannot pass against a missing artefact. Candidate
+    files bind the first present only, the same file the sender
+    or presentation recorder would pick now; accepting every
+    candidate present would let a stale package satisfy a fresh
+    board."""
     import hashlib
     def sha(*names):
-        found = []
         for name in names:
             path = os.path.join(run_dir, name)
             if os.path.isfile(path) and os.path.getsize(path):
                 with open(path, "rb") as fh:
-                    found.append(hashlib.sha256(fh.read()).hexdigest())
-        if not found:
-            return None
-        return found[0] if len(found) == 1 else tuple(found)
+                    return hashlib.sha256(fh.read()).hexdigest()
+        return None
     report = sha("report.html")
     fixtures = sha("all_fixtures_%s.html" % date,
                    "all_fixtures_withheld_%s.txt" % date)

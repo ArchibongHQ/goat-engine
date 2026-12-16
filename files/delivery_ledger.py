@@ -1079,9 +1079,11 @@ def artifact_family(artifact):
     if name.startswith("whatsapp_board") or name == "board" \
             or name.startswith("board_"):
         return "board"
-    if name.startswith("codes"):
+    if name.startswith("codes") or "codes_message" in name \
+            or (name.startswith("main_chat_")
+                and name.endswith("_delivery.txt")):
         return "codes"
-    if name.startswith("all_fixtures"):
+    if name.startswith("all_fixtures") or "all fixtures" in name:
         return "all_fixtures"
     if "punter report" in name or name.startswith("report"):
         return "report"
@@ -1094,6 +1096,24 @@ def _entry_time(entry):
         if val:
             return str(val)
     return None
+
+
+def _parse_time(value):
+    """Aware datetime for an ISO stamp, or None. String compare
+    misorders offsets (04:30-01:00 is later than 05:00+00:00), so
+    freshness and latest-SENT ordering parse, never compare text.
+    A naive stamp reads as UTC, matching the *_utc field names."""
+    if not value:
+        return None
+    try:
+        from datetime import datetime, timezone
+        parsed = datetime.fromisoformat(
+            str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 def delivery_completeness(ledger_or_path, run_date,
@@ -1135,8 +1155,11 @@ def delivery_completeness(ledger_or_path, run_date,
     never a pass for an older SENT. The latest fresh SENT per
     family decides: an older matching SENT cannot hide a newer
     mismatched re-send, and a newer matching re-send clears an
-    older mismatch. A value may name several acceptable hashes
-    (candidate package files for one family).
+    older mismatch. Ordering parses timestamps (offsets included)
+    and breaks ties by attempt. A withheld notice never hides a
+    fingerprint mismatch. A value may name several acceptable
+    hashes, but callers must name one canonical candidate: the
+    file that would be sent now, never every stale copy present.
     """
     ledger = (load_ledger(ledger_or_path)
               if isinstance(ledger_or_path, (str, os.PathLike))
@@ -1147,9 +1170,10 @@ def delivery_completeness(ledger_or_path, run_date,
         if entry.get("run_date") != run_date:
             continue
         try:
-            _date, _artifact, chat_id, _attempt = parse_key(key)
+            _date, _artifact, chat_id, attempt = parse_key(key)
         except (ValueError, IndexError):
             chat_id = str(entry.get("chat_id") or "unknown")
+            attempt = 1
         chan = channels.setdefault(chat_id, {"sent": set(),
                                              "statuses": {},
                                              "stale_sent": set(),
@@ -1160,25 +1184,32 @@ def delivery_completeness(ledger_or_path, run_date,
         family = artifact_family(entry.get("artifact"))
         if str(entry.get("artifact") or "").startswith("withheld") \
                 and entry.get("status") == SENT:
-            when = _entry_time(entry)
+            when = _parse_time(_entry_time(entry))
+            board_at = _parse_time(board_generated_at)
             if not board_generated_at or (
-                    when and when >= str(board_generated_at)):
+                    when and board_at and when >= board_at):
                 chan["withheld_sent"] = True
         if family is None:
             continue
         chan["statuses"].setdefault(family, []).append(
             entry.get("status"))
         if entry.get("status") == SENT:
-            when = _entry_time(entry)
+            when = _parse_time(_entry_time(entry))
             fresh = True
             if board_generated_at:
-                fresh = bool(when and when >= str(board_generated_at))
+                board_at = _parse_time(board_generated_at)
+                fresh = bool(when and board_at and when >= board_at)
             if fresh:
                 chan["sent"].add(family)
+                # Latest by absolute time, attempt breaks ties: a
+                # same-second re-send is the newer truth.
+                from datetime import datetime, timezone
+                rank = (when or datetime.min.replace(
+                    tzinfo=timezone.utc), attempt)
                 prior = chan["latest_sent"].get(family)
-                if prior is None or str(when or "") >= prior[0]:
+                if prior is None or rank >= prior[0]:
                     chan["latest_sent"][family] = (
-                        str(when or ""), entry.get("content_sha256"))
+                        rank, entry.get("content_sha256"))
                 pid = presentation_id_of(entry.get("evidence"))
                 if pid:
                     chan["presentations"].setdefault(pid, set()).add(family)
@@ -1222,6 +1253,7 @@ def delivery_completeness(ledger_or_path, run_date,
                 board_generated_at and chan["statuses"]):
             continue
         if chan["withheld_sent"] and not chan["sent"] \
+                and not chan["fingerprint_bad"] \
                 and not board_generated_at:
             continue
         satisfied = set(chan["sent"])

@@ -54,8 +54,10 @@ FORBIDDEN_KINDS = {
 
 KNOWN_KINDS = {
     "artefact_present", "text_contains", "json_path_equals",
-    "json_path_exists", "artefact_count_at_least", "slip_leg_stamp",
+    "json_path_exists", "json_path_sha256",
+    "artefact_count_at_least", "slip_leg_stamp",
     "slip_priority_audit", "slip_max_legs", "no_under_legs",
+    "board_verdicts_sound",
 }
 
 
@@ -80,10 +82,35 @@ def _dotted(data, path):
 
 
 def _under_leg(leg):
-    outcome = str(leg.get("outcome") or "").strip().lower()
     # Slice G (16 Dec 2026): Under_2.5 and under-1.5 are Under too;
     # a word boundary after "under" missed both forms.
-    return bool(re.match(r"under(?![a-z])", outcome))
+    # Adversarial review (16 Dec 2026): outcome alone missed the
+    # market-carried forms R17 catches, so a Both Halves Under Yes
+    # or GG/NG No leg passed this gate while failing the board.
+    market = str(leg.get("market") or leg.get("market_name")
+                 or "").strip().lower()
+    outcome = str(leg.get("outcome")
+                  or leg.get("selection_desc") or "").strip().lower()
+    if re.match(r"under(?![a-z])", outcome):
+        return True
+    if "or under" in market:
+        return True
+    if "both halves under" in market and outcome == "yes":
+        return True
+    if "both halves over" in market and outcome == "no":
+        return True
+    if any(m in market for m in ("gg/ng", "btts", "both teams")):
+        compact = outcome.replace(" ", "")
+        if compact == "no" or compact.endswith("&no"):
+            return True
+    if "to score in both halves" in market and outcome == "no":
+        return True
+    if "to win either half" in market and outcome == "no":
+        return True
+    if "under" in outcome and any(
+            m in market for m in ("total", "over/under", "o/u")):
+        return True
+    return False
 
 
 def _run_check(check, artefacts):
@@ -98,7 +125,7 @@ def _run_check(check, artefacts):
     if kind == "text_contains":
         text = data if isinstance(data, str) else json.dumps(data)
         needle = str(check.get("contains") or "")
-        if not needle:
+        if not needle.strip():
             return False, "text_contains with an empty needle " \
                 "proves nothing"
         return needle in text, "artefact %r contains %r" % (name, needle)
@@ -108,28 +135,62 @@ def _run_check(check, artefacts):
                 "proves nothing"
         _val, found = _dotted(data, check.get("path"))
         return found, "path %r exists in %r" % (check.get("path"), name)
+    if kind == "json_path_sha256":
+        if not str(check.get("path") or "").strip("."):
+            return False, "json_path_sha256 with an empty path " \
+                "proves nothing"
+        val, found = _dotted(data, check.get("path"))
+        ok = bool(found and isinstance(val, str)
+                  and re.fullmatch(r"[0-9a-f]{64}", val))
+        return ok, "path %r holds a sha256 (found %r)" % (
+            check.get("path"), val)
     if kind == "json_path_equals":
         if not str(check.get("path") or "").strip("."):
             return False, "json_path_equals with an empty path " \
                 "proves nothing"
+        if "equals" not in check:
+            return False, "json_path_equals without an equals " \
+                "value proves nothing"
         val, found = _dotted(data, check.get("path"))
-        return (found and val == check.get("equals"),
+        return (found and val == check.get("equals")
+                and type(val) is type(check.get("equals")),
                 "path %r equals %r (found %r)"
                 % (check.get("path"), check.get("equals"), val))
     if kind == "artefact_count_at_least":
+        if isinstance(data, dict) and "verdicts" in data \
+                and not isinstance(data.get("verdicts"), list):
+            return False, "artefact %r verdicts is not a list" % name
         count = len(data) if isinstance(data, (list, dict)) else 0
         if isinstance(data, dict) and isinstance(
                 data.get("verdicts"), list):
             count = len(data["verdicts"])
-        try:
-            wanted = int(check.get("count"))
-        except (TypeError, ValueError):
+        wanted = check.get("count")
+        if isinstance(wanted, bool) or not isinstance(wanted, int):
             wanted = 0
         if wanted <= 0:
             return False, "artefact_count_at_least with count %r " \
                 "proves nothing" % (check.get("count"),)
         return count >= wanted, \
             "artefact %r holds %d item(s)" % (name, count)
+    if kind == "board_verdicts_sound":
+        rows = data.get("verdicts") if isinstance(data, dict) else data
+        if not isinstance(rows, list) or not rows:
+            return False, "artefact %r holds no verdict rows" % name
+        ids = [r.get("eventId") if isinstance(r, dict) else None
+               for r in rows]
+        if not all(isinstance(i, str) and i for i in ids):
+            return False, "artefact %r has a verdict row with no " \
+                "eventId" % name
+        if len(set(ids)) != len(ids):
+            return False, "artefact %r repeats an eventId; one " \
+                "fixture analysed twice is not every fixture" % name
+        bad = [r.get("verdict") for r in rows
+               if r.get("verdict") not in ("SELECTION", "NO_BET")]
+        if bad:
+            return False, "artefact %r holds verdicts outside " \
+                "SELECTION/NO_BET: %r" % (name, bad[:3])
+        return True, "artefact %r holds %d unique verdict rows" % (
+            name, len(rows))
     if kind in ("slip_leg_stamp", "slip_max_legs", "no_under_legs",
                 "slip_priority_audit"):
         # Shipped slips use display names; register checks name
@@ -138,7 +199,19 @@ def _run_check(check, artefacts):
         cats = {sla.canonical_category(name): legs
                 for name, legs in sla.slip_categories(data)}
         if kind == "slip_priority_audit":
-            pool = artefacts.get(check.get("pool_artefact") or "pool")
+            pool_name = check.get("pool_artefact") or "pool"
+            if pool_name not in artefacts \
+                    or artefacts[pool_name] is None:
+                return None, "artefact %r not supplied; bypass " \
+                    "cannot be judged without the eligible pool" \
+                    % pool_name
+            pool = artefacts.get(pool_name)
+            pool_rows = pool.get("verdicts") if isinstance(
+                pool, dict) else pool
+            if not isinstance(pool_rows, list) or not pool_rows:
+                return False, "pool artefact %r is empty; bypass " \
+                    "judged against no pool proves nothing" \
+                    % pool_name
             if isinstance(pool, dict) and isinstance(
                     pool.get("verdicts"), list):
                 pool = pool["verdicts"]
@@ -164,9 +237,9 @@ def _run_check(check, artefacts):
             return False, "no shipped legs in scope in artefact " \
                 "%r; the check proves nothing" % name
         if kind == "slip_max_legs":
-            try:
-                maximum = int(check["max"]) if "max" in check else 50
-            except (TypeError, ValueError):
+            maximum = check.get("max", 50)
+            if isinstance(maximum, bool) \
+                    or not isinstance(maximum, int):
                 maximum = 0
             if maximum <= 0:
                 return False, "slip_max_legs with max %r proves " \
@@ -213,13 +286,30 @@ def trace(register, artefacts=None):
                 "FAIL", "bad_register_entry", "?",
                 "register entry %r is not an object" % (entry,)))
             continue
-        did = entry.get("id") or "?"
+        # Adversarial review (16 Dec 2026): a missing id read as
+        # "?", a missing status defaulted to pending (a WARN), a
+        # missing directive text and malformed checks crashed or
+        # passed. Every field the register promises is required.
+        did = entry.get("id")
+        if not isinstance(did, str) or not did.strip():
+            findings.append(_finding(
+                "FAIL", "bad_register_entry", "?",
+                "register entry %r names no directive id"
+                % (entry,)))
+            continue
+        if not str(entry.get("directive") or "").strip():
+            findings.append(_finding(
+                "FAIL", "bad_register_entry", did,
+                "%s names no directive text" % did))
+            results[did] = {"status": str(
+                entry.get("status") or "?"), "verdict": "FAIL"}
+            continue
         if did in seen_ids:
             findings.append(_finding(
                 "FAIL", "duplicate_directive_id", did,
                 "%s appears more than once in the register" % did))
         seen_ids.add(did)
-        status = str(entry.get("status") or "pending").strip().lower()
+        status = str(entry.get("status") or "").strip().lower()
         if status not in ("live", "shadow", "pending", "retired"):
             findings.append(_finding(
                 "FAIL", "unknown_status", did,
@@ -228,7 +318,20 @@ def trace(register, artefacts=None):
                 % (did, entry.get("status"))))
             results[did] = {"status": status, "verdict": "FAIL"}
             continue
-        checks = entry.get("artefact_checks") or []
+        checks = entry.get("artefact_checks")
+        if checks is None:
+            checks = []
+        if not isinstance(checks, list) or any(
+                not isinstance(c, dict)
+                or (c.get("kind") not in FORBIDDEN_KINDS
+                    and not str(c.get("artefact") or "").strip())
+                for c in checks):
+            findings.append(_finding(
+                "FAIL", "bad_register_entry", did,
+                "%s artefact_checks must be a list of checks "
+                "each naming an artefact" % did))
+            results[did] = {"status": status, "verdict": "FAIL"}
+            continue
         if status == "retired":
             results[did] = {"status": status, "verdict": "SKIPPED"}
             continue
