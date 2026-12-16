@@ -79,7 +79,12 @@ def _passing_verdict():
             "pivoted": False,
             # R29 story gate: clean selection is story-directed.
             "story_pick": {"market": "Over/Under", "outcome": "Over 1.5"},
-            "story_disagrees": False}
+            "story_disagrees": False,
+            # Slice C item 6: one snapshot repriced this selection.
+            "odds_snapshot_id": "snap-test",
+            "odds_check": {"checked": True, "book_odds": 1.30,
+                           "checked_at": "2026-12-02T00:20:00Z",
+                           "snapshot_id": "snap-test"}}
 
 
 def _run_validator(verdicts_path):

@@ -20,10 +20,21 @@ class T(unittest.TestCase):
   v=sel(verdict='NO_BET',bookAs=None,gated_original_pick={'bookAs':sel()['bookAs']})
   st=r.refresh([v],lambda eid:PAY,pace=0,include_candidates=True)
   self.assertEqual((st['ok'],st['candidate_gone']),(1,0))
- def test_fresh_selection_not_refetched(self):
+ def test_fresh_selection_repriced_in_snapshot(self):
+  # Slice C item 6 supersedes the F-346 fresh-carry: a fresh-looking
+  # checked_at no longer carries a selection into the new snapshot;
+  # every selection is repriced and stamped by this snapshot. Only a
+  # selection already stamped by this snapshot (batch tier) is not
+  # fetched again, which keeps the capacity saving where it is safe.
   v=sel(odds_age_hours=0.5,odds_check={'checked_at':'2026-12-12T12:00:00Z'})
-  calls=[];r.refresh([v],lambda eid:calls.append(eid) or PAY,pace=0,
+  calls=[];st=r.refresh([v],lambda eid:calls.append(eid) or PAY,pace=0,
                      now_fn=lambda:'2026-12-12T12:30:00Z')
+  self.assertEqual(calls,['sr:match:1'])
+  self.assertEqual(v['odds_snapshot_id'],st['snapshot_id'])
+  self.assertNotIn('odds_snapshot_carried',v)
+  calls=[];r.refresh([v],lambda eid:calls.append(eid) or PAY,pace=0,
+                     now_fn=lambda:'2026-12-12T12:30:00Z',
+                     snapshot_id=st['snapshot_id'])
   self.assertEqual(calls,[])
  def test_needs_sorted_kickoff_first(self):
   late=sel(eventId='sr:match:9',needs_odds_refresh=True,kickoff_wat='2026-12-12 21:00:00+01:00',value_edge=20)

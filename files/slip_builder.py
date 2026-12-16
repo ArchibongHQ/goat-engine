@@ -4996,6 +4996,17 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _parity_removed = 0
             for _leg in legs:
                 _v = _by_id.get(str(_leg.get("eventId") or ""))
+                if _v is None and name == "overnight" and \
+                        _leg.get("early_pass_done"):
+                    # F-260 carried record: already booked by the
+                    # early pass, its fixtures are gone from the
+                    # main verdicts, and it cannot be unbooked.
+                    # It ships as the labelled record (leg_parity
+                    # label-only exception), never rebuilt; the
+                    # orphan rule below is for fresh slips.
+                    _parity.ensure_lb_fields(_leg)
+                    _kept.append(_leg)
+                    continue
                 if _v is None:
                     # Orphan leg: no verdict to judge parity
                     # against, so it never ships (slice B).
