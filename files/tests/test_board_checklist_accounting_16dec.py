@@ -97,6 +97,60 @@ class RenamedAccounting(unittest.TestCase):
         self.assertNotIn("20,000 odds", codes)
         self.assertEqual(codes["100 odds"], "ZZZZZZ")
 
+    def test_journal_lookup_resolves_old_achieved_name_by_category(self):
+        # PR #480 residual: the journal guard must find an entry
+        # keyed under an older achieved-odds name when the entry
+        # records its category, or a renamed slip re-books.
+        by_name = bk._internal_by_name(
+            [{"name": "2,169.46 odds",
+              "category": "twenty_thousand_odds"}],
+            {"twenty_thousand_odds": "20,000 odds"})
+        key, entry = bk._lookup_by_canonical(
+            {"99.59 odds": {"code": "OLD123",
+                            "category": "twenty_thousand_odds"}},
+            "2,169.46 odds", by_name)
+        self.assertEqual((key, entry["code"]), ("99.59 odds", "OLD123"))
+
+    def test_superseded_new_side_resolves_by_entry_category(self):
+        by_name = bk._internal_by_name(
+            [{"name": "2,169.46 odds",
+              "category": "twenty_thousand_odds"}],
+            {"twenty_thousand_odds": "20,000 odds"})
+        kept = bk._drop_superseded_aliases(
+            {"20,000 odds": {"code": None,
+                             "category": "twenty_thousand_odds"},
+             "Top 5": {"code": "TOP555", "category": "top_5"}},
+            {"7,777.77 odds": {"code": "NEW123",
+                               "category": "twenty_thousand_odds"}},
+            by_name)
+        self.assertEqual(sorted(kept), ["Top 5"])
+
+    def test_stale_code_key_current_slip_name_dropped(self):
+        # Codes map keyed by today's slips name beside the booked
+        # achieved-odds display name: one product, one name.
+        codes = {"2,169.46 odds": "OLD123", "Top 5": "TOP555"}
+        bk._drop_stale_code_keys(
+            codes, "twenty_thousand_odds", "1,999.99 odds",
+            {"twenty_thousand_odds": "20,000 odds"},
+            {"2,169.46 odds": "twenty_thousand_odds",
+             "20,000 odds": "twenty_thousand_odds"})
+        self.assertEqual(codes, {"Top 5": "TOP555"})
+
+    def test_no_code_category_drops_stale_booked_entry(self):
+        slips_arr = [
+            {"category": "twenty_thousand_odds", "code": "OLD123"},
+            {"category": "top_5", "code": "TOP555"}]
+        kept = bk._drop_stale_booked_entries(
+            slips_arr, {"twenty_thousand_odds"})
+        self.assertEqual([s["category"] for s in kept], ["top_5"])
+
+    def test_ambiguous_record_carries_category(self):
+        rec = bk.ambiguous_journal_record(
+            "2,169.46 odds", "boom", 9,
+            category="twenty_thousand_odds")
+        self.assertEqual(rec["category"], "twenty_thousand_odds")
+        self.assertTrue(bk.journal_entry_blocks_retry(rec, force=True))
+
 
 class RankOrder(unittest.TestCase):
     def test_refill_returns_category_rank_order(self):

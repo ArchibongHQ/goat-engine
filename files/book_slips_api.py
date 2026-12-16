@@ -1768,13 +1768,16 @@ def load_journal(journal_path):
         raise SystemExit(2)
 
 
-def ambiguous_journal_record(name, error, requested):
+def ambiguous_journal_record(name, error, requested, category=None):
     """Journal entry for an ambiguous mint (Slice C item 6): the
     share-code request may have reached the server, so the slip is
     recorded ambiguous with no code and is never retried without
-    Peter's decision. --force is not that decision."""
+    Peter's decision. --force is not that decision. Category rides
+    along so the guard resolves the entry under any achieved-odds
+    rename of the same slip (PR #480 residual)."""
     return {"status": "ambiguous", "code": None, "loadUrl": None,
             "booked": 0, "totalOdds": None, "requested": requested,
+            "category": category,
             "error": str(error),
             "note": "ambiguous booking response; NOT retried; "
                     "retry needs Peter's decision",
@@ -1987,19 +1990,29 @@ def _canonical_slip_key(key, internal_by_name):
     return _internal_name_for(key, internal_by_name)
 
 
+def _entry_canon(key, entry, internal_by_name):
+    """Canonical identity of one stored entry: its recorded
+    category when present (an achieved-odds key such as
+    "99.59 odds" resolves no other way once the slip renames
+    again), else its key (PR #480 residual)."""
+    if isinstance(entry, dict) and entry.get("category"):
+        return entry["category"]
+    return _canonical_slip_key(key, internal_by_name)
+
+
 def _lookup_by_canonical(entries, name, internal_by_name):
     """(key, entry) for one slip, matching either name form.
 
-    Exact key first; otherwise the entry whose canonical key matches
-    the wanted name's canonical key. (None, None) when no form
-    matches. entries is a {key: entry} map (journal slips, or an
-    existing booking file's slips).
+    Exact key first; otherwise the entry whose canonical identity
+    matches the wanted name's canonical key. (None, None) when no
+    form matches. entries is a {key: entry} map (journal slips, or
+    an existing booking file's slips).
     """
     if name in entries:
         return name, entries[name]
     want = _canonical_slip_key(name, internal_by_name)
     for key, entry in entries.items():
-        if _canonical_slip_key(key, internal_by_name) == want:
+        if _entry_canon(key, entry, internal_by_name) == want:
             return key, entry
     return None, None
 
@@ -2024,14 +2037,15 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     superseded by it. Returns a new dict; the input is untouched.
     """
     new_by_canon = {}
-    for name in new_names:
+    items = (new_names.items() if isinstance(new_names, dict)
+             else ((name, None) for name in new_names))
+    for name, entry in items:
         new_by_canon.setdefault(
-            _canonical_slip_key(name, internal_by_name), name)
+            _entry_canon(name, entry, internal_by_name), name)
     protected = set(protected_canons or ())
     kept = {}
     for key, entry in existing.items():
-        canon = ((entry or {}).get("category")
-                 or _canonical_slip_key(key, internal_by_name))
+        canon = _entry_canon(key, entry, internal_by_name)
         new_key = new_by_canon.get(canon)
         if new_key is not None and key != new_key and canon not in protected:
             continue  # superseded alias for a re-booked slip
@@ -2055,17 +2069,39 @@ def _internal_by_name(slips, display_by_internal):
     return out
 
 
-def _drop_stale_code_keys(codes, internal, disp, display_by_internal):
+def _drop_stale_code_keys(codes, internal, disp, display_by_internal,
+                          internal_by_name=None):
     """Drop codes-map keys naming this category under another name.
 
     A renamed booking ("2,169.46 odds") beside the stale config
     key ("20,000 odds": "") made checklist read the config key
-    against the renamed booking entry (16 Dec book-verify)."""
+    against the renamed booking entry (16 Dec book-verify). A key
+    that is today's slips name for the category goes too when the
+    booked display name differs again (PR #480 residual)."""
     config_disp = (display_by_internal or {}).get(internal)
     for key in list(codes or {}):
-        if key != disp and key in (internal, config_disp):
+        if key != disp and (key in (internal, config_disp)
+                            or (internal_by_name or {}).get(key)
+                            == internal):
             del codes[key]
     return codes
+
+
+def _drop_stale_booked_entries(slips_arr, categories,
+                               internal_by_name=None):
+    """codes.json slips[] without entries for categories that ship
+    with no code this run, so the file never keeps claiming a
+    superseded code (PR #480 residual). Legacy entries keyed by
+    display name resolve through internal_by_name."""
+    cats = set(categories or ())
+
+    def _cat(s):
+        return ((internal_by_name or {}).get(s.get("category"))
+                or s.get("category")
+                or (internal_by_name or {}).get(s.get("display_name")))
+
+    return [s for s in slips_arr or []
+            if not (isinstance(s, dict) and _cat(s) in cats)]
 
 
 def _display_name_for(log_key, total_odds, cfg, internal_by_name):
@@ -2782,8 +2818,9 @@ def main():
             # booker wrote), so the journal never holds two keys for
             # one slip again.
             for _k in list(journal["slips"]):
-                if _k != name and _canonical_slip_key(
-                        _k, internal_by_name) == _canonical_slip_key(
+                if _k != name and _entry_canon(
+                        _k, journal["slips"][_k],
+                        internal_by_name) == _canonical_slip_key(
                         name, internal_by_name):
                     del journal["slips"][_k]
             journal["slips"][name] = {
@@ -2791,21 +2828,26 @@ def main():
                 "booked": n_legs, "totalOdds": total,
                 # D-21 (F-286): the journal records the booked
                 # display name too, so a later run re-derives the
-                # same name from the journaled odds.
+                # same name from the journaled odds. Category rides
+                # along so the guard resolves this entry under any
+                # later achieved-odds rename (PR #480 residual).
                 "display_name": _display_name_for(
                     name, total, cfg, internal_by_name),
+                "category": _internal_name_for(name, internal_by_name),
                 "booked_at_utc": datetime.now(timezone.utc).isoformat(),
             }
             atomic_write_json(journal_path, journal)
 
         def journal_ambiguous(name, error, requested):
             for _k in list(journal["slips"]):
-                if _k != name and _canonical_slip_key(
-                        _k, internal_by_name) == _canonical_slip_key(
+                if _k != name and _entry_canon(
+                        _k, journal["slips"][_k],
+                        internal_by_name) == _canonical_slip_key(
                         name, internal_by_name):
                     del journal["slips"][_k]
             journal["slips"][name] = ambiguous_journal_record(
-                name, error, requested)
+                name, error, requested,
+                category=_internal_name_for(name, internal_by_name))
             atomic_write_json(journal_path, journal)
 
         def book_one(name, legs):
@@ -3448,7 +3490,8 @@ def main():
                 name, internal_by_name)
             code = entry.get("code") or ""
             _drop_stale_code_keys(merged_codes, internal, disp,
-                                  display_by_internal)
+                                  display_by_internal,
+                                  internal_by_name)
             if code:
                 merged_codes[disp] = code
             elif disp not in merged_codes:
@@ -3476,6 +3519,16 @@ def main():
             else:
                 by_cat[internal] = len(slips_arr)
                 slips_arr.append(new_entry)
+        # A slip this run ships with no code replaces any stale
+        # booked slips[] entry for its category: codes.json must
+        # not keep claiming the superseded code (PR #480 residual).
+        # Never-rebook slips stand verbatim, as above.
+        _no_code_cats = {
+            (e.get("category") or _internal_name_for(n, internal_by_name))
+            for n, e in log["slips"].items()
+            if not e.get("code") and n not in NEVER_REBOOK}
+        slips_arr = _drop_stale_booked_entries(
+            slips_arr, _no_code_cats, internal_by_name)
         # D-21: one name, one definition, one code per product —
         # validate the merged codes before writing. A violation
         # raises instead of silently mapping two products to one
