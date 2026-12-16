@@ -2,18 +2,21 @@
 
 Local read models and wiring for the daily board product. No engine
 delivery files are touched, no live bookmaker or Telegram calls are made,
-and no codes, winners or proof are invented.
+and no winners or proof are invented. Fixture codes are synthetic,
+labelled as such, and never bookable.
 
 What is built here:
 
 - Signed bundle consumer (Q43, Q10): Ed25519 verify, SHA-256 fingerprint,
   sequence and anti-replay, bundle expiry, key validity windows with
   overlap for rotation. Missing rationale or an empty booked code rejects.
-- Board read model from the real codes.json shape: all 13 categories
+- Board read model from the codes.json shape: all 13 categories
   (D14), empty clean categories labelled empty and never padded.
-  Fixture: fixtures/board-2026-12-16.json, trimmed copy of the real
-  16 Dec 2026 board (Lottery ticket KA5KXH 40 legs, NONSENIOR HVU50T
-  1 leg, clean categories empty).
+  Fixture: fixtures/board-2026-12-16.json, a synthetic board in the
+  16 Dec 2026 shape (Lottery ticket TEST40 40 legs, NONSENIOR TEST01
+  1 leg, clean categories empty). The codes are invented test values,
+  labelled synthetic in the fixture. Real booking codes must never be
+  committed to the repo, a fixture, a test, or a pull request body.
 - Per-tier read models (Q69): Free Trial one pick and no codes (D22),
   JJC board and slips, Obong Owo adds Feeling Lucky (D17) and specialist
   (D15), Odogwu adds early report (D16) and corners shadow label.

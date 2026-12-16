@@ -122,14 +122,19 @@ export function createBoardChat({
         ? rm.slips.map((s) => `${s.name}: ${s.code} (${s.legs} legs)`).join('\n')
         : 'No slip codes on your tier today. Clean categories ship empty, never padded.';
       const lucky = rm.feelingLucky?.code ? `\n${rm.feelingLucky.label}` : '';
-      result = { ...result, reply: `${rm.freshness.label}\n${picksLine}${result.reply}\n${slips}${lucky}` };
+      // Synthetic fixture codes are labelled on the reply itself, the
+      // same label Telegram parity appends, never shown as bookable.
+      const syntheticNote = rm.synthetic && rm.slips.length ? `\n${rm.codeLabel}` : '';
+      result = { ...result, reply: `${rm.freshness.label}\n${picksLine}${result.reply}\n${slips}${syntheticNote}${lucky}` };
     }
     return scrub(result, allowed);
   }
 
   return {
     handle,
-    confirm: (input) => agent.confirm(input),
+    // Confirm results pass the same tier scrub as every other surface.
+    // No tier on the input means no codes are allowed through.
+    confirm: async (input = {}) => scrub(await agent.confirm(input), allowedCodes(input.tier).allowed),
     importScreenshot: async (input = {}) => scrub(await agent.importScreenshot(input), allowedCodes(input.tier).allowed),
     readModel: (tier) => tierReadModel(board, tier, { now: new Date(now()).toISOString() }),
     telegram: tg,

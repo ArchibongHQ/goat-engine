@@ -55,6 +55,11 @@ Rules in code:
   tiers whose read model carries it. Any code a tier may not see is
   scrubbed from replies, confirm cards and tool cards, including a
   code smuggled into a selection rationale or model text.
+- Synthetic fixture codes stay labelled: the board carries its
+  synthetic flag and code label through signing into the tier read
+  model, and chat and Telegram replies append the label (synthetic,
+  not bookable) wherever those codes appear. A bundle relabelled as
+  real fails fingerprint verification like any other tamper.
 - Honest empty and stale boards: no selections means no invented
   pick and no empty confirm card. A stale board is labelled stale.
 - The raw agent and raw board are not exposed, so callers cannot
@@ -69,9 +74,12 @@ consumer variant lands with it).
 Tests: `app/tests/board-chat-integration.test.mjs`, the adversarial
 `app/tests/board-chat-reviewer.test.mjs` (wrong key, unsigned board,
 rationale smuggling, tier spoof strings, fencing bypass),
+`app/tests/board-chat-refresh.test.mjs` (synthetic code labelling,
+tier fencing and tamper or replay on the current board head),
 `app/tests/board-chat-sequence-store.test.mjs` (restart replay,
 corrupt store fail-closed, concurrent claim, rejected bundle,
 key rotation overlap) and `app/tests/board-chat-local-entry.test.mjs`
 (env-name path with local data default, restart replay through the
 entry point, missing or invalid path fail-closed, no caller bypass
-of the persisted store, local server with no Free Trial code leak).
+of the persisted store, local server with synthetic codes labelled
+not bookable for paid tiers and no Free Trial code leak).
