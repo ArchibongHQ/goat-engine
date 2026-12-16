@@ -228,6 +228,108 @@ class TestDropRateGate(unittest.TestCase):
         self.assertIn("85 evidenced kickoff/market-gone exempt", note)
         self.assertIn("non-exempt 0/218 = 0.0%", note)
 
+    def test_exemption_evidence_must_be_real(self):
+        ex = RC.drop_evidence_exempt
+        # A garbage or placeholder timestamp is not evidence.
+        for bad in ("not-a-time", "None", "null", ""):
+            self.assertFalse(ex({"reason": "kickoff_too_close",
+                                 "analysed_kickoff_wat": bad}), bad)
+        self.assertFalse(ex({"reason": "kickoff_too_close",
+                             "live_estimate_start_time_ms": "soon"}))
+        self.assertTrue(ex({"reason": "kickoff_too_close",
+                            "live_estimate_start_time_ms": 1797384000000}))
+        # Recorded minutes outside the buffer contradict the reason.
+        self.assertFalse(ex({"reason": "kickoff_too_close",
+                             "analysed_kickoff_wat":
+                                 "2026-12-16T11:00:00+01:00",
+                             "minutes_to_kickoff": 240,
+                             "kickoff_buffer_min": 30}))
+        self.assertTrue(ex({"reason": "kickoff_too_close",
+                            "analysed_kickoff_wat":
+                                "2026-12-16T11:00:00+01:00",
+                            "minutes_to_kickoff": 12,
+                            "kickoff_buffer_min": 30}))
+        # Placeholder / not-started statuses are not live evidence.
+        for bad in ("None", "null", "Not start", "not started", " "):
+            self.assertFalse(ex({"reason": "already_started:" + bad}), bad)
+        self.assertTrue(ex({"reason": "already_started:Live",
+                            "match_status": "Live"}))
+        self.assertFalse(ex({"reason": "already_started:Live",
+                             "match_status": "Not start"}))
+
+    def test_counted_bind_drops_excludes_mint_candidates(self):
+        drops = [
+            {"eventId": "e1", "stage": "bind", "reason": "x"},
+            {"eventId": "e2", "stage": "mint", "reason": "x"},
+            {"eventId": "e3", "stage": "mint", "reason": "x"},
+            {"eventId": "e4", "stage": "backfill", "reason": "x"},
+            {"eventId": "e5", "stage": "post_backfill_gate",
+             "reason": "x"},
+            {"eventId": "e6", "reason": "x"},
+        ]
+        counted = RC.counted_bind_drops(drops, {"e1", "e2", "e6"})
+        self.assertEqual([d["eventId"] for d in counted],
+                         ["e1", "e2", "e6"])
+        # Unknown counted set fails closed: mint drops still count.
+        counted = RC.counted_bind_drops(drops, set())
+        self.assertEqual([d["eventId"] for d in counted],
+                         ["e1", "e2", "e3", "e6"])
+
+    def test_printed_rate_scope_stamp_and_exempt_clamp(self):
+        note = RC.drop_rate_note(85, 133, exempt=999)
+        self.assertIn("85 evidenced", note)
+        self.assertIn("non-exempt 0/218", note)
+        self.assertIn("scope: counted bind/mint leg instances; "
+                      "backfill candidates excluded", note)
+        self.assertIn("scope:", RC.drop_rate_note(1, 99))
+
+    def test_bind_audit_carries_match_status_and_minutes(self):
+        payload = {"bizCode": 10000, "data": dict(
+            PAYLOAD["data"], matchStatus="Live")}
+        sel, reason, audit = BSA.bind_leg(
+            leg(outcome="Away (0:1)"),
+            {"sr:match:76234264": payload}, {})
+        self.assertIsNone(sel)
+        self.assertEqual(reason, "already_started:Live")
+        self.assertEqual(audit.get("match_status"), "Live")
+        sel, reason, audit = BSA.bind_leg(
+            leg(), {"sr:match:76234264": PAYLOAD}, {})
+        self.assertIsNone(reason)
+        self.assertIn("minutes_to_kickoff", audit)
+        self.assertEqual(sel.get("_match_status"), "Not start")
+        self.assertIn("_minutes_to_kickoff", sel)
+        self.assertIn("_kickoff_buffer_min", sel)
+
+    def test_refill_mint_drop_carries_audit_fields(self):
+        cand = leg(eventId="e9", kickoff_wat="2026-12-16T12:05:00+01:00")
+
+        def binder(l):
+            return ({"eventId": "e9", "odds": 1.5, "_match": "A v B",
+                     "_market": "Handicap", "_outcome": "Away (+1.0)",
+                     "_market_id": "16",
+                     "_kickoff_wat": "2026-12-16T10:05:00+01:00",
+                     "_analysed_kickoff_wat": l.get("kickoff_wat"),
+                     "_live_estimate_start_time": None,
+                     "_live_estimate_start_time_ms": None,
+                     "_minutes_to_kickoff": 5.0,
+                     "_kickoff_buffer_min": 30,
+                     "_match_status": "Not start"},
+                    None, {"minutes_to_kickoff": 5.0,
+                           "kickoff_buffer_min": 30,
+                           "match_status": "Not start"})
+
+        from datetime import datetime, timezone
+        out = BSA.refill_slip(
+            [], [cand], binder, want_legs=1, max_legs=1,
+            now=datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc))
+        self.assertEqual(len(out["drops"]), 1)
+        drop = out["drops"][0]
+        self.assertEqual(drop["stage"], "mint")
+        self.assertEqual(drop.get("minutes_to_kickoff"), 5.0)
+        self.assertEqual(drop.get("kickoff_buffer_min"), 30)
+        self.assertEqual(drop.get("match_status"), "Not start")
+        self.assertIn("not_offered_rechecked", drop)
+
 
 if __name__ == "__main__":
     unittest.main()
