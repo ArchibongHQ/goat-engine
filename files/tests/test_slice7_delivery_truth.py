@@ -156,7 +156,7 @@ class ChecklistWithholdTest(unittest.TestCase):
         return run
 
     def _checklist(self, fp):
-        return {"items": [
+        return {"validator_exit": 0, "items": [
             {"id": "rep-deliver", "blocking": True,
              "status": "PENDING", "title": "deliver", "rule": "r",
              "evidence": ""},

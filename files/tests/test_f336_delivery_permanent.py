@@ -83,7 +83,8 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
         open(os.path.join(self.run, "feeling_lucky_message.txt"),
              "w").write("Feeling Lucky\n")
         # Slice 3: board delivery requires a passing checklist.
-        json.dump({"items": [{"id": "book-verify", "status": "PASS",
+        json.dump({"validator_exit": 0,
+                   "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]},
                   open(os.path.join(self.run, "checklist.json"), "w"))
 

@@ -63,10 +63,18 @@ def _load_withheld_page():
     import importlib.util
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "withheld_page.py")
+    loaded = sys.modules.get("withheld_page")
+    if loaded is not None and os.path.abspath(
+            getattr(loaded, "__file__", "") or "") == path:
+        return loaded
     try:
         spec = importlib.util.spec_from_file_location(
-            "_goat_withheld_page_sibling", path)
+            "withheld_page", path)
         mod = importlib.util.module_from_spec(spec)
+        # Register under the plain name: a private alias splits
+        # WithheldPageUnsafeError identity, so callers catching the
+        # imported class miss the sibling copy's raises.
+        sys.modules["withheld_page"] = mod
         spec.loader.exec_module(mod)
         return mod
     except Exception:
