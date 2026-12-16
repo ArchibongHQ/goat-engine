@@ -11,7 +11,7 @@ const NOW = new Date('2026-12-16T00:30:00.000Z');
 let app; let base;
 
 const seed = {
-  users: [{ id: 'u1', tier: 'jjc', status: 'active' }],
+  users: [{ id: 'u1', tier: 'jjc', status: 'active' }, { id: 'u2', tier: 'jjc', status: 'active' }],
   entitlements: [
     { id: 'e1', userId: 'u1', status: 'active' },
     { id: 'e2', userId: 'u1', status: 'active' },
@@ -38,6 +38,13 @@ const seed = {
   supportQueue: [
     { id: 's1', status: 'pending', draft: 'Local placeholder draft.' },
     { id: 's2', status: 'pending', draft: 'Local placeholder draft two.' },
+    { id: 's3', status: 'draft_approved', draft: 'Approved local draft.', approvedByRole: 'admin' },
+    { id: 's4', status: 'pending', draft: 'Draft to prepare.' },
+  ],
+  // Ended exclusion, still marked active: reverse may close it out.
+  // An unended one can never be reversed early, by anyone.
+  selfExclusions: [
+    { id: 'ex1', userId: 'u2', status: 'active', endsAt: '2026-12-15T00:00:00.000Z' },
   ],
 };
 
@@ -89,6 +96,22 @@ const CALLS = {
   'entitlement.extend': ['/api/entitlements/e2/extend', { days: 1 }],
   'payment.refund': ['/api/payments/p-refund/refund', {}],
   'user.role-change': ['/api/users/u1/role', { role: 'operator' }],
+  'user.beta-cohort': ['/api/users/u1/beta-cohort', { cohort: 'founding' }],
+  'user.founding-badge': ['/api/users/u1/founding-badge', { granted: true }],
+  'user.beta-consent': ['/api/users/u1/beta-consent', {
+    boxes: { logging: true, retention: true, chatEvaluation: true },
+    age18: true, version: 'beta-consent-v1',
+  }],
+  'support.report-problem': ['/api/support/report-problem', { tag: 'payment', summary: 'Paid but no access.' }],
+  'support.draft-prepare': ['/api/support/s4/draft-prepare', {}],
+  'support.send': ['/api/support/s3/send', {}],
+  'abuse-rule.apply': ['/api/abuse-rules/trial-farming/apply', { userId: 'u1', observed: 3 }],
+  'abuse-rule.update': ['/api/abuse-rules/scrapers', { threshold: 100 }],
+  'harm.controls': ['/api/harm/controls', { coolingOffHours: 24 }],
+  'harm.self-exclusion-start': ['/api/harm/self-exclusions', { userId: 'u2', endsAt: '2027-01-16T00:00:00.000Z' }],
+  'harm.self-exclusion-reverse': ['/api/harm/self-exclusions/ex1/reverse', {}],
+  'announcement.publish': ['/api/announcements', { title: 'Beta note', text: 'Local rehearsal announcement.' }],
+  'costs.feed': ['/api/costs/feed', { lines: [{ vendor: 'Clerk', spent: 10, cap: 100, currency: 'USD' }] }],
 };
 
 test('admin binds loopback only and health says never public', async () => {
@@ -112,7 +135,11 @@ test('screens map covers every Section C screen', async () => {
   assert.ok(page.text.includes('Feature flags'), 'upstream shell serves screens');
   const policy = await call('/liveproof/policy', { token });
   assert.equal(policy.body.screens.length, SCREENS.length);
-  assert.ok(policy.body.mutations.every((m) => m.reasonRequired && m.stepUpRequired && m.auditRequired));
+  assert.ok(policy.body.mutations.every((m) => m.auditRequired
+    && (m.path === '/api/auth/step-up'
+      ? m.reasonRequired === false && m.stepUpRequired === false
+      : m.reasonRequired && m.stepUpRequired)),
+  'guarded mutations need reason, step-up and audit; step-up itself is exempt');
 });
 
 test('RBAC read matrix: anon, viewer, operator, admin on every read', async () => {

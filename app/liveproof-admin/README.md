@@ -52,9 +52,11 @@ read. No money moves. No subscriber data is seeded.
 ## Screens and endpoints
 
 `policy.mjs` is the canonical map: every Section C screen, its route and its
-minimum role, plus every mutation with its role, audit action and status.
-The matrix tests iterate that map, so a new route without a policy row is a
-visible gap, not a silent one.
+minimum role, plus every admin POST route exactly once with its role, reason,
+step-up and audit requirements, audit action and status. Step-up itself is
+the one exempt row: it is the gate, and upstream audits it. The matrix tests
+iterate that map and compare it with the admin route manifest, so a new
+route without a policy row fails a test, not a silent gap.
 
 Liveproof endpoints, role checked from the upstream session:
 

@@ -32,9 +32,13 @@ export const SCREENS = [
 export const READS = SCREENS.filter((s) => s.route.startsWith('/api/') && s.id !== 'step-up')
   .map(({ route, minRole, id }) => ({ id, route, minRole }));
 
-// Every mutation: reason required, step-up required, audit entry required.
-// The guard enforces reason and step-up before forwarding, for operator
-// mutations too. Upstream alone only step-up gates admin mutations.
+// Every admin POST route, exactly once. Guarded mutations: reason
+// required, step-up required, audit entry required. The guard enforces
+// reason and step-up before forwarding, for operator mutations too.
+// Upstream alone only step-up gates admin mutations. The one exception
+// is auth.step-up itself: it is the gate, the guard exempts it, and
+// upstream audits it with a fixed reason, so its reason and step-up
+// flags read false instead of claiming a circular requirement.
 export const MUTATIONS = [
   { id: 'kill-switch.toggle', method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', auditAction: 'kill_switch.toggle', status: 'ready' },
   { id: 'feature-flag.toggle', method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', auditAction: 'feature_flag.toggle', status: 'ready' },
@@ -58,7 +62,30 @@ export const MUTATIONS = [
   { id: 'entitlement.extend', method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', auditAction: 'entitlement.extend', status: 'ready' },
   { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.refund_recorded', status: 'ready' },
   { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'ready' },
-].map((m) => ({ ...m, reasonRequired: true, stepUpRequired: true, auditRequired: true }));
+  // Newer beta admin routes. Audit actions match the upstream handlers.
+  { id: 'auth.step-up', method: 'POST', path: '/api/auth/step-up', minRole: 'operator', auditAction: 'auth.step_up', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },
+  { id: 'user.beta-cohort', method: 'POST', path: '/api/users/:id/beta-cohort', minRole: 'admin', auditAction: 'user.beta_cohort', status: 'ready' },
+  { id: 'user.founding-badge', method: 'POST', path: '/api/users/:id/founding-badge', minRole: 'admin', auditAction: 'user.founding_badge', status: 'ready' },
+  { id: 'user.beta-consent', method: 'POST', path: '/api/users/:id/beta-consent', minRole: 'operator', auditAction: 'user.beta_consent', status: 'ready' },
+  { id: 'support.report-problem', method: 'POST', path: '/api/support/report-problem', minRole: 'operator', auditAction: 'support.report_problem', status: 'ready' },
+  { id: 'support.draft-prepare', method: 'POST', path: '/api/support/:id/draft-prepare', minRole: 'operator', auditAction: 'support.draft_prepared', status: 'ready' },
+  // Send queues, never sends: no real inbox until deploy, audit says so.
+  { id: 'support.send', method: 'POST', path: '/api/support/:id/send', minRole: 'admin', auditAction: 'support.queued_not_sent', status: 'ready' },
+  // minRole matches ROUTES. Upstream escalates a suspend-action rule to
+  // admin plus step-up at apply time; the guard still demands step-up
+  // and a reason from every caller.
+  { id: 'abuse-rule.apply', method: 'POST', path: '/api/abuse-rules/:name/apply', minRole: 'operator', auditAction: 'abuse.action', status: 'ready' },
+  { id: 'abuse-rule.update', method: 'POST', path: '/api/abuse-rules/:name', minRole: 'admin', auditAction: 'abuse.rule_update', status: 'ready' },
+  { id: 'harm.controls', method: 'POST', path: '/api/harm/controls', minRole: 'admin', auditAction: 'harm.controls_update', status: 'ready' },
+  { id: 'harm.self-exclusion-start', method: 'POST', path: '/api/harm/self-exclusions', minRole: 'operator', auditAction: 'harm.self_exclusion_start', status: 'ready' },
+  // Reverse only succeeds after the exclusion ends. Early attempts are
+  // refused upstream and audited as harm.reverse_denied.
+  { id: 'harm.self-exclusion-reverse', method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', auditAction: 'harm.self_exclusion_reverse', status: 'ready' },
+  { id: 'announcement.publish', method: 'POST', path: '/api/announcements', minRole: 'admin', auditAction: 'announcement.publish', status: 'ready' },
+  { id: 'costs.feed', method: 'POST', path: '/api/costs/feed', minRole: 'admin', auditAction: 'costs.feed_ingest', status: 'ready' },
+].map((m) => ({
+  reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
+}));
 
 export const emptyState = (label, rows) => ({
   empty: rows.length === 0,

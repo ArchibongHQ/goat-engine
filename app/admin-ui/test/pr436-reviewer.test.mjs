@@ -190,8 +190,39 @@ test('reviewer: RBAC matrix agrees across admin routes and liveproof policy', ()
     const r = ROUTES.find((x) => x.method === m.method && x.path === m.path);
     assert.ok(r, `${m.id} has no admin route`);
     assert.equal(r.minRole, m.minRole, `${m.id} role drift`);
-    assert.equal(m.reasonRequired, true, m.id);
-    assert.equal(m.stepUpRequired, true, m.id);
+    // auth.step-up is the gate itself, guard exempt, audited upstream.
+    const guarded = m.path !== '/api/auth/step-up';
+    assert.equal(m.reasonRequired, guarded, m.id);
+    assert.equal(m.stepUpRequired, guarded, m.id);
     assert.equal(m.auditRequired, true, m.id);
+  }
+});
+
+test('reviewer: liveproof MUTATIONS inventory covers every admin POST route exactly once', () => {
+  const posts = ROUTES.filter((r) => r.method === 'POST');
+  const key = (r) => `${r.method} ${r.path}`;
+  const byKey = new Map(MUTATIONS.map((m) => [key(m), m]));
+  assert.equal(byKey.size, MUTATIONS.length, 'duplicate mutation inventory rows');
+  assert.equal(new Set(MUTATIONS.map((m) => m.id)).size, MUTATIONS.length, 'duplicate mutation ids');
+  const missing = posts.filter((r) => !byKey.has(key(r))).map(key);
+  assert.deepEqual(missing, [], `POST routes missing from MUTATIONS: ${missing.join(', ')}`);
+  const extra = MUTATIONS.filter((m) => !posts.some((r) => key(r) === key(m))).map(key);
+  assert.deepEqual(extra, [], `MUTATIONS rows with no admin POST route: ${extra.join(', ')}`);
+  assert.equal(MUTATIONS.length, posts.length, 'inventory and route manifest counts agree');
+  for (const route of posts) {
+    const m = byKey.get(key(route));
+    assert.equal(m.minRole, route.minRole, `${m.id} minRole drift`);
+    assert.ok(typeof m.auditAction === 'string' && m.auditAction.length > 0, `${m.id} auditAction`);
+    assert.equal(m.auditRequired, true, `${m.id} auditRequired`);
+    if (m.path === '/api/auth/step-up') {
+      // Step-up is the gate itself: the guard exempts it, upstream audits
+      // it with a fixed reason. Claiming reason plus step-up required
+      // here would be circular and false.
+      assert.equal(m.reasonRequired, false, 'auth.step-up reasonRequired');
+      assert.equal(m.stepUpRequired, false, 'auth.step-up stepUpRequired');
+    } else {
+      assert.equal(m.reasonRequired, true, `${m.id} reasonRequired`);
+      assert.equal(m.stepUpRequired, true, `${m.id} stepUpRequired`);
+    }
   }
 });
