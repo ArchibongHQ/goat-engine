@@ -13,7 +13,7 @@
     "npm": ">=10"
   },
   "scripts": {
-    "test": "node --test tests/*.test.js",
+    "test": "node --test tests/*.test.mjs tests/*.test.js",
     "lint": "node scripts/lint.mjs",
     "typecheck": "node scripts/typecheck.mjs",
     "test:liveproof": "node --test --test-concurrency=2 liveproof-admin/test/*.mjs liveproof-engine/test/*.mjs liveproof-promises/*.test.mjs liveproof-publicapp/test/*.mjs liveproof-q01-44/test/*.mjs liveproof-q45plus/test/*.mjs liveproof-userdash/test/*.mjs public-app/test/*.mjs user-dashboard/test/*.mjs web-home/test/*.mjs admin-ui/test/*.mjs"
