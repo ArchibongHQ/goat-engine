@@ -3312,9 +3312,14 @@ _MARKET_FAMILY_RULES = (
 def family_of_market(market, story=None):
     """Market family for exact-by-family matching. Story wins when
     known (the selector knows what it priced); else name inference."""
+    name = " ".join(str(market or "").strip().lower().split())
+    # Excluded Goals rides the GOAL_BOUNDS story (A3) but is its own
+    # register family; the market name wins over the story here so
+    # goal_bounds and excluded_number_of_goals stay distinct.
+    if "excluded" in name:
+        return "excluded_number_of_goals"
     if story and STORY_FAMILY.get(str(story).upper()):
         return STORY_FAMILY[str(story).upper()]
-    name = " ".join(str(market or "").strip().lower().split())
     if not name:
         return None
     for needle, fam in _MARKET_FAMILY_RULES:
@@ -4023,6 +4028,11 @@ def specifier_for(market, line):
     except (TypeError, ValueError):
         return ""
     name = (market or "").lower()
+    # Excluded Goals: the book specifier is "" and the excluded number
+    # is the outcome itself, so "total=<k>" would break the exact
+    # name + specifier + outcome booking identity.
+    if "excluded" in name:
+        return ""
     if "handicap" in name or name == "ah":
         return "hcp=%g" % line
     return "total=%g" % line
@@ -4569,8 +4579,13 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                  if _dc_fair_map else "model-only (DC odds incomplete)"}))
     # GOAL_BOUNDS: exact-total probabilities from the grid; fair prices
     # de-vigged over the exact-total partition (ranges overlap, so the
-    # ranges themselves are never de-vigged as a partition). Only 1-3 /
-    # 2-4 — the low ranges are Under-direction (rule 17).
+    # ranges themselves are never de-vigged as a partition). Every
+    # non-Under range the book offers is considered (16 Dec 2026 probe:
+    # the book labels open tails "1-5+" / "2-5+" / "3-5+" / "4-5+",
+    # never closed "2-5" / "3-5", so the old labels built no leg and
+    # the widest ranges were never in the pool). 0-anchored ranges are
+    # Under-direction (rule 17) and stay out. Range is (lo, hi); hi
+    # None means the open tail (total >= lo).
     if idx.get("goal_bounds"):
         gb = idx["goal_bounds"]
         _exact_keys = ["0", "1", "2", "3", "4", "5+"]
@@ -4579,19 +4594,25 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
             _exact_fair = devig_market(
                 [gb[k] for k in _exact_keys], "multi", devig_hook,
                 devig_method, family="goal_bounds")
-        for _lbl, _rng in (("1-2", (1, 2)), ("1-3", (1, 2, 3)),
-                           ("1-4", (1, 2, 3, 4)), ("2-3", (2, 3)),
-                           ("2-4", (2, 3, 4)), ("2-5", (2, 3, 4, 5)),
-                           ("3-5", (3, 4, 5))):
+        for _lbl, _rng in (("1-2", (1, 2)), ("1-3", (1, 3)),
+                           ("1-4", (1, 4)), ("1-5+", (1, None)),
+                           ("2-3", (2, 3)), ("2-4", (2, 4)),
+                           ("2-5+", (2, None)), ("3-4", (3, 4)),
+                           ("3-5+", (3, None)), ("4-5+", (4, None))):
             if _lbl not in gb:
                 continue
+            _lo, _hi = _rng
             _p_win = sum(grid[h][a] for h in range(len(grid))
                          for a in range(len(grid[h]))
-                         if h + a in _rng)
+                         if h + a >= _lo
+                         and (_hi is None or h + a <= _hi))
             _p_fair = None
             if _exact_fair:
-                _p_fair = sum(_exact_fair[_exact_keys.index(str(k))]
-                              for k in _rng)
+                _p_fair = sum(
+                    _exact_fair[i] for i, k in enumerate(_exact_keys)
+                    if (k == "5+" and _hi is None)
+                    or (k != "5+" and _lo <= int(k)
+                        and (_hi is None or int(k) <= _hi)))
             legs.append(_mk_leg(
                 "GOAL_BOUNDS", "Goal Bounds", _lbl, gb[_lbl], _p_win, 0.0,
                 _p_fair if _p_fair is not None else _p_win,
