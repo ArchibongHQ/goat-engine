@@ -197,5 +197,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8790);
   const app = await startLiveproofAdmin({ port });
   console.log(`GOAT AI live-proof admin guard at ${app.base} (loopback only, never public)`);
-  console.log('Local placeholder accounts: viewer, operator, admin. Password from ADMIN_UI_LOCAL_PASSWORD or the labelled local placeholder.');
+  console.log('Local placeholder accounts: viewer, operator, admin. Password comes from ADMIN_UI_LOCAL_PASSWORD.');
 }
