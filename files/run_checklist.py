@@ -793,6 +793,7 @@ def drop_reason_allowed(reason):
     the binder never emits it. 'kickoff_unknown' is the C15 fail-closed
     reason for a missing kickoff time."""
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
+                  "ambiguous",
                   "band_ceiling", "slip_definition", "overfill_cap",
                   "family_cap", "handicap_cap", "overlap_cap",
                   "duplicate_fixture", "negative_lb_ev",
@@ -805,22 +806,43 @@ def drop_reason_allowed(reason):
     return False
 
 def bound_triple_matches(bl, sl_leg):
-    """Bound leg matches slip leg: exact id+specifier, or market-id
-    alias (Handicap 20/29 analysed, 16/14 bound, 15 Dec final board)
-    with identical market name, specifier and outcome."""
-    if str(bl.get("bound_specifier") or "") != str(sl_leg.get("specifier") or ""):
-        return False
-    if str(bl.get("bound_market_id")) == str(sl_leg.get("market_id")):
+    """Bound leg matches slip leg by exact identity triple:
+    market name + specifier + outcome (Oracle resolveBookAs).
+    market_id is not identity: SportyBet reassigns it between
+    analysis inventory and booking (Handicap 20/29/14 analysed,
+    16 bound), so an id mismatch with an exact triple is the
+    same product, and an id match with a different triple is a
+    different product (C9 stays able to fail on the triple)."""
+    book_as = sl_leg.get("bookAs") if isinstance(
+        sl_leg.get("bookAs"), dict) else {}
+    want_name = sl_leg.get("market") or book_as.get("market_name")
+    want_spec = sl_leg.get("specifier", book_as.get("specifier"))
+    want_out = sl_leg.get("outcome") or book_as.get("selection_desc")
+    return (str(bl.get("bound_market") or "") == str(want_name or "")
+            and _specifier_equivalent(bl.get("bound_specifier"), want_spec)
+            and str(bl.get("bound_outcome") or "") == str(want_out or ""))
+
+
+def _specifier_equivalent(a, b):
+    """Exact specifier, or the hcp dialect pair (hcp=-1 == hcp=0:1,
+    hcp=1 == hcp=1:0): same line, different spelling. Nothing else
+    is normalised."""
+    a, b = str(a or ""), str(b or "")
+    if a == b:
         return True
-    # Alias ids only: Handicap analysed 20/29, bound 16/14. Any
-    # other id mismatch is a triple mismatch, even when the market
-    # name and outcome text agree (C9 must stay able to fail).
-    alias_pairs = {frozenset(("20", "16")), frozenset(("29", "14")), frozenset(("14", "16"))}
-    if frozenset((str(bl.get("bound_market_id")),
-                  str(sl_leg.get("market_id")))) not in alias_pairs:
-        return False
-    return (str(bl.get("bound_market") or "") == str(sl_leg.get("market") or "")
-            and str(bl.get("bound_outcome") or "") == str(sl_leg.get("outcome") or ""))
+    def line(s):
+        if not s.startswith("hcp="):
+            return None
+        v = s[4:]
+        try:
+            if ":" in v:
+                h, aw = v.split(":", 1)
+                return float(h) - float(aw)
+            return float(v)
+        except ValueError:
+            return None
+    la, lb = line(a), line(b)
+    return la is not None and la == lb
 
 
 def leg_event_id(leg):
