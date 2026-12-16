@@ -5,7 +5,7 @@
 // Q80 Q82 Q97 Q103 Q106 Q109 plus vendor shapes F and gates G. Docs pack:
 // docs/OPS-SECURITY.md maps every owned item, including doc-only ones.
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateHeaders } from './security-headers.mjs';
 
@@ -19,14 +19,23 @@ export const VENDOR_ENV = {
   umami: ['UMAMI_URL', 'UMAMI_WEBSITE_ID'], clarity: ['CLARITY_PROJECT_ID'],
   metabase: ['METABASE_URL'],
 };
+// Placeholder, whitespace or malformed URL values fail closed: a vendor
+// counts as configured only with a plausible real value for every key.
+const PLACEHOLDER_VALUE = /placeholder|changeme|example|your[-_]|replace|dummy|fake|todo|xxx|^<.*>$/i;
+function vendorValueOk(key, value) {
+  const v = String(value ?? '').trim();
+  if (!v || PLACEHOLDER_VALUE.test(v)) return false;
+  if (/(DSN|URL|ENDPOINT)$/.test(key)) { try { return new URL(v).protocol === 'https:'; } catch { return false; } }
+  return true;
+}
 export function adapterStatus(env = {}) {
   return Object.fromEntries(Object.entries(VENDOR_ENV).map(([name, keys]) => {
-    const configured = keys.every((k) => Boolean(env[k]));
+    const configured = keys.every((k) => vendorValueOk(k, env[k]));
     return [name, { configured, mode: configured ? 'vendor-shape' : 'local-placeholder', envNames: keys }];
   }));
 }
 export function missingConfig(env = {}) {
-  return Object.values(VENDOR_ENV).flat().filter((k) => !env[k]);
+  return Object.values(VENDOR_ENV).flat().filter((k) => !vendorValueOk(k, env[k]));
 }
 
 // --- Redaction: allowlist logging, never denylist (Q79) ---
@@ -42,7 +51,7 @@ export function redactText(text = '') {
     .replace(/\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}/g, '[redacted]')
     .replace(/(?:\+234|\b0)[789][01]\d[ -]?\d{3}[ -]?\d{4}\b/g, '[redacted]')
     .replace(/[^\s@]+@[^\s@]+/g, '[redacted]')
-    .replace(/\b(password|passwd|secret|api[ -]?key|token|dsn)\b\s*(?:is|:|=)?\s*\S+/gi, '$1=[redacted]')
+    .replace(/((?:[\w-]*[_-])?(?:password|passwd|secret|api[ -]?key|token|dsn))\b\s*(?:is|:|=)?\s*\S+/gi, '$1=[redacted]')
     .replace(/\b(?:sk|pk|re|whsec)_[A-Za-z0-9_-]+/g, '[redacted]');
 }
 export function structuredLog(fields = {}) {
@@ -54,7 +63,7 @@ export function structuredLog(fields = {}) {
 export function sentryEnvelope(error, context = {}, { dsn } = {}) {
   const url = new URL(dsn);
   const projectId = url.pathname.replace('/', '');
-  const event = { message: redactText(error?.message || error), extra: { route: context.route || null }, level: 'error' };
+  const event = { message: redactText(error?.message || error), extra: { route: context.route ? redactText(context.route) : null }, level: 'error' };
   return {
     url: `https://${url.host}/api/${projectId}/envelope/`,
     headers: { 'content-type': 'application/x-sentry-envelope', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${url.username}` },
@@ -150,6 +159,7 @@ export function createBackup({ sourcePath, workDir, key }) {
     iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'),
     body: body.toString('base64'), createdAt: new Date().toISOString(),
   }), { mode: 0o600 });
+  chmodSync(backupPath, 0o600); // mode on write is ignored for existing files
   return { backupPath, sha256: sha256(plain) };
 }
 export function restoreBackup({ backupPath, key, expectedSha256, restoredPath }) {
@@ -160,7 +170,8 @@ export function restoreBackup({ backupPath, key, expectedSha256, restoredPath })
     const plain = Buffer.concat([decipher.update(Buffer.from(pack.body, 'base64')), decipher.final()]);
     const digest = sha256(plain);
     const checksumMatch = expectedSha256 ? digest === expectedSha256 : null;
-    if (restoredPath) writeFileSync(restoredPath, plain, { mode: 0o600 });
+    // Never land plaintext on disk when the checksum does not match.
+    if (restoredPath && checksumMatch !== false) { writeFileSync(restoredPath, plain, { mode: 0o600 }); chmodSync(restoredPath, 0o600); }
     return { ok: checksumMatch !== false, checksumMatch, sha256: digest, bytes: plain.length, restoredPath: restoredPath || null };
   } catch { return { ok: false, checksumMatch: false }; }
 }
@@ -170,11 +181,12 @@ export function backupRestoreDrill({ sourcePath, workDir, key }) {
   const started = Date.now(); // RTO measures restore to disk only, local synthetic data
   const restored = restoreBackup({ backupPath, key, expectedSha256: digest, restoredPath });
   const rtoMs = Date.now() - started;
-  const verified = restored.ok && readFileSync(restoredPath).equals(readFileSync(sourcePath));
+  const verified = restored.ok && existsSync(restoredPath) && readFileSync(restoredPath).equals(readFileSync(sourcePath));
   return { ok: verified, checksumMatch: restored.checksumMatch, sha256: digest, backupPath, restoredPath, rtoMs, rtoScope: 'local synthetic restore to disk, not a real R2 or database restore', drilledAt: new Date().toISOString() };
 }
 export function backupFreshness({ lastBackupAt, now = new Date(), maxAgeHours = 25 } = {}) {
   const ageHours = (new Date(now) - new Date(lastBackupAt)) / 36e5;
+  if (!Number.isFinite(ageHours)) return { ageHours: null, alert: true }; // bad date fails closed
   return { ageHours, alert: ageHours > maxAgeHours };
 }
 
@@ -190,21 +202,41 @@ const SECRET_PATTERNS = [
 ];
 const GENERIC_SECRET = /\b(?:api[_-]?key|secret|access[_-]?token)['"]?\s*[:=]\s*['"]([A-Za-z0-9_\-]{16,})['"]/gi;
 // A matched value that names itself fake inside the value (the auth test
-// fixture style) is a fixture, not a secret. The marker must be inside
-// the matched value: nearby comments exempt nothing, and a real key in
-// the same file still flags. This keeps the file allowlist from growing.
-// Bare "test" and "example" are not markers: test keys are still keys,
-// and the AWS documentation example key must keep flagging.
-const FAKE_MARKER = /should_not_appear|not_a_real|do_not_use|placeholder|changeme|redacted|dummy|fake/i;
+// fixture style) is a fixture, not a secret, only when the marker words
+// dominate the value: after the provider prefix, marker characters must
+// be at least the remaining letters. Appending "fake" to a real-looking
+// key therefore still flags. Nearby comments exempt nothing, and a real
+// key in the same file still flags. This keeps the file allowlist from
+// growing. Bare "test" and "example" are not provider markers: test keys
+// are still keys, and the AWS documentation example key must keep flagging.
+const FAKE_WORDS = ['should_not_appear', 'not_a_real', 'do_not_use', 'placeholder', 'changeme', 'redacted', 'dummy', 'fake'];
+function markerDominates(value, extraWords = []) {
+  let rest = String(value).toLowerCase().replace(/^[a-z]+_(?:live_|test_)?/, '');
+  let markerChars = 0;
+  for (const w of [...FAKE_WORDS, ...extraWords]) {
+    const parts = rest.split(w);
+    if (parts.length > 1) { markerChars += w.length * (parts.length - 1); rest = parts.join(''); }
+  }
+  const remainingLetters = rest.replace(/[^a-z]/g, '').length;
+  return markerChars > 0 && remainingLetters <= markerChars;
+}
 export function secretScan(text = '') {
   const hits = SECRET_PATTERNS
     .filter((re) => [...String(text).matchAll(new RegExp(re.source, 'g'))]
-      .some((m) => !FAKE_MARKER.test(m[0])))
+      .some((m) => !markerDominates(m[0])))
     .map(String);
   for (const m of String(text).matchAll(GENERIC_SECRET)) {
-    if (!/test|fake|example|placeholder|dummy|changeme|redacted|local/i.test(m[1])) hits.push('generic api_key assignment');
+    if (!markerDominates(m[1], ['test', 'example', 'local', 'sim'])) hits.push('generic api_key assignment');
   }
   return { ok: hits.length === 0, hits };
+}
+// Fixture allowlist entries are pinned: the exemption holds only while the
+// file hash matches the pin and the entry has not expired, so any edit to
+// an allowlisted file re-triggers scanning and review.
+export function allowlistEntryValid(entry, text, now = new Date()) {
+  if (!entry?.sha256 || !entry?.expires || !entry?.owner) return false;
+  if (new Date(now) > new Date(`${entry.expires}T23:59:59Z`)) return false;
+  return sha256(String(text)) === entry.sha256;
 }
 export function policyBoundaryScan(source = '', { layer } = {}) {
   if (!['web', 'bot'].includes(layer)) return { ok: true, problems: [] };
@@ -284,7 +316,7 @@ export function doraMetrics({ deploys = 0, days = 28, leadTimeHours = [], change
   };
 }
 export function costCapCheck({ vendor, spentMinor = 0, capMinor } = {}) {
-  if (!capMinor) return { vendor, alert: true, reason: 'no cap set' };
+  if (!Number.isFinite(capMinor) || capMinor <= 0) return { vendor, alert: true, blocked: true, reason: 'no cap set' };
   const ratio = spentMinor / capMinor;
   return { vendor, ratio, alert: ratio >= 0.8, blocked: ratio >= 1 };
 }
@@ -303,6 +335,7 @@ export const LICENCE_REGISTER = [
 ];
 export function rotationDue({ name, lastRotated, now = new Date(), maxAgeDays = 90 } = {}) {
   const ageDays = (new Date(now) - new Date(lastRotated)) / 864e5;
+  if (!Number.isFinite(ageDays)) return { name, ageDays: null, due: true }; // bad date fails closed
   return { name, ageDays: Math.floor(ageDays), due: ageDays > maxAgeDays };
 }
 export const VENDOR_EXIT = [

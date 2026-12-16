@@ -235,3 +235,46 @@ test('review fix low: rate limiter prunes, presign NaN rejected, queue key and b
   assert.ok(board.includes('delivered_at::time') && board.includes('nullif(count(*), 0)'));
   assert.ok(sql.includes('delivered_at::time') && sql.includes('nullif(count(*), 0)'));
 });
+
+test('ops review mediums: marker evasion, compound redaction, sentry route, checksum no plaintext, vendor placeholder, cost cap, allowlist pin', async () => {
+  const { existsSync } = await import('node:fs');
+  // Marker appended to a real-looking value must still flag (finding 2).
+  assert.equal(ops.secretScan('sk_' + 'live_1234567890abcdef' + 'fake').ok, false);
+  assert.equal(ops.secretScan('api_key = "' + 'Z'.repeat(24) + 'fake"').ok, false);
+  assert.equal(ops.secretScan('sk_' + 'live_should_not_appear_in_output_1234567890').ok, true);
+  // Compound keyword names redact (finding 9); Sentry route redacts (8).
+  for (const c of ['access_token=abc123secret', 'refresh_token: abc123secret', 'client_secret=abc123secret']) {
+    assert.ok(!ops.redactText(c).includes('abc123secret'), c);
+  }
+  const env = ops.sentryEnvelope(new Error('boom'), { route: '/cb?access_token=abc123secret&u=a@b.com' }, { dsn: 'https://publickey@o0.ingest.sentry.io/42' });
+  assert.ok(!env.body.includes('abc123secret') && !env.body.includes('a@b.com'), env.body);
+  // Checksum mismatch writes no plaintext (finding 11).
+  const dir = mkdtempSync(join(tmpdir(), 'goat-ops-med-'));
+  const src = join(dir, 'money.json'); writeFileSync(src, JSON.stringify({ rows: [9] }));
+  const key = Buffer.alloc(32, 5);
+  const { backupPath } = ops.createBackup({ sourcePath: src, workDir: dir, key });
+  const restoredPath = join(dir, 'restored.bin');
+  const bad = ops.restoreBackup({ backupPath, key, expectedSha256: '0'.repeat(64), restoredPath });
+  assert.equal(bad.ok, false); assert.equal(bad.checksumMatch, false);
+  assert.equal(existsSync(restoredPath), false);
+  // Placeholder or whitespace vendor values fail closed (finding 13).
+  assert.equal(ops.adapterStatus({ RESEND_API_KEY: 'placeholder' }).resend.configured, false);
+  assert.equal(ops.adapterStatus({ RESEND_API_KEY: '   ' }).resend.configured, false);
+  assert.equal(ops.adapterStatus({ SENTRY_DSN: 'not-a-url' }).sentry.configured, false);
+  assert.equal(ops.adapterStatus({ SENTRY_DSN: 'https://publickey@o0.ingest.sentry.io/42' }).sentry.configured, true);
+  assert.ok(ops.missingConfig({ RESEND_API_KEY: 'changeme' }).includes('RESEND_API_KEY'));
+  // No cost cap blocks, not only alerts (finding 14).
+  assert.equal(ops.costCapCheck({ vendor: 'gemini', spentMinor: 1 }).blocked, true);
+  assert.equal(ops.costCapCheck({ vendor: 'gemini', spentMinor: 1, capMinor: 0 }).blocked, true);
+  // Allowlist pin: hash mismatch or expiry invalidates the exemption (3).
+  const entry = { sha256: 'a'.repeat(64), expires: '2027-01-15', owner: '@ArchibongHQ' };
+  assert.equal(typeof ops.allowlistEntryValid, 'function');
+  assert.equal(ops.allowlistEntryValid(entry, 'fixture text', new Date('2026-12-16')), false);
+  const { createHash } = await import('node:crypto');
+  const pinned = { ...entry, sha256: createHash('sha256').update('fixture text').digest('hex') };
+  assert.equal(ops.allowlistEntryValid(pinned, 'fixture text', new Date('2026-12-16')), true);
+  assert.equal(ops.allowlistEntryValid(pinned, 'fixture text', new Date('2027-02-01')), false);
+  // Bad dates fail closed (finding 15).
+  assert.equal(ops.backupFreshness({ lastBackupAt: 'not-a-date' }).alert, true);
+  assert.equal(ops.rotationDue({ name: 'X', lastRotated: 'not-a-date' }).due, true);
+});

@@ -1,53 +1,67 @@
 // CI security scan (Q56 Q71 Q97 Q109): secret patterns across app/ source
-// (all source extensions, tests included), DAST prep headers, OpenAPI
-// validity, SBOM emit. Exit 1 on any failure. Two exemptions only: the
-// fixture allowlist below (files whose job is proving secret detection;
-// a real secret in an allowlisted file would be missed, so the list
-// stays short and named), and single values that name themselves fake
-// inside the value, handled in secretScan so the allowlist need not grow
-// for ordinary test fixtures in other slices.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+// (all source extensions, tests included), .github/workflows and qa.toml,
+// DAST prep headers, OpenAPI validity, SBOM emit. Exit 1 on any failure.
+// Two exemptions only: the pinned fixture allowlist below (files whose job
+// is proving secret detection; each entry carries a content hash pin,
+// owner and expiry, and any edit or expiry re-triggers scanning so a real
+// secret added later cannot pass green), and single values whose fake
+// marker dominates the value, handled in secretScan so the allowlist need
+// not grow for ordinary test fixtures in other slices.
+import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { secretScan, dastHeadersScan, validateOpenApi, buildSbom, policyBoundaryScan } from '../src/ops-security.mjs';
+import { secretScan, dastHeadersScan, validateOpenApi, buildSbom, policyBoundaryScan, allowlistEntryValid } from '../src/ops-security.mjs';
 import { securityHeaders } from '../src/security-headers.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const appRoot = new URL('../..', import.meta.url).pathname;
-const FIXTURE_ALLOWLIST = new Set([
-  'liveproof-publicapp/fake-vendors.mjs',
-  'liveproof-publicapp/test/liveproof.test.mjs',
-  'liveproof-q45plus/test/liveproof.test.mjs',
-  'liveproof-q45plus/test/review.test.mjs',
-  'qqueue/money-data/test/money-data.test.mjs',
-  'liveproof-userdash/test/review.test.mjs',
-  'qqueue/infra-obs/test/observability.test.mjs',
-]);
-const SOURCE = /\.(mjs|js|ts|tsx|jsx|json|md|yml|yaml|html|sql|sh|env|example)$/;
-let fail = 0; let scanned = 0;
-const walk = (d) => {
+const repoRoot = new URL('../../..', import.meta.url).pathname;
+const ALLOWLIST_META = { owner: '@ArchibongHQ', expires: '2027-01-15' };
+const FIXTURE_ALLOWLIST = new Map(Object.entries({
+  'liveproof-publicapp/fake-vendors.mjs': '852d8a2a7db5e7dfeed7bdc5954e6e400a2755b6cfdaa63e07578cc9d5c37021',
+  'liveproof-publicapp/test/liveproof.test.mjs': '763e74c0d955ff1d079fa46d6491bdaf21415834e5c17bf27c21c87b55d05282',
+  'liveproof-q45plus/test/liveproof.test.mjs': '605cafd9b100b46a487bfe7a4649d9871acbe267565d57c2f424f35fe7f0a497',
+  'liveproof-q45plus/test/review.test.mjs': 'c379d3ebe2dffadd36ea6bb82fbf668853e22211dc3bd29debde9a00672cbf78',
+  'qqueue/money-data/test/money-data.test.mjs': '38bd7ea98e32aa4fc50f5ff18be5e6137a59e16e6250fa1761322d7bb6cbf379',
+  'liveproof-userdash/test/review.test.mjs': '68214a86c90756f976b5297d983358b8a43bdcbd23f47f2a2a51a92944bdaf4c',
+  'qqueue/infra-obs/test/observability.test.mjs': 'f0436e6b36d4e7e4f5d97f2beab8df74e6539ac0d011613f8162e619adfbff84',
+}).map(([path, sha256]) => [path, { sha256, ...ALLOWLIST_META }]));
+const SOURCE = /\.(mjs|js|ts|tsx|jsx|json|md|yml|yaml|html|sql|sh|env|example|toml)$/;
+let fail = 0; let scanned = 0; let allowlisted = 0;
+const check = (rel, text) => {
+  scanned += 1;
+  const scan = secretScan(text);
+  if (!scan.ok) { console.error(`secret-scan: ${rel} ${scan.hits.join(',')}`); fail = 1; }
+  if (rel.startsWith('beta-ops/src/')) {
+    const boundary = policyBoundaryScan(text, { layer: 'web' });
+    if (!boundary.ok) { console.error(`policy-boundary: ${rel} ${boundary.problems.join(',')}`); fail = 1; }
+  }
+};
+const walk = (d, base) => {
   for (const e of readdirSync(d)) {
     if (e === 'node_modules' || e === '.git') continue;
     const p = join(d, e);
-    if (statSync(p).isDirectory()) walk(p);
+    if (statSync(p).isDirectory()) walk(p, base);
     else if (SOURCE.test(e) || e.startsWith('.env')) {
-      const rel = relative(appRoot, p);
-      if (FIXTURE_ALLOWLIST.has(rel)) continue;
-      scanned += 1;
+      const rel = relative(base, p);
       const text = readFileSync(p, 'utf8');
-      const scan = secretScan(text);
-      if (!scan.ok) { console.error(`secret-scan: ${rel} ${scan.hits.join(',')}`); fail = 1; }
-      if (rel.startsWith('beta-ops/src/')) {
-        const boundary = policyBoundaryScan(text, { layer: 'web' });
-        if (!boundary.ok) { console.error(`policy-boundary: ${rel} ${boundary.problems.join(',')}`); fail = 1; }
-      }
+      const entry = FIXTURE_ALLOWLIST.get(rel);
+      if (entry && allowlistEntryValid(entry, text)) { allowlisted += 1; continue; }
+      if (entry) console.error(`secret-scan: allowlist pin stale or expired for ${rel}, scanning it`);
+      check(rel, text);
     }
   }
 };
-walk(appRoot);
+walk(appRoot, appRoot);
+// Gate files themselves are scanned: a secret in a workflow or qa.toml
+// must not sit outside scan scope.
+const workflows = join(repoRoot, '.github', 'workflows');
+if (existsSync(workflows)) walk(workflows, repoRoot);
+const qaToml = join(repoRoot, 'qa.toml');
+if (existsSync(qaToml)) check('qa.toml', readFileSync(qaToml, 'utf8'));
 const headers = dastHeadersScan(securityHeaders({ nonce: 'ci' }));
 if (!headers.ok) { console.error(`headers: ${headers.problems.join(',')}`); fail = 1; }
 const openapi = validateOpenApi(JSON.parse(readFileSync(join(root, 'openapi.json'), 'utf8')));
 if (!openapi.ok) { console.error(`openapi: ${openapi.problems.join(',')}`); fail = 1; }
 const sbom = buildSbom([JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))]);
-console.log(`security-scan: files=${scanned} allowlisted=${FIXTURE_ALLOWLIST.size} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom components=${sbom.components.length}`);
+console.log(`security-scan: files=${scanned} allowlisted=${allowlisted} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom components=${sbom.components.length}`);
 process.exit(fail);
