@@ -238,11 +238,22 @@ export function allowlistEntryValid(entry, text, now = new Date()) {
   if (new Date(now) > new Date(`${entry.expires}T23:59:59Z`)) return false;
   return sha256(String(text)) === entry.sha256;
 }
+// Scope honesty: this checks import specifiers in one source text, in
+// every import form (static, side-effect, re-export, dynamic, require).
+// Which files CI feeds it is named in scripts/security-scan.mjs and in
+// docs/OPS-SECURITY.md Q97; an unknown layer fails closed, never passes.
 export function policyBoundaryScan(source = '', { layer } = {}) {
-  if (!['web', 'bot'].includes(layer)) return { ok: true, problems: [] };
+  if (!['web', 'bot'].includes(layer)) return { ok: false, problems: [`unknown layer ${layer ?? 'missing'}: policy boundary not checked`] };
   const problems = [];
-  if (/from\s+['"][^'"]*(db|database|prisma|neon)[^'"]*['"]/.test(source)) problems.push(`${layer} must not import DB directly`);
-  if (/from\s+['"]@(paystack|clerk|resend|sentry)\//.test(source)) problems.push(`${layer} must not import provider SDK directly`);
+  const specs = [...String(source).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"`]([^'"`]+)['"`]/g)].map((m) => m[1]);
+  const isDb = (spec) => spec.split('/').some((seg) => {
+    const s = seg.replace(/^@/, '').replace(/\.(mjs|js|ts|tsx|jsx)$/, '');
+    return ['db', 'database', 'prisma', 'neon', 'pg', 'mysql2', 'sqlite3', 'mongoose'].includes(s) || s.startsWith('prisma') || s.startsWith('neon');
+  });
+  const isProvider = (spec) => ['paystack', 'clerk', 'resend', 'sentry']
+    .some((name) => spec === name || spec.startsWith(`${name}/`) || spec.startsWith(`@${name}/`));
+  if (specs.some(isDb)) problems.push(`${layer} must not import DB directly`);
+  if (specs.some(isProvider)) problems.push(`${layer} must not import provider SDK directly`);
   return { ok: problems.length === 0, problems };
 }
 export function buildSbom(manifests = []) {
@@ -255,33 +266,89 @@ export function buildSbom(manifests = []) {
 }
 
 // --- Job queue lanes: priority, idempotency, starvation, DLQ (Q68) ---
+// Durability honesty: this queue is in-memory only. A restart loses jobs,
+// seen keys and dead letters unless the caller persists snapshot() (the
+// persistence seam) and restores it with createJobQueue({ snapshot }).
+// Snapshots carry raw job payloads: store them private, never log them.
+// The Postgres queue is gated work, not this code. Bounds: depth, seen
+// keys and dead letters are capped and pruned oldest first, backoff is
+// capped and never blocks ready jobs in other lanes.
 const LANES = { high: 0, normal: 1, low: 2 };
-export function createJobQueue({ maxAttempts = 3, starvationCap = 10, backoffMs = 50 } = {}) {
+const SENSITIVE_KEY = /pass|secret|token|api[-_]?key|authorization|email|phone|prompt|cookie|dsn/i;
+function redactValue(value, depth = 0) {
+  if (typeof value === 'string') return redactText(value);
+  if (Array.isArray(value)) return depth > 5 ? '[redacted]' : value.map((v) => redactValue(v, depth + 1));
+  if (value && typeof value === 'object') {
+    if (depth > 5) return '[redacted]';
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SENSITIVE_KEY.test(k) ? '[redacted]' : redactValue(v, depth + 1)]));
+  }
+  return value;
+}
+export function createJobQueue({
+  maxAttempts = 3, starvationCap = 10, backoffMs = 50, maxBackoffMs = 30000,
+  maxDepth = 1000, maxSeen = 10000, maxDeadLetter = 100, snapshot = null,
+} = {}) {
+  const cap = (v, fallback) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : fallback);
+  const limits = {
+    attempts: cap(maxAttempts, 3), depth: cap(maxDepth, 1000),
+    seen: cap(maxSeen, 10000), deadLetter: cap(maxDeadLetter, 100),
+    backoff: cap(maxBackoffMs, 30000),
+  };
   const jobs = []; const seen = new Set(); const deadLetter = [];
-  let lowStreak = 0;
+  let lowStreak = 0; let seq = 0;
+  if (snapshot) {
+    for (const job of snapshot.jobs || []) {
+      if (job?.idempotencyKey && job.lane in LANES) jobs.push({ attempts: 0, readyAt: 0, ...job, seq: seq++ });
+    }
+    for (const key of (snapshot.seen || []).slice(-limits.seen)) seen.add(key);
+    deadLetter.push(...(snapshot.deadLetter || []).slice(-limits.deadLetter));
+  }
+  const pruneSeen = () => { while (seen.size > limits.seen) seen.delete(seen.values().next().value); };
   return {
     deadLetter,
+    durability: 'in-memory-snapshot-seam',
+    depth() { return jobs.length; },
+    snapshot() {
+      return structuredClone({ version: 1, jobs, seen: [...seen], deadLetter });
+    },
     enqueue(job) {
       if (!job?.idempotencyKey) throw new Error('idempotencyKey required');
+      const lane = job.lane ?? 'normal';
+      if (!(lane in LANES)) throw new Error(`unknown lane ${lane}`);
       if (seen.has(job.idempotencyKey)) return { deduped: true };
-      seen.add(job.idempotencyKey);
-      jobs.push({ attempts: 0, lane: 'normal', ...job });
+      if (jobs.length >= limits.depth) return { deduped: false, rejected: true, reason: 'queue_full', depth: jobs.length };
+      seen.add(job.idempotencyKey); pruneSeen();
+      jobs.push({ attempts: 0, readyAt: 0, ...job, lane, seq: seq++ });
       return { deduped: false, depth: jobs.length };
     },
     async drain(handler) {
       let completed = 0;
       while (jobs.length) {
-        jobs.sort((a, b) => LANES[a.lane] - LANES[b.lane]);
+        const now = Date.now();
+        const ready = jobs.filter((j) => (j.readyAt || 0) <= now)
+          .sort((a, b) => LANES[a.lane] - LANES[b.lane] || a.seq - b.seq);
+        if (!ready.length) {
+          const wait = Math.min(...jobs.map((j) => j.readyAt)) - now;
+          await new Promise((r) => setTimeout(r, Math.max(1, wait)));
+          continue;
+        }
         // Starvation cap: after cap high/normal jobs, a waiting low job runs next.
-        let idx = 0;
-        if (lowStreak >= starvationCap) { const low = jobs.findIndex((j) => j.lane === 'low'); if (low > 0) idx = low; }
-        const [job] = jobs.splice(idx, 1);
+        let job = ready[0];
+        if (lowStreak >= starvationCap) job = ready.find((j) => j.lane === 'low') || job;
+        jobs.splice(jobs.indexOf(job), 1);
         lowStreak = job.lane === 'low' ? 0 : lowStreak + 1;
         try { await handler(job); completed += 1; }
         catch (err) {
           job.attempts += 1;
-          if (job.attempts >= maxAttempts) deadLetter.push({ ...job, error: redactText(err.message) });
-          else { await new Promise((r) => setTimeout(r, backoffMs * job.attempts)); jobs.push(job); }
+          if (job.attempts >= limits.attempts) {
+            const { seq: _seq, readyAt: _readyAt, ...rest } = job;
+            deadLetter.push({ ...redactValue(rest), error: redactText(err?.message || err) });
+            while (deadLetter.length > limits.deadLetter) deadLetter.shift();
+          } else {
+            // Retry waits in place; ready jobs in other lanes run first.
+            job.readyAt = Date.now() + Math.min(backoffMs * job.attempts, limits.backoff);
+            jobs.push(job);
+          }
         }
       }
       return { completed, deadLetter };

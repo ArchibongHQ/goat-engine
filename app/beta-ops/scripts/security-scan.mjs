@@ -7,6 +7,10 @@
 // secret added later cannot pass green), and single values whose fake
 // marker dominates the value, handled in secretScan so the allowlist need
 // not grow for ordinary test fixtures in other slices.
+// Policy boundary scope (Q97), code files only: bot/ is the bot layer;
+// public-app/, web-home/, user-dashboard/, admin-ui/ and beta-ops/src/
+// are the web layer. Every other app/ tree is outside this check and the
+// summary line reports how many files it actually judged.
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { secretScan, dastHeadersScan, validateOpenApi, buildSbom, policyBoundaryScan, allowlistEntryValid } from '../src/ops-security.mjs';
@@ -26,13 +30,21 @@ const FIXTURE_ALLOWLIST = new Map(Object.entries({
   'qqueue/infra-obs/test/observability.test.mjs': 'f0436e6b36d4e7e4f5d97f2beab8df74e6539ac0d011613f8162e619adfbff84',
 }).map(([path, sha256]) => [path, { sha256, ...ALLOWLIST_META }]));
 const SOURCE = /\.(mjs|js|ts|tsx|jsx|json|md|yml|yaml|html|sql|sh|env|example|toml)$/;
-let fail = 0; let scanned = 0; let allowlisted = 0;
+const CODE = /\.(mjs|js|ts|tsx|jsx)$/;
+const POLICY_LAYERS = [
+  ['bot/', 'bot'],
+  ['public-app/', 'web'], ['web-home/', 'web'], ['user-dashboard/', 'web'],
+  ['admin-ui/', 'web'], ['beta-ops/src/', 'web'],
+];
+let fail = 0; let scanned = 0; let allowlisted = 0; let boundaryFiles = 0;
 const check = (rel, text) => {
   scanned += 1;
   const scan = secretScan(text);
   if (!scan.ok) { console.error(`secret-scan: ${rel} ${scan.hits.join(',')}`); fail = 1; }
-  if (rel.startsWith('beta-ops/src/')) {
-    const boundary = policyBoundaryScan(text, { layer: 'web' });
+  const layer = CODE.test(rel) && POLICY_LAYERS.find(([prefix]) => rel.startsWith(prefix))?.[1];
+  if (layer) {
+    boundaryFiles += 1;
+    const boundary = policyBoundaryScan(text, { layer });
     if (!boundary.ok) { console.error(`policy-boundary: ${rel} ${boundary.problems.join(',')}`); fail = 1; }
   }
 };
@@ -63,5 +75,5 @@ if (!headers.ok) { console.error(`headers: ${headers.problems.join(',')}`); fail
 const openapi = validateOpenApi(JSON.parse(readFileSync(join(root, 'openapi.json'), 'utf8')));
 if (!openapi.ok) { console.error(`openapi: ${openapi.problems.join(',')}`); fail = 1; }
 const sbom = buildSbom([JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))]);
-console.log(`security-scan: files=${scanned} allowlisted=${allowlisted} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom components=${sbom.components.length}`);
+console.log(`security-scan: files=${scanned} allowlisted=${allowlisted} boundary=${boundaryFiles} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom components=${sbom.components.length}`);
 process.exit(fail);

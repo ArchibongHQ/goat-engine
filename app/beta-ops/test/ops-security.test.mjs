@@ -278,3 +278,105 @@ test('ops review mediums: marker evasion, compound redaction, sentry route, chec
   assert.equal(ops.backupFreshness({ lastBackupAt: 'not-a-date' }).alert, true);
   assert.equal(ops.rotationDue({ name: 'X', lastRotated: 'not-a-date' }).due, true);
 });
+
+test('ops finding 4: policy boundary fails closed, all import forms, honest CI scope', () => {
+  assert.equal(ops.policyBoundaryScan("import x from './ui.mjs'", {}).ok, false);
+  assert.equal(ops.policyBoundaryScan("import x from './ui.mjs'", { layer: 'worker' }).ok, false);
+  const bad = [
+    "import '../db.mjs';",
+    "export { x } from '../database.mjs';",
+    "const m = await import('../prisma/client.mjs');",
+    "const m = require('../neon.mjs');",
+    "import { Resend } from 'resend';",
+    "const c = require('@clerk/clerk-sdk-node');",
+    'const m = await import(`../db.mjs`);',
+    "import pg from 'pg';",
+  ];
+  for (const src of bad) assert.equal(ops.policyBoundaryScan(src, { layer: 'bot' }).ok, false, src);
+  // A plain word containing db is not a database import.
+  assert.equal(ops.policyBoundaryScan("import x from './feedback.mjs';", { layer: 'web' }).ok, true);
+  // CI scope named in the scan script and the docs must agree, and must
+  // cover the real web and bot trees, not only this package.
+  const scan = readFileSync(new URL('../scripts/security-scan.mjs', import.meta.url), 'utf8');
+  const docs = readFileSync(new URL('../docs/OPS-SECURITY.md', import.meta.url), 'utf8');
+  for (const prefix of ['bot/', 'public-app/', 'web-home/', 'user-dashboard/', 'admin-ui/', 'beta-ops/src/']) {
+    assert.ok(scan.includes(prefix), `scan scope ${prefix}`);
+    assert.ok(docs.includes(prefix), `docs scope ${prefix}`);
+  }
+  assert.ok(scan.includes('boundary='), 'scan reports boundary file count');
+});
+
+test('ops finding 5: queue durability is in-memory with a snapshot seam', async () => {
+  const docs = readFileSync(new URL('../docs/OPS-SECURITY.md', import.meta.url), 'utf8');
+  assert.ok(docs.includes('in-memory'), 'docs say in-memory');
+  assert.ok(!docs.includes('Postgres queue first, priority lanes'), 'no Postgres-done claim');
+  const q = ops.createJobQueue({ maxAttempts: 2 });
+  q.enqueue({ id: 'low1', lane: 'low', idempotencyKey: 'snap-low' });
+  q.enqueue({ id: 'hi1', lane: 'high', idempotencyKey: 'snap-hi' });
+  const snap = JSON.parse(JSON.stringify(q.snapshot()));
+  const restored = ops.createJobQueue({ maxAttempts: 2, snapshot: snap });
+  assert.equal(restored.enqueue({ id: 'hi1b', lane: 'high', idempotencyKey: 'snap-hi' }).deduped, true);
+  const seen = [];
+  await restored.drain(async (job) => { seen.push(job.id); });
+  assert.deepEqual(seen, ['hi1', 'low1']);
+});
+
+test('ops finding 6: dead-letter payload is redacted, safe fields kept', async () => {
+  const q = ops.createJobQueue({ maxAttempts: 1 });
+  q.enqueue({
+    id: 'bad1', lane: 'normal', idempotencyKey: 'dlq-1',
+    payload: {
+      email: 'person@example.com', kind: 'board-ready',
+      note: 'call +2348031234567',
+      nested: { pass: 'hunter2value', keep: 'visible' },
+      ['api' + 'Key']: 'value-' + 'x'.repeat(20),
+    },
+  });
+  const res = await q.drain(async () => { throw new Error('boom for person@example.com'); });
+  const s = JSON.stringify(res.deadLetter);
+  assert.ok(!s.includes('person@example.com'), s);
+  assert.ok(!s.includes('8031234567'), s);
+  assert.ok(!s.includes('hunter2value'), s);
+  assert.ok(!s.includes('x'.repeat(20)), s);
+  assert.equal(res.deadLetter[0].id, 'bad1');
+  assert.equal(res.deadLetter[0].payload.kind, 'board-ready');
+  assert.equal(res.deadLetter[0].payload.nested.keep, 'visible');
+});
+
+test('ops finding 7: queue bounds, prune, capped non-blocking backoff, lanes', async () => {
+  // Depth bound rejects without burning the idempotency key.
+  const bounded = ops.createJobQueue({ maxDepth: 1 });
+  bounded.enqueue({ id: 'a', idempotencyKey: 'b-a' });
+  assert.deepEqual(bounded.enqueue({ id: 'b', idempotencyKey: 'b-b' }), { deduped: false, rejected: true, reason: 'queue_full', depth: 1 });
+  await bounded.drain(async () => {});
+  assert.equal(bounded.enqueue({ id: 'b', idempotencyKey: 'b-b' }).deduped, false);
+  // Unknown lane is refused, FIFO holds inside a lane.
+  assert.throws(() => bounded.enqueue({ id: 'x', lane: 'urgent', idempotencyKey: 'b-x' }), /lane/);
+  const fifo = ops.createJobQueue({});
+  for (const id of ['n1', 'n2', 'n3']) fifo.enqueue({ id, lane: 'normal', idempotencyKey: `f-${id}` });
+  const order = [];
+  await fifo.drain(async (job) => { order.push(job.id); });
+  assert.deepEqual(order, ['n1', 'n2', 'n3']);
+  // Seen keys and dead letters are pruned to their caps, oldest first.
+  const pruned = ops.createJobQueue({ maxSeen: 2, maxDeadLetter: 1, maxAttempts: 1 });
+  pruned.enqueue({ id: 'p1', idempotencyKey: 'p-1' });
+  pruned.enqueue({ id: 'p2', idempotencyKey: 'p-2' });
+  await pruned.drain(async () => {});
+  pruned.enqueue({ id: 'p3', idempotencyKey: 'p-3' });
+  assert.equal(pruned.enqueue({ id: 'p1b', idempotencyKey: 'p-1' }).deduped, false);
+  await pruned.drain(async (job) => { throw new Error(`no ${job.id}`); });
+  assert.equal(pruned.deadLetter.length, 1);
+  assert.equal(pruned.deadLetter[0].id, 'p1b');
+  // A retry waits in its lane; ready jobs run first and backoff is capped.
+  const q = ops.createJobQueue({ maxAttempts: 2, backoffMs: 2000, maxBackoffMs: 30 });
+  q.enqueue({ id: 'flaky', lane: 'high', idempotencyKey: 'r-flaky' });
+  q.enqueue({ id: 'ready', lane: 'low', idempotencyKey: 'r-ready' });
+  const seen = []; let tries = 0;
+  const started = Date.now();
+  await q.drain(async (job) => {
+    seen.push(job.id);
+    if (job.id === 'flaky' && ++tries === 1) throw new Error('once');
+  });
+  assert.deepEqual(seen, ['flaky', 'ready', 'flaky']);
+  assert.ok(Date.now() - started < 1000, `elapsed ${Date.now() - started}`);
+});

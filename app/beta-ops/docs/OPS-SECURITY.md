@@ -64,10 +64,20 @@ items name their owner at the end.
 - Q66 tunnel decision: Cloudflare Tunnel plus Access for admin, no inbound
   ports, origin locked to the tunnel. Headscale stays the fallback if free
   plan limits bite. Revisit trigger: tunnel limits or Access seat cost.
-- Q68 job queue lanes: Postgres queue first, priority lanes with starvation
-  cap, idempotency keys, dead-letter after max attempts, all in code and
-  tested. Inngest trigger: queue depth sustained over 1000 or multi-step
-  workflows that Postgres polling cannot express cleanly.
+- Q68 job queue lanes: `createJobQueue` is an in-memory local queue, not
+  a durable Postgres queue. Priority lanes with starvation cap and FIFO
+  inside a lane, idempotency keys, dead-letter after max attempts with
+  the payload redacted before it is stored. Bounds: depth capped
+  (default 1000, full queue rejects without burning the idempotency
+  key), seen keys and dead letters pruned oldest first, retry backoff
+  capped and never blocking ready jobs in other lanes, unknown lanes
+  refused. Durability seam: the caller persists `snapshot()` and
+  restores it with `createJobQueue({ snapshot })`; without that, a
+  restart loses jobs, seen keys and dead letters. Snapshots carry raw
+  job payloads, so store them private and never log them. The Postgres
+  queue is gated deploy work. Inngest trigger: queue depth sustained
+  over 1000 or multi-step workflows that Postgres polling cannot
+  express cleanly.
 - Q70 preview and staging synthetic: `syntheticSeedCheck` refuses
   non-example emails in seed data. No production data or keys outside
   production. Neon branch previews gated on deploy.
@@ -106,9 +116,15 @@ items name their owner at the end.
 - Q82 alerting and canaries: Sev-1 page, Sev-2 message, Sev-3 digest
   (`alertRoute`). Nightly golden-slip and test-payment canaries
   (`canaryCheck`). Game day quarterly.
-- Q97 shared policy boundary: `policyBoundaryScan` in CI refuses web or
-  bot code importing the database or provider SDKs directly. One shared
-  policy implementation, enforced by tooling.
+- Q97 shared policy boundary: `policyBoundaryScan` in CI refuses direct
+  database or provider SDK imports, in every import form (static,
+  side-effect, re-export, dynamic, require), and an unknown layer fails
+  closed. True scope, code files only: `bot/` as the bot layer, and
+  `public-app/`, `web-home/`, `user-dashboard/`, `admin-ui/` and
+  `beta-ops/src/` as the web layer. Every other `app/` tree is outside
+  this check; the scan summary reports `boundary=` with the file count
+  it actually judged. One shared policy implementation, enforced by
+  tooling inside that named scope, no wider claim.
 - Q99 ADRs: `docs/adr/` in this package, starting with the tunnel
   decision. Format: status, context, decision, consequences, revisit
   trigger.
