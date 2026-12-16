@@ -159,6 +159,49 @@ def _main_package(run_dir):
     return None
 
 
+def _telegram_codes_fingerprint(run_dir, raw_sha):
+    """F-365: expected Telegram codes hash is the exact sent text
+    when a send-time snapshot binds it to the current source file.
+
+    The sender may prepend a cosmetic disclosure, so the ledger
+    hash is over disclosure + raw codes, not the raw file alone.
+    Trust the manifest sent sha only when: the manifest names
+    telegram_codes_message.txt, its source sha equals the current
+    raw file sha, and the snapshot file on disk hashes to the
+    manifest sent sha. Any break falls back to the raw sha, so a
+    regenerated source or tampered snapshot still alerts."""
+    if not raw_sha:
+        return raw_sha
+    import hashlib
+    manifest = _load_json(os.path.join(
+        run_dir, "telegram_sent_manifest.json"))
+    entry = (manifest or {}).get("codes_text")
+    if not isinstance(entry, dict):
+        return raw_sha
+    if entry.get("source_file") != "telegram_codes_message.txt":
+        return raw_sha
+    if entry.get("source_sha256") != raw_sha:
+        return raw_sha
+    sent_sha = entry.get("sent_sha256")
+    sent_file = entry.get("sent_file")
+    if not sent_sha or sent_file != "telegram_codes_sent.txt":
+        return raw_sha
+    path = os.path.join(run_dir, sent_file)
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return raw_sha
+    if hashlib.sha256(data).hexdigest() != sent_sha:
+        return raw_sha
+    disclosure = entry.get("disclosure")
+    if disclosure:
+        prefix = (disclosure + "\n\n").encode("utf-8")
+        if not data.startswith(prefix):
+            return raw_sha
+    return sent_sha
+
+
 def _expected_fingerprints(run_dir, date):
     """Slice 7: current artefact hashes completeness must match.
 
@@ -183,7 +226,8 @@ def _expected_fingerprints(run_dir, date):
     fixtures = sha("all_fixtures_%s.html" % date,
                    "all_fixtures_withheld_%s.txt" % date)
     return {
-        ("telegram", "codes"): sha("telegram_codes_message.txt"),
+        ("telegram", "codes"): _telegram_codes_fingerprint(
+            run_dir, sha("telegram_codes_message.txt")),
         ("telegram", "report"): report,
         ("telegram", "all_fixtures"): fixtures,
         ("whatsapp", "board"): report,
