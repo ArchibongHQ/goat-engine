@@ -145,6 +145,7 @@ import os
 import re
 from datetime import datetime, timedelta
 
+from market_register import is_gg_no  # noqa: E402
 from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
 # best-line (not the selected pick) for the three_odds totals pool.
 # goal_verifier_story lives in this same directory; its own import
@@ -325,8 +326,9 @@ CUT_FAMILIES = frozenset((
 # (any "1st Half"-prefixed market with outcome "Over 0.5") vetoed
 # them too, disagreeing with the merge (goat_merge._infer_family maps
 # those to team_totals, kept). FIX (review F9, 5 Dec 2026).
-HALF_TOTAL_MARKETS = ("1st Half - Over/Under", "1st Half - Total")
-HALF_TOTAL_OUTCOME = "Over 0.5"
+# 16 Dec 2026 (Peter 09:29 WAT): the H1 Over 0.5 cut is LIFTED.
+# First-half match-total Over 0.5 competes on merit like every other
+# half-total line; no market/outcome veto remains here.
 # Story-disagreement resolutions that release the D-d booking block.
 STORY_RESOLUTION_STANDS_PREFIX = "engine_stands:"
 STORY_RESOLUTION_MOVED = "moved_to_story"
@@ -949,6 +951,18 @@ def _phase7_on():
     gs = _goat_scoring_sibling()
     fn = getattr(gs, "phase7_objective", None) if gs is not None else None
     return bool(fn and fn())
+
+
+def build_flags():
+    """The rollout flags this board is being built under.
+
+    Stamped into slips.json (16 Dec 2026): the checklist must judge
+    rank order and R22 under the flags the board was built with,
+    not whatever shell happens to run the checklist. A bare shell
+    without the flags FAILed a correct board on lottery rank order
+    and combined_score recompute that day."""
+    return {"GOAT_PHASE4_PRICE_BLIND_RANKING": _phase4_enabled(),
+            "GOAT_PHASE7_OBJECTIVE": _phase7_on()}
 
 
 _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
@@ -1674,13 +1688,12 @@ def whitelist_check(v, cfg=None):
     missing label is not a cut family. The H1 rule needs no family:
     it reads market + outcome, so it still catches a null-family
     half-total leg."""
+    if is_gg_no(v.get("market"), v.get("outcome"),
+                v.get("market_family")):
+        return False, "gg_no_banned"
     fam = (v.get("market_family") or "").strip().lower()
     if fam and fam in _cut_families_of(cfg):
         return False, "cut_family:%s" % fam
-    market = v.get("market") or ""
-    if ((v.get("outcome") or "") == HALF_TOTAL_OUTCOME
-            and market in HALF_TOTAL_MARKETS):
-        return False, "cut_halves_over_0_5"
     return True, None
 
 
@@ -1726,9 +1739,8 @@ def is_under_direction(v):
         return True
     if "both halves over" in market and outcome == "no":
         return True
-    if outcome in ("no", "n") and ("btts" in market
-                                   or "both teams to score" in market
-                                   or "gg/ng" in market):
+    if is_gg_no(v.get("market"), v.get("outcome"),
+                v.get("market_family")):
         return True
     return False
 
@@ -2252,7 +2264,7 @@ def _filtered_pool(cat, eligible, cfg):
 FAMILY_BEST_LINE_SOURCES = {
     "corners": ("corners",),
     "match_result": ("1x2", "draw_no_bet", "double_chance"),
-    "halves": ("halves", "both_halves"),
+    "halves": ("halves", "both_halves", "second_half_goals"),
 }
 
 
@@ -5852,4 +5864,4 @@ def slips_document(built, display=None):
             "joint_honesty": info.get("joint_honesty"),
             "overlap": info.get("overlap"),
         })
-    return {"slips": slips}
+    return {"build_flags": build_flags(), "slips": slips}

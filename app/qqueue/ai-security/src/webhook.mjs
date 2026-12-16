@@ -12,6 +12,8 @@ export class WebhookGuard {
   }
   verify({ timestamp, rawBody, signature, eventId, now = Date.now() }) {
     if (!eventId) return { ok: false, reason: "missing-event-id" };
+    eventId = String(eventId);
+    if (!Number.isFinite(timestamp) || typeof rawBody !== "string") return { ok: false, reason: "bad-signature" };
     if (Math.abs(now - timestamp) > this.windowMs) return { ok: false, reason: "stale-timestamp" };
     const expected = this.sign(timestamp, rawBody);
     const a = Buffer.from(String(signature ?? "")), b = Buffer.from(expected);

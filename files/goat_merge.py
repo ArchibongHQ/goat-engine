@@ -129,6 +129,7 @@ import json
 import math
 import os
 import re
+from market_register import is_gg_no  # noqa: E402
 import coherence_check as _cc  # F9: market-coherence check (check_views at the merge)
 
 try:
@@ -312,8 +313,8 @@ def _infer_family(market, outcome):
                 return "team_totals"
             if "2nd half" in m or m.startswith("h2 "):
                 return "second_half_goals"
-            if ("1st half" in m or m.startswith("h1 ")) and o.startswith("over 0.5"):
-                return None
+            # 16 Dec 2026: H1 Over 0.5 cut lifted (Peter 09:29 WAT);
+            # first-half match totals file under halves, all lines.
             return "halves"
         return "halves"
     if "asian handicap" in m or "ah " in m or m.startswith("ah"):
@@ -989,6 +990,10 @@ def _refresh_score_edge(v, old_implied, fresh_implied):
     old_total = sb.get("total")
     sb["edge"] = bd["edge"]
     sb["total"] = total
+    # Stamp the weights the recompute used (F-354): the breakdown
+    # must prove its own total in any validator shell.
+    if isinstance(bd.get("weights"), dict):
+        sb["weights"] = dict(bd["weights"])
     v["combined_score"] = total
     return ("score edge %s -> %s, total %s -> %s "
             "(implied %s -> %s, v4 refresh)"
@@ -1843,8 +1848,8 @@ def _is_under_candidate(cand):
         return True
     if fam in ("totals", "asian_totals", "team_totals", "halves"):
         return out.startswith("Under")
-    if fam == "btts":
-        return out == "No"
+    if is_gg_no(cand.get("market_name") or cand.get("market"), out, fam):
+        return True
     if fam == "both_halves":
         return out == "Yes"
     if fam == "result_and_totals":

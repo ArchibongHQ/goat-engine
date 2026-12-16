@@ -171,3 +171,17 @@ updating this file is incomplete.
   treated as goals-rich; the reason is stamped on every leg.
 - Harm monitor unchanged: paired ON/OFF recording, INSUFFICIENT
   until 30 live paired units, kill switch human-only.
+
+## GG-No banned, GG-Yes whitelisted (Peter, 16 Dec 2026 13:24 WAT)
+
+BTTS/GG-No is banned exactly like Under: never select, book or ship,
+in every spelling and compound (GG/NG No, BTTS No, Both Teams To
+Score No, Home & No). Only GG-Yes is whitelisted and competes. A
+story pick whose best expression is GG-No pivots to the dominant
+team Asian Handicap, then the next strongly supported market, with
+the pivot and the original GG-No recorded. Half GG/NG mixed outcomes
+(Yes/No, No/Yes) are not flagged by this ban. One shared classifier:
+`market_register.is_gg_no`, used by board_gate, slip_builder,
+merge_main, goat_merge, build_feeling_lucky, verify_board,
+validate_board, safety_gates and the booking bind in
+book_slips_api (drop reason `gg_no_banned`).

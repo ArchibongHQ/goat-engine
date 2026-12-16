@@ -299,7 +299,7 @@ class TestHalvesOddsFromTrueTotal(unittest.TestCase):
         self.assertEqual(h2[0].get("source_market"), "2nd Half - Total")
         h1 = [leg for leg in verdict["legs"]
               if leg["market"] == "H1 Over 0.5"]
-        self.assertEqual(len(h1), 0)
+        self.assertEqual(len(h1), 1)  # cut lifted 16 Dec 2026
 
     def test_both_halves_no_needs_measured_rate(self):
         # D-18 (10 Dec 2026): the BHU-No leg builds ONLY from a

@@ -1035,7 +1035,7 @@ for eid in ORDER:
                 # Dead-odds guard (5 Dec 2026).
                 if not _is_live(m['outcomes'][oc]): continue
                 line = float(mm.group(2)); over = mm.group(1) == 'Over'
-                if over and line == 0.5 and fam == 'halves': continue
+                # 16 Dec 2026: H1 Over 0.5 cut lifted, competes on merit.
                 win, push = p_over(lx, line)
                 val = win + 0.5*push if over else (1 - win - push) + 0.5*push
                 inset = over and line in (0.5, 1.0, 1.5, 2.0)
