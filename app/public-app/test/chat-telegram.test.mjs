@@ -5,7 +5,11 @@
 // rejection, shared account/plan/quota/history, webhook dedupe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createApp } from '../server.mjs';
+import { createChatTelegram } from '../chat-telegram.mjs';
+
+const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 
 function harness({ env = {}, fetchImpl } = {}) {
   let t = Date.parse('2026-12-16T12:00:00Z'); // 13:00 WAT
@@ -306,7 +310,10 @@ test('export and delete cover chat jobs and telegram link rows', async () => {
   } finally { h.server.close(); }
 });
 
-test('link code guessing: five wrong guesses invalidate the pending code', async () => {
+// Test-change-reason: reviewer blocker 1 replaces burn-every-code
+// with a per-Telegram-user lockout; assertions below are unchanged,
+// only the name now states the behaviour they prove.
+test('link code guessing: five wrong guesses lock that Telegram user out', async () => {
   const h = harness(); const base = await h.start();
   try {
     const svc = h.server.goat.chatTelegram;
@@ -318,5 +325,219 @@ test('link code guessing: five wrong guesses invalidate the pending code', async
     }
     assert.match(await svc.handleTelegramText({ telegramUserId: 701, text: `/link ${start.linkCode}` }), /not recognised|expired/i);
     assert.equal(h.server.goat.db.data.telegramLinks.length, 0);
+  } finally { h.server.close(); }
+});
+
+// Reviewer blockers 1 to 3 plus lows (16 Dec 2026, slice 3e).
+test('link guessing lockout is per Telegram user: five wrong guesses burn nobody else code', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const victim = await user(base, 'victim@example.com', 'jjc', 1);
+    const other = await user(base, 'other@example.com', 'jjc', 1);
+    const victimCode = (await (await post(base, '/api/telegram/link-start', {}, victim.token)).json()).linkCode;
+    const otherCode = (await (await post(base, '/api/telegram/link-start', {}, other.token)).json()).linkCode;
+    const wrong = ['000000', '111111', '222222'].find((c) => c !== victimCode && c !== otherCode);
+    for (let i = 0; i < 5; i++) {
+      assert.match(await svc.handleTelegramText({ telegramUserId: 801, text: `/link ${wrong}` }), /not recognised|expired|too many|locked/i);
+    }
+    // The victim code still works from the victim Telegram account.
+    assert.match(await svc.handleTelegramText({ telegramUserId: 802, text: `/link ${victimCode}` }), /Linked/);
+    // The attacker is locked out even with a correct code, and that
+    // code is not burned: its owner can still use it.
+    assert.match(await svc.handleTelegramText({ telegramUserId: 801, text: `/link ${otherCode}` }), /not recognised|expired|too many|locked/i);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 803, text: `/link ${otherCode}` }), /Linked/);
+    // Lockout lasts 10 minutes, then the same Telegram user can link.
+    h.advance(10 * 60e3 + 1000);
+    const third = await user(base, 'third@example.com', 'jjc', 1);
+    const thirdCode = (await (await post(base, '/api/telegram/link-start', {}, third.token)).json()).linkCode;
+    assert.match(await svc.handleTelegramText({ telegramUserId: 801, text: `/link ${thirdCode}` }), /Linked/);
+  } finally { h.server.close(); }
+});
+
+test('link code collision regenerates, expired codes are pruned and never shadow a live code', async () => {
+  const mk = (codes) => {
+    let t = Date.parse('2026-12-16T12:00:00Z');
+    const db = {
+      data: { users: [{ id: 'u1', email: 'u1@example.com' }, { id: 'u2', email: 'u2@example.com' }] },
+      audit() {}, save() {},
+    };
+    const svc = createChatTelegram({
+      db,
+      payments: { entitlementFor: () => ({ tier: 'jjc' }) },
+      vendors: { ai: { chat: async () => ({ mode: 'x', reply: 'y' }) }, errors: { capture: async () => {} } },
+      now: () => t,
+      codeGenerator: () => codes.shift(),
+    });
+    return { db, svc, advance: (ms) => { t += ms; } };
+  };
+  // Collision with a pending code: regenerate, never share a hash.
+  {
+    const { db, svc } = mk(['123456', '654321']);
+    db.data.telegramLinkCodes.push({ userId: 'u2', codeHash: hashCode('123456'), expiresAt: Date.now() + 9e15, attempts: 0 });
+    const start = svc.linkStart('u1');
+    assert.equal(start.ok, true);
+    assert.equal(start.linkCode, '654321');
+    const hashes = db.data.telegramLinkCodes.map((c) => c.codeHash);
+    assert.equal(new Set(hashes).size, hashes.length);
+    assert.equal(svc.linkConfirm({ code: '123456', telegramUserId: 901 }).userId, 'u2');
+    assert.equal(svc.linkConfirm({ code: '654321', telegramUserId: 902 }).userId, 'u1');
+  }
+  // Expired row with the same hash must not shadow the live row, and
+  // linkStart prunes expired rows.
+  {
+    const { db, svc, advance } = mk(['333333']);
+    const t0 = Date.parse('2026-12-16T12:00:00Z');
+    db.data.telegramLinkCodes.push(
+      { userId: 'u2', codeHash: hashCode('222222'), expiresAt: t0 - 1000, attempts: 0 },
+      { userId: 'u1', codeHash: hashCode('222222'), expiresAt: t0 + 600e3, attempts: 0 },
+      { userId: 'u2', codeHash: hashCode('444444'), expiresAt: t0 - 1000, attempts: 0 },
+    );
+    const r = svc.linkConfirm({ code: '222222', telegramUserId: 903 });
+    assert.equal(r.ok, true); assert.equal(r.userId, 'u1');
+    advance(1000);
+    assert.equal(svc.linkStart('u2').linkCode, '333333');
+    assert.equal(db.data.telegramLinkCodes.some((c) => c.codeHash === hashCode('444444')), false);
+  }
+});
+
+test('queue then exclude: processDue never calls AI, job cancelled; paused job waits', async () => {
+  let aiCalls = 0;
+  const fetchImpl = async () => {
+    aiCalls += 1;
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'model answer' }] } }] }) };
+  };
+  const h = harness({ env: { GEMINI_API_KEY: 'test-gemini' }, fetchImpl });
+  const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const db = h.server.goat.db;
+    const u = await user(base, 'queue-exclude@example.com', 'jjc', 1);
+    const userId = db.data.users.find((x) => x.email === 'queue-exclude@example.com').id;
+    const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1001, text: `/link ${start.linkCode}` }), /Linked/);
+    const q = await chat(base, u.token, 'secret queued question');
+    assert.equal(q.status, 'queued');
+    assert.equal((await post(base, '/api/dashboard/self-exclude', {}, u.token)).status, 200);
+    h.advance(60000);
+    await svc.processDue();
+    assert.equal(aiCalls, 0);
+    const job = db.data.chatJobs.find((j) => j.id === q.jobId);
+    assert.equal(job.status, 'cancelled');
+    assert.equal(job.aiMode, 'not-called');
+    assert.equal(job.reply, null);
+    for (const text of [`/status ${q.jobId}`, '/history', '/account', 'another question']) {
+      const reply = await svc.handleTelegramText({ telegramUserId: 1001, text });
+      assert.match(reply, /self-excluded|excluded/i, text);
+      assert.doesNotMatch(reply, /secret queued question|queue-exclude@example\.com|model answer/);
+    }
+    assert.equal(aiCalls, 0);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1001, text: '/help' }), /Commands/);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1001, text: '/unlink' }), /Unlinked/);
+    assert.equal(userId, job.userId);
+
+    // Paused: due job is skipped, not answered and not cancelled.
+    const p = await user(base, 'queue-pause@example.com', 'jjc', 1);
+    const pq = await chat(base, p.token, 'paused question');
+    assert.equal(pq.status, 'queued');
+    assert.equal((await post(base, '/api/dashboard/pause', {}, p.token)).status, 200);
+    h.advance(60000);
+    await svc.processDue();
+    assert.equal(aiCalls, 0);
+    assert.equal(db.data.chatJobs.find((j) => j.id === pq.jobId).status, 'queued');
+    db.data.users.find((x) => x.email === 'queue-pause@example.com').paused = false;
+    await svc.processDue();
+    assert.equal(aiCalls, 1);
+    assert.equal(db.data.chatJobs.find((j) => j.id === pq.jobId).status, 'answered');
+  } finally { h.server.close(); }
+});
+
+test('excluded and paused reads refused, linkConfirm after exclusion or pause refused', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const u = await user(base, 'reads@example.com', 'odogwu', 1);
+    const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1101, text: `/link ${start.linkCode}` }), /Linked/);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1101, text: 'private history question' }), /Local placeholder/);
+    assert.equal((await post(base, '/api/dashboard/self-exclude', {}, u.token)).status, 200);
+    for (const text of ['/history', '/account', '/status job_whatever', 'hello']) {
+      const reply = await svc.handleTelegramText({ telegramUserId: 1101, text });
+      assert.match(reply, /self-excluded|excluded/i, text);
+      assert.doesNotMatch(reply, /private history question|reads@example\.com/);
+    }
+    // Correct code, excluded owner: no link is created.
+    const x = await user(base, 'link-excluded@example.com', 'jjc', 1);
+    const xCode = (await (await post(base, '/api/telegram/link-start', {}, x.token)).json()).linkCode;
+    assert.equal((await post(base, '/api/dashboard/self-exclude', {}, x.token)).status, 200);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1102, text: `/link ${xCode}` }), /not recognised|expired|excluded/i);
+    assert.equal(h.server.goat.db.data.telegramLinks.some((l) => String(l.telegramUserId) === '1102'), false);
+    // Correct code, paused owner: refused too.
+    const p = await user(base, 'link-paused@example.com', 'jjc', 1);
+    const pCode = (await (await post(base, '/api/telegram/link-start', {}, p.token)).json()).linkCode;
+    assert.equal((await post(base, '/api/dashboard/pause', {}, p.token)).status, 200);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 1103, text: `/link ${pCode}` }), /not recognised|expired|paused/i);
+    assert.equal(h.server.goat.db.data.telegramLinks.some((l) => String(l.telegramUserId) === '1103'), false);
+  } finally { h.server.close(); }
+});
+
+test('lows: export has no codeHash, pending code dies on delete, missing telegram id refused', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const db = h.server.goat.db;
+    const u = await user(base, 'lows@example.com', 'jjc', 1);
+    const userId = db.data.users.find((x) => x.email === 'lows@example.com').id;
+    const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+    const exp = await (await get(base, '/api/dashboard/export', u.token)).json();
+    assert.equal(exp.telegramLinkCodes.length, 1);
+    assert.equal('codeHash' in exp.telegramLinkCodes[0], false);
+    assert.doesNotMatch(JSON.stringify(exp), new RegExp(hashCode(start.linkCode)));
+    // Missing or invalid Telegram id never consumes the code.
+    for (const telegramUserId of [undefined, null, '', 0, -1, 1.5, 'abc']) {
+      const r = svc.linkConfirm({ code: start.linkCode, telegramUserId });
+      assert.equal(r.ok, false, String(telegramUserId));
+      assert.equal(r.reason, 'missing_telegram_id', String(telegramUserId));
+    }
+    assert.match(await svc.handleTelegramText({ text: `/link ${start.linkCode}` }), /not recognised|expired|missing/i);
+    assert.equal(db.data.telegramLinkCodes.filter((c) => c.userId === userId).length, 1);
+    assert.equal(db.data.telegramLinks.length, 0);
+    // Delete while the code is still pending removes it.
+    const del = await fetch(base + '/api/dashboard/account', { method: 'DELETE', headers: { authorization: `Bearer ${u.token}` } });
+    assert.equal(del.status, 200);
+    assert.equal(db.data.telegramLinkCodes.filter((c) => c.userId === userId).length, 0);
+  } finally { h.server.close(); }
+});
+
+test('legacy telegramId reconciles with link rows both ways', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const svc = h.server.goat.chatTelegram;
+    const db = h.server.goat.db;
+    const u = await user(base, 'legacy@example.com', 'jjc', 1);
+    db.data.users.find((x) => x.email === 'legacy@example.com').telegramId = '888001';
+    const d = await (await get(base, '/api/dashboard', u.token)).json();
+    assert.equal(d.telegram.linked, true);
+    assert.equal(d.telegram.telegramId, '888001');
+    assert.equal(svc.telegramStatus(db.data.users.find((x) => x.email === 'legacy@example.com').id).linked, true);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 888001, text: '/account' }), /legacy@example\.com/);
+    // Legacy holder cannot be claimed by another account code.
+    const u2 = await user(base, 'legacy-two@example.com', 'jjc', 1);
+    const code2 = (await (await post(base, '/api/telegram/link-start', {}, u2.token)).json()).linkCode;
+    assert.match(await svc.handleTelegramText({ telegramUserId: 888001, text: `/link ${code2}` }), /already linked to a different account/i);
+    // Unlink clears the legacy field too, so nothing resurrects it.
+    assert.equal((await post(base, '/api/telegram/unlink', {}, u.token)).status, 200);
+    assert.equal(db.data.users.find((x) => x.email === 'legacy@example.com').telegramId, null);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 888001, text: '/account' }), /not linked/i);
+    // New-flow link cannot be stolen through the legacy token redeem.
+    const u3 = await user(base, 'legacy-three@example.com', 'jjc', 1);
+    const code3 = (await (await post(base, '/api/telegram/link-start', {}, u3.token)).json()).linkCode;
+    assert.match(await svc.handleTelegramText({ telegramUserId: 888002, text: `/link ${code3}` }), /Linked/);
+    const u4 = await user(base, 'legacy-four@example.com', 'jjc', 1);
+    const u4Id = db.data.users.find((x) => x.email === 'legacy-four@example.com').id;
+    const issued = h.server.goat.auth.issueTelegramLink(u4Id);
+    assert.equal(issued.ok, true);
+    assert.equal(h.server.goat.auth.redeemTelegramLink(issued.token, '888002').reason, 'telegram_already_linked');
+    assert.ok(u4.token);
   } finally { h.server.close(); }
 });
