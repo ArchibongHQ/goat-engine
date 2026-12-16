@@ -13,6 +13,8 @@ import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus } fro
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
+import { createPayments } from '../payments/payments.mjs';
+import { createFileStore } from '../payments/store.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 
@@ -38,6 +40,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   const vendors = createVendorClients({ env });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime() });
+  // Beta slice 2 billing: test mode or mock only, live keys fail
+  // closed inside createPayments. Webhook secret is the provider
+  // secret in test mode, the local placeholder otherwise.
+  const billing = createPayments({
+    now: () => now().getTime(), env,
+    // Persistence seam: unset keeps in-memory billing. A path makes
+    // entitlement and webhook replay survive a localhost restart.
+    // The Neon adapter replaces the file store at deploy, gated.
+    store: env.GOAT_PAYMENTS_STORE_PATH ? createFileStore(env.GOAT_PAYMENTS_STORE_PATH) : null,
+    webhookSecret: env.PAYSTACK_SECRET_KEY || env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret',
+    bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
+  });
   // P0: write routes take identity from the verified session only.
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
@@ -178,6 +192,28 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/dashboard/self-exclude' && req.method === 'POST') return json(res, 200, dashboard.selfExclude(user.id));
         if (path === '/api/dashboard/export' && req.method === 'GET') return json(res, 200, dashboard.exportData(user.id));
         if (path === '/api/dashboard/account' && req.method === 'DELETE') return json(res, 200, dashboard.deleteAccount(user.id));
+        return json(res, 404, { error: 'not_found' });
+      }
+      if (path === '/api/billing/how-it-works') return json(res, 200, billing.howBillingWorks());
+      if (path.startsWith('/api/billing/webhook/') && req.method === 'POST') {
+        const provider = path.split('/').pop();
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const signature = req.headers['x-paystack-signature'] || req.headers['x-bachs-signature'] || '';
+        const r = billing.handleWebhook(req.rawBody, signature, { provider });
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path.startsWith('/api/billing/')) {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (path === '/api/billing/subscription') return json(res, 200, billing.subscriptionScreen(user.id));
+        if (path === '/api/billing/snapshot') return json(res, 200, billing.snapshot(user.id));
+        if (path === '/api/billing/audit') return json(res, 200, { events: billing.billingAudit(user.id) });
+        if (path === '/api/billing/pending') return json(res, 200, billing.pendingPaymentScreen(url.searchParams.get('reference')));
+        if (path === '/api/billing/checkout' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx, kycLevel: body.kycLevel });
+          return json(res, r.ok ? 201 : 422, r);
+        }
         return json(res, 404, { error: 'not_found' });
       }
       return json(res, 404, { error: 'not_found' });

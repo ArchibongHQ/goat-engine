@@ -254,7 +254,10 @@ test('step-up stale: operator mutation refuses after window, re-step restores', 
   advanceMs(6 * 60 * 1000);
   const beforeState = stateSnapshot(app);
   const auditBefore = auditSnapshot(app);
-  const stale = await raw(app, 'POST', '/api/support/s1/draft-approve', {
+  // Incident acknowledge is an operator mutation. Support draft approval
+  // is owner-only (admin) since the beta admin slice, so it cannot prove
+  // the operator step-up path any more.
+  const stale = await raw(app, 'POST', '/api/board-runs/incidents/i1/acknowledge', {
     token: operator, body: { reason: 'stale operator' },
   });
   assert.equal(stale.status, 403, stale.text);
@@ -263,10 +266,33 @@ test('step-up stale: operator mutation refuses after window, re-step restores', 
   assert.deepEqual(auditSnapshot(app), auditBefore);
   const reStep = await raw(app, 'POST', '/api/auth/step-up', { token: operator, body: { password: PASSWORD } });
   assert.equal(reStep.status, 200, reStep.text);
-  const retry = await raw(app, 'POST', '/api/support/s1/draft-approve', {
+  const retry = await raw(app, 'POST', '/api/board-runs/incidents/i1/acknowledge', {
     token: operator, body: { reason: 'after re step-up' },
   });
   assert.equal(retry.status, 200, retry.text);
+});
+
+test('RBAC: support draft approval is owner-only, stepped operator refused, stepped admin succeeds', async (t) => {
+  const { app } = await fresh(t);
+  const operator = await stepped(app, 'operator');
+  const beforeState = stateSnapshot(app);
+  const auditBefore = auditSnapshot(app);
+  const refused = await raw(app, 'POST', '/api/support/s1/draft-approve', {
+    token: operator, body: { reason: 'operator is not the owner' },
+  });
+  assert.equal(refused.status, 403, refused.text);
+  assert.equal(refused.body.error, 'forbidden');
+  assert.equal(refused.body.need, 'admin');
+  assert.deepEqual(stateSnapshot(app), beforeState, 'refused approval changed state');
+  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused approval wrote audit');
+  const admin = await stepped(app, 'admin');
+  const approved = await raw(app, 'POST', '/api/support/s1/draft-approve', {
+    token: admin, body: { reason: 'owner approves this draft' },
+  });
+  assert.equal(approved.status, 200, approved.text);
+  assert.equal(approved.body.item.status, 'draft_approved');
+  assert.equal(approved.body.item.approvedByRole, 'admin');
+  assert.equal(approved.body.sent, false);
 });
 
 test('step-up stale: one session step-up does not authorise another session or role', async (t) => {
@@ -478,17 +504,27 @@ test('audit tamper: method override headers and delete query change nothing', as
   ]) {
     const r = await raw(app, 'GET', '/api/audit?action=delete', { token: admin, headers });
     assert.equal(r.status, 200, r.text);
-    assert.equal(r.body.entries.length, before.length);
+    // action is a read filter since the beta admin slice, not a delete
+    // verb: no entry has action "delete", so the filtered list is empty
+    // while the unfiltered total still counts every entry.
+    assert.equal(r.body.entries.length, 0);
+    assert.equal(r.body.total, before.length);
   }
+  const unfiltered = await raw(app, 'GET', '/api/audit', { token: admin });
+  assert.equal(unfiltered.status, 200, unfiltered.text);
+  assert.equal(unfiltered.body.entries.length, before.length);
   assert.deepEqual(auditSnapshot(app), before);
 });
 
 test('audit tamper: spoofed actor, role and action in the body are ignored', async (t) => {
   const { app } = await fresh(t);
   const operator = await stepped(app, 'operator');
-  const r = await raw(app, 'POST', '/api/support/s1/draft-approve', {
+  // Challenge moderation is an operator mutation, so the spoofed fields
+  // are the only thing that could change who the audit entry names.
+  const r = await raw(app, 'POST', '/api/challenge/moderation/c1', {
     token: operator,
     body: {
+      decision: 'approve',
       reason: 'spoof fields probe', actor: 'local-admin', role: 'admin',
       action: 'auth.step_up', target: 'someone-else', id: 'audit-999',
     },
@@ -497,8 +533,8 @@ test('audit tamper: spoofed actor, role and action in the body are ignored', asy
   const entry = auditSnapshot(app).at(-1);
   assert.equal(entry.actor, 'local-operator');
   assert.equal(entry.role, 'operator');
-  assert.equal(entry.action, 'support.draft_decision');
-  assert.equal(entry.target, 's1');
+  assert.equal(entry.action, 'challenge.moderation');
+  assert.equal(entry.target, 'c1');
   assert.notEqual(entry.id, 'audit-999');
 });
 
