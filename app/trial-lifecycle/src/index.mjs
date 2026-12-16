@@ -7,10 +7,21 @@
 // - quotaLedger: { balance(userId) } read-only here; preview never charges
 // - outbox: array the mock dispatch appends payloads to
 
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 const DAY = 24 * 3600e3;
-const CHANNELS = ['email', 'whatsapp', 'push'];
+const CHANNELS = ['email', 'whatsapp', 'push', 'telegram'];
+
+// Consent is true, or { granted: true, expiresAt }; consentExpiresAt
+// alongside a boolean works too. Expired consent refuses, never schedules
+// or issues a card. Returns null when consent is live.
+function consentRefusal(consent, consentExpiresAt, now) {
+  const granted = consent === true || consent?.granted === true;
+  if (!granted) return 'consent-required';
+  const exp = consentExpiresAt ?? consent?.expiresAt;
+  if (exp && !(new Date(now).getTime() < new Date(exp).getTime())) return 'consent-expired';
+  return null;
+}
 
 export function createTrialPreview({ previewLeg, quotaLedger } = {}) {
   if (typeof previewLeg !== 'function') throw new Error('previewLeg interface required');
@@ -70,11 +81,12 @@ export function createLifecycleReminders({ outbox } = {}) {
   const unsubscribed = new Set();
 
   return {
-    schedule({ userId, expiresAt, channel, consent, now = new Date() } = {}) {
+    schedule({ userId, expiresAt, channel, consent, consentExpiresAt, now = new Date() } = {}) {
       if (!userId || !expiresAt) throw new Error('userId and expiresAt required');
       if (!CHANNELS.includes(channel)) return { status: 'unknown-channel', reminders: [] };
       if (unsubscribed.has(userId)) return { status: 'unsubscribed', reminders: [] };
-      if (consent !== true) return { status: 'consent-required', reminders: [] };
+      const refusal = consentRefusal(consent, consentExpiresAt, now);
+      if (refusal) return { status: refusal, reminders: [] };
       const exp = new Date(expiresAt).getTime();
       const at = new Date(now).getTime();
       const plan = [
@@ -134,4 +146,55 @@ export function createLifecycleReminders({ outbox } = {}) {
       return { sent };
     },
   };
+}
+
+// Q32 one-tap re-checkout: intent only. It creates a signed confirm card in
+// the same shape as the promises confirm card (id, tool, userId, argsHash,
+// preview, issuedAt, expiresAt, cardHash) and charges nothing. The charge
+// itself stays behind the user confirming that card in the payments slice;
+// a charge function passed here is never called by intent. No secret means
+// no card: an unsigned card is never issued. Amount is caller supplied in
+// kobo; this module invents no price.
+const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v))
+  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
+  : JSON.stringify(v) ?? 'undefined';
+const sign = (secret, rest) => createHmac('sha256', secret).update(canonical(rest)).digest('hex');
+
+export function createOneTapRecheckout({ secret } = {}) {
+  const intents = new Map(); // userId:idempotencyKey -> result
+  return {
+    intent({ userId, tier, amountKobo, idempotencyKey, consent, consentExpiresAt, now = new Date() } = {}) {
+      if (!userId || !tier || !idempotencyKey) throw new Error('userId, tier and idempotencyKey required');
+      if (!Number.isInteger(amountKobo) || amountKobo <= 0) throw new Error('amountKobo must be a positive integer');
+      const refusal = consentRefusal(consent, consentExpiresAt, now);
+      if (refusal) return { status: refusal, card: null, charged: 0 };
+      if (typeof secret !== 'string' || !secret) return { status: 'secret-unconfigured', card: null, charged: 0 };
+      const key = `${userId}:${idempotencyKey}`;
+      if (intents.has(key)) return intents.get(key);
+      const at = new Date(now).getTime();
+      const preview = { tier, amountKobo, currency: 'NGN' };
+      const card = {
+        id: randomUUID(), tool: 'one-tap-recheckout', userId,
+        argsHash: createHash('sha256').update(canonical({ tool: 'one-tap-recheckout', userId, ...preview })).digest('hex'),
+        preview, issuedAt: new Date(at).toISOString(),
+        expiresAt: new Date(at + 5 * 60e3).toISOString(),
+      };
+      card.cardHash = sign(secret, card);
+      const result = { status: 'confirm-required', card, charged: 0 };
+      intents.set(key, result);
+      return result;
+    },
+  };
+}
+
+export function verifyRecheckoutCard(card, { secret, now = new Date(), userId } = {}) {
+  if (!card || typeof card !== 'object' || typeof secret !== 'string' || !secret) return { ok: false, reason: 'no-card' };
+  const { cardHash, ...rest } = card;
+  const want = Buffer.from(sign(secret, rest), 'hex');
+  const got = typeof cardHash === 'string' ? Buffer.from(cardHash, 'hex') : Buffer.alloc(0);
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return { ok: false, reason: 'card-tampered' };
+  if (card.tool !== 'one-tap-recheckout') return { ok: false, reason: 'tool-mismatch' };
+  if (userId !== undefined && card.userId !== userId) return { ok: false, reason: 'user-mismatch' };
+  if (!(new Date(now).getTime() < new Date(card.expiresAt).getTime())) return { ok: false, reason: 'card-expired' };
+  return { ok: true };
 }

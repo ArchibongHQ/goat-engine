@@ -17,14 +17,37 @@ idempotency key replays the one preview; a second key is refused as
 
 ## Q32 lifecycle reminders
 
-Consented reminders only, on the channel the user chose (`email`, `whatsapp`
-or `push`): 24 hours before expiry, at expiry, and a win-back 7 days after
+Consented reminders only, on the channel the user chose (`telegram`, `email`,
+`whatsapp` or `push`): 24 hours before expiry, at expiry, and a win-back 7 days after
 expiry. Scheduling is idempotent, changing channel cancels pending reminders
 on the old channel, and `unsubscribe` cancels pending reminders and blocks
 re-scheduling. `dispatchDue` is a mock send into an injected outbox array and
 sends each reminder once. Payloads carry only the opaque user id, kind,
 channel, template and scheduled time. Email, phone and name inputs are
-dropped at schedule time and never reach a payload.
+dropped at schedule time and never reach a payload. Consent may carry an
+expiry (`consentExpiresAt`, or `consent: { granted: true, expiresAt }`);
+expired consent is refused as `consent-expired` on every channel and
+schedules nothing.
+
+## Q32 one-tap re-checkout intent
+
+`createOneTapRecheckout({ secret }).intent(...)` creates a signed confirm
+card and charges nothing. The card follows the confirm card shape (`id`,
+`tool`, `userId`, `argsHash`, `preview`, `issuedAt`, `expiresAt`, `cardHash`,
+HMAC signed, 5 minute life) with preview `{ tier, amountKobo, currency }`.
+The amount is caller supplied in kobo; no price is invented here. A charge
+function passed in is never called by intent: charging stays behind the user
+confirming the card in the payments slice. The same idempotency key replays
+the same card. Expired consent is refused as `consent-expired` with no card,
+and no secret means no card (`secret-unconfigured`), never an unsigned one.
+`verifyRecheckoutCard` refuses tampered, wrong-user and expired cards.
+
+## Not built, named
+
+Q19 A/B beta variants are not built in this slice. No variant assignment,
+exposure logging or experiment readout exists here; the preview above is the
+single variant. That gap stays open for the beta matrix until a slice builds
+it.
 
 ## Shapes reused by interface
 
