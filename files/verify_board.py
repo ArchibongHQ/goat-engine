@@ -155,6 +155,7 @@ except for the optional --out report path given by the caller.
 
 import glob
 import hashlib
+from market_register import is_gg_no  # noqa: E402
 import json
 import math
 import os
@@ -1037,7 +1038,7 @@ def _is_under_direction(verdict):
     outcome = str(verdict.get("outcome") or "").strip().lower()
     if family in ("totals", "asian_totals") and outcome.startswith("under"):
         return True
-    if family == "btts" and outcome in ("no", "n", "no (gg no)"):
+    if is_gg_no(verdict.get("market"), verdict.get("outcome"), family):
         return True
     if family == "both_halves" and outcome == "yes":
         return True

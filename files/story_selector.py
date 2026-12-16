@@ -5458,6 +5458,26 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # BTTS-No (mu_total <= GOALS_LOW_MU, or the top story is an Under
     # story with no Over leg), pivot to AH. Goal-family only.
     pivot_record = None
+    # GG-No ban (Peter, 16 Dec 2026 13:24 WAT): when the BTTS story
+    # leads and its No side is the stronger expression, the story
+    # pick in substance is GG-No, which never ships. Pivot to the
+    # dominant team Asian Handicap and record the GG-No original;
+    # with no qualifying AH line the BTTS leg is removed and the
+    # next story-aligned market competes, reason recorded.
+    _btts_no = next((e for e in ens if e.get("story") == "BTTS"
+                     and e.get("direction") == "no"), None)
+    _btts_yes = next((l for l in legs if l["story"] == "BTTS"), None)
+    if (order and order[0] == "BTTS" and _btts_no is not None
+            and _btts_yes is not None
+            and (_btts_no.get("p_stats") or 0) > (_btts_yes.get("p_stats") or 0)):
+        pivot_leg, pivot_record = unified_pivot(
+            central, grid, idx, "BTTS", "GG/NG No")
+        verdict["pivot_record"] = pivot_record
+        legs = [l for l in legs if l["story"] != "BTTS"]
+        if pivot_leg is not None:
+            pivot_leg["score"] = combined_score(pivot_leg, feats)
+            verdict["pivoted"] = True
+            legs = [pivot_leg] + legs
     if central["mu_total"] <= GOALS_LOW_MU and legs:
         # The GOALS story points Under -- pivot, do not emit the Under.
         pivot_leg, pivot_record = unified_pivot(
