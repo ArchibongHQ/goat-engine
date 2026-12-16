@@ -49,6 +49,11 @@ import sqlite3
 import sys
 from datetime import date, timedelta
 
+try:
+    from market_register import classify_market as _classify_market
+except Exception:  # pragma: no cover
+    _classify_market = None
+
 __all__ = ["enabled", "enumerate_offered", "build_rows", "validate_rows",
            "write_log", "prune_full_log", "load_run", "load_candidates",
            "summarise"]
@@ -91,6 +96,10 @@ def enumerate_offered(events):
         for m in ((ev.get("odds") or {}).get("markets") or []):
             if m.get("status") not in (0, None):
                 continue
+            _cls = (_classify_market(m.get("name") or "",
+                                     m.get("desc") or "")
+                    if _classify_market else
+                    {"family": None, "stage": None, "reason": None})
             for outcome, odds in (m.get("outcomes") or {}).items():
                 mp, method = _market_p(m, outcome, odds)
                 rows.append({
@@ -104,6 +113,11 @@ def enumerate_offered(events):
                     "edge_comp": None, "combined": None,
                     "eligible": None, "in_set": None,
                     "priced": False, "selected": False, "offered": True,
+                    "register_family": _cls["family"],
+                    "register_stage": _cls["stage"],
+                    "record_reason": (_cls["reason"]
+                                      if _cls["stage"] == "record_only"
+                                      else None),
                     "story_candidate": False,
                     # Delta slice C: price timestamps, recorded so
                     # odds-age per candidate/pick can be measured.
@@ -185,8 +199,16 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
         }
         if target is None:
             unmatched_cands.append(c)
+            _cls = (_classify_market(key[1] or "")
+                    if _classify_market else
+                    {"family": None, "stage": None, "reason": None})
             rows.append(dict(
                 event_id=key[0], market=key[1], market_id=None,
+                register_family=_cls["family"],
+                register_stage=_cls["stage"],
+                record_reason=(_cls["reason"]
+                               if _cls["stage"] == "record_only"
+                               else None),
                 outcome=key[2], odds=c.get("odds"),
                 market_p=(round(float(c["imp"]), 6)
                           if c.get("imp") is not None else None),
@@ -345,6 +367,18 @@ def validate_rows(rows, events, verdicts=None):
     return problems
 
 
+def _row_banned(r):
+    outcome = str(r.get("outcome") or "").strip().lower()
+    if outcome.startswith("under") or outcome == "no":
+        return True
+    try:
+        from market_register import is_gg_no
+        return is_gg_no(r.get("market"), r.get("outcome"),
+                        r.get("family"))
+    except Exception:
+        return False
+
+
 def summarise(rows, extra=None):
     priced = [r for r in rows if r["priced"]]
     out = {
@@ -357,6 +391,17 @@ def summarise(rows, extra=None):
         "selected_rows": sum(1 for r in rows if r["selected"]),
         "selected_logged": sum(1 for r in rows if r["selected"]),
         "story_candidates_logged": sum(
+            1 for r in rows if r.get("story_candidate")),
+        "record_only_rows": sum(
+            1 for r in rows if r.get("register_stage") == "record_only"),
+        "shadow_rows": sum(
+            1 for r in rows if r.get("register_stage") == "shadow"),
+        "selectable_rows": sum(
+            1 for r in rows if r["priced"] and r.get("offered")
+            and r.get("register_stage") == "selectable"
+            and r.get("eligible") is True
+            and not _row_banned(r)),
+        "story_aligned_rows": sum(
             1 for r in rows if r.get("story_candidate")),
         "fixtures": len({r["event_id"] for r in rows}),
         "market_p_methods": {},
