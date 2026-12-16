@@ -2,11 +2,19 @@
 // Placeholder login, in-memory state seeded empty, no vendor keys, no money,
 // no subscriber data. Privileged actions need a reason, a step-up check and
 // an audit entry (Q54 shape). Real auth, database and vendors plug in at
-// deploy time. Run: node server.mjs (PORT, default 8789)
+// deploy time. Run: node server.mjs (PORT, default 8789).
+// Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+  createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
+} from './audit-store.mjs';
+
+// Hash chain helpers live with the store adapters; re-exported so existing
+// imports keep working.
+export { auditHash, verifyAuditChain } from './audit-store.mjs';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 export const ROLES = ['viewer', 'operator', 'admin'];
@@ -150,24 +158,6 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true },
 ].map((r) => Object.freeze(r)));
 
-// Audit entries are hash chained. Rewriting any earlier entry breaks every
-// later hash, so tampering is evident even in the local in-memory store.
-export function auditHash(entry) {
-  return createHash('sha256').update(JSON.stringify([
-    entry.prevHash, entry.id, entry.at, entry.actor, entry.role,
-    entry.action, entry.target, entry.reason, entry.detail,
-  ])).digest('hex');
-}
-export function verifyAuditChain(entries) {
-  let prevHash = 'genesis';
-  for (const entry of entries) {
-    if (entry.prevHash !== prevHash) return { ok: false, brokenAt: entry.id, why: 'prev_hash_mismatch' };
-    if (auditHash(entry) !== entry.hash) return { ok: false, brokenAt: entry.id, why: 'hash_mismatch' };
-    prevHash = entry.hash;
-  }
-  return { ok: true, entries: entries.length };
-}
-
 const VENDORS = [
   ['Clerk', 'Admin and user auth, roles', 'CLERK_SECRET_KEY'],
   ['Neon', 'Database', 'DATABASE_URL'],
@@ -228,13 +218,22 @@ export function createState(seed = {}) {
     abuseRules,
     killSwitches: new Map(Object.entries(KILL_DEFAULTS)),
     featureFlags: flags,
-    audit: [],
     seq: 0,
   };
 }
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore } = {}) {
   const state = createState(seed);
+  // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
+  // (or inject a store) for a durable file-backed chain that survives
+  // restart. A corrupt file refuses to open: the app fails closed at boot.
+  const auditLog = auditStore
+    ?? (env.ADMIN_AUDIT_LOG_PATH
+      ? createFileAuditStore(env.ADMIN_AUDIT_LOG_PATH)
+      : createMemoryAuditStore());
+  // Read-only view for existing consumers of state.audit. The store stays
+  // the single source of truth; there is no second copy to drift.
+  Object.defineProperty(state, 'audit', { get: () => auditLog.entries() });
   const sessions = new Map();
   const loginFailures = new Map(); // ip -> count, local lockout shape
   const password = env.ADMIN_UI_LOCAL_PASSWORD || LOCAL_PASSWORD;
@@ -266,19 +265,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   // Append-only and hash chained. There is no update or delete path, and
   // entries are frozen before they are stored or returned.
-  const audit = (session, action, target, reason, detail = {}) => {
-    const entry = {
-      id: `audit-${++state.seq}`, at: now().toISOString(),
-      actor: session.account.id, role: session.account.role,
-      action, target, reference: target, reason,
-      detail: Object.freeze({ ...detail }),
-      prevHash: state.audit.length ? state.audit[state.audit.length - 1].hash : 'genesis',
-    };
-    entry.hash = auditHash(entry);
-    Object.freeze(entry);
-    state.audit.push(entry);
-    return entry;
-  };
+  const audit = (session, action, target, reason, detail = {}) => auditLog.append({
+    at: now().toISOString(), actor: session.account.id, role: session.account.role,
+    action, target, reason, detail,
+  });
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // Gate helper. Returns the session, or sends the error and returns null.
@@ -299,6 +289,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       fail(res, 422, 'reason_required', { hint: 'Every privileged action needs a written reason. It is stored in the audit log.' });
       return null;
     }
+    // Fail closed before any state changes: a corrupt or tampered audit
+    // log blocks mutations, so no privileged action runs unaudited.
+    if (mutation && !auditLog.verify().ok) {
+      fail(res, 503, 'audit_store_corrupt', { hint: 'Audit log failed verification. Mutations are blocked until it is repaired.' });
+      return null;
+    }
     return session;
   }
 
@@ -314,7 +310,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     codeHubPending: state.codeHubQueue.filter((x) => x.status === 'pending').length,
     supportPending: state.supportQueue.filter((x) => ['pending', 'draft_prepared'].includes(x.status)).length,
     killSwitchesEngaged: [...state.killSwitches.values()].filter(Boolean).length,
-    auditEntries: state.audit.length,
+    auditEntries: auditLog.entries().length,
     announcements: state.announcements.length,
     consentRecords: state.consentRecords.length,
     selfExclusionsActive: state.selfExclusions.filter((x) => x.status === 'active').length,
@@ -499,17 +495,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const actor = url.searchParams.get('actor');
         const reference = url.searchParams.get('reference');
         const action = url.searchParams.get('action');
-        const entries = state.audit.filter((e) =>
+        let all;
+        try { all = auditLog.entries(); } catch (e) {
+          if (e instanceof AuditStoreCorruptError) {
+            return json(res, 503, { ok: false, error: 'audit_store_corrupt', chain: auditLog.verify() });
+          }
+          throw e;
+        }
+        const entries = all.filter((e) =>
           (!actor || e.actor === actor) && (!reference || e.reference === reference) && (!action || e.action === action));
         return json(res, 200, {
-          ok: true, entries: [...entries].reverse(), total: state.audit.length,
-          filters: { actor, reference, action }, chain: verifyAuditChain(state.audit),
+          ok: true, entries: [...entries].reverse(), total: all.length,
+          filters: { actor, reference, action }, chain: auditLog.verify(),
+          store: auditLog.kind,
           note: 'Append-only and hash chained. No update or delete route exists.',
         });
       }
       if (path === '/api/audit/verify' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
-        return json(res, 200, { ...verifyAuditChain(state.audit), entries: state.audit.length });
+        const chain = auditLog.verify();
+        return json(res, chain.ok ? 200 : 503,
+          { ...chain, entries: chain.ok ? chain.entries : null, store: auditLog.kind });
       }
       if (path === '/api/vendors' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -924,6 +930,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
   });
   server.adminState = state;
+  server.auditStore = auditLog;
   return server;
 }
 

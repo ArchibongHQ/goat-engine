@@ -5,7 +5,10 @@ service safely with role gates, reason-required actions and an audit log.
 
 Standalone. No dependencies. In-memory state seeded empty and labelled local
 placeholder on every screen. No invented users, wins or money. No vendor keys
-are read, and no money moves here.
+are read, and no money moves here. The audit log is the one durable part:
+set `ADMIN_AUDIT_LOG_PATH` to a file path and the hash-chained audit entries
+are appended to that file (one JSON entry per line, fsynced) and survive
+restart. Without it the audit log stays in memory, as before.
 
 ## Run
 
@@ -47,6 +50,13 @@ articles, macros, tags, tier routes and the rota shape.
   action, reference and reason. Entries are frozen, the log is admin only,
   filterable by actor, reference and action, and has no update or delete
   route. Rewriting an entry breaks the chain and the verify route says so.
+  With `ADMIN_AUDIT_LOG_PATH` set, appends are locked and fsynced so
+  concurrent writers extend one chain, and a corrupt or tampered file
+  fails closed: the app refuses to boot over it, the verify route returns
+  503, and mutations are blocked before any state changes. The store
+  adapter (`audit-store.mjs`) is the seam where Neon plugs in at deploy
+  with a transactional insert; until then the Neon adapter refuses to run
+  rather than falling back to memory.
 - Entitlement grant, extend and revoke, refund recording, role change,
   beta cohort and founding badge need admin, step-up and a reason. A refund
   is recorded locally only; no money moves here. An active self-exclusion
@@ -118,7 +128,9 @@ node --test
 
 Covers the RBAC manifest on every route, privilege escalation attempts,
 step-up expiry, reason required on grant, refund, kill switch and role
-change, hash-chained audit with filters and tamper detection, owner-only
+change, hash-chained audit with filters and tamper detection, durable
+file audit across restart with corrupt-file refusal and concurrent-append
+single-chain proof, owner-only
 support approval with no auto-send, the support operating system, FinOps
 warn and breach thresholds, flag owner and expiry alerts, abuse rule
 application, harm controls and early-reversal refusal, founding badge,
