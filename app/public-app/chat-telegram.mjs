@@ -63,12 +63,19 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
   // Billing first, then capability, then quota, then delay queue.
   // The AI adapter is unreachable from every rejection path.
   async function submitChat({ userId, message, action = 'chat', channel = 'web' } = {}) {
-    const entitlement = userId ? payments.entitlementFor(userId) : null;
+    const user = userId ? db.data.users.find((u) => u.id === userId) : null;
+    const entitlement = user ? payments.entitlementFor(userId) : null;
     const tier = entitlement ? entitlement.tier : 'free-trial';
-    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, quota: userId ? quotaView(userId, tier) : null });
+    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, quota: user ? quotaView(userId, tier) : null });
     if (!userId) return reject('auth_required');
+    // Responsible betting and deletion reach every channel: a paused,
+    // self-excluded or deleted account never chats or spends quota,
+    // on Telegram exactly as on web.
+    if (!user) return reject('account_not_found');
+    if (user.excluded) return reject('account_self_excluded');
+    if (user.paused) return reject('account_paused');
     if (!['chat', 'convert'].includes(action)) return reject('unknown_action');
-    if (!message || !String(message).trim()) return reject('message_required');
+    if (typeof message !== 'string' || !message.trim()) return reject('message_required');
     const policy = getTierPolicy(tier);
     if (!policy.chat.enabled) return reject('tier_no_chat');
     if (!entitlement) return reject('billing_not_verified');
@@ -82,7 +89,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     usage[kind] += 1; // charged at enqueue; conversions charge on any attempt
     const job = {
       id: `job_${randomBytes(8).toString('hex')}`, userId, tier, action, channel,
-      message: String(message).slice(0, 4000), enqueuedAt: t,
+      message: message.slice(0, 4000), enqueuedAt: t,
       releaseAt: gate.releaseAtMs, status: 'queued', reply: null,
       aiMode: 'not-called', aiProvider: null,
     };
@@ -114,7 +121,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const code = String(100000 + (randomBytes(3).readUIntBE(0, 3) % 900000));
     db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c.userId !== userId);
     const expiresAt = now() + 10 * 60e3;
-    db.data.telegramLinkCodes.push({ userId, codeHash: hashCode(code), expiresAt });
+    db.data.telegramLinkCodes.push({ userId, codeHash: hashCode(code), expiresAt, attempts: 0 });
     db.audit('telegram.link_started', { userId }, now());
     db.save();
     return {
@@ -125,7 +132,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
   }
 
   function identityText(userId) {
-    const user = db.data.users.find((u) => u.id === userId);
+    const user = db.data.users.find((u) => u.id === userId) || null;
     const entitlement = payments.entitlementFor(userId);
     const tier = entitlement ? entitlement.tier : 'free-trial';
     const q = quotaView(userId, tier);
@@ -136,7 +143,21 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const given = hashCode(code || '');
     const pending = db.data.telegramLinkCodes.find((c) => sameHash(c.codeHash, given));
     if (!pending || now() > pending.expiresAt) {
-      if (pending) { db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending); db.save(); }
+      if (pending) {
+        db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending);
+      } else {
+        // A wrong guess names no code, so every pending code takes
+        // the attempt. Five wrong guesses invalidate a code, which
+        // caps guessing a 6-digit code inside its 10 minute life.
+        for (const c of db.data.telegramLinkCodes) c.attempts = (c.attempts || 0) + 1;
+        db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c.attempts < 5);
+      }
+      db.save();
+      return { ok: false, reason: 'link_code_not_recognised_or_expired' };
+    }
+    if (!db.data.users.some((u) => u.id === pending.userId)) {
+      db.data.telegramLinkCodes = db.data.telegramLinkCodes.filter((c) => c !== pending);
+      db.save();
       return { ok: false, reason: 'link_code_not_recognised_or_expired' };
     }
     const other = linkForTelegram(telegramUserId);
@@ -184,7 +205,10 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     if (body === '/start' || body === '/help') {
       return 'Welcome to GOAT AI. Link your web account first: open your web profile, start Telegram linking, then send /link CODE here. Commands: /account, /history, /unlink, /help. 18+ only. Analysis is not a promise of winnings.';
     }
-    if (!link) return 'This Telegram account is not linked yet. Open your web profile, start Telegram linking, then send /link CODE here.';
+    if (!link || !db.data.users.some((u) => u.id === link.userId)) {
+      if (link) unlink(link.userId);
+      return 'This Telegram account is not linked yet. Open your web profile, start Telegram linking, then send /link CODE here.';
+    }
     if (body === '/unlink') { unlink(link.userId); return 'Unlinked. This Telegram account no longer has access to your GOAT AI account. You can relink any time from your web profile.'; }
     if (body === '/account') {
       const id = identityText(link.userId);
@@ -203,6 +227,8 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     if (!r.ok) {
       if (r.reason === 'quota_exceeded') return 'You have reached your plan quota for today. It resets at Lagos midnight. See /account.';
       if (r.reason === 'tier_no_chat') return 'Free Trial has no chat. Subscribe on the web to chat here. See /account.';
+      if (r.reason === 'account_paused') return 'Your account is paused, so chat is off here too. No quota was used.';
+      if (r.reason === 'account_self_excluded') return 'Your account is self-excluded, so chat is off here too. No quota was used.';
       return 'Chat is not available on your account right now. See /account.';
     }
     if (r.status === 'answered') return r.reply;
