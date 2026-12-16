@@ -2,6 +2,7 @@
 # on in branch protection settings by the owner.
 app/auth/ @ArchibongHQ
 app/packages/payments/ @ArchibongHQ
+app/payments/ @ArchibongHQ
 app/backend/platform/ @ArchibongHQ
 app/packages/bundle/ @ArchibongHQ
 app/bundle-bridge/ @ArchibongHQ
