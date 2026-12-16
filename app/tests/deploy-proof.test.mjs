@@ -85,3 +85,22 @@ test('admin boot log never prints the password value', async () => {
     child.kill();
   }
 });
+
+test('public /pricing serves signed out and matches /api/tiers prices', async () => {
+  const pub = await import('../public-app/server.mjs');
+  await withServer(pub.createApp({ env: {} }), async (base) => {
+    const res = await fetch(base + '/pricing');
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const { tiers } = await (await fetch(base + '/api/tiers')).json();
+    assert.ok(tiers.length >= 4);
+    for (const tier of tiers) {
+      assert.ok(html.includes(tier.displayName), tier.id);
+      for (const price of tier.prices) {
+        assert.ok(html.includes(`NGN ${price.naira}`), `${tier.id} ${price.naira}`);
+        assert.ok(html.includes(`${price.days} day`), `${tier.id} ${price.days}`);
+      }
+    }
+    assert.ok(!html.includes('\u2014'), 'no em dash');
+  });
+});
