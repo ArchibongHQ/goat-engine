@@ -3168,6 +3168,13 @@ def story_scores(feats, central, grid, half_probs):
         sig["away_scores"] = (xg_a / lg["goals"]) * 2.0
     if sig:
         sig = {"both_xg": min(sig.values())}
+    else:
+        # No xG pair: fall back to the central mu pair, the same
+        # min-of-two-sides ratio on modelled goals. Without this the
+        # BTTS story was unscored whenever xG was absent (143/143
+        # fixtures on 16 Dec 2026), never entered the arbitration
+        # order, and its GG/NG leg always took a zero order bonus.
+        sig = {"both_mu": min(mu_h, mu_a) / (lg["goals"] / 2.0)}
     _put("BTTS", sig)
     # TEAM_GOALS: the stronger side's team total vs typical.
     # Restored by Amendment A2 — team_totals is a kept family again.
@@ -3290,6 +3297,7 @@ STORY_FAMILY = {
     "RESULT_HANDICAP": "handicap_3way", "CLEAN_SHEET": "clean_sheet",
     "WIN_TO_NIL": "win_to_nil", "TO_QUALIFY": "to_qualify",
     "GOAL_BOUNDS": "goal_bounds", "CORRECT_SCORE": "correct_score",
+    "DRAW_OR_BTTS": "draw_or_btts",
 }
 
 _MARKET_FAMILY_RULES = (
@@ -3317,6 +3325,13 @@ def family_of_market(market, story=None):
     name = " ".join(str(market or "").strip().lower().split())
     if not name:
         return None
+    # GG/NG is the book name for BTTS; exact names only, so GG
+    # compounds (1X2 & GG/NG, GG/NG 2+, half GG/NG) never read as
+    # plain BTTS. Draw Or GG/NG is its own family.
+    if name in ("gg/ng", "btts", "both teams to score"):
+        return "btts"
+    if name == "draw or gg/ng":
+        return "draw_or_btts"
     for needle, fam in _MARKET_FAMILY_RULES:
         if needle in name:
             return fam
