@@ -663,6 +663,19 @@ def bind_with_not_offered_recheck(leg, binder):
     return sel, reason, audit
 
 
+def _drop_audit(audit):
+    """Audit fields every unmatched drop record carries (slice D
+    review): the kickoff evidence behind the reason, so the
+    checklist exemption can verify it instead of trusting the
+    reason string. Absent values stay None, never invented."""
+    audit = audit or {}
+    return {"minutes_to_kickoff": audit.get("minutes_to_kickoff"),
+            "kickoff_buffer_min": audit.get("kickoff_buffer_min"),
+            "match_status": audit.get("match_status"),
+            "not_offered_first_reason":
+                audit.get("not_offered_first_reason")}
+
+
 def _drop_tuple_key(drop):
     return (str(drop.get("eventId") or ""),
             str(drop.get("market_id") or drop.get("bound_market_id")
@@ -842,7 +855,13 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 "reason": "kickoff_too_close", "stage": "backfill",
                 "analysed_kickoff_wat": cand.get("kickoff_wat"),
                 "live_estimate_start_time": None,
-                "live_estimate_start_time_ms": None})
+                "live_estimate_start_time_ms": None,
+                "not_offered_rechecked": False,
+                "minutes_to_kickoff": round(
+                    (ko - now).total_seconds() / 60.0, 2),
+                "kickoff_buffer_min": buffer_min,
+                "match_status": None,
+                "not_offered_first_reason": None})
             seen_events.add(eid)
             continue
         if not halves_exempt and _is_halves_leg(cand):
@@ -892,7 +911,8 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 "live_estimate_start_time_ms":
                     audit.get("live_estimate_start_time_ms"),
                 "not_offered_rechecked":
-                    bool(audit.get("not_offered_rechecked"))})
+                    bool(audit.get("not_offered_rechecked")),
+                **_drop_audit(audit)})
             seen_events.add(eid)
             seen_keys.add(_leg_key(cand))
             continue
@@ -942,7 +962,20 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                     or audit.get("live_estimate_start_time"),
                 "live_estimate_start_time_ms":
                     sel.get("_live_estimate_start_time_ms")
-                    or audit.get("live_estimate_start_time_ms")})
+                    or audit.get("live_estimate_start_time_ms"),
+                "not_offered_rechecked": bool(
+                    audit.get("not_offered_rechecked")),
+                "minutes_to_kickoff":
+                    sel.get("_minutes_to_kickoff")
+                    if sel.get("_minutes_to_kickoff") is not None
+                    else audit.get("minutes_to_kickoff"),
+                "kickoff_buffer_min":
+                    sel.get("_kickoff_buffer_min")
+                    or audit.get("kickoff_buffer_min"),
+                "match_status": sel.get("_match_status")
+                    or audit.get("match_status"),
+                "not_offered_first_reason":
+                    audit.get("not_offered_first_reason")})
             seen_events.add(eid)
             continue
         legs.append((cand, sel))
@@ -1373,6 +1406,7 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     if not isinstance(d, dict) or d.get("bizCode") != 10000 or not d.get("data"):
         return None, f"fetch_failed:bizCode_{d.get('bizCode') if isinstance(d, dict) else 'n/a'}", audit
     data = d["data"]
+    audit["match_status"] = str(data.get("matchStatus") or "")
     kickoff_ok, kickoff_reason, _ko_audit = kickoff_check(leg, data)
     audit.update(_ko_audit)
     # --- bind by marketId (the critical rule) ---
@@ -1500,6 +1534,9 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
             audit.get("live_estimate_start_time"),
         "_live_estimate_start_time_ms":
             audit.get("live_estimate_start_time_ms"),
+        "_minutes_to_kickoff": audit.get("minutes_to_kickoff"),
+        "_kickoff_buffer_min": audit.get("kickoff_buffer_min"),
+        "_match_status": audit.get("match_status"),
     }
     if reprice_record is not None:
         selection["_reprice"] = reprice_record
@@ -2426,6 +2463,7 @@ def main():
                         "not_offered_rechecked": bool(
                             (audit or {}).get(
                                 "not_offered_rechecked")),
+                        **_drop_audit(audit),
                         "reprice": (audit or {}).get("reprice")})
                 else:
                     current.append((leg, sel))
@@ -2748,6 +2786,7 @@ def main():
                                       "not_offered_rechecked": bool(
                                           (audit or {}).get(
                                               "not_offered_rechecked")),
+                                      **_drop_audit(audit),
                                       "reprice": audit.get("reprice")})
                 else:
                     sels.append(sel)
@@ -2807,6 +2846,13 @@ def main():
                                 s.get("_live_estimate_start_time"),
                             "live_estimate_start_time_ms":
                                 s.get("_live_estimate_start_time_ms"),
+                            "not_offered_rechecked": False,
+                            "minutes_to_kickoff":
+                                s.get("_minutes_to_kickoff"),
+                            "kickoff_buffer_min":
+                                s.get("_kickoff_buffer_min"),
+                            "match_status": s.get("_match_status"),
+                            "not_offered_first_reason": None,
                             "reprice": s.get("_reprice")})
                         print(f"  mint-time drop: {s['_match']} "
                               f"— {reason}")
@@ -2921,8 +2967,23 @@ def main():
                              "market": s["_market"],
                              "outcome": s["_outcome"],
                              "market_id": s["_market_id"],
+                             "specifier": s.get("specifier"),
                              "reason": "bind_error: E3 POST ambiguous — "
                                        "NOT retried",
+                             "stage": "mint", "slip": name,
+                             "analysed_kickoff_wat":
+                                 s.get("_analysed_kickoff_wat"),
+                             "live_estimate_start_time":
+                                 s.get("_live_estimate_start_time"),
+                             "live_estimate_start_time_ms":
+                                 s.get("_live_estimate_start_time_ms"),
+                             "not_offered_rechecked": False,
+                             "minutes_to_kickoff":
+                                 s.get("_minutes_to_kickoff"),
+                             "kickoff_buffer_min":
+                                 s.get("_kickoff_buffer_min"),
+                             "match_status": s.get("_match_status"),
+                             "not_offered_first_reason": None,
                              "reprice": s.get("_reprice")}
                             for s in chunk],
                         "backfill_added":
@@ -2946,8 +3007,23 @@ def main():
                              "market": s["_market"],
                              "outcome": s["_outcome"],
                              "market_id": s["_market_id"],
+                             "specifier": s.get("specifier"),
                              "reason": "bind_error: E3 POST ambiguous — "
                                        "NOT retried",
+                             "stage": "mint", "slip": name,
+                             "analysed_kickoff_wat":
+                                 s.get("_analysed_kickoff_wat"),
+                             "live_estimate_start_time":
+                                 s.get("_live_estimate_start_time"),
+                             "live_estimate_start_time_ms":
+                                 s.get("_live_estimate_start_time_ms"),
+                             "not_offered_rechecked": False,
+                             "minutes_to_kickoff":
+                                 s.get("_minutes_to_kickoff"),
+                             "kickoff_buffer_min":
+                                 s.get("_kickoff_buffer_min"),
+                             "match_status": s.get("_match_status"),
+                             "not_offered_first_reason": None,
                              "reprice": s.get("_reprice")}
                             for s in chunk],
                         "backfill_added":

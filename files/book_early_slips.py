@@ -358,8 +358,22 @@ def main():
         for lg in s["legs"]:
             sel, reason = bound[lg["eventId"]]
             if sel is None:
-                dropped.append({"eventId": lg["eventId"], "match": f"{lg['home']} v {lg['away']}",
-                                "market": lg["market"], "outcome": lg["outcome"], "reason": reason})
+                dropped.append({
+                    "eventId": lg["eventId"],
+                    "match": f"{lg['home']} v {lg['away']}",
+                    "market": lg["market"], "outcome": lg["outcome"],
+                    "market_id": lg.get("market_id"),
+                    "specifier": lg.get("specifier"),
+                    "reason": reason, "stage": "bind",
+                    "analysed_kickoff_wat": lg.get("kickoff_wat"),
+                    "live_estimate_start_time": None,
+                    "live_estimate_start_time_ms": None,
+                    # This booker never re-checks not-offered.
+                    "not_offered_rechecked": False,
+                    "minutes_to_kickoff": None,
+                    "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
+                    "match_status": None,
+                    "not_offered_first_reason": None})
             else:
                 sels.append(sel)
         if not sels:
