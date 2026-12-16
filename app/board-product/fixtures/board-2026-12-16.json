@@ -1,0 +1,40 @@
+{
+  "synthetic": true,
+  "code_label": "Synthetic fixture codes (TEST40, TEST01). Not real booking codes, not bookable.",
+  "date": "2026-12-16",
+  "generated_at_utc": "2026-12-16T03:36:08.658586+00:00",
+  "codes": {
+    "3 odds": "",
+    "Goal Rush": "",
+    "100 odds": "",
+    "1000 odds": "",
+    "Lottery ticket": "TEST40",
+    "20,000 odds": "",
+    "Defensible 10": "",
+    "Match result 10": "",
+    "Halves 10": "",
+    "Corners 10": "",
+    "xG 10": "",
+    "NONSENIOR": "TEST01",
+    "Overnight": ""
+  },
+  "slips": [
+    {
+      "category": "lottery_ticket",
+      "display_name": "Lottery ticket",
+      "code": "TEST40",
+      "status": "booked",
+      "legs": 40,
+      "combined_odds": 4046713.84
+    },
+    {
+      "category": "nonsenior",
+      "display_name": "NONSENIOR",
+      "code": "TEST01",
+      "status": "booked",
+      "legs": 1,
+      "combined_odds": 1.82
+    }
+  ],
+  "source": "synthetic fixture in the codes.json shape: 40 leg Lottery ticket, 1 leg NONSENIOR, clean categories empty. Real booking codes must never be committed."
+}
