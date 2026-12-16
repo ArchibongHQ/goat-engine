@@ -545,7 +545,7 @@ def write_sent_snapshot(run_dir, artifact, source_file, source_text,
     source_sha, _ = digest(source_text)
     sent_sha, sent_len = digest(sent_text)
     sent_file = (SENT_SNAPSHOT if artifact == "codes_text"
-                 else "telegram_%s_sent.txt" % artifact)
+                 else "telegram_artifact_%s_sent.txt" % artifact)
     entry = {
         "artifact": artifact,
         "source_file": os.path.basename(source_file),

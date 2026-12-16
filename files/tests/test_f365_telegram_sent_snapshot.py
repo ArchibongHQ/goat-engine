@@ -107,6 +107,57 @@ class SentSnapshotFingerprintTest(unittest.TestCase):
             wanted = health._expected_fingerprints(td, DATE)
             self.assertEqual(wanted[("telegram", "codes")], sha(RAW))
 
+    def test_forged_snapshot_body_never_trusted(self):
+        # Reviewer defect 1: snapshot and manifest changed together
+        # must still fall back to raw. The snapshot body after the
+        # disclosure must equal the current source file exactly.
+        for snapshot, disclosure in (
+                (DISCLOSURE + "\n\nLottery ticket: FORGED\n",
+                 DISCLOSURE),
+                (DISCLOSURE, DISCLOSURE),
+                ("totally different codes\n", None),
+                (DISCLOSURE + "\n\n" + RAW, None)):
+            with tempfile.TemporaryDirectory() as td:
+                self.write_raw(td)
+                sender.write_sent_snapshot(
+                    td, "codes_text", "telegram_codes_message.txt",
+                    RAW, snapshot, disclosure)
+                wanted = health._expected_fingerprints(td, DATE)
+                self.assertEqual(wanted[("telegram", "codes")],
+                                 sha(RAW), snapshot)
+
+    def test_malformed_disclosure_falls_back_not_crashes(self):
+        # Reviewer defect 2: non-string or unencodable disclosure.
+        for bad in (123, 12.5, True, ["x"], {"x": 1}):
+            with tempfile.TemporaryDirectory() as td:
+                self.write_raw(td)
+                sent = sender.with_cosmetic_disclosure(RAW, DISCLOSURE)
+                sender.write_sent_snapshot(
+                    td, "codes_text", "telegram_codes_message.txt",
+                    RAW, sent, DISCLOSURE)
+                path = os.path.join(td, "telegram_sent_manifest.json")
+                with open(path, encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+                manifest["codes_text"]["disclosure"] = bad
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(manifest, fh)
+                wanted = health._expected_fingerprints(td, DATE)
+                self.assertEqual(wanted[("telegram", "codes")],
+                                 sha(RAW), bad)
+
+    def test_other_artifact_never_clobbers_codes_snapshot(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.write_raw(td)
+            sent = sender.with_cosmetic_disclosure(RAW, DISCLOSURE)
+            sender.write_sent_snapshot(
+                td, "codes_text", "telegram_codes_message.txt",
+                RAW, sent, DISCLOSURE)
+            sender.write_sent_snapshot(
+                td, "codes", "other.txt", "x\n", "y\n", None)
+            wanted = health._expected_fingerprints(td, DATE)
+            self.assertEqual(wanted[("telegram", "codes")], sha(sent))
+
+
     def test_health_cron_requires_repair_owner_not_alert_only(self):
         repo = os.path.dirname(FILES)
         path = os.path.join(

@@ -165,11 +165,15 @@ def _telegram_codes_fingerprint(run_dir, raw_sha):
 
     The sender may prepend a cosmetic disclosure, so the ledger
     hash is over disclosure + raw codes, not the raw file alone.
-    Trust the manifest sent sha only when: the manifest names
-    telegram_codes_message.txt, its source sha equals the current
-    raw file sha, and the snapshot file on disk hashes to the
-    manifest sent sha. Any break falls back to the raw sha, so a
-    regenerated source or tampered snapshot still alerts."""
+    Trust the manifest sent sha only when every binding holds:
+    manifest names telegram_codes_message.txt, its source sha
+    matches the current source (raw bytes, or LF-normalised for a
+    CRLF source the sender read in text mode), the snapshot on
+    disk hashes to the manifest sent sha, and the snapshot body
+    is exactly disclosure prefix + current source, or the source
+    alone with no disclosure. A snapshot and manifest changed
+    together therefore still fall back to the raw sha and alert,
+    as do a regenerated source and a malformed manifest."""
     if not raw_sha:
         return raw_sha
     import hashlib
@@ -180,27 +184,34 @@ def _telegram_codes_fingerprint(run_dir, raw_sha):
         return raw_sha
     if entry.get("source_file") != "telegram_codes_message.txt":
         return raw_sha
-    if entry.get("source_sha256") != raw_sha:
-        return raw_sha
     sent_sha = entry.get("sent_sha256")
-    sent_file = entry.get("sent_file")
-    if not sent_sha or sent_file != "telegram_codes_sent.txt":
+    if entry.get("sent_file") != "telegram_codes_sent.txt" \
+            or not isinstance(sent_sha, str):
         return raw_sha
-    path = os.path.join(run_dir, sent_file)
+    disclosure = entry.get("disclosure")
+    if disclosure is not None and not isinstance(disclosure, str):
+        return raw_sha
     try:
-        with open(path, "rb") as fh:
+        with open(os.path.join(run_dir, "telegram_codes_message.txt"),
+                  "rb") as fh:
+            raw = fh.read()
+        with open(os.path.join(run_dir, "telegram_codes_sent.txt"),
+                  "rb") as fh:
             data = fh.read()
-    except OSError:
+        prefix = ((disclosure + "\n\n").encode("utf-8")
+                  if disclosure else b"")
+    except (OSError, UnicodeEncodeError):
+        return raw_sha
+    normalised = raw.replace(b"\r\n", b"\n")
+    if entry.get("source_sha256") not in (
+            hashlib.sha256(raw).hexdigest(),
+            hashlib.sha256(normalised).hexdigest()):
         return raw_sha
     if hashlib.sha256(data).hexdigest() != sent_sha:
         return raw_sha
-    disclosure = entry.get("disclosure")
-    if disclosure:
-        prefix = (disclosure + "\n\n").encode("utf-8")
-        if not data.startswith(prefix):
-            return raw_sha
+    if data not in (prefix + raw, prefix + normalised):
+        return raw_sha
     return sent_sha
-
 
 def _expected_fingerprints(run_dir, date):
     """Slice 7: current artefact hashes completeness must match.
