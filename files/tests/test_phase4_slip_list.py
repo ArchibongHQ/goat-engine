@@ -376,7 +376,10 @@ class TestNoCapNoQuota(unittest.TestCase):
             self.assertEqual(len(_def), len(_keep))
         self.assertLessEqual(out["defensible_10"]["combined_odds"] or 0,
                              1000.0)
-        self.assertLessEqual(slip_builder.halves_share(_def), 0.5)
+        # Test-change-reason (16 Dec fill rule): a 1-leg admitted
+        # pool ships that leg; halves share cap binds multi-leg.
+        if len(_def) > 1:
+            self.assertLessEqual(slip_builder.halves_share(_def), 0.5)
         self.assertTrue({v["eventId"] for v in _def}
                         <= {v["eventId"] for v in eligible})
         _top = out["top_5"]["legs"]
@@ -388,7 +391,8 @@ class TestNoCapNoQuota(unittest.TestCase):
                             + (v.get("p_push") or v.get("p_draw")
                                or 0) >= -0.218
                             for v in _top))
-        self.assertLessEqual(slip_builder.halves_share(_top), 0.6)
+        if len(_top) > 1:
+            self.assertLessEqual(slip_builder.halves_share(_top), 0.6)
         self.assertTrue({v["eventId"] for v in _top}
                         <= {v["eventId"] for v in eligible})
         # Model-labelled VERIFIER_FLAG legs are eligible (Phase 5

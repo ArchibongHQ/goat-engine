@@ -168,3 +168,20 @@ class WithheldStrip(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProofFieldExclusion(unittest.TestCase):
+    def test_proof_missing_leg_not_shippable(self):
+        bad = leg("sr:match:7", ev_value=None, push_split_known=False)
+        self.assertFalse(lp.shippable_proof_ok(bad))
+        good = leg("sr:match:8", ev_value=5.0, lb_chance=0.6,
+                   confidence_calibrated=70.0)
+        # lb identity: 0.6*1.5-1=-0.1 matches lb_ev
+        self.assertTrue(lp.shippable_proof_ok(good))
+
+    def test_r25_verdict_without_structured_probs_not_shippable(self):
+        self.assertFalse(lp.verdict_r25_ok(
+            {"market": "Double Chance", "outcome": "Draw or Away"}))
+        self.assertTrue(lp.verdict_r25_ok(
+            {"market": "Double Chance", "p_win": 0.4, "p_draw": 0.25}))
+        self.assertTrue(lp.verdict_r25_ok({"market": "Over/Under"}))

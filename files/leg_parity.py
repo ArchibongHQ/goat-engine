@@ -489,6 +489,41 @@ def leg_probability_truth_violations(leg):
     return out
 
 
+def shippable_proof_ok(leg):
+    """True when a leg carries complete probability proof (R31).
+
+    A verdict leg with ev_value missing / push split unknown
+    shipped on NONSENIOR at the 16 Dec rebuild and FAILed R31:
+    the parity gate judged non-verdict legs only. Proof-missing
+    legs ship on no slip, Lottery included (audit applies to
+    every slip); the builder fills from the next admitted leg."""
+    if not isinstance(leg, dict):
+        return False
+    if leg.get("push_split_known") is False:
+        return False
+    if _num(leg.get("ev_value")) is None:
+        return False
+    chance = _num(leg.get("c_hat"))
+    if chance is None:
+        chance = _num(leg.get("confidence"))
+    return chance is None or chance > 0
+
+
+def verdict_r25_ok(verdict):
+    """True when a DNB/Double Chance verdict carries p_win/p_draw.
+
+    Validator R25 FAILs (not WARNs) once the fixture ships on any
+    slip, whatever market the slip leg bets: a DC verdict without
+    structured probabilities shipped via Tier 1 Over 1.5 at the
+    16 Dec rebuild. Such a fixture ships on no slip."""
+    market = str((verdict or {}).get("market") or "").lower()
+    if "double chance" not in market and "draw no bet" not in market \
+            and market.strip() != "dnb":
+        return True
+    return (_num((verdict or {}).get("p_win")) is not None
+            and _num((verdict or {}).get("p_draw")) is not None)
+
+
 def audit_shipped_legs(slips, verdicts):
     """Violations for shipped slips: no shipped leg absent from the
     verdicts without a passing parity record, no leg failing the
