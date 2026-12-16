@@ -137,10 +137,16 @@ class DcEvBasisTest(unittest.TestCase):
 
 class GoneMarketReplacementTest(unittest.TestCase):
     def setUp(self):
-        self._old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT made
+        # corners default ON; flag-OFF behaviour is pinned with
+        # the explicit kill switch, not by unsetting the env.
+        self._old = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
 
     def tearDown(self):
-        if self._old is not None:
+        if self._old is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
             os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old
 
     def test_refresh_gone_assigns_replacement_never_under(self):
@@ -200,11 +206,17 @@ class GoneMarketReplacementTest(unittest.TestCase):
 
 class CornersFlagOffSlipsTest(unittest.TestCase):
     def setUp(self):
-        self._old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT made
+        # corners default ON; flag-OFF behaviour is pinned with
+        # the explicit kill switch, not by unsetting the env.
+        self._old = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
         self.cfg = slip_builder.load_config()
 
     def tearDown(self):
-        if self._old is not None:
+        if self._old is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
             os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old
 
     def _verdict(self, i, market, outcome, family, odds=1.50):
@@ -255,13 +267,14 @@ class CornersFlagOffSlipsTest(unittest.TestCase):
                           "corners", odds=1.90)
         self.assertEqual(slip_builder.eligibility(v, self.cfg),
                          (False, "corners_flag_off"))
-        # Flag alone slips nothing (16 Dec 2026): release needs a
-        # recorded proof bar passing too (test fixture record).
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT: flag ON
+        # alone releases corners (booked); no proof record needed.
+        # Unset env is default ON too.
         os.environ["GOAT_BATCHC_CORNERS_NB"] = "1"
         try:
-            self.assertEqual(slip_builder.eligibility(v, self.cfg),
-                             (False, "corners_flag_off"))
-            os.environ["GOAT_CORNERS_PROOF_FILE"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "corners_proof_passing.json")
+            self.assertTrue(
+                slip_builder.eligibility(v, self.cfg)[0])
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
             self.assertTrue(
                 slip_builder.eligibility(v, self.cfg)[0])
         finally:

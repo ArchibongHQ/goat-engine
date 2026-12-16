@@ -1216,7 +1216,22 @@ class TestNesting(unittest.TestCase):
 
 class TestPreviewData(unittest.TestCase):
     """Golden preview: real 2 Dec morning verdicts joined with NE5's
-    full-board goal_verifier output (stub-based audit/story). Read-only."""
+    full-board goal_verifier output (stub-based audit/story). Read-only.
+
+    Test-change-reason: Peter 16 Dec 2026 09:23 WAT made corners
+    default ON; this golden was measured under corners flag OFF
+    (8 corners legs ineligible), so pin the explicit kill switch
+    to keep the measurement comparable."""
+
+    def setUp(self):
+        self._old_corners = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
+
+    def tearDown(self):
+        if self._old_corners is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
+            os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old_corners
 
     @requires_fixture("runs_2026_12_02", "scratch_neural_engine")
     def test_preview_builds_twelve_slips_and_reports_shortfalls(self):
