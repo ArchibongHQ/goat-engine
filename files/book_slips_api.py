@@ -2737,12 +2737,17 @@ def main():
                                       "specifier": leg.get("specifier"),
                                       "reason": reason, "stage": "bind",
                                       "slip": name,
+                                      "analysed_kickoff_wat":
+                                          leg.get("kickoff_wat"),
                                       "live_estimate_start_time":
                                           (audit or {}).get(
                                               "live_estimate_start_time"),
                                       "live_estimate_start_time_ms":
                                           (audit or {}).get(
                                               "live_estimate_start_time_ms"),
+                                      "not_offered_rechecked": bool(
+                                          (audit or {}).get(
+                                              "not_offered_rechecked")),
                                       "reprice": audit.get("reprice")})
                 else:
                     sels.append(sel)

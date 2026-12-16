@@ -506,9 +506,34 @@ def xg_fresh_status(xj, xj_err, xg_date):
 
 
 
-def drop_rate_status(dropped, booked):
-    """Booking drop-rate gate (15 Dec audit): WARN over 10 percent
-    of attempted leg instances dropped, FAIL over 25 percent.
+def drop_evidence_exempt(u):
+    """Item 7 (16 Dec board review): a drop is exempt from the hard
+    drop-rate FAIL only when it is kickoff or market-gone WITH
+    evidence on the record. Kickoff needs a recorded start time (or
+    the live match status); market-gone needs the normalised
+    re-check to have also missed, so a specifier dialect miss can
+    never dress up as market-gone. kickoff_unknown has no evidence
+    by definition and is never exempt."""
+    if not isinstance(u, dict):
+        return False
+    reason = str(u.get("reason") or "")
+    if reason == "kickoff_too_close":
+        return bool(u.get("live_estimate_start_time")
+                    or u.get("live_estimate_start_time_ms")
+                    or u.get("analysed_kickoff_wat")
+                    or u.get("kickoff_wat"))
+    if reason.startswith("already_started:"):
+        return bool(reason.split(":", 1)[1].strip())
+    if reason == "BOOK_AS_NOT_OFFERED":
+        return u.get("not_offered_rechecked") is True
+    return False
+
+
+def drop_rate_status(dropped, booked, exempt=0):
+    """Booking drop-rate gate (15 Dec audit, item 7): WARN over 10
+    percent of attempted leg instances dropped, hard FAIL when the
+    NON-EXEMPT share is over 25 percent. Evidenced kickoff /
+    market-gone drops still WARN and print; they never hard-fail.
     15 Dec dropped 85 of 218 attempted (39 percent) and shipped.
     Under 10 attempted instances the rate is not meaningful, so
     drops WARN only."""
@@ -517,12 +542,30 @@ def drop_rate_status(dropped, booked):
         return "PASS"
     if attempted < 10:
         return "WARN"
-    rate = dropped / attempted
-    if rate > 0.25:
+    non_exempt = max(0, dropped - (exempt or 0))
+    if non_exempt / attempted > 0.25:
         return "FAIL"
-    if rate > 0.10:
+    if dropped / attempted > 0.10:
         return "WARN"
     return "PASS"
+
+
+def drop_rate_note(dropped, booked, exempt=0):
+    """The drop rate as printed on the board (checklist book-live):
+    bind/mint drops over attempted, never all unmatched (backfill
+    candidates were never attempted slip legs)."""
+    attempted = (dropped or 0) + (booked or 0)
+    if not attempted:
+        return ""
+    note = (f"; bind drop rate {dropped}/{attempted} = "
+            f"{100.0 * dropped / attempted:.1f}% "
+            f"(WARN over 10%, FAIL over 25% non-exempt)")
+    if exempt:
+        non_exempt = max(0, dropped - exempt)
+        note += (f"; {exempt} evidenced kickoff/market-gone exempt, "
+                 f"non-exempt {non_exempt}/{attempted} = "
+                 f"{100.0 * non_exempt / attempted:.1f}%")
+    return note
 
 def drop_counts(unmatched):
     """(unique_tuples, instances, fixtures) for booking drops --
@@ -2063,14 +2106,15 @@ def main():
             (b.get("booked") or 0)
             for b in (booking.get("slips", {}) or {}).values()
             if isinstance(b, dict))
-        _bind_inst = sum(1 for _n, _u in unmatched
-                         if _u.get("stage") in (None, "bind", "mint"))
-        _drop_status = drop_rate_status(_bind_inst, _booked_inst)
-        _attempted = _bind_inst + _booked_inst
-        _rate_note = (
-            f"; bind drop rate {_bind_inst}/{_attempted} = "
-            f"{100.0 * _inst / _attempted:.1f}% "
-            f"(WARN over 10%, FAIL over 25%)" if _attempted else "")
+        _bind_drops = [_u for _n, _u in unmatched
+                       if _u.get("stage") in (None, "bind", "mint")]
+        _bind_inst = len(_bind_drops)
+        _exempt_inst = sum(1 for _u in _bind_drops
+                           if drop_evidence_exempt(_u))
+        _drop_status = drop_rate_status(_bind_inst, _booked_inst,
+                                        exempt=_exempt_inst)
+        _rate_note = drop_rate_note(_bind_inst, _booked_inst,
+                                    exempt=_exempt_inst)
         set_("book-live",
              "FAIL" if (bad_reasons or _reconcile_fail
                         or _drop_status == "FAIL") else
