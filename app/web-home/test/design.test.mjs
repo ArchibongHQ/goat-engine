@@ -18,4 +18,4 @@ assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful 
 assert(html.includes('Code Hub'),'Code Hub present');
 assert((html.match(/Brand Guide/g)||[]).length===1,'Brand Guide footer only, exactly once');
 assert(!html.includes('\u2014'),'no banned dash character');
-console.log('web-home design tests: 11/11 pass');
+console.log('web-home design tests: 12/12 pass');
