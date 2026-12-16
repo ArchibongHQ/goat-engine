@@ -124,3 +124,39 @@ test('no em dash in shipping surface', () => {
   assert.ok(!html.includes('\u2014'));
   assert.ok(!css.includes('\u2014'));
 });
+
+test('reviewer: share card strips nested account data inside pick', () => {
+  const card = shareCard({ pick: { label: 'Example pick', email: 'a@b.c', userId: 'u1', balance: 5 } });
+  const s = JSON.stringify(card);
+  assert.ok(!s.includes('a@b.c') && !s.includes('u1') && !s.includes('balance'), s);
+});
+
+test('reviewer: pending copy handles invalid wait times safely', () => {
+  assert.match(pendingCopy(-5), /reference|not an error/i);
+  assert.match(pendingCopy(Number.NaN), /reference|not an error/i);
+  assert.match(pendingCopy(120), /reference/i);
+});
+
+test('reviewer: country allowlist normalises case and space, still fails closed', () => {
+  assert.equal(isCountryAllowed(' ng '), true);
+  assert.equal(isCountryAllowed('gh'), false);
+  assert.equal(isCountryAllowed(null), false);
+  assert.equal(isCountryAllowed('NGA'), false);
+});
+
+test('reviewer: service worker never caches a failed last report and offline miss is handled', () => {
+  const sw = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
+  assert.match(sw, /res\.ok/);
+  assert.match(sw, /Offline: no saved report|status:\s*503/);
+  assert.match(sw, /caches\.delete/);
+});
+
+test('reviewer: checkbox is not stretched full width, label keeps 44px target', () => {
+  assert.match(css, /input\[type="checkbox"\]\{[^}]*width:\s*1\.5rem/);
+  assert.match(css, /label:has\(>input\[type="checkbox"\]\)\{[^}]*min-height:\s*var\(--target-min\)/);
+});
+
+test('reviewer: beta-ux tests are wired into app CI test command', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.match(pkg.scripts['test:liveproof'], /beta-ux\/test\/\*\.mjs/);
+});
