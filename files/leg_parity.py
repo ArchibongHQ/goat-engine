@@ -201,22 +201,46 @@ def evidence_verdict_of(leg, verdict=None):
     return None
 
 
+def parity_required(leg):
+    """True when a leg must carry a PASSING parity record to ship.
+
+    Any sourced_from other than family_final_selection (which is
+    the verdict selection itself, copied into a themed pool) marks
+    a non-verdict leg: family best lines, Tier 1 / totals pool
+    legs, booking backfill, and any future source (runner-up,
+    mint refill) by default, never by whitelist. A leg carrying a
+    parity record must also pass it, whatever its sourcing: a
+    recorded parity failure is never ignored because the source
+    label was absent or unexpected (slice B, 16 Dec 2026)."""
+    if not isinstance(leg, dict):
+        return True
+    if isinstance(leg.get("parity"), dict):
+        return True
+    sourced = str(leg.get("sourced_from") or "")
+    return bool(sourced) and sourced != "family_final_selection"
+
+
 def is_verdict_leg(leg, verdict):
     """True when the leg IS the fixture's verdict selection."""
     if not isinstance(leg, dict) or not isinstance(verdict, dict):
         return False
     sourced = str(leg.get("sourced_from") or "")
-    if sourced.startswith("family_best_line:") or sourced in (
-            "tier1_calibrated_pool", "totals_best_line", "backfill"):
+    if sourced and sourced != "family_final_selection":
         return False
-    if str(leg.get("market_id") or "") and \
-            str(leg.get("market_id")) == str(verdict.get("market_id")) \
-            and str(leg.get("specifier") or "") == \
-            str(verdict.get("specifier") or "") \
-            and str(leg.get("outcome") or "") == \
-            str(verdict.get("outcome") or ""):
-        return True
+    if str(leg.get("market_id") or "") or \
+            str(verdict.get("market_id") or ""):
+        # Exact triple only: same market+outcome text on a
+        # different specifier is a different selection (a
+        # different handicap/total line), never the verdict leg.
+        return (str(leg.get("market_id") or "") ==
+                str(verdict.get("market_id") or "")
+                and str(leg.get("specifier") or "") ==
+                str(verdict.get("specifier") or "")
+                and str(leg.get("outcome") or "") ==
+                str(verdict.get("outcome") or ""))
     return (leg.get("market") == verdict.get("market")
+            and str(leg.get("specifier") or "") ==
+            str(verdict.get("specifier") or "")
             and leg.get("outcome") == verdict.get("outcome"))
 
 

@@ -63,6 +63,22 @@ def _leg_market(leg):
     return str(leg.get("market") or leg.get("bound_market") or "")
 
 
+def _parity_required(leg):
+    if _parity is not None:
+        return _parity.parity_required(leg)
+    sourced = str((leg or {}).get("sourced_from") or "")
+    return bool(sourced) and sourced != "family_final_selection" \
+        or isinstance((leg or {}).get("parity"), dict)
+
+
+def _family_name(leg):
+    # A missing family is one shared "unknown" family for cap
+    # purposes: unrecorded legs must not evade the family cap by
+    # each counting as no family at all.
+    return str((leg or {}).get("market_family")
+               or (leg or {}).get("family") or "unknown")
+
+
 def _leg_outcome(leg):
     return str(leg.get("outcome") or leg.get("bound_outcome") or "")
 
@@ -86,7 +102,9 @@ def leg_definition_ok(category, leg, cfg=None):
     if family == "corners" and category != "corners_10":
         return False
     families = build.get("best_line_families")
-    if families and family:
+    if families:
+        # Themed definition: a leg with no recorded family cannot
+        # prove it belongs to the theme; missing is not a pass.
         return family in families
     return True
 
@@ -238,10 +256,7 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                 f"{_leg_outcome(leg)!r} is not a {category} leg "
                 f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
         if _parity is not None:
-            sourced = str((leg or {}).get("sourced_from") or "")
-            if sourced.startswith("family_best_line:") or sourced in (
-                    "tier1_calibrated_pool", "totals_best_line",
-                    "backfill"):
+            if _parity_required(leg):
                 record = (leg or {}).get("parity") or {}
                 if not record.get("ok"):
                     violations.append(
@@ -256,10 +271,9 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                     f"(lb_ev={(leg or {}).get('lb_ev')})")
     shares = {}
     if pairs:
-        counts = Counter(str((leg or {}).get("market_family") or "")
-                         for leg, _ in pairs)
+        counts = Counter(_family_name(leg) for leg, _ in pairs)
         shares = {fam: round(n / len(pairs), 4)
-                  for fam, n in sorted(counts.items()) if fam}
+                  for fam, n in sorted(counts.items())}
         for fam, cap in family_cap_for(category, cfg).items():
             for name, share in shares.items():
                 if fam in ("*", name) and counts[name] > \
@@ -320,6 +334,7 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     pairs = _as_pairs(legs)
     removed = []
     kept = []
+    seen_events = set()
     for pair in pairs:
         leg, sel = pair
         # Reprice lb_ev at the bound odds before judging clean:
@@ -331,14 +346,12 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                 leg["parity"]["bound_odds"] = float(sel["odds"])
                 leg["parity"]["lb_ev"] = leg.get("lb_ev")
                 leg["parity"]["repriced"] = True
-        if not leg_definition_ok(category, leg, cfg):
+        eid = str((leg or {}).get("eventId") or "")
+        if eid and eid in seen_events:
+            removed.append((leg, "duplicate_fixture"))
+        elif not leg_definition_ok(category, leg, cfg):
             removed.append((leg, "slip_definition"))
-        elif _parity is not None and (
-                str((leg or {}).get("sourced_from") or "").startswith(
-                    "family_best_line:")
-                or str((leg or {}).get("sourced_from") or "") in (
-                    "tier1_calibrated_pool", "totals_best_line",
-                    "backfill")) and not (
+        elif _parity is not None and _parity_required(leg) and not (
                 (leg or {}).get("parity") or {}).get("ok"):
             removed.append((leg, "parity_fail"))
         elif _parity is not None and not _parity.clean_lb_ok(
@@ -346,6 +359,8 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
             removed.append((leg, "negative_lb_ev"))
         else:
             kept.append(pair)
+            if eid:
+                seen_events.add(eid)
 
     def _drop_last(pred, reason):
         for i in range(len(kept) - 1, -1, -1):
@@ -354,39 +369,46 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                 return True
         return False
 
+    # Loop to a fixed point: band-ceiling and overfill removals
+    # shrink the denominator and can re-break the family/handicap
+    # shares the first pass just satisfied (slice B: enforce
+    # shipped slips whose own gate record said ok=False).
     hcap = handicap_cap_for(cfg)
-    while kept and sum(1 for leg, _ in kept if _is_handicap(leg)) > \
-            _max_capped_legs(len(kept), hcap):
-        if not _drop_last(_is_handicap, "handicap_cap"):
-            break
     caps = family_cap_for(category, cfg)
-    changed = True
-    while changed and kept:
-        changed = False
-        counts = Counter(str((leg or {}).get("market_family") or "")
-                         for leg, _ in kept)
-        for fam, cap in caps.items():
-            for name, n in counts.items():
-                if fam in ("*", name) and name and n > \
-                        _max_capped_legs(len(kept), cap):
-                    changed = _drop_last(
-                        lambda leg, name=name: str(
-                            (leg or {}).get("market_family") or "")
-                        == name, "family_cap")
+    band = _band(category, cfg)
+    while kept:
+        before = len(kept)
+        while kept and sum(1 for leg, _ in kept
+                           if _is_handicap(leg)) > \
+                _max_capped_legs(len(kept), hcap):
+            if not _drop_last(_is_handicap, "handicap_cap"):
+                break
+        changed = True
+        while changed and kept:
+            changed = False
+            counts = Counter(_family_name(leg) for leg, _ in kept)
+            for fam, cap in caps.items():
+                for name, n in counts.items():
+                    if fam in ("*", name) and n > \
+                            _max_capped_legs(len(kept), cap):
+                        changed = _drop_last(
+                            lambda leg, name=name:
+                            _family_name(leg) == name, "family_cap")
+                    if changed:
+                        break
                 if changed:
                     break
-            if changed:
-                break
-    band = _band(category, cfg)
-    if band is not None and band[1] is not None:
-        while len(kept) > 1:
-            total = _total_odds(kept)
-            if total is None or total <= band[1]:
-                break
-            removed.append((kept.pop()[0], "band_ceiling"))
-    if requested is not None:
-        while len(kept) > requested:
-            removed.append((kept.pop()[0], "overfill_cap"))
+        if band is not None and band[1] is not None:
+            while len(kept) > 1:
+                total = _total_odds(kept)
+                if total is None or total <= band[1]:
+                    break
+                removed.append((kept.pop()[0], "band_ceiling"))
+        if requested is not None:
+            while len(kept) > requested:
+                removed.append((kept.pop()[0], "overfill_cap"))
+        if len(kept) == before:
+            break
     record = validate_post_backfill(category, kept, requested, cfg)
     record["removed"] = [
         {"eventId": (leg or {}).get("eventId"), "reason": reason,
@@ -432,7 +454,7 @@ def validate_overlap(slips_by_category, cap=OVERLAP_CAP,
 
 
 def enforce_overlap(slips_by_category, cap=OVERLAP_CAP,
-                    slip=OVERLAP_SLIP):
+                    slip=OVERLAP_SLIP, base_size=None):
     """Trim the overlap slip until it shares <= cap with every other.
 
     Shared legs are removed lowest-ranked first (end of slip). The
@@ -452,7 +474,7 @@ def enforce_overlap(slips_by_category, cap=OVERLAP_CAP,
         worst = None
         for name, keys in others.items():
             shared = [p for p in kept if exact_key(p[0]) in keys]
-            denom = len(base)
+            denom = base_size or len(base)
             if denom and len(shared) / denom > cap:
                 worst = shared
                 break

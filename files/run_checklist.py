@@ -687,6 +687,7 @@ def drop_reason_allowed(reason):
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
                   "band_ceiling", "slip_definition", "overfill_cap",
                   "family_cap", "handicap_cap", "overlap_cap",
+                  "duplicate_fixture", "negative_lb_ev",
                   "negative_lb_ev_bound", "parity_fail"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")

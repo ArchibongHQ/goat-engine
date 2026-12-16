@@ -4996,8 +4996,13 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _parity_removed = 0
             for _leg in legs:
                 _v = _by_id.get(str(_leg.get("eventId") or ""))
-                if _v is not None and not _parity.is_verdict_leg(
-                        _leg, _v):
+                if _v is None:
+                    # Orphan leg: no verdict to judge parity
+                    # against, so it never ships (slice B).
+                    _parity_removed += 1
+                    continue
+                if not _parity.is_verdict_leg(_leg, _v) or \
+                        _parity.parity_required(_leg):
                     if not (_leg.get("parity") or {}).get("ok"):
                         _parity.stamp_parity(_leg, _v)
                     if not (_leg.get("parity") or {}).get("ok"):
