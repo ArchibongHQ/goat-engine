@@ -1204,6 +1204,24 @@ def main():
     return 1 if fails else 0
 
 
+def _ev_expected(x, raw_ev, push_pct):
+    """Expected ev_value on its declared basis.
+
+    ev_value is c_hat*odds + P(push) - 100 (metric_definitions,
+    15 Dec 2026 audit); coherence_gate stamps ev_basis
+    c_hat_plus_push. Checking it against the raw p_win EV edge
+    failed truthful boards whenever the calibration discount
+    exceeded the tolerance (16 Dec 2026: three R25 FAILs where
+    ev_value exactly matched the c_hat basis). Records without
+    the stamp keep the raw rule-25 EV check."""
+    c_hat = _num(x.get("c_hat"))
+    odds = _num(x.get("odds"))
+    if x.get("ev_basis") == "c_hat_plus_push" and c_hat is not None \
+            and odds:
+        return c_hat * odds + push_pct - 100.0, "c_hat basis"
+    return raw_ev, "raw EV edge"
+
+
 def _check_dnb(x, tag, in_slip, report):
     """R25 DNB by the EV method. Probabilities are bounds-checked before any
     division (p_win = 0 used to crash with ZeroDivisionError)."""
@@ -1226,9 +1244,12 @@ def _check_dnb(x, tag, in_slip, report):
     # raw_edge for pre-NE6 boards that never recorded ev_value.
     field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
     recorded = _num(x.get(field))
-    if recorded is None or abs(ev - recorded) > 1.5:
-        report(f"R25 {tag}: DNB {field} {x.get(field)} != EV edge {ev:+.1f} "
-               f"(P(win) {pw:.0%}, P(draw) {pd:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
+    expected, basis = _ev_expected(x, ev, pd * 100.0) \
+        if field == "ev_value" else (ev, "raw EV edge")
+    if recorded is None or abs(expected - recorded) > 1.5:
+        report(f"R25 {tag}: DNB {field} {x.get(field)} != {basis} "
+               f"{expected:+.1f} (P(win) {pw:.0%}, P(draw) {pd:.0%}, "
+               f"fair {fair:.2f} vs book {odds})", in_slip)
 
 
 def _check_dc(x, tag, in_slip, report):
@@ -1273,8 +1294,11 @@ def _check_dc(x, tag, in_slip, report):
     # raw_edge fallback for pre-NE6 boards.
     field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
     recorded = _num(x.get(field))
-    if recorded is None or abs(ev - recorded) > 1.5:
-        report(f"R25 {tag}: Double Chance {kind} {field} {x.get(field)} != EV edge {ev:+.1f} "
+    expected, basis = _ev_expected(x, ev, 0.0) \
+        if field == "ev_value" else (ev, "raw EV edge")
+    if recorded is None or abs(expected - recorded) > 1.5:
+        report(f"R25 {tag}: Double Chance {kind} {field} "
+               f"{x.get(field)} != {basis} {expected:+.1f} "
                f"(P {p:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
 
 
