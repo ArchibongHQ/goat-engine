@@ -257,6 +257,7 @@ def mark_gone(verdict):
     verdict["specifier"] = ""
     verdict["no_bet_reason_code"] = GONE_CODE
     verdict["no_bet_bucket"] = GONE_BUCKET
+    verdict.pop("needs_odds_refresh", None)
     verdict["no_bet_reason"] = (
         "No bet (%s): shipped market no longer offered at fresh "
         "odds check and no assignable replacement market remains "
@@ -460,6 +461,20 @@ def _payload_usable(payload):
     return isinstance(data, dict) and bool(data.get("markets"))
 
 
+def _payload_empty_markets(payload):
+    """True only for an explicit gone answer: OK bizCode, data
+    dict, markets an empty list. A missing markets key, a rate
+    limit or a transport failure is unknown, never gone (16 Dec
+    2026: Nam Dinh v Bac Ninh returned bizCode 10000 with zero
+    markets; counting it failed left the leg pending forever and
+    withheld the board on R32)."""
+    if not isinstance(payload, dict) \
+            or payload.get("bizCode") not in OK_BIZ_CODES:
+        return False
+    data = payload.get("data")
+    return isinstance(data, dict) and data.get("markets") == []
+
+
 def _candidate_priority(v):
     edge = v.get("value_edge")
     edge = edge if isinstance(edge, (int, float)) else -999
@@ -534,6 +549,21 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
         coherence_gate.normalise(verdict)
     except Exception:
         pass
+    # Repricing must move ev_value with the price on its declared
+    # basis (c_hat*odds + P(push) - 100, metric_definitions).
+    # Normalise does this; restamp explicitly so a normalise
+    # failure can never ship a stale ev_value at the new price
+    # (validator R25, 16 Dec 2026).
+    _c_hat = verdict.get("c_hat")
+    if isinstance(_c_hat, (int, float)) and price:
+        _push = verdict.get("p_push_pct")
+        if not isinstance(_push, (int, float)):
+            _pp = verdict.get("p_push")
+            _push = _pp * 100.0 if isinstance(_pp, (int, float)) \
+                and _pp <= 1 else 0.0
+        verdict["ev_value"] = round(_c_hat * price + _push - 100.0, 1)
+        verdict["negative_ev"] = bool(verdict["ev_value"] < 0)
+        verdict["ev_basis"] = "c_hat_plus_push"
     # Odds/implied just moved: live de-vig fields must describe
     # this price, not the pre-refresh pick (14 Dec audit).
     if implied is not None:
@@ -731,7 +761,27 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             stats["stopped_429"] = True
             stats["failed"] += 1
             break
-        if not _payload_usable(payload):
+        if _payload_empty_markets(payload):
+            # Explicit zero-market payload: the fixture offers no
+            # markets on the book. Rescue finds nothing priced in
+            # an empty payload, so a selection becomes NO_BET
+            # no_markets; a candidate is counted gone. Never
+            # pending, never a rate-limit failure.
+            if verdict.get("verdict") == "SELECTION":
+                stats["gone"] += 1
+                stats["empty_markets"] = \
+                    stats.get("empty_markets", 0) + 1
+                if _rescue_gone(verdict, payload,
+                                retrieved_at=retrieved_at,
+                                source=source,
+                                snapshot_id=snapshot_id,
+                                now_fn=now_fn):
+                    stats["rescued"] += 1
+                else:
+                    mark_gone(verdict)
+            else:
+                stats["candidate_gone"] += 1
+        elif not _payload_usable(payload):
             stats["failed"] += 1
             if verdict.get("verdict") == "SELECTION":
                 # A failed fetch must not leave a stale snapshot
@@ -1173,14 +1223,47 @@ def main(argv=None, fetch_fn=None):
                     snapshot_id=snapshot_id, now_fn=now_fn)
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
-        report = apply_board_gate(verdicts, {}, {},
-                                  defer_odds_refresh=False)
-        stats["regated_selections"] = report["counts"].get(
-            "selections_after", 0)
-        stats["pending_needs"] = sum(
-            1 for v in verdicts if isinstance(v, dict)
-            and v.get("verdict") == "SELECTION"
-            and v.get("needs_odds_refresh"))
+        # The regate can assign a market priced from a recorded
+        # best_line (upstream no-bet resurrection, gone-market
+        # replacement); that leg carries needs_odds_refresh and
+        # must be priced in this same snapshot, then re-gated,
+        # or the board withholds on R32 pending (16 Dec 2026:
+        # Dinamo U19 resurrected at Data 55). Loop while pending
+        # legs remain and each pass makes progress; a leg whose
+        # fetch keeps failing stays pending and exits 3.
+        def _pending_ids():
+            return {v.get("eventId") for v in verdicts
+                    if isinstance(v, dict)
+                    and v.get("verdict") == "SELECTION"
+                    and v.get("needs_odds_refresh")}
+        _known_pending = _pending_ids()
+        for _pass in range(3):
+            report = apply_board_gate(verdicts, {}, {},
+                                      defer_odds_refresh=False)
+            stats["regated_selections"] = report["counts"].get(
+                "selections_after", 0)
+            _pending = _pending_ids()
+            stats["pending_needs"] = len(_pending)
+            # Only legs the regate itself made pending get another
+            # fetch pass; a leg already pending from a failed
+            # fetch is not hammered again in this run.
+            if not (_pending - _known_pending) or _pass == 2:
+                break
+            _before = stats["pending_needs"]
+            _extra = refresh(verdicts, fetch_fn, date=args.date,
+                             pace=args.pace,
+                             include_candidates=False,
+                             force_all=False,
+                             snapshot=snapshot_payloads,
+                             snapshot_id=snapshot_id, now_fn=now_fn)
+            for _k in ("ok", "gone", "rescued", "failed",
+                       "rate_limited", "candidate_gone"):
+                stats[_k] = stats.get(_k, 0) + _extra.get(_k, 0)
+            stats["pending_needs"] = _extra["pending_needs"]
+            _known_pending = _pending_ids()
+            if stats["pending_needs"] >= _before and \
+                    not (_extra["ok"] or _extra["gone"]):
+                break
     stats.update(batch_stats)
     stats["dead_converted"] = len(dead_converted)
     stats["snapshot_fixtures"] = len(snapshot_payloads)

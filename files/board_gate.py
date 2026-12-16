@@ -1361,24 +1361,42 @@ def assign_replacement(v, price_fn=None, market_gone=False):
             _raw = (c.get("raw_prob") or 0) / 100.0
             _out = (c.get("outcome") or "").strip()
             _fam = (c.get("family") or "").lower()
-            _consistent = False
+            # Stored p_win is the selected side's win probability
+            # on the shipped pick, not always P(home): a DC X2
+            # verdict carries p_win=P(away). The candidate raw
+            # prob decides which reading is consistent, and the
+            # stamped split uses validator semantics (p_win is
+            # P(home) for 1X, P(away) for X2, the selected side
+            # for DNB). Assuming P(home) stranded the Dinamo U19
+            # resurrection as a false nonsenior_thin no-bet at
+            # Data 55 (16 Dec 2026, validator R21).
+            _stamp = None
             if _pw is not None and _pd is not None and _raw:
+                _other = 1.0 - _pw - _pd
                 if _out in ("Home or Away", "12"):
-                    _consistent = abs((1 - _pd) - _raw) < 0.02
+                    if abs((1 - _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
                 elif _out in ("Home or Draw", "1X"):
-                    _consistent = abs((_pw + _pd) - _raw) < 0.02
+                    if abs((_pw + _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
+                    elif abs((1 - _pw) - _raw) < 0.02 and _other > 0:
+                        _stamp = (round(_other, 4), _pd)
                 elif _out in ("Draw or Away", "X2"):
-                    _consistent = abs((1 - _pw) - _raw) < 0.02
-                elif _fam == "draw_no_bet" and _out == "Home":
-                    _consistent = abs(_pw / (1 - _pd) - _raw) < 0.02 \
-                        if _pd < 1 else False
-                elif _fam == "draw_no_bet" and _out == "Away":
-                    _consistent = abs(
-                        (1 - _pw - _pd) / (1 - _pd) - _raw) < 0.02 \
-                        if _pd < 1 else False
-            if _consistent:
+                    if abs((_pw + _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
+                    elif abs((1 - _pw) - _raw) < 0.02 and _other > 0:
+                        _stamp = (round(_other, 4), _pd)
+                elif _fam == "draw_no_bet" and _out in ("Home",
+                                                         "Away"):
+                    if _pd < 1 and abs(
+                            _pw / (1 - _pd) - _raw) < 0.02:
+                        _stamp = (_pw, _pd)
+                    elif _pd < 1 and _other > 0 and abs(
+                            _other / (1 - _pd) - _raw) < 0.02:
+                        _stamp = (round(_other, 4), _pd)
+            if _stamp is not None:
                 c = dict(c)
-                c["p_win"], c["p_draw"] = _pw, _pd
+                c["p_win"], c["p_draw"] = _stamp
             elif _fam in ("double_chance", "draw_no_bet"):
                 continue  # R25-unverifiable DC/DNB: not assignable
         _snapshot = copy.deepcopy(v)
