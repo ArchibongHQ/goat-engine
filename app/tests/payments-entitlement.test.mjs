@@ -11,10 +11,10 @@ const T0 = Date.UTC(2026, 11, 16, 7, 0, 0); // 08:00 WAT
 const DAY = 24 * 3600e3;
 function setup(opts = {}) {
   let t = T0;
-  const pay = createPayments({ now: () => t, webhookSecret: 'test-webhook-secret', confirmSecret: 'test-confirm-secret', ...opts });
+  const pay = createPayments({ now: () => t, webhookSecret: 'fake_not_a_real_test_secret', confirmSecret: 'test-confirm-secret', ...opts });
   return { pay, set: (v) => { t = v; }, advance: (ms) => { t += ms; } };
 }
-const sign512 = (raw, secret = 'test-webhook-secret') => createHmac('sha512', secret).update(raw).digest('hex');
+const sign512 = (raw, secret = 'fake_not_a_real_test_secret') => createHmac('sha512', secret).update(raw).digest('hex');
 async function paidCheckout(pay, { userId = 'u1', tier = 'obong-owo', days = 7, provider = 'paystack' } = {}) {
   const co = await pay.startCheckout({ userId, tier, days, provider, email: 'a@example.invalid' });
   assert.equal(co.ok, true, JSON.stringify(co));
@@ -141,7 +141,7 @@ test('underpaid crypto grants nothing and records top-up; exact Bachs payment gr
   const { pay } = setup({ bachs: { enabled: true } });
   const co = await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 }, kycLevel: 1 });
   assert.equal(co.ok, true, JSON.stringify(co));
-  const sign256 = (raw) => createHmac('sha256', 'test-webhook-secret').update(raw).digest('hex');
+  const sign256 = (raw) => createHmac('sha256', 'fake_not_a_real_test_secret').update(raw).digest('hex');
   const under = JSON.stringify({ id: 'evt_b1', event: 'charge.success', data: { reference: co.checkout.reference, amount: co.checkout.amountMinor - 100000, currency: 'NGN', status: 'success' } });
   const r = pay.handleWebhook(under, sign256(under), { provider: 'bachs' });
   assert.equal(r.reason, 'underpaid');
