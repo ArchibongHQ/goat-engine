@@ -61,7 +61,11 @@ writes it. They exist so regressions cannot reach the main branch quietly.
 - The scan covers the cleaned surfaces named in qa.toml [writing]
   paths: README.md, AGENT-QA.md, the pull request template, the
   scaffold templates under .qa/templates, the Slice C QA docs, and
-  the clean app READMEs added 15 Dec 2026. Both the em dash (U+2014)
+  the clean app READMEs added 15 Dec 2026, and the website surfaces
+  added 16 Dec 2026 (web-home, public-app, user-dashboard and
+  admin-ui HTML and READMEs, measured zero first;
+  app/web-home/SPENDA-PASS.md stays out with 1 banned hit).
+  Both the em dash (U+2014)
   and the en dash (U+2013) are banned; en dash coverage is proven by
   files/tests/test_qa_gates_slice_c.py, which also fails if scope
   ever expands onto a dirty surface.
