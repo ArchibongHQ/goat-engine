@@ -191,6 +191,42 @@ class TestDropRateGate(unittest.TestCase):
         self.assertEqual(RC.drop_rate_status(5, 95), "PASS")     # 5%
         self.assertEqual(RC.drop_rate_status(1, 0), "WARN")      # tiny n
         self.assertEqual(RC.drop_rate_status(0, 10), "PASS")
+        # Item 7 boundaries: warn OVER 10, hard fail OVER 25.
+        self.assertEqual(RC.drop_rate_status(10, 90), "PASS")
+        self.assertEqual(RC.drop_rate_status(25, 75), "WARN")
+        self.assertEqual(RC.drop_rate_status(26, 74), "FAIL")
+
+    def test_evidenced_kickoff_and_market_gone_never_hard_fail(self):
+        # 39 percent dropped, all evidenced: WARN and printed, not FAIL.
+        self.assertEqual(RC.drop_rate_status(85, 133, exempt=85), "WARN")
+        # Mixed: only the non-exempt share can hard-fail.
+        self.assertEqual(RC.drop_rate_status(85, 133, exempt=30), "FAIL")
+        self.assertEqual(RC.drop_rate_status(85, 133, exempt=31), "WARN")
+
+    def test_exemption_needs_evidence(self):
+        ex = RC.drop_evidence_exempt
+        self.assertTrue(ex({"reason": "kickoff_too_close",
+                            "live_estimate_start_time": "2026-12-16T10:00:00Z"}))
+        self.assertTrue(ex({"reason": "kickoff_too_close",
+                            "analysed_kickoff_wat": "2026-12-16T11:00:00+01:00"}))
+        self.assertFalse(ex({"reason": "kickoff_too_close"}))
+        self.assertFalse(ex({"reason": "kickoff_unknown",
+                             "analysed_kickoff_wat": "2026-12-16T11:00:00+01:00"}))
+        self.assertTrue(ex({"reason": "already_started:Live"}))
+        self.assertFalse(ex({"reason": "already_started:"}))
+        # Market-gone only after the normalised re-check also missed.
+        self.assertTrue(ex({"reason": "BOOK_AS_NOT_OFFERED",
+                            "not_offered_rechecked": True}))
+        self.assertFalse(ex({"reason": "BOOK_AS_NOT_OFFERED",
+                             "not_offered_rechecked": False}))
+        self.assertFalse(ex({"reason": "fetch_failed:bizCode_500",
+                             "not_offered_rechecked": True}))
+
+    def test_printed_rate_uses_bind_numerator(self):
+        note = RC.drop_rate_note(85, 133, exempt=85)
+        self.assertIn("85/218 = 39.0%", note)
+        self.assertIn("85 evidenced kickoff/market-gone exempt", note)
+        self.assertIn("non-exempt 0/218 = 0.0%", note)
 
 
 if __name__ == "__main__":
