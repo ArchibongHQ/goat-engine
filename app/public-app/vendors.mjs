@@ -7,6 +7,8 @@
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
 import { vendorStatus } from './local-services.mjs';
+import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
+import { buildRlsTransaction } from '../db/src/rls.mjs';
 
 // Personal data must never reach the DeepSeek fallback. Structured
 // identifiers (emails in plain or obfuscated form, phone, national
@@ -72,6 +74,11 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     status: () => vendorStatus(env),
 
     auth: {
+      // JWT path: RS256 against Clerk JWKS, roles and admin MFA gate in
+      // app/auth. Unconfigured fails closed with zero network.
+      async clerkVerifyJwt(token) {
+        return createClerkSessionVerifier({ env, fetchImpl }).verify(token);
+      },
       async clerkVerifySession(sessionId) {
         if (!env.CLERK_SECRET_KEY) return placeholder('clerk', { sessionId, verified: false });
         const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
@@ -83,6 +90,18 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
 
     database: {
       // Neon SQL over HTTP. Migration and RLS proof are deploy steps.
+      // RLS batch: transaction-local context per statement set, so a
+      // pooled Neon connection cannot leak one user into the next.
+      async neonRlsQuery({ userId, role, statements } = {}) {
+        const batch = buildRlsTransaction({ userId, role, statements });
+        if (!env.DATABASE_URL) return placeholder('neon', { rows: [], statements: batch });
+        const host = new URL(env.DATABASE_URL).host;
+        const data = await call(`https://${host}/sql`, {
+          headers: { 'Neon-Connection-String': env.DATABASE_URL },
+          body: { queries: batch.map((st) => ({ query: st.sql, params: st.params })) },
+        });
+        return { ok: true, mode: 'vendor', rows: data.rows || [], results: data.results || [] };
+      },
       async neonQuery(query, params = []) {
         if (!env.DATABASE_URL) return placeholder('neon', { rows: [] });
         const host = new URL(env.DATABASE_URL).host;

@@ -2,7 +2,14 @@
 // database placeholder that auth and payments use. Board feed is not
 // wired yet, so reports, slip codes and Feeling Lucky return an honest
 // empty placeholder. No invented picks, codes or wins, ever.
+import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
+import { LEGAL_VERSION } from './local-services.mjs';
+
+export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
+  country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
+const SETTINGS_FIELDS = ['displayName', 'notifications', 'dailySpendLimitNaira', 'country',
+  'defaultBookmaker', 'language', 'thinkingDepth', 'mode'];
 
 // Lagos is UTC+1 year round. Next midnight Lagos as ISO string.
 export function nextLagosMidnight(nowMs) {
@@ -44,6 +51,10 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
           displayName: user.displayName || '', ageDeclared18: true,
+          emailConfirmed: Boolean(user.emailConfirmedAt),
+          telegram: { linked: Boolean(user.telegramId), telegramId: user.telegramId || null },
+          legal: { accepted: user.legalVersion === LEGAL_VERSION, version: user.legalVersion || null,
+            currentVersion: LEGAL_VERSION },
         },
         subscription: {
           tier, displayName: policy.displayName, entitlement,
@@ -61,7 +72,7 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
           checkouts: db.data.checkouts.filter((c) => c.userId === userId),
           audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
         },
-        settings: user.settings || { notifications: true, dailySpendLimitNaira: null },
+        settings: { ...DEFAULT_SETTINGS, ...(user.settings || {}) },
         responsibleBetting: { paused: Boolean(user.paused), selfExcluded: Boolean(user.excluded) },
         help: {
           supportWindow: policy.support,
@@ -70,20 +81,52 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         },
       };
     },
-    updateSettings(userId, { displayName, notifications, dailySpendLimitNaira } = {}) {
+    updateSettings(userId, input = {}) {
       const user = findUser(userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
+      const unknown = Object.keys(input).filter((k) => !SETTINGS_FIELDS.includes(k));
+      if (unknown.length) return { ok: false, reason: 'unknown_setting_field', fields: unknown };
+      const { displayName, notifications, dailySpendLimitNaira, country,
+        defaultBookmaker, language, thinkingDepth, mode } = input;
+      const tier = payments.entitlementFor(userId)?.tier || 'free-trial';
+      if ((thinkingDepth !== undefined && thinkingDepth !== 'standard')
+        || (mode !== undefined && mode !== 'standard')) {
+        if (tier !== 'odogwu') return { ok: false, reason: 'top_tier_only' };
+      }
       if (displayName !== undefined) {
         if (typeof displayName !== 'string' || displayName.length > 80) return { ok: false, reason: 'invalid_display_name' };
         user.displayName = displayName.trim();
       }
-      user.settings = user.settings || { notifications: true, dailySpendLimitNaira: null };
-      if (notifications !== undefined) user.settings.notifications = Boolean(notifications);
+      user.settings = { ...DEFAULT_SETTINGS, ...(user.settings || {}) };
+      if (notifications !== undefined) {
+        if (typeof notifications !== 'boolean') return { ok: false, reason: 'invalid_notifications' };
+        user.settings.notifications = notifications;
+      }
       if (dailySpendLimitNaira !== undefined) {
-        if (dailySpendLimitNaira !== null && (!Number.isFinite(dailySpendLimitNaira) || dailySpendLimitNaira < 0)) {
+        if (dailySpendLimitNaira !== null && (!Number.isFinite(dailySpendLimitNaira) || dailySpendLimitNaira < 0))
           return { ok: false, reason: 'invalid_limit' };
-        }
         user.settings.dailySpendLimitNaira = dailySpendLimitNaira;
+      }
+      if (country !== undefined) {
+        if (country !== null && !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'invalid_country' };
+        user.settings.country = country;
+      }
+      if (defaultBookmaker !== undefined) {
+        if (defaultBookmaker !== null && (typeof defaultBookmaker !== 'string' || !defaultBookmaker.trim() || defaultBookmaker.length > 40))
+          return { ok: false, reason: 'invalid_bookmaker' };
+        user.settings.defaultBookmaker = defaultBookmaker?.trim() ?? null;
+      }
+      if (language !== undefined) {
+        if (!['en', 'pidgin'].includes(language)) return { ok: false, reason: 'invalid_language' };
+        user.settings.language = language;
+      }
+      if (thinkingDepth !== undefined) {
+        if (!['standard', 'deep'].includes(thinkingDepth)) return { ok: false, reason: 'invalid_thinking_depth' };
+        user.settings.thinkingDepth = thinkingDepth;
+      }
+      if (mode !== undefined) {
+        if (!['standard', 'pro'].includes(mode)) return { ok: false, reason: 'invalid_mode' };
+        user.settings.mode = mode;
       }
       db.audit('dashboard.settings_updated', { userId }, now());
       db.save();
@@ -117,18 +160,38 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         entitlement: payments.entitlementFor(userId),
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
+        dsrRequests: (db.data.dsrRequests || []).filter((x) => x.userId === userId),
         audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
       };
     },
     deleteAccount(userId) {
       const user = findUser(userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
+      db.data.dsrRequests = db.data.dsrRequests || [];
+      db.data.exclusionHashes = db.data.exclusionHashes || [];
+      db.data.telegramLinkTokens = db.data.telegramLinkTokens || [];
+      const t = now();
+      const dsr = { id: `dsr_${db.data.dsrRequests.length + 1}`, userId: null, kind: 'delete',
+        status: 'done', createdAt: new Date(t).toISOString(),
+        dueAt: new Date(t + 30 * 24 * 3600e3).toISOString(),
+        completedAt: new Date(t).toISOString() };
+      db.data.dsrRequests.push(dsr);
+      if (user.excluded) {
+        const hash = createHash('sha256').update(user.email).digest('hex');
+        if (!db.data.exclusionHashes.includes(hash)) db.data.exclusionHashes.push(hash);
+      }
       db.data.users = db.data.users.filter((u) => u.id !== userId);
-      db.data.sessions = db.data.sessions.filter((s) => s.userId !== userId);
+      db.data.sessions = db.data.sessions.filter((x) => x.userId !== userId);
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
-      db.audit('dashboard.account_deleted', { userId }, now());
+      db.data.checkouts = db.data.checkouts.filter((c) => c.userId !== userId);
+      db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
+      db.data.telegramLinkTokens = db.data.telegramLinkTokens.filter((x) => x.userId !== userId);
+      // Audit survives anonymised: action and time stay, identity goes.
+      for (const row of db.data.audit) if (row.detail?.userId === userId) row.detail = {};
+      db.audit('dashboard.account_deleted', {}, t);
       db.save();
-      return { ok: true, deleted: true };
+      return { ok: true, deleted: true, dsr,
+        vendorDeletion: ['clerk:queued_placeholder', 'neon:queued_placeholder'] };
     },
   };
 }

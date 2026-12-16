@@ -27,7 +27,9 @@ export function vendorStatus(env = process.env) {
   ]));
 }
 
-const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [] });
+export const LEGAL_VERSION = '2026-12-draft';
+const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [],
+  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], usage: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -65,41 +67,98 @@ function passwordMatches(password, stored) {
   const expected = Buffer.from(stored.hash);
   return candidate.length === expected.length && timingSafeEqual(candidate, expected);
 }
-const publicUser = (u) => ({ id: u.id, email: u.email, createdAt: u.createdAt, ageDeclared18: true });
+const publicUser = (u) => ({ id: u.id, email: u.email, createdAt: u.createdAt, ageDeclared18: true,
+  displayName: u.displayName || '', emailConfirmed: Boolean(u.emailConfirmedAt),
+  telegramLinked: Boolean(u.telegramId), legalAccepted: u.legalVersion === LEGAL_VERSION,
+  legalVersion: u.legalVersion || null });
 
 // Local auth placeholder for Clerk. Passwords are scrypt-hashed, session
 // tokens are stored hashed, 18+ declaration is required, fail closed.
-export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 7 * 24 * 3600e3 } = {}) {
+export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 * 3600e3,
+  idleTtlMs = 30 * 60_000, maxLoginFailures = 5, lockoutMs = 30 * 60_000 } = {}) {
+  db.data.telegramLinkTokens = db.data.telegramLinkTokens || [];
+  db.data.dsrRequests = db.data.dsrRequests || [];
+  db.data.exclusionHashes = db.data.exclusionHashes || [];
+  const failures = new Map(); // email -> { count, lockedUntil }
   const issue = (user) => {
     const token = randomBytes(32).toString('hex');
     const t = now();
-    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, expiresAt: t + sessionTtlMs });
+    db.data.sessions.push({ tokenHash: hashToken(token), userId: user.id, issuedAt: t, lastSeenAt: t, expiresAt: t + sessionTtlMs });
     db.save();
     return token;
   };
   return {
-    register({ email, password, ageDeclared18 } = {}) {
+    register({ email, password, ageDeclared18, legalVersion } = {}) {
       if (ageDeclared18 !== true) return { ok: false, reason: 'age_declaration_required' };
+      if (legalVersion !== undefined && legalVersion !== LEGAL_VERSION)
+        return { ok: false, reason: 'legal_version_outdated', legalVersion: LEGAL_VERSION };
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')) return { ok: false, reason: 'invalid_email' };
       if (!password || password.length < 8) return { ok: false, reason: 'password_too_short' };
       const normalised = email.toLowerCase();
+      if (db.data.exclusionHashes.includes(hashToken(normalised))) return { ok: false, reason: 'account_excluded' };
       if (db.data.users.some((u) => u.email === normalised)) return { ok: false, reason: 'email_taken' };
-      const user = { id: `usr_${randomBytes(8).toString('hex')}`, email: normalised, password: hashPassword(password), createdAt: new Date(now()).toISOString(), paused: false, excluded: false };
+      const user = { id: `usr_${randomBytes(8).toString('hex')}`, email: normalised, password: hashPassword(password), createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
+        telegramId: null, emailConfirmedAt: null,
+        legalVersion: legalVersion || null, legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
       db.data.users.push(user);
       db.audit('auth.register', { userId: user.id }, now());
       return { ok: true, user: publicUser(user), token: issue(user) };
     },
     login({ email, password } = {}) {
-      const user = db.data.users.find((u) => u.email === (email || '').toLowerCase());
-      if (!user || !password || !passwordMatches(password, user.password)) return { ok: false, reason: 'invalid_credentials' };
+      const key = (email || '').toLowerCase();
+      const gate = failures.get(key);
+      if (gate && gate.lockedUntil > now())
+        return { ok: false, reason: 'login_locked', retryAfterMs: gate.lockedUntil - now() };
+      const user = db.data.users.find((u) => u.email === key);
+      if (!user || !password || !passwordMatches(password, user.password)) {
+        const count = (gate?.count || 0) + 1;
+        failures.set(key, { count, lockedUntil: count >= maxLoginFailures ? now() + lockoutMs : 0 });
+        return { ok: false, reason: 'invalid_credentials' };
+      }
       if (user.paused || user.excluded) return { ok: false, reason: 'account_paused_or_excluded' };
+      failures.delete(key);
       db.audit('auth.login', { userId: user.id }, now());
       return { ok: true, user: publicUser(user), token: issue(user) };
+    },
+    acceptLegal(userId, legalVersion) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return { ok: false, reason: 'user_not_found' };
+      if (legalVersion !== LEGAL_VERSION) return { ok: false, reason: 'legal_version_outdated', legalVersion: LEGAL_VERSION };
+      user.legalVersion = LEGAL_VERSION;
+      user.legalAcceptedAt = new Date(now()).toISOString();
+      db.audit('auth.legal_accepted', { userId }, now());
+      db.save();
+      return { ok: true, user: publicUser(user) };
+    },
+    issueTelegramLink(userId) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return { ok: false, reason: 'user_not_found' };
+      const token = randomBytes(24).toString('base64url');
+      const expiresAt = now() + 10 * 60_000;
+      db.data.telegramLinkTokens.push({ tokenHash: hashToken(token), userId, expiresAt, usedAt: null });
+      db.save();
+      return { ok: true, token, expiresAt };
+    },
+    redeemTelegramLink(token, telegramId) {
+      if (!telegramId) return { ok: false, reason: 'missing_telegram_id' };
+      const row = db.data.telegramLinkTokens.find((x) => x.tokenHash === hashToken(token || ''));
+      if (!row || row.usedAt) return { ok: false, reason: 'token_used_or_unknown' };
+      if (now() >= row.expiresAt) return { ok: false, reason: 'token_expired' };
+      const holder = db.data.users.find((u) => u.telegramId === String(telegramId));
+      if (holder && holder.id !== row.userId) return { ok: false, reason: 'telegram_already_linked' };
+      const user = db.data.users.find((u) => u.id === row.userId);
+      if (!user) return { ok: false, reason: 'user_not_found' };
+      row.usedAt = now();
+      user.telegramId = String(telegramId);
+      db.audit('auth.telegram_linked', { userId: user.id }, now());
+      db.save();
+      return { ok: true, userId: user.id, telegramId: String(telegramId) };
     },
     verify(token) {
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));
-      if (!s || now() >= s.expiresAt) return null;
+      if (!s || now() >= s.expiresAt || now() - (s.lastSeenAt ?? s.issuedAt) >= idleTtlMs) return null;
+      s.lastSeenAt = now(); db.save();
       const user = db.data.users.find((u) => u.id === s.userId);
       if (!user || user.paused || user.excluded) return null;
       return publicUser(user);

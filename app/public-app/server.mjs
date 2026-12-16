@@ -9,7 +9,7 @@ import { TIERS, getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS, createChallengeStore } from '../backend/challenge/index.js';
 import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hub/src/code-hub.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
-import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus } from './local-services.mjs';
+import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
@@ -68,9 +68,27 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = auth.login(body); return json(res, r.ok ? 200 : 401, r);
+        const r = auth.login(body); return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
       }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
+      if (path === '/api/auth/legal-accept' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const r = auth.acceptLegal(user.id, body.legalVersion);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/auth/telegram/link-token' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const r = auth.issueTelegramLink(user.id);
+        return json(res, r.ok ? 201 : 422, r);
+      }
+      if (path === '/api/auth/telegram/redeem' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const r = auth.redeemTelegramLink(body.token, body.telegramId);
+        return json(res, r.ok ? 200 : 422, r);
+      }
       if (path === '/api/auth/me') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
@@ -169,6 +187,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path.startsWith('/api/dashboard')) {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
+        // Legal gate (D27): data rights and safety routes stay open,
+        // the dashboard itself needs the current legal version accepted.
+        const legalOpen = path === '/api/dashboard/export' || path === '/api/dashboard/account'
+          || path === '/api/dashboard/pause' || path === '/api/dashboard/self-exclude';
+        if (!legalOpen && !user.legalAccepted)
+          return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         if (path === '/api/dashboard' && req.method === 'GET') return json(res, 200, dashboard.get(user.id));
         if (path === '/api/dashboard/settings' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
