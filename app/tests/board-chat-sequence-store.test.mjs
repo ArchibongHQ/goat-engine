@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 const fixture = JSON.parse(readFileSync(new URL('../board-product/fixtures/board-2026-12-16.json', import.meta.url), 'utf8'));
 const board = boardFromCodes(fixture, {
   selections: [{ fixtureId: 'sr:1', home: 'Arsenal', away: 'Chelsea', market: 'Over 2.5 Goals', pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals', rationale: 'Both sides score freely.', labels: [] }],
-  feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' },
+  feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
 });
 const kp1 = generateKeyPairSync('ed25519');
 const kp2 = generateKeyPairSync('ed25519');

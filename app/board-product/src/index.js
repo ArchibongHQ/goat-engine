@@ -267,7 +267,9 @@ export function telegramParity({ board, secretToken, killSwitch = { enabled: fal
           + (rm.synthetic ? `\n${rm.codeLabel}` : '')
         : 'No slip codes on your tier today. Clean categories ship empty, never padded.');
       else if (text.startsWith('/today')) reply = `${rm.freshness.label} ${rm.pick ? `Pick: ${rm.pick.pick}.` : `${rm.slips.length} booked slip(s).`}`;
-      else if (text.startsWith('/lucky')) reply = stalePrefix + (rm.feelingLucky?.label ?? 'Feeling Lucky is not on your tier.');
+      else if (text.startsWith('/lucky')) reply = stalePrefix + (rm.feelingLucky?.label
+        ? rm.feelingLucky.label + (rm.synthetic && rm.feelingLucky.code ? `\n${rm.codeLabel}` : '')
+        : 'Feeling Lucky is not on your tier.');
       else reply = 'Commands: /today, /slips, /lucky. 18+ only. Analysis is not a promise of winnings.';
       return { status: 200, deduped: false, reply, confirmCard: text.startsWith('/convert') ? 'Quota is charged on any attempt, including failed or partial. Confirm before converting.' : null };
     },

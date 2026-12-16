@@ -94,13 +94,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     });
   }
 
-  // Server-side enqueue stamps for the tier delay. The request body
-  // never sets enqueue time: a client clock could skip the delay.
-  // First request stamps, a later request after the delay is ready
-  // and clears the stamp, so the next query queues again.
-  // shortcut: in-memory stamps, lost on restart; upgrade to the
-  // persisted queue when the subscriber queue lands.
-  const boardChatEnqueuedAt = new Map();
+  // Tier delay is server stamped inside the chat agent on first
+  // sight of the exact request. The call site passes no enqueue
+  // time, so a body clock or a pre-warmed different message cannot
+  // skip the JJC 60s or Obong Owo 10s delay.
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -186,7 +183,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const t = now().getTime();
         const user = auth.verify(bearer(req));
         const entitlement = user ? payments.entitlementFor(user.id) : null;
-        const tier = entitlement ? entitlement.tier : (body.tier || 'free-trial');
+        const claimed = body.tier || 'free-trial';
+        if (!entitlement && !Object.hasOwn(TIERS, claimed)) {
+          return json(res, 400, { error: 'invalid_tier' });
+        }
+        const tier = entitlement ? entitlement.tier : claimed;
         const gate = enforceDelay({ tier, action: 'chat', enqueuedAtMs: t, nowMs: t });
         if (user && !gate.rejected) dashboard.recordUsage(user.id, 'query');
         // Billing before LLM: only an entitled user reaches the model.
@@ -207,18 +208,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const entitlement = user ? payments.entitlementFor(user.id) : null;
         const userId = user ? user.id : 'anonymous';
         const tier = entitlement ? entitlement.tier : 'free-trial';
-        const queueKey = `${userId}:${tier}`;
-        const enqueuedAtMs = boardChatEnqueuedAt.get(queueKey) ?? now().getTime();
-        boardChatEnqueuedAt.set(queueKey, enqueuedAtMs);
         try {
           const result = await boardChat.handle({
             userId,
             tier,
             message: body.message,
-            enqueuedAtMs,
             slip: body.slip,
           });
-          if (result.route !== 'queued') boardChatEnqueuedAt.delete(queueKey);
           return json(res, 200, result);
         } catch {
           // Generic error only: detail could carry board content a
@@ -305,8 +301,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, 404, { error: 'not_found' });
       }
       return json(res, 404, { error: 'not_found' });
-    } catch (e) {
-      return json(res, 500, { error: 'server_error', message: e.message });
+    } catch {
+      // Generic error only: internal detail could carry board
+      // content, a code or caller input a tier may not see.
+      return json(res, 500, { error: 'server_error' });
     }
   });
 }

@@ -21,12 +21,13 @@ import {
 const fixture = JSON.parse(readFileSync(new URL('../board-product/fixtures/board-2026-12-16.json', import.meta.url), 'utf8'));
 const board = boardFromCodes(fixture, {
   selections: [{ fixtureId: 'sr:1', home: 'Arsenal', away: 'Chelsea', market: 'Over 2.5 Goals', pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals', rationale: 'Both sides score freely.', labels: [] }],
-  feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' },
+  feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
 });
 const kp = generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
 const keyring = [{ keyId: 'k1', publicKeyPem: pem(kp.publicKey, 'spki'), notBefore: '2026-12-01T00:00:00Z', notAfter: '2027-01-15T00:00:00Z' }];
-const CLOCK = Date.parse('2026-12-16T08:00:00Z');
+let CLOCK = Date.parse('2026-12-16T08:00:00Z');
+const advance = (ms) => { CLOCK += ms; };
 const sign = (over = {}) => signBundle({
   payload: board, privateKeyPem: pem(kp.privateKey, 'pkcs8'), keyId: 'k1',
   sequence: 1, issuedAt: '2026-12-16T05:00:00Z', expiresAt: '2026-12-17T00:00:00Z', ...over,
@@ -39,7 +40,7 @@ const deps = (over = {}) => ({
 });
 const tmp = () => mkdtempSync(join(tmpdir(), 'goat-local-entry-'));
 const envFor = (path) => ({ [SEQUENCE_STORE_PATH_ENV]: path });
-const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
+const CODES = ['TEST40', 'TEST01', 'TEST99'];
 
 test('sequence store path comes from the env name, with a local data default', () => {
   assert.equal(SEQUENCE_STORE_PATH_ENV, 'GOAT_BOARD_CHAT_SEQUENCE_STORE_PATH');
@@ -130,11 +131,13 @@ test('local server serves board-chat with no code leak to Free Trial', async () 
     for (const code of CODES) {
       assert.ok(!JSON.stringify(free).includes(code), `Free Trial leaked ${code}`);
     }
+    assert.equal((await post(msg('jjc'))).route, 'queued');
+    advance(61_000);
     const paid = await post(msg('jjc'));
     assert.match(paid.reply, /TEST40/, 'paid tier still gets its slips through the entry point');
     assert.match(paid.reply, /synthetic/i, 'synthetic label survives the local entry');
     assert.match(paid.reply, /not bookable/i, 'synthetic codes are not bookable through the local entry');
-    assert.ok(!paid.reply.includes('LUCKY1'));
+    assert.ok(!paid.reply.includes('TEST99'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

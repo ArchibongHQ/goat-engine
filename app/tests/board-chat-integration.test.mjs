@@ -13,7 +13,7 @@ const board = boardFromCodes(fixture, {
     { fixtureId: 'sr:1', home: 'Arsenal', away: 'Chelsea', market: 'Over 2.5 Goals', pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals', rationale: 'Both sides score freely.', labels: [], coverage: { form: 'full' }, bookmakerPrices: { SportyBet: 1.85 }, altMarkets: [{ market: 'BTTS Yes', odds: 1.72, story: 'goals' }] },
     { fixtureId: 'sr:2', home: 'Inter', away: 'Napoli', market: 'BTTS Yes', pick: 'BTTS Yes', odds: 1.9, confidence: 0.58, story: 'goals', rationale: 'Chances at both ends.', labels: [] },
   ],
-  feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' },
+  feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
 });
 const kp = generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
@@ -22,7 +22,8 @@ const envelope = (over = {}) => signBundle({
   payload: board, privateKeyPem: pem(kp.privateKey, 'pkcs8'), keyId: 'k1',
   sequence: 1, issuedAt: '2026-12-16T05:00:00Z', expiresAt: '2026-12-17T00:00:00Z', ...over,
 });
-const CLOCK = Date.parse('2026-12-16T08:00:00Z');
+let CLOCK = Date.parse('2026-12-16T08:00:00Z');
+const advance = (ms) => { CLOCK += ms; };
 function setup(over = {}) {
   const calls = { billing: 0, gemini: [], deepseek: [] };
   const bc = createBoardChat({
@@ -39,7 +40,7 @@ function setup(over = {}) {
   return { bc, calls };
 }
 const msg = (message, over = {}) => ({ userId: 'u1', tier: 'odogwu', message, enqueuedAtMs: CLOCK - 120_000, ...over });
-const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
+const CODES = ['TEST40', 'TEST01', 'TEST99'];
 
 test('verified bundle feeds chat: template answer carries picks and tier slips, no model call', async () => {
   const { bc, calls } = setup();
@@ -50,7 +51,7 @@ test('verified bundle feeds chat: template answer carries picks and tier slips, 
   assert.match(r.reply, /Arsenal vs Chelsea/);
   assert.match(r.reply, /Lottery ticket: TEST40 \(40 legs\)/);
   assert.match(r.reply, /NONSENIOR: TEST01 \(1 legs\)/);
-  assert.match(r.reply, /LUCKY1/);
+  assert.match(r.reply, /TEST99/);
   assert.equal(calls.gemini.length, 0);
 });
 
@@ -114,29 +115,37 @@ test('tier fencing: Free Trial and unpaid and queued replies carry no codes', as
 
 test('jjc sees slips but not Feeling Lucky; obong-owo and odogwu see it', async () => {
   const { bc } = setup();
+  assert.equal((await bc.handle(msg('show me today code', { tier: 'jjc' }))).route, 'queued');
+  advance(61_000);
   const jjc = await bc.handle(msg('show me today code', { tier: 'jjc' }));
   assert.match(jjc.reply, /TEST40/);
-  assert.ok(!jjc.reply.includes('LUCKY1'));
+  assert.ok(!jjc.reply.includes('TEST99'));
+  assert.equal((await bc.handle(msg('show me today code', { tier: 'obong-owo', userId: 'u2' }))).route, 'queued');
+  advance(11_000);
   const obong = await bc.handle(msg('show me today code', { tier: 'obong-owo', userId: 'u2' }));
-  assert.match(obong.reply, /LUCKY1/);
+  assert.match(obong.reply, /TEST99/);
 });
 
 test('model prompt carries no slip codes, and disallowed codes are scrubbed from model text', async () => {
   const prompts = [];
   const { bc } = setup({
     providers: {
-      gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try LUCKY1 today at 1.85.' }; },
+      gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Try TEST99 today at 1.85.' }; },
       deepseek: async () => ({ ok: true, text: 'Fallback.' }),
     },
   });
-  const r = await bc.handle(msg('Arsenal football story market leg thoughts please', { tier: 'jjc' }));
+  assert.equal((await bc.handle(msg('Arsenal football story market leg thoughts 99 please', { tier: 'jjc' }))).route, 'queued');
+  advance(61_000);
+  const r = await bc.handle(msg('Arsenal football story market leg thoughts 99 please', { tier: 'jjc' }));
   assert.equal(r.route, 'model');
   for (const code of CODES) assert.ok(!prompts[0].includes(code), `prompt leaked ${code}`);
-  assert.ok(!r.reply.includes('LUCKY1'));
+  assert.ok(!r.reply.includes('TEST99'));
 });
 
 test('telegram parity: same read model, same slips per tier, secret and dedupe held', async () => {
   const { bc } = setup();
+  assert.equal((await bc.handle(msg('show me today code', { tier: 'jjc' }))).route, 'queued');
+  advance(61_000);
   const chat = await bc.handle(msg('show me today code', { tier: 'jjc' }));
   const tg = bc.telegram.webhook({
     headers: { 'x-telegram-bot-api-secret-token': 'tg-secret' },
@@ -144,7 +153,7 @@ test('telegram parity: same read model, same slips per tier, secret and dedupe h
   });
   assert.equal(tg.status, 200);
   for (const line of tg.reply.split('\n')) assert.ok(chat.reply.includes(line), `chat missing telegram line: ${line}`);
-  assert.ok(!tg.reply.includes('LUCKY1'));
+  assert.ok(!tg.reply.includes('TEST99'));
   const free = bc.telegram.webhook({
     headers: { 'x-telegram-bot-api-secret-token': 'tg-secret' },
     update: { update_id: 2, message: { text: '/slips' } }, tier: 'free-trial', now: '2026-12-16T08:00:00Z',
