@@ -51,11 +51,15 @@ LIVE (decides / ranks / prints, each with its own kill switch):
 GATED (live wiring is not a false claim):
   * learned blend weight w_hat is recorded, never applied, while it
     is 0 / its CI includes 0 -- no forecasting-edge claim is allowed.
-  * corners flag stays OFF and APWin stays unpromoted until their
-    R12 bars clear (paired Brier/log-loss CI, >=7 scored days, >=3,000
-    paired rows, family share <=35%, explicit owner approval).
-  * NB corners / Dixon-Coles remain record-only probability spaces;
-    nothing here makes a corners or DC-derived pick selectable.
+  * corners are ON and booked (Peter 16 Dec 2026 09:23 WAT,
+    superseding flag-OFF); the corners "promoted" label and APWin
+    stay unpromoted until their bars clear (proof bar / R12 paired
+    Brier/log-loss CI, >=7 scored days, >=3,000 paired rows, family
+    share <=35%, explicit owner approval). Calibration history
+    prints either way; booking is not blocked.
+  * Extended NB corner markets / Dixon-Coles remain record-only
+    probability spaces; selectable corners are the priced Over
+    lines through corners_pricing.slip_allowed.
 
 Kill switches (env, 0/off/false/no/empty): GOAT_AUDIT_LIVE master,
 GOAT_AUDIT_LB_RANKING, GOAT_AUDIT_WEIGHTS_LIVE,
@@ -116,8 +120,9 @@ ITEMS = {
     "calibration_shrink": "live printed claim shrunk to market at "
                           "effective w-hat (0 while CI includes 0); "
                           "rung + family n printed",
-    "corners_apwin": "gated: corners flag OFF, APWin unpromoted "
-                     "until R12 bars clear",
+    "corners_apwin": "corners ON and booked (Peter 16 Dec 2026), "
+                     "not promoted until proof bar passes; APWin "
+                     "unpromoted until R12 bars clear",
 }
 
 
@@ -596,17 +601,21 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         _apwin_promoted = False
         _apwin_unmet = ["promotion registry unavailable: %s" % exc]
     _edge = bool(_met)
-    # Raw flag is display only; promotion is the one slip gate
-    # (flag ON and recorded proof passing), proof taken from the
-    # run record when present, else the recorded proof file.
+    # Corners are ON and booked by Peter's 16 Dec 2026 09:23 WAT
+    # decision (flag default ON, slip gate is the flag alone).
+    # "Promoted" stays an honest label only: flag ON *and* a
+    # recorded proof bar passing, proof taken from the run record
+    # when present, else the recorded proof file. Unmet bar prints
+    # as not promoted with the calibration history standing.
     _corners_on = False
     _corners_promoted = False
     try:
         import corners_pricing as _corners
         _corners_on = _corners.flag_on(env)
         _proof = info.get("corners_proof")
-        _corners_promoted = bool(_corners.slip_allowed(
-            env, _proof if isinstance(_proof, dict) else None))
+        _corners_promoted = bool(_corners_on and
+            _corners.recorded_proof_passes(
+                env, _proof if isinstance(_proof, dict) else None))
     except Exception:  # noqa: BLE001 gate fails closed
         _corners_on = False
         _corners_promoted = False
@@ -634,7 +643,9 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
                     "ON" if _corners_on else "OFF",
                     "promoted (proof bar passes)"
                     if _corners_promoted else
-                    "not promoted (proof bar unmet or unrecorded)",
+                    "active and booked (Peter 16 Dec 2026), not "
+                    "promoted (proof bar unmet or unrecorded; "
+                    "calibration history stands)",
                     "promoted" if _apwin_promoted else "unpromoted"))}
     try:
         report["ledger"] = _ledger_status(run_dir, env)

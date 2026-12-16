@@ -95,9 +95,10 @@ class TestValidatorUnknownCategory(unittest.TestCase):
     def test_split_and_unknown_slips_are_audited_clean(self):
         slips = {"slips": [
             {"name": "Top 5 part 1", "category": "top_5_part1",
-             "legs": [leg(lb_chance=0.40, lb_ev=-0.20)]},
+             # Below the -0.218 clean floor (16 Dec 09:15 WAT).
+             "legs": [leg(lb_chance=0.35, lb_ev=-0.30)]},
             {"name": "Custom slip", "category": "custom_slip",
-             "legs": [leg(lb_chance=0.40, lb_ev=-0.20)]},
+             "legs": [leg(lb_chance=0.35, lb_ev=-0.30)]},
         ]}
         with tempfile.TemporaryDirectory() as td:
             vp = os.path.join(td, "verdicts.json")

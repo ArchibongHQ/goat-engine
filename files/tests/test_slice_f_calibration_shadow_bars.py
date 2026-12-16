@@ -99,7 +99,9 @@ class TestAuditClaimsDerived(unittest.TestCase):
         claims = self._report({})["claims"]
         self.assertFalse(claims["edge_claim_allowed"])
         self.assertNotIn("w_hat=0", claims["note"])
-        self.assertFalse(claims["corners_flag_on"])
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT supersedes flag-OFF; corners default ON, so an empty
+        # env reports the flag ON (still no edge claim).
+        self.assertTrue(claims["corners_flag_on"])
 
     def test_passed_without_bars_still_blocked(self):
         claims = self._report({"passed": True, "w_hat": 0.2,
@@ -134,11 +136,19 @@ class TestShadowBars(unittest.TestCase):
         self.assertFalse(pb.evaluate(
             bars["apwin-xg"], {**good, "paired_picks": 10})[0])
 
-    def test_corners_default_off_and_proof_bar_fails_closed(self):
+    def test_corners_default_on_and_proof_bar_fails_closed(self):
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT supersedes flag-OFF ("activate corners... it should
+        # be booked"); default is ON, explicit 0 is the kill
+        # switch, and the proof bar still fails closed as a label.
         old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
         try:
+            self.assertTrue(corners.enabled())
+            self.assertTrue(corners.slip_allowed())
+            os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
             self.assertFalse(corners.enabled())
+            self.assertFalse(corners.slip_allowed())
         finally:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
             if old is not None:
                 os.environ["GOAT_BATCHC_CORNERS_NB"] = old
         self.assertFalse(corners.proof_bar_passes())
@@ -326,11 +336,17 @@ class TestBlockAuditRecomputeAndPromotionGate(unittest.TestCase):
         self.assertFalse(self._claims(bad)["apwin_promoted"])
 
 
-class TestCornersEnvAloneNeverSlips(unittest.TestCase):
-    """Env flag alone must not slip corners legs on any duplicate
-    gate path: board_gate, slip_builder, p0_live and the validator
-    all need flag ON *and* a recorded proof bar that recomputes as
-    passing from its raw metrics (a recorded boolean is not proof).
+class TestCornersOnByPeterDecision(unittest.TestCase):
+    """Test-change-reason: Peter 16 Dec 2026 09:23 WAT supersedes
+    the flag-OFF / proof-bar gate ("Do not flag off, activate
+    corners. Most fixtures come with corner data. We have the
+    data, so it should be booked."). Every duplicate gate path
+    (board_gate, slip_builder, p0_live, validator) now releases
+    corners legs on the flag alone (default ON); only the
+    explicit kill switch (0/false/no/off) blocks them, even with
+    a passing proof record. The proof bar survives as the honest
+    promotion label only: a recorded boolean or failing metrics
+    never read as promoted, and booking is not blocked.
     """
 
     GOOD = {"held_days": 7, "brier": 0.20, "brier_implied": 0.21,
@@ -371,15 +387,27 @@ class TestCornersEnvAloneNeverSlips(unittest.TestCase):
                     else:
                         os.environ[k] = v
 
-    def test_env_flag_alone_slips_nothing(self):
+    def test_flag_on_alone_slips_corners(self):
+        # No proof record at all: booked anyway (Peter decision),
+        # on every duplicate gate path.
         allowed, bg, sb, p0, elig = self._gates(None)
-        self.assertFalse(allowed)
-        self.assertFalse(bg)
-        self.assertFalse(sb)
-        self.assertFalse(p0)
-        self.assertEqual(elig, (False, "corners_flag_off"))
+        self.assertTrue(allowed)
+        self.assertTrue(bg)
+        self.assertTrue(sb)
+        self.assertTrue(p0)
+        self.assertTrue(elig[0], elig)
 
-    def test_recorded_boolean_or_failing_metrics_slip_nothing(self):
+    def test_kill_switch_blocks_even_with_passing_proof(self):
+        for flag in ("0", "false", "no", "off"):
+            allowed, bg, sb, p0, elig = self._gates(
+                {"corners_proof": self.GOOD}, flag=flag)
+            self.assertFalse(allowed, flag)
+            self.assertFalse(bg, flag)
+            self.assertFalse(sb, flag)
+            self.assertFalse(p0, flag)
+            self.assertEqual(elig, (False, "corners_flag_off"), flag)
+
+    def test_failing_proof_slips_but_never_reads_promoted(self):
         for record in ({"passed": True},
                        {"corners_proof": {"passed": True}},
                        {"corners_proof": {**self.GOOD,
@@ -388,11 +416,16 @@ class TestCornersEnvAloneNeverSlips(unittest.TestCase):
                                           "held_days": 6}},
                        "not a dict"):
             allowed, bg, sb, p0, elig = self._gates(record)
-            self.assertFalse(allowed, record)
-            self.assertFalse(bg, record)
-            self.assertFalse(sb, record)
-            self.assertFalse(p0, record)
-            self.assertEqual(elig, (False, "corners_flag_off"), record)
+            # Booking not blocked by the unmet bar (Peter decision);
+            # the promotion label still fails closed on the record.
+            self.assertTrue(allowed, record)
+            self.assertTrue(bg, record)
+            self.assertTrue(sb, record)
+            self.assertTrue(p0, record)
+            self.assertTrue(elig[0], record)
+            self.assertFalse(
+                corners.recorded_proof_passes(proof=record)
+                if isinstance(record, dict) else False, record)
 
     def test_flag_and_recorded_passing_proof_release(self):
         allowed, bg, sb, p0, elig = self._gates(
@@ -402,7 +435,8 @@ class TestCornersEnvAloneNeverSlips(unittest.TestCase):
         self.assertTrue(sb)
         self.assertTrue(p0)
         self.assertTrue(elig[0], elig)
-        # Proof alone, flag OFF, still slips nothing.
+        # Passing proof with the kill switch set still slips
+        # nothing: the explicit OFF wins over the record.
         allowed, bg, sb, p0, elig = self._gates(
             {"corners_proof": self.GOOD}, flag="0")
         self.assertFalse(allowed)

@@ -78,6 +78,7 @@ def make_verdict(i, market="1X2", outcome="Home", odds=2.44,
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
         "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 100.0 / odds,
+        "ev_value": round(92.0 * odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": False, "early_pass_done": False,
