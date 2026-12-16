@@ -24,6 +24,9 @@ jobs:
           node-version: '26'
       - name: Test
         run: npm test
+      - name: Beta ops security pack (Q56 Q71 Q104 Q109)
+        working-directory: app/beta-ops
+        run: npm test && npm run scan
       - name: Liveproof and P0 guard tests
         run: npm run test:liveproof
       - name: Lint (secret-pattern + forbidden-term gate)
