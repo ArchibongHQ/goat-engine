@@ -19,7 +19,8 @@ Payments and launch remain gated (counsel/company/Paystack/Bachs).
   and Telegram share one account, entitlement, quota counter and
   history. `/link CODE` confirms identity, `/account` shows plan and
   quota left, `/history`, `/status JOB`, `/unlink` work; unlinked or
-  wrong Telegram users are rejected before any AI call. Tier delay
+  wrong Telegram users are rejected before any AI call. Paused or
+  self-excluded owners keep only `/help` and `/unlink`. Tier delay
   queues the answer (JJC 60s, Obong Owo 10s, Odogwu instant).
 
 ## Later phases

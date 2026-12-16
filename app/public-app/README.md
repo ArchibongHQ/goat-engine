@@ -57,7 +57,12 @@ node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
   hashed, single use), bot confirms identity with `/link CODE`
   showing account, plan and quotas. Same store, so account, plan,
   quota and history are shared. Unlink and relink work; a Telegram
-  account already linked elsewhere is rejected. Webhook
+  account already linked elsewhere is rejected. Five wrong codes in
+  10 minutes lock that Telegram account out of linking for 10
+  minutes and touch nobody else code. Paused or self-excluded
+  owners get no bot account, history, status or chat reads, queued
+  jobs are skipped while paused and cancelled on exclusion before
+  any AI call, and only `/help` and `/unlink` stay open. Webhook
   `POST /api/telegram/webhook` checks the secret header, dedupes
   update_id, and a kill switch (`GOAT_TELEGRAM_BOT_DISABLED=1`)
   stops the bot without touching the web. Live still needs a bot
