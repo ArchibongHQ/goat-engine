@@ -21,6 +21,10 @@ this folder proves a live service.
 - `docs/RELEASE-CHECKLIST.md`: release gates and device matrix (Q108).
 - `docs/VENDOR-EXIT-TABLE.md`: export path and swap candidate per vendor (Q77).
 - `docs/DEFINITION-OF-DONE.md`: Ready and Done checklists (Q100).
+- `src/ops-security.mjs`: ops and security pack, slice 7. Redaction,
+  rate limit, queue lanes, encrypted backup drill, R2 presign, scans,
+  metrics, SLO, DORA, registers. Map: `docs/OPS-SECURITY.md`.
+- `docs/SECURITY-CHECKLIST-27.md`: 27-point evidence for the local build.
 - `status.html`: static status page placeholder, hosted externally at deploy (Q81).
 
 ## Run
@@ -28,6 +32,9 @@ this folder proves a live service.
 ```bash
 npm test
 npm run catalogue
+npm run scan
+npm run drill
+npm run setup
 ```
 
 Node 20 or newer. Tests use the built-in node test runner only.
