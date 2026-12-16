@@ -3176,6 +3176,20 @@ def story_scores(feats, central, grid, half_probs):
         # order, and its GG/NG leg always took a zero order bonus.
         sig = {"both_mu": min(mu_h, mu_a) / (lg["goals"] / 2.0)}
     _put("BTTS", sig)
+    # DRAW_OR_BTTS: P(draw OR both score) from the grid union vs the
+    # same union under the league-typical total split evenly (Poisson,
+    # mu = lg/2 each side). Without this the story was never scored,
+    # never entered the arbitration order, and its Yes leg always took
+    # a zero order bonus (45 legs built, chosen 0, 16 Dec 2026).
+    _p_dob = sum(grid[h][a] for h in range(len(grid))
+                 for a in range(len(grid[h]))
+                 if h == a or (h >= 1 and a >= 1))
+    _mu_typ = lg["goals"] / 2.0
+    _p_dob_typ = sum(poisson_pmf(h, _mu_typ) * poisson_pmf(a, _mu_typ)
+                     for h in range(11) for a in range(11)
+                     if h == a or (h >= 1 and a >= 1))
+    _put("DRAW_OR_BTTS",
+         {"draw_or_btts": _p_dob / _p_dob_typ if _p_dob_typ else 1.0})
     # TEAM_GOALS: the stronger side's team total vs typical.
     # Restored by Amendment A2 — team_totals is a kept family again.
     sig = {"team_mu": max(mu_h, mu_a) / (lg["goals"] / 2.0)}
@@ -3326,6 +3340,10 @@ def family_of_market(market, story=None):
     # goal_bounds and excluded_number_of_goals stay distinct.
     if "excluded" in name:
         return "excluded_number_of_goals"
+    # Asian Total rides the GOALS story but is its own register
+    # family; the market name wins over the story here too.
+    if name == "asian total":
+        return "asian_totals"
     if story and STORY_FAMILY.get(str(story).upper()):
         return STORY_FAMILY[str(story).upper()]
     if not name:
@@ -3498,7 +3516,7 @@ def index_inventory(event):
            "weh": None, "team_totals": [], "halves": {},
            "dc": None, "goal_bounds": None, "to_qualify": None,
            "clean_sheet": {}, "draw_or_btts": None, "excluded": None,
-           "dc_total": None,
+           "dc_total": None, "asian_total": None,
            "rtg": None, "or_markets": [], "h2dc": None,
            "counts": {**{f.lower(): [] for f in COUNT_STORIES}, "corners_1h": []},
            "corners_markets": []}
@@ -3582,6 +3600,10 @@ def index_inventory(event):
                                else "away"] = clean
         elif name == "Draw Or GG/NG":
             idx["draw_or_btts"] = clean
+        elif name == "Asian Total":
+            # Slice C (16 Dec 2026): the distinct Asian Totals market
+            # was never indexed, so no leg could compete when offered.
+            idx["asian_total"] = clean
         elif name == "Excluded Goals":
             idx["excluded"] = clean
         elif name == "Double Chance & Total":
@@ -4364,7 +4386,7 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
     # a true half-TOTAL market may express the leg (see
     # _is_half_total_market); team-total and count halves markets are a
     # different price.
-    for half, key in (("h2", "p_2h_over05"),):
+    for half, key in (("h1", "p_1h_over05"), ("h2", "p_2h_over05")):
         for mk in idx["halves"].get(half, []):
             if not _is_half_total_market(mk["name"]):
                 continue
@@ -4835,6 +4857,59 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                 {"outcome": "Yes",
                  "p_fair_method": "pair-devig (Yes/No)"
                  if _fair_dob is not None else "model-only"}))
+            # No side recorded banned, like GG-No: never ships, and
+            # when it is the stronger expression the story pivots.
+            ens.append({"story": "DRAW_OR_BTTS",
+                        "market": "Draw or BTTS", "line": None,
+                        "direction": "no", "eligible": False,
+                        "reason": "No-direction - banned like GG-No "
+                                  "(Peter, 16 Dec 2026)",
+                        "p_stats": round(1 - _p_dob, 4)})
+    # ASIAN TOTALS: Over lines only, push-adjusted from the grid (whole
+    # and quarter lines carry push mass). Rides the GOALS story (same
+    # goals-count reasoning); family asian_totals. Under lines are
+    # recorded banned and pivot like Under, never selected.
+    if idx.get("asian_total"):
+        _at_lines = {}
+        for _label, _o in idx["asian_total"].items():
+            _line = _parse_line_from_label(_label)
+            if _line is None:
+                continue
+            _side = ("over" if _label.strip().lower().startswith("over")
+                     else "under"
+                     if _label.strip().lower().startswith("under")
+                     else None)
+            if _side:
+                _at_lines.setdefault(_line, {})[_side] = _o
+        _at_over = sorted(l for l, s in _at_lines.items()
+                          if "over" in s and "under" in s)
+        _at_dist = max([l for l in _at_over if l < mu_total],
+                       default=min(_at_over) if _at_over else None)
+        for _line in _at_over:
+            _sides = _at_lines[_line]
+            _p_win, _p_push = price_total_over_under(grid, _line, "over")
+            _fair_at, _fm_at = _pair_fair(
+                {"Over %g" % _line: _sides["over"],
+                 "Under %g" % _line: _sides["under"]},
+                "Over %g" % _line, devig_hook, devig_method,
+                family="asian_totals")
+            _leg_at = _mk_leg(
+                "GOALS", "Asian Total", _line, _sides["over"],
+                _p_win, _p_push,
+                _fair_at if _fair_at is not None else _p_win,
+                {"outcome": "Over %g" % _line,
+                 "p_fair_method": "pair-devig (Over/Under)"
+                 if _fair_at is not None else "model-only"})
+            _leg_at["line_distance"] = _at_dist
+            legs.append(_leg_at)
+            _p_win_u, _p_push_u = price_total_over_under(
+                grid, _line, "under")
+            ens.append({"story": "GOALS", "market": "Asian Total",
+                        "line": _line, "direction": "under",
+                        "eligible": False,
+                        "reason": "Under-direction - banned by rule 17",
+                        "p_stats": round(
+                            _p_win_u / max(1 - _p_push_u, 1e-9), 4)})
     # EXCLUDED GOALS: P(total != k) for offered exact k (k>=1; the
     # k=0 exclusion is Over 0.5 by another name, already priced).
     if idx.get("excluded"):
@@ -5499,6 +5574,28 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
             pivot_leg["score"] = combined_score(pivot_leg, feats)
             verdict["pivoted"] = True
             legs = [pivot_leg] + legs
+    # Same ban, Draw-or-BTTS (Slice C, 16 Dec 2026): when that story
+    # leads and its No side is stronger, the pick in substance is a
+    # No-direction BTTS leg, which never ships. Pivot to the dominant
+    # team Asian Handicap and record the No original; with no
+    # qualifying AH line the Yes leg is removed and the next story
+    # competes, reason recorded in the pivot record.
+    _dob_no = next((e for e in ens if e.get("story") == "DRAW_OR_BTTS"
+                    and e.get("direction") == "no"), None)
+    _dob_yes = next((l for l in legs if l["story"] == "DRAW_OR_BTTS"),
+                    None)
+    if (order and order[0] == "DRAW_OR_BTTS" and _dob_no is not None
+            and _dob_yes is not None
+            and (_dob_no.get("p_stats") or 0)
+            > (_dob_yes.get("p_stats") or 0)):
+        pivot_leg, pivot_record = unified_pivot(
+            central, grid, idx, "DRAW_OR_BTTS", "Draw Or GG/NG No")
+        verdict["pivot_record"] = pivot_record
+        legs = [l for l in legs if l["story"] != "DRAW_OR_BTTS"]
+        if pivot_leg is not None:
+            pivot_leg["score"] = combined_score(pivot_leg, feats)
+            verdict["pivoted"] = True
+            legs = [pivot_leg] + legs
     if central["mu_total"] <= GOALS_LOW_MU and legs:
         # The GOALS story points Under -- pivot, do not emit the Under.
         pivot_leg, pivot_record = unified_pivot(
@@ -5860,6 +5957,7 @@ ENGINE_MARKET_FOR_STORY = {
     "DNB": "Draw No Bet",
     "AH": "Handicap",
     "Win Either Half": None,  # home -> "Home To Win Either Half", etc.
+    "H1 Over 0.5": "1st Half - Over/Under",
     "H2 Over 0.5": "2nd Half - Total",
     "Both Halves Under 1.5 - No": "Both Halves Under X.5",
     # F-309: engine candidates carry the book name "Corners -
@@ -5877,6 +5975,7 @@ ENGINE_MARKET_FOR_STORY = {
     # handoff CAN express them. The story arms that produce these picks
     # land in Phase 2; the map lands now so coverage is expressible.
     "Draw or BTTS": "Draw Or GG/NG",
+    "Asian Total": "Asian Total",
     "Handicap": "Handicap",
     "Excluded Goals": "Excluded Goals",
     "Double Chance & Total": "Double Chance & Total",

@@ -758,13 +758,13 @@ def build_cands(eid, md):
         add("1H Over 0.5", "halves", "1st Half - Over/Under", "total=0.5", "Over 0.5",
             1 - pois(md["l1"], 0), [h1["Over 0.5"], h1["Under 0.5"]], 0)
     if h2 and "Over 0.5" in h2:
-        add("2H Over 0.5", "halves", "2nd Half - Total", "total=0.5", "Over 0.5",
+        add("2H Over 0.5", "second_half_goals", "2nd Half - Total", "total=0.5", "Over 0.5",
             1 - pois(md["l2"], 0), [h2["Over 0.5"], h2["Under 0.5"]], 0)
     if h1 and "Over 1.5" in h1:
         add("1H Over 1.5", "halves", "1st Half - Over/Under", "total=1.5", "Over 1.5",
             1 - pois(md["l1"], 0) - pois(md["l1"], 1), [h1["Over 1.5"], h1["Under 1.5"]], 0)
     if h2 and "Over 1.5" in h2:
-        add("2H Over 1.5", "halves", "2nd Half - Total", "total=1.5", "Over 1.5",
+        add("2H Over 1.5", "second_half_goals", "2nd Half - Total", "total=1.5", "Over 1.5",
             1 - pois(md["l2"], 0) - pois(md["l2"], 1), [h2["Over 1.5"], h2["Under 1.5"]], 0)
     # BTTS Yes
     btts = get_markets(eid, "GG/NG")
@@ -1362,11 +1362,12 @@ def build_families(eid, md, cands, pick):
     # priced as halves — pre-existing driver filing, not changed here).
     # The family is recorded evaluated-not-selected so the register is
     # uniform (22 keys) across all drivers.
+    s = summ("second_half_goals")
     fams["second_half_goals"] = dict(
-        selected=False,
-        reason=("Second-half goals are priced under halves in this driver "
-                "(2H Over lines filed as halves); no separate "
-                "second_half_goals candidate is scored."))
+        selected=(pick and pick["family"] == "second_half_goals"),
+        reason=(f"2nd-half lambda {md['l2']:.2f}: " + (s or "Not offered.")
+                + (" SELECTED." if pick and pick["family"] == "second_half_goals"
+                   else " Not selected.")))
     s = summ("result_and_totals")
     # D5: Or-GG / Or-Clean-Sheet markets (860-865) are offered but have
     # no joint model in this driver — recorded evaluated-not-selected,

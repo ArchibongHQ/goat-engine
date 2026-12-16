@@ -40,6 +40,7 @@ export function findBookingCodes(text) {
 const inScope = (root, file) => {
   const parts = relative(root, file).split(sep);
   return parts.includes('fixtures') || parts[0] === 'tests'
+    || (parts[0] === 'public-app' && parts.includes('test'))
     || parts[0] === 'board-product' || parts.at(-1).startsWith('README');
 };
 

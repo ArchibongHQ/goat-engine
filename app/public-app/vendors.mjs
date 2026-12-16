@@ -6,7 +6,40 @@
 // Decisions honoured: Gemini free Nigeria primary, DeepSeek fallback
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
+import { execFile } from 'node:child_process';
+import { createHash, createHmac } from 'node:crypto';
 import { vendorStatus } from './local-services.mjs';
+import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
+
+// Secure Vault helper route (local testing): GEMINI_HELPER_PATH points
+// at a helper script that holds no key itself. The credential stays in
+// the vault and reaches the vendor host through the connector
+// surrogate, so this process never sees a raw key. Contract: the
+// helper is run as `python3 <helper> chat <model> <prompt>` (prompt is
+// user text, not a secret) and prints one JSON line,
+// {status, model, text, error}, exiting non-zero on a non-200 status.
+function runHelper(helperPath, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile('python3', [helperPath, ...args],
+      { timeout: timeoutMs, maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        let data = null;
+        try { data = JSON.parse(String(stdout).trim().split('\n').at(-1)); } catch { /* handled below */ }
+        if (data && typeof data.status === 'number') return resolve(data);
+        resolve({ status: null, text: '', error: err?.code === 'ENOENT' ? 'helper_not_found' : 'helper_unavailable' });
+      });
+  });
+}
+
+const helperErrorText = (error) => {
+  const message = typeof error === 'string' ? error : error?.message;
+  // Vendor error text only: keep it readable (for example "API key
+  // not valid") while removing anything key-shaped, just in case.
+  return String(message || 'gemini vendor error')
+    .replace(/\bAIza[A-Za-z0-9_-]{10,}/g, '[redacted]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/g, '[redacted]')
+    .slice(0, 300);
+};
 
 // Personal data must never reach the DeepSeek fallback. Structured
 // identifiers (emails in plain or obfuscated form, phone, national
@@ -53,11 +86,17 @@ export function stripPersonalData(text = '') {
     // bank account and card numbers. Short runs (scores, odds
     // counts, years, fixture dates) survive.
     .replace(/\+?\d(?:[\s().-]*\d)+/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '[redacted]' : m))
-    .replace(/\b\d{9,}\b/g, '[redacted]');
+    .replace(/\b\d{9,}\b/g, '[redacted]')
+    .replace(/^\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s+here\b,?/gm, '[redacted]');
   return RESIDUAL_RISK.test(stripped) ? '[redacted]' : stripped;
 }
 
-export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+// The database client is injected by a composition root outside
+// public-app (created in app/db). The web layer imports no db module
+// and owns no database adapter; without an injected client the
+// database stays a local placeholder and makes no network call, even
+// when DATABASE_URL is set.
+export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database } = {}) {
   const outbox = { emails: [], events: [], errors: [], objects: [], ai: [] };
   const call = async (url, { method = 'POST', headers = {}, body } = {}) => {
     const res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -66,12 +105,20 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
+  // One verifier for the client lifetime, so its JWKS cache holds.
+  // A fresh verifier per call fetched JWKS on every verification.
+  const clerkVerifier = createClerkSessionVerifier({ env, fetchImpl });
 
   return {
     outbox,
     status: () => vendorStatus(env),
 
     auth: {
+      // JWT path: RS256 against Clerk JWKS, roles and admin MFA gate in
+      // app/auth. Unconfigured fails closed with zero network.
+      async clerkVerifyJwt(token) {
+        return clerkVerifier.verify(token);
+      },
       async clerkVerifySession(sessionId) {
         if (!env.CLERK_SECRET_KEY) return placeholder('clerk', { sessionId, verified: false });
         const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
@@ -81,21 +128,20 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       },
     },
 
-    database: {
-      // Neon SQL over HTTP. Migration and RLS proof are deploy steps.
-      async neonQuery(query, params = []) {
-        if (!env.DATABASE_URL) return placeholder('neon', { rows: [] });
-        const host = new URL(env.DATABASE_URL).host;
-        const data = await call(`https://${host}/sql`, {
-          headers: { 'Neon-Connection-String': env.DATABASE_URL }, body: { query, params },
-        });
-        return { ok: true, mode: 'vendor', rows: data.rows || [] };
-      },
+    database: database || {
+      async neonRlsQuery() { return placeholder('neon', { rows: [] }); },
+      async neonQuery() { return placeholder('neon', { rows: [] }); },
     },
 
     payments: {
       async paystackInitialize({ email, amountMinor, reference, callbackUrl } = {}) {
+        if (env.PAYSTACK_HELPER_PATH) {
+          const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['init', email, String(amountMinor), reference], 60000);
+          if (data.status === 200 && data.authorization_url) return { ok: true, mode: 'vendor-test', authorizationUrl: data.authorization_url, reference };
+          return { ok: false, mode: 'vendor-error', status: data.status, error: data.message || data.error || 'paystack_init_failed', reference };
+        }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: `/pay/placeholder?reference=${reference}` });
+        if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         const data = await call('https://api.paystack.co/transaction/initialize', {
           headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
           body: { email, amount: amountMinor, reference, callback_url: callbackUrl, currency: 'NGN' },
@@ -103,6 +149,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return { ok: true, mode: 'vendor', authorizationUrl: data.data?.authorization_url, reference };
       },
       async paystackVerify(reference) {
+        if (env.PAYSTACK_HELPER_PATH) {
+          const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
+          return { ok: data.status === 200, mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
+        }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, verified: false });
         const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
           method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
@@ -113,7 +163,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // with the account docs, placeholder until then even if key set
       // is avoided: configured mode posts to BACHS_API_URL when given.
       async bachsCheckout({ email, amountMinor, reference } = {}) {
-        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, checkoutUrl: `/pay/placeholder?reference=${reference}` });
+        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
         const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
           headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
           body: { email, amount_minor: amountMinor, reference },
@@ -158,16 +208,39 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     },
 
     storage: {
-      // R2 is S3-compatible; signed requests plug in at deploy. Local
-      // mode records object metadata only, never file contents.
-      async putObject({ key, contentType = 'application/octet-stream', bytes = 0 } = {}) {
-        if (!env.R2_ACCESS_KEY_ID || !env.R2_ENDPOINT) { outbox.objects.push({ key, contentType, bytes }); return placeholder('r2', { key, stored: 'metadata-only' }); }
-        return { ok: false, mode: 'vendor', reason: 'r2_signing_at_deploy', key };
+      // R2 is S3-compatible: real SigV4 signed PUT when configured.
+      // Unconfigured records metadata only, never file contents.
+      async putObject({ key, body = '', contentType = 'application/octet-stream', bytes } = {}) {
+        const size = bytes ?? Buffer.byteLength(String(body));
+        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
+          outbox.objects.push({ key, contentType, bytes: size });
+          return placeholder('r2', { key, stored: 'metadata-only' });
+        }
+        const host = new URL(env.R2_ENDPOINT).host;
+        const path = `/${env.R2_BUCKET}/${String(key).split('/').map(encodeURIComponent).join('/')}`;
+        const now = new Date();
+        const amzDate = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
+        const date = amzDate.slice(0, 8);
+        const payloadHash = createHash('sha256').update(String(body)).digest('hex');
+        const canonical = ['PUT', path, '', `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`,
+          'host;x-amz-content-sha256;x-amz-date', payloadHash].join('\n');
+        const scope = `${date}/auto/s3/aws4_request`;
+        const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
+        const hmac = (k, v) => createHmac('sha256', k).update(v).digest();
+        const signingKey = hmac(hmac(hmac(hmac(`AWS4${env.R2_SECRET_ACCESS_KEY}`, date), 'auto'), 's3'), 'aws4_request');
+        const signature = createHmac('sha256', signingKey).update(toSign).digest('hex');
+        const res = await fetchImpl(`https://${host}${path}`, { method: 'PUT',
+          headers: { 'content-type': contentType, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate,
+            authorization: `AWS4-HMAC-SHA256 Credential=${env.R2_ACCESS_KEY_ID}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${signature}` },
+          body: String(body) });
+        if (!res.ok) throw new Error(`vendor_http_${res.status}`);
+        return { ok: true, mode: 'vendor', key, stored: 'r2', bytes: size };
       },
     },
 
     analytics: {
-      async track({ name, data = {} } = {}) {
+      async track({ name, data = {}, consent = false } = {}) {
+        if (consent !== true) return placeholder('umami', { tracked: false, reason: 'consent_required' });
         if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data }); return placeholder('umami', { tracked: true }); }
         await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
           body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data } },
@@ -179,7 +252,25 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     ai: {
       // Billing is checked by the caller before this is invoked.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
-        if (env.GEMINI_API_KEY) {
+        if (env.GEMINI_HELPER_PATH) {
+          const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
+          const data = await runHelper(env.GEMINI_HELPER_PATH, ['chat', model, `${system}\n\n${prompt}`], Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
+          if (data.status === 200 && data.text) {
+            return { ok: true, mode: 'vendor', provider: 'gemini', model: data.model || model, reply: data.text };
+          }
+          const failure = {
+            ok: false, mode: 'vendor-error', provider: 'gemini', model: data.model || model,
+            status: data.status, reply: null,
+            error: data.status === 200 ? 'gemini_empty_reply' : helperErrorText(data.error),
+          };
+          // A client error (400 key not valid, 401, 403) is a config
+          // fault the operator must see. It surfaces as vendor-error,
+          // never a placeholder and never masked by the fallback.
+          // Only a vendor-side failure (5xx, timeout, helper down)
+          // may fall back to DeepSeek, when configured.
+          if (data.status !== null && data.status < 500) return failure;
+          if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
+        } else if (env.GEMINI_API_KEY) {
           try {
             const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
             const data = await call(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -190,6 +281,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             if (reply) return { ok: true, mode: 'vendor', provider: 'gemini', reply };
             throw new Error('gemini_empty_reply');
           } catch (e) {
+            const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
+            if (status !== null && status < 500) throw e;
+            if (e?.message === 'gemini_empty_reply') throw e;
             if (!env.DEEPSEEK_API_KEY) throw e;
           }
         }
@@ -201,7 +295,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return { ok: true, mode: 'vendor', provider: 'deepseek', reply: data.choices?.[0]?.message?.content || null };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
-        return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: model answers plug in with Gemini key.' });
+        return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });
       },
     },
   };

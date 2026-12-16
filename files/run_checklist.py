@@ -286,12 +286,16 @@ def load_slip_categories():
     return cats, None
 
 
-def effective_rank_key(cat):
+def effective_rank_key(cat, phase4=None):
     """The rank key a category builds with under the current flags,
     mirroring slip_builder._effective_rank_key: Phase 4 flag ON reads
     rank_key; OFF reads rank_key_legacy (the old combined_score) when
-    the category names one, else rank_key."""
-    if _env_flag("GOAT_PHASE4_PRICE_BLIND_RANKING"):
+    the category names one, else rank_key. phase4 is the flag
+    stamped into slips.json at build time when present (16 Dec
+    2026: builder ON, checklist env OFF, correct slips FAILed);
+    None falls back to this process's environment for old boards."""
+    if _env_flag("GOAT_PHASE4_PRICE_BLIND_RANKING") \
+            if phase4 is None else phase4:
         return cat.get("rank_key") or "combined_score"
     return cat.get("rank_key_legacy") or cat.get("rank_key") or "combined_score"
 
@@ -400,7 +404,7 @@ def cplus_rank_key(leg, verdict=None):
                 str(x.get("eventId") or ""))
 
 
-def category_rank_key(cat, leg, verdict=None):
+def category_rank_key(cat, leg, verdict=None, phase4=None):
     """Order key for one leg in its category (F-354).
 
     Delegates to slip_builder.category_rank_key -- the builder's
@@ -422,6 +426,7 @@ def category_rank_key(cat, leg, verdict=None):
         # thousand/match/halves/corners rank order the same day.
         for _k in ("score_breakdown", "ranking_edge", "implied_prob",
                    "p_push", "p_push_pct", "p_draw", "gate_labels",
+                   "p_fair_live", "p_win_pct", "p_lose_pct",
                    "ev_value", "value_edge", "c_hat", "lb_ev",
                    "goal_verifier", "ranking_penalty_pts",
                    "combined_score_labelled", "story_conviction"):
@@ -432,10 +437,10 @@ def category_rank_key(cat, leg, verdict=None):
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import slip_builder as _sb
-    return _sb.category_rank_key(cat, x)
+    return _sb.category_rank_key(cat, x, phase4=phase4)
 
 
-def slip_rank_keys(cat, key, legs, verdict_by_id):
+def slip_rank_keys(cat, key, legs, verdict_by_id, phase4=None):
     """Rank keys for every leg of one slip, in slip order.
 
     A configured category is ALWAYS verified with the builder's own
@@ -448,7 +453,9 @@ def slip_rank_keys(cat, key, legs, verdict_by_id):
     defensible_10, match_result_10, halves_10). Only unconfigured
     re-run categories fall back to leg_rank_key."""
     if cat is not None:
-        return [category_rank_key(cat, x, verdict_by_id.get(x.get("eventId")))
+        return [category_rank_key(cat, x,
+                                  verdict_by_id.get(x.get("eventId")),
+                                  phase4=phase4)
                 for x in legs]
     return [leg_rank_key(key, x, verdict_by_id.get(x.get("eventId")))
             for x in legs]
@@ -1998,6 +2005,10 @@ def main():
             fail_problems.append(f"cannot verify slip ranking: {cfg_err}")
             categories = {}
         verdict_by_id = {x.get("eventId"): x for x in vs if isinstance(x, dict)}
+        _stamp = (sdata.get("ranking_flags")
+                  if isinstance(sdata, dict) else None)
+        _phase4 = (_stamp.get("phase4_price_blind")
+                   if isinstance(_stamp, dict) else None)
         rank_keys = {}
         for n, legs in slip_legs.items():
             if not legs or not all(isinstance(x, dict) for x in legs):
@@ -2005,7 +2016,8 @@ def main():
             cat = categories.get(slip_canonical(n))
             # F-354: verify the order the category actually builds
             # in (builder's category_rank_key), not one key for all.
-            key = effective_rank_key(cat) if cat is not None else (
+            key = effective_rank_key(cat, _phase4) \
+                if cat is not None else (
                 "corrected_score" if all(
                     x.get("corrected_score") is not None for x in legs)
                 else "combined_score")
@@ -2021,7 +2033,8 @@ def main():
                      if key == "combined_score" and cat is not None
                      else key)
             rank_keys[n] = label
-            keys = slip_rank_keys(cat, key, legs, verdict_by_id)
+            keys = slip_rank_keys(cat, key, legs, verdict_by_id,
+                                  phase4=_phase4)
             if any(k is None for k in keys):
                 warn_problems.append(
                     f"slip {n}: cannot verify ranking by {label} "
@@ -2083,17 +2096,39 @@ def main():
                 # No selection qualified in this category: nothing to book.
                 notes.append(f"{name}: 0 legs (no selection qualified)")
                 continue
-            # The booking file keys slips by NORMALIZED name while slips.json
-            # uses DISPLAY names (NE23): resolve both spellings.
-            b = (bslips.get(name) or bslips.get(slip_canonical(name))
-                 or bslips.get(SLIP_NORMALIZED_TO_DISPLAY.get(name, name))
-                 # Achieved-odds rename (D-21): booking key is the
-                 # achieved name ("800.17 odds"), entry category is
-                 # the config key (thousand_odds) -- join on it.
-                 or next((v for v in bslips.values()
-                          if isinstance(v, dict)
-                          and v.get("category") == slip_canonical(name)),
-                         None))
+            # Category-stamped entries are authoritative (D-21
+            # achieved-odds rename: key "1.83 odds", category
+            # three_odds). A stale canonical placeholder can sit
+            # beside the renamed entry (16 Dec 2026: "3 odds"
+            # requested 0 beside "1.83 odds" requested 3);
+            # resolving the placeholder first reported the slip
+            # legs vs unmatched [] and masked the actual entry.
+            # Judge the entry that attempted booking (largest
+            # requested, then most legs accounted); the duplicate
+            # is named and WARNs, never silently passed.
+            _cat_matches = [v for v in bslips.values()
+                            if isinstance(v, dict)
+                            and v.get("category")
+                            == slip_canonical(name)]
+            if len(_cat_matches) > 1:
+                notes.append(
+                    f"{name}: {len(_cat_matches)} booking entries "
+                    "share this category (stale placeholder beside "
+                    "the renamed entry); judged on the entry that "
+                    "attempted booking")
+                changed.append(name)
+            b = (max(_cat_matches,
+                     key=lambda v: (v.get("requested") or 0,
+                                    len(v.get("booked_legs") or [])
+                                    + len(v.get("unmatched") or [])))
+                 if _cat_matches else
+                 # Legacy entries without a category stamp: the
+                 # booking file keys by NORMALIZED name while
+                 # slips.json uses DISPLAY names (NE23).
+                 (bslips.get(name)
+                  or bslips.get(slip_canonical(name))
+                  or bslips.get(
+                      SLIP_NORMALIZED_TO_DISPLAY.get(name, name))))
             if not b:
                 mismatch.append(f"{name}: not in booking file")
                 continue
@@ -2156,8 +2191,9 @@ def main():
             set_("slip-merge", "FAIL", "; ".join(mismatch))
         elif changed:
             set_("slip-merge", "WARN",
-                 f"booking rewrote {len(changed)} slip(s) "
-                 f"({', '.join(changed)}); final composition is "
+                 f"booking rewrote {len(set(changed))} slip(s) "
+                 f"({', '.join(dict.fromkeys(changed))}); "
+                 "final composition is "
                  f"accounted per slip: " + "; ".join(notes))
         else:
             set_("slip-merge", "PASS",

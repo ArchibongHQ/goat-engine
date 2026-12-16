@@ -9,7 +9,7 @@ import {
 const T0 = new Date('2026-12-16T09:00:00.000Z');
 const D = 24 * 3600e3;
 const expiry = new Date(T0.getTime() + D);
-const SECRET = 'test-only-recheckout-secret';
+const SECRET = 'should_not_appear_fake_dummy'; // fixture only, marker dominates
 
 test('Q32: telegram is a consented reminder channel, whatsapp kept', () => {
   const outbox = [];

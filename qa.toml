@@ -39,7 +39,8 @@ paths = ["files"]
 # zero first: web-home, public-app, user-dashboard and admin-ui HTML
 # and READMEs (app/web-home/SPENDA-PASS.md stays out, 1 banned hit).
 # En dash coverage is proven by test, not claimed:
-# files/tests/test_qa_gates_slice_c.py.
+# files/tests/test_qa_gates_slice_c.py. Auth/db prose cleaned to
+# zero and added 16 Dec 2026 (beta-auth-data slice).
 enabled = true
 banned_patterns = ["\\u2014", "\\u2013"]
 paths = [
@@ -53,11 +54,17 @@ paths = [
   "docs/qa-writing-scope-plan.md",
   "docs/qa-gates-slice-c.md",
   "docs/delivery-truth-slice7.md",
+  "app/admin-ui/README.md",
   "app/apps/admin/README.md",
   "app/apps/bot/README.md",
   "app/apps/web/README.md",
   "app/apps/worker/README.md",
+  "app/auth/README.md",
+  "app/db/NEON-RUNBOOK.md",
+  "app/db/README.md",
   "app/email/README.md",
+  "app/trial-lifecycle/README.md",
+  "app/payments/README.md",
   "app/llm-adapters/README.md",
   "app/packages/ai-router/README.md",
   "app/packages/bundle/README.md",
@@ -78,5 +85,30 @@ paths = [
   "app/user-dashboard/README.md",
   "app/admin-ui/index.html",
   "app/admin-ui/README.md",
+  # Beta prose gate coverage (16 Dec 2026): the 18 paths below are
+  # every changed .md file from the beta PRs that was outside the
+  # scan. Whole-file scan at each PR head was zero banned patterns,
+  # so each joins with no prose edit. Some files land on other beta
+  # branches and do not exist on this branch yet: scan_writing
+  # skips a missing path (empty file list) and guards the file as
+  # soon as it merges. Merge rule for qa.toml is union, never one
+  # side: keep these 18 plus any paths other beta PRs add (for
+  # example payments and auth/db), never resolve by dropping a side.
+  "app/board-product/README.md",
+  "app/beta-ops/README.md",
+  "app/beta-ops/docs/OPS-SECURITY.md",
+  "app/beta-ops/docs/SECURITY-CHECKLIST-27.md",
+  "app/beta-ops/docs/adr/0001-tunnel-over-headscale.md",
+  "app/chat-agent/README.md",
+  "app/beta-ux/README.md",
+  "app/beta-ux/docs/ACQUISITION-Q114.md",
+  "app/beta-ux/docs/BASKETBALL-TRIGGER-Q18.md",
+  "app/beta-ux/docs/BETA-CUT-Q11.md",
+  "app/beta-ux/docs/MOAT-BILLING-Q21.md",
+  "app/beta-ux/docs/NORTH-STAR-Q13.md",
+  "app/beta-ux/docs/SEO-UTILITY-Q113.md",
+  "app/liveproof-admin/README.md",
+  "app/beta-gaps/README.md",
+  "app/board-chat/README.md",
 ]
 exclude = []

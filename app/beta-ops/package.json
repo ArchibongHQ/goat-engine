@@ -4,7 +4,10 @@
   "private": true,
   "scripts": {
     "catalogue": "node scripts/generate-catalogue.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "scan": "node scripts/security-scan.mjs",
+    "drill": "node scripts/backup-drill.mjs",
+    "setup": "node scripts/setup-local.mjs"
   },
   "type": "module",
   "version": "0.1.0"

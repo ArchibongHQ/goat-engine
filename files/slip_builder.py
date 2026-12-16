@@ -326,8 +326,9 @@ CUT_FAMILIES = frozenset((
 # (any "1st Half"-prefixed market with outcome "Over 0.5") vetoed
 # them too, disagreeing with the merge (goat_merge._infer_family maps
 # those to team_totals, kept). FIX (review F9, 5 Dec 2026).
-HALF_TOTAL_MARKETS = ("1st Half - Over/Under", "1st Half - Total")
-HALF_TOTAL_OUTCOME = "Over 0.5"
+# 16 Dec 2026 (Peter 09:29 WAT): the H1 Over 0.5 cut is LIFTED.
+# First-half match-total Over 0.5 competes on merit like every other
+# half-total line; no market/outcome veto remains here.
 # Story-disagreement resolutions that release the D-d booking block.
 STORY_RESOLUTION_STANDS_PREFIX = "engine_stands:"
 STORY_RESOLUTION_MOVED = "moved_to_story"
@@ -1597,7 +1598,16 @@ def _phase4_enabled():
         return False
 
 
-def _effective_rank_key(cat):
+def ranking_flags():
+    """The ranking flags this process builds with, for stamping
+    into slips.json. The checklist verifies against the stamp,
+    never its own environment (16 Dec 2026: builder Phase 4 ON,
+    checklist OFF, correctly built slips FAILed slip-build)."""
+    return {"phase4_price_blind": _phase4_enabled(),
+            "phase7_objective": _phase7_on()}
+
+
+def _effective_rank_key(cat, phase4=None):
     """The rank key a category builds with under the current flag.
 
     Flag ON: the config rank_key (the adopted key — "edge" for the
@@ -1605,7 +1615,7 @@ def _effective_rank_key(cat):
     calibrated_p for three_odds). Flag OFF: rank_key_legacy when the
     category names one (the old combined_score), else the rank_key.
     """
-    if _phase4_enabled():
+    if _phase4_enabled() if phase4 is None else phase4:
         return cat.get("rank_key") or "combined_score"
     return cat.get("rank_key_legacy") or cat.get("rank_key") \
         or "combined_score"
@@ -1693,10 +1703,6 @@ def whitelist_check(v, cfg=None):
     fam = (v.get("market_family") or "").strip().lower()
     if fam and fam in _cut_families_of(cfg):
         return False, "cut_family:%s" % fam
-    market = v.get("market") or ""
-    if ((v.get("outcome") or "") == HALF_TOTAL_OUTCOME
-            and market in HALF_TOTAL_MARKETS):
-        return False, "cut_halves_over_0_5"
     return True, None
 
 
@@ -2267,7 +2273,7 @@ def _filtered_pool(cat, eligible, cfg):
 FAMILY_BEST_LINE_SOURCES = {
     "corners": ("corners",),
     "match_result": ("1x2", "draw_no_bet", "double_chance"),
-    "halves": ("halves", "both_halves"),
+    "halves": ("halves", "both_halves", "second_half_goals"),
 }
 
 
@@ -4714,7 +4720,7 @@ def cplus_rank_key(v, category=None):
             str(v.get("eventId") or ""))
 
 
-def category_rank_key(cat, v):
+def category_rank_key(cat, v, phase4=None):
     """The exact order a category's legs are built in (F-354).
 
     Single home for builder final sort AND checklist slip-build:
@@ -4727,7 +4733,7 @@ def category_rank_key(cat, v):
     if not isinstance(v, dict):
         return None
     build = (cat or {}).get("build") or {}
-    rk = _effective_rank_key(cat) if cat else "edge"
+    rk = _effective_rank_key(cat, phase4) if cat else "edge"
     if rk == "calibrated_p":
         # Delivered Tier 1 legs carry c_hat as confidence.
         _chat = _num(v.get("c_hat"))
@@ -5793,6 +5799,13 @@ LEG_FIELDS = (
     # R31 parity record rides into slips.json (15 Dec Torquay).
     "parity",
     "calibration_claim", "calibration_printed",
+    # 16 Dec 2026 slip-build FAIL: the doctrine EV rank inputs
+    # and the leg's own gate labels ride into slips.json, or the
+    # built order cannot be recomputed from the file alone and
+    # the checklist backfills a different market's numbers from
+    # the fixture verdict.
+    "implied_prob", "p_fair_live", "p_win_pct", "p_lose_pct",
+    "p_push_pct", "gate_labels",
 )
 
 
@@ -5867,4 +5880,5 @@ def slips_document(built, display=None):
             "joint_honesty": info.get("joint_honesty"),
             "overlap": info.get("overlap"),
         })
-    return {"build_flags": build_flags(), "slips": slips}
+    return {"build_flags": build_flags(),
+            "ranking_flags": ranking_flags(), "slips": slips}

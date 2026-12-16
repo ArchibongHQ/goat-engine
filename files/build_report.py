@@ -711,6 +711,10 @@ _LEG_FIELDS = (
     "side", "favourite_side", "opposite_favourite", "plus_line",
     "confidence_market_shrunk_pct", "calibration_effective_w",
     "calibration_claim", "calibration_printed",
+    # 16 Dec 2026 slip-build FAIL: doctrine EV rank inputs and
+    # the leg's own gate labels (mirror slip_builder.LEG_FIELDS).
+    "implied_prob", "p_fair_live", "p_win_pct", "p_lose_pct",
+    "p_push_pct", "gate_labels",
 )
 
 
@@ -3934,6 +3938,11 @@ def main(argv=None):
                        # 2026): the checklist judges rank order and
                        # R22 under these, not the checker shell.
                        "build_flags": slip_builder.build_flags(),
+                       # Stamp the ranking flags the slips were
+                       # built with; the checklist verifies
+                       # against the stamp, not its own env
+                       # (16 Dec 2026 slip-build FAIL).
+                       "ranking_flags": slip_builder.ranking_flags(),
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates")}

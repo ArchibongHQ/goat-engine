@@ -1,0 +1,66 @@
+# Opt-in PGlite SQL execution proof for app/db migrations.
+# Two explicit doors only: manual dispatch, or the sql-proof label on
+# a pull request touching app/db. Not on push, not a required check.
+# No secrets in this job. The harness refuses to run if DATABASE_URL
+# or any Neon variable is set, so it can never touch a live database.
+name: PGlite SQL proof
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+    paths: ['app/db/**', '.github/workflows/pglite-sql-proof.yml']
+concurrency:
+  group: pglite-sql-proof-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  sql-proof:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'sql-proof')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app/db/pglite-harness
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: app/db/pglite-harness/package-lock.json
+      - name: Refuse live database variables
+        run: |
+          bad=$(env | cut -d= -f1 | grep -E '^(DATABASE_URL|.*_DATABASE_URL|NEON_.*)$' || true)
+          if [ -n "$bad" ]; then
+            echo "REFUSED: live database variable(s) set: $bad"
+            exit 2
+          fi
+          echo "no live database variables present"
+      - name: Verify exact PGlite pin
+        run: |
+          node -e "const p=require('./package.json'); const v=p.dependencies['@electric-sql/pglite']; if (v !== '0.6.3') { console.error('pin drift: ' + v); process.exit(1); } console.log('exact pin @electric-sql/pglite ' + v)"
+      - name: Install harness dependencies
+        run: npm ci
+      - name: Run PGlite harness
+        run: |
+          set -o pipefail
+          node harness.mjs 2>&1 | tee pglite-harness.log
+      - name: Proof boundary
+        if: always()
+        run: |
+          {
+            echo "## PGlite SQL proof boundary"
+            echo "Proves: migrations execute end to end, forced RLS binds the owner, grants match policies, quota_spend floor and idempotency hold sequentially, seed is idempotent, rollback round trip works."
+            echo "Never proves: parallel double-spend (single session), pgvector bundle_embeddings (extension absent), Neon owner role attributes. Those stay with the Neon branch runbook behind approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload harness log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pglite-harness-log
+          path: app/db/pglite-harness/pglite-harness.log
+          if-no-files-found: ignore

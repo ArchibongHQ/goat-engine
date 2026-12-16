@@ -129,24 +129,36 @@ F7_INTERIM_BANDS = [
 # includes zero in the wrong direction, one-line revert to False.
 F7_INTERIM_ENABLED = True
 
+# Phase 1 new families (Draw-or-BTTS, Asian Totals, Shots on Target).
+# Default ON permanently (Peter, 16 Dec 2026, Slice C: both families
+# whitelisted since Q4 10 Dec 2026, yet chosen 0 because competing
+# depended on the cron shell exporting the flag; any shell that forgot
+# silently built no candidate, the clean-sheet failure again). Unset,
+# empty or 1/true/yes/on is ON; only an explicit 0/false/no/off kill
+# switch restores the old engine. Shots on Target stays shadow in the
+# market register, so building its candidates changes no selection.
 def phase1_new_families_enabled():
     """True when the Phase 1 new-family candidates may be built."""
-    return os.environ.get("GOAT_PHASE1_NEW_FAMILIES", "").strip().lower() in ("1", "true", "yes")
+    return os.environ.get("GOAT_PHASE1_NEW_FAMILIES", "").strip().lower() \
+        not in ("0", "false", "no", "off")
 
 
 
-# D-27 (10 Dec 2026) flag. False (default) = the old engine ships: no
-# D-27 candidate is ever built, so the board is byte-identical to today.
-# Set True ONLY via the GOAT_D27_NEW_MARKETS env var (1/true/yes),
-# flipped after this change's proof bar passes and Peter approves the
-# flip. The flag gates the NEW candidate builders only (half-scoped
+# D-27 (10 Dec 2026) flag. Default ON permanently (Peter 16 Dec 2026
+# 09:29 WAT, clean-sheet slice: offered on 119/120 of 143 fixtures yet
+# best_line 0/143 and chosen 0 because the flag was unset in the run
+# environment, so no candidate was ever built). Unset, empty or
+# 1/true/yes/on is ON; only an explicit 0/false/no/off kill switch
+# restores the old engine. The flag gates the NEW candidate builders
+# only (half-scoped
 # 1X2 / Double Chance / team totals, Clean Sheet / Win to Nil in
 # batches 1-6 + early); the register, the family map, the
 # evaluated-family records and the story map are the catalogue and
 # are not flag-gated — they only record.
 def d27_new_markets_enabled():
     """True when the D-27 new-market candidates may be built."""
-    return os.environ.get("GOAT_D27_NEW_MARKETS", "").strip().lower() in ("1", "true", "yes")
+    return os.environ.get("GOAT_D27_NEW_MARKETS", "").strip().lower() \
+        not in ("0", "false", "no", "off")
 
 # Phase 2 (story-first rebuild, 10 Dec 2026) flag. False (default) =
 # today's behaviour exactly: the story's market wins only within the

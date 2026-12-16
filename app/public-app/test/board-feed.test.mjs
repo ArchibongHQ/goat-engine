@@ -32,12 +32,13 @@ const post = async (path, body, headers = {}) => {
   return { status: r.status, body: await r.json() };
 };
 
-test('loadBoard reads delivered run, empty slips disclosed, no feeling lucky', () => {
+// Test-change-reason: owner order 16 Dec 2026 wires Feeling Lucky in app, tier-fenced.
+test('loadBoard reads delivered run, empty slips disclosed', () => {
   const b = loadBoard({ dir });
   assert.equal(b.status, 'published');
   assert.deepEqual(b.counts, { fixtures: 2, selections: 1, noBets: 1, bookedSlips: 1 });
   assert.equal(b.slips.find((s) => s.name === '3 odds').code, null);
-  assert.ok(!JSON.stringify(b).toLowerCase().includes('feeling'));
+  assert.equal(b.feelingLucky.available, false);
 });
 
 test('missing board is honest empty, never invented', () => {

@@ -48,8 +48,9 @@ const checks = [
   ['no forbidden name', !new RegExp('jar' + 'vis', 'i').test(html)],
   ['phone frame svg', html.includes('phone-frame-svg') && html.includes('mrTitanium') && html.includes('phone-glass')],
   ['phone island camera', html.includes('.phone-frame .island::after')],
-  // Test-change-reason: owner reconciliation 16 Dec 2026, unnamed feature cards.
-  ['feature cards eight unnamed', (html.match(/\["(Explained picks|Screenshot import|Conversion, flagged|Short honest slips|Split and trim|Code Hub, newest first|The weekly Challenge|Tier fit)",/g) || []).length === 8 && html.includes('Pause feature cards') && !html.includes('voice-tier')],
+  // Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
+  // the published investor-example labelling, same 8 example cards.
+  ['example testimonials eight labelled', (html.match(/","(Adaeze O\.|Tunde B\.|Chiamaka N\.|Funmi A\.|Emeka I\.|Halima S\.|Segun O\.|Ibrahim M\.)","/g) || []).length === 8 && html.includes('Pause testimonials') && html.includes('>Example testimonial</span>')],
   ['dynamic statement type', html.includes('clamp(52px,8.2vw,118px)')],
   ['frosted hero stats', html.includes('backdrop-filter:blur(16px)')],
   ['segment tabs motion', html.includes('.seg .thumb{transition:transform')],

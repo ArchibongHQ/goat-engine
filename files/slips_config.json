@@ -194,7 +194,8 @@
    "build": {
     "best_line_families": [
      "halves",
-     "both_halves"
+     "both_halves",
+     "second_half_goals"
     ],
     "family": "halves",
     "kind": "top_n",
