@@ -14,6 +14,7 @@ import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createPayments } from '../payments/payments.mjs';
+import { createFileStore } from '../payments/store.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 
@@ -44,6 +45,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // secret in test mode, the local placeholder otherwise.
   const billing = createPayments({
     now: () => now().getTime(), env,
+    // Persistence seam: unset keeps in-memory billing. A path makes
+    // entitlement and webhook replay survive a localhost restart.
+    // The Neon adapter replaces the file store at deploy, gated.
+    store: env.GOAT_PAYMENTS_STORE_PATH ? createFileStore(env.GOAT_PAYMENTS_STORE_PATH) : null,
     webhookSecret: env.PAYSTACK_SECRET_KEY || env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret',
     bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
   });

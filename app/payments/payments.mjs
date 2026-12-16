@@ -15,6 +15,7 @@
 // is 00:00 Africa/Lagos (WAT, UTC+1, no daylight saving).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
+import { corruptError } from './store.mjs';
 
 export const PLANS = Object.freeze({
   'free-trial': Object.freeze([{ days: 1, naira: 0 }]),
@@ -60,16 +61,84 @@ export function createPayments({
   kycThresholdMinor = 500000, // Q27 hook: crypto at or above NGN 5,000 needs KYC level 1
   pendingPollAfterMs = 10 * 60e3,
   webhookWindowMs = 5 * 60e3,
+  store = null, // persistence adapter (store.mjs); null keeps the
+                // original in-memory behaviour exactly
 } = {}) {
-  const checkouts = new Map();       // reference -> checkout
-  const entitlements = new Map();    // userId -> entitlement (one active pass)
-  const seenEvents = new Set();      // provider event ids, replay guard
-  const mismatches = [];             // Q23 mismatch queue, target zero
-  const auditLog = [];               // Q22 user-visible billing audit trail
-  const usage = new Map();           // `${userId}|${watDay}` -> { query, conversion }
-  const confirmCards = new Map();    // cardId -> { payloadHash, used, expiresAtMs }
-  const creditedBoards = new Set();  // `${userId}|${boardDate}` Q15 idempotency
-  const disputes = new Map();        // userId -> count
+  let checkouts = new Map();       // reference -> checkout
+  let entitlements = new Map();    // userId -> entitlement (one active pass)
+  let seenEvents = new Set();      // provider event ids, replay guard
+  let mismatches = [];             // Q23 mismatch queue, target zero
+  let auditLog = [];               // Q22 user-visible billing audit trail
+  let usage = new Map();           // `${userId}|${watDay}` -> { query, conversion }
+  let confirmCards = new Map();    // cardId -> { payloadHash, used, expiresAtMs }
+  let creditedBoards = new Set();  // `${userId}|${boardDate}` Q15 idempotency
+  let disputes = new Map();        // userId -> count
+
+  // Persistence seam. With a store, every outermost call reloads the
+  // saved state first and mutating calls save before returning, under
+  // the store lock when it has one. Restart, replay and a second
+  // instance therefore see one shared truth. Corrupt saved state
+  // throws at boot and on reload: fail closed, never empty state.
+  if (store && (typeof store.load !== 'function' || typeof store.save !== 'function')) {
+    throw new TypeError('payments store needs load() and save(state)');
+  }
+  let hadSavedState = false;
+  let depth = 0;
+  let dirty = false; // read-path mutation (queued pass promotion)
+  const serialize = () => ({
+    version: 1,
+    checkouts: [...checkouts], entitlements: [...entitlements],
+    seenEvents: [...seenEvents], mismatches, auditLog,
+    usage: [...usage], confirmCards: [...confirmCards],
+    creditedBoards: [...creditedBoards], disputes: [...disputes],
+  });
+  function loadState(state) {
+    const pairs = (v) => Array.isArray(v) && v.every((e) => Array.isArray(e) && e.length === 2
+      && typeof e[0] === 'string' && e[1] && typeof e[1] === 'object');
+    const strings = (v) => Array.isArray(v) && v.every((e) => typeof e === 'string');
+    const objects = (v) => Array.isArray(v) && v.every((e) => e && typeof e === 'object');
+    if (!state || typeof state !== 'object' || Array.isArray(state) || state.version !== 1
+      || !pairs(state.checkouts) || !pairs(state.entitlements) || !pairs(state.usage)
+      || !pairs(state.confirmCards) || !strings(state.seenEvents)
+      || !strings(state.creditedBoards) || !objects(state.mismatches) || !objects(state.auditLog)
+      || !Array.isArray(state.disputes)
+      || !state.disputes.every((e) => Array.isArray(e) && typeof e[0] === 'string' && Number.isFinite(e[1]))) {
+      throw corruptError('saved state shape is not version 1 payments state');
+    }
+    checkouts = new Map(state.checkouts);
+    entitlements = new Map(state.entitlements);
+    seenEvents = new Set(state.seenEvents);
+    mismatches = state.mismatches;
+    auditLog = state.auditLog;
+    usage = new Map(state.usage);
+    confirmCards = new Map(state.confirmCards);
+    creditedBoards = new Set(state.creditedBoards);
+    disputes = new Map(state.disputes);
+  }
+  function reload() {
+    if (!store) return;
+    const state = store.load();
+    if (state === null) {
+      if (hadSavedState) throw corruptError('saved state disappeared');
+      return;
+    }
+    loadState(state);
+    hadSavedState = true;
+  }
+  function persist() {
+    if (!store) return;
+    store.save(serialize());
+    hadSavedState = true;
+    dirty = false;
+  }
+  // One atomic reload, mutate, save section. Async callers commit
+  // through here after their awaits, never across them.
+  function commitSync(fn) {
+    if (!store) return fn();
+    const run = () => { reload(); const r = fn(); persist(); return r; };
+    return typeof store.lock === 'function' ? store.lock(run) : run();
+  }
+  reload(); // boot: corrupt state fails closed here
 
   const audit = (userId, action, detail = {}) => {
     auditLog.push({ userId, action, detail, atMs: now() });
@@ -114,6 +183,7 @@ export function createPayments({
     if (e && e.queued && t >= e.expiresAtMs && !e.revoked) {
       e = e.queued;
       entitlements.set(userId, e);
+      dirty = true;
     }
     return e && !e.revoked && t >= e.startsAtMs && t < e.expiresAtMs ? e : null;
   }
@@ -269,13 +339,17 @@ export function createPayments({
       };
       const init = await providerInitialize(provider, checkout, email);
       if (!init.ok) return init;
-      checkouts.set(checkout.reference, checkout);
-      audit(userId, 'payment.checkout_started', { reference: checkout.reference, tier, days, provider, amountMinor: checkout.amountMinor });
-      return {
-        ok: true, mode: init.mode, checkout: { ...checkout },
-        hostedCheckoutUrl: init.hostedCheckoutUrl, entitlementGranted: false,
-        note: 'Entitlement comes from the signed provider webhook only. No auto-renew.',
-      };
+      // Commit after the provider await: reload inside the lock so a
+      // webhook landing meanwhile is never overwritten.
+      return commitSync(() => {
+        checkouts.set(checkout.reference, checkout);
+        audit(userId, 'payment.checkout_started', { reference: checkout.reference, tier, days, provider, amountMinor: checkout.amountMinor });
+        return {
+          ok: true, mode: init.mode, checkout: { ...checkout },
+          hostedCheckoutUrl: init.hostedCheckoutUrl, entitlementGranted: false,
+          note: 'Entitlement comes from the signed provider webhook only. No auto-renew.',
+        };
+      });
     },
 
     confirmFromClient() { return { ok: false, reason: 'webhook_only', entitlementGranted: false }; },
@@ -339,10 +413,17 @@ export function createPayments({
         .filter((c) => (c.status === 'pending' || c.status === 'underpaid') && t - c.createdAtMs > pendingPollAfterMs)
         .slice(0, limit);
       let granted = 0; let mismatched = 0; let stillPending = 0;
-      for (const checkout of due) {
-        const v = await providerVerify(checkout.provider, checkout.reference);
+      for (const { reference, provider } of due) {
+        const v = await providerVerify(provider, reference);
         if (v.status === 'success' && Number.isInteger(v.amountMinor)) {
-          const r = settleSuccess(checkout, { amountMinor: v.amountMinor, currency: v.currency || 'NGN', source: 'poller' });
+          // Settle on freshly reloaded state: a webhook that landed
+          // during the verify await dedupes instead of double granting.
+          const r = commitSync(() => {
+            const fresh = checkouts.get(reference);
+            return fresh
+              ? settleSuccess(fresh, { amountMinor: v.amountMinor, currency: v.currency || 'NGN', source: 'poller' })
+              : { entitlementGranted: false };
+          });
           if (r.entitlementGranted) granted += 1; else mismatched += 1;
         } else stillPending += 1;
       }
@@ -510,5 +591,44 @@ export function createPayments({
     // Q22: what the user can see. No secrets, no card data, ever.
     billingAudit: (userId) => auditLog.filter((e) => e.userId === userId).map((e) => ({ ...e })),
   };
+
+  if (store) {
+    // Outermost call only: nested calls (adminGrant redeeming its own
+    // confirm card, consume reading its snapshot) must not reload
+    // away uncommitted work. Sync mutating calls run reload, mutate,
+    // save inside the store lock. Reads reload and save only when a
+    // queued pass promoted. Async calls reload at entry and commit
+    // through commitSync after their awaits.
+    const wrapSync = (name, mutating) => {
+      const fn = api[name];
+      api[name] = (...args) => {
+        if (depth > 0) return fn(...args);
+        depth += 1;
+        try {
+          const run = () => {
+            reload();
+            const r = fn(...args);
+            if (mutating || dirty) persist();
+            return r;
+          };
+          return mutating && typeof store.lock === 'function' ? store.lock(run) : run();
+        } finally { depth -= 1; }
+      };
+    };
+    const wrapAsync = (name) => {
+      const fn = api[name];
+      api[name] = async (...args) => {
+        if (depth > 0) return fn(...args);
+        depth += 1;
+        try { reload(); return await fn(...args); } finally { depth -= 1; }
+      };
+    };
+    for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'issueConfirmCard',
+      'redeemConfirmCard', 'adminGrant', 'adminRefund']) wrapSync(n, true);
+    for (const n of ['snapshot', 'mismatchQueue', 'reconciliationReport',
+      'subscriptionScreen', 'pendingPaymentScreen', 'billingAudit']) wrapSync(n, false);
+    wrapAsync('startCheckout');
+    wrapAsync('pollPending');
+  }
   return api;
 }
