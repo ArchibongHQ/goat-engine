@@ -271,6 +271,14 @@ def leg(v):
         "c_hat": v.get("c_hat") if v.get("c_hat") is not None
                  else v.get("confidence"),
         "implied_prob": v.get("implied_prob"),
+        # Slice A proof fields ride with the leg, never dropped:
+        # a shipped leg without them fails probability truth.
+        "confidence_calibrated": v.get("confidence_calibrated")
+            if v.get("confidence_calibrated") is not None
+            else (v.get("c_hat") if v.get("c_hat") is not None
+                  else v.get("confidence")),
+        "ev_value": v.get("ev_value"),
+        "lb_chance": v.get("lb_chance"),
         "lb_ev": v.get("lb_ev"),
     }
     # 16 Dec 2026 early withheld: leg() dropped lb_ev, so the

@@ -164,8 +164,13 @@ def _expected_fingerprints(run_dir, date):
 
     Keyed (channel_kind, family) because the same family is a
     different file per channel (Telegram codes text, main package,
-    WhatsApp board attachment). Only files on disk bind; a missing
-    file is already a named gap elsewhere, never invented here."""
+    WhatsApp board attachment). Slice G (16 Dec 2026): every family
+    is named, with None when its current file is missing, so an
+    older SENT cannot pass against a missing artefact. Candidate
+    files bind the first present only, the same file the sender
+    or presentation recorder would pick now; accepting every
+    candidate present would let a stale package satisfy a fresh
+    board."""
     import hashlib
     def sha(*names):
         for name in names:
@@ -177,7 +182,7 @@ def _expected_fingerprints(run_dir, date):
     report = sha("report.html")
     fixtures = sha("all_fixtures_%s.html" % date,
                    "all_fixtures_withheld_%s.txt" % date)
-    wanted = {
+    return {
         ("telegram", "codes"): sha("telegram_codes_message.txt"),
         ("telegram", "report"): report,
         ("telegram", "all_fixtures"): fixtures,
@@ -190,7 +195,6 @@ def _expected_fingerprints(run_dir, date):
         ("main", "report"): report,
         ("main", "all_fixtures"): fixtures,
     }
-    return {k: v for k, v in wanted.items() if v}
 
 
 def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,

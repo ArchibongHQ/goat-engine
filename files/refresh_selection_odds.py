@@ -544,6 +544,7 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
     # Truthful age: cache/listing retrieval time, not application time.
     verdict["odds_age_hours"] = _age_hours(checked_at, now_fn())
     verdict.pop("needs_odds_refresh", None)
+    verdict.pop("odds_snapshot_carried", None)
     try:
         import coherence_gate
         coherence_gate.normalise(verdict)
@@ -674,27 +675,14 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             and v.get("odds_snapshot_id") != snapshot_id]
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
-    # F-346: already-fresh selections (batch/inventory check inside
-    # the 2h gate) are not re-fetched per-event.
-    def _checked_age_hours(v):
-        checked = (v.get("odds_check") or {}).get("checked_at")
-        if not checked:
-            return None
-        try:
-            return _age_hours(str(checked), now_fn())
-        except Exception:
-            return None
-
-    # R32 (15 Dec final board): odds_age_hours is stamped when the
-    # price was checked and then goes stale on the verdict; a
-    # selection checked 18h ago still read age 0.5 and was carried
-    # into the new snapshot without a fetch. Age is recomputed
-    # from checked_at against now, every run.
-    rest = sorted((v for v in sels if not v.get("needs_odds_refresh")
-                   and (force_all
-                        or (_checked_age_hours(v) is None)
-                        or _checked_age_hours(v)
-                        > SNAPSHOT_WINDOW_SECONDS / 3600.0)),
+    # Slice C item 6 (16 Dec 2026): every other selection is also
+    # repriced from this snapshot. A fresh-looking checked_at used
+    # to carry a selection into the new snapshot without a fetch,
+    # so the stamp claimed a price the snapshot never gave.
+    # force_all stays in the signature for callers; selections are
+    # always all repriced now, batch-tier stamps excepted above.
+    rest = sorted((v for v in sels
+                   if not v.get("needs_odds_refresh")),
                   key=_queue_priority)
     candidates = []
     if include_candidates:
@@ -709,14 +697,6 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     if candidate_pace is None:
         candidate_pace = max(pace, 1.0)
     tiers = [(needs, pace), (rest, pace), (candidates, candidate_pace)]
-    # Fresh selections skipped by the queue were priced inside the
-    # snapshot window; carry them into this snapshot explicitly so
-    # the board is one snapshot, not a partial stamp (R32).
-    _queued = {id(v) for tier, _p in tiers for v in tier}
-    for v in sels:
-        if id(v) not in _queued:
-            v["odds_snapshot_id"] = snapshot_id
-            v["odds_snapshot_carried"] = True
     stats = {"selections": len(sels), "needs_odds_refresh": len(needs),
              "candidates": len(candidates), "ok": 0, "gone": 0,
              "candidate_gone": 0, "rescued": 0, "failed": 0,
@@ -754,12 +734,18 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             stats["stale_cache"] = stats.get("stale_cache", 0) + 1
         if isinstance(payload, dict) and payload.get("http_status") == 429:
             # Hard stop: no more requests to this provider in this
-            # run. Already-refreshed fixtures keep their coherent
-            # snapshot entry; the rest keep their prior entry.
+            # run. Every queued selection not yet repriced stays
+            # pending and unstamped, so the board withholds instead
+            # of shipping a part-old, part-new snapshot.
             stats["http_429"] += 1
             stats["rate_limited"] += 1
             stats["stopped_429"] = True
             stats["failed"] += 1
+            for queued, _pace in queue[index:]:
+                if queued.get("verdict") == "SELECTION":
+                    queued["needs_odds_refresh"] = True
+                    queued.pop("odds_snapshot_id", None)
+                    queued.pop("odds_snapshot_carried", None)
             break
         if _payload_empty_markets(payload):
             # Explicit zero-market payload: the fixture offers no

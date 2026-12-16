@@ -1077,10 +1077,14 @@ def _record_fallthrough(report, v):
 
 
 def _corners_flag_on():
-    """Corners NB flag (corners_pricing.enabled is the definition;
-    env read here so the gate never crashes on a missing sibling)."""
-    return os.environ.get("GOAT_BATCHC_CORNERS_NB", "").strip().lower() \
-        in ("1", "true", "yes")
+    """Corners slip gate: corners_pricing.slip_allowed is the one
+    definition (flag ON and recorded proof bar passing; env flag
+    alone slips nothing). Missing sibling fails closed."""
+    try:
+        import corners_pricing
+        return corners_pricing.slip_allowed()
+    except Exception:  # noqa: BLE001 gate fails closed
+        return False
 
 
 def _is_corners_candidate(c):
@@ -1504,7 +1508,7 @@ def _replace_or_shadow_corners(v, cand_record, counts):
         return True
     v["corners_shadow"] = True
     v["corners_shadow_reason"] = (
-        "corners flag OFF (GOAT_BATCHC_CORNERS_NB): shadow only, "
+        "corners flag OFF or proof bar unrecorded/unmet: shadow only, "
         "no non-corners market priced; never a slip leg")
     counts["corners_shadow"] = counts.get("corners_shadow", 0) + 1
     return False

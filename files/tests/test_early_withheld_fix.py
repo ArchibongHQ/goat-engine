@@ -28,6 +28,7 @@ def _verdict():
         "verdict": "SELECTION", "market": "Both Halves Under X.5",
         "market_id": "59", "specifier": "total=1.5", "outcome": "No",
         "odds": 1.67, "confidence": 62.1, "c_hat": 62.1,
+        "confidence_calibrated": 62.1, "ev_value": 3.707,
         "implied_prob": 55.1, "raw_prob": 62.1, "raw_edge": 7.0,
         "combined_score": 52.42, "pivoted": False, "thin_data": False,
         "lb_ev": None,

@@ -84,7 +84,12 @@ def _verdict(**kw):
          "combined_score": 53.0, "p_win": 0.55, "p_draw": 0.25,
          "pivoted": False, "thin_data": False, "previews_found": 3,
          "level": "Senior", "market_family": "1x2",
-         "story_data_100": 55, "news_rows_verified": 1}
+         "story_data_100": 55, "news_rows_verified": 1,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": 2.00,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     v.update(kw)
     # R29 story gate: clean selection is story-directed by default.
     if "story_pick" not in kw:

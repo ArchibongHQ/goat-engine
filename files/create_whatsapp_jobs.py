@@ -71,10 +71,35 @@ from datetime import date
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import booking_links
-try:
-    import withheld_page as _withheld_page
-except ImportError:  # fail closed in create()
-    _withheld_page = None
+def _load_withheld_page():
+    """Load the withheld_page.py beside this file, by path.
+
+    A plain import can return a stale copy another module loaded
+    from a different tree (live drift): the gate then runs old
+    rules or crashes on a new signature. The sibling file is the
+    version synced with this one; absence fails closed upstream.
+    """
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "withheld_page.py")
+    loaded = sys.modules.get("withheld_page")
+    if loaded is not None and os.path.abspath(
+            getattr(loaded, "__file__", "") or "") == path:
+        return loaded
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "withheld_page", path)
+        mod = importlib.util.module_from_spec(spec)
+        # Register under the plain name: a private alias splits
+        # WithheldPageUnsafeError identity, so callers catching the
+        # imported class miss the sibling copy's raises.
+        sys.modules["withheld_page"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+_withheld_page = _load_withheld_page()  # fail closed in create()
 DEFAULT_CRONS_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/crons/runonce")
 WHATSAPP_CHAT_ID = "63900d8c-9e95-41f7-9cae-791f1141a763"
@@ -469,10 +494,19 @@ def write_main_chat_package(run_dir, date_str, corrected,
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
     note = revised_note(run_dir, date_str, old_code_specs)
+    # Slice C item 4: cosmetic failures disclose on the board face
+    # in main chat too, not only on WhatsApp.
+    _decision, _err = checklist_delivery_decision(run_dir)
+    _disclosure = None
+    if _decision and _decision["cosmetic"]:
+        _disclosure = _withheld_page.cosmetic_disclosure(
+            _decision["cosmetic"])
     text = (
         (note + "\n\n" if note else "")
         + f"{'Corrected board' if corrected else 'Board'} for {label} — "
-        f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets.\n\n"
+        f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets.\n"
+        + ((_disclosure + "\n") if _disclosure else "")
+        + "\n"
         "Slips (SportyBet code and load link for each slip — "
         "the codes are verified):\n"
         + "\n".join(lines)
@@ -523,10 +557,14 @@ def checklist_delivery_decision(run_dir):
         return None, ("checklist.json absent in run folder; delivery "
                       "refused until run_checklist.py --final passes")
     try:
-        items = load_json(path).get("items") or []
-    except (OSError, ValueError) as e:
+        checklist = load_json(path)
+        items = checklist.get("items") or []
+    except (OSError, ValueError, AttributeError) as e:
         return None, f"checklist.json unreadable ({e}); delivery refused"
-    return _withheld_page.delivery_decision(items), None
+    # Slice C item 4: validator_exit rides into the decision; an
+    # exit 1 board withholds even if slip-validate recorded WARN.
+    return _withheld_page.delivery_decision(
+        items, checklist=checklist), None
 
 
 def create(args):
@@ -560,7 +598,7 @@ def create(args):
     if _withheld_notice:
         decision, error = None, None
     if error or (decision and decision["withhold"]):
-        why = error or ("blocking checklist failure(s): " + ", ".join(
+        why = error or ("hard checklist failure(s): " + ", ".join(
             f"{i.get('id')} {i.get('status')}"
             for i in decision["blocking"]))
         print(f"create_whatsapp_jobs: WITHHELD -- {why}; no WhatsApp "
@@ -569,7 +607,7 @@ def create(args):
     if decision and decision["cosmetic"]:
         print("create_whatsapp_jobs: "
               + _withheld_page.cosmetic_disclosure(
-                  decision["cosmetic"] + decision["blocking"]),
+                  decision["cosmetic"]),
               file=sys.stderr)
     board_at = args.board_at or f"{date_str}T06:10:00"
     fx_at = args.fixtures_at or f"{date_str}T07:15:00"

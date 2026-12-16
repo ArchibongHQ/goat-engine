@@ -200,7 +200,8 @@ def pin_corners_on(test_case):
     same fixture still dedups, against hundred_odds. The Phase 4
     flag is the variable under test here, not the corners flag."""
     patcher = mock.patch.dict(
-        os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+        os.environ, {"GOAT_BATCHC_CORNERS_NB": "1",
+             "GOAT_CORNERS_PROOF_FILE": os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "corners_proof_passing.json")})
     patcher.start()
     test_case.addCleanup(patcher.stop)
 

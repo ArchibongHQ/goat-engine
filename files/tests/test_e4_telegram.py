@@ -56,7 +56,16 @@ def _repo_bcm():
     return m
 
 
+def _passing_checklist(tmp):
+    # Hard gate: board delivery needs a passing checklist beside
+    # the file, validator_exit 0 recorded, or exit 3 WITHHELD.
+    with open(os.path.join(tmp, "checklist.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
+
+
 def _codes_text(tmp):
+    _passing_checklist(tmp)
     path = os.path.join(tmp, "codes.txt")
     with open(path, "w", encoding="utf-8") as f:
         f.write("GOAT AI codes\nQV2EF0\n")
@@ -246,6 +255,7 @@ class TestMessageIdZero(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _passing_checklist(tmp)
                 doc = os.path.join(tmp, "report.html")
                 with open(doc, "w", encoding="utf-8") as f:
                     f.write("<html>test</html>")
@@ -265,6 +275,7 @@ class TestLimitsAndSplitting(unittest.TestCase):
     def test_document_over_50mb_refused_before_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            _passing_checklist(tmp)
             big = os.path.join(tmp, "big.html")
             with open(big, "wb") as f:
                 f.truncate(50 * 1024 * 1024 + 1)  # sparse, 50 MB + 1

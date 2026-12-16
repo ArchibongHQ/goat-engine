@@ -168,7 +168,8 @@ class TestFamilyPools(unittest.TestCase):
     # exclusion), so these mechanism tests enable it explicitly.
     def setUp(self):
         self._corners_env = mock.patch.dict(
-            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1"})
+            os.environ, {"GOAT_BATCHC_CORNERS_NB": "1",
+             "GOAT_CORNERS_PROOF_FILE": os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "corners_proof_passing.json")})
         self._corners_env.start()
         self.addCleanup(self._corners_env.stop)
 

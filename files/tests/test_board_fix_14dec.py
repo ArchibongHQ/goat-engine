@@ -255,12 +255,18 @@ class CornersFlagOffSlipsTest(unittest.TestCase):
                           "corners", odds=1.90)
         self.assertEqual(slip_builder.eligibility(v, self.cfg),
                          (False, "corners_flag_off"))
+        # Flag alone slips nothing (16 Dec 2026): release needs a
+        # recorded proof bar passing too (test fixture record).
         os.environ["GOAT_BATCHC_CORNERS_NB"] = "1"
         try:
+            self.assertEqual(slip_builder.eligibility(v, self.cfg),
+                             (False, "corners_flag_off"))
+            os.environ["GOAT_CORNERS_PROOF_FILE"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "corners_proof_passing.json")
             self.assertTrue(
                 slip_builder.eligibility(v, self.cfg)[0])
         finally:
             os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+            os.environ.pop("GOAT_CORNERS_PROOF_FILE", None)
 
 
 if __name__ == "__main__":

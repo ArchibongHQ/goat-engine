@@ -218,6 +218,17 @@ def build(run_dir, date, old_code_specs=None):
         if not os.path.exists(path):
             raise SystemExit("missing input: %s" % path)
     codes_raw = load_json(codes_path)
+    # Slice G (16 Dec 2026): codes.json names its own date. A build
+    # for another date would head the message with the wrong day
+    # and read booking_<wrong date>.json, silently falling back to
+    # intended leg counts. Refuse instead.
+    codes_date = codes_raw.get("date") if isinstance(
+        codes_raw, dict) else None
+    if codes_date and str(codes_date) != str(date):
+        raise SystemExit(
+            "codes.json is dated %s but the build date is %s; "
+            "refusing to build against the wrong booking file"
+            % (codes_date, date))
     codes = codes_raw.get("codes") if isinstance(codes_raw, dict) else None
     if not isinstance(codes, dict):
         # codes_v6_corrected.json shape: {"slips": [{category, code, ...}]}
@@ -243,7 +254,19 @@ def build(run_dir, date, old_code_specs=None):
         if isinstance(val, dict) and val.get("status") == "unbooked":
             unbooked.setdefault(disp, val.get("reason")
                                 or "no reason recorded")
+    def _refuse_stale_date(label, doc):
+        # Adversarial review (16 Dec 2026): codes.json was bound
+        # to the build date but slips, verdicts and the booking
+        # file were not, so a stale slips/verdicts pair under a
+        # fresh header printed yesterday's selections as today's.
+        doc_date = doc.get("date") if isinstance(doc, dict) else None
+        if doc_date and str(doc_date) != str(date):
+            raise SystemExit(
+                "%s is dated %s but the build date is %s; refusing "
+                "to build a mixed-date message"
+                % (label, doc_date, date))
     slips_raw = load_json(slips_path)
+    _refuse_stale_date("slips.json", slips_raw)
     slips_list = slips_raw.get("slips", []) if isinstance(
         slips_raw, dict) else slips_raw
     slips_by_name = {}
@@ -260,9 +283,11 @@ def build(run_dir, date, old_code_specs=None):
     booking = {}
     if os.path.exists(booking_path):
         booking_raw = load_json(booking_path)
+        _refuse_stale_date(os.path.basename(booking_path), booking_raw)
         if isinstance(booking_raw, dict):
             booking = booking_raw.get("slips", {}) or {}
     verdicts_data = load_json(verdicts_path)
+    _refuse_stale_date("verdicts.json", verdicts_data)
     verdicts = verdicts_list(verdicts_data)
 
     selections = [v for v in verdicts if v.get("verdict") == "SELECTION"]
@@ -368,9 +393,45 @@ def build(run_dir, date, old_code_specs=None):
         booked = booking.get(booked_key) or booking.get(name) or {}
         if not slip_cat and booked_key in cats_in_slips:
             booked = {}
-        n_legs = n_intended
+        # Slice G (16 Dec 2026): the booked leg count has two
+        # sources, the booking file and the codes.json slip entry.
+        # Either may be absent; both present and disagreeing, a
+        # stale booking code, or an impossible count refuses the
+        # build rather than printing a leg count that is not true.
+        _entry_early = booked_entry_by_cat.get(slip_cat) or {}
+        _sources = []
         if isinstance(booked, dict) and booked.get("booked") is not None:
-            n_legs = booked.get("booked", n_legs)
+            _sources.append(("booking file", booked.get("booked")))
+            _booked_code = booked.get("code")
+            if code and isinstance(_booked_code, str) \
+                    and _booked_code.strip() and _booked_code.strip() \
+                    not in [c.strip() for c in code.split(",")]:
+                raise SystemExit(
+                    "%s booking file code %s does not match codes.json "
+                    "code %s; refusing a stale leg count"
+                    % (name, _booked_code.strip(), code))
+        if _entry_early.get("legs") is not None:
+            _sources.append(("codes.json", _entry_early.get("legs")))
+        n_legs = n_intended
+        if _sources:
+            _values = set()
+            for _src, _val in _sources:
+                if isinstance(_val, bool) \
+                        or not isinstance(_val, int) or _val < 0 \
+                        or _val > 50 or (code and _val == 0):
+                    raise SystemExit(
+                        "%s booked leg count %r from %s is not a "
+                        "valid count for a coded slip (1 to 50 "
+                        "legs); refusing" % (name, _val, _src))
+                _values.add(_val)
+            if len(_values) > 1:
+                raise SystemExit(
+                    "%s booked leg count disagrees between sources "
+                    "%s; refusing" % (name, _sources))
+            # Booked above intended can follow a backfill or a
+            # regenerated slip; both sources agreeing makes it a
+            # visible anomaly (5/2 legs), not a delivery blocker.
+            n_legs = _values.pop()
         odds = None
         if isinstance(booked, dict) and booked.get("totalOdds") is not None:
             odds = booked.get("totalOdds")
@@ -420,7 +481,7 @@ def build(run_dir, date, old_code_specs=None):
         # file's "requested" equals it except Overnight (requested 4
         # of 6 intended — 2 legs never attempted), where 4/6 is the
         # honest figure and 4/4 would hide the 2 missing legs.
-        if n_legs != n_intended:
+        if n_intended and n_legs != n_intended:
             legs_text = "%d/%d legs" % (n_legs, n_intended)
         else:
             legs_text = "%d legs" % n_legs

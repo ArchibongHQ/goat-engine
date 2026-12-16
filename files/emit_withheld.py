@@ -46,8 +46,40 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import delivery_ledger as dl  # noqa: E402
-from withheld_page import (  # noqa: E402
-    WithheldPageUnsafeError, build_withheld_page, gate_failure_items)
+def _load_withheld_page():
+    """Load the withheld_page.py beside this file, by path.
+
+    A plain import can return a stale copy another module loaded
+    from a different tree (live drift): the gate then runs old
+    rules or crashes on a new signature. The sibling file is the
+    version synced with this one; absence fails closed upstream.
+    """
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "withheld_page.py")
+    loaded = sys.modules.get("withheld_page")
+    if loaded is not None and os.path.abspath(
+            getattr(loaded, "__file__", "") or "") == path:
+        return loaded
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "withheld_page", path)
+        mod = importlib.util.module_from_spec(spec)
+        # Register under the plain name: a private alias splits
+        # WithheldPageUnsafeError identity, so callers catching the
+        # imported class miss the sibling copy's raises.
+        sys.modules["withheld_page"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+_withheld_page = _load_withheld_page()
+if _withheld_page is None:  # sibling gate module absent: fail loud
+    raise ImportError("withheld_page.py absent beside emit_withheld.py")
+WithheldPageUnsafeError = _withheld_page.WithheldPageUnsafeError
+build_withheld_page = _withheld_page.build_withheld_page
+gate_failure_items = _withheld_page.gate_failure_items
 
 
 def _record_notice_best_effort(ledger_path, run_date, event_file, note,
@@ -156,7 +188,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     except ValueError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 1
-    failing = gate_failure_items(checklist.get("items", []))
+    failing = gate_failure_items(checklist.get("items", []),
+                                 checklist=checklist)
     fp_problem = _fingerprint_failure(run_dir, checklist)
     if fp_problem:
         failing = [{"id": "checklist-fingerprint",

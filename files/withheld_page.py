@@ -131,39 +131,104 @@ def assert_code_free(page):
             tokens=found)
 
 
-def gate_failure_items(items):
-    """The gate-failure set (Peter's WITHHELD policy, 1 Dec 2026): every
-    blocking FAIL plus every blocking PENDING (a PENDING blocking item
-    stops a --final run, so it withholds just like a FAIL). Blocking
-    items first, then by id. rep-deliver and wa-deliver PENDING are EXCLUDED: they are PENDING by
-    design at checklist time (the checklist runs before delivery) and
-    is exempt from the --final PENDING check — listing it would put a
-    spurious failure on every WITHHELD page."""
-    bad = [it for it in items
-           if it.get("blocking")
-           and not (it.get("id") in ("rep-deliver", "wa-deliver")
-                    and it.get("status") == "PENDING")
-           and it.get("status") in ("FAIL", "PENDING")]
+_CLASSIFICATION = None
+
+
+def _cosmetic_ids():
+    """Cosmetic (SOFT) checklist ids from the written classification.
+
+    Slice C item 4 (16 Dec 2026): hard versus cosmetic is decided by
+    checklist_classification.json, never by the mutable ``blocking``
+    flag inside a run's checklist.json, so a flipped flag cannot
+    relabel a hard failure cosmetic. An unreadable classification
+    returns no cosmetic ids: every failure is then hard (fail
+    closed), never disclosed-and-delivered on a guess.
+    """
+    global _CLASSIFICATION
+    if _CLASSIFICATION is None:
+        try:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "checklist_classification.json")
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            _CLASSIFICATION = {
+                str(it["id"]) for it in doc.get("items") or []
+                if isinstance(it, dict) and it.get("id")
+                and it.get("class") == "SOFT"
+                and it.get("blocking") is False}
+        except (OSError, ValueError, TypeError):
+            _CLASSIFICATION = set()
+    return _CLASSIFICATION
+
+
+def _normalised(item):
+    """Copy with a readable status; unknown/missing reads PENDING."""
+    it = dict(item) if isinstance(item, dict) else {"id": "unknown"}
+    status = str(it.get("status") or "").strip().upper()
+    it["status"] = status if status in (
+        "PASS", "WARN", "N/A", "FAIL", "PENDING") else "PENDING"
+    # The written classification decides, not the run-folder flag.
+    it["blocking"] = str(it.get("id")) not in _cosmetic_ids()
+    return it
+
+
+def gate_failure_items(items, checklist=None):
+    """The gate-failure set (Peter's WITHHELD policy, 1 Dec 2026):
+    every hard FAIL plus every hard PENDING (a PENDING hard item
+    stops a --final run, so it withholds just like a FAIL). Hard
+    items first, then by id. rep-deliver and wa-deliver PENDING are
+    EXCLUDED: they are PENDING by design at checklist time (the
+    checklist runs before delivery) and listing them would put a
+    spurious failure on every WITHHELD page. A validator exit other
+    than 0 in the checklist record is hard too (Slice C item 4):
+    no validator check is named cosmetic in advance, so an exit 1
+    board withholds even when slip-validate was recorded WARN.
+    """
+    bad = []
+    for raw in items or []:
+        it = _normalised(raw)
+        if not it["blocking"]:
+            continue
+        if it.get("id") in ("rep-deliver", "wa-deliver") \
+                and it["status"] == "PENDING":
+            continue
+        if it["status"] in ("FAIL", "PENDING"):
+            bad.append(it)
+    if checklist is not None:
+        exit_code = checklist.get("validator_exit") \
+            if isinstance(checklist, dict) else None
+        if not (isinstance(exit_code, int)
+                and not isinstance(exit_code, bool)
+                and exit_code == 0):
+            bad.append({
+                "id": "validator-exit", "blocking": True,
+                "status": "FAIL",
+                "title": "Board validator exit",
+                "evidence": "validate_board.py exit %r recorded in "
+                            "checklist.json; validator failure is "
+                            "hard, never cosmetic" % (exit_code,)})
     bad.sort(key=lambda it: (it.get("status") != "FAIL",
                              str(it.get("id", ""))))
     return bad
 
 
-def delivery_decision(items):
-    """Blocking FAIL/PENDING withholds hard; cosmetic disclosed.
+def delivery_decision(items, checklist=None):
+    """Hard FAIL/PENDING withholds; cosmetic disclosed on the board.
 
     Slice 3 (15 Dec 2026 audit): a revised board was delivered with
-    a blocking book-verify FAIL. Delivery entry points consult this
-    before sending: any blocking failure (rep-deliver/wa-deliver
-    PENDING exempt, they close BY delivery) means WITHHELD, no
-    delivery on any channel. Non-blocking FAIL/PENDING items are
-    cosmetic: they never withhold, but they are named in the
-    delivery disclosure, never silently dropped.
+    a blocking book-verify FAIL. Slice C item 4 (16 Dec 2026) adds
+    the written hard/cosmetic split: classification decides, an
+    unknown check is hard, and validator exit 1 is hard. Delivery
+    entry points consult this before sending: any hard failure
+    (rep-deliver/wa-deliver PENDING exempt, they close BY delivery)
+    means WITHHELD, no delivery on any channel. Cosmetic
+    FAIL/PENDING items never withhold, but they are named in the
+    delivery disclosure on the board face, never silently dropped.
     """
-    blocking = gate_failure_items(items or [])
-    cosmetic = [it for it in (items or [])
-                if not it.get("blocking")
-                and it.get("status") in ("FAIL", "PENDING")]
+    blocking = gate_failure_items(items or [], checklist=checklist)
+    cosmetic = [it for it in (_normalised(raw) for raw in items or [])
+                if not it["blocking"]
+                and it["status"] in ("FAIL", "PENDING")]
     cosmetic.sort(key=lambda it: str(it.get("id", "")))
     return {"withhold": bool(blocking), "blocking": blocking,
             "cosmetic": cosmetic}
@@ -334,7 +399,7 @@ def build_withheld_page(run_dir, *, checklist_file=None,
     output_path = output_path or os.path.join(run_dir, "withheld.html")
     run_date = run_date or os.path.basename(run_dir.rstrip(os.sep))
     items, meta = load_checklist_items(checklist_file)
-    fails = gate_failure_items(items)
+    fails = gate_failure_items(items, checklist=meta)
     summary = meta.get("summary") if isinstance(meta, dict) else None
     page = build_withheld_html(
         run_date=run_date,

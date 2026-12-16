@@ -52,7 +52,7 @@ GATED (live wiring is not a false claim):
   * learned blend weight w_hat is recorded, never applied, while it
     is 0 / its CI includes 0 -- no forecasting-edge claim is allowed.
   * corners flag stays OFF and APWin stays unpromoted until their
-    R12 bars clear (paired Brier/log-loss CI, >=28 days, >=3,000
+    R12 bars clear (paired Brier/log-loss CI, >=7 scored days, >=3,000
     paired rows, family share <=35%, explicit owner approval).
   * NB corners / Dixon-Coles remain record-only probability spaces;
     nothing here makes a corners or DC-derived pick selectable.
@@ -322,7 +322,10 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
     import p1_selector_shadow as sel
     import p2_joint_xg as p2
     info = _load_info(run_dir)
-    by_family = info.get("by_family") or {}
+    if not isinstance(info, dict):
+        info = {}
+    by_family = info.get("by_family") \
+        if isinstance(info.get("by_family"), dict) else {}
     w_hat = info.get("w_hat", (info.get("overall") or {}).get("w_hat"))
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
@@ -522,13 +525,117 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
         "note": "printed claim shrunk toward de-vigged market; "
                 "effective weight 0 while w-hat CI includes 0, so "
                 "no confidence above market is claimed"}
+    # Item 10/11 + Slice F BLOCK fix (16 Dec 2026): claims state is
+    # RECOMPUTED here from the raw numbers in information_test.json.
+    # Recorded passed/r12_bars booleans are never trusted: a forged
+    # or stale file cannot license a claim, and a file with passing
+    # numbers but no booleans still can. The registry evaluator
+    # (promotion_bars.evaluate) and the corners proof bar are wired
+    # in as the promotion gate; scope is overall only, so this can
+    # never license a tier/family edge claim.
+    _overall = info.get("overall") \
+        if isinstance(info.get("overall"), dict) else {}
+    _n_primary = info.get("n_primary")
+    _fam_ns = [e.get("n") for e in by_family.values()
+               if isinstance(e, dict)]
+    _family_share = None
+    if _fam_ns and isinstance(_n_primary, (int, float)) \
+            and not isinstance(_n_primary, bool) \
+            and math.isfinite(_n_primary) and _n_primary > 0 \
+            and all(isinstance(n, (int, float))
+                    and not isinstance(n, bool)
+                    and math.isfinite(n)
+                    and float(n).is_integer() and n >= 0
+                    for n in _fam_ns) \
+            and sum(_fam_ns) == _n_primary:
+        _family_share = max(_fam_ns) / _n_primary
+    _unmet = []
+    try:
+        import information_test as _it
+        _met, _unmet = _it.promotion_bars_met(
+            days=info.get("days_primary"),
+            paired_picks=_n_primary,
+            w_ci=_overall.get("w_ci"),
+            brier_diff_ci=_overall.get("brier_diff_ci"),
+            logloss_diff_ci=_overall.get("logloss_diff_ci"),
+            clv_coverage=info.get("clv_coverage_decisive"),
+            family_share=_family_share)
+    except Exception as exc:  # noqa: BLE001 gate fails closed
+        _met = False
+        _unmet = ["information-test bars unavailable: %s" % exc]
+    _apwin_promoted, _apwin_unmet = False, ["apwin bar not evaluated"]
+    try:
+        import promotion_bars as _pb
+        _bars = {b.get("id"): b for b in _pb.load().get("bars", [])
+                 if isinstance(b, dict)}
+        _his = []
+        for _ci in (_overall.get("brier_diff_ci"),
+                    _overall.get("logloss_diff_ci")):
+            _his.append(_ci[1] if isinstance(_ci, (list, tuple))
+                        and len(_ci) == 2 else None)
+        _upper = max(_his) if all(
+            isinstance(h, (int, float)) and not isinstance(h, bool)
+            and math.isfinite(h) for h in _his) else None
+        _eval_ok, _eval_reasons = _pb.evaluate(
+            _bars.get("calibration-edge-claim") or {},
+            {"days": info.get("days_primary"),
+             "paired_picks": _n_primary,
+             "paired_ci_upper": _upper,
+             "family_share": _family_share,
+             "clv_coverage": info.get("clv_coverage_decisive"),
+             "owner_approved": info.get("owner_approved")})
+        _unmet = _unmet + [r for r in _eval_reasons if r not in _unmet]
+        _met = _met and _eval_ok
+        _apwin_result = info.get("apwin_promotion")
+        _apwin_promoted, _apwin_unmet = _pb.evaluate(
+            _bars.get("apwin-xg") or {},
+            _apwin_result if isinstance(_apwin_result, dict) else {})
+    except Exception as exc:  # noqa: BLE001 gate fails closed
+        _met = False
+        _unmet = _unmet + ["promotion registry unavailable: %s" % exc]
+        _apwin_promoted = False
+        _apwin_unmet = ["promotion registry unavailable: %s" % exc]
+    _edge = bool(_met)
+    # Raw flag is display only; promotion is the one slip gate
+    # (flag ON and recorded proof passing), proof taken from the
+    # run record when present, else the recorded proof file.
+    _corners_on = False
+    _corners_promoted = False
+    try:
+        import corners_pricing as _corners
+        _corners_on = _corners.flag_on(env)
+        _proof = info.get("corners_proof")
+        _corners_promoted = bool(_corners.slip_allowed(
+            env, _proof if isinstance(_proof, dict) else None))
+    except Exception:  # noqa: BLE001 gate fails closed
+        _corners_on = False
+        _corners_promoted = False
+    _w_ci = _overall.get("w_ci")
+    _w_hat = _num(w_hat)
     report["claims"] = {
-        "w_hat": w_hat, "w_hat_applied_live": False,
-        "edge_claim_allowed": False,
-        "note": "w_hat=0 / CI includes 0 on the settled sample: no "
-                "proven incremental information beyond the de-vigged "
-                "market price, no forecasting-edge claim. Corners "
-                "flag OFF; APWin unpromoted (R12 bars unmet)."}
+        "w_hat": _w_hat, "w_ci": _w_ci,
+        "w_hat_applied_live": False,
+        "edge_claim_allowed": _edge,
+        "edge_claim_scope": "overall",
+        "edge_claim_unmet": [] if _edge else _unmet,
+        "family_share": _family_share,
+        "corners_flag_on": _corners_on,
+        "corners_promoted": _corners_promoted,
+        "apwin_promoted": bool(_apwin_promoted),
+        "apwin_unmet": [] if _apwin_promoted else _apwin_unmet,
+        "note": ("w_hat %s, CI %s: %s. Corners flag %s, %s; APWin "
+                 "%s (shadow only until its bars clear)."
+                 % (_w_hat if _w_hat is not None else "unknown",
+                    _w_ci if _w_ci else "unknown",
+                    "promotion bars clear (overall scope only)"
+                    if _edge else
+                    "no forecasting-edge claim (bars unmet: %s)"
+                    % "; ".join(_unmet),
+                    "ON" if _corners_on else "OFF",
+                    "promoted (proof bar passes)"
+                    if _corners_promoted else
+                    "not promoted (proof bar unmet or unrecorded)",
+                    "promoted" if _apwin_promoted else "unpromoted"))}
     try:
         report["ledger"] = _ledger_status(run_dir, env)
     except Exception as exc:  # corrupt ledger must surface, not hide

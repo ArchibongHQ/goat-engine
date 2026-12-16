@@ -573,6 +573,52 @@ def _fmt_ci(ci, nd=4):
     return f"[{ci[0]:.{nd}f}, {ci[1]:.{nd}f}]"
 
 
+def _finite(value):
+    return isinstance(value, (int, float)) \
+        and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _count_ok(value, minimum):
+    return _finite(value) and float(value).is_integer() \
+        and value >= minimum
+
+
+def _ci_ok(ci):
+    return isinstance(ci, (list, tuple)) and len(ci) == 2 \
+        and _finite(ci[0]) and _finite(ci[1]) and ci[0] <= ci[1]
+
+
+def promotion_bars_met(days=None, paired_picks=None, w_ci=None,
+                       brier_diff_ci=None, logloss_diff_ci=None,
+                       clv_coverage=None, family_share=None):
+    """Item 10 bars for any forecasting-edge claim. Returns
+    (met, unmet) with each unmet bar named; missing fails closed.
+
+    Slice F BLOCK fix (16 Dec 2026): bool/str/NaN/inf never pass,
+    counts are whole numbers, CIs are ordered finite pairs, CLV
+    coverage and family share are shares in [0, 1] with the R12
+    family-share cap (<=35%) enforced, not just registered."""
+    unmet = []
+    if not _count_ok(days, R12_MIN_DAYS):
+        unmet.append("scored days %r < %d" % (days, R12_MIN_DAYS))
+    if not _count_ok(paired_picks, R12_MIN_PICKS):
+        unmet.append("paired picks %r < %d"
+                     % (paired_picks, R12_MIN_PICKS))
+    if not _ci_ok(w_ci) or w_ci[0] <= 0:
+        unmet.append("w-hat CI does not exclude 0")
+    for name, ci in (("Brier", brier_diff_ci),
+                     ("log-loss", logloss_diff_ci)):
+        if not _ci_ok(ci) or ci[1] >= 0:
+            unmet.append("paired %s interval upper bound not < 0" % name)
+    if not _finite(clv_coverage) \
+            or not R12_CLV_COVERAGE <= clv_coverage <= 1.0:
+        unmet.append("CLV coverage %r < %.0f%%"
+                     % (clv_coverage, R12_CLV_COVERAGE * 100))
+    if not _finite(family_share) or not 0.0 <= family_share <= 0.35:
+        unmet.append("family share %r > 35%% or unrecorded"
+                     % (family_share,))
+    return (not unmet, unmet)
+
 def claims_recommendation(block, tier):
     """Per-tier claims language the evidence can carry.  No live claim
     is changed by this tool; this is the recommendation for approval."""
@@ -648,12 +694,40 @@ def build_report(rows, audit, resamples=1000, seed=7):
         t: sum(1 for r in rows if r["tier"] == t)
         for t in ("top5", "mid", "obscure")}
     # Flat fields for board consumers (slice B P0 section).
-    report["w_hat"] = report["overall"].get("w_hat")
-    report["passed"] = False
+    # Item 10: passed/status are computed from the bars, never
+    # hardcoded; unmet bars are named so the board cannot claim
+    # more than the sample proves.
+    overall = report["overall"]
+    _fam_ns = [e.get("n") for e in report["by_family"].values()
+               if isinstance(e, dict)]
+    family_share = (max(_fam_ns) / len(primary)
+                    if primary and _fam_ns
+                    and all(_count_ok(n, 0) for n in _fam_ns)
+                    and sum(_fam_ns) == len(primary) else None)
+    report["family_share"] = family_share
+    met, unmet = promotion_bars_met(
+        days=report["days_primary"], paired_picks=len(primary),
+        w_ci=overall.get("w_ci"),
+        brier_diff_ci=overall.get("brier_diff_ci"),
+        logloss_diff_ci=overall.get("logloss_diff_ci"),
+        clv_coverage=report["clv_coverage_decisive"],
+        family_share=family_share)
+    report["r12_bars"].update({
+        "clv_met": not any(u.startswith("CLV") for u in unmet),
+        "interval_met": not any("interval" in u or "w-hat" in u
+                                for u in unmet),
+        "family_share_met": not any(u.startswith("family share")
+                                    for u in unmet),
+        "unmet": unmet})
+    report["w_hat"] = overall.get("w_hat")
+    report["passed"] = met
     report["status"] = (
-        "not passed: w-hat CI includes 0 and paired Brier/log-loss "
-        "diffs do not favour the engine; no forecasting-edge claim "
-        "in any tier (R12 sample bars also unmet)")
+        "passed: all promotion bars clear (7 scored days, 3000 "
+        "paired picks, paired intervals, CLV coverage); an edge "
+        "claim still needs its claimed tier/family bars in "
+        "claims_policy" if met else
+        "not passed: " + "; ".join(unmet)
+        + "; no forecasting-edge claim in any tier")
     report["claims_recommendation"] = {
         tier: claims_recommendation(report["by_tier"][tier], tier)
         for tier in ("top5", "mid", "obscure")}

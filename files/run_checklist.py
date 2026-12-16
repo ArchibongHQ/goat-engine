@@ -506,9 +506,92 @@ def xg_fresh_status(xj, xj_err, xg_date):
 
 
 
-def drop_rate_status(dropped, booked):
-    """Booking drop-rate gate (15 Dec audit): WARN over 10 percent
-    of attempted leg instances dropped, FAIL over 25 percent.
+def _parseable_time(value):
+    """True only for a real recorded timestamp: ISO text or epoch ms.
+    Placeholder strings ("None", "null", garbage) are not evidence."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value > 0
+    if not isinstance(value, str) or not value.strip():
+        return False
+    text = value.strip()
+    if text.replace(".", "", 1).isdigit():
+        return float(text) > 0
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+_NOT_STARTED = ("", "none", "null", "not start", "not started")
+
+
+def drop_evidence_exempt(u):
+    """Item 7 (16 Dec board review): a drop is exempt from the hard
+    drop-rate FAIL only when it is kickoff or market-gone WITH
+    evidence on the record. Kickoff needs a parseable recorded start
+    time, and recorded minutes-to-kickoff inside the buffer when the
+    booker stamped them; market-gone needs the normalised re-check
+    to have also missed, so a specifier dialect miss can never dress
+    up as market-gone. Placeholder statuses ("None", "Not start")
+    are not live evidence. kickoff_unknown is never exempt."""
+    if not isinstance(u, dict):
+        return False
+    reason = str(u.get("reason") or "")
+    if reason == "kickoff_too_close":
+        if not any(_parseable_time(u.get(k)) for k in (
+                "live_estimate_start_time",
+                "live_estimate_start_time_ms",
+                "analysed_kickoff_wat", "kickoff_wat")):
+            return False
+        minutes = u.get("minutes_to_kickoff")
+        if isinstance(minutes, (int, float)) \
+                and not isinstance(minutes, bool):
+            buffer_min = u.get("kickoff_buffer_min")
+            if not isinstance(buffer_min, (int, float)) \
+                    or isinstance(buffer_min, bool):
+                buffer_min = 30
+            return minutes < buffer_min
+        return True
+    if reason.startswith("already_started:"):
+        status = str(u.get("match_status")
+                     or reason.split(":", 1)[1]).strip()
+        return status.lower() not in _NOT_STARTED
+    if reason == "BOOK_AS_NOT_OFFERED":
+        return u.get("not_offered_rechecked") is True
+    return False
+
+
+def counted_bind_drops(unmatched, counted_ids=()):
+    """Drops that count toward the bind drop rate for one slip:
+    counted leg instances dropped at bind (or legacy stage-less) or
+    at mint. Backfill candidates never count, including a candidate
+    dropped at mint (stage=mint, event in neither the slip legs nor
+    backfill_added, the F-362 split); post-backfill gate removals
+    are definition drops, not booking drops. An unknown counted set
+    fails closed: mint drops still count."""
+    counted = {str(x) for x in counted_ids or () if x}
+    out = []
+    for u in unmatched or []:
+        if not isinstance(u, dict):
+            continue
+        stage = u.get("stage")
+        if stage in (None, "bind"):
+            out.append(u)
+        elif stage == "mint" and (not counted
+                                  or str(u.get("eventId") or "")
+                                  in counted):
+            out.append(u)
+    return out
+
+
+def drop_rate_status(dropped, booked, exempt=0):
+    """Booking drop-rate gate (15 Dec audit, item 7): WARN over 10
+    percent of attempted leg instances dropped, hard FAIL when the
+    NON-EXEMPT share is over 25 percent. Evidenced kickoff /
+    market-gone drops still WARN and print; they never hard-fail.
     15 Dec dropped 85 of 218 attempted (39 percent) and shipped.
     Under 10 attempted instances the rate is not meaningful, so
     drops WARN only."""
@@ -517,12 +600,37 @@ def drop_rate_status(dropped, booked):
         return "PASS"
     if attempted < 10:
         return "WARN"
-    rate = dropped / attempted
-    if rate > 0.25:
+    exempt = min(max(0, exempt or 0), dropped)
+    non_exempt = dropped - exempt
+    if non_exempt / attempted > 0.25:
         return "FAIL"
-    if rate > 0.10:
+    if dropped / attempted > 0.10:
         return "WARN"
     return "PASS"
+
+
+def drop_rate_note(dropped, booked, exempt=0):
+    """The drop rate as printed on the board (checklist book-live):
+    counted bind/mint drops over attempted, never all unmatched
+    (backfill candidates were never attempted slip legs). The scope
+    stamp says so on the board, so the rate cannot be read as a
+    share of every unmatched record."""
+    attempted = (dropped or 0) + (booked or 0)
+    if not attempted:
+        return ""
+    exempt = min(max(0, exempt or 0), dropped or 0)
+    note = (f"; bind drop rate {dropped}/{attempted} = "
+            f"{100.0 * dropped / attempted:.1f}% "
+            f"(WARN over 10%, FAIL over 25% non-exempt; "
+            f"scope: counted bind/mint leg instances; "
+            f"backfill candidates excluded)")
+    if exempt:
+        non_exempt = dropped - exempt
+        note += (f"; {exempt} evidenced kickoff/market-gone exempt, "
+                 f"non-exempt {non_exempt}/{attempted} = "
+                 f"{100.0 * non_exempt / attempted:.1f}%")
+    return note
+
 
 def drop_counts(unmatched):
     """(unique_tuples, instances, fixtures) for booking drops --
@@ -687,6 +795,7 @@ def drop_reason_allowed(reason):
     if reason in ("kickoff_too_close", "kickoff_unknown", "BOOK_AS_NOT_OFFERED",
                   "band_ceiling", "slip_definition", "overfill_cap",
                   "family_cap", "handicap_cap", "overlap_cap",
+                  "duplicate_fixture", "negative_lb_ev",
                   "negative_lb_ev_bound", "parity_fail"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
@@ -1989,7 +2098,10 @@ def main():
 
     if vs:
         # C1: slip-validate is a consumer of the verdict file as well as
-        # of validate_board.py. It FAILs on validator failure or HARD
+        # of validate_board.py. Slice C item 4 (16 Dec 2026): every
+        # validator failure is hard, R32 snapshot included; no check
+        # is named cosmetic in advance, so none downgrades to WARN.
+        # It FAILs on validator failure or HARD
         # verifier problems only; model-disagreement labels WARN with
         # counts and never withhold a labelled-but-passing board.
         if val_exit == 0 and val_complete and not verifier_problems and opt["verifier"]:
@@ -2008,16 +2120,6 @@ def main():
             set_("slip-validate", "PASS",
                  f"validate_board.py exit 0; verifier not wired (pre-C1 run); "
                  + (val_lines[-1] if val_lines else "no output"))
-        elif val_exit is not None and booking and val_lines and all(
-                ("R32" in ln) for ln in val_lines
-                if ln.strip().startswith("FAIL")) and any(
-                ln.strip().startswith("FAIL") for ln in val_lines):
-            set_("slip-validate", "WARN",
-                 "validator FAILs only R32 snapshot on the "
-                 "post-booking mutated verdicts (bound legs carry "
-                 "the booking snapshot, dropped legs the analysed "
-                 "one); pre-booking validator PASS gated booking; "
-                 "disclosed, not withheld")
         elif val_exit is not None:
             problems = []
             if val_exit != 0 or not val_complete:
@@ -2062,14 +2164,27 @@ def main():
             (b.get("booked") or 0)
             for b in (booking.get("slips", {}) or {}).values()
             if isinstance(b, dict))
-        _bind_inst = sum(1 for _n, _u in unmatched
-                         if _u.get("stage") in (None, "bind", "mint"))
-        _drop_status = drop_rate_status(_bind_inst, _booked_inst)
-        _attempted = _bind_inst + _booked_inst
-        _rate_note = (
-            f"; bind drop rate {_bind_inst}/{_attempted} = "
-            f"{100.0 * _inst / _attempted:.1f}% "
-            f"(WARN over 10%, FAIL over 25%)" if _attempted else "")
+        _bind_drops = []
+        for _name, _b in (booking.get("slips", {}) or {}).items():
+            if not isinstance(_b, dict):
+                continue
+            _counted = {leg_event_id(_l) for _l in
+                        slip_legs_for(slip_legs, _name)}
+            _counted |= {leg_event_id(_l) for _l in
+                         slip_legs_for(slip_legs,
+                                       _b.get("category") or "")}
+            _counted |= {_x.get("eventId")
+                         for _x in _b.get("backfill_added") or []
+                         if isinstance(_x, dict)}
+            _bind_drops += counted_bind_drops(
+                _b.get("unmatched") or [], _counted)
+        _bind_inst = len(_bind_drops)
+        _exempt_inst = sum(1 for _u in _bind_drops
+                           if drop_evidence_exempt(_u))
+        _drop_status = drop_rate_status(_bind_inst, _booked_inst,
+                                        exempt=_exempt_inst)
+        _rate_note = drop_rate_note(_bind_inst, _booked_inst,
+                                    exempt=_exempt_inst)
         set_("book-live",
              "FAIL" if (bad_reasons or _reconcile_fail
                         or _drop_status == "FAIL") else

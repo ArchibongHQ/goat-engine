@@ -1358,9 +1358,23 @@ def main():
             # line) and another slip (selected pick) has two bindings.
             sel, reason, _ = bound[_leg_key(x)]
             if sel is None:
-                unmatched.append({"eventId": x["eventId"],
-                                  "match": f"{x['home']} v {x['away']}",
-                                  "reason": reason})
+                unmatched.append({
+                    "eventId": x["eventId"],
+                    "match": f"{x['home']} v {x['away']}",
+                    "market": x.get("market"),
+                    "outcome": x.get("outcome"),
+                    "market_id": x.get("market_id"),
+                    "specifier": x.get("specifier"),
+                    "reason": reason, "stage": "bind",
+                    "analysed_kickoff_wat": x.get("kickoff_wat"),
+                    "live_estimate_start_time": None,
+                    "live_estimate_start_time_ms": None,
+                    # This booker never re-checks not-offered.
+                    "not_offered_rechecked": False,
+                    "minutes_to_kickoff": None,
+                    "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
+                    "match_status": None,
+                    "not_offered_first_reason": None})
             else:
                 sels.append(sel)
         if not sels:
@@ -1396,9 +1410,21 @@ def main():
         kept = [s for s in sels if kickoff_recheck(s)]
         for s in sels:
             if s not in kept:
-                unmatched.append({"eventId": s["eventId"],
-                                  "match": s["_match"],
-                                  "reason": "kickoff_too_close"})
+                unmatched.append({
+                    "eventId": s["eventId"], "match": s["_match"],
+                    "market": s.get("_market"),
+                    "outcome": s.get("_outcome"),
+                    "market_id": s.get("marketId"),
+                    "specifier": s.get("specifier"),
+                    "reason": "kickoff_too_close", "stage": "mint",
+                    "analysed_kickoff_wat": s.get("_kickoff_wat"),
+                    "live_estimate_start_time": None,
+                    "live_estimate_start_time_ms": None,
+                    "not_offered_rechecked": False,
+                    "minutes_to_kickoff": None,
+                    "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
+                    "match_status": None,
+                    "not_offered_first_reason": None})
         sels = kept
         if not sels:
             log["slips"][name] = {"code": None, "requested": len(legs),

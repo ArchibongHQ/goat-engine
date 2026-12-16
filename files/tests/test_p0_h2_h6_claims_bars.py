@@ -101,9 +101,17 @@ class TestClaims(unittest.TestCase):
             {"kind": "roi", "text": "profitable ROI", "ci": [0, 1]}))
         self.assertTrue(cp.check_claim(
             {"kind": "forecasting_edge", "text": "proven edge"}))
+        # Item 10 (16 Dec 2026): the passed flag alone no longer
+        # licenses an edge claim; the claim carries its bars.
+        self.assertTrue(cp.check_claim(
+            {"kind": "forecasting_edge", "text": "edge in obscure leagues",
+             "information_test_passed": True}))
         self.assertEqual(cp.check_claim(
             {"kind": "forecasting_edge", "text": "edge in obscure leagues",
-             "information_test_passed": True}), [])
+             "information_test_passed": True, "days": 7,
+             "tier": "obscure",
+             "paired_picks": 3000, "paired_ci_upper": -0.001,
+             "clv_coverage": 0.80}), [])
 
 
 class TestBars(unittest.TestCase):
