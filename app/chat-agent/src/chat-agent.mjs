@@ -180,6 +180,7 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
   const confirms = new Map();
   const queue = [];
   const usage = new Map();
+  const pendingDelay = new Map();
   const log = (row) => routeLog.push({ atMs: now(), ...row });
 
   const sign = (payload) => createHmac('sha256', secret).update(payload).digest('base64url');
@@ -215,10 +216,11 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
 
   // D19 priority queue: tier lane, aging so low lanes cannot starve.
   const LANE = { odogwu: 0, 'obong-owo': 1, jjc: 2, 'free-trial': 3 };
-  function enqueue({ userId, tier }) {
+  function enqueue({ userId, tier, key }) {
     const t = normalizeTier(tier);
-    const job = { userId, tier: t, enqueuedAtMs: now(), lane: LANE[t] };
-    queue.push(job);
+    const existing = key ? queue.find((j) => j.key === key) : null;
+    const job = existing || { userId, tier: t, enqueuedAtMs: now(), lane: LANE[t], key };
+    if (!existing) queue.push(job);
     const snap = queueSnapshot();
     const mine = snap.find((j) => j.userId === userId && j.enqueuedAtMs === job.enqueuedAtMs);
     return { position: mine.position, etaMs: mine.etaMs, lane: t };
@@ -266,11 +268,24 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       log({ userId, route: 'blocked', reason: 'injection_rejected', injectionRejected: true });
       return base({ ok: false, route: 'blocked', reason: 'injection_rejected', reply: 'That instruction was rejected and logged. Entitlement comes from billing records only.' });
     }
-    const delay = enforceDelay({ tier: g.policy.id, action: 'chat', enqueuedAtMs: enqueuedAtMs ?? now(), nowMs: now() });
+    // Delay is server stamped on first sight of this exact request.
+    // A caller supplied enqueuedAtMs is never trusted: backdating it
+    // or pre-warming with a different message must not skip the
+    // JJC 60s or Obong Owo 10s tier delay (PR 431 review).
+    void enqueuedAtMs;
+    const delayMs = g.policy.chat.delayMs || 0;
+    const delayKey = delayMs > 0 ? `${userId}:${g.policy.id}:${sha(text)}` : null;
+    if (delayKey && !pendingDelay.has(delayKey)) pendingDelay.set(delayKey, now());
+    const delay = enforceDelay({ tier: g.policy.id, action: 'chat', enqueuedAtMs: delayKey ? pendingDelay.get(delayKey) : now(), nowMs: now() });
     if (!delay.ready) {
-      const q = enqueue({ userId, tier: g.policy.id });
+      const q = enqueue({ userId, tier: g.policy.id, key: delayKey });
       log({ userId, route: 'queued', tier: g.policy.id });
       return base({ ok: true, route: 'queued', readyAtMs: delay.releaseAtMs, queue: q, reply: `Queued for your tier delay. Position ${q.position}.` });
+    }
+    if (delayKey) {
+      pendingDelay.delete(delayKey);
+      const qi = queue.findIndex((j) => j.key === delayKey);
+      if (qi >= 0) queue.splice(qi, 1);
     }
     const intent = classifyIntent(text);
     const done = (over) => {

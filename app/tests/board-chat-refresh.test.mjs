@@ -14,7 +14,7 @@ const board = boardFromCodes(fixture, {
   selections: [
     { fixtureId: 'sr:1', home: 'Arsenal', away: 'Chelsea', market: 'Over 2.5 Goals', pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals', rationale: 'Both sides score freely.', labels: [], coverage: { form: 'full' }, bookmakerPrices: { SportyBet: 1.85 }, altMarkets: [] },
   ],
-  feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' },
+  feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
 });
 const kp = generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
@@ -23,7 +23,8 @@ const envelope = (over = {}) => signBundle({
   payload: board, privateKeyPem: pem(kp.privateKey, 'pkcs8'), keyId: 'k1',
   sequence: 1, issuedAt: '2026-12-16T05:00:00Z', expiresAt: '2026-12-17T00:00:00Z', ...over,
 });
-const CLOCK = Date.parse('2026-12-16T08:00:00Z');
+let CLOCK = Date.parse('2026-12-16T08:00:00Z');
+const advance = (ms) => { CLOCK += ms; };
 function setup(over = {}) {
   const calls = { billing: 0, gemini: [] };
   const bc = createBoardChat({
@@ -78,12 +79,13 @@ test('tier fencing: synthetic codes and Feeling Lucky never leak to fenced tiers
     msg('show me today code', { tier: 'jjc', enqueuedAtMs: CLOCK }),
   ]) {
     const r = await bc.handle(m);
-    for (const code of ['TEST40', 'TEST01', 'LUCKY1'])
+    for (const code of ['TEST40', 'TEST01', 'TEST99'])
       assert.ok(!JSON.stringify(r).includes(code), `${String(m.tier)} leaked ${code}`);
   }
+  advance(61_000);
   const jjc = await bc.handle(msg('show me today code', { tier: 'jjc' }));
   assert.match(jjc.reply, /TEST40/);
-  assert.ok(!jjc.reply.includes('LUCKY1'));
+  assert.ok(!jjc.reply.includes('TEST99'));
   const freeRm = bc.readModel('free-trial');
   assert.ok(!JSON.stringify(freeRm).includes('TEST40'));
   assert.ok(!JSON.stringify(freeRm).includes('TEST01'));
@@ -117,8 +119,10 @@ test('model prompt carries no synthetic codes', async () => {
   const { bc } = setup({
     providers: { gemini: async (m) => { prompts.push(m.message); return { ok: true, text: 'Arsenal vs Chelsea at 1.85.' }; } },
   });
+  assert.equal((await bc.handle(msg('Arsenal football story market leg thoughts please', { tier: 'jjc' }))).route, 'queued');
+  advance(61_000);
   const r = await bc.handle(msg('Arsenal football story market leg thoughts please', { tier: 'jjc' }));
   assert.equal(r.route, 'model');
-  for (const code of ['TEST40', 'TEST01', 'LUCKY1'])
+  for (const code of ['TEST40', 'TEST01', 'TEST99'])
     assert.ok(!prompts[0].includes(code), `prompt leaked ${code}`);
 });

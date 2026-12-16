@@ -23,7 +23,7 @@ const selection = {
 };
 const makeBoard = (codes = fixture.codes) => boardFromCodes(
   { ...fixture, codes },
-  { selections: [selection], feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' } },
+  { selections: [selection], feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' } },
 );
 const kp = generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
@@ -39,7 +39,7 @@ const deps = (over = {}) => ({
 });
 const tmp = () => mkdtempSync(join(tmpdir(), 'goat-call-site-review2-'));
 const envOn = (path) => ({ GOAT_BOARD_CHAT_ENABLED: '1', [SEQUENCE_STORE_PATH_ENV]: path });
-const CODES = /TEST40|TEST01|LUCKY1/i;
+const CODES = /TEST40|TEST01|TEST99/i;
 
 async function serve(app) {
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
@@ -168,7 +168,7 @@ test('delay spoof: body enqueuedAtMs cannot skip the JJC delay, waiting can', as
     assert.equal(waited.status, 200);
     assert.match(waited.body.reply, /TEST40/);
     assert.match(waited.body.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/);
-    assert.ok(!/LUCKY1/i.test(JSON.stringify(waited.body)), 'Feeling Lucky stays off JJC');
+    assert.ok(!/TEST99/i.test(JSON.stringify(waited.body)), 'Feeling Lucky stays off JJC');
   } finally { await close(app); }
 });
 
@@ -178,7 +178,7 @@ test('synthetic label scrub: model echo of allowed and fenced codes stays fenced
   const providers = {
     gemini: async () => ({
       ok: true,
-      text: 'Arsenal Chelsea goal market odds 1.85. Codes TEST40 and LUCKY1, also lucky1 and test40.',
+      text: 'Arsenal Chelsea goal market odds 1.85. Codes TEST40 and TEST99, also test99 and test40.',
     }),
   };
   const app = createApp({
@@ -187,13 +187,13 @@ test('synthetic label scrub: model echo of allowed and fenced codes stays fenced
   const base = await serve(app);
   try {
     const token = await paidToken(base, 'jjc', 'label-scrub@example.com');
-    await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market 40 1' }, { token });
+    await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market 40 99 1' }, { token });
     clockMs += 61_000;
-    const r = await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market 40 1' }, { token });
+    const r = await post(base, '/api/board-chat', { message: 'Arsenal Chelsea goal market 40 99 1' }, { token });
     assert.equal(r.status, 200);
     assert.equal(r.body.route, 'model');
     const whole = JSON.stringify(r.body);
-    assert.ok(!/LUCKY1/i.test(whole), 'fenced code leaked through a model echo, any case');
+    assert.ok(!/TEST99/i.test(whole), 'fenced code leaked through a model echo, any case');
     assert.match(whole, /TEST40/, 'entitled code survives');
     assert.match(whole, /Synthetic fixture codes.*Not real booking codes, not bookable/,
       'a synthetic code on any reply surface carries the label');
@@ -221,7 +221,7 @@ test('synthetic label: Feeling Lucky alone on an empty-slip board is still label
     clockMs += 11_000;
     const r = await post(base, '/api/board-chat', { message: 'show me today code' }, { token });
     assert.equal(r.status, 200);
-    assert.match(r.body.reply, /LUCKY1/);
+    assert.match(r.body.reply, /TEST99/);
     assert.match(r.body.reply, /Synthetic fixture codes.*Not real booking codes, not bookable/,
       'lucky code shipped without the synthetic label');
   } finally { await close(app); }
@@ -309,11 +309,11 @@ test('error leak: billing and provider failures return a generic error only', as
     env: envOn(path),
     boardChatDeps: deps({
       billing: {
-        check: async () => { throw new Error('billing exploded TEST40 LUCKY1 secret-value'); },
+        check: async () => { throw new Error('billing exploded TEST40 TEST99 secret-value'); },
       },
       providers: {
         gemini: async () => { throw new Error('provider exploded TEST40 secret-value'); },
-        deepseek: async () => { throw new Error('fallback exploded LUCKY1 secret-value'); },
+        deepseek: async () => { throw new Error('fallback exploded TEST99 secret-value'); },
       },
     }),
   });
@@ -323,7 +323,7 @@ test('error leak: billing and provider failures return a generic error only', as
     const r = await post(base, '/api/board-chat', { message: 'show me today code' }, { token });
     assert.equal(r.status, 500);
     assert.deepEqual(r.body, { error: 'server_error' });
-    assert.ok(!/TEST40|LUCKY1|secret-value|exploded/i.test(JSON.stringify(r.body)));
+    assert.ok(!/TEST40|TEST99|secret-value|exploded/i.test(JSON.stringify(r.body)));
   } finally { await close(app); }
 });
 

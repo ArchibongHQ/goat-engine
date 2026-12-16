@@ -19,7 +19,7 @@ const fixture = JSON.parse(readFileSync(
 ));
 const board = boardFromCodes(fixture, {
   selections: [{ fixtureId: 'sr:1', home: 'Arsenal', away: 'Chelsea', market: 'Over 2.5 Goals', pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals', rationale: 'Both sides score freely.', labels: [] }],
-  feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' },
+  feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
 });
 const kp = generateKeyPairSync('ed25519');
 const pem = (k, t) => k.export({ type: t, format: 'pem' });
@@ -37,7 +37,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'goat-call-site-'));
 const envOn = (path) => ({ GOAT_BOARD_CHAT_ENABLED: '1', [SEQUENCE_STORE_PATH_ENV]: path });
 // Fixture codes are synthetic (TEST40, TEST01) and must stay labelled
 // as such; the old real codes must never appear in any reply.
-const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
+const CODES = ['TEST40', 'TEST01', 'TEST99'];
 // Split so this guard never re-commits the real codes it bans.
 const REAL_CODES = ['KA5' + 'KXH', 'HVU' + '50T'];
 
@@ -132,7 +132,7 @@ test('flag on: Free Trial gets no codes, entitled tier does, body tier cannot sp
     for (const code of REAL_CODES) {
       assert.ok(!paid.body.reply.includes(code), `real code ${code} must never ship in a fixture reply`);
     }
-    assert.ok(!paid.body.reply.includes('LUCKY1'), 'Feeling Lucky stays off JJC');
+    assert.ok(!paid.body.reply.includes('TEST99'), 'Feeling Lucky stays off JJC');
   } finally {
     await new Promise((r) => app.close(r));
   }

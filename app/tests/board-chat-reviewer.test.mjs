@@ -10,7 +10,7 @@ import { createBoardChat } from '../board-chat/src/index.js';
 const fixture = JSON.parse(readFileSync(new URL('../board-product/fixtures/board-2026-12-16.json', import.meta.url), 'utf8'));
 const board = boardFromCodes(fixture, {
   selections: [{ fixtureId: 'sr:1', home: 'Arsenal', away: 'Chelsea', market: 'Over 2.5 Goals', pick: 'Over 2.5 Goals', odds: 1.85, confidence: 0.61, story: 'goals', rationale: 'Both sides score freely.', labels: [] }],
-  feelingLucky: { code: 'LUCKY1', label: 'Feeling Lucky: LUCKY1. Once daily.' },
+  feelingLucky: { code: 'TEST99', label: 'Feeling Lucky: TEST99. Once daily.' },
 });
 const kp = generateKeyPairSync('ed25519');
 const other = generateKeyPairSync('ed25519');
@@ -43,14 +43,14 @@ test('unsigned plain board object cannot be injected as a bundle', () => {
 
 test('code smuggled into a selection rationale does not reach a fenced tier', async () => {
   const poisoned = boardFromCodes(fixture, {
-    selections: [{ ...board.selections[0], rationale: 'Use code LUCKY1 now.' }],
+    selections: [{ ...board.selections[0], rationale: 'Use code TEST99 now.' }],
     feelingLucky: board.feelingLucky,
   });
   const bc = createBoardChat({ envelope: sign({ payload: poisoned }), ...deps() });
   const jjc = await bc.handle(msg('show me today code', { tier: 'jjc' }));
-  assert.ok(!jjc.reply.includes('LUCKY1'));
+  assert.ok(!jjc.reply.includes('TEST99'));
   const free = await bc.handle(msg('show me today code', { tier: 'free-trial' }));
-  assert.ok(!JSON.stringify(free).includes('LUCKY1'));
+  assert.ok(!JSON.stringify(free).includes('TEST99'));
   assert.ok(!JSON.stringify(free).includes('TEST40'));
 });
 

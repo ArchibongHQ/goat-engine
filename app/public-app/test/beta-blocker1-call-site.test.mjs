@@ -98,7 +98,8 @@ test('call site error leak: unknown tier detail never echoes back', async () => 
   const base = await serve(app);
   try {
     const r = await post(base, '/api/chat', { message: 'hi', tier: 'TEST40-secret-value' });
-    assert.ok(r.status >= 400, `expected a refusal, got ${r.status}`);
+    assert.equal(r.status, 400);
+    assert.deepEqual(r.body, { error: 'invalid_tier' });
     assert.ok(!/TEST40|secret-value|unknown tier/i.test(JSON.stringify(r.body)),
       `error detail leaked: ${JSON.stringify(r.body)}`);
   } finally { await close(app); }
