@@ -1,0 +1,9 @@
+{
+  "name": "@goat-ai/chat-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GOAT AI chat agent: billing first, template first, bundle numbers only, confirm before quota action.",
+  "exports": { ".": "./src/chat-agent.mjs" },
+  "scripts": { "test": "node --test ../tests/chat-agent.test.mjs ../tests/chat-agent-reviewer.test.mjs" }
+}
