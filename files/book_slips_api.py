@@ -104,6 +104,8 @@ import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from market_register import is_gg_no  # noqa: E402
+
 # F5c re-price + F13 lineup feed (guarded: the booker must keep
 # booking at live price if the modules are absent — fail open).
 try:
@@ -1427,6 +1429,11 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     """
     audit = {"market_bound": False, "bound_market_id": None,
              "resolve_how": None, "resolve_score": None}
+    # Last line of defence (Peter, 16 Dec 2026 13:24 WAT): a GG-No
+    # leg never binds, never substitutes a close match.
+    if is_gg_no(leg.get("market"), leg.get("outcome"),
+                leg.get("market_family") or leg.get("family")):
+        return None, "gg_no_banned", audit
     eid, how, score = resolve_event_id(leg, listing)
     audit["resolve_how"] = how
     audit["resolve_score"] = round(score, 3) if score else score

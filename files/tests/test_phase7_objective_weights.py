@@ -245,7 +245,7 @@ class ReportingOnlyTests(unittest.TestCase):
         _set_flag(FLAG2, False)
         v = {"eventId": "sr:match:999999999", "home": "A", "away": "B",
              "market": "1X2", "outcome": "Home",
-             "verdict": "SELECTION", "combined_score": combined,
+             "verdict": "SELECTION", "combined_score": combined, "ev_value": 1.0, "lb_ev": 0.0,
              "score_breakdown": dict(breakdown)}
         cands = [_cand("Over 2.5", "Yes", 3.0, 42.0, "totals"),
                  _cand("1X2", "Home", 1.0, 65.0, "match_result")]
@@ -291,7 +291,7 @@ class ReportingOnlyTests(unittest.TestCase):
         def verdict(combined, breakdown):
             return {"verdict": "SELECTION", "market": "Over 2.5",
                     "outcome": "Yes", "market_family": "totals",
-                    "value_edge": 5.0, "combined_score": combined,
+                    "value_edge": 5.0, "combined_score": combined, "ev_value": 1.0, "lb_ev": 0.0,
                     "score_breakdown": dict(breakdown),
                     "goal_verifier": {
                         "action": "KEEP",
@@ -358,9 +358,10 @@ class ReportingOnlyTests(unittest.TestCase):
 
 
 class FeelingLuckyTests(unittest.TestCase):
-    """Proof (c), Feeling Lucky: the combined-score >= 60 gate and
-    the combined-score rank tie-break are decisions by the score,
-    so both go away with the flag ON and stay with it OFF."""
+    """Proof (c), Feeling Lucky: the combined-score rank tie-break
+    goes away with the flag ON. The combined >= 55 gate itself
+    stays with the flag on or off (Peter approval 16 Dec 2026
+    supersedes the Phase 7 gate removal)."""
 
     def setUp(self):
         self._saved = os.environ.pop(FLAG7, None)
@@ -376,24 +377,21 @@ class FeelingLuckyTests(unittest.TestCase):
                 "league": "Test League", "market": "Over 2.5",
                 "outcome": "Yes", "market_family": "totals",
                 "odds": 1.9, "value_edge": edge, "confidence": conf,
-                "combined_score": combined,
+                "combined_score": combined, "ev_value": 1.0, "lb_ev": 0.0,
                 "kickoff_wat": "2026-12-10T20:00:00+00:00",
                 "goal_verifier": {
                     "action": "KEEP",
                     "evidence_audit": {"verdict": "SUPPORTED"}}}
 
-    def test_gate_removed_with_flag_on(self):
+    def test_combined_gate_stays_with_flag_on(self):
         cfg = {"global": {"eligibility": {}}}
         as_of = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
-        legs = [self._leg("Low", 59.0), self._leg("High", 61.0)]
-        _set_flag(FLAG7, False)
-        off_legs, off_ex = fl.select_legs(legs, cfg, as_of)
-        self.assertEqual([v["home"] for v in off_legs], ["High"])
-        self.assertEqual(off_ex.get("combined_below_60"), 1)
-        _set_flag(FLAG7, True)
-        on_legs, on_ex = fl.select_legs(legs, cfg, as_of)
-        self.assertEqual([v["home"] for v in on_legs], ["Low", "High"])
-        self.assertNotIn("combined_below_60", on_ex)
+        legs = [self._leg("Low", 54.0), self._leg("High", 56.0)]
+        for flag in (False, True):
+            _set_flag(FLAG7, flag)
+            got, ex = fl.select_legs(legs, cfg, as_of)
+            self.assertEqual([v["home"] for v in got], ["High"])
+            self.assertEqual(ex.get("combined_below_55"), 1)
 
     def test_tiebreak_removed_with_flag_on(self):
         # Equal edge and confidence, both past the gate: flag OFF
