@@ -70,14 +70,14 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <div class="grid" id="redeem"></div><div class="card"><h3>Streak ladder</h3><pre id="ladder"></pre></div></section>
 
 <section id="account"><h2>Account</h2>
-<p><small>Local beta account. Vendor accounts exist (Clerk, Neon, Paystack, Bachs); keys plug in at deploy. Until then this local placeholder runs the same flow: register, sign in, checkout, signed webhook, entitlement. No real money moves.</small></p>
+<p><small>Local beta account. Register, sign in, checkout in Paystack test mode, entitlement by signed webhook only. No real money moves in test mode. Remaining local placeholders are named in the vendor inventory with their removal gates.</small></p>
 <div class="card"><h3>Register or sign in</h3>
 <input id="email" type="email" placeholder="Email">
 <input id="password" type="password" placeholder="Password, 8+ characters">
 <label><input id="age18" type="checkbox" style="width:auto"> I am 18 or older</label><br>
 <button onclick="register()">Register</button> <button onclick="login()">Sign in</button> <button onclick="me()">My entitlement</button>
 <pre id="accountOut"></pre></div>
-<div class="card"><h3>Subscribe (local placeholder checkout)</h3>
+<div class="card"><h3>Subscribe (Paystack test mode when keys are wired)</h3>
 <select id="payTier"><option value="jjc">JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select>
 <select id="payDays"><option>1</option><option>7</option><option>30</option></select>
 <select id="payProvider"><option value="paystack">Paystack</option><option value="bachs">Bachs</option></select>
@@ -126,11 +126,12 @@ const d=r.body,m=d.subscription.meters;
 $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subscription.displayName,
 'Queries today: '+m.queries.used+' of '+m.queries.limit+' (resets '+m.queries.resetsAt+')',
 'Conversions today: '+m.conversions.used+' of '+m.conversions.limit,
-'Feeling Lucky: '+d.feelingLucky.note,
-'History: '+d.history.checkouts.length+' checkout(s)'].join('\n');
+'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
+'Feeling Lucky: '+(d.feelingLucky.available?d.feelingLucky.legs.length+' leg(s) @ '+d.feelingLucky.totalOdds+(d.feelingLucky.code?' code '+d.feelingLucky.code:' (code on paid plans)'):'none today'),
+'Telegram: '+(d.profile.telegram.linked?'linked':'not linked'),
+'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
-const b=await api('/api/board/slips',{headers:authHeaders()});
-const slips=(b.body.slips||[]).filter(s=>s.code);
+const slips=(d.slips||[]).filter(s=>s.code);
 $('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button></div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
 async function saveSettings(){const limit=$('dashLimit').value;
 const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit)})});

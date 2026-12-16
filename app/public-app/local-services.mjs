@@ -159,6 +159,19 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       db.save();
       return { ok: true, userId: user.id, telegramId: String(telegramId) };
     },
+    unlinkTelegram(userId) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return { ok: false, reason: 'user_not_found' };
+      const was = Boolean(user.telegramId);
+      user.telegramId = null;
+      db.audit('auth.telegram_unlinked', { userId }, now());
+      db.save();
+      return { ok: true, unlinked: was };
+    },
+    userByTelegramId(telegramId) {
+      const user = db.data.users.find((u) => u.telegramId && u.telegramId === String(telegramId));
+      return user && !user.paused && !user.excluded ? publicUser(user) : null;
+    },
     verify(token) {
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));

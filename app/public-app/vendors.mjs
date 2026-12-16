@@ -6,6 +6,7 @@
 // Decisions honoured: Gemini free Nigeria primary, DeepSeek fallback
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
+import { createHash, createHmac } from 'node:crypto';
 import { vendorStatus } from './local-services.mjs';
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
 
@@ -103,6 +104,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     payments: {
       async paystackInitialize({ email, amountMinor, reference, callbackUrl } = {}) {
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: `/pay/placeholder?reference=${reference}` });
+        if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
         const data = await call('https://api.paystack.co/transaction/initialize', {
           headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
           body: { email, amount: amountMinor, reference, callback_url: callbackUrl, currency: 'NGN' },
@@ -120,7 +122,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // with the account docs, placeholder until then even if key set
       // is avoided: configured mode posts to BACHS_API_URL when given.
       async bachsCheckout({ email, amountMinor, reference } = {}) {
-        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, checkoutUrl: `/pay/placeholder?reference=${reference}` });
+        if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
         const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
           headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
           body: { email, amount_minor: amountMinor, reference },
@@ -165,16 +167,39 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     },
 
     storage: {
-      // R2 is S3-compatible; signed requests plug in at deploy. Local
-      // mode records object metadata only, never file contents.
-      async putObject({ key, contentType = 'application/octet-stream', bytes = 0 } = {}) {
-        if (!env.R2_ACCESS_KEY_ID || !env.R2_ENDPOINT) { outbox.objects.push({ key, contentType, bytes }); return placeholder('r2', { key, stored: 'metadata-only' }); }
-        return { ok: false, mode: 'vendor', reason: 'r2_signing_at_deploy', key };
+      // R2 is S3-compatible: real SigV4 signed PUT when configured.
+      // Unconfigured records metadata only, never file contents.
+      async putObject({ key, body = '', contentType = 'application/octet-stream', bytes } = {}) {
+        const size = bytes ?? Buffer.byteLength(String(body));
+        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
+          outbox.objects.push({ key, contentType, bytes: size });
+          return placeholder('r2', { key, stored: 'metadata-only' });
+        }
+        const host = new URL(env.R2_ENDPOINT).host;
+        const path = `/${env.R2_BUCKET}/${String(key).split('/').map(encodeURIComponent).join('/')}`;
+        const now = new Date();
+        const amzDate = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
+        const date = amzDate.slice(0, 8);
+        const payloadHash = createHash('sha256').update(String(body)).digest('hex');
+        const canonical = ['PUT', path, '', `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`,
+          'host;x-amz-content-sha256;x-amz-date', payloadHash].join('\n');
+        const scope = `${date}/auto/s3/aws4_request`;
+        const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
+        const hmac = (k, v) => createHmac('sha256', k).update(v).digest();
+        const signingKey = hmac(hmac(hmac(hmac(`AWS4${env.R2_SECRET_ACCESS_KEY}`, date), 'auto'), 's3'), 'aws4_request');
+        const signature = createHmac('sha256', signingKey).update(toSign).digest('hex');
+        const res = await fetchImpl(`https://${host}${path}`, { method: 'PUT',
+          headers: { 'content-type': contentType, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate,
+            authorization: `AWS4-HMAC-SHA256 Credential=${env.R2_ACCESS_KEY_ID}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${signature}` },
+          body: String(body) });
+        if (!res.ok) throw new Error(`vendor_http_${res.status}`);
+        return { ok: true, mode: 'vendor', key, stored: 'r2', bytes: size };
       },
     },
 
     analytics: {
-      async track({ name, data = {} } = {}) {
+      async track({ name, data = {}, consent = false } = {}) {
+        if (consent !== true) return placeholder('umami', { tracked: false, reason: 'consent_required' });
         if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data }); return placeholder('umami', { tracked: true }); }
         await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
           body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data } },

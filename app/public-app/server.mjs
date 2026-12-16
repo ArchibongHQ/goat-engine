@@ -48,7 +48,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime() });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -156,6 +156,24 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = auth.redeemTelegramLink(body.token, body.telegramId);
         return json(res, r.ok ? 200 : 422, r);
       }
+      if (path === '/api/auth/telegram/unlink' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const r = auth.unlinkTelegram(user.id);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/telegram/parity' && req.method === 'GET') {
+        // Bot server-to-server only. Secret from env at deploy; the
+        // local placeholder secret never works in production.
+        const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (production ? null : 'local-placeholder-parity-secret');
+        if (!expected || req.headers['x-telegram-parity-secret'] !== expected) return json(res, 401, { error: 'parity_auth_required' });
+        const linked = auth.userByTelegramId(url.searchParams.get('telegramId') || '');
+        if (!linked) return json(res, 404, { error: 'telegram_not_linked' });
+        const d = dashboard.get(linked.id);
+        return json(res, 200, { userId: linked.id, profile: d.profile, subscription: d.subscription,
+          reports: { status: d.reports.status, date: d.reports.date, access: d.reports.access, counts: d.reports.counts },
+          slips: d.slips, feelingLucky: d.feelingLucky, history: d.history });
+      }
       if (path === '/api/auth/me') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
@@ -174,8 +192,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
-        // P0: simulate-success never exists in production.
-        if (production) return json(res, 404, { error: 'not_found' });
+        // Phase out placeholders: simulate-success never exists in
+        // production, nor once a real Paystack test key is wired.
+        // Then entitlement comes from the real signed test webhook.
+        if (production || env.PAYSTACK_SECRET_KEY) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.simulateProviderSuccess(body.reference);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
