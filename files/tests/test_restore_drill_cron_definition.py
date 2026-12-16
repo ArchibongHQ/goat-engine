@@ -88,8 +88,39 @@ class RestoreDrillCronDefinition(unittest.TestCase):
         for needle in [
             "manifest plus every part object that manifest lists",
             "goat-backup/goat_history.db.xz.part",
-            "outside that prefix",
+            "outside that approved set",
             "ask Peter again",
+        ]:
+            self.assertIn(needle, self.flat, needle)
+
+    def test_approval_set_includes_single_part_base_key(self):
+        # The base key sits outside the part prefix, so approval
+        # worded as prefix only would force a fresh ask on every
+        # single-part manifest and defeat that shape. The approved
+        # set is the manifest plus either the single-part base key
+        # or listed parts under the part prefix; anything outside
+        # that set needs a fresh ask. Gate and step 2 must agree.
+        for needle in [
+            "Approval covers the manifest plus either the "
+            "single-part base key or listed parts under that prefix",
+            "outside that approved set",
+            "ask Peter again",
+            "any key outside that approved set",
+        ]:
+            self.assertIn(needle, self.flat, needle)
+        self.assertNotIn(
+            "listed parts under that prefix only", self.flat)
+        self.assertNotIn("outside the approved prefix", self.flat)
+        self.assertNotIn("falls outside that prefix", self.flat)
+
+    def test_next_due_wording_names_saturday_wake_lag(self):
+        # The threshold date is not the drill date: the job wakes
+        # only on Saturdays, so the wake that drills can fall up
+        # to 6 days after the threshold date.
+        for needle in [
+            "next due threshold date",
+            "next Saturday wake",
+            "up to 6 days later",
         ]:
             self.assertIn(needle, self.flat, needle)
 

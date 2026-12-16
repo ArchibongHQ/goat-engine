@@ -52,9 +52,10 @@ so a plain 30 day threshold would skip the wake at age 28 and
 drill at age 35, past the 30 day limit. With the correction, a
 30 day cadence drills at age 28, and a 7 day cadence drills at
 age 7, exactly weekly. If not due, report one line (not due, last
-verified restore date, next due date as last pass date plus
-`restore_drill_every_days - 6` days) and stop. No approval ask,
-no download.
+verified restore date, next due threshold date as last pass date
+plus `restore_drill_every_days - 6` days, and the next Saturday
+wake on or after that date, which can fall up to 6 days later)
+and stop. No approval ask, no download.
 
 APPROVAL GATE: when due, stop and ask Peter for approval before
 any Cloudflare or R2 access. Name exactly what will be downloaded:
@@ -64,11 +65,13 @@ manifest lists, and nothing else. The manifest key is
 key must be either the base key `goat-backup/goat_history.db.xz`
 (the single-part case, step 2) or under the prefix
 `goat-backup/goat_history.db.xz.part` (`part000`, `part001`, and
-so on). Approval covers the manifest plus listed parts under
-that prefix only. After the manifest download, if any listed part
-key falls outside that prefix, stop before downloading any part
-and ask Peter again; the first approval never covers it. Do not
-download anything before that approval, do not mint upload
+so on). Approval covers the manifest plus either the
+single-part base key or listed parts under that prefix, and
+nothing else; that is the approved set. After the manifest
+download, if any listed part key falls outside that approved
+set, stop before downloading any part and ask Peter again; the
+first approval never covers it. Do not download anything before
+that approval, do not mint upload
 tokens, do not rotate the worker secret, and do not run
 backup_to_r2.py to fetch it; the download route is read only
 through the Cloudflare connector. If approval does not come
@@ -102,7 +105,9 @@ Drill steps, in order, after approval:
    the part size), or split, two or more parts whose keys are
    sequential from part000 with no gaps or duplicates. Reject a
    mixed base key and part keys list, a lone part000, and any key
-   outside the approved prefix. Validate that the part sizes sum
+   outside that approved set. A key outside that approved set
+   also needs a fresh approval ask before any part download, per
+   the approval gate. Validate that the part sizes sum
    to the whole-file size. Any mismatch fails the drill before
    parts download.
 3. Disk check: free space on the work dir filesystem must exceed
