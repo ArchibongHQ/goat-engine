@@ -30,7 +30,8 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
   return {
     date: codesJson.date, generatedAt: codesJson.generated_at_utc ?? null,
     categories, selections: structuredClone(selections),
-    feelingLucky, earlyReport: earlyReport ?? { date: codesJson.date, note: 'Early report: first look before the full board.' },
+    feelingLucky: structuredClone(feelingLucky),
+    earlyReport: structuredClone(earlyReport ?? { date: codesJson.date, note: 'Early report: first look before the full board.' }),
   };
 }
 
@@ -82,6 +83,12 @@ export function createBundleConsumer({ keyring }) {
 
 const TIERS = ['free-trial', 'jjc', 'obong-owo', 'odogwu'];
 
+// Fence by allowlist: a selection may carry slip or code fields upstream,
+// and those must never ride into a tier view nested inside the pick.
+const SELECTION_FIELDS = ['fixtureId', 'home', 'away', 'market', 'pick', 'odds', 'confidence', 'rationale', 'labels'];
+const publicSelection = (s) => s == null ? null
+  : Object.fromEntries(SELECTION_FIELDS.filter((f) => f in s).map((f) => [f, structuredClone(s[f])]));
+
 // Q69 per-tier read model, precomputed shape. Fencing is by construction:
 // fields a tier may not see are never added to its object.
 export function tierReadModel(board, tier, { now = new Date().toISOString() } = {}) {
@@ -96,17 +103,17 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
   };
   if (tier === 'free-trial') {
     // D22: one queued pick, no slips, no codes, no chat surface.
-    return { ...base, pick: board.selections[0] ? structuredClone(board.selections[0]) : null,
+    return { ...base, pick: publicSelection(board.selections[0]),
       pickLabel: board.selections[0] ? 'Your Free Trial pick for today.' : 'No pick qualified today. Nothing invented.',
       slips: [] };
   }
   const rm = { ...base, categories: structuredClone(board.categories),
     slips: board.categories.filter((c) => c.code).map((c) => ({ name: c.name, code: c.code, legs: c.legs, label: c.label })),
-    selections: structuredClone(board.selections),
+    selections: board.selections.map(publicSelection),
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;
-  rm.feelingLucky = board.feelingLucky ?? { code: null, label: 'Feeling Lucky: no code issued on this board. Once daily, never invented.' };
-  rm.specialist = { categories: board.categories.filter((c) => ['Defensible 10', 'Match result 10', 'Halves 10', 'xG 10'].includes(c.name)) };
+  rm.feelingLucky = structuredClone(board.feelingLucky ?? { code: null, label: 'Feeling Lucky: no code issued on this board. Once daily, never invented.' });
+  rm.specialist = { categories: structuredClone(board.categories.filter((c) => ['Defensible 10', 'Match result 10', 'Halves 10', 'xG 10'].includes(c.name))) };
   if (tier === 'odogwu') {
     rm.earlyReport = structuredClone(board.earlyReport);
     rm.corners = { label: 'Corners: shadow only, flag OFF. Promotion gated on scored days.', code: null };
@@ -182,22 +189,41 @@ export function rewardsView(ledger, userId, { at = Date.now() } = {}) {
 // attempt, and keeps live calls behind a kill switch that defaults off.
 export function createConversionAudit({ service, liveCallsEnabled = false }) {
   const records = [];
+  const carriesCredentials = (value) => {
+    if (!value || typeof value !== 'object') return false;
+    return Object.entries(value).some(([key, nested]) =>
+      /credential|password|session|secret|token/i.test(key) || carriesCredentials(nested));
+  };
   return {
-    records,
+    // Callers get copies: the stored audit trail cannot be edited or
+    // deleted through a returned reference.
+    get records() { return structuredClone(records); },
     async convert(request) {
-      if (request && ('credentials' in request || 'password' in request || 'session' in request))
+      if (carriesCredentials(request))
         throw new Error('conversion requests must never carry credentials');
       const started = Date.now();
-      const out = await service.convert(request);
+      let out;
+      try {
+        out = await service.convert(request);
+      } catch (error) {
+        records.push({
+          source: request?.sourceBookmaker ?? null, target: request?.targetBookmaker ?? null,
+          status: 'error', legs: [], oddsMove: null, oddsMoveNote: 'Not measured in mock sandbox.',
+          durationMs: Date.now() - started, quotaCharged: null,
+          liveCalls: liveCallsEnabled ? 'enabled' : 'gated-mock-only',
+          attestation: 'No credential custody: logged-out only, no external MCP in subscriber path.',
+        });
+        throw error;
+      }
       const audit = {
-        source: request.sourceBookmaker, target: request.targetBookmaker,
-        legs: out.legs.map((l) => ({ fixtureId: l.fixtureId, ok: l.ok, flags: l.flags })),
+        source: request.sourceBookmaker, target: request.targetBookmaker, status: 'ok',
+        legs: out.legs.map((l) => ({ fixtureId: l.fixtureId, ok: l.ok, flags: structuredClone(l.flags) })),
         oddsMove: null, oddsMoveNote: 'Not measured in mock sandbox.',
         durationMs: Date.now() - started, quotaCharged: out.quotaCharged,
         liveCalls: liveCallsEnabled ? 'enabled' : 'gated-mock-only',
         attestation: 'No credential custody: logged-out only, no external MCP in subscriber path.',
       };
-      records.push(audit);
+      records.push(structuredClone(audit));
       return { ...out, audit };
     },
   };
@@ -216,13 +242,14 @@ export function telegramParity({ board, secretToken, killSwitch = { enabled: fal
       if (seen.has(update?.update_id)) return { status: 200, deduped: true, reply: null };
       seen.add(update?.update_id);
       const text = String(update?.message?.text ?? '').trim();
-      const rm = tierReadModel(board, tier, { now: now ?? `${board.date}T08:00:00Z` });
+      const rm = tierReadModel(board, tier, { now });
+      const stalePrefix = rm.freshness.state === 'stale' ? `${rm.freshness.label}\n` : '';
       let reply;
-      if (text.startsWith('/slips')) reply = rm.slips.length
+      if (text.startsWith('/slips')) reply = stalePrefix + (rm.slips.length
         ? rm.slips.map((s) => `${s.name}: ${s.code} (${s.legs} legs)`).join('\n')
-        : 'No slip codes on your tier today. Clean categories ship empty, never padded.';
+        : 'No slip codes on your tier today. Clean categories ship empty, never padded.');
       else if (text.startsWith('/today')) reply = `${rm.freshness.label} ${rm.pick ? `Pick: ${rm.pick.pick}.` : `${rm.slips.length} booked slip(s).`}`;
-      else if (text.startsWith('/lucky')) reply = rm.feelingLucky?.label ?? 'Feeling Lucky is not on your tier.';
+      else if (text.startsWith('/lucky')) reply = stalePrefix + (rm.feelingLucky?.label ?? 'Feeling Lucky is not on your tier.');
       else reply = 'Commands: /today, /slips, /lucky. 18+ only. Analysis is not a promise of winnings.';
       return { status: 200, deduped: false, reply, confirmCard: text.startsWith('/convert') ? 'Quota is charged on any attempt, including failed or partial. Confirm before converting.' : null };
     },

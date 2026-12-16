@@ -8,14 +8,30 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const CODE = /(?<![A-Z0-9_])(?=[A-Z0-9]{6}(?![A-Z0-9_]))(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}/g;
+// Underscore is a wrapper, not a boundary: slip_CODE_today still leaks.
+// A split code (three chars, separator, three chars) counts only when both halves mix letters
+// and digits, which keeps queue ids and dates out.
+const CODE = /(?<![A-Z0-9])(?=[A-Z0-9]{6}(?![A-Z0-9]))(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]{6}/g;
+const SPLIT = /(?<![A-Z0-9_])([A-Z0-9]{3})[-. _]([A-Z0-9]{3})(?![A-Z0-9_])/g;
 const ALLOWED = /^(TEST[0-9]{2}|ABC123|SHA256|SHA512)$/;
+const mixed = (s) => /[A-Z]/.test(s) && /[0-9]/.test(s);
+
+// Undo the cheap encodings before scanning: zero-width joiners and
+// numeric HTML entities. The code value itself is never reported.
+const normalize = (line) => line
+  .replace(/[\u200b-\u200d\ufeff]/g, '')
+  .replace(/&#(x[0-9a-fA-F]+|[0-9]+);/g, (_, n) =>
+    String.fromCodePoint(n[0] === 'x' ? parseInt(n.slice(1), 16) : Number(n)));
 
 export function findBookingCodes(text) {
   const hits = [];
   text.split('\n').forEach((line, i) => {
-    for (const m of line.matchAll(CODE)) {
+    const clean = normalize(line);
+    for (const m of clean.matchAll(CODE)) {
       if (!ALLOWED.test(m[0])) hits.push({ line: i + 1 });
+    }
+    for (const m of clean.matchAll(SPLIT)) {
+      if (mixed(m[1]) && mixed(m[2]) && !ALLOWED.test(m[1] + m[2])) hits.push({ line: i + 1 });
     }
   });
   return hits;
@@ -24,7 +40,7 @@ export function findBookingCodes(text) {
 const inScope = (root, file) => {
   const parts = relative(root, file).split(sep);
   return parts.includes('fixtures') || parts[0] === 'tests'
-    || parts[0] === 'board-product' || parts.at(-1) === 'README.md';
+    || parts[0] === 'board-product' || parts.at(-1).startsWith('README');
 };
 
 export function scanApp(root) {
@@ -34,7 +50,7 @@ export function scanApp(root) {
       if (e === 'node_modules') continue;
       const p = join(dir, e);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(js|mjs|json|md|txt|yml|yaml)$/.test(e) && inScope(root, p)) {
+      else if (/\.(js|mjs|json|md|txt|yml|yaml|ts|tsx|jsx|html|csv|xml)$/.test(e) && inScope(root, p)) {
         for (const h of findBookingCodes(readFileSync(p, 'utf8'))) hits.push({ file: p, line: h.line });
       }
     }

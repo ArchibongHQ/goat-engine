@@ -215,8 +215,9 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
     submit(input) {
       const submittedAt = now();
       const day = periodKeys(submittedAt).day;
-      const mineToday = typeof input?.userId === 'string'
-        ? [...entries.values()].filter((e) => e.userId === input.userId && e.periods.day === day)
+      const userId = typeof input?.userId === 'string' ? input.userId.trim() : input?.userId;
+      const mineToday = typeof userId === 'string'
+        ? [...entries.values()].filter((e) => e.userId === userId && e.periods.day === day)
         : [];
       const check = validateSubmission(input, {
         submittedAt,
@@ -226,7 +227,7 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
       if (!check.ok) return { ok: false, errors: check.errors };
       const entry = {
         id: nextId(),
-        userId: input.userId, tier: check.tier, practice: check.practice,
+        userId, tier: check.tier, practice: check.practice,
         legs: input.legs.map((leg) => ({
           eventId: String(leg.eventId), selection: leg.selection, odds: leg.odds,
           kickoffAt: new Date(leg.kickoffAt).toISOString(),
