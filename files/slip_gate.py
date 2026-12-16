@@ -75,8 +75,7 @@ def _family_name(leg):
     # A missing family is one shared "unknown" family for cap
     # purposes: unrecorded legs must not evade the family cap by
     # each counting as no family at all.
-    return str((leg or {}).get("market_family")
-               or (leg or {}).get("family") or "unknown")
+    return str((leg or {}).get("market_family") or (leg or {}).get("family") or "unknown").strip().lower()
 
 
 def _leg_outcome(leg):

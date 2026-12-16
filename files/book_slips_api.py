@@ -1117,12 +1117,11 @@ def backfill_pool_for_category(category, verdicts, cfg,
         gated = []
         for leg in pool:
             verdict = by_id.get(str(leg.get("eventId") or ""))
-            if verdict is None:
-                continue  # orphan: parity unverifiable, never pool
+            if verdict is None or verdict.get("verdict") != "SELECTION":
+                continue  # orphan/NO_BET: never pool
             if not _parity_mod.is_verdict_leg(leg, verdict) or \
                     _parity_mod.parity_required(leg):
-                if not (leg.get("parity") or {}).get("ok"):
-                    _parity_mod.stamp_parity(leg, verdict)
+                _parity_mod.stamp_parity(leg, verdict)
                 if not (leg.get("parity") or {}).get("ok"):
                     continue
             _parity_mod.ensure_lb_fields(leg)
@@ -1147,7 +1146,7 @@ def backfill_pool_for_category(category, verdicts, cfg,
 
 def require_slip_gate():
     """Refuse booking when the post-backfill gate is absent."""
-    if _slip_gate_mod is None:
+    if _slip_gate_mod is None or _parity_mod is None:
         raise RuntimeError(
             "slip_gate module absent -- booking refused; sync the "
             "gate modules (gate_modules_manifest.json) into the run "
@@ -1186,8 +1185,7 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
     kept, removed, record = _slip_gate_mod.enforce_post_backfill(
         category, pairs, requested, cfg)
     drops = [_gate_drop(leg, reason, name) for leg, reason in removed]
-    if category == _slip_gate_mod.OVERLAP_SLIP and \
-            others_by_category:
+    if others_by_category and (category == _slip_gate_mod.OVERLAP_SLIP or _slip_gate_mod.OVERLAP_SLIP in others_by_category):
         by_category = dict(others_by_category)
         by_category[category] = kept
         kept2, removed2 = _slip_gate_mod.enforce_overlap(
@@ -1201,6 +1199,8 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
                     category, kept2, requested, cfg)
             drops.extend(_gate_drop(leg, reason, name)
                          for leg, reason in removed3)
+    if not record.get("ok"):
+        drops.extend(_gate_drop(leg, "mint_gate_not_ok", name) for leg,_ in kept); kept=[]
     if drops:
         record = dict(record)
         record["mint_gate_removed"] = len(drops)
