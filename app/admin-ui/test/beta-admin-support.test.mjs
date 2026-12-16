@@ -13,7 +13,7 @@ import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(seed = {}, now) {
-  const server = createApp({ seed, ...(now ? { now } : {}) });
+  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...(now ? { now } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {

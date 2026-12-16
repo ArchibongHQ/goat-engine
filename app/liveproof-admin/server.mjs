@@ -19,8 +19,8 @@ import {
 const AUTH_EXEMPT = new Set(['/api/auth/login', '/api/auth/step-up', '/api/auth/logout']);
 const tokenKey = (token) => createHash('sha256').update(String(token || '')).digest('hex');
 
-export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), port = 0, flagMeta = {} } = {}) {
-  const upstream = createApp({ seed, now });
+export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), port = 0, flagMeta = {}, env = process.env } = {}) {
+  const upstream = createApp({ seed, now, env });
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const steppedUpAt = new Map(); // token hash -> epoch ms, never the raw token

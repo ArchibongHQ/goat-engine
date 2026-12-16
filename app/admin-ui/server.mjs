@@ -23,10 +23,10 @@ const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 // Local placeholder accounts. One per role so every gate can be exercised.
-// The password is a labelled local placeholder, overridable by env, and must
-// never be used outside a local machine. Deploy replaces this with the real
-// auth provider plus role claims and a private network.
-const LOCAL_PASSWORD = process.env.ADMIN_UI_LOCAL_PASSWORD || 'local-admin-placeholder';
+// The password comes from ADMIN_UI_LOCAL_PASSWORD only: no fallback value
+// exists in code, page, docs or logs, and boot fails closed without it.
+// Deploy replaces this with the real auth provider plus role claims and a
+// private network.
 const ACCOUNTS = Object.fromEntries(ROLES.map((role) => [role, { id: `local-${role}`, username: role, role }]));
 
 // Tier catalogue as decided for the beta. Counts start at zero because the
@@ -236,7 +236,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   Object.defineProperty(state, 'audit', { get: () => auditLog.entries() });
   const sessions = new Map();
   const loginFailures = new Map(); // ip -> count, local lockout shape
-  const password = env.ADMIN_UI_LOCAL_PASSWORD || LOCAL_PASSWORD;
+  const password = env.ADMIN_UI_LOCAL_PASSWORD;
+  if (!password) throw new Error('ADMIN_UI_LOCAL_PASSWORD is required: set it in the local environment before starting the admin UI');
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {
@@ -952,6 +953,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8789);
   createApp().listen(port, '127.0.0.1', () => {
     console.log(`GOAT AI admin UI (local placeholder) at http://127.0.0.1:${port}`);
-    console.log('Local placeholder accounts: viewer, operator, admin. Password: local-admin-placeholder (or ADMIN_UI_LOCAL_PASSWORD).');
+    console.log('Local placeholder accounts: viewer, operator, admin. Password comes from ADMIN_UI_LOCAL_PASSWORD.');
   });
 }

@@ -51,3 +51,37 @@ test('health buildId falls back to GIT_SHA, then honest local-unversioned', asyn
     });
   }
 });
+
+test('admin refuses to start without ADMIN_UI_LOCAL_PASSWORD in any mode', async () => {
+  const admin = await import('../admin-ui/server.mjs');
+  for (const env of [{}, { NODE_ENV: 'production' }, { ADMIN_UI_LOCAL_PASSWORD: '' }]) {
+    assert.throws(() => admin.createApp({ env }), /ADMIN_UI_LOCAL_PASSWORD is required/);
+  }
+});
+
+test('admin source, page and README carry no placeholder password', () => {
+  for (const rel of ['../admin-ui/server.mjs', '../admin-ui/index.html', '../admin-ui/README.md']) {
+    const text = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(!text.includes('local-admin-placeholder'), rel);
+  }
+});
+
+test('admin boot log never prints the password value', async () => {
+  const secret = 'boot-log-secret-value';
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: new URL('../admin-ui/', import.meta.url),
+    env: { ...process.env, PORT: '0', ADMIN_UI_LOCAL_PASSWORD: secret },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  try {
+    await new Promise((r) => setTimeout(r, 800));
+    assert.ok(out.includes('ADMIN_UI_LOCAL_PASSWORD'), out);
+    assert.ok(!out.includes(secret), 'password value in boot log');
+    assert.ok(!out.includes('local-admin-placeholder'), 'placeholder in boot log');
+  } finally {
+    child.kill();
+  }
+});
