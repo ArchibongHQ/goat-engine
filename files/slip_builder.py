@@ -4992,8 +4992,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         _cat = cats[name]
         _build = _cat.get("build") or {}
         # Slice 2, softened 16 Dec: clean slips exclude legs
-        # failing the clean gate (point EV not positive, or
-        # push-corrected lb_ev below -0.10, or lb_ev missing);
+        # failing the clean gate (push-corrected lb_ev below
+        # -0.218, or lb_ev missing; Peter, 16 Dec 09:15 WAT);
         # Lottery (and the already-booked Overnight record) keep
         # them labelled on the slip face. Non-verdict legs without
         # a passing parity record never ship on any slip.
@@ -5041,10 +5041,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     % _parity_removed)
             if _lb_removed:
                 notes.append(
-                    "clean-slip gate: %d leg(s) excluded (point "
-                    "EV not positive, or push-corrected lb_ev "
-                    "below -0.10, or lb_ev missing); ships short, "
-                    "never padded" % len(_lb_removed))
+                    "clean-slip gate: %d leg(s) excluded "
+                    "(push-corrected lb_ev below -0.218, or lb_ev "
+                    "missing); ships short, never padded"
+                    % len(_lb_removed))
             if _label:
                 notes.append(_label)
             # Removing lb_ev legs can push halves share over the

@@ -1152,8 +1152,8 @@ def backfill_pool_for_category(category, verdicts, cfg,
         return []
     # Slice 2 parity: non-verdict candidates must carry a passing
     # parity record; clean categories drop legs failing the clean
-    # gate (point EV not positive, or push-corrected lb_ev below
-    # -0.10, or lb_ev missing; Peter, 16 Dec 2026).
+    # gate (push-corrected lb_ev below -0.218, or lb_ev missing;
+    # Peter, 16 Dec 2026 09:15 WAT).
     if _parity_mod is not None:
         by_id = {str(v.get("eventId")): v for v in verdicts
                  if isinstance(v, dict)}

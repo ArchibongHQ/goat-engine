@@ -63,9 +63,7 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": 70.0, "combined_score": combined,
         "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
-        # ev_value on the c_hat basis (16 Dec soften: clean
-        # eligibility requires point EV positive; real verdicts
-        # always carry the stamp).
+        # ev_value on the c_hat basis, as real verdicts carry.
         "ev_value": round(92.0 * odds - 100.0, 1), "implied_prob": 100.0 / odds,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
@@ -312,18 +310,18 @@ class TestXgSlipProof(unittest.TestCase):
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
         self.assertEqual(len(with_xg), 77,
                          "5 Dec board: 77 eligible legs carry xG")
-        # Clean rule softened 16 Dec 2026 (Peter option 2): xG 10
+        # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT): xG 10
         # is a clean slip, so legs failing the clean gate are
         # excluded and the legacy board ships short, never padded.
-        # Every shipped leg still carries xG, point EV positive
-        # and push-corrected lb_ev >= -0.10.
+        # Every shipped leg still carries xG and push-corrected
+        # lb_ev >= -0.218. Point EV does not gate.
         self.assertLessEqual(len(xg_slip["legs"]), 9)
         for v in xg_slip["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
-            self.assertGreater(v.get("ev_value") or 0, 0)
             self.assertGreaterEqual(
-                (v.get("lb_ev") or 0) + (v.get("p_push") or 0),
-                -0.10)
+                (v.get("lb_ev") or 0)
+                + (v.get("p_push") or v.get("p_draw") or 0),
+                -0.218)
         if len(xg_slip["legs"]) < 9:
             self.assertTrue(any(
                 "clean-slip gate" in n

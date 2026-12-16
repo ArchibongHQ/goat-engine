@@ -66,9 +66,7 @@ def mk(i, edge=5.0, combined=60.0, odds=1.50, early=False,
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": 70.0, "combined_score": combined,
         "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
-        # ev_value on the c_hat basis (16 Dec soften: clean
-        # eligibility requires point EV positive; real verdicts
-        # always carry the stamp).
+        # ev_value on the c_hat basis, as real verdicts carry.
         "ev_value": round(92.0 * odds - 100.0, 1), "implied_prob": 100.0 / odds,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
@@ -360,14 +358,14 @@ class TestNoCapNoQuota(unittest.TestCase):
         _notes = " ".join(out["defensible_10"].get("notes") or [])
         if "clean-slip gate" in _notes or \
                 "halves cap after clean gate" in _notes:
-            # Clean rule softened 16 Dec 2026 (Peter option 2):
+            # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT):
             # clean slips exclude legs failing the clean gate;
             # legacy boards ship short rather than padded.
             self.assertLessEqual(len(_def), len(_keep))
             self.assertTrue(all(
-                (v.get("ev_value") or 0) > 0
-                and (v.get("lb_ev") or 0)
-                + (v.get("p_push") or 0) >= -0.10 for v in _def))
+                (v.get("lb_ev") or 0)
+                + (v.get("p_push") or v.get("p_draw") or 0)
+                >= -0.218 for v in _def))
         elif "books short rather than over cap" in _notes:
             self.assertEqual(len(_def), len(_keep) - 1)
             _hc = sum(1 for v in _def
@@ -382,13 +380,13 @@ class TestNoCapNoQuota(unittest.TestCase):
         self.assertTrue({v["eventId"] for v in _def}
                         <= {v["eventId"] for v in eligible})
         _top = out["top_5"]["legs"]
-        # Clean gate (softened 16 Dec 2026): top_5 ships only
-        # point-EV-positive legs with push-corrected lb_ev
-        # >= -0.10, short rather than padded.
+        # Clean gate (16 Dec 09:15 WAT): top_5 ships only legs
+        # with push-corrected lb_ev >= -0.218, short rather than
+        # padded. Point EV does not gate.
         self.assertLessEqual(len(_top), 5)
-        self.assertTrue(all((v.get("ev_value") or 0) > 0
-                            and (v.get("lb_ev") or 0)
-                            + (v.get("p_push") or 0) >= -0.10
+        self.assertTrue(all((v.get("lb_ev") or 0)
+                            + (v.get("p_push") or v.get("p_draw")
+                               or 0) >= -0.218
                             for v in _top))
         self.assertLessEqual(slip_builder.halves_share(_top), 0.6)
         self.assertTrue({v["eventId"] for v in _top}
@@ -440,14 +438,14 @@ class TestNoCapNoQuota(unittest.TestCase):
         _notes = " ".join(out["defensible_10"].get("notes") or [])
         if "clean-slip gate" in _notes or \
                 "halves cap after clean gate" in _notes:
-            # Clean rule softened 16 Dec 2026 (Peter option 2):
+            # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT):
             # clean slips exclude legs failing the clean gate;
             # legacy boards ship short rather than padded.
             self.assertLessEqual(len(_def), len(_keep))
             self.assertTrue(all(
-                (v.get("ev_value") or 0) > 0
-                and (v.get("lb_ev") or 0)
-                + (v.get("p_push") or 0) >= -0.10 for v in _def))
+                (v.get("lb_ev") or 0)
+                + (v.get("p_push") or v.get("p_draw") or 0)
+                >= -0.218 for v in _def))
         elif "books short rather than over cap" in _notes:
             self.assertEqual(len(_def), len(_keep) - 1)
             _hc = sum(1 for v in _def

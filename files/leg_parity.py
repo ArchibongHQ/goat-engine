@@ -21,23 +21,34 @@ selection must carry a parity record proving, for THAT leg:
 - evidence clears the floor (SUPPORTED or WEAKLY_SUPPORTED;
   UNVERIFIABLE / NOT_SUPPORTED / missing fails parity).
 
-Clean-slip rule (Peter, 15 Dec 2026; softened 16 Dec 2026,
-option 2): a leg may sit on a clean slip only when its point EV
-is positive (stamped ev_value, push-aware; missing ev_value is
-excluded) AND its push-corrected lower-bound EV is at least
--0.10. Push-corrected means lb_chance * odds + p_push - 1, the
-same basis as ev_value, because the stamped lb_ev omits the push
-(refund) probability; where no push chance is recorded the
-stamped lb_ev stands. A leg negative on point EV stays
-Lottery-only and labelled whatever its lb_ev, and a missing
-lb_ev is excluded (unverifiable is not clean). The lb_ev stamp
-itself and all ranking keys are unchanged; only clean-slip
-eligibility softened. The Lottery ticket alone keeps excluded
-legs, labelled on its face as negative lb_ev with no edge
-claimed. The one other exception is the Overnight slip when it
-is the already-booked early-pass record: its legs cannot be
-unbooked, so they ship labelled, never as clean. A face label
-on any other slip does not make an excluded leg acceptable.
+Clean-slip rule (Peter, 15 Dec 2026; floor set 16 Dec 2026
+09:15 WAT, superseding the same-morning option 2): a leg may
+sit on a clean slip when its push-corrected lower-bound EV is
+at least -0.218, the full range of the 15 Dec winning
+Defensible 10 legs (-3.5% to -21.8%), ranked cleanest-first by
+the existing ranking keys. Below -0.218 a leg is Lottery-only
+and labelled. There is no point-EV requirement in the clean
+test: the slip builder is a filler, not a second engine, and
+point EV stays a ranking and label input only. Push-corrected
+means stamped lb_ev + p_push, the same basis as ev_value,
+because the stamped lb_ev omits the push (refund) probability;
+where no push chance is recorded the stamped lb_ev stands.
+The boundary is exact on the corrected value: -0.218 admitted,
+below excluded. On the 16 Dec verdicts the raw floor admits
+44 of 125 selections and the push-corrected floor admits 78;
+the corrected basis is used because the push omission is a
+basis bug, not caution. It is not recomputed as
+lb_chance * odds + p_push - 1: on some legs the recorded
+lb_chance is inconsistent with the stamped lb_ev, and that
+formula would double count (evidence slice E, 16 Dec). A
+missing lb_ev is excluded (unverifiable is not clean). The
+lb_ev stamp itself and all ranking keys are unchanged. The
+Lottery ticket alone keeps excluded legs, labelled on its
+face as negative lb_ev with no edge claimed. The one other
+exception is the Overnight slip when it is the already-booked
+early-pass record: its legs cannot be unbooked, so they ship
+labelled, never as clean. A face label on any other slip does
+not make an excluded leg acceptable.
 
 Pure module, no I/O: slip_builder, book_slips_api, slip_gate and
 validate_board all judge the same legs by the same rules.
@@ -181,9 +192,9 @@ def ensure_lb_fields(leg, odds=None):
     shortened at booking (Peterborough 2.25 analysed, 2.10 bound)
     must not ship on the analysed number. ev_value reprices at
     the same price in the same place (16 Dec soften): the clean
-    gate reads point EV, so a stale analysed ev_value at bound
-    odds would admit a leg whose point EV the bound price has
-    already turned negative."""
+    ranking reads point EV, so a stale analysed ev_value at bound
+    odds would ship on a point EV the bound price has already
+    turned negative (ranking and labels read ev_value)."""
     if odds is None and _num(leg.get("lb_ev")) is not None:
         return leg
     scored = compute_lb(leg, odds=odds)
@@ -207,8 +218,9 @@ def ensure_lb_fields(leg, odds=None):
         chance = _pct(leg.get("confidence"))
     if leg.get("push_split_known") is False or chance is None \
             or not price:
-        # Point EV is unprovable on this basis; missing ev_value
-        # is excluded from clean slips, never assumed positive.
+        # Point EV is unprovable on this basis; ev_value stays
+        # missing rather than assumed, and probability-truth
+        # checks judge the shipped leg on it.
         leg["ev_value"] = None
     else:
         leg["ev_value"] = round(
@@ -351,7 +363,7 @@ def stamp_parity(leg, verdict, bound_odds=None):
     return record
 
 
-CLEAN_LB_FLOOR = -0.10  # push-corrected lb_ev floor (Peter, 16 Dec)
+CLEAN_LB_FLOOR = -0.218  # push-corrected lb_ev floor (Peter, 16 Dec 09:15 WAT)
 
 
 def _push_frac(leg):
@@ -383,11 +395,14 @@ def _push_frac(leg):
 def push_corrected_lb_ev(leg):
     """lb_ev on the ev_value basis, or None when lb_ev is missing.
 
-    lb_chance * odds + p_push - 1 where a push chance is recorded,
-    else the stamped lb_ev. Computed as stamped lb_ev + p_push:
-    the stamp already prices lb_chance at the current (possibly
-    bound) odds, while leg odds may still hold the analysed price
-    after a bound reprice, so the sum stays bound-correct."""
+    Stamped lb_ev + p_push where a push chance is recorded, else
+    the stamped lb_ev. Not lb_chance * odds + p_push - 1: the
+    recorded lb_chance is inconsistent with the stamped lb_ev on
+    some legs (that formula double counts), and after a bound
+    reprice leg odds may still hold the analysed price while the
+    stamp prices the bound odds, so the sum stays bound-correct.
+    Verified on the 16 Dec verdicts: the raw -0.218 floor admits
+    44 of 125 selections, the push-corrected floor admits 78."""
     lb_ev = _num((leg or {}).get("lb_ev"))
     if lb_ev is None:
         return None
@@ -398,27 +413,26 @@ def push_corrected_lb_ev(leg):
 def clean_lb_ok(category, leg):
     """True when a leg may sit on this slip under the clean rule.
 
-    Peter, 16 Dec 2026 (option 2): clean eligibility is point EV
-    positive (stamped ev_value, push-aware; missing is excluded)
-    AND push-corrected lb_ev >= -0.10. Legs negative on point EV
-    stay Lottery-only labelled whatever their lb_ev. Only the
+    Peter, 16 Dec 2026 09:15 WAT (superseding option 2): clean
+    eligibility is push-corrected lb_ev >= -0.218, exact boundary
+    admitted. No point-EV requirement: ev_value stays ranking and
+    label only, the slip builder fills from engine selections
+    and does not re-gate them beyond this floor and the hard
+    rules elsewhere. Missing lb_ev is excluded. Only the
     label-only exceptions (Lottery, already-booked Overnight
-    record) may carry a leg failing that test. Every other
+    record) may carry a leg below the floor. Every other
     category, known or not, is clean."""
     if _cat(category) in LABEL_ONLY_CATEGORIES:
         return True
-    ev_value = _num((leg or {}).get("ev_value"))
-    if ev_value is None or ev_value <= 0:
-        return False
     lb_pc = push_corrected_lb_ev(leg)
     return lb_pc is not None and lb_pc >= CLEAN_LB_FLOOR
 
 
 def lottery_label(category, legs):
     """Face label when a Lottery/record slip carries legs failing
-    the clean gate. Counts only those legs: a point-EV-positive
-    leg inside the lb floor is clean-eligible and is not counted
-    as negative lb_ev. The literal 'negative lb_ev' text stays:
+    the clean gate. Counts only those legs: a leg inside the
+    -0.218 floor is clean-eligible and is not counted as
+    negative lb_ev. The literal 'negative lb_ev' text stays:
     the shipped audit (R31) checks the label carries it."""
     negative = [l for l in legs or []
                 if not clean_lb_ok("top_5", l)]
@@ -427,16 +441,16 @@ def lottery_label(category, legs):
     name = "Lottery ticket" if _cat(category) in LOTTERY_CATEGORIES \
         else str(category)
     return ("%s: %d of %d leg(s) failing the clean gate "
-            "(negative lb_ev, lb_ev missing, or point EV not "
-            "positive), labelled, no edge claimed"
+            "(negative lb_ev below -0.218, or lb_ev missing), "
+            "labelled, no edge claimed"
             % (name, len(negative), len(legs or [])))
 
 
 def apply_clean_lb_filter(category, legs):
     """(kept, removed, label): clean slips drop legs failing the
-    clean gate (point EV not positive, or push-corrected lb_ev
-    below -0.10, or lb_ev missing); Lottery and already-booked
-    record slips keep them under a face label."""
+    clean gate (push-corrected lb_ev below -0.218, or lb_ev
+    missing); Lottery and already-booked record slips keep them
+    under a face label."""
     legs = list(legs or [])
     if _cat(category) in LABEL_ONLY_CATEGORIES:
         return legs, [], lottery_label(category, legs)
@@ -530,8 +544,8 @@ def audit_shipped_legs(slips, verdicts):
             if not clean_lb_ok(category, leg):
                 violations.append(
                     "%s: clean slip ships leg failing the clean "
-                    "gate (negative lb_ev, lb_ev missing, or point "
-                    "EV not positive) %s (lb_ev=%s, ev_value=%s)"
+                    "gate (negative lb_ev below -0.218, or lb_ev "
+                    "missing) %s (lb_ev=%s, ev_value=%s)"
                     % (name, match, leg.get("lb_ev"),
                        leg.get("ev_value")))
     return violations
