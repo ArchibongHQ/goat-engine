@@ -471,6 +471,9 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
             entry["displaced_eventId"] = displaced.get("eventId")
         on_slip[v.get("eventId")] = ROUTE_CATEGORY
     if defensible is not None and defensible.get("legs"):
+        # Route appends/swaps disturb rank order; restore it.
+        defensible["legs"] = slip_builder.sort_slip_legs(
+            ROUTE_CATEGORY, defensible["legs"], cfg)
         defensible["combined_odds"] = slip_builder.combined_odds(
             defensible["legs"])
         routed = [e for e in entries

@@ -1,0 +1,170 @@
+"""16 Dec replacement-board WITHHELD root causes.
+
+Mint gate overlap double-count emptied three_odds/goal_rush/Corners,
+renamed slips left stale config-name entries, refill appended out of
+rank order, backfill records dropped p_push (push-corrected floor
+unverifiable), withheld page leaked a pure-letter code.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+import book_slips_api as bk
+import leg_parity as lp
+import run_checklist as rc
+import withheld_page as wp
+
+
+def leg(eid, market="Over/Under", outcome="Over 1.5", family="totals",
+        odds=1.5, **kw):
+    d = {"eventId": eid, "home": "H" + eid, "away": "A" + eid,
+         "market": market, "outcome": outcome, "market_family": family,
+         "market_id": "18", "specifier": "total=1.5", "odds": odds,
+         "confidence": 70.0, "c_hat": 70.0, "lb_ev": -0.1,
+         "ev_value": 5.0, "value_edge": 3.0, "ranking_penalty_pts": 0.0,
+         "combined_score": 50.0, "combined_score_labelled": 50.0,
+         "kickoff_wat": "2026-12-16 20:00:00+01:00"}
+    d.update(kw)
+    return d
+
+
+def pair(eid, **kw):
+    l = leg(eid, **kw)
+    return (l, {"odds": l["odds"], "eventId": eid})
+
+
+class MintGateOverlap(unittest.TestCase):
+    def test_non_defensible_mint_not_trimmed_by_defensible_overlap(self):
+        # Defensible shares >70% with lottery; minting three_odds must
+        # not replace its legs with Defensible's trimmed legs.
+        shared = [pair("sr:match:%d" % i, market="Double Chance",
+                       outcome="Home or Draw", family="double_chance")
+                  for i in range(8)]
+        others = {"defensible_10": shared,
+                  "lottery_ticket": list(shared)}
+        mine = [pair("sr:match:100"), pair("sr:match:101"),
+                pair("sr:match:102")]
+        kept, drops, _rec = bk.gate_mint_pairs(
+            "1.83 odds", "three_odds", mine, 3, None, others)
+        self.assertEqual([l["eventId"] for l, _ in kept],
+                         ["sr:match:100", "sr:match:101", "sr:match:102"])
+        self.assertEqual(drops, [])
+
+    def test_defensible_mint_still_overlap_trimmed(self):
+        fams = ["double_chance", "btts", "totals", "halves",
+                "draw_no_bet", "result_and_totals", "both_halves",
+                "clean_sheet"]
+        shared = [pair("sr:match:%d" % i, market="Double Chance",
+                       outcome="Home or Draw", family=fams[i])
+                  for i in range(8)]
+        kept, drops, _rec = bk.gate_mint_pairs(
+            "Defensible 10", "defensible_10", list(shared), 10, None,
+            {"lottery_ticket": list(shared)})
+        self.assertLessEqual(len(kept), 7)
+        self.assertTrue(all(d["reason"] == "overlap_cap"
+                            for d in drops))
+
+
+class RenamedAccounting(unittest.TestCase):
+    def test_internal_map_covers_config_display_names(self):
+        m = bk._internal_by_name(
+            [{"name": "1.83 odds", "category": "three_odds"}],
+            {"three_odds": "3 odds", "goal_rush": "Goal Rush"})
+        self.assertEqual(m["3 odds"], "three_odds")
+        self.assertEqual(m["1.83 odds"], "three_odds")
+        self.assertEqual(m["Goal Rush"], "goal_rush")
+
+    def test_stale_config_entry_dropped_for_renamed_rebook(self):
+        existing = {"3 odds": {"category": "three_odds", "code": None},
+                    "Lottery ticket": {"category": "lottery_ticket"}}
+        kept = bk._drop_superseded_aliases(
+            existing, ["1.83 odds"],
+            {"1.83 odds": "three_odds", "3 odds": "three_odds"})
+        self.assertNotIn("3 odds", kept)
+        self.assertIn("Lottery ticket", kept)
+
+    def test_stale_code_key_dropped_for_renamed(self):
+        codes = {"20,000 odds": "", "2,169.46 odds": "ABCDEF",
+                 "100 odds": "ZZZZZZ"}
+        bk._drop_stale_code_keys(
+            codes, "twenty_thousand_odds", "2,169.46 odds",
+            {"twenty_thousand_odds": "20,000 odds",
+             "hundred_odds": "100 odds"})
+        self.assertNotIn("20,000 odds", codes)
+        self.assertEqual(codes["100 odds"], "ZZZZZZ")
+
+
+class RankOrder(unittest.TestCase):
+    def test_refill_returns_category_rank_order(self):
+        # Backfill candidate ranks ahead of a kept leg: appended
+        # order would break slip-build rank verification.
+        weak = leg("sr:match:1", ranking_penalty_pts=25.0,
+                   value_edge=1.0, combined_score_labelled=10.0)
+        strong = leg("sr:match:2", ranking_penalty_pts=0.0,
+                     value_edge=9.0, combined_score_labelled=60.0)
+        mid = leg("sr:match:3", ranking_penalty_pts=0.0,
+                  value_edge=5.0, combined_score_labelled=40.0)
+        cfg = {"categories": [{"name": "top_5", "rank_key": "edge",
+                               "build": {"kind": "top_n"}}]}
+        def binder(cand):
+            return ({"odds": cand["odds"], "eventId": cand["eventId"],
+                     "_match": "H v A", "_market": cand["market"],
+                     "_outcome": cand["outcome"],
+                     "_market_id": "18", "specifier": "total=1.5"},
+                    None, {})
+        out = bk.refill_slip(
+            [(weak, {"odds": 1.5}), (mid, {"odds": 1.5})],
+            [strong], binder, want_legs=3, max_legs=5,
+            category="top_5", cfg=cfg)
+        ids = [l["eventId"] for l, _ in out["legs"]]
+        self.assertEqual(ids[0], "sr:match:2")
+        self.assertEqual(ids[-1], "sr:match:1")
+
+    def test_checklist_family_leg_not_polluted_by_verdict(self):
+        fam = leg("sr:match:9", market="GG/NG", outcome="Yes",
+                  family="btts", sourced_from="family_best_line:btts",
+                  implied_prob=None, p_push=None)
+        verdict = dict(fam, market="Handicap", outcome="Home (+1.0)",
+                       implied_prob=30.0, p_push=0.25,
+                       gate_labels=["x", "y"])
+        cat = {"name": "top_5", "rank_key": "edge",
+               "build": {"kind": "top_n"}}
+        with_verdict = rc.category_rank_key(cat, fam, verdict)
+        leg_only = rc.category_rank_key(cat, fam, None)
+        self.assertEqual(with_verdict, leg_only)
+
+
+class BackfillPushRecord(unittest.TestCase):
+    def test_record_carries_push_so_floor_verifiable(self):
+        l = leg("sr:match:5", outcome="Over 2", lb_ev=-0.4225,
+                p_push=0.2706, p_push_pct=27.1, implied_prob=55.0)
+        rec = bk.backfill_leg_record(l)
+        self.assertEqual(rec["p_push"], 0.2706)
+        self.assertTrue(lp.clean_lb_ok("hundred_odds", rec))
+        below = leg("sr:match:6", outcome="Over 2", lb_ev=-0.60,
+                    p_push=0.10)
+        self.assertFalse(lp.clean_lb_ok(
+            "hundred_odds", bk.backfill_leg_record(below)))
+
+
+class WithheldStrip(unittest.TestCase):
+    def test_pure_letter_code_stripped_from_evidence(self):
+        self.assertNotIn("KUHRCD", wp.strip_codes(
+            "20,000 odds: codes.json KUHRCD != booking None"))
+        page = wp.build_withheld_html(
+            run_date="2026-12-16", run_dir_name="2026-12-16",
+            artifact="report.html",
+            failing=[{"id": "book-verify", "blocking": True,
+                      "title": "t", "rule": "r",
+                      "evidence": "codes.json KUHRCD != booking"}])
+        self.assertNotIn("KUHRCD", page)
+
+    def test_mint_gate_reason_allowed(self):
+        self.assertTrue(rc.drop_reason_allowed("mint_gate_not_ok"))
+
+
+if __name__ == "__main__":
+    unittest.main()
