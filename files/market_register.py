@@ -56,7 +56,8 @@ def is_gg_no(market, outcome, family=None):
     if not any(marker in m for marker in _GG_MARKERS):
         return False
     oc = o.replace(" ", "")
-    return oc in ("no", "n", "ggno", "bttsno") or oc.endswith("&no")
+    return (oc in ("no", "n", "ggno", "bttsno") or oc.startswith("no(")
+            or oc.endswith(("&no", "&ggno", "&bttsno")))
 
 STAGES = ("selectable", "shadow", "record_only")
 

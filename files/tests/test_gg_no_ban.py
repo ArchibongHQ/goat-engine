@@ -14,7 +14,10 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import board_gate
+import book_slips_api
 import build_feeling_lucky
+import goat_merge
+import verify_board
 import market_register as mr
 import merge_main
 import safety_gates
@@ -92,6 +95,23 @@ class TestEveryPathRefuses(unittest.TestCase):
              "market_family": "btts"}))
         self.assertFalse(validate_board.is_under(
             {"market": "GG/NG", "outcome": "Yes", "market_family": "btts"}))
+
+    def test_verify_board_goat_merge_and_spellings(self):
+        self.assertTrue(verify_board._is_under_direction(
+            {"market": "GG/NG", "outcome": "No", "market_family": "gg_ng"}))
+        self.assertFalse(verify_board._is_under_direction(
+            {"market": "GG/NG", "outcome": "Yes", "market_family": "btts"}))
+        self.assertTrue(goat_merge._is_under_candidate(
+            {"market": "1X2 & GG/NG", "outcome": "Home & No",
+             "market_family": "result_and_totals"}))
+        self.assertTrue(mr.is_gg_no("GG/NG", "No (GG No)"))
+        self.assertTrue(mr.is_gg_no("1X2 & GG/NG", "Home & GG No"))
+
+    def test_booking_bind_drops_gg_no(self):
+        bound, reason, _audit = book_slips_api.bind_leg(
+            {"market": "GG/NG", "outcome": "No"}, {}, [])
+        self.assertIsNone(bound)
+        self.assertEqual(reason, "gg_no_banned")
 
 
 class TestPivotRecordsGgNo(unittest.TestCase):
