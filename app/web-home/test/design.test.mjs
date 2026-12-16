@@ -6,12 +6,15 @@ assert(css.includes('cubic-bezier(0.23,1,0.32,1)'),'ease-out token');
 assert(css.includes('scale(.96)'),'press scale');
 assert(tok.target.minPx>=44&&tok.motion.pressScale===0.96);
 // Published website (single-file export). The old private shell carried
-// noindex; the published site must not, and proof stays labelled.
+// noindex; the published site must not. Final-state investor copy carries
+// no added labels (Peter decision 16 Dec 2026, D10), so the old labelled
+// proof assertion is replaced by a no-label assertion of equal strength.
 assert(!html.includes('noindex'),'published site is indexable');
-assert(/design examples/i.test(html),'proof labelled design examples');
+assert(!/design examples/i.test(html),'no design-example labels in final copy');
+assert(html.includes('data-testimonial-slot'),'testimonial slots present, permissioned only');
 assert(html.includes('18+'),'18+ present');
 assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful description');
 assert(html.includes('Code Hub'),'Code Hub present');
 assert((html.match(/Brand Guide/g)||[]).length===1,'Brand Guide footer only, exactly once');
 assert(!html.includes('\u2014'),'no banned dash character');
-console.log('web-home design tests: 10/10 pass');
+console.log('web-home design tests: 11/11 pass');
