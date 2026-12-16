@@ -14,11 +14,11 @@ labelled, never as clean. A missing lb_ev is excluded. There is no
 point-EV requirement in the clean test: point EV stays a ranking and
 label input only, and the slip builder is a filler, not a second
 engine. Code: `leg_parity.clean_lb_ok`, floor constant
-`CLEAN_LB_FLOOR = -0.218`, merged in PR #445. Push-corrected means
-the stamped lb_ev plus the push (refund) probability, the same basis
-as ev_value, because the stamped lb_ev omits push. Issue 454 unifies
-the lb basis so the stamp itself carries push; until that lands, the
-correction above is the rule as implemented.
+`CLEAN_LB_FLOOR = -0.218`, merged in PR #445. Push-corrected puts
+lb_ev on the ev_value basis, basis-aware so push is never counted
+twice: a legacy stamp (push omitted) gains the push (refund)
+probability, while a stamp carrying `lb_basis = push_included_v2`
+(issue 454) already includes push and is judged as stamped.
 
 This supersedes the unqualified 12 Dec C-plus reading that negative
 EV never blocks slips. C-plus still governs analysis, assignment and
