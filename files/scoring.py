@@ -710,6 +710,81 @@ def score_slips(slips_doc, results_by_id, verdicts_by_id=None):
     return out
 
 
+SERIES_LABELS = {
+    "pre_booking_slip_legs": "pre-booking slip legs (slips.json, "
+    "before booking drops and backfill)",
+    "booked_ticket_legs": "booked ticket legs (booking file "
+    "booked_legs at bound market/outcome/odds, per code)",
+}
+
+
+def score_booked_slips(booking_doc, results_by_id, verdicts_by_id=None):
+    """Grade booked ticket legs per code (issue 455).
+
+    The pre-booking series (score_slips over slips.json) grades legs
+    nobody could bet when booking drops and backfills: 15 Dec
+    Defensible 10 pre-booking graded 8W 0L 2 pending while the booked
+    ticket N15K8L was 9W 0L 1 pending. This series grades exactly the
+    booked_legs set at bound odds. Slips with no code or no booked
+    legs are absent, never invented. Historical scores.json files
+    are not rewritten; the series starts with the first board scored
+    after this change and the break is labelled in scores.json.
+    """
+    slips = (booking_doc or {}).get("slips") or {}
+    converted = {}
+    meta = {}
+    for name, entry in slips.items():
+        if not isinstance(entry, dict):
+            continue
+        booked = entry.get("booked_legs") or []
+        if not entry.get("code") or not booked:
+            continue
+        legs = []
+        for leg in booked:
+            if not isinstance(leg, dict):
+                continue
+            family = leg.get("market_family")
+            if not family:
+                # Booking files before the family stamp: take the
+                # verdict family only when the bound triple is the
+                # verdict pick; else the known name map. Never guess
+                # a family for a different product.
+                v = (verdicts_by_id or {}).get(leg.get("eventId")) or {}
+                if (str(v.get("market") or "") ==
+                        str(leg.get("bound_market") or "")
+                        and str(v.get("specifier") or "") ==
+                        str(leg.get("bound_specifier") or "")
+                        and str(v.get("outcome") or "") ==
+                        str(leg.get("bound_outcome") or "")):
+                    family = v.get("market_family")
+                if not family and leg.get("bound_market") == "Handicap":
+                    # Name alone is ambiguous: id 16 is the two-way
+                    # Asian product, id 14 the three-way. The bound
+                    # id here only selects the grading family; the
+                    # product identity stays the exact triple.
+                    family = {"16": "asian_handicap",
+                              "14": "handicap_3way"}.get(
+                                  str(leg.get("bound_market_id")))
+            legs.append({
+                "eventId": leg.get("eventId"),
+                "market": leg.get("bound_market") or leg.get("market"),
+                "market_family": family,
+                "market_id": leg.get("bound_market_id"),
+                "specifier": leg.get("bound_specifier"),
+                "outcome": leg.get("bound_outcome") or leg.get("outcome"),
+                "odds": leg.get("bound_odds") or leg.get("odds"),
+            })
+        if legs:
+            converted[name] = {"legs": legs}
+            meta[name] = {"code": entry.get("code"),
+                          "category": entry.get("category")}
+    out = score_slips(converted, results_by_id)
+    for name, slip in out.items():
+        slip["series"] = "booked_ticket_legs"
+        slip.update(meta.get(name) or {})
+    return out
+
+
 def build_outcome_rows(verdicts, results_by_id, shipped_ids=None):
     """Anti-selection-bias outcome rows for the day-30 fit.
 
@@ -1075,8 +1150,28 @@ def main(argv=None):
             slips_out = score_slips(json.load(f), results_by_id,
                                     verdicts_by_id=verdicts_by_id)
 
+    booked_out = {}
+    _booking_path = os.path.join(
+        args.run_dir, "booking_%s.json" % date_iso)
+    if os.path.exists(_booking_path):
+        try:
+            with open(_booking_path) as f:
+                booked_out = score_booked_slips(
+                    json.load(f), results_by_id,
+                    verdicts_by_id=verdicts_by_id)
+        except Exception:
+            booked_out = {}
     scores = {
         "date": date_iso,
+        "series": {
+            "slip_legs": SERIES_LABELS["pre_booking_slip_legs"],
+            "booked_slip_legs": SERIES_LABELS["booked_ticket_legs"],
+            "headline": "summary/picks grade verdict selections; "
+            "slip series are named above and never mixed",
+            "booked_series_break": "booked series starts with the "
+            "first board scored after issue 455; historical "
+            "scores.json files are not rewritten",
+        },
         "verdicts_file": os.path.basename(verdicts_path),
         "results_file": os.path.basename(results_path),
         "football_data_clv": {
@@ -1097,6 +1192,11 @@ def main(argv=None):
         "slips": {k: {"n_legs": v["n_legs"], "stats": v["stats"]} for k, v in slips_out.items()},
         "picks": rows,
         "slip_legs": slips_out,
+        "booked_slips": {k: {"code": v.get("code"),
+                             "n_legs": v["n_legs"],
+                             "stats": v["stats"]}
+                         for k, v in booked_out.items()},
+        "booked_slip_legs": booked_out,
     }
     # --- NE9 (GOAT Neural Engine): verifier comparison step. ---
     # Insertion point: after the scores dict is built, before the
