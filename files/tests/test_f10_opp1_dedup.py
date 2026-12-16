@@ -387,9 +387,20 @@ class TestReplay(unittest.TestCase):
 
     def setUp(self):
         self._saved_pin = pin_booker_context(slip_builder)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT made
+        # corners default ON; these replay goldens were measured
+        # under corners flag OFF, so pin the explicit kill switch
+        # to keep the dedup measurement comparable. Corners-ON
+        # eligibility is proven in test_slice_f / test_board_fix.
+        self._old_corners = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
 
     def tearDown(self):
         unpin_booker_context(slip_builder, self._saved_pin)
+        if self._old_corners is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
+            os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old_corners
 
     @requires_fixture("runs_2026_12_02")
     def test_recorded_boards_ground_truth(self):
