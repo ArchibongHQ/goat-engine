@@ -20,7 +20,7 @@ def verdict(**kw):
          "away": "Leighton Town", "verdict": "SELECTION",
          "market": "Double Chance", "market_id": "10",
          "specifier": "", "outcome": "Home or Draw", "odds": 1.11,
-         "c_hat": 75.7, "confidence": 75.7, "implied_prob": 85.5,
+         "c_hat": 75.7, "confidence": 75.7, "confidence_calibrated":75.7,"ev_value":-15.973,"lb_chance":0.8108, "implied_prob": 85.5,
          "thin_data": False,
          "story_pick": {"family": "double_chance",
                         "market": "Double Chance",
@@ -36,7 +36,7 @@ def leg(**kw):
          "away": "Leighton Town", "market": "Double Chance",
          "market_id": "10", "specifier": "",
          "outcome": "Draw or Away", "odds": 2.40,
-         "c_hat": 55.0, "confidence": 55.0, "implied_prob": 40.0,
+         "c_hat": 55.0, "confidence": 55.0, "confidence_calibrated":55.0,"ev_value":32.0, "implied_prob": 40.0,
          "sourced_from": "family_best_line:double_chance"}
     l.update(kw)
     return l
@@ -231,7 +231,7 @@ class TestShippedAudit(unittest.TestCase):
         # the negative leg. Only Lottery and the already-booked
         # Overnight record may ship it, and only labelled.
         v = verdict()
-        l = dict(v, lb_ev=-0.476)
+        l = dict(v, lb_ev=-0.476, lb_chance=0.4721)
         note = ["%s: 1 of 1 leg(s) negative lb_ev (or lb_ev "
                 "missing), labelled, no edge claimed"]
         for category in ("hundred_odds", "thousand_odds",

@@ -57,9 +57,20 @@ EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
 
 
 def _num(x):
-    if isinstance(x, bool) or not isinstance(x, (int, float)):
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, str):
+        try: x=float(x.strip())
+        except Exception: return None
+    if not isinstance(x,(int,float)) or not math.isfinite(float(x)):
         return None
     return float(x)
+
+def _cat(category):
+    if not isinstance(category,str): return "?"
+    c=category.strip().lower().replace(" ","_").replace("-","_")
+    c=re.sub(r"_part_?\d+$","",c); c=re.sub(r"_part\d+$","",c)
+    return {"lottery":"lottery_ticket"}.get(c,c)
 
 
 def _pct(x):
@@ -133,8 +144,8 @@ def compute_lb(leg, odds=None):
     chance = _pct(leg.get("c_hat"))
     if chance is None:
         chance = _pct(leg.get("confidence"))
-    price = _num(odds) or _num(leg.get("odds"))
-    if chance is None or not price or price <= 1.0:
+    price = _num(odds) if odds is not None else _num(leg.get("odds"))
+    if chance is None or not (0 < chance <= 1) or not price or price <= 1.0:
         return {}
     fair = _pct(leg.get("implied_prob"))
     if fair is not None:
@@ -209,6 +220,14 @@ def is_verdict_leg(leg, verdict):
             and leg.get("outcome") == verdict.get("outcome"))
 
 
+def _push_pct(leg):
+    market=str(leg.get("market") or "").lower()
+    if "double chance" in market: return 0.0
+    raw=leg.get("p_draw") if ("draw no bet" in market or "dnb" in market) else leg.get("p_push")
+    n=_num(raw)
+    if n is None: return 0.0
+    return n if n>1 else n*100
+
 def stamp_parity(leg, verdict, bound_odds=None):
     """Stamp calibration + lb fields and the parity record on a leg.
 
@@ -241,7 +260,10 @@ def stamp_parity(leg, verdict, bound_odds=None):
         if c_hat <= C_HAT_FLOOR:
             reasons.append("c_hat_floor")
     analysed_odds = _num(leg.get("odds"))
-    price = _num(bound_odds) or analysed_odds
+    price = _num(bound_odds) if bound_odds is not None else analysed_odds
+    if c_hat is not None and price:
+        _ev=_num(leg.get("ev_value")); _want=(c_hat*100 if c_hat<=1 else c_hat)*price+_push_pct(leg)-100
+        if _ev is None or abs(_ev-_want)>0.2: reasons.append("ev_basis_mismatch")
     ensure_lb_fields(leg, odds=price)
     if _num(leg.get("lb_ev")) is None:
         reasons.append("lb_ev_missing")
@@ -282,7 +304,7 @@ def clean_lb_ok(category, leg):
     Only the label-only exceptions (Lottery, already-booked
     Overnight record) may carry a negative or missing lb_ev.
     Every other category, known or not, is clean."""
-    if category in LABEL_ONLY_CATEGORIES:
+    if _cat(category) in LABEL_ONLY_CATEGORIES:
         return True
     lb_ev = _num((leg or {}).get("lb_ev"))
     return lb_ev is not None and lb_ev >= 0
@@ -295,7 +317,7 @@ def lottery_label(category, legs):
                 or _num(l.get("lb_ev")) < 0]
     if not negative:
         return None
-    name = "Lottery ticket" if category in LOTTERY_CATEGORIES \
+    name = "Lottery ticket" if _cat(category) in LOTTERY_CATEGORIES \
         else str(category)
     return ("%s: %d of %d leg(s) negative lb_ev (or lb_ev missing), "
             "labelled, no edge claimed"
@@ -307,7 +329,7 @@ def apply_clean_lb_filter(category, legs):
     lb_ev legs; Lottery and already-booked record slips keep them
     under a face label."""
     legs = list(legs or [])
-    if category in LABEL_ONLY_CATEGORIES:
+    if _cat(category) in LABEL_ONLY_CATEGORIES:
         return legs, [], lottery_label(category, legs)
     kept = [l for l in legs if clean_lb_ok(category, l)]
     removed = [l for l in legs if not clean_lb_ok(category, l)]
@@ -324,29 +346,23 @@ def leg_probability_truth_violations(leg):
     1 point, EV within 0.2 points of c_hat*odds + P(push) - 100.
     """
     out = []
-    fields = [x for x in (_num(leg.get(k)) for k in
-                          ("confidence", "c_hat",
-                           "confidence_calibrated")) if x is not None]
-    fields = [x * 100.0 if x <= 1.0 else x for x in fields]
-    if len(fields) > 1 and max(fields) - min(fields) > 1.0:
-        out.append("confidence_field_mismatch")
-    c_hat = _num(leg.get("c_hat"))
-    if c_hat is not None:
-        c_hat = c_hat * 100.0 if c_hat <= 1.0 else c_hat
-        if c_hat <= 0:
-            out.append("c_hat_zero_shipped")
-    ev, odds = _num(leg.get("ev_value")), _num(leg.get("odds"))
+    required=("confidence","c_hat","confidence_calibrated","ev_value","odds","lb_ev","lb_chance")
+    vals={k:_num(leg.get(k)) for k in required}
+    if any(v is None for v in vals.values()):
+        out.append("proof_fields_missing_or_nonfinite")
+    fields=[x*100 if x<=1 else x for x in (vals[k] for k in ("confidence","c_hat","confidence_calibrated")) if x is not None]
+    if any(x<=0 or x>100 for x in fields): out.append("probability_out_of_range")
+    if len(fields)>1 and max(fields)-min(fields)>1.0: out.append("confidence_field_mismatch")
+    c_hat=fields[1] if len(fields)>1 else None
+    if c_hat is not None and c_hat<=0: out.append("c_hat_zero_shipped")
+    ev,odds=vals["ev_value"],vals["odds"]
+    push=_push_pct(leg)
+    if push<0 or push>100 or (c_hat is not None and c_hat+push>100.2): out.append("push_out_of_range")
     if ev is not None and c_hat is not None and odds:
-        push = _num(leg.get("p_push")) or 0.0
-        push = push if push > 1.0 else push * 100.0
-        if leg.get("push_split_known") is False or abs(
-                ev - (c_hat * odds + push - 100.0)) > 0.2:
-            out.append("ev_basis_mismatch")
-    lb_ev, lb_chance = _num(leg.get("lb_ev")), _num(
-        leg.get("lb_chance"))
-    if lb_ev is not None and lb_chance is not None and odds and \
-            abs(lb_ev - (lb_chance * odds - 1.0)) > 0.01:
-        out.append("lb_ev_identity_mismatch")
+        if leg.get("push_split_known") is False or abs(ev-(c_hat*odds+push-100))>0.2: out.append("ev_basis_mismatch")
+    lb_ev,lb_chance=vals["lb_ev"],vals["lb_chance"]
+    if lb_chance is not None and not (0<=lb_chance<=1): out.append("lb_chance_out_of_range")
+    if lb_ev is not None and lb_chance is not None and odds and abs(lb_ev-(lb_chance*odds-1))>0.001: out.append("lb_ev_identity_mismatch")
     return out
 
 
@@ -373,7 +389,7 @@ def audit_shipped_legs(slips, verdicts):
         notes = " ".join(str(n) for n in slip.get("notes") or [])
         notes = (notes + " " + str(slip.get("note") or "")).strip()
         label = lottery_label(category, legs)
-        if label and category in LABEL_ONLY_CATEGORIES and \
+        if label and _cat(category) in LABEL_ONLY_CATEGORIES and \
                 "negative lb_ev" not in notes:
             violations.append(
                 "%s: negative lb_ev legs shipped without the Lottery "
