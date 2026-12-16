@@ -10,9 +10,19 @@ Rules in code:
   replayed, wrong-key or unknown-key bundles throw before any chat
   agent, billing check or model provider exists. A rejected bundle
   does not consume its sequence.
-- Replay across restarts: pass the same consumer (or one restored
-  with a persisted last sequence). A fresh consumer per process
-  cannot see replays from before the restart.
+- Replay across restarts: pass `sequenceStorePath` (a local file) or
+  `sequenceStore` (any adapter with `readLastSequence` and atomic
+  `claimSequence`, the seam a Neon adapter fills later with one row
+  per bundle stream; no live DB here). The file store writes
+  atomically (temp file, fsync, rename) under a local lock file, so
+  concurrent consumers of the same sequence have exactly one winner
+  and the rest get a replay error. A corrupt store file fails
+  closed: chat is not created and the file is left untouched, never
+  silently reset. Verification runs before the claim, so a rejected
+  bundle does not consume its sequence, and key rotation overlap
+  (old and new key both in window) keeps working across restarts.
+  Without a store, replay protection is in-memory only and a fresh
+  process cannot see replays from before the restart.
 - Picks only in the chat bundle: board selections map to chat picks
   (fixture, market, odds, claimed probability from confidence, EV
   derived as probability times odds minus 1 where the board did not
@@ -32,8 +42,13 @@ Rules in code:
 
 Gated, not built here: live bundle feed delivery into this adapter
 (owner: deploy slice), live Telegram webhook deployment (owner:
-deploy slice), persisted consumer sequence store (owner: data slice).
+deploy slice), live Neon sequence store adapter (owner: data slice;
+the local file adapter and interface are built, the async Neon
+consumer variant lands with it).
 
-Tests: `app/tests/board-chat-integration.test.mjs` and the adversarial
+Tests: `app/tests/board-chat-integration.test.mjs`, the adversarial
 `app/tests/board-chat-reviewer.test.mjs` (wrong key, unsigned board,
-rationale smuggling, tier spoof strings, fencing bypass).
+rationale smuggling, tier spoof strings, fencing bypass) and
+`app/tests/board-chat-sequence-store.test.mjs` (restart replay,
+corrupt store fail-closed, concurrent claim, rejected bundle,
+key rotation overlap).
