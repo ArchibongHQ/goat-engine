@@ -763,9 +763,18 @@ def main():
                             "legs": [l for l in _legs
                                      if isinstance(l, dict)],
                             "notes": []})
-            _slips = [s for s in _slips if s["category"] in
-                      _parity.CLEAN_CATEGORIES |
-                      _parity.LABEL_ONLY_CATEGORIES]
+            # No category filter: split parts (top_5_part1) and
+            # unknown/custom slips are judged too, unknown as
+            # clean (leg_parity doctrine). Filtering them out let
+            # a split or renamed slip escape R31 entirely
+            # (Slice A, 16 Dec). A split part inherits its base
+            # category, so lottery_part1 stays label-only.
+            for _s in _slips:
+                _cat = str(_s.get("category") or "")
+                _base = re.sub(r"_part\d+$", "", _cat)
+                if _base in (_parity.CLEAN_CATEGORIES |
+                             _parity.LABEL_ONLY_CATEGORIES):
+                    _s["category"] = _base
             for _violation in _parity.audit_shipped_legs(_slips, vs):
                 fail("R31 parity: " + _violation)
         except ImportError:

@@ -163,6 +163,14 @@ def ensure_lb_fields(leg, odds=None):
     if odds is None and _num(leg.get("lb_ev")) is not None:
         return leg
     scored = compute_lb(leg, odds=odds)
+    if not scored:
+        # Failed reprice (no usable chance/price): clear the stale
+        # stamps. A kept positive lb_ev would pass the clean gate
+        # on a number nothing can still prove (Slice A, 16 Dec).
+        for key in ("lb_chance", "lb_ev", "lb_sd",
+                    "lb_shrink_weight", "lb_rank_score"):
+            leg[key] = None
+        return leg
     for key, value in scored.items():
         leg[key] = value
     return leg
@@ -223,6 +231,7 @@ def stamp_parity(leg, verdict, bound_odds=None):
         reasons.append("calibration_missing")
     else:
         leg["c_hat"] = c_hat
+        leg["confidence"] = c_hat
         leg["confidence_calibrated"] = c_hat
         leg.setdefault("calibration_basis", "leg_parity_c_hat")
         for key in ("cal_rung", "cal_family", "cal_family_n",
@@ -305,6 +314,42 @@ def apply_clean_lb_filter(category, legs):
     return kept, removed, None
 
 
+def leg_probability_truth_violations(leg):
+    """One-probability-truth defects on a shipped slip leg.
+
+    Verdicts were judged by coherence_gate; leg copies in slips
+    were not, so a diverged confidence, a c_hat 0, a raw-basis EV
+    or a stale lb_ev stamp shipped unproven (Slice A, 16 Dec).
+    Same tolerances as coherence_gate: confidence fields within
+    1 point, EV within 0.2 points of c_hat*odds + P(push) - 100.
+    """
+    out = []
+    fields = [x for x in (_num(leg.get(k)) for k in
+                          ("confidence", "c_hat",
+                           "confidence_calibrated")) if x is not None]
+    fields = [x * 100.0 if x <= 1.0 else x for x in fields]
+    if len(fields) > 1 and max(fields) - min(fields) > 1.0:
+        out.append("confidence_field_mismatch")
+    c_hat = _num(leg.get("c_hat"))
+    if c_hat is not None:
+        c_hat = c_hat * 100.0 if c_hat <= 1.0 else c_hat
+        if c_hat <= 0:
+            out.append("c_hat_zero_shipped")
+    ev, odds = _num(leg.get("ev_value")), _num(leg.get("odds"))
+    if ev is not None and c_hat is not None and odds:
+        push = _num(leg.get("p_push")) or 0.0
+        push = push if push > 1.0 else push * 100.0
+        if leg.get("push_split_known") is False or abs(
+                ev - (c_hat * odds + push - 100.0)) > 0.2:
+            out.append("ev_basis_mismatch")
+    lb_ev, lb_chance = _num(leg.get("lb_ev")), _num(
+        leg.get("lb_chance"))
+    if lb_ev is not None and lb_chance is not None and odds and \
+            abs(lb_ev - (lb_chance * odds - 1.0)) > 0.01:
+        out.append("lb_ev_identity_mismatch")
+    return out
+
+
 def audit_shipped_legs(slips, verdicts):
     """Violations for shipped slips: no shipped leg absent from the
     verdicts without a passing parity record, no negative-lb_ev leg
@@ -352,6 +397,10 @@ def audit_shipped_legs(slips, verdicts):
                            leg.get("outcome"),
                            ", ".join(record.get("reasons") or [])
                            or "parity absent"))
+            for _viol in leg_probability_truth_violations(leg):
+                violations.append(
+                    "%s: shipped leg %s probability truth: %s"
+                    % (name, match, _viol))
             if not clean_lb_ok(category, leg):
                 violations.append(
                     "%s: clean slip ships negative/missing lb_ev leg "
