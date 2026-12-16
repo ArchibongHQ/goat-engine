@@ -93,10 +93,16 @@ class TestStoryPivotSingleSource(unittest.TestCase):
 
 class TestCornersVerdictLeak(unittest.TestCase):
     def setUp(self):
-        self._old = os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT made
+        # corners default ON; the flag-OFF leak guard is pinned
+        # with the explicit kill switch.
+        self._old = os.environ.get("GOAT_BATCHC_CORNERS_NB")
+        os.environ["GOAT_BATCHC_CORNERS_NB"] = "0"
 
     def tearDown(self):
-        if self._old is not None:
+        if self._old is None:
+            os.environ.pop("GOAT_BATCHC_CORNERS_NB", None)
+        else:
             os.environ["GOAT_BATCHC_CORNERS_NB"] = self._old
 
     def test_corners_selection_replaced_by_non_corners(self):

@@ -10,11 +10,9 @@
 
 name: CI
 
+# Manual only: Actions minutes exhausted, local gate is the merge road.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 # Cancel a queued/running CI run when a newer push lands on the same
 # ref: rapid pushes otherwise queue redundant runs, each fetching the

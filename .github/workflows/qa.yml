@@ -1,10 +1,13 @@
 name: QA
 
-# The suite runs on every push and every pull request, twice:
-# once with all feature flags off, once with all of them on.
+# Manual only: Actions minutes exhausted, local gate is the merge
+# road (docs/local-ci-gate.md). No push or pull request trigger.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

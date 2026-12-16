@@ -103,9 +103,17 @@ class WithheldPageUnsafeError(ValueError):
         super().__init__(message)
         self.tokens = sorted(set(tokens or []))
 
+_CODE_ALLOWLIST = frozenset({"ORACLE"})
+
+
 def _is_code_like(token):
-    return (any(c.isdigit() for c in token)
-            and any(c.isalpha() for c in token))
+    # Pure-letter codes exist (KUHRCD, 16 Dec leak through
+    # evidence): any 6-char uppercase token is code-like except
+    # the page's own static vocabulary. Pure digits stay exempt
+    # (timestamp fragments).
+    if token in _CODE_ALLOWLIST:
+        return False
+    return any(c.isalpha() for c in token)
 
 def strip_codes(text):
     """Remove code-like tokens (6 mixed letters/digits) from a dynamic

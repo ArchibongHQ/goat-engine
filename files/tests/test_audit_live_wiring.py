@@ -157,7 +157,9 @@ class BoardAndSlipTest(unittest.TestCase):
         self.assertIn("no forecasting-edge claim", html)
         self.assertIn("News ablation", html)
         self.assertIn("Delta readings", html)
-        self.assertIn("corners flag OFF", html)
+        # Test-change-reason: Peter 16 Dec 2026 09:23 WAT corners
+        # ON and booked; honest label stays not promoted.
+        self.assertIn("corners flag ON, not promoted", html)
         # slip row with no joint_honesty gets it computed live
         legs = [dict(verdict("E%d" % i), confidence=80, odds=1.4)
                 for i in range(3)]
