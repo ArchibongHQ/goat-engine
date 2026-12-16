@@ -48,9 +48,11 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
       const usage = usageFor(userId);
       // One source for Telegram state: the link row. Profile and
       // top level read the same view, so they cannot disagree.
-      const link = (db.data.telegramLinks || []).find((x) => x.userId === userId) || null;
+      const link = (db.data.telegramLinks || []).find((x) => x.userId === userId)
+        || (user.telegramId && !(db.data.telegramLinks || []).some((x) => String(x.telegramUserId) === String(user.telegramId))
+          ? { handle: null, telegramUserId: user.telegramId, linkedAt: null } : null);
       const telegram = link
-        ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: new Date(link.linkedAt).toISOString() }
+        ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
         : { linked: false, handle: null, telegramId: null };
       const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       return {
@@ -169,7 +171,10 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
         chatJobs: (db.data.chatJobs || []).filter((j) => j.userId === userId),
-        telegramLinks: (db.data.telegramLinks || []).filter((l) => l.userId === userId),
+        telegramLinks: (db.data.telegramLinks || []).filter((l) => l.userId === userId).length
+          ? (db.data.telegramLinks || []).filter((l) => l.userId === userId)
+          : (user.telegramId && !(db.data.telegramLinks || []).some((x) => String(x.telegramUserId) === String(user.telegramId))
+            ? [{ userId, telegramUserId: String(user.telegramId), handle: null, linkedAt: null }] : []),
         // Pending codes export without their hash: the hash of a
         // 6-digit code is guessable offline and helps nobody.
         telegramLinkCodes: (db.data.telegramLinkCodes || []).filter((c) => c.userId === userId)
@@ -203,6 +208,8 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
       db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
       db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
       db.data.telegramLinkCodes = (db.data.telegramLinkCodes || []).filter((c) => c.userId !== userId);
+      db.data.telegramLinkAttempts = (db.data.telegramLinkAttempts || [])
+        .filter((a) => a.telegramUserId !== String(user.telegramId));
       // Audit survives anonymised: action and time stay, identity goes.
       for (const row of db.data.audit) if (row.detail?.userId === userId) row.detail = {};
       db.audit('dashboard.account_deleted', {}, t);
