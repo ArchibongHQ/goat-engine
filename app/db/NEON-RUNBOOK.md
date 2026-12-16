@@ -1,17 +1,17 @@
-# Neon runbook — GOAT AI database (Frankfurt)
+# Neon runbook: GOAT AI database (Frankfurt)
 
 Project: `holy-waterfall-03633831`, AWS Europe Central 1 (Frankfurt),
-created 13 Dec 2026. Postgres only — no Better Auth, object storage,
+created 13 Dec 2026. Postgres only, no Better Auth, object storage,
 Functions, AI Gateway or Realtime (Clerk, R2 and direct model adapters
 cover those). Connection string lives in Secure Vault (`custom.neon`)
 only: never in chat, files, logs or code.
 
 ## Connection strings
 
-- `DATABASE_URL` — pooled string (host contains `-pooler`), used by the
+- `DATABASE_URL`: pooled string (host contains `-pooler`), used by the
   app at runtime. Serverless/app traffic must pool; free-tier compute
   autosuspends when idle, first query after idle pays a cold start.
-- `DATABASE_URL_DIRECT` — direct (non-pooled) string, used only for
+- `DATABASE_URL_DIRECT`: direct (non-pooled) string, used only for
   migrations. DDL through the pooler can fail or half-apply.
 - Both must carry `sslmode=require` and an `eu-central-1` host.
   `src/preflight.mjs` enforces shape before any connection attempt and
@@ -20,14 +20,14 @@ only: never in chat, files, logs or code.
 ## First migration (one-time, in order)
 
 1. In the Neon console, create a branch snapshot of `main` before
-   touching anything — that branch is the rollback.
+   touching anything; that branch is the rollback.
 2. Enable pgvector: `CREATE EXTENSION IF NOT EXISTS vector;`
    (migration 0001 also guards it, so a plain Postgres still migrates).
 3. Run migrations in filename order against the direct string:
    `psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 -f migrations/0001_schema_v1.sql`
    The SQL is transactional (BEGIN/COMMIT): a failure applies nothing.
 4. Seed nothing. No subscriber data, no payment fields, no test users
-   in the live database — money stays gated on counsel, company
+   in the live database; money stays gated on counsel, company
    registration and Paystack/Bachs approval.
 
 ## Verify after migrating
@@ -57,3 +57,45 @@ with a branch snapshot before each one.
 - Connection cap: always pool at runtime, direct only for migrations.
 - Storage/compute quotas: bundles are JSON per day; archive old
   bundles to R2 before quota pressure, never delete audit_log rows.
+
+## Migration 0002 branch apply (auth and data expand)
+
+Owner gate: Peter approval before any live Neon write, branch or
+main. No approval, no connection. Connection strings come from the
+Secure Vault connector only, never chat, files or logs.
+
+1. Create a Neon branch from `main`, named for the date, and use its
+   direct (non-pooled) connection string as `DATABASE_URL_DIRECT` in
+   the shell environment only. Confirm the host has no `-pooler`,
+   carries `sslmode=require` and an `eu-central-1` region.
+2. Apply in order, stop on first error:
+   `psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 -f app/db/migrations/0001_schema_v1.sql`
+   then the same for `0002_auth_data_expand.sql`. Skip 0001 only if
+   the branch already has it; never re-run 0001 over itself.
+3. Seed the branch only, never main:
+   `psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 -f app/db/seeds/local_seed.sql`
+   Run it twice; the second run must insert nothing new.
+4. Verify RLS flags and policies:
+   `SELECT tablename, rowsecurity, forcerowsecurity FROM pg_tables WHERE schemaname='public';`
+   Every table true/true. Count policies in `pg_policies`; quota_ledger
+   must show both select and insert policies.
+5. Cross-user checks as the app role, one transaction each:
+   `BEGIN; SET LOCAL ROLE goat_app; SELECT set_config('app.user_id','11111111-1111-4111-8111-111111111111',true); SELECT set_config('app.role','user',true); SELECT count(*) FROM users; COMMIT;`
+   Expect 1. Repeat with the second seed user on subscriptions and
+   quota_ledger; expect 0. No context must return 0 rows everywhere.
+6. Quota checks: service grant, user spend, duplicate key returns
+   duplicate true with the same balance, overspend raises
+   insufficient_quota, spend for another user raises
+   quota_spend_not_authorised. Then the parallel double-spend check
+   PGlite could not prove: two psql sessions spend the full balance
+   at the same time with different keys; exactly one succeeds.
+7. Fixture check: `SELECT * FROM fixture_lookup('Rovers');` as a user
+   context returns seed-fixture-1; with no context it returns none.
+8. Rollback rehearsal on the branch:
+   `psql "$DATABASE_URL_DIRECT" -v ON_ERROR_STOP=1 -f app/db/migrations/compensating/0002_auth_data_expand.down.sql`
+   Confirm quota_ledger and fixtures are gone and users_own is back,
+   then re-apply 0002 and the seed to prove the pair round-trips.
+9. Only after every branch check passes, report results to Peter and
+   wait for his explicit approval to apply 0002 to main, with a fresh
+   branch snapshot of main taken first as the rollback. Seed nothing
+   on main.

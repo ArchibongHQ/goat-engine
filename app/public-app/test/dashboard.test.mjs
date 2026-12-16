@@ -15,7 +15,7 @@ const post = (base, path, body, token) => fetch(base + path, {
   body: JSON.stringify(body || {}),
 });
 async function register(base, email) {
-  const r = await post(base, '/api/auth/register', { email, password: 'password123', ageDeclared18: true });
+  const r = await post(base, '/api/auth/register', { email, password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   assert.equal(r.status, 201);
   return (await r.json()).token;
 }

@@ -7,6 +7,7 @@
 // with no personal data, Paystack hosted checkout, Bachs stablecoin,
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
 import { vendorStatus } from './local-services.mjs';
+import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
 
 // Personal data must never reach the DeepSeek fallback. Structured
 // identifiers (emails in plain or obfuscated form, phone, national
@@ -57,7 +58,12 @@ export function stripPersonalData(text = '') {
   return RESIDUAL_RISK.test(stripped) ? '[redacted]' : stripped;
 }
 
-export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+// The database client is injected by a composition root outside
+// public-app (created in app/db). The web layer imports no db module
+// and owns no database adapter; without an injected client the
+// database stays a local placeholder and makes no network call, even
+// when DATABASE_URL is set.
+export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database } = {}) {
   const outbox = { emails: [], events: [], errors: [], objects: [], ai: [] };
   const call = async (url, { method = 'POST', headers = {}, body } = {}) => {
     const res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -66,12 +72,20 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
+  // One verifier for the client lifetime, so its JWKS cache holds.
+  // A fresh verifier per call fetched JWKS on every verification.
+  const clerkVerifier = createClerkSessionVerifier({ env, fetchImpl });
 
   return {
     outbox,
     status: () => vendorStatus(env),
 
     auth: {
+      // JWT path: RS256 against Clerk JWKS, roles and admin MFA gate in
+      // app/auth. Unconfigured fails closed with zero network.
+      async clerkVerifyJwt(token) {
+        return clerkVerifier.verify(token);
+      },
       async clerkVerifySession(sessionId) {
         if (!env.CLERK_SECRET_KEY) return placeholder('clerk', { sessionId, verified: false });
         const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
@@ -81,16 +95,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       },
     },
 
-    database: {
-      // Neon SQL over HTTP. Migration and RLS proof are deploy steps.
-      async neonQuery(query, params = []) {
-        if (!env.DATABASE_URL) return placeholder('neon', { rows: [] });
-        const host = new URL(env.DATABASE_URL).host;
-        const data = await call(`https://${host}/sql`, {
-          headers: { 'Neon-Connection-String': env.DATABASE_URL }, body: { query, params },
-        });
-        return { ok: true, mode: 'vendor', rows: data.rows || [] };
-      },
+    database: database || {
+      async neonRlsQuery() { return placeholder('neon', { rows: [] }); },
+      async neonQuery() { return placeholder('neon', { rows: [] }); },
     },
 
     payments: {
