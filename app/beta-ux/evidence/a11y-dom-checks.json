@@ -1,0 +1,13 @@
+{
+  "checks": {
+    "lang": true,
+    "oneH1": true,
+    "diacritics": true,
+    "noPreTicked": true,
+    "pauseControl": true,
+    "noAutoRenew": true,
+    "offlineStale": true,
+    "liveDeferred": true
+  },
+  "axeCore": "not vendored, classes checked directly"
+}
