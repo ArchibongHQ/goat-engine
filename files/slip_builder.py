@@ -4886,6 +4886,52 @@ def apply_halves_guard(built, eligible, cfg=None):
 
 
 
+
+def drop_unshippable_legs(out, verdicts, cfg=None):
+    """Final proof/R25 fence (16 Dec 2026 rebuild).
+
+    Guard swaps (halves, handicap cap, direction caps) run after the
+    record gate and reintroduced Double Chance verdicts without
+    structured p_win/p_draw onto Lottery/twenty slips (validator R25
+    FAIL). No slip ships a proof-missing leg (ev_value missing or
+    push split unknown, R31) or a leg whose verdict is
+    R25-unstructured, whatever path assembled it. Drops are noted;
+    the slip ships short, never padded here.
+    """
+    if _parity is None:
+        return out
+    by_id = {v.get("eventId"): v for v in verdicts or []
+             if isinstance(v, dict)}
+    for name, info in (out or {}).items():
+        legs = info.get("legs") or []
+        if not legs:
+            continue
+        kept = []
+        dropped = 0
+        for leg in legs:
+            verdict = by_id.get(leg.get("eventId")) or leg
+            if _parity.shippable_proof_ok(leg) and \
+                    _parity.verdict_r25_ok(verdict):
+                kept.append(leg)
+            else:
+                dropped += 1
+        if not dropped:
+            continue
+        info["legs"] = kept
+        info["combined_odds"] = combined_odds(kept) if kept else None
+        if cfg is not None:
+            disp, renamed, rnote = achieved_display_name(
+                name, info["combined_odds"], cfg)
+            info["display_name"] = disp
+            info["renamed"] = renamed
+            if renamed and rnote:
+                info.setdefault("notes", []).append(rnote)
+        info.setdefault("notes", []).append(
+            "proof/R25 final fence: %d leg(s) dropped "
+            "(proof-missing or R25-unstructured verdict)" % dropped)
+    return out
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -5552,6 +5598,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     for _n in _notes)
                 if _renamed and _rnote:
                     _info["notes"].append(_rnote)
+    drop_unshippable_legs(out, verdicts, cfg)
     # F-354: printed leg order is the category rank order, whatever
     # take/guard path assembled the slip (accumulate skips, guard
     # swaps and the overnight pool all disturbed it on 13 Dec).
