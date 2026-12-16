@@ -1535,7 +1535,13 @@ body.motion-paused .phone-progress i,body.motion-paused .chat-track,body.motion-
 </div>
 <button class="pause-toggle phone-pause" id="phonePause" type="button" aria-pressed="false" aria-label="Pause phone animation">❚❚</button><div class="chat-input"><span class="fake"><span id="typed">Ask for a safe 10 odds today…</span><span class="caret" aria-hidden="true"></span></span><button class="send" type="button" id="sendBtn" aria-label="Replay example conversation">➤</button></div>
 </div></div></div>
-<noscript><style>.reveal{opacity:1;transform:none}.msg{opacity:1;transform:none}.chat-body{overflow-y:auto}#meterFill{transform:scaleX(.72)}</style></noscript>
+<noscript><style>.reveal{opacity:1;transform:none}.msg{opacity:1;transform:none}.chat-body{overflow-y:auto}#meterFill{transform:scaleX(.72)}
+/* Motion calm-down: phone and ticker are the signature loops. */
+.marquee-track,.voices-track,.floaty,.shine,.drift,.nudge,.cta-sweep,.band-shine,.stat-shine,.pf-sweep,.pf-arrow,.pf-lab,.icon-bob,.example-drift,.hero .badge,.way.active .n{animation:none!important}
+.marquee{overflow:hidden}.marquee-track{flex-wrap:wrap;width:auto;transform:none!important}.book-chip{display:none!important}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+@media(max-width:600px){.hits-lead .full{display:none}}
+</style></noscript>
 </div>
 <div class="stats reveal">
 <div class="stat"><b><span data-count="314">0</span></b><span>Market names classified &amp; priced</span></div>
@@ -2230,7 +2236,7 @@ document.getElementById('featGrid').innerHTML=FEATS.map(function(f,i){
 
 /* book it your way */
 var WAYS=[
-["01","Got a screenshot?","Screenshot or paste. Weak legs flagged. X import on the roadmap.","“Here&rsquo;s a slip I found: <b>book it, and tell me what to cut.</b>”","#try-screenshot","Try screenshot import →"],
+["01","Got a screenshot?","Screenshot, paste the text, or send an X post link. Weak legs flagged.","“Here&rsquo;s a slip I found: <b>book it, and tell me what to cut.</b>”","#try-screenshot","Try screenshot import →"],
 ["02","Got your picks?","Type them. Priced, coded, ready to load.","“Arsenal win, over 2.5 in Madrid, BTTS in Milan: <b>book it.</b>”","#try-typed","Try typed picks →"],
 ["03","Got a strategy?","League, market, odds shape. Found and booked.","“Premier League corners, <b>best five legs, nothing reckless.</b>”","#try-strategy","Try strategy booking →"]
 ];
@@ -2249,7 +2255,6 @@ wayEls.forEach(function(el,i){
  el.querySelector('.way-head').addEventListener('click',function(){setWay(i)});
 });
 
-/* Static beta codes. Every card carries its own label. */
 var VOICES=[]; /* permissioned quotes only; empty slots do not render */
 
 /* Phone screen states, cycling inside the stationary frame. */
@@ -3046,7 +3051,7 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   }
   ctx.globalAlpha=1;
  }
- function running(){ return wasOpen && onScreen && !document.hidden; }
+ function running(){ return false; } /* static sky: token-aligned, no particle loop */
  function loop(now){
   if(!start)start=now;
   draw(now);
@@ -3689,8 +3694,9 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
 </script>
 <script>
 (function(){
-  document.querySelectorAll('a[href="#"]').forEach(function(a){
-    a.addEventListener('click',function(e){e.preventDefault();});
+  document.addEventListener('click',function(e){
+    var a=e.target.closest?e.target.closest('a[href="#"]'):null;
+    if(a)e.preventDefault();
   });
   var root=document.documentElement, themeBtn=document.getElementById('themeToggle');
   function setTheme(name){
