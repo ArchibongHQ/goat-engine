@@ -253,7 +253,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // Billing is checked by the caller before this is invoked.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
         if (env.GEMINI_HELPER_PATH) {
-          const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
+          const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
           const data = await runHelper(env.GEMINI_HELPER_PATH, ['chat', model, `${system}\n\n${prompt}`], Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
           if (data.status === 200 && data.text) {
             return { ok: true, mode: 'vendor', provider: 'gemini', model: data.model || model, reply: data.text };
@@ -272,7 +272,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
         } else if (env.GEMINI_API_KEY) {
           try {
-            const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
+            const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
             const data = await call(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
               headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
               body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }] },
