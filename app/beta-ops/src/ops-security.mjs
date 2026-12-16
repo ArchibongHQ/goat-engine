@@ -33,14 +33,21 @@ export function missingConfig(env = {}) {
 const LOG_ALLOW = ['level', 'msg', 'traceId', 'referenceId', 'route', 'status', 'latencyMs', 'tokens', 'model', 'vendor', 'kind'];
 export function redactText(text = '') {
   return String(text)
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi, (m) => `${m.split(/\s/)[0]} [redacted]`)
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g, '[redacted]')
+    .replace(/\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{16,}/g, '[redacted]')
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[redacted]')
+    .replace(/\bAIza[A-Za-z0-9_-]{16,}/g, '[redacted]')
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{8,}/g, '[redacted]')
+    .replace(/\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}/g, '[redacted]')
+    .replace(/(?:\+234|\b0)[789][01]\d[ -]?\d{3}[ -]?\d{4}\b/g, '[redacted]')
     .replace(/[^\s@]+@[^\s@]+/g, '[redacted]')
-    .replace(/\b(password|passwd|secret|api[ -]?key|token|dsn)\b\s*(?:is|:|=)\s*\S+/gi, '$1=[redacted]')
-    .replace(/\b(?:sk|pk|re|whsec)_[A-Za-z0-9_-]+/g, '[redacted]')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/g, 'Bearer [redacted]');
+    .replace(/\b(password|passwd|secret|api[ -]?key|token|dsn)\b\s*(?:is|:|=)?\s*\S+/gi, '$1=[redacted]')
+    .replace(/\b(?:sk|pk|re|whsec)_[A-Za-z0-9_-]+/g, '[redacted]');
 }
 export function structuredLog(fields = {}) {
   const out = {};
-  for (const k of LOG_ALLOW) if (fields[k] !== undefined) out[k] = typeof fields[k] === 'string' ? redactText(fields[k]) : fields[k];
+  for (const k of LOG_ALLOW) { const v = fields[k]; if (typeof v === 'string') out[k] = redactText(v); else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v; } // objects and arrays dropped, never logged nested
   out.ts = new Date().toISOString();
   return out;
 }
@@ -68,8 +75,10 @@ export function startSpan(name, { parentTraceId = null } = {}) {
 export function createRateLimiter({ limit = 60, windowMs = 60000 } = {}) {
   const hits = new Map();
   return {
+    size() { return hits.size; },
     check(key, now = Date.now()) {
       const start = now - (now % windowMs);
+      for (const id of hits.keys()) if (Number(id.slice(id.lastIndexOf(':') + 1)) < start) hits.delete(id);
       const id = `${key}:${start}`;
       const count = (hits.get(id) || 0) + 1;
       hits.set(id, count);
@@ -109,7 +118,8 @@ export function lifecycleReminders({ expiresAt, consented } = {}) {
 // --- R2 presigned GET, SigV4, short expiry cap (Q73) ---
 export function r2PresignGet({ endpoint, bucket, key, accessKeyId, secretAccessKey, expiresSec = 900, now = new Date(), region = 'auto' } = {}) {
   if (!String(endpoint).startsWith('https://')) throw new Error('r2 endpoint must be https');
-  const expires = Math.min(Math.max(1, expiresSec), 900);
+  if (!Number.isFinite(expiresSec)) throw new Error('expiresSec must be a finite number');
+  const expires = Math.min(Math.max(1, Math.floor(expiresSec)), 900);
   const host = new URL(endpoint).host;
   const date = now.toISOString().replace(/[-:]/g, '').slice(0, 8);
   const stamp = `${date}T${now.toISOString().slice(11, 19).replace(/:/g, '')}Z`;
@@ -134,26 +144,34 @@ export function createBackup({ sourcePath, workDir, key }) {
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const body = Buffer.concat([cipher.update(plain), cipher.final()]);
   const backupPath = join(workDir, 'backup.enc');
+  // Plaintext hash is returned to the caller for separate storage, never
+  // written beside the ciphertext.
   writeFileSync(backupPath, JSON.stringify({
     iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'),
-    body: body.toString('base64'), sha256: sha256(plain), createdAt: new Date().toISOString(),
-  }));
+    body: body.toString('base64'), createdAt: new Date().toISOString(),
+  }), { mode: 0o600 });
   return { backupPath, sha256: sha256(plain) };
 }
-export function restoreBackup({ backupPath, key }) {
+export function restoreBackup({ backupPath, key, expectedSha256, restoredPath }) {
   try {
     const pack = JSON.parse(readFileSync(backupPath, 'utf8'));
     const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(pack.iv, 'base64'));
     decipher.setAuthTag(Buffer.from(pack.tag, 'base64'));
     const plain = Buffer.concat([decipher.update(Buffer.from(pack.body, 'base64')), decipher.final()]);
-    return { ok: sha256(plain) === pack.sha256, checksumMatch: sha256(plain) === pack.sha256, bytes: plain.length };
+    const digest = sha256(plain);
+    const checksumMatch = expectedSha256 ? digest === expectedSha256 : null;
+    if (restoredPath) writeFileSync(restoredPath, plain, { mode: 0o600 });
+    return { ok: checksumMatch !== false, checksumMatch, sha256: digest, bytes: plain.length, restoredPath: restoredPath || null };
   } catch { return { ok: false, checksumMatch: false }; }
 }
 export function backupRestoreDrill({ sourcePath, workDir, key }) {
-  const started = Date.now();
   const { backupPath, sha256: digest } = createBackup({ sourcePath, workDir, key });
-  const restored = restoreBackup({ backupPath, key });
-  return { ok: restored.ok, checksumMatch: restored.checksumMatch, sha256: digest, backupPath, rtoMs: Date.now() - started, drilledAt: new Date().toISOString() };
+  const restoredPath = join(workDir, 'restored.bin');
+  const started = Date.now(); // RTO measures restore to disk only, local synthetic data
+  const restored = restoreBackup({ backupPath, key, expectedSha256: digest, restoredPath });
+  const rtoMs = Date.now() - started;
+  const verified = restored.ok && readFileSync(restoredPath).equals(readFileSync(sourcePath));
+  return { ok: verified, checksumMatch: restored.checksumMatch, sha256: digest, backupPath, restoredPath, rtoMs, rtoScope: 'local synthetic restore to disk, not a real R2 or database restore', drilledAt: new Date().toISOString() };
 }
 export function backupFreshness({ lastBackupAt, now = new Date(), maxAgeHours = 25 } = {}) {
   const ageHours = (new Date(now) - new Date(lastBackupAt)) / 36e5;
@@ -164,11 +182,18 @@ export function backupFreshness({ lastBackupAt, now = new Date(), maxAgeHours = 
 export function dastHeadersScan(headers) { return validateHeaders(headers); }
 const SECRET_PATTERNS = [
   /\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{8,}/, /\bre_[A-Za-z0-9_-]{16,}/,
-  /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/, /\bwhsec_[A-Za-z0-9+/=_-]{8,}/,
-  /\bAIza[A-Za-z0-9_-]{20,}/, /\bghp_[A-Za-z0-9]{20,}/,
+  /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/, /\bwhsec_[A-Za-z0-9+/=_-]{8,}/,
+  /\bAIza[A-Za-z0-9_-]{20,}/, /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/, /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}/, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}/,
 ];
+const GENERIC_SECRET = /\b(?:api[_-]?key|secret|access[_-]?token)['"]?\s*[:=]\s*['"]([A-Za-z0-9_\-]{16,})['"]/gi;
 export function secretScan(text = '') {
   const hits = SECRET_PATTERNS.filter((re) => re.test(text)).map(String);
+  for (const m of String(text).matchAll(GENERIC_SECRET)) {
+    if (!/test|fake|example|placeholder|dummy|changeme|redacted|local/i.test(m[1])) hits.push('generic api_key assignment');
+  }
   return { ok: hits.length === 0, hits };
 }
 export function policyBoundaryScan(source = '', { layer } = {}) {
@@ -189,12 +214,13 @@ export function buildSbom(manifests = []) {
 
 // --- Job queue lanes: priority, idempotency, starvation, DLQ (Q68) ---
 const LANES = { high: 0, normal: 1, low: 2 };
-export function createJobQueue({ maxAttempts = 3, starvationCap = 10 } = {}) {
+export function createJobQueue({ maxAttempts = 3, starvationCap = 10, backoffMs = 50 } = {}) {
   const jobs = []; const seen = new Set(); const deadLetter = [];
   let lowStreak = 0;
   return {
     deadLetter,
     enqueue(job) {
+      if (!job?.idempotencyKey) throw new Error('idempotencyKey required');
       if (seen.has(job.idempotencyKey)) return { deduped: true };
       seen.add(job.idempotencyKey);
       jobs.push({ attempts: 0, lane: 'normal', ...job });
@@ -213,7 +239,7 @@ export function createJobQueue({ maxAttempts = 3, starvationCap = 10 } = {}) {
         catch (err) {
           job.attempts += 1;
           if (job.attempts >= maxAttempts) deadLetter.push({ ...job, error: redactText(err.message) });
-          else jobs.push(job);
+          else { await new Promise((r) => setTimeout(r, backoffMs * job.attempts)); jobs.push(job); }
         }
       }
       return { completed, deadLetter };
@@ -223,7 +249,7 @@ export function createJobQueue({ maxAttempts = 3, starvationCap = 10 } = {}) {
 
 // --- Metrics as code, SLOs, DORA, cost caps, claims (Q42 Q80 Q106 G) ---
 export const METRIC_DEFINITIONS = [
-  { name: 'board_on_time_rate', sql: 'select count(*) filter (where delivered_at <= time \'07:00\')::float / count(*) from boards', owner: 'ops' },
+  { name: 'board_on_time_rate', sql: 'select count(*) filter (where delivered_at::time <= time \'07:00\')::float / nullif(count(*), 0) as board_on_time_rate from boards', owner: 'ops' },
   { name: 'checkout_to_activation_p95_s', sql: 'select percentile_cont(0.95) within group (order by extract(epoch from activated_at - paid_at)) from entitlements', owner: 'billing' },
   { name: 'conversion_success_rate', sql: 'select avg(success::int) from conversion_attempts', owner: 'conversion' },
   { name: 'hit_rate_vs_confidence', sql: 'select avg(won::int), avg(confidence) from scored_picks', owner: 'engine' },
@@ -235,7 +261,7 @@ export function sloEvaluate({ boardOnTimeDays = 0, totalDays = 0, webhookP95Sec 
   return {
     board: { target: 0.99, rate, ok: rate >= 0.99 },
     webhookActivation: { targetSec: 60, p95Sec: webhookP95Sec, ok: webhookP95Sec !== null && webhookP95Sec <= 60 },
-    wording: 'typically under 30 seconds, until measured',
+    wording: webhookP95Sec === null ? 'activation time not yet measured' : `activation p95 ${webhookP95Sec}s measured`,
   };
 }
 export function doraMetrics({ deploys = 0, days = 28, leadTimeHours = [], changeFailures = 0, restoreHours = [] } = {}) {
@@ -311,15 +337,21 @@ export function syntheticSeedCheck(rows = []) {
   const bad = rows.filter((r) => r.email && !/@example\.(com|invalid)$/.test(r.email));
   return { ok: bad.length === 0, problems: bad.map(() => 'non-synthetic email in staging seed') };
 }
-export async function loadSoakLocal({ jobs = 200, concurrency = 4 } = {}) {
-  const queue = createJobQueue({});
-  for (let i = 0; i < jobs; i += 1) queue.enqueue({ id: `j${i}`, lane: i % 10 === 0 ? 'high' : 'normal', idempotencyKey: `load-${i}` });
+export async function loadSoakLocal({ jobs = 200, concurrency = 4, handler } = {}) {
+  const workers = Math.max(1, Math.min(Math.floor(concurrency) || 1, jobs || 1));
+  const run = handler || (async () => { await Promise.resolve(); });
   const times = [];
+  let next = 0; let completed = 0; let active = 0; let maxConcurrent = 0;
   const started = Date.now();
-  // Bounded lanes: drain in concurrency-sized handler batches, local only.
-  const res = await queue.drain(async () => {
-    const t = Date.now(); await Promise.resolve(); times.push(Date.now() - t);
-  });
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (next < jobs) {
+      const i = next; next += 1;
+      active += 1; maxConcurrent = Math.max(maxConcurrent, active);
+      const t = Date.now();
+      try { await run({ id: `j${i}`, lane: i % 10 === 0 ? 'high' : 'normal', idempotencyKey: `load-${i}` }); completed += 1; }
+      finally { active -= 1; times.push(Date.now() - t); }
+    }
+  }));
   times.sort((a, b) => a - b);
-  return { completed: res.completed, concurrency, wallMs: Date.now() - started, p95Ms: times[Math.floor(times.length * 0.95)] ?? 0 };
+  return { completed, concurrency: workers, maxConcurrent, wallMs: Date.now() - started, p95Ms: times[Math.floor(times.length * 0.95)] ?? 0 };
 }

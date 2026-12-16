@@ -72,7 +72,7 @@ test('backup restore drill local: encrypted, checksum, timed RTO, tamper fails',
 test('DAST prep headers scan and secret scan', () => {
   assert.equal(ops.dastHeadersScan(securityHeaders({ nonce:'abc' })).ok, true);
   assert.equal(ops.dastHeadersScan({}).ok, false);
-  assert.equal(ops.secretScan('const k = "sk_live_1234567890abcdef";').ok, false);
+  assert.equal(ops.secretScan('const k = "sk_' + 'live_1234567890abcdef";').ok, false);
   assert.equal(ops.secretScan('env name RESEND_API_KEY only').ok, true);
   assert.equal(ops.secretScan('-----BEGIN ' + 'PRIVATE KEY-----').ok, false);
 });
@@ -140,7 +140,85 @@ test('OpenAPI validate, synthetic staging seed, small load soak', async () => {
 test('reviewer adversarial: nested fields and configured status never leak', () => {
   const log = ops.structuredLog({ msg: 'x', email: 'a@b.com', nested: { password: 'hunter2' } });
   assert.ok(!JSON.stringify(log).includes('hunter2'));
-  const status = JSON.stringify(ops.adapterStatus({ SENTRY_DSN: 'https://secret@host/1', RESEND_API_KEY: 're_1234567890abcdef' }));
+  const status = JSON.stringify(ops.adapterStatus({ SENTRY_DSN: 'https://secret@host/1', RESEND_API_KEY: 're_' + '1234567890abcdef' }));
   assert.ok(!status.includes('secret@')); assert.ok(!status.includes('re_1234'));
   assert.ok(!ops.redactText('Bearer abc.def.ghi').includes('abc.def'));
+});
+
+test('review fix: structuredLog drops nested objects under allowlisted keys', () => {
+  const log = ops.structuredLog({ route: { password: 'hunter2' }, model: ['x'], kind: { a: 1 }, status: 200, tokens: 5, msg: 'ok' });
+  const s = JSON.stringify(log);
+  assert.ok(!s.includes('hunter2'));
+  assert.equal(log.route, undefined); assert.equal(log.model, undefined); assert.equal(log.kind, undefined);
+  assert.equal(log.status, 200); assert.equal(log.tokens, 5);
+});
+
+test('review fix: redactText space token, Basic auth, JWT, provider shapes, Nigerian phone', () => {
+  const jwt = 'eyJ' + 'hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart123';
+  const cases = [
+    'token abc123secret', 'Authorization: Basic dXNlcjpwYXNz',
+    `jwt ${jwt}`, 'key ghp_' + 'A'.repeat(24), 'aws AKIA' + 'IOSFODNN7EXAMPLE',
+    'google AIza' + 'B'.repeat(24), 'call +2348031234567 now', 'call 0803 123 4567 now',
+    'bot 123456789:AA' + 'E'.repeat(32), 'slack xoxb-' + '1234567890-abcdefghij',
+  ];
+  for (const c of cases) {
+    const out = ops.redactText(c);
+    assert.ok(out.includes('[redacted]'), c);
+    assert.ok(!/abc123secret|dXNlcjpwYXNz|signaturepart|IOSFODNN7|8031234567|803 123/.test(out), out);
+  }
+});
+
+test('review fix: secretScan catches AKIA, github_pat, Slack, JWT, Telegram, generic api_key, OPENSSH', () => {
+  const bad = [
+    'AKIA' + 'IOSFODNN7EXAMPLE', 'github_pat_' + 'A'.repeat(30),
+    'xoxb-' + '1234567890-abcdefghijkl', 'eyJ' + 'hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart123',
+    '123456789:AA' + 'E'.repeat(32), 'api_key = "' + 'Z'.repeat(24) + '"',
+    '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----',
+  ];
+  for (const b of bad) assert.equal(ops.secretScan(b).ok, false, b.slice(0, 12));
+  assert.equal(ops.secretScan('api_key = "test-placeholder-value"').ok, true);
+  assert.equal(ops.secretScan('env name API_KEY only').ok, true);
+});
+
+test('review fix: backup drill restores to disk, 0600, hash not beside ciphertext', async () => {
+  const { statSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'goat-ops-fix-'));
+  const src = join(dir, 'money.json'); writeFileSync(src, JSON.stringify({ rows: [4, 5] }));
+  const drill = ops.backupRestoreDrill({ sourcePath: src, workDir: dir, key: Buffer.alloc(32, 3) });
+  assert.equal(drill.ok, true);
+  assert.equal(readFileSync(drill.restoredPath, 'utf8'), readFileSync(src, 'utf8'));
+  assert.equal(statSync(drill.backupPath).mode & 0o777, 0o600);
+  assert.equal(statSync(drill.restoredPath).mode & 0o777, 0o600);
+  assert.ok(!readFileSync(drill.backupPath, 'utf8').includes(drill.sha256));
+  assert.ok(drill.rtoMs >= 0);
+});
+
+test('review fix: loadSoakLocal honours bounded concurrency', async () => {
+  let active = 0; let peak = 0;
+  const load = await ops.loadSoakLocal({ jobs: 20, concurrency: 4, handler: async () => {
+    active += 1; peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 5)); active -= 1;
+  } });
+  assert.equal(load.completed, 20);
+  assert.ok(peak > 1 && peak <= 4, `peak ${peak}`);
+  assert.equal(load.maxConcurrent, peak);
+});
+
+test('review fix low: rate limiter prunes, presign NaN rejected, queue key and backoff, SLO wording, metrics mirror', async () => {
+  const rl = ops.createRateLimiter({ limit: 5, windowMs: 1000 });
+  for (let i = 0; i < 50; i += 1) rl.check(`k${i}`, 0);
+  rl.check('fresh', 5000);
+  assert.ok(rl.size() <= 2, `size ${rl.size()}`);
+  assert.throws(() => ops.r2PresignGet({ endpoint: 'https://x.example', bucket: 'b', key: 'k', accessKeyId: 'a', secretAccessKey: 's', expiresSec: NaN }), /expires/);
+  const q = ops.createJobQueue({ maxAttempts: 2, backoffMs: 20 });
+  assert.throws(() => q.enqueue({ id: 'nokey' }), /idempotencyKey/);
+  q.enqueue({ id: 'bad', idempotencyKey: 'k-bad2' });
+  const times = [];
+  await q.drain(async () => { times.push(Date.now()); throw new Error('nope'); });
+  assert.equal(times.length, 2); assert.ok(times[1] - times[0] >= 15, `gap ${times[1] - times[0]}`);
+  assert.ok(!ops.sloEvaluate({}).wording.includes('typically under 30 seconds'));
+  const sql = readFileSync(new URL('../metrics.sql', import.meta.url), 'utf8');
+  const board = ops.METRIC_DEFINITIONS.find((m) => m.name === 'board_on_time_rate').sql;
+  assert.ok(board.includes('delivered_at::time') && board.includes('nullif(count(*), 0)'));
+  assert.ok(sql.includes('delivered_at::time') && sql.includes('nullif(count(*), 0)'));
 });
