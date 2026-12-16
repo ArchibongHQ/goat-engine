@@ -8,5 +8,8 @@ app/packages/bundle/ @ArchibongHQ
 app/bundle-bridge/ @ArchibongHQ
 app/public-app/vendors.mjs @ArchibongHQ
 app/beta-ops/src/ops-security.mjs @ArchibongHQ
+app/beta-ops/scripts/ @ArchibongHQ
+qa.toml @ArchibongHQ
+.github/pull_request_template.md @ArchibongHQ
 .github/workflows/ @ArchibongHQ
 .github/CODEOWNERS @ArchibongHQ

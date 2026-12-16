@@ -3,10 +3,10 @@ name: App CI
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
+    paths: ['app/**', '.github/**', 'qa.toml']
   pull_request:
     branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
+    paths: ['app/**', '.github/**', 'qa.toml']
 concurrency:
   group: app-ci-${{ github.ref }}
   cancel-in-progress: true

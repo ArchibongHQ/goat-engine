@@ -39,8 +39,10 @@ items name their owner at the end.
   never public. DAST prep is the local headers scan; a real DAST run
   against staging is gated on staging existing.
 - Q57 CODEOWNERS: `.github/CODEOWNERS` names the human owner on
-  `app/auth/`, `app/packages/payments/`, `app/backend/platform/`
-  (billing and entitlement), `app/packages/bundle/` and
+  `app/auth/`, `app/packages/payments/`, `app/payments/`,
+  `app/backend/platform/` (billing and entitlement),
+  `app/beta-ops/scripts/`, `qa.toml`,
+  `.github/pull_request_template.md`, `app/packages/bundle/` and
   `app/bundle-bridge/` (bundle signing paths), vendors, ops-security
   and workflow paths. Branch protection
   turning it into a required review is a GitHub settings step, owner Peter.
