@@ -105,8 +105,12 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "goat_verifier_market_model.py"):
             shutil.copy(os.path.join(STAGE, "engine", name),
                         os.path.join(_engine_dir, name))
+        # slip_builder imports market_register (GG-No ban) beside
+        # itself; stage it too or the staged build_report.py dies on
+        # ModuleNotFoundError at the slips step and the driver never
+        # reaches story/consensus/verify.
         for name in ("build_report.py", "slips_config.json",
-                     "slip_builder.py",
+                     "slip_builder.py", "market_register.py",
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
@@ -361,6 +365,7 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
             shutil.copy(os.path.join(STAGE, "engine", name),
                         os.path.join(_engine_dir, name))
         for name in ("build_report.py", "slip_builder.py",
+                     "market_register.py",
                      "booking_links.py", "p2_joint_xg.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
