@@ -88,5 +88,23 @@ class TestReviewerBookedLegs455(unittest.TestCase):
         self.assertEqual(out["S"]["legs"][0]["grade"]["outcome"], "W")
 
 
+class TestBookedSeriesErrorLoud(unittest.TestCase):
+    """Reviewer blocker: a corrupt booking file must never silently
+    empty the booked series (issue 455 exists to prevent silent loss)."""
+
+    def test_corrupt_booking_file_records_error(self):
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "booking_2026-12-16.json")
+            with open(path, "w") as fh:
+                fh.write("{not json")
+            out, err = scoring.load_booked_series(path, RESULTS)
+            self.assertEqual(out, {})
+            self.assertTrue(err)
+            self.assertIn("booking", err.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

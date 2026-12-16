@@ -1010,6 +1010,25 @@ def newest_fd_parsed(fd_dir, runs_root=None):
         return None
     return max(candidates, key=os.path.getmtime)
 
+def load_booked_series(booking_path, results_by_id, verdicts_by_id=None):
+    """Grade the booked series from a booking file.
+
+    Returns (booked_out, error). A corrupt or ungradeable booking file
+    returns ({}, named error) and prints to stderr: the booked series
+    must never silently empty while its label claims it exists.
+    """
+    try:
+        with open(booking_path) as f:
+            return score_booked_slips(
+                json.load(f), results_by_id,
+                verdicts_by_id=verdicts_by_id), None
+    except Exception as exc:
+        err = "booked series failed from %s: %s: %s" % (
+            os.path.basename(booking_path), type(exc).__name__, exc)
+        print(err, file=sys.stderr)
+        return {}, err
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Score a board against results.json (dry-run by default).")
     ap.add_argument("--run-dir", default="/home/hatch/workspace/daily-runs/2026-12-01")
@@ -1151,16 +1170,12 @@ def main(argv=None):
                                     verdicts_by_id=verdicts_by_id)
 
     booked_out = {}
+    booked_series_error = None
     _booking_path = os.path.join(
         args.run_dir, "booking_%s.json" % date_iso)
     if os.path.exists(_booking_path):
-        try:
-            with open(_booking_path) as f:
-                booked_out = score_booked_slips(
-                    json.load(f), results_by_id,
-                    verdicts_by_id=verdicts_by_id)
-        except Exception:
-            booked_out = {}
+        booked_out, booked_series_error = load_booked_series(
+            _booking_path, results_by_id, verdicts_by_id=verdicts_by_id)
     scores = {
         "date": date_iso,
         "series": {
@@ -1197,6 +1212,7 @@ def main(argv=None):
                              "stats": v["stats"]}
                          for k, v in booked_out.items()},
         "booked_slip_legs": booked_out,
+        "booked_series_error": booked_series_error,
     }
     # --- NE9 (GOAT Neural Engine): verifier comparison step. ---
     # Insertion point: after the scores dict is built, before the
