@@ -1,0 +1,37 @@
+# Trial lifecycle: Q19 preview and Q32 reminders
+
+Local only. No network, no live bookmaker call, no real message send, no spend.
+
+## Q19 Free Trial conversion preview
+
+One free preview per trial. The user opts in twice: `requestOptIn` issues a
+token, `confirmOptIn` must return that token before any preview runs. The
+preview shows per-leg results in the conversion shape (`ok`, `targetMarket`,
+`flags`) through an injected `previewLeg` interface. It never mints a booking
+code (`code` is always null, and a code returned by the interface is dropped)
+and never charges conversion quota (`quotaCharged` is 0; the quota ledger is
+read only to prove the balance did not move). An expired trial, a paid tier,
+or a missing opt-in is refused without burning the one preview. The same
+idempotency key replays the one preview; a second key is refused as
+`preview-already-used`.
+
+## Q32 lifecycle reminders
+
+Consented reminders only, on the channel the user chose (`email`, `whatsapp`
+or `push`): 24 hours before expiry, at expiry, and a win-back 7 days after
+expiry. Scheduling is idempotent, changing channel cancels pending reminders
+on the old channel, and `unsubscribe` cancels pending reminders and blocks
+re-scheduling. `dispatchDue` is a mock send into an injected outbox array and
+sends each reminder once. Payloads carry only the opaque user id, kind,
+channel, template and scheduled time. Email, phone and name inputs are
+dropped at schedule time and never reach a payload.
+
+## Shapes reused by interface
+
+Entitlement `{ userId, tier, activatedAt, expiresAt }` follows the payments
+shape. Legs follow the conversion shape. Nothing is imported from the
+payments or conversion slices, so this module stays decoupled until wiring.
+
+## Tests
+
+`node --test test/*.test.mjs` (also `npm test` in this directory).
