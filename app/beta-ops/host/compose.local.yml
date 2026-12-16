@@ -1,0 +1,23 @@
+# Host as code, local shape only (Q64 Q65 Q105). Production host is gated
+# on spend. Deploy pulls a prebuilt image by digest, never builds on host.
+services:
+  app:
+    image: ${APP_IMAGE:-goat-app:local}@${APP_DIGEST:-sha256:local-placeholder}
+    environment:
+      # Env names only. Values arrive through Secure Vault at deploy.
+      - RESEND_API_KEY
+      - SENTRY_DSN
+      - R2_ACCESS_KEY_ID
+      - R2_SECRET_ACCESS_KEY
+      - R2_ENDPOINT
+      - UPSTASH_REDIS_REST_URL
+      - UPSTASH_REDIS_REST_TOKEN
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  db:
+    image: postgres:16-alpine
+    environment: [POSTGRES_PASSWORD]
+    volumes: [db-data:/var/lib/postgresql/data]
+volumes:
+  db-data:
