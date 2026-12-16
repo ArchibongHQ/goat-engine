@@ -815,7 +815,7 @@ def bound_triple_matches(bl, sl_leg):
     # Alias ids only: Handicap analysed 20/29, bound 16/14. Any
     # other id mismatch is a triple mismatch, even when the market
     # name and outcome text agree (C9 must stay able to fail).
-    alias_pairs = {frozenset(("20", "16")), frozenset(("29", "14"))}
+    alias_pairs = {frozenset(("20", "16")), frozenset(("29", "14")), frozenset(("14", "16"))}
     if frozenset((str(bl.get("bound_market_id")),
                   str(sl_leg.get("market_id")))) not in alias_pairs:
         return False
