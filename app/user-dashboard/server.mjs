@@ -14,7 +14,8 @@ import {
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
-export function createApp({ now = () => Date.now() } = {}) {
+export function createApp({ now = () => Date.now(), env = process.env } = {}) {
+  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   const store = createDashboardStore({ now });
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
@@ -43,7 +44,7 @@ export function createApp({ now = () => Date.now() } = {}) {
         return res.end(page);
       }
       if (path === '/health') {
-        return json(res, 200, { ok: true, app: 'user-dashboard', mode: 'local-beta', money: false, subscriberData: false, port: 8790, deleted: store.state.deleted, accessBlock: store.accessBlock() });
+        return json(res, 200, { ok: true, app: 'user-dashboard', mode: 'local-beta', money: false, subscriberData: false, buildId, port: 8790, deleted: store.state.deleted, accessBlock: store.accessBlock() });
       }
       if (path === '/api/dashboard' && method === 'GET') {
         const s = store.state;

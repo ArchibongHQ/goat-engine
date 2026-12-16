@@ -237,6 +237,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const sessions = new Map();
   const loginFailures = new Map(); // ip -> count, local lockout shape
   const password = env.ADMIN_UI_LOCAL_PASSWORD || LOCAL_PASSWORD;
+  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {
     res.writeHead(code, {
@@ -391,7 +392,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return res.end(page);
       }
       if (path === '/health') {
-        return json(res, 200, { ok: true, app: 'admin-ui', mode: 'local-beta-placeholder', money: false, subscriberData: false, counts: counts() });
+        return json(res, 200, { ok: true, app: 'admin-ui', mode: 'local-beta-placeholder', money: false, subscriberData: false, buildId, counts: counts() });
       }
 
       if (path === '/api/auth/login' && req.method === 'POST') {

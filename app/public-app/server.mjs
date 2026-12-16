@@ -39,6 +39,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const production = validateEnv(env).mode === 'production';
+  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime() });
@@ -127,7 +128,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
       }
-      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', database: db.mode, counts: db.counts() });
+      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
