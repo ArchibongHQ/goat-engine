@@ -41,7 +41,12 @@ def verdict(**kw):
          "pivoted": False,
          # F-348/F-349: board_gate stamps every selection.
          "gate_labels": [], "slip_eligible": True,
-         "slip_ineligible_reason": None}
+         "slip_ineligible_reason": None,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": 1.30,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     v.update(kw)
     # R29 story gate: clean selection is story-directed by default.
     if "story_pick" not in kw:

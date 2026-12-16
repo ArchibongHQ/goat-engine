@@ -2098,7 +2098,10 @@ def main():
 
     if vs:
         # C1: slip-validate is a consumer of the verdict file as well as
-        # of validate_board.py. It FAILs on validator failure or HARD
+        # of validate_board.py. Slice C item 4 (16 Dec 2026): every
+        # validator failure is hard, R32 snapshot included; no check
+        # is named cosmetic in advance, so none downgrades to WARN.
+        # It FAILs on validator failure or HARD
         # verifier problems only; model-disagreement labels WARN with
         # counts and never withhold a labelled-but-passing board.
         if val_exit == 0 and val_complete and not verifier_problems and opt["verifier"]:
@@ -2117,16 +2120,6 @@ def main():
             set_("slip-validate", "PASS",
                  f"validate_board.py exit 0; verifier not wired (pre-C1 run); "
                  + (val_lines[-1] if val_lines else "no output"))
-        elif val_exit is not None and booking and val_lines and all(
-                ("R32" in ln) for ln in val_lines
-                if ln.strip().startswith("FAIL")) and any(
-                ln.strip().startswith("FAIL") for ln in val_lines):
-            set_("slip-validate", "WARN",
-                 "validator FAILs only R32 snapshot on the "
-                 "post-booking mutated verdicts (bound legs carry "
-                 "the booking snapshot, dropped legs the analysed "
-                 "one); pre-booking validator PASS gated booking; "
-                 "disclosed, not withheld")
         elif val_exit is not None:
             problems = []
             if val_exit != 0 or not val_complete:

@@ -30,7 +30,12 @@ def verdict(**kw):
          "combined_score": 70.0,
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70, "lowvar": 70, "news": 70},
          "evaluated_families": {"1x2": "Margin-removed 1X2: H 45.0 / D 25.0 / A 30.0"},
-         "pivoted": False}
+         "pivoted": False,
+         # Slice C item 6: one snapshot repriced this selection.
+         "odds_snapshot_id": "snap-test",
+         "odds_check": {"checked": True, "book_odds": 1.30,
+                        "checked_at": "2026-12-02T00:20:00Z",
+                        "snapshot_id": "snap-test"}}
     v.update(kw)
     # R29 story gate: a clean selection is story-directed. Default the
     # story pick to the shipped leg unless a test overrides it, so each
@@ -962,15 +967,21 @@ class TestR27UnverifiedStoryOdds(unittest.TestCase):
     def test_book_odds_present_passes(self):
         v = verdict(value_edge=3.0, odds_check={
             "checked": True, "story_odds": 1.30, "book_odds": 1.30,
-            "odds_source": "book", "match": True})
+            "odds_source": "book", "match": True,
+            "checked_at": "2026-12-02T00:20:00Z",
+            "snapshot_id": "snap-test"})
         code, out = run_validator([v], {"top_10": {"legs": [v]}})
         self.assertEqual(code, 0, out)
 
-    def test_no_odds_check_field_does_not_fail(self):
+    def test_no_odds_check_field_fails_snapshot_gate(self):
+        # Slice C item 6 supersedes the legacy pass: no odds_check
+        # means no proof one snapshot repriced the selection.
         v = verdict(value_edge=3.0)
-        self.assertNotIn("odds_check", v)
+        del v["odds_check"]
+        del v["odds_snapshot_id"]
         code, out = run_validator([v], {"top_10": {"legs": [v]}})
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("R32", out)
 
     def test_no_bet_with_unverified_odds_check_does_not_fail(self):
         v = verdict(verdict="NO_BET", market=None, outcome=None,

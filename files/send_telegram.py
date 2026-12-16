@@ -52,10 +52,27 @@ import goat_env
 # ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
 # Lives beside this file in the goal files dir; stdlib only.
 import delivery_ledger as dl
-try:
-    import withheld_page as _withheld_page
-except ImportError:
-    _withheld_page = None
+def _load_withheld_page():
+    """Load the withheld_page.py beside this file, by path.
+
+    A plain import can return a stale copy another module loaded
+    from a different tree (live drift): the gate then runs old
+    rules or crashes on a new signature. The sibling file is the
+    version synced with this one; absence fails closed upstream.
+    """
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "withheld_page.py")
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_goat_withheld_page_sibling", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+_withheld_page = _load_withheld_page()
 
 API_TEMPLATE = "https://api.telegram.org/bot{}/"
 CHAT_FILE = os.path.expanduser(
@@ -487,6 +504,15 @@ def validate_artifact_family(artifact, filename):
             "family %s; refusing" % (label, base, file_family))
 
 
+def with_cosmetic_disclosure(text, disclosure):
+    """Board-face cosmetic disclosure (Slice C item 4): the line
+    rides at the top of the sent text/caption itself, never only
+    on stderr where the reader never sees it."""
+    if not disclosure:
+        return text
+    return disclosure + ("\n\n" + text if text else "")
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
@@ -522,6 +548,8 @@ def cmd_send_text(args):
         raise TelegramError("cannot read %s: %s" % (args.file, exc))
     if not text.strip():
         raise TelegramError("nothing to send: %s is empty" % args.file)
+    text = with_cosmetic_disclosure(
+        text, getattr(args, "cosmetic_disclosure", None))
     # Path A (4 Dec 2026, board v2 test send): an inline keyboard file
     # (JSON) attached as reply_markup on the FIRST chunk only. Read +
     # validated BEFORE the ledger intent, like the text file above, so
@@ -628,7 +656,9 @@ def cmd_send_document(args):
         raise TelegramError(
             "%s is %d bytes, over the 50 MB sendDocument limit"
             % (args.file, size))
-    caption = args.caption or ""
+    caption = with_cosmetic_disclosure(
+        args.caption or "",
+        getattr(args, "cosmetic_disclosure", None))
     try:
         caption = dl.fit_caption(caption) if caption else ""
     except dl.FittingError as exc:
@@ -760,11 +790,15 @@ def main(argv):
     p.set_defaults(func=cmd_send_document)
 
     args = parser.parse_args(argv)
-    # Slice 3: blocking checklist FAIL withholds hard on Telegram
-    # too; cosmetic failures are disclosed, never withholding.
-    # Withheld/notice artifacts are exempt: the WITHHELD page itself
-    # must still send. The checklist is read from --run-dir when
-    # given, else beside the file being sent, when present.
+    # Slice 3 + Slice C item 4 (16 Dec 2026): hard checklist
+    # FAIL/PENDING and validator exit 1 withhold on Telegram too;
+    # cosmetic failures are disclosed on the board face (the sent
+    # text/caption), never only on stderr. Withheld/notice
+    # artifacts are exempt: the WITHHELD page itself must still
+    # send. The checklist is read from --run-dir when given, else
+    # beside the file being sent; no checklist is a hard PENDING,
+    # never a pass.
+    args.cosmetic_disclosure = None
     if getattr(args, "command", None) in ("send-text", "send-document"):
         artifact = str(getattr(args, "artifact", "") or "")
         fname = os.path.basename(getattr(args, "file", "") or "")
@@ -772,31 +806,38 @@ def main(argv):
             run_dir = getattr(args, "run_dir", None) or os.path.dirname(
                 os.path.abspath(args.file))
             checklist = os.path.join(run_dir, "checklist.json")
-            if os.path.exists(checklist):
-                if _withheld_page is None:
-                    print("send_telegram: WITHHELD -- withheld_page "
-                          "module absent; delivery refused",
-                          file=sys.stderr)
-                    return 3
-                try:
-                    items = json.load(open(checklist)).get("items") or []
-                except (OSError, ValueError) as e:
-                    print(f"send_telegram: WITHHELD -- checklist "
-                          f"unreadable ({e}); delivery refused",
-                          file=sys.stderr)
-                    return 3
-                decision = _withheld_page.delivery_decision(items)
-                if decision["withhold"]:
-                    print("send_telegram: WITHHELD -- blocking "
-                          "checklist failure(s): " + ", ".join(
-                              f"{i.get('id')} {i.get('status')}"
-                              for i in decision["blocking"])
-                          + "; board not delivered", file=sys.stderr)
-                    return 3
-                if decision["cosmetic"]:
-                    print("send_telegram: " + _withheld_page
-                          .cosmetic_disclosure(decision["cosmetic"]),
-                          file=sys.stderr)
+            if _withheld_page is None:
+                print("send_telegram: WITHHELD -- withheld_page "
+                      "module absent; delivery refused",
+                      file=sys.stderr)
+                return 3
+            if not os.path.exists(checklist):
+                print("send_telegram: WITHHELD -- checklist.json "
+                      "absent in run folder; delivery refused until "
+                      "run_checklist.py --final passes",
+                      file=sys.stderr)
+                return 3
+            try:
+                with open(checklist, encoding="utf-8") as f:
+                    checklist_doc = json.load(f)
+                items = checklist_doc.get("items") or []
+            except (OSError, ValueError, AttributeError) as e:
+                print(f"send_telegram: WITHHELD -- checklist "
+                      f"unreadable ({e}); delivery refused",
+                      file=sys.stderr)
+                return 3
+            decision = _withheld_page.delivery_decision(
+                items, checklist=checklist_doc)
+            if decision["withhold"]:
+                print("send_telegram: WITHHELD -- hard "
+                      "checklist failure(s): " + ", ".join(
+                          f"{i.get('id')} {i.get('status')}"
+                          for i in decision["blocking"])
+                      + "; board not delivered", file=sys.stderr)
+                return 3
+            if decision["cosmetic"]:
+                args.cosmetic_disclosure = _withheld_page \
+                    .cosmetic_disclosure(decision["cosmetic"])
     try:
         return args.func(args)
     except TelegramError as exc:

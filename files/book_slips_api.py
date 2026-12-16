@@ -1707,6 +1707,31 @@ def load_journal(journal_path):
         raise SystemExit(2)
 
 
+def ambiguous_journal_record(name, error, requested):
+    """Journal entry for an ambiguous mint (Slice C item 6): the
+    share-code request may have reached the server, so the slip is
+    recorded ambiguous with no code and is never retried without
+    Peter's decision. --force is not that decision."""
+    return {"status": "ambiguous", "code": None, "loadUrl": None,
+            "booked": 0, "totalOdds": None, "requested": requested,
+            "error": str(error),
+            "note": "ambiguous booking response; NOT retried; "
+                    "retry needs Peter's decision",
+            "booked_at_utc": datetime.now(timezone.utc).isoformat()}
+
+
+def journal_entry_blocks_retry(entry, force=False):
+    """True when a journal entry stops this slip booking again.
+
+    A booked entry blocks unless --force deliberately re-books.
+    An ambiguous entry blocks even under --force (item 6)."""
+    if not isinstance(entry, dict) or not entry:
+        return False
+    if entry.get("status") == "ambiguous":
+        return True
+    return not force
+
+
 def load_early_codes(run_dir):
     path = os.path.join(run_dir, "early_codes.json")
     if not os.path.exists(path):
@@ -2685,6 +2710,16 @@ def main():
             }
             atomic_write_json(journal_path, journal)
 
+        def journal_ambiguous(name, error, requested):
+            for _k in list(journal["slips"]):
+                if _k != name and _canonical_slip_key(
+                        _k, internal_by_name) == _canonical_slip_key(
+                        name, internal_by_name):
+                    del journal["slips"][_k]
+            journal["slips"][name] = ambiguous_journal_record(
+                name, error, requested)
+            atomic_write_json(journal_path, journal)
+
         def book_one(name, legs):
             # D-77 (F-251): the journal guard matches EITHER name form.
             # The 9 Dec run was defeated by an exact-key lookup: the
@@ -2711,6 +2746,23 @@ def main():
             _shortfall = _info.get("shortfall")
             _jkey, _j = _lookup_by_canonical(
                 journal["slips"], name, internal_by_name)
+            if _jkey is not None and journal_entry_blocks_retry(
+                    _j, force=args.force) \
+                    and _j.get("status") == "ambiguous":
+                log["slips"][name] = {
+                    "code": None, "requested": _requested,
+                    "booked": 0, "totalOdds": None, "booked_legs": [],
+                    "unmatched": [],
+                    "backfill_added":
+                        list(_info.get("added") or []),
+                    "backfill_candidates_dropped":
+                        _candidates_dropped,
+                    "error": "ambiguous booking response journaled; "
+                             "NOT retried without Peter's decision",
+                    "note": "skipped: ambiguous journal entry kept"}
+                print(f"{name}: SKIPPED (ambiguous journal entry; "
+                      "not retried without Peter's decision)")
+                return
             if _jkey is not None and not args.force:
                 j = _j
                 _ekey, _prev = _lookup_by_canonical(
@@ -2992,6 +3044,7 @@ def main():
                         "backfill_candidates_dropped":
                             _candidates_dropped,
                         "error": f"{type(e).__name__}: {e}"}
+                    journal_ambiguous(part_name, e, _requested)
                     print(f"{part_name}: E3 FAILED ({type(e).__name__})")
                     return
                 if code_info is None:
@@ -3032,6 +3085,10 @@ def main():
                         "backfill_candidates_dropped":
                             _candidates_dropped,
                         "error": str(resp)[:300]}
+                    journal_ambiguous(
+                        part_name,
+                        "E3 response without a code: %s"
+                        % str(resp)[:300], _requested)
                     print(f"{part_name}: E3 FAILED "
                           f"bizCode={resp.get('bizCode')}")
                     return

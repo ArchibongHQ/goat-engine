@@ -115,6 +115,8 @@ def selection(eid, checked_at, **kw):
          "odds_check": {"checked": True, "book_odds": 1.32,
                         "checked_at": checked_at}}
     v.update(kw)
+    if v.get("odds_snapshot_id"):
+        v["odds_check"]["snapshot_id"] = v["odds_snapshot_id"]
     return v
 
 

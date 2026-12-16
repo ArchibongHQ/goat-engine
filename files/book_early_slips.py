@@ -348,10 +348,19 @@ def main():
             print(f"  leg skipped: {eid} — {reason}")
 
     for name, s in cats:
-        if name in journal["slips"] and not args.force:
-            results[name] = {"status": "skipped_journaled",
+        _journaled = journal["slips"].get(name) or {}
+        if name in journal["slips"] and (
+                not args.force
+                or _journaled.get("status") == "ambiguous"):
+            # Slice C item 6: ambiguous is never retried, --force
+            # included; retry needs Peter's decision.
+            results[name] = {"status": (
+                "ambiguous" if _journaled.get("status") == "ambiguous"
+                else "skipped_journaled"),
                              "code": journal["slips"][name].get("code"),
-                             "note": "already journaled; use --force to deliberately re-book"}
+                             "note": ("ambiguous journal entry; not retried without Peter's decision"
+                                      if _journaled.get("status") == "ambiguous"
+                                      else "already journaled; use --force to deliberately re-book")}
             booking["slips"][name] = results[name]
             continue
         sels, dropped = [], []

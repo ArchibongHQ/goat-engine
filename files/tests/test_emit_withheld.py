@@ -23,6 +23,7 @@ def _checklist(items):
               "sha256": hashlib.sha256(b.encode()).hexdigest()}
           for k, b in (("verdicts", "[]"), ("slips", "{}"))}
     return {"run_dir": "2026-12-02", "version": "2",
+            "validator_exit": 0,
             "board_fingerprint": fp,
             "summary": {"PASS": 1, "FAIL": 1, "WARN": 0, "N/A": 0,
                         "PENDING": 1},
@@ -37,16 +38,19 @@ def _item(iid, status, blocking=True, evidence="some evidence"):
 
 class TestGateFailureItems(unittest.TestCase):
     def test_blocking_fail_and_pending_included(self):
-        items = [_item("a", "FAIL"), _item("b", "PENDING"),
-                 _item("c", "FAIL", blocking=False), _item("d", "PASS"),
+        items = [_item("an-dnb", "FAIL"), _item("slip-validate", "PENDING"),
+                 _item("an-previews", "FAIL", blocking=False),
+                 _item("acq-count", "PASS"),
                  _item("rep-deliver", "PENDING")]
         got = [it["id"] for it in gate_failure_items(items)]
         # rep-deliver is PENDING by design at checklist time and exempt
         # from the --final PENDING check, so it never withholds.
-        self.assertEqual(got, ["a", "b"])
+        # an-previews is cosmetic in the written classification.
+        self.assertEqual(got, ["an-dnb", "slip-validate"])
 
     def test_empty_when_nothing_blocking_failed(self):
-        items = [_item("a", "FAIL", blocking=False), _item("b", "PASS")]
+        items = [_item("an-previews", "FAIL", blocking=False),
+                 _item("acq-count", "PASS")]
         self.assertEqual(gate_failure_items(items), [])
 
 
@@ -100,7 +104,8 @@ class TestEmitWithheld(unittest.TestCase):
         return d
 
     def test_no_gate_failure_exits_2_and_writes_nothing(self):
-        d = self._run_dir([_item("a", "PASS"), _item("b", "WARN")])
+        d = self._run_dir([_item("acq-count", "PASS"),
+                           _item("slip-validate", "WARN")])
         self.assertEqual(self._main(d), 2)
         self.assertFalse(os.path.exists(
             os.path.join(d, "withheld_2026-12-02.json")))

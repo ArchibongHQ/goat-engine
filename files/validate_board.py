@@ -476,11 +476,15 @@ def snapshot_coherence_violations(vs):
 
     15 Dec 2026 withheld replay: inventory prices stamped 21:02Z
     were spliced with a refresh stamped 01:25Z, so slips priced
-    off two snapshots and the gate withheld the board. A board
-    fails when selection prices span more than the snapshot
-    window, when snapshot ids are mixed or partial, or when a
-    selection still needs its odds refresh (a priced board with
-    a pending refresh is incoherent by construction)."""
+    off two snapshots and the gate withheld the board. Slice C
+    item 6 (16 Dec 2026): one fresh snapshot reprices every
+    selection, then validate, then book. A board fails when any
+    selection is unstamped, carried into the snapshot without a
+    reprice, stamped differently on the verdict and its odds
+    check, missing a readable checked_at, priced outside the
+    snapshot window, or still needs its odds refresh. An unstamped
+    board is not a legacy pass: without the stamp there is no
+    proof one snapshot priced it."""
     from datetime import datetime, timezone
     problems = []
     sels = [v for v in vs if isinstance(v, dict)
@@ -491,28 +495,60 @@ def snapshot_coherence_violations(vs):
             "snapshot: %d selection(s) still need odds refresh; "
             "reprice in one snapshot, then validate, before slips "
             "or booking" % len(pending))
+    carried = [v for v in sels if v.get("odds_snapshot_carried")]
+    if carried:
+        problems.append(
+            "snapshot: %d selection(s) carried into the snapshot "
+            "without repricing; one fresh snapshot must reprice "
+            "every selection" % len(carried))
+    unstamped = [v for v in sels if not v.get("odds_snapshot_id")]
+    if unstamped:
+        problems.append(
+            "snapshot: %d selection(s) have no odds_snapshot_id; "
+            "one fresh snapshot must reprice every selection, "
+            "then validate, before slips or booking"
+            % len(unstamped))
+    mismatched = []
+    for v in sels:
+        check = v.get("odds_check") \
+            if isinstance(v.get("odds_check"), dict) else {}
+        if v.get("odds_snapshot_id") and \
+                check.get("snapshot_id") != v.get("odds_snapshot_id"):
+            mismatched.append(v)
+    if mismatched:
+        problems.append(
+            "snapshot: %d selection(s) have an odds_check snapshot "
+            "that does not match the verdict snapshot; the price "
+            "was not taken from the stamped snapshot"
+            % len(mismatched))
     ids = {v.get("odds_snapshot_id") for v in sels
            if v.get("odds_snapshot_id")}
     if len(ids) > 1:
         problems.append(
             "snapshot: mixed odds snapshot ids %s; one fresh "
             "snapshot must price the board" % sorted(ids))
-    elif ids and any(not v.get("odds_snapshot_id") for v in sels):
-        problems.append(
-            "snapshot: partial odds snapshot %s; every selection "
-            "must be repriced in the same snapshot"
-            % sorted(ids))
     times = []
+    unreadable = 0
     for v in sels:
         checked = (v.get("odds_check") or {}).get("checked_at") \
             if isinstance(v.get("odds_check"), dict) else None
         if not checked:
+            unreadable += 1
             continue
         try:
-            times.append(datetime.fromisoformat(
-                str(checked).replace("Z", "+00:00")))
+            parsed = datetime.fromisoformat(
+                str(checked).replace("Z", "+00:00"))
         except ValueError:
+            unreadable += 1
             continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        times.append(parsed)
+    if unreadable:
+        problems.append(
+            "snapshot: %d selection(s) have no readable "
+            "odds_check.checked_at; every repriced selection "
+            "must carry its snapshot time" % unreadable)
     if len(times) > 1:
         spread = (max(times) - min(times)).total_seconds()
         if spread > SNAPSHOT_WINDOW_SECONDS:
