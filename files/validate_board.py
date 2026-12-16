@@ -152,6 +152,7 @@ LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 # literal that used to sit here missed board_gate's "coherence_gate"
 # (F-326), so coherence-blocked NO_BETs failed R21 permanently.
 from no_bet_codes import NO_BET_CODES  # noqa: E402
+from market_register import is_gg_no  # noqa: E402
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
@@ -260,10 +261,8 @@ def is_under(x):
     # No", "Home & no"). The 1st/2nd Half GG/NG mixed outcomes "Yes/No"
     # / "No/Yes" are deliberately NOT flagged: one half is NG, so the
     # selection is a judgment call, not a pure No.
-    if any(marker in m for marker in ("GG/NG", "BTTS", "Both Teams")):
-        oc = o.replace(" ", "").lower()
-        if oc == "no" or oc.endswith("&no"):
-            return True
+    if is_gg_no(m, o, fam):
+        return True
     if fam in ("totals", "asian_totals", "team_totals") and o.startswith("Under"):
         return True
     if ("Total" in m or "Over/Under" in m or "O/U" in m) and "Under" in o:
@@ -758,9 +757,12 @@ def main():
                 if eid:
                     slip_ids.add(eid)
 
-    # Slice 2 parity gate (15 Dec audit): no shipped leg absent from
-    # the verdicts without a passing parity record; clean slips
-    # exclude negative/missing lb_ev; Lottery keeps them labelled.
+    # Slice 2 parity gate (15 Dec audit; clean floor set 16 Dec
+    # 09:15 WAT, Peter): no shipped leg absent from the verdicts
+    # without a passing parity record; clean slips exclude legs
+    # failing the clean gate (push-corrected lb_ev below -0.218,
+    # or lb_ev missing);
+    # Lottery keeps them labelled.
     if sl is not None:
         try:
             import leg_parity as _parity

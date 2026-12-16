@@ -41,7 +41,10 @@ def leg(eid, odds=1.25, family="totals", market="Over/Under",
          "outcome": outcome, "odds": odds,
          "kickoff_wat": "2099-01-01T00:00:00Z",
          "c_hat": 95.0, "confidence": 95.0, "implied_prob": 50.0,
-         "lb_ev": 0.1}
+         # ev_value positive (16 Dec soften, Peter option 2):
+         # clean eligibility requires point EV positive as well
+         # as push-corrected lb_ev >= -0.10.
+         "ev_value": 18.8, "lb_ev": 0.1}
     d.update(kw)
     return d
 
@@ -221,6 +224,24 @@ class TestRefillAndMintCaps(unittest.TestCase):
         self.assertTrue(drops)
         self.assertTrue(all(d["stage"] == "post_backfill_gate"
                             for d in drops))
+
+    def test_mint_gate_overlap_never_rewrites_other_slips(self):
+        # 16 Dec 2026: gate_mint_pairs ran the Defensible overlap
+        # trim for EVERY slip, then treated the trimmed Defensible
+        # legs as the current slip. three_odds/goal_rush shipped
+        # 0 legs with Defensible legs recorded as their unmatched,
+        # so slip-merge shortfall accounting could not reconcile.
+        pairs = [(leg(f"t{i}", odds=1.25), {"odds": 1.25})
+                 for i in range(3)]
+        defensible = pairs + [(leg(f"d{i}", odds=1.25,
+                                   family=f"f{i}"), {"odds": 1.25})
+                              for i in range(7)]
+        kept, drops, rec = booker.gate_mint_pairs(
+            "1.83 odds", "three_odds", pairs, 3, CFG,
+            {"defensible_10": defensible})
+        self.assertEqual([l["eventId"] for l, _s in kept],
+                         ["t0", "t1", "t2"])
+        self.assertEqual(drops, [])
 
 
 if __name__ == "__main__":

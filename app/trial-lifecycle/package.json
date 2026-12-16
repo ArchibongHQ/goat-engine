@@ -1,0 +1,1 @@
+{"description":"Q19 Free Trial conversion preview and Q32 lifecycle reminders. Local only, mock outbox, no live send, no code minted.","engines":{"node":">=22 <27"},"name":"@goat-ai/trial-lifecycle","private":true,"scripts":{"test":"node --test test/*.test.mjs"},"type":"module","version":"0.1.0"}

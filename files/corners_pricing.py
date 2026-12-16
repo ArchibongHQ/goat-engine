@@ -22,8 +22,15 @@ shrinkage n/(n+15), per-league prior when recorded, expectation blended
 (model-vs-market blend; winner's-curse guard), claimed calibrated edge
 capped at 8pts for selectability. Re-proof on held-out 9-10 Dec:
 calibration bins within 5pts (was 16.6), Brier 0.2080 vs implied
-0.2070, picks ROI -4.4%, fair CLV -7.2% -- bar still FAILS, flag stays
-OFF. Either team under 3 matches quarantines the fixture (rule 23,
+0.2070, picks ROI -4.4%, fair CLV -7.2% -- the proof bar still FAILS
+and that calibration history stays printed on the board/report.
+Peter decision 16 Dec 2026 09:23 WAT supersedes the flag-OFF rule:
+"Do not flag off, activate corners. Most fixtures come with corner
+data. We have the data, so it should be booked." Corners are ON
+permanently (default on, see flag_on) and booking is not blocked by
+the unmet proof bar; the bar now governs only the honest
+"promoted" label, never selectability. Either team under 3 matches
+quarantines the fixture (rule 23,
 CORNER_MIN_SAMPLE) -- no candidates, never an invented rate. Game-state
 standardisation lives in corners_model.py and applies upstream when
 state-mix data exists; it is not re-implemented here.
@@ -35,9 +42,11 @@ confidence at or above the 40% floor (Batch A) and positive calibrated
 edge. Lines failing the gate are still priced and recorded -- coverage
 (market_coverage.py) distinguishes priced from selectable.
 
-Rollout is flag-gated (GOAT_BATCHC_CORNERS_NB, default off) like the
-Phase 1 / D-27 family rollouts: flag off, drivers keep the old Poisson
-block byte-identical; flag on, they call price_corners().
+Rollout is flag-gated (GOAT_BATCHC_CORNERS_NB) like the Phase 1 /
+D-27 family rollouts, but the default is ON permanently (Peter
+16 Dec 2026 09:23 WAT): unset or 1/true/yes, drivers call
+price_corners(); only an explicit 0/false/no/off (kill switch)
+restores the old Poisson block byte-identical.
 """
 
 import json
@@ -82,8 +91,11 @@ LOW_LINE_PENALTY_CAP = 12.0
 # average above 15 is corruption, quarantined never used.
 RATE_MAX_PG = 15.0
 # NB promotion proof bar (11 Dec refit failed it: held-out ROI -4.4%,
-# fair CLV -7.2%, Brier 0.2080 vs implied 0.2070). GOAT_BATCHC_CORNERS_NB
-# stays OFF until every leg passes on >=7 held days; shadow rows are
+# fair CLV -7.2%, Brier 0.2080 vs implied 0.2070). Since Peter's
+# 16 Dec 2026 09:23 WAT decision the bar no longer gates booking:
+# corners are ON and booked, and the bar governs only the honest
+# "promoted" label (calibration history printed, claimed edge not
+# real until every leg passes on >=7 held days). Shadow rows stay
 # record-only regardless of the flag.
 PROOF_BAR = {"held_days_min": 7, "brier_lte_implied": True,
              "roi_pct_min": 0.0, "fair_clv_pct_min": 0.0}
@@ -95,11 +107,14 @@ _OVER_RE = re.compile(r"^Over\s+(\d+(?:\.\d+)?)$")
 
 
 def flag_on(env=None):
-    """Raw GOAT_BATCHC_CORNERS_NB flag. This alone never slips a
-    corners leg: see slip_allowed()."""
+    """GOAT_BATCHC_CORNERS_NB, default ON permanently (Peter
+    16 Dec 2026 09:23 WAT: activate corners, most fixtures carry
+    corner data, corners should be booked). Unset, empty or
+    1/true/yes/on is ON; only an explicit 0/false/no/off is the
+    kill switch. Scheduled runs also export =1 explicitly."""
     src = os.environ if env is None else env
     return str(src.get("GOAT_BATCHC_CORNERS_NB", "")).strip().lower() \
-        in ("1", "true", "yes")
+        not in ("0", "false", "no", "off")
 
 
 def enabled():
@@ -138,7 +153,9 @@ _DEFAULT_PROOF_FILE = os.path.join(
 
 def recorded_proof_passes(env=None, proof=None):
     """True only when a recorded proof recomputes as passing
-    PROOF_BAR. Missing/corrupt/boolean-only records fail closed."""
+    PROOF_BAR. Missing/corrupt/boolean-only records fail closed.
+    Labelling only since 16 Dec 2026: this drives the honest
+    "promoted" claim, it never blocks booking (see slip_allowed)."""
     record = proof if isinstance(proof, dict) and proof else None
     if record is None:
         src = os.environ if env is None else env
@@ -161,11 +178,18 @@ def recorded_proof_passes(env=None, proof=None):
 
 
 def slip_allowed(env=None, proof=None):
-    """The one corners slip gate (16 Dec 2026): flag ON *and* a
-    recorded proof bar passing. Env flag alone slips nothing.
-    Every duplicate path (board_gate, slip_builder, p0_live,
-    validate_board, audit claims) delegates here."""
-    return flag_on(env) and recorded_proof_passes(env, proof)
+    """The one corners slip gate. Peter decision 16 Dec 2026
+    09:23 WAT supersedes the flag-OFF / proof-bar gate: corners
+    are ON permanently and booked (most fixtures carry corner
+    data), so the gate is the flag alone (default ON, explicit
+    0/false/no/off kill switch). The proof bar is NOT a booking
+    condition any more; `proof` is accepted for callers that also
+    compute the honest promotion label via recorded_proof_passes,
+    and the failed calibration history (ROI -4.4%, fair CLV -7.2%,
+    Brier 0.2080 vs implied 0.2070) stays printed. Every duplicate
+    path (board_gate, slip_builder, p0_live, validate_board)
+    delegates here."""
+    return flag_on(env)
 
 
 def distance_line(mu, offered_lines):

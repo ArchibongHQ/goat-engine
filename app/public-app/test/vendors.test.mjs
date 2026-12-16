@@ -49,7 +49,7 @@ test('Gemini primary, DeepSeek fallback strips personal data', async () => {
   assert.doesNotMatch(calls[1].opts.body, /a@b\.ng/);
 });
 
-test('Clerk and Neon configured shapes, secrets never in status', async () => {
+test('Clerk configured shape, secrets never in status', async () => {
   const calls = [];
   const v = createVendorClients({
     env: { CLERK_SECRET_KEY: 'sk_clerk', DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
@@ -57,8 +57,28 @@ test('Clerk and Neon configured shapes, secrets never in status', async () => {
   });
   assert.equal((await v.auth.clerkVerifySession('sess_1')).mode, 'vendor');
   assert.match(calls[0].url, /api\.clerk\.com\/v1\/sessions\/sess_1/);
-  const q = await v.database.neonQuery('select 1 as one');
-  assert.equal(q.mode, 'vendor');
-  assert.match(calls[1].url, /ep-test\.aws\.neon\.tech\/sql/);
   assert.doesNotMatch(JSON.stringify(v.status()), /sk_clerk|:p@/);
+});
+
+// Test-change-reason: blocker 2 boundary fix. The web layer must not
+// import a db module or own the Neon adapter, so the database client
+// is injected from outside public-app. Neon shape assertions moved to
+// app/db/tests/neon-client.test.mjs unchanged in substance.
+test('database client is injected; uninjected stays placeholder, zero network', async () => {
+  const calls = [];
+  const injected = { neonQuery: async () => ({ ok: true, mode: 'vendor', rows: [{ one: 1 }] }),
+    neonRlsQuery: async () => ({ ok: true, mode: 'vendor', rows: [] }) };
+  const v = createVendorClients({ env: {}, fetchImpl: mockFetch(calls), database: injected });
+  assert.equal((await v.database.neonQuery('select 1 as one')).rows[0].one, 1);
+  assert.equal(calls.length, 0);
+  // Even with DATABASE_URL set, no injected client means no direct
+  // database access from the web layer.
+  const bare = createVendorClients({
+    env: { DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
+    fetchImpl: mockFetch(calls),
+  });
+  assert.equal((await bare.database.neonQuery('select 1 as one')).mode, 'local-placeholder');
+  assert.equal((await bare.database.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111',
+    role: 'user', statements: [{ sql: 'SELECT 1', params: [] }] })).mode, 'local-placeholder');
+  assert.equal(calls.length, 0);
 });

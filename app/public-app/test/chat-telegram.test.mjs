@@ -27,7 +27,10 @@ const post = (base, path, body, token, headers = {}) => fetch(base + path, {
 });
 const get = (base, path, token) => fetch(base + path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
 async function user(base, email, tier, days = 7) {
-  const reg = await (await post(base, '/api/auth/register', { email, password: 'password123', ageDeclared18: true })).json();
+  // Test-change-reason: main legal gate (D27) needs the current legal
+  // version accepted before /api/dashboard; harness registers with it,
+  // same as dashboard.test.mjs. Assertions unchanged.
+  const reg = await (await post(base, '/api/auth/register', { email, password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' })).json();
   assert.ok(reg.token, JSON.stringify(reg));
   if (tier) {
     const co = await (await post(base, '/api/payments/checkout', { tier, days, provider: 'paystack' }, reg.token)).json();

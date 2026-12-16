@@ -1,0 +1,56 @@
+// Neon database client lives in app/db, outside the web layer. The
+// public app receives it as an injected dependency and never imports
+// a db module itself (PR 429 policy boundary, blocker 2).
+// Test-change-reason: Neon shape assertions moved here from
+// public-app vendors and auth-data-wiring tests, which may not import
+// db modules; assertions are unchanged in substance.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createNeonDatabaseClient } from '../src/neon-client.mjs';
+
+const mockFetch = (calls, body = { ok: true }) => async (url, opts = {}) => {
+  calls.push({ url, opts });
+  return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+};
+
+test('unconfigured Neon RLS batch shape, zero network', async () => {
+  let calls = 0;
+  const db = createNeonDatabaseClient({ env: {}, fetchImpl: async () => { calls++; throw new Error('net'); } });
+  const rls = await db.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
+    statements: [{ sql: 'SELECT 1', params: [] }] });
+  assert.equal(rls.mode, 'local-placeholder');
+  assert.equal(rls.statements[2].params[0], '11111111-1111-4111-8111-111111111111');
+  assert.equal(rls.statements.at(-1).sql, 'COMMIT');
+  assert.equal((await db.neonQuery('select 1 as one')).mode, 'local-placeholder');
+  assert.equal(calls, 0);
+});
+
+test('configured Neon query and RLS batch post to the SQL endpoint', async () => {
+  const calls = [];
+  const db = createNeonDatabaseClient({
+    env: { DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
+    fetchImpl: mockFetch(calls, { rows: [{ one: 1 }], results: [] }),
+  });
+  const q = await db.neonQuery('select 1 as one');
+  assert.equal(q.mode, 'vendor');
+  assert.match(calls[0].url, /ep-test\.aws\.neon\.tech\/sql/);
+  assert.equal(calls[0].opts.headers['Neon-Connection-String'], 'postgres://u:p@ep-test.aws.neon.tech/db');
+  const rls = await db.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
+    statements: [{ sql: 'SELECT 1', params: [] }] });
+  assert.equal(rls.mode, 'vendor');
+  const queries = JSON.parse(calls[1].opts.body).queries;
+  assert.equal(queries[0].query, 'BEGIN');
+  assert.equal(queries.at(-1).query, 'COMMIT');
+});
+
+test('Neon HTTP failure throws, RLS guard still refuses smuggled state', async () => {
+  const db = createNeonDatabaseClient({
+    env: { DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
+    fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+  });
+  await assert.rejects(() => db.neonQuery('select 1'), /vendor_http_503/);
+  await assert.rejects(
+    () => db.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
+      statements: [{ sql: "SET app.role = 'service'", params: [] }] }),
+    /session-level/);
+});

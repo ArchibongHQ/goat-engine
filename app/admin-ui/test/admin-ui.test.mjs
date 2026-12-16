@@ -130,8 +130,17 @@ test('code hub moderation reject and support draft approve are real state change
   assert.equal(rejected.body.item.status, 'rejected');
 
   const thread = await call('/api/local-placeholder/queue-item', { method: 'POST', token: operator, body: { kind: 'support', reason: 'rehearsal' } });
+  const prepared = await call(`/api/support/${thread.body.item.id}/draft-prepare`, {
+    method: 'POST', token: operator, body: { reason: 'draft ready for owner', editedDraft: 'Edited local placeholder draft.' },
+  });
+  assert.equal(prepared.body.item.status, 'draft_prepared');
+  const operatorApprove = await call(`/api/support/${thread.body.item.id}/draft-approve`, {
+    method: 'POST', token: operator, body: { reason: 'operator is not the owner' },
+  });
+  assert.equal(operatorApprove.status, 403);
+  const owner = await steppedUpAdmin();
   const approved = await call(`/api/support/${thread.body.item.id}/draft-approve`, {
-    method: 'POST', token: operator, body: { reason: 'draft reads correctly', editedDraft: 'Edited local placeholder draft.' },
+    method: 'POST', token: owner, body: { reason: 'draft reads correctly' },
   });
   assert.equal(approved.status, 200);
   assert.equal(approved.body.item.status, 'draft_approved');

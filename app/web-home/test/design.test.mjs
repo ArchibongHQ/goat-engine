@@ -11,10 +11,14 @@ assert(tok.target.minPx>=44&&tok.motion.pressScale===0.96);
 // proof assertion is replaced by a no-label assertion of equal strength.
 assert(!html.includes('noindex'),'published site is indexable');
 assert(!/design examples/i.test(html),'no design-example labels in final copy');
-assert(html.includes('data-testimonial-slot'),'testimonial slots present, permissioned only');
+// Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
+// the published investor-example labelling, replacing the unnamed-card pin
+// at equal strength: heading, disclosure and per-card badge must all ship.
+assert(html.includes('data-testimonial-slot="filled"'),'testimonial slot value');
+assert(html.includes('Example testimonials for investors.')&&html.includes('Illustrative examples only, not real subscriber quotes.')&&html.includes('>Example testimonial</span>'),'investor example heading, disclosure and per-card badge');
 assert(html.includes('18+'),'18+ present');
 assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful description');
 assert(html.includes('Code Hub'),'Code Hub present');
 assert((html.match(/Brand Guide/g)||[]).length===1,'Brand Guide footer only, exactly once');
 assert(!html.includes('\u2014'),'no banned dash character');
-console.log('web-home design tests: 11/11 pass');
+console.log('web-home design tests: 12/12 pass');

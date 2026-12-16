@@ -24,20 +24,25 @@ Method:
      odds}]} — returns shareCode. Success requires bizCode == 10000
      and data.shareCode.
 
-CRITICAL BINDING RULE — bind by marketId, NOT by market name (6 Dec
-2026, market-level check agent 96f4b830): the slip specifies market id
-450001 "Goal Bounds" outcome '1-3', but a name-based search for
-"Multigoals" finds a DIFFERENT market id 548 (same 1-3 range, different
-listing) not offered — a false alarm that also booked Barcelona as 548
-@1.23 instead of the slip's 450001 @1.42. So this booker takes the
-marketId from the slip leg and finds the live market by that marketId
-(+ specifier + outcomeId as cross-check). If the live inventory has no
-market with that marketId, or the specifier/outcome does not match,
-the leg is dropped as BOOK_AS_NOT_OFFERED — never a fallback to
-searching by market name, never a "nearest" market. If the marketId
-matches but the live market NAME differs from the slip's market name,
-that is a mismatch and the leg is dropped. Every bound leg logs its
-marketId so a later audit can verify it.
+CRITICAL BINDING RULE (Oracle exact-bind identity, PR #422, 16 Dec
+2026): identity is the exact triple (market name, specifier,
+outcome). The live market must match the slip leg on all three,
+character for character on name and outcome and exactly on
+specifier (the one dialect exception: a specifier that reduces to
+the same kind and line, for example hcp=0:1 and hcp=-1, counts as
+the same line). marketId is an OUTPUT of the bind, never its key:
+SportyBet reassigns market ids between analysis and booking
+(Handicap analysed under 20, 29 and 14, bound under 16), so a leg
+whose exact triple sits under a different id binds under the live
+id and the correction is logged as market_id_corrected_from. Two
+or more live markets matching the exact triple drop the leg as
+ambiguous, even when one of them carries the slip's analysis-time
+market_id: never guess. No exact triple drops the leg as
+BOOK_AS_NOT_OFFERED: never a close match, never a different
+market with a similar name (the 6 Dec 2026 Goal Bounds 450001
+versus Multigoals 548 lesson: those are different triples, so the
+triple rule already refuses that substitution). Every bound leg
+logs its live marketId so a later audit can verify it.
 
 Rules (runbook + pipeline AGENTS.md):
 - Codes only — never log in, never stake money. No browser needed.
@@ -87,22 +92,29 @@ Usage:
     python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-06 --verify-codes
     python3 book_slips_api.py --run-dir ~/workspace/daily-runs/2026-12-07 --book --force
 
-Transport: Bookie API reads go via curl with retries (urllib
-truncates/drops responses on this egress path). A bizCode 19411 body
-is a rate-limit rejection, not a dead fixture — retried with backoff
-(F-206 ladder). E2 binds are paced (2.0s between event fetches).
+Transport: Bookie API reads go via curl with a short retry ladder
+(urllib truncates/drops responses on this egress path). A bizCode
+19411 body is a rate-limit rejection, not a dead fixture. Event
+fetches are deduped across legs and slips, prefetched with bounded
+parallelism behind a paced token bucket (one request start per
+EVENT_MIN_INTERVAL, slowing on 19411), and bound from cache. Share
+code POSTs stay sequential, one slip at a time.
 """
 import argparse
+import concurrent.futures
 import fcntl
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+
+from market_register import is_gg_no  # noqa: E402
 
 # F5c re-price + F13 lineup feed (guarded: the booker must keep
 # booking at live price if the modules are absent — fail open).
@@ -176,7 +188,20 @@ LISTING = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents"
 EVENT = "https://www.sportybet.com/api/ng/factsCenter/event"
 SHARE = "https://www.sportybet.com/api/ng/orders/share"
 KICKOFF_BUFFER_MIN = 30  # F-324 delivered-board buffer
-PACE = 2.0            # seconds between E2 event fetches (F-198)
+PACE = 2.0            # legacy serial pace (no longer slept here)
+# Event fetch speed (16 Dec 2026): 187 legs bound serially with a
+# 2.0s sleep after every fetch took 23+ minutes. Fetches now run
+# EVENT_FETCH_WORKERS wide behind a token bucket that spaces
+# request STARTS by EVENT_MIN_INTERVAL and doubles the interval
+# (to EVENT_MAX_INTERVAL, the old proven-clean pace) whenever the
+# book answers bizCode 19411. Starts stay polite; latency overlaps.
+EVENT_FETCH_WORKERS = 4
+EVENT_MIN_INTERVAL = 1.0
+EVENT_MAX_INTERVAL = 2.0
+# Soft budget for one slip's backfill candidate pre-bind. Passing
+# it only stops prefetching; candidates still fetch on demand and
+# no leg ever drops for budget.
+BACKFILL_PREFETCH_BUDGET_S = 30.0
 LISTING_PACE = 2.0    # seconds between listing pages — 0.5s triggered
                       # bizCode 19411 rate limits on pages 2+ (6 Dec 2026);
                       # 2.0s is clean (verified live: pages 1-3 all 10000)
@@ -285,8 +310,8 @@ def _dice_score(home_want, away_want, home_got, away_got, league_got):
 
 
 # --- transport: curl (urllib truncates/drops on this egress path) ---
-def _curl_args(url, extra_headers=None):
-    args = ["curl", "-s", "-m", "25", "-A", UA_STR,
+def _curl_args(url, timeout=10, extra_headers=None):
+    args = ["curl", "-s", "-m", str(timeout), "-A", UA_STR,
             "-H", "Accept: application/json",
             "-H", "Origin: https://www.sportybet.com",
             "-H", "Referer: https://www.sportybet.com/ng/"]
@@ -296,21 +321,34 @@ def _curl_args(url, extra_headers=None):
     return args
 
 
-def get_json(url, timeout=25, retries=5):
+# Short read ladder (16 Dec 2026): 3 attempts, no sleep after the
+# last one. The old 5 attempts with 5/10/20/40s rate-limit sleeps
+# (plus a trailing transport sleep) let one bad event stall the
+# whole board for minutes. A read that still fails drops its leg
+# as fetch_failed and the one bind-level retry refetches it.
+READ_TRANSPORT_SLEEPS = (0.5, 1.5)
+READ_RATE_LIMIT_SLEEPS = (3, 8)
+# Set by EventFetcher for the run (the booking lock means one run
+# at a time): called on every 19411 get_json sees, including the
+# ones its own ladder retries, so the bucket slows immediately.
+_RATE_LIMIT_HOOK = None
+
+
+def get_json(url, timeout=None, retries=3):
     """GET via curl. A bizCode 19411 body is a rate-limit rejection
-    (F-206): retried with backoff like a transport error. The ladder
-    here is 5/10/20/40s (shorter than the pipeline's 10/20/40/80s —
-    this booker fetches ~64 events, so a 150s stall per event would
-    blow the 4-6 min budget; a 19411 that survives 5 attempts is a
-    sustained limit and the caller drops the leg as fetch_failed).
-    After `retries` attempts the last 19411 response is returned
-    as-is so the caller can report fetch_failed:bizCode_19411.
-    """
+    (F-206): retried on the short ladder above. After `retries`
+    attempts the last 19411 response is returned as-is so the
+    caller can report fetch_failed:bizCode_19411. The listing is a
+    big page and keeps a 25s timeout; event and share reads get
+    10s. Callers pass retries only (test stubs pin that shape)."""
+    if timeout is None:
+        timeout = 25 if "pcUpcomingEvents" in url else 10
     last = None
     last_resp = None
     for attempt in range(retries):
         try:
-            out = subprocess.run(_curl_args(url), capture_output=True,
+            out = subprocess.run(_curl_args(url, timeout),
+                                 capture_output=True,
                                  timeout=timeout + 10)
             if out.returncode != 0 or not out.stdout:
                 raise RuntimeError(
@@ -318,17 +356,196 @@ def get_json(url, timeout=25, retries=5):
             resp = json.loads(out.stdout.decode("utf-8"))
         except Exception as e:
             last = e
-            time.sleep(2 * (attempt + 1))
+            if attempt < retries - 1:
+                time.sleep(READ_TRANSPORT_SLEEPS[
+                    min(attempt, len(READ_TRANSPORT_SLEEPS) - 1)])
             continue
         if isinstance(resp, dict) and resp.get("bizCode") == 19411:
+            if _RATE_LIMIT_HOOK is not None:
+                _RATE_LIMIT_HOOK()
             last_resp = resp
             if attempt < retries - 1:
-                time.sleep([5, 10, 20, 40][min(attempt, 3)])
+                time.sleep(READ_RATE_LIMIT_SLEEPS[
+                    min(attempt, len(READ_RATE_LIMIT_SLEEPS) - 1)])
             continue
         return resp
     if last_resp is not None:
         return last_resp
     raise last
+
+
+class Pacer:
+    """Token bucket spacing request starts. acquire() reserves the
+    next start slot under a lock, then sleeps outside the lock, so
+    workers overlap latency without bursting starts. A 19411
+    answer doubles the interval up to the proven-clean cap and
+    pushes the next start out by one interval."""
+
+    def __init__(self, interval=EVENT_MIN_INTERVAL,
+                 max_interval=EVENT_MAX_INTERVAL,
+                 clock=None, sleep=None):
+        self.interval = interval
+        self.max_interval = max_interval
+        # Resolved at construction, not def time, so a stubbed
+        # time.sleep in tests still stubs the pacer.
+        self._clock = clock or time.monotonic
+        self._sleep = sleep or time.sleep
+        self._lock = threading.Lock()
+        self._next_start = None
+
+    def acquire(self):
+        with self._lock:
+            now = self._clock()
+            start = now if self._next_start is None else max(
+                now, self._next_start)
+            self._next_start = start + self.interval
+            wait = start - now
+        if wait > 0:
+            self._sleep(wait)
+
+    def note_rate_limited(self):
+        with self._lock:
+            self.interval = min(self.interval * 2,
+                                self.max_interval)
+            now = self._clock()
+            self._next_start = max(self._next_start or now,
+                                   now + self.interval)
+
+
+def format_progress(label, done, total, elapsed):
+    """One progress line with elapsed and ETA from measured rate."""
+    rate = done / elapsed if elapsed > 0 and done else 0.0
+    eta = (total - done) / rate if rate > 0 else 0.0
+    return (f"{label}: {done}/{total} elapsed {elapsed:.1f}s "
+            f"rate {rate:.2f}/s eta {eta:.1f}s")
+
+
+def _event_url(eid):
+    return (EVENT + "?eventId=" + urllib.parse.quote(eid)
+            + "&productId=3&_t=" + str(int(time.time() * 1000)))
+
+
+class EventFetcher:
+    """Deduped, singleflight, paced event fetch over a shared
+    cache dict (the same event_cache bind_leg reads). One fetch
+    per eventId across legs, slips and backfill candidates,
+    however many threads ask at once. A prefetch transport error
+    is kept aside and raised once by get(), then evicted, so the
+    bind fetch-retry is a real refetch. force=True refetches for
+    the not-offered recheck. A 19411 answer slows the pacer."""
+
+    def __init__(self, cache, fetch=None, pacer=None,
+                 workers=EVENT_FETCH_WORKERS):
+        self.cache = cache
+        self._fetch = fetch or (
+            lambda eid: get_json(_event_url(eid)))
+        self.pacer = pacer or Pacer()
+        global _RATE_LIMIT_HOOK
+        _RATE_LIMIT_HOOK = self.pacer.note_rate_limited
+        self.workers = workers
+        self._lock = threading.Lock()
+        self._inflight = {}
+        self._errors = {}
+
+    def _fetch_and_store(self, eid):
+        self.pacer.acquire()
+        resp = self._fetch(eid)
+        if isinstance(resp, dict) and resp.get("bizCode") == 19411:
+            self.pacer.note_rate_limited()
+        with self._lock:
+            self.cache[eid] = resp
+            self._errors.pop(eid, None)
+        return resp
+
+    def get(self, eid, force=False):
+        with self._lock:
+            if force:
+                self.cache.pop(eid, None)
+                self._errors.pop(eid, None)
+            elif eid in self.cache:
+                return self.cache[eid]
+            elif eid in self._errors:
+                raise self._errors.pop(eid)
+            fut = self._inflight.get(eid)
+            owner = fut is None
+            if owner:
+                fut = concurrent.futures.Future()
+                self._inflight[eid] = fut
+        if not owner:
+            return fut.result()
+        try:
+            resp = self._fetch_and_store(eid)
+        except Exception as e:
+            fut.set_exception(e)
+            raise
+        else:
+            fut.set_result(resp)
+            return resp
+        finally:
+            with self._lock:
+                self._inflight.pop(eid, None)
+
+    def prefetch(self, eids, label="prefetch", deadline=None,
+                 progress=print):
+        """Fetch every uncached eventId in `eids` (deduped, order
+        kept) with bounded parallelism. `deadline` is a monotonic
+        soft budget: events not started by then are skipped and
+        counted, and bind fetches them on demand instead. Returns
+        {fetched, cached, errors, skipped_budget, elapsed}."""
+        seen = []
+        for eid in eids or []:
+            eid = str(eid or "")
+            if eid and eid not in seen:
+                seen.append(eid)
+        with self._lock:
+            todo = [e for e in seen if e not in self.cache]
+            cached = len(seen) - len(todo)
+        stats = {"fetched": 0, "cached": cached, "errors": 0,
+                 "skipped_budget": 0, "elapsed": 0.0}
+        if not todo:
+            return stats
+        t0 = time.monotonic()
+        done = [0]
+        last_log = [0.0]
+
+        def work(eid):
+            if deadline is not None and time.monotonic() > deadline:
+                return "skipped"
+            try:
+                self.get(eid)
+                return "fetched"
+            except Exception as e:
+                # Keep the error for bind to report once as
+                # fetch_failed; its retry then refetches for real.
+                with self._lock:
+                    self._errors.setdefault(eid, e)
+                return "error"
+
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(1, self.workers)) as pool:
+            futures = [pool.submit(work, e) for e in todo]
+            for fut in concurrent.futures.as_completed(futures):
+                outcome = fut.result()
+                done[0] += 1
+                if outcome == "fetched":
+                    stats["fetched"] += 1
+                elif outcome == "error":
+                    stats["errors"] += 1
+                else:
+                    stats["skipped_budget"] += 1
+                elapsed = time.monotonic() - t0
+                if (done[0] == len(todo) or done[0] % 10 == 0
+                        or elapsed - last_log[0] >= 5.0):
+                    last_log[0] = elapsed
+                    progress(format_progress(
+                        label, done[0], len(todo), elapsed))
+        stats["elapsed"] = time.monotonic() - t0
+        if stats["skipped_budget"]:
+            progress(
+                f"{label}: budget reached, "
+                f"{stats['skipped_budget']} event(s) left to "
+                f"on-demand fetch (no leg drops for budget)")
+        return stats
 
 
 def post_json(url, payload, timeout=60):
@@ -409,9 +626,9 @@ def fetch_listing():
         # SportyBet rate limit (bizCode 19411) is transient: retry the
         # same page with backoff instead of aborting the whole booking
         # (full-suite regen e2e hit it on page 4, 11 Dec 2026).
-        for attempt in range(4):
+        for attempt in range(2):
             if isinstance(resp, dict) and resp.get("bizCode") == 19411:
-                time.sleep(3.0 * (attempt + 1))
+                time.sleep(5.0)
                 resp = get_json(url)
             else:
                 break
@@ -832,6 +1049,16 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 seen_events.add(eid)
                 continue
             _parity_mod.ensure_lb_fields(cand)
+            if not _parity_mod.shippable_proof_ok(cand):
+                drops.append({
+                    "eventId": eid, "match": f"{cand.get('home')} v "
+                    f"{cand.get('away')}", "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": "parity_fail", "stage": "backfill"})
+                seen_events.add(eid)
+                continue
             if not _parity_mod.clean_lb_ok(category, cand):
                 drops.append({
                     "eventId": eid, "match": f"{cand.get('home')} v "
@@ -982,6 +1209,14 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
         added.append(cand)
         seen_events.add(eid)
         seen_keys.add(_leg_key(cand))
+    # Rank order is the presentation contract (slip-build): a
+    # backfill leg appended at the end broke rank verification on
+    # 9 slips (16 Dec). Sort the final pairs by the category key.
+    if category is not None and _slip_builder_mod is not None:
+        _cat = next((c for c in (cfg or {}).get("categories") or []
+                     if c.get("name") == category), None)
+        legs = sorted(legs, key=lambda p: _slip_builder_mod
+                      .category_rank_key(_cat, p[0]))
     shortfall = None
     if floor is not None and not satisfied():
         shortfall = (
@@ -1011,7 +1246,13 @@ def backfill_leg_record(leg):
         "eventId", "home", "away", "market", "market_family",
         "market_id", "specifier", "outcome", "odds", "kickoff_wat",
         "ranking_penalty_pts", "combined_score_labelled",
-        "sourced_from", "c_hat", "confidence_calibrated", "lb_ev",
+        "sourced_from", "c_hat", "confidence",
+        "confidence_calibrated", "ev_value", "lb_ev",
+        # Push fields ride along: the clean floor is push-corrected
+        # (lb_ev + p_push >= -0.218), so a record without p_push
+        # reads below-floor even when the leg was admitted on the
+        # corrected basis (16 Dec hundred_odds -0.4225 + 0.2706).
+        "p_push", "p_push_pct", "p_draw", "implied_prob",
         "lb_chance", "evidence_verdict", "parity")}
 
 
@@ -1150,7 +1391,9 @@ def backfill_pool_for_category(category, verdicts, cfg,
     except Exception:
         return []
     # Slice 2 parity: non-verdict candidates must carry a passing
-    # parity record; clean categories drop negative/missing lb_ev.
+    # parity record; clean categories drop legs failing the clean
+    # gate (push-corrected lb_ev below -0.218, or lb_ev missing;
+    # Peter, 16 Dec 2026 09:15 WAT).
     if _parity_mod is not None:
         by_id = {str(v.get("eventId")): v for v in verdicts
                  if isinstance(v, dict)}
@@ -1166,6 +1409,9 @@ def backfill_pool_for_category(category, verdicts, cfg,
                     continue
             _parity_mod.ensure_lb_fields(leg)
             if not _parity_mod.clean_lb_ok(category, leg):
+                continue
+            if not _parity_mod.shippable_proof_ok(leg) or \
+                    not _parity_mod.verdict_r25_ok(verdict):
                 continue
             gated.append(leg)
         pool = gated
@@ -1225,7 +1471,14 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
     kept, removed, record = _slip_gate_mod.enforce_post_backfill(
         category, pairs, requested, cfg)
     drops = [_gate_drop(leg, reason, name) for leg, reason in removed]
-    if others_by_category and (category == _slip_gate_mod.OVERLAP_SLIP or _slip_gate_mod.OVERLAP_SLIP in others_by_category):
+    # Overlap trims Defensible alone: enforce_overlap returns
+    # Defensible's kept legs, so running it while minting another
+    # slip replaced that slip's legs with Defensible's and the
+    # definition gate then emptied three_odds/goal_rush/Corners
+    # (16 Dec replacement board). Other slips' mint refill is
+    # judged by the checklist overlap recompute, never by
+    # rewriting them here.
+    if others_by_category and category == _slip_gate_mod.OVERLAP_SLIP:
         by_category = dict(others_by_category)
         by_category[category] = kept
         kept2, removed2 = _slip_gate_mod.enforce_overlap(
@@ -1380,35 +1633,39 @@ def _reprice_for_leg(leg, live_odds, reprice_ctx):
         return None
 
 
-def bind_leg(leg, event_cache, listing, reprice_ctx=None):
+def bind_leg(leg, event_cache, listing, reprice_ctx=None,
+             fetcher=None, force_fetch=False):
     """Bind one slip leg to a live selection.
 
     Returns (selection_or_None, reason_or_None, audit). The audit
-    records market_bound (bool) and bound_market_id even when the leg
-    is dropped on kickoff, so a dry run can verify the market binding
-    independently of the kickoff gate. Binding is by marketId from
-    the slip — never by market name.
+    records market_bound (bool) and bound_market_id even when the
+    leg is dropped on kickoff, so a dry run can verify the market
+    binding independently of the kickoff gate. Identity is the
+    exact (market name, specifier, outcome) triple; marketId is
+    an output of the bind, never its key. With a fetcher, a cache
+    miss fetches through the paced singleflight path; a cache hit
+    fetches and sleeps nothing.
     """
     audit = {"market_bound": False, "bound_market_id": None,
              "resolve_how": None, "resolve_score": None}
+    # Last line of defence (Peter, 16 Dec 2026 13:24 WAT): a GG-No
+    # leg never binds, never substitutes a close match.
+    if is_gg_no(leg.get("market"), leg.get("outcome"),
+                leg.get("market_family") or leg.get("family")):
+        return None, "gg_no_banned", audit
     eid, how, score = resolve_event_id(leg, listing)
     audit["resolve_how"] = how
     audit["resolve_score"] = round(score, 3) if score else score
     if not eid:
         return None, "no_event_id", audit
-    if eid not in event_cache:
-        url = (EVENT + "?eventId=" + urllib.parse.quote(eid)
-               + "&productId=3&_t=" + str(int(time.time() * 1000)))
+    if eid not in event_cache or force_fetch:
         try:
-            event_cache[eid] = get_json(url)
+            if fetcher is not None:
+                fetcher.get(eid, force=force_fetch)
+            elif force_fetch or eid not in event_cache:
+                event_cache[eid] = get_json(_event_url(eid))
         except Exception as e:
             return None, f"fetch_failed:{type(e).__name__}", audit
-        # If this event was rate-limited (19411), pause extra so the
-        # next event fetch does not trip the same limit.
-        if isinstance(event_cache[eid], dict) and \
-                event_cache[eid].get("bizCode") == 19411:
-            time.sleep(10)
-        time.sleep(PACE)
     d = event_cache[eid]
     if not isinstance(d, dict) or d.get("bizCode") != 10000 or not d.get("data"):
         return None, f"fetch_failed:bizCode_{d.get('bizCode') if isinstance(d, dict) else 'n/a'}", audit
@@ -1416,21 +1673,20 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
     audit["match_status"] = str(data.get("matchStatus") or "")
     kickoff_ok, kickoff_reason, _ko_audit = kickoff_check(leg, data)
     audit.update(_ko_audit)
-    # --- bind by marketId (the critical rule) ---
-    # The market is matched on (marketId + specifier + name) together:
-    # one marketId can carry several lines (e.g. Over/Under id 18 has
-    # a total=0.5, a total=1.5 and a total=2.5 entry), so matching on
-    # the id alone could bind the wrong line. The name is a
-    # cross-check, never the search key: if the id+specifier matches
-    # but the live name differs, the leg is dropped (fail closed).
-    # The binding is attempted BEFORE the kickoff return, so a dry
-    # run can verify the market binding even for a leg that is
-    # dropped on kickoff; the kickoff reason still takes precedence
-    # for the reported drop reason.
+    # --- bind by exact triple (the critical rule) ---
     # Oracle exact-bind identity: (market name, specifier, outcome)
     # is the identity; market_id is analysis-time metadata that
-    # SportyBet reassigns between inventory and booking
-    # (Handicap 20/29/14 analysed, 16 bound).
+    # SportyBet reassigns between inventory and booking (Handicap
+    # 20/29/14 analysed, 16 bound). One candidate scope only: an
+    # exact specifier under any id, or a dialect specifier (same
+    # kind and line, for example hcp=0:1 versus hcp=-1) under the
+    # slip's own id. Every candidate is collected first: two or
+    # more drops as ambiguous even when one carries the slip id
+    # (the old tier order bound the first and never saw the twin),
+    # none drops as BOOK_AS_NOT_OFFERED, never a close match. The
+    # binding is attempted BEFORE the kickoff return, so a dry run
+    # can verify the market binding even for a leg dropped on
+    # kickoff; the kickoff reason still wins the reported reason.
     want_mid = str(leg.get("market_id") or "")
     want_spec = leg.get("specifier")
     if want_spec is None:
@@ -1449,49 +1705,36 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None):
                 return o
         return None
 
-    # Tier 1: exact id + name + specifier (dialect-normalised) +
-    # outcome. Tier 2 (15 Dec): the priced product exists verbatim
-    # (name + specifier + outcome) under a different market id --
-    # Handicap id 14 (3-way hcp=0:1) and id 16 (Asian hcp=-1) share
-    # the name and the verdict carried 16's product under 14's id.
-    # Bind the exact product and record the id correction; never
-    # bind the same-line different-settlement market instead.
     markets = [m for m in data.get("markets") or []
                if isinstance(m, dict)]
-    if want_mid:
-        for m in markets:
-            if str(m.get("id")) != want_mid:
-                continue
-            if str(m.get("name") or "") != want_name:
-                # id+specifier may match but the live market is a
-                # different market under that id — fail closed.
+    candidates = []
+    for m in markets:
+        if str(m.get("name") or "") != want_name:
+            if want_mid and str(m.get("id")) == want_mid:
+                # The slip id now names a different market. That
+                # alone binds nothing; the exact triple elsewhere
+                # still can, and its absence fails closed below.
                 name_mismatch_seen = (
                     f"live={str(m.get('name') or '')!r} "
                     f"slip={want_name!r}")
-                continue
-            if not _specifier_matches(want_spec, m, want_out):
-                continue
-            live_outcome = _outcome_of(m)
-            if live_outcome is not None:
-                live_market = m
-                break
-    if live_market is None:
-        # Tier 2 for EVERY family (Oracle resolveBookAs): the exact
-        # product (name + specifier + outcome) under a corrected id
-        # binds; two or more exact products is ambiguous, never a
-        # guess; none is BOOK_AS_NOT_OFFERED, never a close match.
-        exact = [m for m in markets
-                 if str(m.get("name") or "") == want_name
-                 and str(m.get("specifier") or "") == str(want_spec or "")
-                 and _outcome_of(m) is not None]
-        if len(exact) > 1:
-            return None, (kickoff_reason if not kickoff_ok
-                          else "ambiguous"), audit
-        if len(exact) == 1:
-            live_market = exact[0]
-            live_outcome = _outcome_of(live_market)
-            if str(live_market.get("id")) != want_mid:
-                audit["market_id_corrected_from"] = want_mid
+            continue
+        outcome = _outcome_of(m)
+        if outcome is None:
+            continue
+        spec_exact = (str(m.get("specifier") or "")
+                      == str(want_spec or ""))
+        if spec_exact or (want_mid
+                          and str(m.get("id")) == want_mid
+                          and _specifier_matches(want_spec, m,
+                                                 want_out)):
+            candidates.append((m, outcome))
+    if len(candidates) > 1:
+        return None, (kickoff_reason if not kickoff_ok
+                      else "ambiguous"), audit
+    if candidates:
+        live_market, live_outcome = candidates[0]
+        if str(live_market.get("id")) != want_mid:
+            audit["market_id_corrected_from"] = want_mid
     if live_market is None or live_outcome is None:
         if name_mismatch_seen:
             audit["name_mismatch"] = name_mismatch_seen
@@ -1725,13 +1968,16 @@ def load_journal(journal_path):
         raise SystemExit(2)
 
 
-def ambiguous_journal_record(name, error, requested):
+def ambiguous_journal_record(name, error, requested, category=None):
     """Journal entry for an ambiguous mint (Slice C item 6): the
     share-code request may have reached the server, so the slip is
     recorded ambiguous with no code and is never retried without
-    Peter's decision. --force is not that decision."""
+    Peter's decision. --force is not that decision. Category rides
+    along so the guard resolves the entry under any achieved-odds
+    rename of the same slip (PR #480 residual)."""
     return {"status": "ambiguous", "code": None, "loadUrl": None,
             "booked": 0, "totalOdds": None, "requested": requested,
+            "category": category,
             "error": str(error),
             "note": "ambiguous booking response; NOT retried; "
                     "retry needs Peter's decision",
@@ -1818,10 +2064,12 @@ class BookingLock:
 
 
 def _leg_key(leg):
-    """Booking identity of one slip leg: eventId + market triple
-    (NE25) — a fixture can carry two different markets across slips."""
+    """Booking identity of one slip leg: eventId + exact triple
+    (market name, specifier, outcome). The analysis-time market_id
+    is not part of identity (SportyBet reassigns it), so the same
+    triple under two ids binds once and reuses the result."""
     return (str(leg.get("eventId") or ""),
-            str(leg.get("market_id") or ""),
+            str(leg.get("market") or ""),
             str(leg.get("specifier") or ""),
             str(leg.get("outcome") or ""))
 
@@ -1944,19 +2192,29 @@ def _canonical_slip_key(key, internal_by_name):
     return _internal_name_for(key, internal_by_name)
 
 
+def _entry_canon(key, entry, internal_by_name):
+    """Canonical identity of one stored entry: its recorded
+    category when present (an achieved-odds key such as
+    "99.59 odds" resolves no other way once the slip renames
+    again), else its key (PR #480 residual)."""
+    if isinstance(entry, dict) and entry.get("category"):
+        return entry["category"]
+    return _canonical_slip_key(key, internal_by_name)
+
+
 def _lookup_by_canonical(entries, name, internal_by_name):
     """(key, entry) for one slip, matching either name form.
 
-    Exact key first; otherwise the entry whose canonical key matches
-    the wanted name's canonical key. (None, None) when no form
-    matches. entries is a {key: entry} map (journal slips, or an
-    existing booking file's slips).
+    Exact key first; otherwise the entry whose canonical identity
+    matches the wanted name's canonical key. (None, None) when no
+    form matches. entries is a {key: entry} map (journal slips, or
+    an existing booking file's slips).
     """
     if name in entries:
         return name, entries[name]
     want = _canonical_slip_key(name, internal_by_name)
     for key, entry in entries.items():
-        if _canonical_slip_key(key, internal_by_name) == want:
+        if _entry_canon(key, entry, internal_by_name) == want:
             return key, entry
     return None, None
 
@@ -1980,19 +2238,82 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
     faithful carried record (F-244/F-259), so a thin alias IS
     superseded by it. Returns a new dict; the input is untouched.
     """
+    def _canon(key, entry):
+        # Category is the identity when stamped: an achieved-odds
+        # key ("1.83 odds") resolves to no internal name, so keying
+        # on the name alone left the stale canonical placeholder
+        # ("3 odds", requested 0) beside the renamed entry
+        # (16 Dec 2026 slip-merge FAIL).
+        if isinstance(entry, dict) and entry.get("category"):
+            return entry["category"]
+        return _canonical_slip_key(key, internal_by_name)
+
     new_by_canon = {}
-    for name in new_names:
+    items = (new_names.items() if isinstance(new_names, dict)
+             else ((name, None) for name in new_names))
+    for name, entry in items:
         new_by_canon.setdefault(
-            _canonical_slip_key(name, internal_by_name), name)
+            _entry_canon(name, entry, internal_by_name), name)
     protected = set(protected_canons or ())
     kept = {}
     for key, entry in existing.items():
-        canon = _canonical_slip_key(key, internal_by_name)
+        canon = _entry_canon(key, entry, internal_by_name)
         new_key = new_by_canon.get(canon)
         if new_key is not None and key != new_key and canon not in protected:
             continue  # superseded alias for a re-booked slip
         kept[key] = entry
     return kept
+
+
+def _internal_by_name(slips, display_by_internal):
+    """Display/renamed name -> internal category for every slip.
+
+    Config display names resolve too, not only today's slips.json
+    names: a renamed slip ("1.83 odds") must supersede the stale
+    config-name entry ("3 odds") a previous booking merged in,
+    or the booking file holds both and checklist joins the stale
+    empty one (16 Dec slip-merge/book-verify FAIL)."""
+    out = {disp: internal for internal, disp
+           in (display_by_internal or {}).items()}
+    for slip in slips or []:
+        nm = slip.get("name") or "?"
+        out[nm] = slip.get("category") or out.get(nm, nm)
+    return out
+
+
+def _drop_stale_code_keys(codes, internal, disp, display_by_internal,
+                          internal_by_name=None):
+    """Drop codes-map keys naming this category under another name.
+
+    A renamed booking ("2,169.46 odds") beside the stale config
+    key ("20,000 odds": "") made checklist read the config key
+    against the renamed booking entry (16 Dec book-verify). A key
+    that is today's slips name for the category goes too when the
+    booked display name differs again (PR #480 residual)."""
+    config_disp = (display_by_internal or {}).get(internal)
+    for key in list(codes or {}):
+        if key != disp and (key in (internal, config_disp)
+                            or (internal_by_name or {}).get(key)
+                            == internal):
+            del codes[key]
+    return codes
+
+
+def _drop_stale_booked_entries(slips_arr, categories,
+                               internal_by_name=None):
+    """codes.json slips[] without entries for categories that ship
+    with no code this run, so the file never keeps claiming a
+    superseded code (PR #480 residual). Legacy entries keyed by
+    display name resolve through internal_by_name."""
+    cats = set(categories or ())
+
+    def _cat(s):
+        return ((internal_by_name or {}).get(s.get("category"))
+                or s.get("category")
+                or (internal_by_name or {}).get(s.get("display_name")))
+
+    return [s for s in slips_arr or []
+            if not (isinstance(s, dict) and _cat(s) in cats)]
 
 
 def _display_name_for(log_key, total_odds, cfg, internal_by_name):
@@ -2383,11 +2704,8 @@ def main():
             display_by_internal = {}
         display_to_internal = {d: i for i, d in
                                display_by_internal.items()}
-        internal_by_name = {}
-        for slip in slips:
-            nm = slip.get("name") or "?"
-            internal_by_name[nm] = (slip.get("category")
-                                    or display_to_internal.get(nm, nm))
+        internal_by_name = _internal_by_name(
+            slips, display_by_internal)
         slips_by_name = {s.get("name"): s for s in slips}
         print(f"run date: {date} (from run folder); journal: {journal_path}")
         print(f"slips.json: {len(slips)} slips")
@@ -2396,6 +2714,7 @@ def main():
         early_booking = load_early_booking(run_dir)
         _eb_slips = early_booking.get("slips") or {}
         early_booking_by_cat = _eb_slips if isinstance(_eb_slips, dict) else {}
+        booking_t0 = time.monotonic()
         # Fixture listing (once) for eventId verification / Dice fallback.
         print("fetching fixture listing (pcUpcomingEvents, timeline=24)...")
         listing, listing_error = fetch_listing_or_error(
@@ -2410,17 +2729,32 @@ def main():
         print(f"listing: {len(listing)} events")
         # F5c re-price context (best-effort; never blocks booking).
         reprice_ctx = _build_reprice_ctx(run_dir, date)
-        # Deduplicate legs by (eventId, market triple) for binding.
+        # Deduplicate legs by (eventId, exact triple) for binding,
+        # then prefetch each unique event once across all slips.
         event_cache = {}
+        fetcher = EventFetcher(event_cache)
         bound = {}
         order = []
+        _seen_keys = set()
         for slip in slips:
             name = slip.get("name") or "?"
             for leg in slip.get("legs") or []:
                 key = _leg_key(leg)
-                if key not in bound:
+                if key not in _seen_keys:
+                    _seen_keys.add(key)
                     order.append((key, leg))
         print(f"unique legs to bind: {len(order)}")
+        _prefetch_eids = []
+        for _key, leg in order:
+            _eid, _how, _score = resolve_event_id(leg, listing)
+            if _eid:
+                _prefetch_eids.append(_eid)
+        _stats = fetcher.prefetch(_prefetch_eids,
+                                  label="bind prefetch")
+        print(f"bind prefetch done: {_stats['fetched']} fetched, "
+              f"{_stats['cached']} cached, {_stats['errors']} "
+              f"error(s), elapsed {_stats['elapsed']:.1f}s, "
+              f"pacer interval {fetcher.pacer.interval:.2f}s")
 
         def bind_candidate(leg):
             """Bind one leg (cached by leg key) with the F-311 fetch
@@ -2435,12 +2769,12 @@ def main():
 
             def _bind_once():
                 attempts[0] += 1
-                if attempts[0] > 1:
-                    event_cache.pop(
-                        str(leg.get("eventId") or ""), None)
-                    time.sleep(PACE)
+                # Retry and not-offered recheck both refetch fresh
+                # through the pacer: exact triple on both attempts,
+                # no serial PACE sleep.
                 return bind_leg(leg, event_cache, listing,
-                                reprice_ctx)
+                                reprice_ctx, fetcher=fetcher,
+                                force_fetch=attempts[0] > 1)
 
             def _bind_with_fetch_retry():
                 if _slip_eligibility_mod is not None:
@@ -2453,8 +2787,16 @@ def main():
             bound[key] = (sel, reason, audit, leg)
             return sel, reason, audit
 
-        for key, leg in order:
+        _bind_t0 = time.monotonic()
+        for _i, (key, leg) in enumerate(order, 1):
             bind_candidate(leg)
+            if _i == len(order) or _i % 25 == 0:
+                print(format_progress(
+                    "bind legs", _i, len(order),
+                    time.monotonic() - _bind_t0))
+        print(f"bind phase elapsed "
+              f"{time.monotonic() - booking_t0:.1f}s "
+              f"(listing + prefetch + bind)")
 
         # F-351 P0 booking backfill: after gone / buffer /
         # not-offered drops, refill each slip from the penalty-
@@ -2524,9 +2866,38 @@ def main():
                     floor is not None and total_now < floor) or (
                     floor is None and len(current) < want)
                 if needs_refill:
+                    _slip_t0 = time.monotonic()
                     pool = backfill_pool_for_category(
                         category, verdicts_for_pool, cfg,
                         slips_by_category)
+                    # Pre-bind reuse: fetch the first candidates'
+                    # events in parallel under a per-slip soft
+                    # budget; refill then binds from cache, and
+                    # candidates past the cap or budget fetch on
+                    # demand. Already-bound legs are cache hits.
+                    if rank_mode == "calibrated_p":
+                        _ranked_pool = sorted(
+                            pool, key=lambda l: (
+                                -(l.get("c_hat") if isinstance(
+                                    l.get("c_hat"), (int, float))
+                                  else l.get("confidence") or 0),
+                                _penalty_rank_key(l)))
+                    else:
+                        _ranked_pool = sorted(
+                            pool, key=_penalty_rank_key)
+                    _cand_eids = []
+                    for _cand in _ranked_pool:
+                        _ceid = str(_cand.get("eventId") or "")
+                        if _ceid and _ceid not in event_cache:
+                            _cand_eids.append(_ceid)
+                        if len(_cand_eids) >= 30:
+                            break
+                    if _cand_eids:
+                        fetcher.prefetch(
+                            _cand_eids,
+                            label=f"backfill prefetch {name}",
+                            deadline=(_slip_t0
+                                      + BACKFILL_PREFETCH_BUDGET_S))
                     result = refill_slip(
                         current, pool, bind_candidate,
                         want_legs=want, max_legs=max_legs,
@@ -2550,6 +2921,11 @@ def main():
                               f"@{result['total_odds']}")
                     if info["shortfall"]:
                         print(f"backfill {name}: {info['shortfall']}")
+                    print(f"backfill {name}: elapsed "
+                          f"{time.monotonic() - _slip_t0:.1f}s "
+                          f"(budget "
+                          f"{BACKFILL_PREFETCH_BUDGET_S:.0f}s "
+                          f"prefetch, on-demand after)")
             final_slip_legs[name] = current
             slip_backfill[name] = info
             all_drop_instances.extend(original_drops)
@@ -2712,8 +3088,9 @@ def main():
             # booker wrote), so the journal never holds two keys for
             # one slip again.
             for _k in list(journal["slips"]):
-                if _k != name and _canonical_slip_key(
-                        _k, internal_by_name) == _canonical_slip_key(
+                if _k != name and _entry_canon(
+                        _k, journal["slips"][_k],
+                        internal_by_name) == _canonical_slip_key(
                         name, internal_by_name):
                     del journal["slips"][_k]
             journal["slips"][name] = {
@@ -2721,21 +3098,26 @@ def main():
                 "booked": n_legs, "totalOdds": total,
                 # D-21 (F-286): the journal records the booked
                 # display name too, so a later run re-derives the
-                # same name from the journaled odds.
+                # same name from the journaled odds. Category rides
+                # along so the guard resolves this entry under any
+                # later achieved-odds rename (PR #480 residual).
                 "display_name": _display_name_for(
                     name, total, cfg, internal_by_name),
+                "category": _internal_name_for(name, internal_by_name),
                 "booked_at_utc": datetime.now(timezone.utc).isoformat(),
             }
             atomic_write_json(journal_path, journal)
 
         def journal_ambiguous(name, error, requested):
             for _k in list(journal["slips"]):
-                if _k != name and _canonical_slip_key(
-                        _k, internal_by_name) == _canonical_slip_key(
+                if _k != name and _entry_canon(
+                        _k, journal["slips"][_k],
+                        internal_by_name) == _canonical_slip_key(
                         name, internal_by_name):
                     del journal["slips"][_k]
             journal["slips"][name] = ambiguous_journal_record(
-                name, error, requested)
+                name, error, requested,
+                category=_internal_name_for(name, internal_by_name))
             atomic_write_json(journal_path, journal)
 
         def book_one(name, legs):
@@ -3299,8 +3681,12 @@ def main():
                         "error": "already booked by early pass — not re-booked"}
                 print(f"{name}: {e['code']} (early pass, not re-booked)")
                 continue
+            _mint_t0 = time.monotonic()
             book_one(name, [l for l, _s in
                             final_slip_legs.get(name, [])])
+            print(f"mint {name}: elapsed "
+                  f"{time.monotonic() - _mint_t0:.1f}s, booking "
+                  f"elapsed {time.monotonic() - booking_t0:.1f}s")
 
         # D-21 (F-286): stamp the booked identity on every log entry
         # before anything is merged or written. display_name is
@@ -3377,6 +3763,9 @@ def main():
             internal = entry.get("category") or _internal_name_for(
                 name, internal_by_name)
             code = entry.get("code") or ""
+            _drop_stale_code_keys(merged_codes, internal, disp,
+                                  display_by_internal,
+                                  internal_by_name)
             if code:
                 merged_codes[disp] = code
             elif disp not in merged_codes:
@@ -3404,6 +3793,16 @@ def main():
             else:
                 by_cat[internal] = len(slips_arr)
                 slips_arr.append(new_entry)
+        # A slip this run ships with no code replaces any stale
+        # booked slips[] entry for its category: codes.json must
+        # not keep claiming the superseded code (PR #480 residual).
+        # Never-rebook slips stand verbatim, as above.
+        _no_code_cats = {
+            (e.get("category") or _internal_name_for(n, internal_by_name))
+            for n, e in log["slips"].items()
+            if not e.get("code") and n not in NEVER_REBOOK}
+        slips_arr = _drop_stale_booked_entries(
+            slips_arr, _no_code_cats, internal_by_name)
         # D-21: one name, one definition, one code per product —
         # validate the merged codes before writing. A violation
         # raises instead of silently mapping two products to one

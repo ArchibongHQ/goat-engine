@@ -1,0 +1,43 @@
+// Neon database adapter, owned by the db layer. The web layer never
+// imports this module: a composition root outside public-app creates
+// the client and injects it into the vendor clients, so web code
+// holds a ready database client and reaches no db module directly
+// (PR 429 policy boundary, blocker 2). Keys arrive through env /
+// Secure Vault at deploy, never in code, chat or logs. Unconfigured
+// records a local placeholder and makes no network call. Tests inject
+// fetchImpl, so no test touches the network.
+import { buildRlsTransaction } from './rls.mjs';
+
+export function createNeonDatabaseClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const call = async (url, { headers = {}, body } = {}) => {
+    const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`vendor_http_${res.status}`);
+    return data;
+  };
+  const placeholder = (detail) => ({ ok: true, mode: 'local-placeholder', kind: 'neon', ...detail });
+
+  return {
+    // Neon SQL over HTTP. Migration and RLS proof are deploy steps.
+    // RLS batch: transaction-local context per statement set, so a
+    // pooled Neon connection cannot leak one user into the next.
+    async neonRlsQuery({ userId, role, statements } = {}) {
+      const batch = buildRlsTransaction({ userId, role, statements });
+      if (!env.DATABASE_URL) return placeholder({ rows: [], statements: batch });
+      const host = new URL(env.DATABASE_URL).host;
+      const data = await call(`https://${host}/sql`, {
+        headers: { 'Neon-Connection-String': env.DATABASE_URL },
+        body: { queries: batch.map((st) => ({ query: st.sql, params: st.params })) },
+      });
+      return { ok: true, mode: 'vendor', rows: data.rows || [], results: data.results || [] };
+    },
+    async neonQuery(query, params = []) {
+      if (!env.DATABASE_URL) return placeholder({ rows: [] });
+      const host = new URL(env.DATABASE_URL).host;
+      const data = await call(`https://${host}/sql`, {
+        headers: { 'Neon-Connection-String': env.DATABASE_URL }, body: { query, params },
+      });
+      return { ok: true, mode: 'vendor', rows: data.rows || [] };
+    },
+  };
+}

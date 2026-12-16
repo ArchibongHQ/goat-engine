@@ -444,6 +444,25 @@ class D77Case(unittest.TestCase):
         self.assertEqual(sorted(kept),
                          sorted([d for d, _ in SLIPS_9DEC] + ["Overnight"]))
 
+    def test_drop_superseded_aliases_on_achieved_rename(self):
+        # 16 Dec 2026: a re-book under the achieved-odds name
+        # ("1.83 odds", category three_odds) left the stale
+        # canonical placeholder ("3 odds", requested 0) beside it,
+        # because alias identity keyed on the name alone and an
+        # achieved name resolves to no internal name. Category is
+        # the identity when the entry carries it.
+        existing = {
+            "3 odds": {"code": None, "requested": 0, "booked": 0,
+                       "category": "three_odds", "unmatched": []},
+            "100 odds": {"code": "ABC123", "requested": 5,
+                         "category": "hundred_odds"}}
+        new = {"1.83 odds": {"code": None, "requested": 3,
+                             "category": "three_odds"}}
+        for mod in (BSA, BMS):
+            kept = mod._drop_superseded_aliases(
+                existing, new, INTERNAL_BY_NAME)
+            self.assertEqual(sorted(kept), ["100 odds"], mod.__name__)
+
     # --- item 3 + 6: re-book merge + bind audit (end to end) ---------
     def test_rebook_replaces_20_entry_merge_and_audits_drops(self):
         self._stub_network()

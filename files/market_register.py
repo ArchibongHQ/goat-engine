@@ -36,7 +36,28 @@ handicap bucket, 1H corners in halves).
 """
 
 __all__ = ["classify_market", "register_summary", "STAGES",
-           "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS"]
+           "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS",
+           "is_gg_no"]
+
+_GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
+
+
+def is_gg_no(market, outcome, family=None):
+    """True when the selection is the No side of a GG/BTTS market,
+    plain or compound (Peter, 16 Dec 2026 13:24 WAT: GG-No banned
+    exactly like Under, only GG-Yes whitelisted). GG-Yes is never
+    banned by this check. Half GG/NG mixed outcomes (Yes/No,
+    No/Yes) are not flagged; that decision is in the run rules."""
+    m = (market or "").strip().lower()
+    o = (outcome or "").strip().lower()
+    fam = (family or "").strip().lower()
+    if fam in ("btts", "gg_ng", "both_teams_to_score") and o in ("no", "n"):
+        return True
+    if not any(marker in m for marker in _GG_MARKERS):
+        return False
+    oc = o.replace(" ", "")
+    return (oc in ("no", "n", "ggno", "bttsno") or oc.startswith("no(")
+            or oc.endswith(("&no", "&ggno", "&bttsno")))
 
 STAGES = ("selectable", "shadow", "record_only")
 
@@ -50,7 +71,7 @@ _FAMILY_STAGE = {
     "totals": ("selectable", "score grid"),
     "asian_totals": ("selectable", "score grid, push-adjusted"),
     "team_totals": ("selectable", "score grid team margin"),
-    "btts": ("selectable", "score grid"),
+    "btts": ("selectable", "score grid, Yes side only; GG-No banned"),
     "both_halves": ("selectable", "measured rate only (D-18)"),
     "halves": ("selectable", "half tensor / measured rates"),
     "second_half_goals": ("selectable", "half tensor"),
@@ -61,8 +82,10 @@ _FAMILY_STAGE = {
     "to_qualify": ("selectable", "derived, labelled cup_tie_derived"),
     "corners": ("shadow", "NB proof bar not met; existing total/team "
                           "Over path unchanged, extended types shadow"),
-    "clean_sheet": ("shadow", "grid-priced, no family proof yet"),
-    "win_to_nil": ("shadow", "grid-priced, no family proof yet"),
+    "clean_sheet": ("selectable", "score grid P(opponent 0); on by "
+                    "Peter 16 Dec 2026, proof tracked not gating"),
+    "win_to_nil": ("selectable", "score grid joint; on by Peter "
+                   "16 Dec 2026, proof tracked not gating"),
     "exact_goals": ("shadow", "grid-priced, no family proof yet"),
     "winning_margin": ("shadow", "grid-priced, no family proof yet"),
     "odd_even": ("shadow", "grid-priced, no family proof yet"),

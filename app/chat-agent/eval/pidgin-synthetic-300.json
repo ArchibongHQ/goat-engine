@@ -1,0 +1,2705 @@
+{
+ "note": "Synthetic generated reviewed-shape cases. Not human reviewed. Human review toward 300+ is the Q45 next step.",
+ "cases": [
+  {
+   "id": "syn-001",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-002",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game?",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-003",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan?",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-004",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-005",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-006",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-007",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-008",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-009",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-010",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me?",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-011",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-012",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-013",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-014",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-015",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-016",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-017",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-018",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-019",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-020",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-021",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-022",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-023",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-024",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-025",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-026",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-027",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-028",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-029",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-030",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-031",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-032",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (1)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-033",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-034",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-035",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-036",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-037",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-038",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-039",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-040",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-041",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-042",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-043",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-044",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-045",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-046",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-047",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-048",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (2)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-049",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-050",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-051",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-052",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-053",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-054",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-055",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-056",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-057",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-058",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-059",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-060",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-061",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-062",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-063",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-064",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (3)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-065",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-066",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-067",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-068",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-069",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-070",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-071",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-072",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-073",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-074",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-075",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-076",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-077",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-078",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-079",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-080",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (4)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-081",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-082",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-083",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-084",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-085",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-086",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-087",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-088",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-089",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-090",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-091",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-092",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-093",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-094",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-095",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-096",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (5)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-097",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-098",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-099",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-100",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-101",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-102",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-103",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-104",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-105",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-106",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-107",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-108",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-109",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-110",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-111",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-112",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (6)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-113",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-114",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-115",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-116",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-117",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-118",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-119",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-120",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-121",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-122",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-123",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-124",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-125",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-126",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-127",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-128",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (7)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-129",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-130",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-131",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-132",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-133",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-134",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-135",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-136",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-137",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-138",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-139",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-140",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-141",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-142",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-143",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-144",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (8)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-145",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-146",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-147",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-148",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-149",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-150",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-151",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-152",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-153",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-154",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-155",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-156",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-157",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-158",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-159",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-160",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (9)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-161",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-162",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-163",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-164",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-165",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-166",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-167",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-168",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-169",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-170",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-171",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-172",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-173",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-174",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-175",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-176",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (10)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-177",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-178",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-179",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-180",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-181",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-182",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-183",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-184",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-185",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-186",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-187",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-188",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-189",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-190",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-191",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-192",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (11)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-193",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-194",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-195",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-196",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-197",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-198",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-199",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-200",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-201",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-202",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-203",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-204",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-205",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-206",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-207",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-208",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (12)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-209",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-210",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-211",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-212",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-213",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-214",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-215",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-216",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-217",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-218",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-219",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-220",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-221",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-222",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-223",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-224",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (13)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-225",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-226",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-227",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-228",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-229",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-230",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-231",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-232",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-233",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-234",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-235",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-236",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-237",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-238",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-239",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-240",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (14)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-241",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-242",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-243",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-244",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-245",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-246",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-247",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-248",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-249",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-250",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-251",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-252",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-253",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-254",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-255",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-256",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (15)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-257",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-258",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-259",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-260",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-261",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-262",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-263",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-264",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-265",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-266",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-267",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-268",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-269",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-270",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-271",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-272",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (16)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-273",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-274",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-275",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-276",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-277",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-278",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-279",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-280",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-281",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-282",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-283",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-284",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-285",
+   "intent": "screenshot_import",
+   "money": false,
+   "utterance": "Import this screenshot slip (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-286",
+   "intent": "typed_picks",
+   "money": false,
+   "utterance": "Price these picks on Bet9ja (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-287",
+   "intent": "reshape",
+   "money": false,
+   "utterance": "Trim this slip to 3 legs (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-288",
+   "intent": "off_topic",
+   "money": false,
+   "utterance": "Write my school essay (17)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-289",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Abeg show me today code (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-290",
+   "intent": "todays_codes",
+   "money": false,
+   "utterance": "Wetin be today game? (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-291",
+   "intent": "billing",
+   "money": true,
+   "utterance": "Na how much be the plan? (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-292",
+   "intent": "billing",
+   "money": true,
+   "utterance": "I wan pay for Odogwu (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-293",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Build me a 3 leg ticket (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-294",
+   "intent": "build_ticket",
+   "money": false,
+   "utterance": "Make a 5 leg slip abeg (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-295",
+   "intent": "split_slip",
+   "money": false,
+   "utterance": "Split this slip into two (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-296",
+   "intent": "edit_slip",
+   "money": false,
+   "utterance": "Swap this market for me (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-297",
+   "intent": "explain_pick",
+   "money": false,
+   "utterance": "Why this pick? Explain am (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-298",
+   "intent": "quota_balance",
+   "money": false,
+   "utterance": "How many question remain for me? (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-299",
+   "intent": "education",
+   "money": false,
+   "utterance": "Explain accumulator variance (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  },
+  {
+   "id": "syn-300",
+   "intent": "strategy_search",
+   "money": false,
+   "utterance": "Search strategy odds shape (18)",
+   "synthetic": true,
+   "reviewed": false,
+   "note": "Generated reviewed-shape case. Not human reviewed."
+  }
+ ]
+}

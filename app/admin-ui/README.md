@@ -5,7 +5,10 @@ service safely with role gates, reason-required actions and an audit log.
 
 Standalone. No dependencies. In-memory state seeded empty and labelled local
 placeholder on every screen. No invented users, wins or money. No vendor keys
-are read, and no money moves here.
+are read, and no money moves here. The audit log is the one durable part:
+set `ADMIN_AUDIT_LOG_PATH` to a file path and the hash-chained audit entries
+are appended to that file (one JSON entry per line, fsynced) and survive
+restart. Without it the audit log stays in memory, as before.
 
 ## Run
 
@@ -27,7 +30,10 @@ auth provider with role claims, MFA step-up and a private network.
 Overview, users and tiers, entitlements, payments and reconciliation, board
 runs and withheld incidents, Challenge moderation and prize fulfilment, Code
 Hub moderation queue, support queue with draft approval, costs vs caps, kill
-switches, audit log viewer, vendor status, feature flags.
+switches, audit log viewer, vendor status, feature flags, abuse rules, harm
+controls, announcements, step-up MFA. Plus the login shell: 17 screens.
+The support screen also carries the support operating system: 10 help
+articles, macros, tags, tier routes and the rota shape.
 
 ## Rules enforced by the server
 
@@ -40,11 +46,42 @@ switches, audit log viewer, vendor status, feature flags.
 - Every mutation needs a written reason. No reason, no action (HTTP 422).
 - Admin mutations also need a step-up confirmation within the last 5 minutes
   (placeholder MFA; real MFA plugs in at deploy).
-- Every mutation appends an audit entry with actor, role, action, target and
-  reason. The audit log is admin only and has no delete route.
-- Costs show spend as unknown until a billing feed is wired. Unknown is
-  never replaced with a guessed number.
-- Support draft approval is local only. Nothing is sent from this UI.
+- Every mutation appends a hash-chained audit entry with actor, role,
+  action, reference and reason. Entries are frozen, the log is admin only,
+  filterable by actor, reference and action, and has no update or delete
+  route. Rewriting an entry breaks the chain and the verify route says so.
+  With `ADMIN_AUDIT_LOG_PATH` set, appends are locked and fsynced so
+  concurrent writers extend one chain, and a corrupt or tampered file
+  fails closed: the app refuses to boot over it, the verify route returns
+  503, and mutations are blocked before any state changes. The store
+  adapter (`audit-store.mjs`) is the seam where Neon plugs in at deploy
+  with a transactional insert; until then the Neon adapter refuses to run
+  rather than falling back to memory.
+- Entitlement grant, extend and revoke, refund recording, role change,
+  beta cohort and founding badge need admin, step-up and a reason. A refund
+  is recorded locally only; no money moves here. An active self-exclusion
+  blocks entitlement grants.
+- Harm controls: lower-variance first, Lottery tap gate, cooling-off.
+  A self-exclusion cannot be reversed early by support or admin; the
+  denial is audited.
+- Abuse rules carry a threshold, action and owner. Applying one needs the
+  threshold met and writes an audit entry. Suspend needs admin plus step-up.
+- Costs read a labelled FinOps feed shape (vendor, spent, cap, currency,
+  period, source, asOf). Warn at 80 percent of cap, breach at 100 percent,
+  with alerts and cost per paid user. No feed line means spend is unknown,
+  never guessed. Invalid feed lines are reported, not dropped silently.
+- Feature flags carry an owner, expiry and rollout cohort. Expired,
+  expiring and unassigned flags alert on the flags screen.
+- Support drafts: operators prepare, only the owner role (admin, stepped
+  up) approves or rejects, and send stays queued-not-sent until real
+  inboxes exist. There is no auto-send path.
+- Beta consent records need the separate logging, retention and chat
+  evaluation boxes plus 18 or over and a consent version. Partial consent
+  records nothing.
+- Community announcements are read-only with replies disabled. Challenge
+  prize fulfilment is blocked until the prize budget gate opens.
+- The public app carries no admin route, import or credential. A test
+  scans it. Locally the admin server binds loopback only.
 - Queue rehearsal: operator and admin can add a clearly labelled local
   placeholder queue item (Challenge, Code Hub, support, incident, prize) so
   moderation flows can be exercised before real records exist. Placeholder
@@ -57,17 +94,31 @@ switches, audit log viewer, vendor status, feature flags.
 - Reads: `GET /api/overview`, `/api/users`, `/api/entitlements`,
   `/api/payments`, `/api/board-runs`, `/api/challenge`, `/api/code-hub`,
   `/api/support`, `/api/costs`, `/api/kill-switches` (operator and above),
-  `/api/audit` (admin), `/api/vendors`, `/api/feature-flags`
+  `/api/audit` and `/api/audit/verify` (admin, filter by actor, reference,
+  action), `/api/vendors`, `/api/feature-flags`, `/api/abuse-rules`,
+  `/api/harm`, `/api/announcements`
 - Mutations, all reason-required and audited:
   `POST /api/kill-switches/:name`, `POST /api/feature-flags/:name`,
   `POST /api/users/:id/tier`, `POST /api/users/:id/suspend`,
+  `POST /api/users/:id/role`, `POST /api/users/:id/beta-cohort`,
+  `POST /api/users/:id/founding-badge`, `POST /api/users/:id/beta-consent`,
+  `POST /api/entitlements/grant`, `POST /api/entitlements/:id/extend`,
   `POST /api/entitlements/:id/revoke`, `POST /api/payments/:id/reconcile`,
+  `POST /api/payments/:id/refund`,
   `POST /api/board-runs/incidents/:id/acknowledge`,
   `POST /api/challenge/moderation/:id`,
-  `POST /api/challenge/prizes/:id/fulfil`,
+  `POST /api/challenge/prizes/:id/fulfil` (prize budget gate),
   `POST /api/code-hub/moderation/:id`,
+  `POST /api/support/report-problem`, `POST /api/support/:id/draft-prepare`,
   `POST /api/support/:id/draft-approve`, `POST /api/support/:id/draft-reject`,
+  `POST /api/support/:id/send` (queued-not-sent),
+  `POST /api/abuse-rules/:id/apply`, `POST /api/abuse-rules/:id`,
+  `POST /api/harm/controls`, `POST /api/harm/self-exclusions`,
+  `POST /api/harm/self-exclusions/:id/reverse` (never early),
+  `POST /api/announcements`, `POST /api/costs/feed`,
   `POST /api/local-placeholder/queue-item`
+- The exported `ROUTES` manifest is the RBAC contract. Tests iterate it and
+  prove anonymous and under-role callers are refused on every route.
 
 ## Tests
 
@@ -75,9 +126,18 @@ switches, audit log viewer, vendor status, feature flags.
 node --test
 ```
 
-Covers the auth gate, role gate, step-up gate, reason-required rule, audit
-entry on kill switch toggle, moderation approve and reject, support draft
-approval, feature flag toggle, honest empty state and screen presence.
+Covers the RBAC manifest on every route, privilege escalation attempts,
+step-up expiry, reason required on grant, refund, kill switch and role
+change, hash-chained audit with filters and tamper detection, durable
+file audit across restart with corrupt-file refusal and concurrent-append
+single-chain proof, owner-only
+support approval with no auto-send, the support operating system, FinOps
+warn and breach thresholds, flag owner and expiry alerts, abuse rule
+application, harm controls and early-reversal refusal, founding badge,
+beta cohort and consent, read-only announcements, the prize budget gate,
+private admin separation from the public app, honest empty state, screen
+presence and mobile layout rules. These suites also run in App CI through
+`npm run test:liveproof`.
 
 ## Deploy notes
 

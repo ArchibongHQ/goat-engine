@@ -677,6 +677,11 @@ _LEG_FIELDS = (
     # final-selection value_edge, so dropping these made slip-build
     # verify the wrong number and fail a correctly ranked slip.
     "value_edge", "c_hat", "confidence_calibrated", "ev_value", "p_push", "p_draw",
+    # Rank inputs ride on the leg: implied_prob feeds the EV lower
+    # bound in the rank key; dropping it made the checklist fill
+    # the verdict's implied price and recompute a different order
+    # than the builder sorted by (16 Dec slip-build, 9 slips).
+    "implied_prob", "p_push_pct", "gate_labels",
     "bookAs", "level", "score_breakdown",
     # F5b: the sharp edge record + the report-only flag ride on the
     # leg into slips.json (absent legs carry None, as every other
@@ -706,6 +711,10 @@ _LEG_FIELDS = (
     "side", "favourite_side", "opposite_favourite", "plus_line",
     "confidence_market_shrunk_pct", "calibration_effective_w",
     "calibration_claim", "calibration_printed",
+    # 16 Dec 2026 slip-build FAIL: doctrine EV rank inputs and
+    # the leg's own gate labels (mirror slip_builder.LEG_FIELDS).
+    "implied_prob", "p_fair_live", "p_win_pct", "p_lose_pct",
+    "p_push_pct", "gate_labels",
 )
 
 
@@ -3925,6 +3934,15 @@ def main(argv=None):
             _slips_generated = (verdicts_data.get("generated_at_utc")
                                 or datetime.now(timezone.utc).isoformat())
             json.dump({"date": _slips_date, "generated_at": _slips_generated,
+                       # Board flags travel with the board (16 Dec
+                       # 2026): the checklist judges rank order and
+                       # R22 under these, not the checker shell.
+                       "build_flags": slip_builder.build_flags(),
+                       # Stamp the ranking flags the slips were
+                       # built with; the checklist verifies
+                       # against the stamp, not its own env
+                       # (16 Dec 2026 slip-build FAIL).
+                       "ranking_flags": slip_builder.ranking_flags(),
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates")}

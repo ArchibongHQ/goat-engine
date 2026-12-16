@@ -265,9 +265,11 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                         f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
             if not _parity.clean_lb_ok(category, leg or {}):
                 violations.append(
-                    f"negative lb_ev: {_leg_market(leg)} "
+                    f"negative lb_ev / clean gate: "
+                    f"{_leg_market(leg)} "
                     f"{_leg_outcome(leg)!r} on clean slip {category} "
-                    f"(lb_ev={(leg or {}).get('lb_ev')})")
+                    f"(lb_ev={(leg or {}).get('lb_ev')}, "
+                    f"ev_value={(leg or {}).get('ev_value')})")
     shares = {}
     if pairs:
         counts = Counter(_family_name(leg) for leg, _ in pairs)
@@ -336,8 +338,9 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     seen_events = set()
     for pair in pairs:
         leg, sel = pair
-        # Reprice lb_ev at the bound odds before judging clean:
-        # a leg shortened at booking must not ship on analysed EV.
+        # Reprice lb_ev and ev_value at the bound odds before
+        # judging clean: a leg shortened at booking must not ship
+        # on analysed EV (point EV or lower bound).
         if _parity is not None and isinstance(leg, dict) and \
                 isinstance(sel, dict) and sel.get("odds"):
             _parity.ensure_lb_fields(leg, odds=float(sel["odds"]))
@@ -352,6 +355,9 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
             removed.append((leg, "slip_definition"))
         elif _parity is not None and _parity_required(leg) and not (
                 (leg or {}).get("parity") or {}).get("ok"):
+            removed.append((leg, "parity_fail"))
+        elif _parity is not None and not _parity.shippable_proof_ok(
+                leg or {}):
             removed.append((leg, "parity_fail"))
         elif _parity is not None and not _parity.clean_lb_ok(
                 category, leg or {}):

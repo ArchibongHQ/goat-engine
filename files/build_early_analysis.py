@@ -1309,7 +1309,7 @@ def build_families(eid):
     F["asian_totals"] = fam("asian_totals", False,
         ("Priced: " + "; ".join(f"{c['label']} @{c['odds']} P {pct(c['raw'])}%" for c in _at) + ". " + ("Selected." if _pick_family == "asian_totals" else "Not selected."))
         if _at else
-        ("Asian Total offered but not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES unset).")
+        ("Asian Total offered but not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES kill switch).")
         if _at_offered and not gs.phase1_new_families_enabled() else
         "No distinct Asian Totals market offered (Over/Under covers the lines). Not selected.")
     # anytime_goalscorer (Phase 1): no player-level pricing model
@@ -1341,7 +1341,7 @@ def build_families(eid):
     F["draw_or_btts"] = fam("draw_or_btts", False,
         ("Priced: " + "; ".join(f"{c['label']} @{c['odds']} P {pct(c['raw'])}%" for c in _db) + ". " + ("Selected." if _pick_family == "draw_or_btts" else "Not selected."))
         if _db else
-        ("Draw Or GG/NG offered but not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES unset).")
+        ("Draw Or GG/NG offered but not priced: Phase 1 rollout flag off (GOAT_PHASE1_NEW_FAMILIES kill switch).")
         if _dob_offered and not gs.phase1_new_families_enabled() else
         "No Draw Or GG/NG market offered on this fixture. Not selected.")
     # team_totals

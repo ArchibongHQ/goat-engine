@@ -43,6 +43,9 @@ def mk(i, edge=5.0, conf=65.0, data=70, odds=1.50, **kw):
                             "data": data, "lowvar": 85, "news": 70,
                             "total": 60.0},
         "value_edge": edge, "thin_data": False,
+        # Verdict legs carry lb stamps in production (audit wiring
+        # restamps every selection); clean-eligible by default here.
+        "lb_ev": 0.05, "lb_chance": 0.70, "ev_value": 5.0,
         "early_pass_done": False, "pivoted": False,
         "specifier": "total=2.5", "market_id": "18",
         "goal_verifier": {
@@ -197,6 +200,47 @@ class TestDataRichRoute(unittest.TestCase):
                  if r["eventId"] == rich["eventId"]][0]
         self.assertIsNone(entry["routed_to"])
         self.assertIn("negative", entry["exclusion_reason"])
+
+    def test_both_negative_lb_data_rich_gets_reason_not_seat(self):
+        # Audit 16 Dec 2026: the route runs after build_slips applied
+        # the clean-slip lb_ev filter, so a route-in must pass the
+        # same clean gate or it reintroduces a leg the builder
+        # excluded. Both-negative (lb_ev and point EV) never routes.
+        cfg = slip_builder.load_config(CONFIG)
+        vs = [mk(i, edge=10.0, conf=60.0) for i in range(1, 46)]
+        rich = mk(60, edge=1.0, conf=90.0, data=90,
+                  lb_ev=-0.30, ev_value=-5.0)
+        vs.append(rich)
+        built, rep = self._built(vs, cfg)
+        dlegs = {leg["eventId"]
+                 for leg in built["defensible_10"]["legs"]}
+        self.assertNotIn(rich["eventId"], dlegs)
+        entry = [r for r in rep["data_rich_route"]
+                 if r["eventId"] == rich["eventId"]][0]
+        self.assertIsNone(entry["routed_to"])
+        self.assertIn("lb_ev", entry["exclusion_reason"])
+
+    def test_missing_lb_data_rich_gets_reason_not_seat(self):
+        # Missing lb_ev is unverifiable, not clean: no route-in.
+        # Direct route call: through build_slips_v2 the builder
+        # stamps a computed lb_ev onto its leg copies first, which
+        # is builder behaviour, not the route hole under test.
+        cfg = slip_builder.load_config(CONFIG)
+        rich = mk(23, edge=1.0, conf=90.0, data=90)
+        rich.pop("lb_ev", None)
+        rich.pop("ev_value", None)
+        built = {"defensible_10": {
+            "legs": [mk(i, edge=10.0, conf=60.0)
+                     for i in range(1, 11)],
+            "category": {"build": {"n": 10}}, "notes": []}}
+        with Phase4On():
+            entries = se.apply_data_rich_route(
+                built, [rich], cfg, eligible=[rich])
+        dlegs = {leg["eventId"]
+                 for leg in built["defensible_10"]["legs"]}
+        self.assertNotIn(rich["eventId"], dlegs)
+        self.assertIsNone(entries[0]["routed_to"])
+        self.assertIn("lb_ev", entries[0]["exclusion_reason"])
 
     def test_hard_flagged_data_rich_gets_written_reason(self):
         cfg = slip_builder.load_config(CONFIG)

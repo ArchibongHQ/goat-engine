@@ -1,12 +1,8 @@
 # GOAT AI app CI (P1-07). Code only — GitHub is never a release target.
 name: App CI
+# Manual only: Actions minutes exhausted, local gate is the merge road.
 on:
-  push:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
-  pull_request:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/app-ci.yml']
+  workflow_dispatch:
 concurrency:
   group: app-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -22,8 +18,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
+      - name: Fixture booking code scan
+        run: node scripts/scan-fixture-codes.mjs
       - name: Test
         run: npm test
+      - name: Beta ops security pack (Q56 Q71 Q104 Q109)
+        working-directory: app/beta-ops
+        run: npm test && npm run scan
       - name: Liveproof and P0 guard tests
         run: npm run test:liveproof
       - name: Lint (secret-pattern + forbidden-term gate)
