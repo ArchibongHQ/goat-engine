@@ -163,7 +163,9 @@ class TestRefillGate(unittest.TestCase):
                               "market_id": "18",
                               "specifier": "total=1.5",
                               "outcome": "Over 1.5", "odds": 1.25,
-                              "confidence": 95.0, "raw_prob": 95.0,
+                              "confidence": 95.0, "c_hat": 95.0,
+                              "confidence_calibrated": 95.0,
+                              "ev_value": 18.75, "raw_prob": 95.0,
                               "implied_prob": 85.0,
                               "value_edge": 1.0, "raw_edge": 1.0,
                               "p_model": 0.8}}}})

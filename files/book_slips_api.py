@@ -1075,6 +1075,13 @@ def _tier1_backfill_pool(verdicts):
         leg.update({
             "c_hat": line.get("confidence"),
             "confidence": line.get("confidence"),
+            "confidence_calibrated": line.get("confidence"),
+            # Slice A/B: the synthetic leg stamps its OWN ev proof
+            # (line confidence at line odds), never the verdict's.
+            "ev_value": (round(float(line["confidence"])
+                               * float(line["odds"]) - 100, 4)
+                         if isinstance(line.get("confidence"),
+                                       (int, float)) else None),
             "implied_prob": line.get("implied_prob"),
             "raw_prob": line.get("raw_prob"),
             "market": line["market"], "market_family": "totals",

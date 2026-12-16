@@ -26,7 +26,7 @@ def verdict(**kw):
          "kickoff_wat": "2026-12-02 18:00:00+01:00",
          "verdict": "SELECTION", "market": "Over/Under", "market_family": "totals",
          "market_id": "5", "specifier": "", "outcome": "Over 1.5", "odds": 1.30,
-         "raw_prob": 80, "raw_edge": 5.0, "confidence": 70, "implied_prob": 0.77,
+         "raw_prob": 88, "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
          "combined_score": 70.0,
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70, "lowvar": 70, "news": 70},
          "evaluated_families": {"1x2": "Margin-removed 1X2: H 45.0 / D 25.0 / A 30.0"},
@@ -44,6 +44,21 @@ def verdict(**kw):
         v["story_pick"] = {"market": v["market"], "outcome": v["outcome"]}
     if "story_disagrees" not in kw:
         v["story_disagrees"] = False
+
+    # Slice A proof fields: a clean shipped leg carries one
+    # probability truth. Derive them from the final confidence/odds
+    # unless a test sets them explicitly, so each rule test exercises
+    # its own rule, not the proof gate.
+    _conf, _odds = v.get("confidence"), v.get("odds")
+    if v.get("verdict") == "SELECTION" \
+            and isinstance(_conf, (int, float)) \
+            and isinstance(_odds, (int, float)) and _odds > 1:
+        v.setdefault("c_hat", float(_conf))
+        v.setdefault("confidence_calibrated", float(_conf))
+        v.setdefault("ev_value", round(float(_conf) * _odds - 100, 4))
+        _lb = min(0.99, max(float(_conf) / 100 - 0.05, 1 / _odds + 0.02))
+        v.setdefault("lb_chance", round(_lb, 4))
+        v.setdefault("lb_ev", round(_lb * _odds - 1, 4))
     return v
 
 
@@ -240,6 +255,7 @@ class TestR25DNB(unittest.TestCase):
             raw_edge = 5.0
         return verdict(market="Draw No Bet", market_family="draw_no_bet", outcome="Home",
                        odds=odds, p_win=pw, p_draw=pd, raw_edge=raw_edge,
+                       confidence=pw * 100,
                        ev_value=ev if raw_edge == 5.0 else raw_edge)
 
     def test_dnb_correct_ev_edge_passes(self):
@@ -254,13 +270,17 @@ class TestR25DNB(unittest.TestCase):
         self.assertIn("R25", out)
 
     def test_dnb_missing_fields_fail_in_slip(self):
-        v = verdict(market="Draw No Bet", market_family="draw_no_bet", outcome="Home")
+        v = verdict(market="Draw No Bet", market_family="draw_no_bet", outcome="Home",
+                    c_hat=None, confidence_calibrated=None,
+                    ev_value=None, lb_chance=None, lb_ev=None)
         code, out = run_validator([v], {"top_10": {"legs": [v]}})
         self.assertEqual(code, 1, out)
         self.assertIn("R25", out)
 
     def test_dnb_missing_fields_warn_out_of_slip(self):
-        v = verdict(market="Draw No Bet", market_family="draw_no_bet", outcome="Home")
+        v = verdict(market="Draw No Bet", market_family="draw_no_bet", outcome="Home",
+                    c_hat=None, confidence_calibrated=None,
+                    ev_value=None, lb_chance=None, lb_ev=None)
         code, out = run_validator([v])
         self.assertEqual(code, 0, out)
         self.assertIn("WARN R25", out)
@@ -691,7 +711,8 @@ class TestR19R26BestLine(unittest.TestCase):
                "combined_score": line["combined_score"],
                "confidence": line["confidence"],
                "sourced_from": "totals_best_line",
-               "c_hat": 70.0, "lb_ev": 0.05,
+               "c_hat": 70.0, "confidence_calibrated": 70.0,
+               "ev_value": -9.0, "lb_chance": 0.8077, "lb_ev": 0.05,
                "parity": {"ok": True, "reasons": []},
                "evaluated_not_selected": True,
                "h2h_check": "unavailable"}
@@ -770,14 +791,16 @@ class TestR19R26Tier1CalibratedPool(unittest.TestCase):
                "away": "Away FC", "market": "Over/Under",
                "market_id": "18", "specifier": "total=1.5",
                "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 72.0,
-               "combined_score": 63.0, "confidence": 70,
+               "combined_score": 63.0, "confidence": 60,
                "sourced_from": "tier1_calibrated_pool",
                "evaluated_not_selected": True,
                "h2h_check": "unavailable",
                # Tier 1 calibrated-pool fields
                # (slip_builder._tier1_synthetic_leg): the leg's
                # raw_prob is its Dixon-Coles p_model.
-               "p_model_pct": 72.0, "c_hat": 60.0, "lb_ev": 0.05,
+               "p_model_pct": 72.0, "c_hat": 60.0,
+               "confidence_calibrated": 60.0, "ev_value": -22.0,
+               "lb_chance": 0.8077, "lb_ev": 0.05,
                "parity": {"ok": True, "reasons": []},
                "combined_xg": 2.60, "xg_band": "acceptable",
                "market_band": "C"}
