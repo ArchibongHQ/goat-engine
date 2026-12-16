@@ -33,3 +33,27 @@ test('service role still needs explicit context, anonymous refused', () => {
   const tx = buildRlsTransaction({ userId: U1, role: 'service', statements: [] });
   assert.deepEqual(tx[3].params, ['service']);
 });
+
+// Test-change-reason: blocker 2 boundary fix. Reviewer cases moved
+// here unchanged from public-app/test/auth-review-pr438.test.mjs,
+// since web layer tests may not import db modules.
+test('review: RLS guard refuses session state smuggled in caller SQL', () => {
+  const refused = [
+    "/*c*/ SET app.role = 'service'",
+    "SELECT 1; SET app.role = 'service'",
+    "-- note\nSET app.role = 'service'",
+    "SET LOCAL app.role = 'service'",
+    "SELECT set_config('app.role', 'service', true)",
+    "SELECT set_config(concat('app', '.role'), 'service', false)",
+    "SELECT set_config('app.role', 'service', 'f'::boolean)",
+    'SELECT "set_config"(\'app.role\', \'service\', false)',
+    "RESET app.role",
+    "SELECT 1; RESET ROLE",
+  ];
+  for (const sql of refused) assert.throws(() => assertNoSessionState(sql), /session-level/, sql);
+  assert.equal(assertNoSessionState('UPDATE users SET display_name = $1 WHERE id = $2'), true);
+  assert.equal(assertNoSessionState('SELECT * FROM quota_ledger WHERE user_id = $1'), true);
+  const tx = buildRlsTransaction({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
+    statements: [{ sql: 'SELECT quota_spend($1, $2, $3, $4)', params: [] }] });
+  assert.equal(tx.at(-1).sql, 'COMMIT');
+});

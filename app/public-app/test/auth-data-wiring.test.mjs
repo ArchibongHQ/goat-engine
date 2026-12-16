@@ -141,13 +141,16 @@ test('excluded email cannot re-register after delete, hash kept not address', ()
   assert.equal(auth.register({ email: 'gone@example.com', password: 'password123', ageDeclared18: true }).reason, 'account_excluded');
 });
 
-test('vendor adapters: Clerk JWT and Neon RLS batch shapes, unconfigured zero network', async () => {
+test('vendor adapters: Clerk JWT unconfigured, database placeholder, zero network', async () => {
   let calls = 0;
   const v = createVendorClients({ env: {}, fetchImpl: async () => { calls++; throw new Error('net'); } });
   assert.deepEqual(await v.auth.clerkVerifyJwt('a.b.c'), { ok: false, reason: 'clerk_not_configured' });
+  // Test-change-reason: blocker 2 boundary fix. The RLS batch shape
+  // assertion moved to app/db/tests/neon-client.test.mjs, since the
+  // web layer no longer imports db modules; here only the injected
+  // seam default is asserted.
   const rls = await v.database.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
     statements: [{ sql: 'SELECT 1', params: [] }] });
   assert.equal(rls.mode, 'local-placeholder');
-  assert.equal(rls.statements[2].params[0], '11111111-1111-4111-8111-111111111111');
   assert.equal(calls, 0);
 });

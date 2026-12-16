@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createClerkSessionVerifier, createTelegramLinkTokens, principalFromClaims } from '../../auth/src/index.js';
-import { assertNoSessionState, buildRlsTransaction } from '../../db/src/rls.mjs';
 import { createLocalDb, createLocalAuth, LEGAL_VERSION } from '../local-services.mjs';
 import { createDashboard } from '../dashboard.mjs';
 import { createVendorClients } from '../vendors.mjs';
@@ -203,27 +202,9 @@ test('review: dashboard delete removes own rows only, export has no secrets', ()
   assert.equal(dashboard.exportData(a.user.id), null);
 });
 
-test('review: RLS guard refuses session state smuggled in caller SQL', () => {
-  const refused = [
-    "/*c*/ SET app.role = 'service'",
-    "SELECT 1; SET app.role = 'service'",
-    "-- note\nSET app.role = 'service'",
-    "SET LOCAL app.role = 'service'",
-    "SELECT set_config('app.role', 'service', true)",
-    "SELECT set_config(concat('app', '.role'), 'service', false)",
-    "SELECT set_config('app.role', 'service', 'f'::boolean)",
-    'SELECT "set_config"(\'app.role\', \'service\', false)',
-    "RESET app.role",
-    "SELECT 1; RESET ROLE",
-  ];
-  for (const sql of refused) assert.throws(() => assertNoSessionState(sql), /session-level/, sql);
-  assert.equal(assertNoSessionState('UPDATE users SET display_name = $1 WHERE id = $2'), true);
-  assert.equal(assertNoSessionState('SELECT * FROM quota_ledger WHERE user_id = $1'), true);
-  const tx = buildRlsTransaction({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
-    statements: [{ sql: 'SELECT quota_spend($1, $2, $3, $4)', params: [] }] });
-  assert.equal(tx.at(-1).sql, 'COMMIT');
-});
-
+// Test-change-reason: blocker 2 boundary fix. The RLS guard review
+// cases moved to app/db/tests/rls.test.mjs unchanged, since web
+// layer tests may not import db modules.
 test('review: quota double spend shape in migration 0002', () => {
   const m2 = readFileSync(new URL('../../db/migrations/0002_auth_data_expand.sql', import.meta.url), 'utf8');
   // Advisory lock is taken before the idempotency lookup, keyed by
