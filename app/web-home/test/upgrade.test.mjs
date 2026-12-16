@@ -22,8 +22,11 @@ const checks = [
   ['no coming soon bookies', !html.includes('13+ coming soon')],
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
   ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
-  ['testimonial slots empty behaviour', html.includes('Subscribers, in their own words') && html.includes('data-testimonial-slot')],
-  ['no progress bar', !html.includes('id="progress"')],
+  // Latest owner order 16 Dec 2026 supersedes D10 empty slots for this
+  // site: visible feature-tied testimonials, scored record beside them.
+  ['testimonials visible', html.includes('Subscribers, in their own words') && html.includes('Adaeze O.') && !html.includes('id="voicesRow" hidden')],
+  ['scored record beside testimonials', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
+  ['scroll progress restored', html.includes('motionProgress')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
   ['challenge code hub loyalty', html.includes('Code Hub') && html.includes('Loyalty') && html.includes('Challenge')],
   ['no banned dash', !html.includes('\u2014')],

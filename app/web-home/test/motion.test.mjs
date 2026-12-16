@@ -46,6 +46,12 @@ const checks = [
   ['50 max', html.includes('data-count="50"')],
   ['no banned dash', !html.includes('\u2014')],
   ['no forbidden name', !new RegExp('jar' + 'vis', 'i').test(html)],
+  ['phone frame svg', html.includes('phone-frame-svg') && html.includes('mrTitanium') && html.includes('phone-glass')],
+  ['phone island camera', html.includes('.phone-frame .island::after')],
+  ['testimonials eight feature tied', (html.match(/@\w+","/g) || []).length >= 8 && html.includes('voice-tier')],
+  ['dynamic statement type', html.includes('clamp(52px,8.2vw,118px)')],
+  ['frosted hero stats', html.includes('backdrop-filter:blur(16px)')],
+  ['segment tabs motion', html.includes('.seg .thumb{transition:transform')],
   ['loop count honest floor', (html.match(/infinite/g) || []).length >= 32],
 ];
 let failed = 0;

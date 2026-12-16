@@ -11,7 +11,8 @@ assert(tok.target.minPx>=44&&tok.motion.pressScale===0.96);
 // proof assertion is replaced by a no-label assertion of equal strength.
 assert(!html.includes('noindex'),'published site is indexable');
 assert(!/design examples/i.test(html),'no design-example labels in final copy');
-assert(html.includes('data-testimonial-slot'),'testimonial slots present, permissioned only');
+// Latest owner order 16 Dec 2026 supersedes D10 empty slots: testimonials visible.
+assert(html.includes('voicesTrack')&&html.includes('Adaeze O.'),'testimonials visible per latest owner order');
 assert(html.includes('18+'),'18+ present');
 assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful description');
 assert(html.includes('Code Hub'),'Code Hub present');
