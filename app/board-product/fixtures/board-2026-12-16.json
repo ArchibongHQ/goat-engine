@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-16",
+  "generated_at_utc": "2026-12-16T03:36:08.658586+00:00",
+  "codes": {
+    "3 odds": "",
+    "Goal Rush": "",
+    "100 odds": "",
+    "1000 odds": "",
+    "Lottery ticket": "KA5KXH",
+    "20,000 odds": "",
+    "Defensible 10": "",
+    "Match result 10": "",
+    "Halves 10": "",
+    "Corners 10": "",
+    "xG 10": "",
+    "NONSENIOR": "HVU50T",
+    "Overnight": ""
+  },
+  "slips": [
+    {
+      "category": "lottery_ticket",
+      "display_name": "Lottery ticket",
+      "code": "KA5KXH",
+      "status": "booked",
+      "legs": 40,
+      "combined_odds": 4046713.84
+    },
+    {
+      "category": "nonsenior",
+      "display_name": "NONSENIOR",
+      "code": "HVU50T",
+      "status": "booked",
+      "legs": 1,
+      "combined_odds": 1.82
+    }
+  ],
+  "source": "real 16 Dec 2026 codes.json, read-only copy trimmed to slip headers"
+}
