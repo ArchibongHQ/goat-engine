@@ -246,7 +246,9 @@ class TestBatch5Phase1Pricing(unittest.TestCase):
         "     'halves_n': 10, 'ah_lh': 1.5, 'ah_la': 1.0,\n"
         "     'ah_note': '', 'bad_weather': False, 'ms': None,\n"
         "     'fd': {}, 'ng': {}}\n"
-        "os.environ.pop('GOAT_PHASE1_NEW_FAMILIES', None)\n"
+        # Test-change-reason: default ON since Peter 16 Dec 2026
+        # (Slice C); flag-off is the explicit kill switch, not unset.
+        "os.environ['GOAT_PHASE1_NEW_FAMILIES'] = '0'\n"
         "off = b5.build_cands(eid, M)\n"
         "off_fams = sorted({c['family'] for c in off})\n"
         "assert 'draw_or_btts' not in off_fams, off_fams\n"
