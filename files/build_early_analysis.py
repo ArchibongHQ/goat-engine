@@ -971,6 +971,31 @@ def attach_early_verdict_records(verdicts, events_by_id, story_by_id):
         sv = (story_by_id or {}).get(eid) if eid else None
         if isinstance(sv, dict):
             v["story_verdict"] = sv
+            # Lift the story pick + truthful alignment flags to the
+            # verdict top level, where board_gate / validate_board
+            # (story_gate.violations) read them. Nested-only left the
+            # 15 Dec 2026 early verdict reading as no_story_pick
+            # unlabelled (WITHHELD slip-validate FAIL) even though a
+            # story pick existed. Flags recomputed from the shipped
+            # market/outcome, never copied from the nested record.
+            sp = sv.get("story_pick")
+            if isinstance(sp, dict) and sp.get("market"):
+                v["story_pick"] = sp
+                _norm = lambda x: " ".join(
+                    str(x or "").strip().lower().split())
+                _exact = (_norm(v.get("market")) == _norm(sp.get("market"))
+                          and _norm(v.get("outcome"))
+                          == _norm(sp.get("outcome")))
+                v.setdefault("story_fallthrough", [])
+                _aligned_ft = any(
+                    isinstance(e, dict) and e.get("chosen")
+                    and e.get("matched")
+                    and _norm(e.get("market")) == _norm(v.get("market"))
+                    and _norm(e.get("outcome")) == _norm(v.get("outcome"))
+                    for e in v.get("story_fallthrough") or [])
+                v["story_exact_match"] = _exact
+                v["story_aligned_fallthrough"] = _aligned_ft
+                v["story_disagrees"] = not (_exact or _aligned_ft)
         else:
             v["story_record_missing"] = True
             v["story_record_missing_reason"] = (
