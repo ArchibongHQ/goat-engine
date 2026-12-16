@@ -973,13 +973,20 @@ def attach_early_verdict_records(verdicts, events_by_id, story_by_id):
             v["story_verdict"] = sv
             # Lift the story pick + truthful alignment flags to the
             # verdict top level, where board_gate / validate_board
-            # (story_gate.violations) read them. Nested-only left the
-            # 15 Dec 2026 early verdict reading as no_story_pick
-            # unlabelled (WITHHELD slip-validate FAIL) even though a
-            # story pick existed. Flags recomputed from the shipped
-            # market/outcome, never copied from the nested record.
+            # read the printed flags. story_gate.story_pick_of already
+            # falls back to the nested pick, so nested-only no longer
+            # reads as no_story_pick; the lift keeps the printed flags
+            # present and truthful under the single story_gate
+            # definition instead of absent or stale. Flags recomputed
+            # from the shipped market/outcome, never copied from the
+            # nested record: aligned fallthrough needs the chosen+
+            # matched entry to be the shipped leg on the same side as
+            # the story pick, and the printed fallthrough flag is
+            # fallthrough-only (aligned and not exact) so exact and
+            # fallthrough counts never double count one leg.
             sp = sv.get("story_pick")
             if isinstance(sp, dict) and sp.get("market"):
+                from story_gate import same_side as _same_side
                 v["story_pick"] = sp
                 _norm = lambda x: " ".join(
                     str(x or "").strip().lower().split())
@@ -992,11 +999,25 @@ def attach_early_verdict_records(verdicts, events_by_id, story_by_id):
                     and e.get("matched")
                     and _norm(e.get("market")) == _norm(v.get("market"))
                     and _norm(e.get("outcome")) == _norm(v.get("outcome"))
-                    for e in v.get("story_fallthrough") or [])
+                    for e in v.get("story_fallthrough") or []) \
+                    and _same_side(sp.get("outcome"), v.get("outcome"))
                 v["story_exact_match"] = _exact
-                v["story_aligned_fallthrough"] = _aligned_ft
+                v["story_aligned_fallthrough"] = _aligned_ft \
+                    and not _exact
                 v["story_disagrees"] = not (_exact or _aligned_ft)
+            else:
+                # No usable nested pick: clear any stale top-level
+                # pick/flags so they cannot be read as this
+                # verdict's story state.
+                for _key in ("story_pick", "story_exact_match",
+                             "story_aligned_fallthrough",
+                             "story_disagrees"):
+                    v.pop(_key, None)
         else:
+            for _key in ("story_pick", "story_exact_match",
+                         "story_aligned_fallthrough",
+                         "story_disagrees"):
+                v.pop(_key, None)
             v["story_record_missing"] = True
             v["story_record_missing_reason"] = (
                 "no story record for %s in "
