@@ -3,6 +3,26 @@
 Wires the board product signed bundle into the chat agent injected
 bundle slot. Localhost first, $0 spend, mock providers in tests.
 
+Local composition entry (`src/local-entry.js`, exported as
+`@goat-ai/board-chat/local-entry`): the one place a running local app
+creates board-chat. `createLocalBoardChat({ env, envelope, keyring,
+billing, providers, ... })` always wires `sequenceStorePath` itself,
+from the `GOAT_BOARD_CHAT_SEQUENCE_STORE_PATH` env name (name only in
+code and docs, never a value), defaulting to the local data file
+`app/board-chat/data/board-chat-sequence.json` (git-ignored runtime
+state). Callers cannot pass `consumer`, `sequenceStore` or
+`sequenceStorePath` to bypass persistence. A missing, blank,
+non-string, directory, file-parented or corrupt store path fails
+closed before billing or any provider. `createLocalBoardChatServer`
+wraps the same composition in the public-app and backend server
+shape (node:http, `GET /health`, `POST /api/board-chat`, JSON only,
+generic 500 with no board content in error text); the composing app
+listens on 127.0.0.1. Running the module directly fails closed with
+the composition recipe, because the signed envelope, keyring,
+billing and providers are injected by the composing app, never read
+from env values or invented. Restart replay is rejected through
+this entry point, not only through the adapter.
+
 Rules in code:
 
 - Verify before chat: `createBoardChat` consumes the signed envelope
@@ -48,7 +68,10 @@ consumer variant lands with it).
 
 Tests: `app/tests/board-chat-integration.test.mjs`, the adversarial
 `app/tests/board-chat-reviewer.test.mjs` (wrong key, unsigned board,
-rationale smuggling, tier spoof strings, fencing bypass) and
+rationale smuggling, tier spoof strings, fencing bypass),
 `app/tests/board-chat-sequence-store.test.mjs` (restart replay,
 corrupt store fail-closed, concurrent claim, rejected bundle,
-key rotation overlap).
+key rotation overlap) and `app/tests/board-chat-local-entry.test.mjs`
+(env-name path with local data default, restart replay through the
+entry point, missing or invalid path fail-closed, no caller bypass
+of the persisted store, local server with no Free Trial code leak).
