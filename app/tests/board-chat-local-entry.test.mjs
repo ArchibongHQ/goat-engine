@@ -2,6 +2,9 @@
 // board-chat to the persisted sequence store itself. Callers inject the
 // envelope, keyring, billing and providers; they cannot opt out of
 // replay persistence, and a bad store path fails closed before chat.
+// Current board fixture codes are synthetic (TEST40, TEST01): paid
+// replies through this entry must label them synthetic and not
+// bookable, and Free Trial must see none of them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
@@ -36,7 +39,7 @@ const deps = (over = {}) => ({
 });
 const tmp = () => mkdtempSync(join(tmpdir(), 'goat-local-entry-'));
 const envFor = (path) => ({ [SEQUENCE_STORE_PATH_ENV]: path });
-const CODES = ['KA5KXH', 'HVU50T', 'LUCKY1'];
+const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
 
 test('sequence store path comes from the env name, with a local data default', () => {
   assert.equal(SEQUENCE_STORE_PATH_ENV, 'GOAT_BOARD_CHAT_SEQUENCE_STORE_PATH');
@@ -128,7 +131,9 @@ test('local server serves board-chat with no code leak to Free Trial', async () 
       assert.ok(!JSON.stringify(free).includes(code), `Free Trial leaked ${code}`);
     }
     const paid = await post(msg('jjc'));
-    assert.match(paid.reply, /KA5KXH/, 'paid tier still gets its slips through the entry point');
+    assert.match(paid.reply, /TEST40/, 'paid tier still gets its slips through the entry point');
+    assert.match(paid.reply, /synthetic/i, 'synthetic label survives the local entry');
+    assert.match(paid.reply, /not bookable/i, 'synthetic codes are not bookable through the local entry');
     assert.ok(!paid.reply.includes('LUCKY1'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
