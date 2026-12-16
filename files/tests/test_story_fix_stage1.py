@@ -204,14 +204,13 @@ class TestNewArms(unittest.TestCase):
             self.assertIsNotNone(scores[story].get("score"))
         # A2 restores BTTS / TEAM_GOALS: their scores are present again.
         # TEAM_GOALS scores from the central estimate (always present);
-        # BTTS scores only when xG inputs exist — this fixture carries
-        # none, so the BTTS story is present but unscored, exactly as
-        # live behaves on a data-less packet.
+        # BTTS scores from xG when present, else from the central
+        # mu pair (16 Dec 2026: unscored BTTS never entered the
+        # arbitration order, so GG/NG was never chosen).
         self.assertIn("TEAM_GOALS", scores)
         self.assertIsNotNone(scores["TEAM_GOALS"].get("score"))
         self.assertIn("BTTS", scores)
-        self.assertEqual(scores["BTTS"].get("unscored_reason"),
-                         "no signal data")
+        self.assertIsNotNone(scores["BTTS"].get("score"))
         for story in ("CARDS", "SHOTS", "FOULS", "OFFSIDES"):
             self.assertNotIn(story, scores,
                              "%s story type was retired" % story)

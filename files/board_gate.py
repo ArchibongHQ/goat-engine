@@ -73,6 +73,8 @@ except Exception:  # pragma: no cover
 import re
 import sys
 
+from market_register import is_gg_no  # noqa: E402
+
 CONFIDENCE_FLOOR = 40.0
 RAW_EDGE_CAP = 25.0  # legacy maths-error cap, kept for callers
 # F-351: quarantine label fires on any claimed raw edge above 10
@@ -359,6 +361,9 @@ def _cand_fields(c):
         # even when the candidate record carries no under flag or
         # direction; it must never enter the fall-through pool.
         "under": c.get("under") is True
+                 or is_gg_no(c.get("market") or c.get("market_name"),
+                             c.get("outcome"),
+                             c.get("family") or c.get("market_family"))
                  or (c.get("direction") or "") == "under"
                  or "Or Under" in (c.get("market") or "")
                  or "Or Under" in (c.get("outcome") or "")
@@ -725,7 +730,7 @@ def _prob_truth_violations(v):
 
 def _is_under_market(market, outcome):
     m, o = str(market or ""), str(outcome or "")
-    return ("Or Under" in m or "Or Under" in o
+    return (is_gg_no(m, o) or "Or Under" in m or "Or Under" in o
             or o.strip().lower().startswith("under")
             or ("Both Halves Under" in m and o == "Yes")
             or ("Both Halves Over" in m and o == "No"))
@@ -997,6 +1002,12 @@ def _label_selection(v, violations):
                     _w = (0.40, 0.20, 0.15, 0.15, 0.10)
             _total = round(sum(a*b for a, b in zip(_w, _parts)), 2)
             _bd["total"] = _total
+            # Stamp the weights actually used (F-354, completed
+            # 16 Dec 2026): without the stamp, a validator shell
+            # missing GOAT_PHASE7_OBJECTIVE recomputed 96 unstamped
+            # verdicts with LowVar 0.15 and FAILed a correct board.
+            _bd["weights"] = dict(zip(
+                ("edge", "confidence", "data", "lowvar", "news"), _w))
             v["combined_score"] = _total
     if isinstance(v.get("combined_score"), (int, float)):
         v["combined_score_labelled"] = round(

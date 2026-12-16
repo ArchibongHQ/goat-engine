@@ -72,6 +72,8 @@ import os
 import re
 from collections import namedtuple
 
+from market_register import is_gg_no  # noqa: E402
+
 MAX_LEGS_PER_SLIP = 40          # plan ceiling: 40, never a quota
 MIN_REASON_CHARS = 12           # mirrors the E8 recodes tool
 
@@ -261,7 +263,12 @@ def find_forbidden_instruction(text):
 # --- Under-direction (rule 17) -----------------------------------------
 
 def is_under_direction(market, outcome):
-    """Mirror of the E8 recodes rule-17 check (same regexes)."""
+    """Mirror of the E8 recodes rule-17 check (same regexes).
+
+    GG-No is banned exactly like Under (Peter, 16 Dec 2026 13:24
+    WAT); only GG-Yes is whitelisted."""
+    if is_gg_no(market, outcome):
+        return True
     if outcome and UNDER_OUTCOME_RE.search(str(outcome).strip()):
         return True
     if market and UNDER_MARKET_RE.search(str(market)):

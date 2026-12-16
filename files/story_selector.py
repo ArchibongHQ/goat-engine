@@ -3168,6 +3168,13 @@ def story_scores(feats, central, grid, half_probs):
         sig["away_scores"] = (xg_a / lg["goals"]) * 2.0
     if sig:
         sig = {"both_xg": min(sig.values())}
+    else:
+        # No xG pair: fall back to the central mu pair, the same
+        # min-of-two-sides ratio on modelled goals. Without this the
+        # BTTS story was unscored whenever xG was absent (143/143
+        # fixtures on 16 Dec 2026), never entered the arbitration
+        # order, and its GG/NG leg always took a zero order bonus.
+        sig = {"both_mu": min(mu_h, mu_a) / (lg["goals"] / 2.0)}
     _put("BTTS", sig)
     # TEAM_GOALS: the stronger side's team total vs typical.
     # Restored by Amendment A2 — team_totals is a kept family again.
@@ -3290,6 +3297,7 @@ STORY_FAMILY = {
     "RESULT_HANDICAP": "handicap_3way", "CLEAN_SHEET": "clean_sheet",
     "WIN_TO_NIL": "win_to_nil", "TO_QUALIFY": "to_qualify",
     "GOAL_BOUNDS": "goal_bounds", "CORRECT_SCORE": "correct_score",
+    "DRAW_OR_BTTS": "draw_or_btts",
 }
 
 _MARKET_FAMILY_RULES = (
@@ -3312,11 +3320,23 @@ _MARKET_FAMILY_RULES = (
 def family_of_market(market, story=None):
     """Market family for exact-by-family matching. Story wins when
     known (the selector knows what it priced); else name inference."""
+    name = " ".join(str(market or "").strip().lower().split())
+    # Excluded Goals rides the GOAL_BOUNDS story (A3) but is its own
+    # register family; the market name wins over the story here so
+    # goal_bounds and excluded_number_of_goals stay distinct.
+    if "excluded" in name:
+        return "excluded_number_of_goals"
     if story and STORY_FAMILY.get(str(story).upper()):
         return STORY_FAMILY[str(story).upper()]
-    name = " ".join(str(market or "").strip().lower().split())
     if not name:
         return None
+    # GG/NG is the book name for BTTS; exact names only, so GG
+    # compounds (1X2 & GG/NG, GG/NG 2+, half GG/NG) never read as
+    # plain BTTS. Draw Or GG/NG is its own family.
+    if name in ("gg/ng", "btts", "both teams to score"):
+        return "btts"
+    if name == "draw or gg/ng":
+        return "draw_or_btts"
     for needle, fam in _MARKET_FAMILY_RULES:
         if needle in name:
             return fam
@@ -4023,6 +4043,11 @@ def specifier_for(market, line):
     except (TypeError, ValueError):
         return ""
     name = (market or "").lower()
+    # Excluded Goals: the book specifier is "" and the excluded number
+    # is the outcome itself, so "total=<k>" would break the exact
+    # name + specifier + outcome booking identity.
+    if "excluded" in name:
+        return ""
     if "handicap" in name or name == "ah":
         return "hcp=%g" % line
     return "total=%g" % line
@@ -4569,8 +4594,13 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                  if _dc_fair_map else "model-only (DC odds incomplete)"}))
     # GOAL_BOUNDS: exact-total probabilities from the grid; fair prices
     # de-vigged over the exact-total partition (ranges overlap, so the
-    # ranges themselves are never de-vigged as a partition). Only 1-3 /
-    # 2-4 — the low ranges are Under-direction (rule 17).
+    # ranges themselves are never de-vigged as a partition). Every
+    # non-Under range the book offers is considered (16 Dec 2026 probe:
+    # the book labels open tails "1-5+" / "2-5+" / "3-5+" / "4-5+",
+    # never closed "2-5" / "3-5", so the old labels built no leg and
+    # the widest ranges were never in the pool). 0-anchored ranges are
+    # Under-direction (rule 17) and stay out. Range is (lo, hi); hi
+    # None means the open tail (total >= lo).
     if idx.get("goal_bounds"):
         gb = idx["goal_bounds"]
         _exact_keys = ["0", "1", "2", "3", "4", "5+"]
@@ -4579,19 +4609,25 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
             _exact_fair = devig_market(
                 [gb[k] for k in _exact_keys], "multi", devig_hook,
                 devig_method, family="goal_bounds")
-        for _lbl, _rng in (("1-2", (1, 2)), ("1-3", (1, 2, 3)),
-                           ("1-4", (1, 2, 3, 4)), ("2-3", (2, 3)),
-                           ("2-4", (2, 3, 4)), ("2-5", (2, 3, 4, 5)),
-                           ("3-5", (3, 4, 5))):
+        for _lbl, _rng in (("1-2", (1, 2)), ("1-3", (1, 3)),
+                           ("1-4", (1, 4)), ("1-5+", (1, None)),
+                           ("2-3", (2, 3)), ("2-4", (2, 4)),
+                           ("2-5+", (2, None)), ("3-4", (3, 4)),
+                           ("3-5+", (3, None)), ("4-5+", (4, None))):
             if _lbl not in gb:
                 continue
+            _lo, _hi = _rng
             _p_win = sum(grid[h][a] for h in range(len(grid))
                          for a in range(len(grid[h]))
-                         if h + a in _rng)
+                         if h + a >= _lo
+                         and (_hi is None or h + a <= _hi))
             _p_fair = None
             if _exact_fair:
-                _p_fair = sum(_exact_fair[_exact_keys.index(str(k))]
-                              for k in _rng)
+                _p_fair = sum(
+                    _exact_fair[i] for i, k in enumerate(_exact_keys)
+                    if (k == "5+" and _hi is None)
+                    or (k != "5+" and _lo <= int(k)
+                        and (_hi is None or int(k) <= _hi)))
             legs.append(_mk_leg(
                 "GOAL_BOUNDS", "Goal Bounds", _lbl, gb[_lbl], _p_win, 0.0,
                 _p_fair if _p_fair is not None else _p_win,
@@ -5443,6 +5479,26 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # BTTS-No (mu_total <= GOALS_LOW_MU, or the top story is an Under
     # story with no Over leg), pivot to AH. Goal-family only.
     pivot_record = None
+    # GG-No ban (Peter, 16 Dec 2026 13:24 WAT): when the BTTS story
+    # leads and its No side is the stronger expression, the story
+    # pick in substance is GG-No, which never ships. Pivot to the
+    # dominant team Asian Handicap and record the GG-No original;
+    # with no qualifying AH line the BTTS leg is removed and the
+    # next story-aligned market competes, reason recorded.
+    _btts_no = next((e for e in ens if e.get("story") == "BTTS"
+                     and e.get("direction") == "no"), None)
+    _btts_yes = next((l for l in legs if l["story"] == "BTTS"), None)
+    if (order and order[0] == "BTTS" and _btts_no is not None
+            and _btts_yes is not None
+            and (_btts_no.get("p_stats") or 0) > (_btts_yes.get("p_stats") or 0)):
+        pivot_leg, pivot_record = unified_pivot(
+            central, grid, idx, "BTTS", "GG/NG No")
+        verdict["pivot_record"] = pivot_record
+        legs = [l for l in legs if l["story"] != "BTTS"]
+        if pivot_leg is not None:
+            pivot_leg["score"] = combined_score(pivot_leg, feats)
+            verdict["pivoted"] = True
+            legs = [pivot_leg] + legs
     if central["mu_total"] <= GOALS_LOW_MU and legs:
         # The GOALS story points Under -- pivot, do not emit the Under.
         pivot_leg, pivot_record = unified_pivot(
