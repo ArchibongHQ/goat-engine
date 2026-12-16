@@ -799,8 +799,23 @@ def _swap_to(v, c, violations, reason=None):
     # Odds check belongs to a market, not a fixture: never inherit
     # the gated pick's check for the rescue market. Pipeline must
     # refresh final selections after gating, then re-gate.
-    if c.get("odds_check"):
-        v["odds_check"] = c["odds_check"]
+    # R32 (16 Dec 2026): a swap keeps the snapshot stamp only when
+    # the candidate check proves this exact market/outcome/price
+    # came from that snapshot. Any other swapped price is stale
+    # until one fresh snapshot reprices the promoted board, so it
+    # drops the stamp and marks needs_odds_refresh; stamping the
+    # old snapshot id on it withheld the board (124 mismatches).
+    _snap = v.get("odds_snapshot_id")
+    _coc = c.get("odds_check") if isinstance(
+        c.get("odds_check"), dict) else None
+    _snap_proven = bool(
+        _snap and _coc and _coc.get("snapshot_id") == _snap
+        and _coc.get("market") == c["market"]
+        and _coc.get("outcome") == c["outcome"]
+        and _num(_coc.get("book_odds")) is not None
+        and abs(_num(_coc.get("book_odds")) - _num(c["odds"])) < 1e-9)
+    if _coc:
+        v["odds_check"] = dict(_coc)
         if data_honesty is not None:
             age = data_honesty.odds_age_hours(v)
             v["odds_age_hours"] = None if age is None else round(age, 2)
@@ -810,7 +825,10 @@ def _swap_to(v, c, violations, reason=None):
         # Candidate odds are priced from the same inventory
         # retrieval as the gated pick, so the timestamp is truthful
         # for the rescue market; book_odds/market move to candidate.
+        # The snapshot id is not: it priced the gated pick, not
+        # this candidate.
         oc = dict(v["odds_check"])
+        oc.pop("snapshot_id", None)
         oc.setdefault("checked_at", v.get("odds_retrieved_at"))
         oc.update({"market": c["market"], "outcome": c["outcome"],
                    "book_odds": c["odds"], "checked": True})
@@ -821,8 +839,12 @@ def _swap_to(v, c, violations, reason=None):
     else:
         v.pop("odds_check", None)
         v["odds_age_hours"] = None
-        # F-346: no needs_odds_refresh deferral; acquired day odds
-        # ship, booking live-verifies gone/buffer only.
+    if _snap_proven:
+        v.pop("needs_odds_refresh", None)
+    elif _snap:
+        v["needs_odds_refresh"] = True
+        v.pop("odds_snapshot_id", None)
+        v.pop("odds_snapshot_carried", None)
     if coherence_gate is not None:
         coherence_gate.normalise(v)
     if c["market_id"] is not None:

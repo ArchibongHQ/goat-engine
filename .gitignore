@@ -73,3 +73,8 @@ GOAL.md
 !files/golden_master/corpus/inputs/events.json
 !files/golden_master/corpus/inputs/enrichment_v2.json
 !files/golden_master/corpus/inputs/verdicts_v6_corrected.json
+
+# local CI gate proof and logs (evidence in PR, not source)
+.qa/local-gate-proof-*.json
+.qa/local-gate-logs-*/
+.qa/local-gate.lock

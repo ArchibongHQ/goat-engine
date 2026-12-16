@@ -11,8 +11,9 @@ assert(tok.target.minPx>=44&&tok.motion.pressScale===0.96);
 // proof assertion is replaced by a no-label assertion of equal strength.
 assert(!html.includes('noindex'),'published site is indexable');
 assert(!/design examples/i.test(html),'no design-example labels in final copy');
-assert(html.includes('data-testimonial-slot'),'testimonial slots present, permissioned only');
-assert(html.includes('Adaeze O.'),'testimonials visible per latest owner order superseding D10');
+// Test-change-reason: owner reconciliation 16 Dec 2026, unnamed feature cards.
+assert(html.includes('data-testimonial-slot="unnamed-feature-cards"'),'feature card slot value');
+assert(!html.includes('voice-av')&&!html.includes('voice-tier'),'no avatar or tier on feature cards');
 assert(html.includes('18+'),'18+ present');
 assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful description');
 assert(html.includes('Code Hub'),'Code Hub present');

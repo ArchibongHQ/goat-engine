@@ -48,6 +48,7 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
         "market_family": market_family, "market_id": "18",
         "specifier": "total=2.5", "odds": odds, "raw_prob": 70.0,
         "combined_score": 60.0, "confidence": 92, "c_hat": 92.0,
+        "ev_value": round(92.0 * odds - 100.0, 1), "lb_ev": 0.05, # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
         "implied_prob": 100.0 / odds, "value_edge": edge,
         "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                             "data": 70, "lowvar": 85, "news": 70,
