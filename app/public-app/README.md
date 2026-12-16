@@ -59,6 +59,9 @@ node --test --test-concurrency=1 test/*.test.mjs   # 38 tests
   from the verified session entitlement only, never the request
   body, so Free Trial and anonymous callers get no slip codes.
   Default billing reads the same entitlement store as `/api/chat`.
+  Fixture codes are synthetic (TEST40, TEST01) and stay labelled
+  not real booking codes, not bookable, in entitled replies;
+  Free Trial and anonymous callers never see them.
   Tests: `test/board-chat-call-site.test.mjs` plus the reviewer pass
   in `test/board-chat-call-site-reviewer.test.mjs`.
 

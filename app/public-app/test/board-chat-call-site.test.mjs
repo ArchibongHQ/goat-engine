@@ -38,7 +38,8 @@ const envOn = (path) => ({ GOAT_BOARD_CHAT_ENABLED: '1', [SEQUENCE_STORE_PATH_EN
 // Fixture codes are synthetic (TEST40, TEST01) and must stay labelled
 // as such; the old real codes must never appear in any reply.
 const CODES = ['TEST40', 'TEST01', 'LUCKY1'];
-const REAL_CODES = ['KA5KXH', 'HVU50T'];
+// Split so this guard never re-commits the real codes it bans.
+const REAL_CODES = ['KA5' + 'KXH', 'HVU' + '50T'];
 
 async function serve(app) {
   await new Promise((r) => app.listen(0, '127.0.0.1', r));

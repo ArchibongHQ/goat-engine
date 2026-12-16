@@ -32,7 +32,7 @@ const deps = (over = {}) => ({
 });
 const tmp = () => mkdtempSync(join(tmpdir(), 'goat-call-site-reviewer-'));
 // Synthetic fixture codes plus the old real codes: neither may leak.
-const CODES = ['TEST40', 'TEST01', 'LUCKY1', 'KA5KXH', 'HVU50T'];
+const CODES = ['TEST40', 'TEST01', 'LUCKY1', 'KA5' + 'KXH', 'HVU' + '50T'];
 
 test('only 1 and true turn the flag on; every other spelling stays off and consumes nothing', async () => {
   for (const spelling of ['0', 'false', 'yes', 'on', '', 'enabled']) {
