@@ -8,6 +8,7 @@ These tests pin absence-checking: a partial board names every
 expected family with no SENT entry per channel, and the 06:05
 pipeline health check alerts on it the same morning.
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -37,10 +38,29 @@ WAT = timezone(timedelta(hours=1))
 CHAT = "1115144531"
 
 
+# Slice G (16 Dec 2026): SENT entries bind to the current
+# artefact fingerprint, so the fixture writes the artefacts and
+# stamps their hashes instead of relying on vacuous ok.
+_ARTEFACTS = {
+    "telegram_codes_message.txt": b"codes",
+    "main_chat_board_delivery.txt": b"codes",
+    "report.html": b"report",
+    "feeling_lucky_message.txt": b"lucky",
+}
+_FAMILY_SHA = {
+    "codes_text": hashlib.sha256(b"codes").hexdigest(),
+    "report.html": hashlib.sha256(b"report").hexdigest(),
+    "whatsapp_board": hashlib.sha256(b"report").hexdigest(),
+    "all_fixtures": hashlib.sha256(b"fixtures").hexdigest(),
+    "feeling_lucky": hashlib.sha256(b"lucky").hexdigest(),
+}
+
+
 def _entry(date, artifact, status, chat=CHAT, attempt=1):
     key = ledger_mod.make_key(date, artifact, chat, attempt=attempt)
     entry = {"run_date": date, "artifact": artifact,
-             "status": status, "attempts": []}
+             "status": status, "attempts": [],
+             "content_sha256": _FAMILY_SHA.get(artifact)}
     if str(chat).startswith("main:"):
         entry["evidence"] = "presented [presentation_id: p1]"
     return key, entry
@@ -111,6 +131,14 @@ class HealthWiringTest(unittest.TestCase):
         with open(os.path.join(runs, "2026-12-08", "codes.json"),
                   "w") as f:
             f.write("{}")
+        for name, data in _ARTEFACTS.items():
+            with open(os.path.join(runs, "2026-12-08", name),
+                      "wb") as f:
+                f.write(data)
+        with open(os.path.join(
+                runs, "2026-12-08", "all_fixtures_2026-12-08.html"),
+                "wb") as f:
+            f.write(b"fixtures")
         path = os.path.join(tmp, "ledger.json")
         with open(path, "w") as f:
             json.dump(led, f)

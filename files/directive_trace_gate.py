@@ -81,7 +81,9 @@ def _dotted(data, path):
 
 def _under_leg(leg):
     outcome = str(leg.get("outcome") or "").strip().lower()
-    return bool(re.match(r"under\b", outcome))
+    # Slice G (16 Dec 2026): Under_2.5 and under-1.5 are Under too;
+    # a word boundary after "under" missed both forms.
+    return bool(re.match(r"under(?![a-z])", outcome))
 
 
 def _run_check(check, artefacts):
@@ -96,11 +98,20 @@ def _run_check(check, artefacts):
     if kind == "text_contains":
         text = data if isinstance(data, str) else json.dumps(data)
         needle = str(check.get("contains") or "")
+        if not needle:
+            return False, "text_contains with an empty needle " \
+                "proves nothing"
         return needle in text, "artefact %r contains %r" % (name, needle)
     if kind == "json_path_exists":
+        if not str(check.get("path") or "").strip("."):
+            return False, "json_path_exists with an empty path " \
+                "proves nothing"
         _val, found = _dotted(data, check.get("path"))
         return found, "path %r exists in %r" % (check.get("path"), name)
     if kind == "json_path_equals":
+        if not str(check.get("path") or "").strip("."):
+            return False, "json_path_equals with an empty path " \
+                "proves nothing"
         val, found = _dotted(data, check.get("path"))
         return (found and val == check.get("equals"),
                 "path %r equals %r (found %r)"
@@ -110,7 +121,14 @@ def _run_check(check, artefacts):
         if isinstance(data, dict) and isinstance(
                 data.get("verdicts"), list):
             count = len(data["verdicts"])
-        return count >= int(check.get("count") or 0), \
+        try:
+            wanted = int(check.get("count"))
+        except (TypeError, ValueError):
+            wanted = 0
+        if wanted <= 0:
+            return False, "artefact_count_at_least with count %r " \
+                "proves nothing" % (check.get("count"),)
+        return count >= wanted, \
             "artefact %r holds %d item(s)" % (name, count)
     if kind in ("slip_leg_stamp", "slip_max_legs", "no_under_legs",
                 "slip_priority_audit"):
@@ -137,11 +155,24 @@ def _run_check(check, artefacts):
         if missing and wanted:
             return False, "slip(s) %s absent from artefact %r" \
                 % (missing, name)
+        if not names:
+            return False, "no slips in artefact %r; the check " \
+                "proves nothing" % name
         legs = [(n, leg) for n in names for leg in cats.get(n, [])
                 if isinstance(leg, dict)]
+        if kind in ("no_under_legs", "slip_leg_stamp") and not legs:
+            return False, "no shipped legs in scope in artefact " \
+                "%r; the check proves nothing" % name
         if kind == "slip_max_legs":
+            try:
+                maximum = int(check["max"]) if "max" in check else 50
+            except (TypeError, ValueError):
+                maximum = 0
+            if maximum <= 0:
+                return False, "slip_max_legs with max %r proves " \
+                    "nothing" % (check.get("max"),)
             over = [n for n in names
-                    if len(cats.get(n, [])) > int(check.get("max") or 50)]
+                    if len(cats.get(n, [])) > maximum]
             return not over, "slips over %s legs: %s" \
                 % (check.get("max"), over)
         if kind == "no_under_legs":
@@ -164,9 +195,39 @@ def trace(register, artefacts=None):
     artefacts = artefacts or {}
     findings = []
     results = {}
-    for entry in (register or {}).get("directives") or []:
+    directives = (register or {}).get("directives")
+    # Slice G (16 Dec 2026): the register itself is validated. An
+    # empty register passed vacuously, a duplicate id hid a result,
+    # and a mistyped status downgraded a live FAIL to a WARN.
+    if not isinstance(directives, list) or not directives:
+        findings.append(_finding(
+            "FAIL", "empty_register", "?",
+            "register names no directives; an empty register "
+            "proves nothing"))
+        return {"verdict": "FAIL", "directives": {},
+                "findings": findings}
+    seen_ids = set()
+    for entry in directives:
+        if not isinstance(entry, dict):
+            findings.append(_finding(
+                "FAIL", "bad_register_entry", "?",
+                "register entry %r is not an object" % (entry,)))
+            continue
         did = entry.get("id") or "?"
-        status = str(entry.get("status") or "pending").lower()
+        if did in seen_ids:
+            findings.append(_finding(
+                "FAIL", "duplicate_directive_id", did,
+                "%s appears more than once in the register" % did))
+        seen_ids.add(did)
+        status = str(entry.get("status") or "pending").strip().lower()
+        if status not in ("live", "shadow", "pending", "retired"):
+            findings.append(_finding(
+                "FAIL", "unknown_status", did,
+                "%s has unknown status %r; a mistyped status must "
+                "not downgrade a live directive to a warning"
+                % (did, entry.get("status"))))
+            results[did] = {"status": status, "verdict": "FAIL"}
+            continue
         checks = entry.get("artefact_checks") or []
         if status == "retired":
             results[did] = {"status": status, "verdict": "SKIPPED"}

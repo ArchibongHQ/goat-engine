@@ -37,3 +37,16 @@ Directive trace: D-DELIVERY-TRUTH-2026-12-15 and
 D-CHECKLIST-WITHHOLD-2026-12-15 are registered as live, proven by
 the delivery completeness artefact and the checklist fingerprint
 artefact, never by code presence.
+
+Slice G (16 Dec 2026) closes three more vacuous paths. A supplied
+fingerprint map binds every family: a missing current artefact
+file is FINGERPRINT_MISSING, never a pass for an older SENT, and
+the latest fresh SENT per family decides, so an older matching
+send cannot hide a newer mismatched re-send. Candidate package
+files for one family accept any candidate hash present. Telegram
+codes text refuses a codes.json date that disagrees with the
+build date, a stale booking code, and booked leg counts that
+disagree between the booking file and codes.json; the codes.json
+booked count is used when the booking file is absent. A Telegram
+send refuses an artifact label naming a different family from
+the file sent.

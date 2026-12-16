@@ -96,3 +96,16 @@ It covers bypass FAIL and WARN, explained bypass, measured-low
 rules, unknown country, stale and missing stamps, the forbidden
 tick path, missing artefacts, shadow severity, the seeded register,
 and en dash plus em dash coverage with code exempt.
+
+Slice G (16 Dec 2026): the register itself is validated. An
+empty register, a duplicate directive id, and an unknown status
+FAIL, so a mistyped status cannot downgrade a live directive to
+a warning. A check that proves nothing FAILs too: an empty
+needle, an empty path, a zero count, a zero leg maximum, and a
+slip check with no shipped legs in scope. Under outcomes in
+Under_2.5 and under-1.5 form count as Under legs. The gate is
+still not called by the pre-delivery pipeline, because live
+directives need post-delivery artefacts such as the delivery
+completeness record; wiring it before delivery would withhold
+every board. It belongs in a post-delivery audit that supplies
+those artefacts.

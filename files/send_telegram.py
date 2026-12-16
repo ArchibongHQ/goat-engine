@@ -454,11 +454,41 @@ def resolve_artifact(flag, default):
     return artifact
 
 
+def validate_artifact_family(artifact, filename):
+    """Slice G (16 Dec 2026): the ledger label must not name a
+    different artefact family from the file actually sent. A
+    withheld page labelled report.html, or a feeling-lucky text
+    labelled codes_text, would satisfy completeness for a board
+    artefact that never went out. Unclassifiable names stay
+    allowed; only a known mismatch refuses, before any ledger
+    write or network call."""
+    label = str(artifact or "")
+    base = os.path.basename(str(filename or ""))
+    label_family = dl.artifact_family(label)
+    file_family = dl.artifact_family(base)
+    if label_family and file_family and label_family != file_family:
+        raise TelegramError(
+            "--artifact %r is family %s but file %r is family %s; "
+            "refusing to mislabel the delivery"
+            % (label, label_family, base, file_family))
+    if "withheld" in base.lower() and label_family \
+            and "withheld" not in label.lower():
+        raise TelegramError(
+            "file %r is a withheld artefact but --artifact %r "
+            "labels it %s; refusing" % (base, label, label_family))
+    if "withheld" in label.lower() and file_family \
+            and "withheld" not in base.lower():
+        raise TelegramError(
+            "--artifact %r is a withheld label but file %r is "
+            "family %s; refusing" % (label, base, file_family))
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
     artifact = resolve_artifact(getattr(args, "artifact", None),
                                 dl.ARTIFACT_CODES_TEXT)
+    validate_artifact_family(artifact, args.file)
     # Correction C6 (1 Dec 2026): ORACLE_ALLOW_PICKS_TEXT is doc-only in
     # ORACLE (daily_run.md:59) — no code enforces it. GOAT AI enforces
     # its own flag: picks-as-text (the codes-text companion) is REFUSED
@@ -612,6 +642,7 @@ def cmd_send_document(args):
     # "withheld.html"; a report.html send still keys "report.html".
     artifact = resolve_artifact(getattr(args, "artifact", None),
                                 os.path.basename(args.file))
+    validate_artifact_family(artifact, args.file)
     allowed, reason, existing = dl.check_before_send(
         dl.load_ledger(args.ledger), run_date, artifact, chat_id)
     if not allowed:

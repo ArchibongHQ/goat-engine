@@ -1128,6 +1128,15 @@ def delivery_completeness(ledger_or_path, run_date,
     entry satisfies that family only with a matching
     ``content_sha256``. A hashless or mismatched SENT is named
     FINGERPRINT_MISSING / FINGERPRINT_MISMATCH, never vacuous ok.
+
+    Slice G (16 Dec 2026): a supplied fingerprint map binds every
+    family. A family absent from the map, or present with no hash
+    (the current artefact file is missing), is FINGERPRINT_MISSING,
+    never a pass for an older SENT. The latest fresh SENT per
+    family decides: an older matching SENT cannot hide a newer
+    mismatched re-send, and a newer matching re-send clears an
+    older mismatch. A value may name several acceptable hashes
+    (candidate package files for one family).
     """
     ledger = (load_ledger(ledger_or_path)
               if isinstance(ledger_or_path, (str, os.PathLike))
@@ -1146,6 +1155,7 @@ def delivery_completeness(ledger_or_path, run_date,
                                              "stale_sent": set(),
                                              "presentations": {},
                                              "fingerprint_bad": {},
+                                             "latest_sent": {},
                                              "withheld_sent": False})
         family = artifact_family(entry.get("artifact"))
         if str(entry.get("artifact") or "").startswith("withheld") \
@@ -1159,31 +1169,41 @@ def delivery_completeness(ledger_or_path, run_date,
         chan["statuses"].setdefault(family, []).append(
             entry.get("status"))
         if entry.get("status") == SENT:
+            when = _entry_time(entry)
             fresh = True
             if board_generated_at:
-                when = _entry_time(entry)
                 fresh = bool(when and when >= str(board_generated_at))
-            want = None
-            if expected_fingerprints:
-                want = expected_fingerprints.get(
-                    (channel_kind(chat_id), family),
-                    expected_fingerprints.get(family))
-            if fresh and want:
-                got = entry.get("content_sha256")
-                if got != want:
-                    chan["fingerprint_bad"][family] = (
-                        "FINGERPRINT_MISSING" if not got
-                        else "FINGERPRINT_MISMATCH")
-                    fresh = False
             if fresh:
                 chan["sent"].add(family)
-                chan["fingerprint_bad"].pop(family, None)
+                prior = chan["latest_sent"].get(family)
+                if prior is None or str(when or "") >= prior[0]:
+                    chan["latest_sent"][family] = (
+                        str(when or ""), entry.get("content_sha256"))
                 pid = presentation_id_of(entry.get("evidence"))
                 if pid:
                     chan["presentations"].setdefault(pid, set()).add(family)
-            elif entry.get("status") == SENT and not (
-                    want and family in chan["fingerprint_bad"]):
+            else:
                 chan["stale_sent"].add(family)
+    if expected_fingerprints is not None:
+        for chat_id, chan in channels.items():
+            for family, (_when, got) in chan["latest_sent"].items():
+                kind_key = (channel_kind(chat_id), family)
+                if kind_key in expected_fingerprints:
+                    want = expected_fingerprints[kind_key]
+                elif family in expected_fingerprints:
+                    want = expected_fingerprints[family]
+                else:
+                    want = None
+                wants = ({want} if isinstance(want, str)
+                         else set(want or ()))
+                if got and got in wants:
+                    continue
+                chan["fingerprint_bad"][family] = (
+                    "FINGERPRINT_MISSING" if not got or not wants
+                    else "FINGERPRINT_MISMATCH")
+                chan["sent"].discard(family)
+                for group in chan["presentations"].values():
+                    group.discard(family)
     missing, detail = [], {}
     for chat_id in sorted(channels):
         chan = channels[chat_id]
