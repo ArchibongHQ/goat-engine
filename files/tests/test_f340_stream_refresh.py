@@ -366,8 +366,11 @@ class RefreshTest(unittest.TestCase):
                                   "verdict": "NO_BET"})
 
     def test_unusable_payloads_count_failed_not_gone(self):
+        # An explicit empty markets list under an OK bizCode is a
+        # gone answer, not unusable (16 Dec 2026 R32); it is
+        # covered in test_board_repair_16dec.
         for payload in (None, {}, {"bizCode": 19411, "data": {}},
-                        {"bizCode": 10000, "data": {"markets": []}},
+                        {"bizCode": 10000, "data": {}},
                         {"bizCode": 10000, "data": ["not", "a", "dict"]}):
             verdict = _selection()
             stats = refresh_mod.refresh([verdict], lambda eid: payload)
