@@ -677,6 +677,11 @@ _LEG_FIELDS = (
     # final-selection value_edge, so dropping these made slip-build
     # verify the wrong number and fail a correctly ranked slip.
     "value_edge", "c_hat", "confidence_calibrated", "ev_value", "p_push", "p_draw",
+    # Rank inputs ride on the leg: implied_prob feeds the EV lower
+    # bound in the rank key; dropping it made the checklist fill
+    # the verdict's implied price and recompute a different order
+    # than the builder sorted by (16 Dec slip-build, 9 slips).
+    "implied_prob", "p_push_pct", "gate_labels",
     "bookAs", "level", "score_breakdown",
     # F5b: the sharp edge record + the report-only flag ride on the
     # leg into slips.json (absent legs carry None, as every other

@@ -268,7 +268,10 @@ class TestBackfillRefill(unittest.TestCase):
                 "outcome": "Home", "odds": 2.0, "c_hat": 60.0,
                 "confidence": 60.0, "implied_prob": 48.0,
                 # Below the -0.218 clean floor (16 Dec 09:15 WAT).
-                "lb_ev": -0.30, "kickoff_wat": "2099-01-01T00:00:00Z"}
+                # Test-change-reason: proof-missing legs ship nowhere
+                # (R31), so the fixture carries ev_value proof.
+                "lb_ev": -0.30, "ev_value": 20.0,
+                "kickoff_wat": "2099-01-01T00:00:00Z"}
         binder = lambda c: ({"odds": 2.0}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
                                max_legs=40, category="top_5")

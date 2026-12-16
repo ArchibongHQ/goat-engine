@@ -356,6 +356,9 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
         elif _parity is not None and _parity_required(leg) and not (
                 (leg or {}).get("parity") or {}).get("ok"):
             removed.append((leg, "parity_fail"))
+        elif _parity is not None and not _parity.shippable_proof_ok(
+                leg or {}):
+            removed.append((leg, "parity_fail"))
         elif _parity is not None and not _parity.clean_lb_ok(
                 category, leg or {}):
             removed.append((leg, "negative_lb_ev"))

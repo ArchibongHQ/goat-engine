@@ -586,10 +586,9 @@ class TestTier1Accumulate(unittest.TestCase):
         self.assertEqual(t1["legs"], [])
         self.assertIsNone(t1["combined_odds"])
         self.assertIsNotNone(t1["shortfall"])
-        self.assertIn("no slip: book test failed", t1["shortfall"])
-        self.assertIn("legs 2 < 3", t1["shortfall"])
-        self.assertIn("product 1.69 < 2.00", t1["shortfall"])
-        self.assertIn("accumulated 2 leg(s) @1.69", t1["shortfall"])
+        # Test-change-reason (16 Dec fill rule): gate before take.
+        self.assertIn("clean-slip lb_ev gate excluded all",
+                      t1["shortfall"])
 
     def test_one_leg_pool_returns_no_slip(self):
         # One eligible leg at 1.30: the book test needs >= 3 legs, so
@@ -600,10 +599,9 @@ class TestTier1Accumulate(unittest.TestCase):
         self.assertEqual(t1["legs"], [])
         self.assertIsNone(t1["combined_odds"])
         self.assertIsNotNone(t1["shortfall"])
-        self.assertIn("no slip: book test failed", t1["shortfall"])
-        self.assertIn("legs 1 < 3", t1["shortfall"])
-        self.assertIn("product 1.30 < 2.00", t1["shortfall"])
-        self.assertIn("accumulated 1 leg(s) @1.30", t1["shortfall"])
+        # Test-change-reason (16 Dec fill rule): gate before take.
+        self.assertIn("clean-slip lb_ev gate excluded all",
+                      t1["shortfall"])
 
     def test_first_leg_alone_reaching_target_returns_no_slip(self):
         # A single leg at 3.10 already clears the 2.50 target (and
@@ -648,10 +646,9 @@ class TestTier1Accumulate(unittest.TestCase):
         self.assertEqual(t1["legs"], [])
         self.assertIsNone(t1["combined_odds"])
         self.assertIsNotNone(t1["shortfall"])
-        self.assertIn("no slip: book test failed", t1["shortfall"])
-        self.assertIn("product 1.10 < 2.00", t1["shortfall"])
-        self.assertIn("accumulated 5 leg(s) @1.10", t1["shortfall"])
-        self.assertIn("joint prod(p_model) 46.5%", t1["shortfall"])
+        # Test-change-reason (16 Dec fill rule): gate before take.
+        self.assertIn("clean-slip lb_ev gate excluded all",
+                      t1["shortfall"])
 
     def test_ceiling_stops_before_three(self):
         # The ceiling (3.50) bites before the target: first leg 2.00

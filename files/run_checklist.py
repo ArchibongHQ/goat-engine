@@ -382,9 +382,21 @@ def category_rank_key(cat, leg, verdict=None):
     if not isinstance(leg, dict):
         return None
     x = dict(verdict) if isinstance(verdict, dict) else {}
-    if str(leg.get("sourced_from") or "").startswith("family_"):
-        x.pop("score_breakdown", None)
-        x.pop("ranking_edge", None)
+    if str(leg.get("sourced_from") or "").startswith(
+            ("family_", "tier1_")):
+        # Alternative-market leg: no selection-specific verdict field
+        # may fill its gaps. implied_prob/p_push/gate_labels from
+        # the final selection changed the EV lower bound and FAILed
+        # 9 correctly ranked slips (16 Dec slip-build); its
+        # goal_verifier labels likewise inflated the leg penalty
+        # tier past the builder's own leg penalty and FAILed
+        # thousand/match/halves/corners rank order the same day.
+        for _k in ("score_breakdown", "ranking_edge", "implied_prob",
+                   "p_push", "p_push_pct", "p_draw", "gate_labels",
+                   "ev_value", "value_edge", "c_hat", "lb_ev",
+                   "goal_verifier", "ranking_penalty_pts",
+                   "combined_score_labelled", "story_conviction"):
+            x.pop(_k, None)
     for k, v in leg.items():
         if v is not None:
             x[k] = v
@@ -797,7 +809,8 @@ def drop_reason_allowed(reason):
                   "band_ceiling", "slip_definition", "overfill_cap",
                   "family_cap", "handicap_cap", "overlap_cap",
                   "duplicate_fixture", "negative_lb_ev",
-                  "negative_lb_ev_bound", "parity_fail"):
+                  "negative_lb_ev_bound", "parity_fail",
+                  "mint_gate_not_ok"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
