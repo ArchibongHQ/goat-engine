@@ -1,0 +1,146 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as ops from '../src/ops-security.mjs';
+import { securityHeaders } from '../src/security-headers.mjs';
+
+test('adapter config missing fails safe, names only, no values', () => {
+  const s = ops.adapterStatus({ RESEND_API_KEY: 're_secretvalue123' });
+  assert.equal(s.resend.configured, true);
+  assert.equal(s.sentry.configured, false);
+  assert.equal(s.sentry.mode, 'local-placeholder');
+  assert.ok(!JSON.stringify(s).includes('re_secretvalue123'));
+  assert.deepEqual(ops.missingConfig({}), ['RESEND_API_KEY','SENTRY_DSN','R2_ACCESS_KEY_ID','R2_SECRET_ACCESS_KEY','R2_ENDPOINT','UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN','UMAMI_URL','UMAMI_WEBSITE_ID','CLARITY_PROJECT_ID','METABASE_URL']);
+});
+
+test('local rate limit enforced and window resets', () => {
+  const rl = ops.createRateLimiter({ limit: 2, windowMs: 1000 });
+  assert.equal(rl.check('u1', 0).allowed, true);
+  assert.equal(rl.check('u1', 1).allowed, true);
+  const denied = rl.check('u1', 2);
+  assert.equal(denied.allowed, false); assert.ok(denied.retryAfterMs > 0);
+  assert.equal(rl.check('u2', 2).allowed, true);
+  assert.equal(rl.check('u1', 1001).allowed, true);
+});
+
+test('log and Sentry envelope redaction, allowlist only', () => {
+  const log = ops.structuredLog({ level:'info', msg:'hi', traceId:'t1', email:'a@b.com', password:'hunter2', prompt:'secret prompt', tokens: 12 });
+  assert.equal(log.email, undefined); assert.equal(log.password, undefined);
+  assert.ok(!JSON.stringify(log).includes('hunter2'));
+  const env = ops.sentryEnvelope(new Error('boom token=abc123 a@b.com'), { userEmail:'a@b.com', route:'/chat' }, { dsn:'https://publickey@o0.ingest.sentry.io/42' });
+  assert.ok(!env.body.includes('a@b.com')); assert.ok(!env.body.includes('abc123'));
+  assert.ok(env.url.endsWith('/api/42/envelope/'));
+  assert.ok(!env.body.includes('publickey@')); // DSN itself never in body
+});
+
+test('Resend outbox: suppression, unsubscribe, lifecycle schedule', () => {
+  const box = ops.createEmailOutbox({ suppressed: ['gone@example.com'] });
+  assert.equal(box.send({ to:'gone@example.com', subject:'x', text:'y' }).status, 'suppressed');
+  const ok = box.send({ to:'user@example.com', subject:'Expiry', text:'soon', listUnsubscribe:'https://example.invalid/unsub?t=1' });
+  assert.equal(ok.status, 'queued-local'); assert.equal(ok.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  assert.equal(box.send({ to:'not-an-email', subject:'x', text:'y' }).status, 'rejected');
+  const plan = ops.lifecycleReminders({ expiresAt: '2026-12-20T00:00:00Z', consented: true });
+  assert.deepEqual(plan.map(p=>p.kind), ['expiry-t24h','expiry','winback-day7']);
+  assert.equal(plan[0].at, '2026-12-19T00:00:00.000Z');
+  assert.deepEqual(ops.lifecycleReminders({ expiresAt:'2026-12-20T00:00:00Z', consented:false }), []);
+});
+
+test('R2 presign shape: SigV4, expiry capped short, secret not in URL', () => {
+  const url = ops.r2PresignGet({ endpoint:'https://acct.r2.cloudflarestorage.com', bucket:'goat-backups', key:'db/2026-12-16.dump.enc', accessKeyId:'AKIDEXAMPLE', secretAccessKey:'topsecretvalue', expiresSec: 99999, now: new Date('2026-12-16T08:00:00Z') });
+  assert.ok(url.includes('X-Amz-Algorithm=AWS4-HMAC-SHA256'));
+  assert.ok(url.includes('X-Amz-Expires=900'));
+  assert.ok(url.includes('X-Amz-Signature='));
+  assert.ok(!url.includes('topsecretvalue'));
+  assert.throws(() => ops.r2PresignGet({ endpoint:'http://x', bucket:'b', key:'k', accessKeyId:'a', secretAccessKey:'s' }), /https/);
+});
+
+test('backup restore drill local: encrypted, checksum, timed RTO, tamper fails', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-ops-'));
+  const src = join(dir, 'money.json'); writeFileSync(src, JSON.stringify({ rows: [1,2,3] }));
+  const key = Buffer.alloc(32, 7);
+  const drill = ops.backupRestoreDrill({ sourcePath: src, workDir: dir, key });
+  assert.equal(drill.ok, true); assert.equal(drill.checksumMatch, true);
+  assert.ok(drill.rtoMs >= 0); assert.match(drill.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(!readFileSync(drill.backupPath).includes('rows')); // ciphertext, not plaintext
+  const bad = ops.restoreBackup({ backupPath: drill.backupPath, key: Buffer.alloc(32, 9) });
+  assert.equal(bad.ok, false);
+  assert.equal(ops.backupFreshness({ lastBackupAt: '2026-12-15T00:00:00Z', now: '2026-12-16T08:00:00Z' }).alert, true); // over 25h
+});
+
+test('DAST prep headers scan and secret scan', () => {
+  assert.equal(ops.dastHeadersScan(securityHeaders({ nonce:'abc' })).ok, true);
+  assert.equal(ops.dastHeadersScan({}).ok, false);
+  assert.equal(ops.secretScan('const k = "sk_live_1234567890abcdef";').ok, false);
+  assert.equal(ops.secretScan('env name RESEND_API_KEY only').ok, true);
+  assert.equal(ops.secretScan('-----BEGIN ' + 'PRIVATE KEY-----').ok, false);
+});
+
+test('SBOM generation from package manifests', () => {
+  const sbom = ops.buildSbom([{ name:'beta-ops', version:'0.1.0', dependencies:{ left: '^1.0.0' } }]);
+  assert.equal(sbom.bomFormat, 'CycloneDX');
+  assert.ok(sbom.components.some(c => c.name === 'left'));
+});
+
+test('queue lanes: priority, idempotency, starvation cap, dead letter', async () => {
+  const q = ops.createJobQueue({ maxAttempts: 2, starvationCap: 2 });
+  q.enqueue({ id:'low1', lane:'low', idempotencyKey:'k-low' });
+  assert.equal(q.enqueue({ id:'low1b', lane:'low', idempotencyKey:'k-low' }).deduped, true);
+  q.enqueue({ id:'hi1', lane:'high', idempotencyKey:'k-hi' });
+  const seen = [];
+  await q.drain(async (job) => { seen.push(job.id); });
+  assert.deepEqual(seen, ['hi1','low1']);
+  const q2 = ops.createJobQueue({ maxAttempts: 2 });
+  q2.enqueue({ id:'bad', lane:'normal', idempotencyKey:'k-bad' });
+  const res = await q2.drain(async () => { throw new Error('nope'); });
+  assert.equal(res.deadLetter.length, 1); assert.equal(res.deadLetter[0].attempts, 2);
+});
+
+test('tracing reference id, LLM observability redacted', () => {
+  const span = ops.startSpan('conversion', { parentTraceId: null });
+  assert.match(span.traceId, /^[0-9a-f]{32}$/); assert.equal(span.referenceId, span.traceId);
+  const rec = ops.llmObservation({ route:'/chat', model:'gemini-2.5-flash', tokensIn:10, tokensOut:5, latencyMs:100, prompt:'my email a@b.com' });
+  assert.ok(!JSON.stringify(rec).includes('a@b.com')); assert.match(rec.promptHash, /^[0-9a-f]{64}$/);
+  assert.equal(rec.prompt, undefined);
+});
+
+test('metrics, SLO, DORA, cost caps, claims gate', () => {
+  assert.ok(ops.METRIC_DEFINITIONS.length >= 5);
+  assert.equal(ops.sloEvaluate({ boardOnTimeDays: 99, totalDays: 100 }).board.ok, true);
+  assert.equal(ops.sloEvaluate({ boardOnTimeDays: 90, totalDays: 100 }).board.ok, false);
+  const dora = ops.doraMetrics({ deploys: 4, days: 28, leadTimeHours: [2,4], changeFailures: 1, restoreHours: [1] });
+  assert.equal(dora.deployFrequencyPerWeek, 1); assert.equal(dora.changeFailureRate, 0.25);
+  assert.equal(ops.costCapCheck({ vendor:'gemini', spentMinor: 900, capMinor: 1000 }).alert, true);
+  assert.equal(ops.claimsGate([{ claim:'70% hit rate', evidence:'' }]).ok, false);
+  assert.equal(ops.claimsGate([{ claim:'70% hit rate', evidence:'scorecard 2026-12-15' }]).ok, true);
+});
+
+test('policy boundary, licence register, rotation, vendor exit, rollback, canary', () => {
+  assert.equal(ops.policyBoundaryScan("import x from '../db.mjs'", { layer:'web' }).ok, false);
+  assert.equal(ops.policyBoundaryScan("import x from './ui.mjs'", { layer:'web' }).ok, true);
+  assert.ok(ops.LICENCE_REGISTER.every(r => r.source && r.terms && r.risk));
+  assert.equal(ops.rotationDue({ name:'RESEND_API_KEY', lastRotated:'2026-01-01', now:'2026-12-16', maxAgeDays:90 }).due, true);
+  assert.ok(ops.VENDOR_EXIT.every(v => v.exportPath && v.swap));
+  assert.equal(ops.rollbackPlan({ currentDigest:'sha256:a', previousDigest:'sha256:b', flag:'new-ui' }).ok, true);
+  assert.equal(ops.rollbackPlan({ currentDigest:'sha256:a' }).ok, false);
+  assert.equal(ops.alertRoute('sev1'), 'page'); assert.equal(ops.alertRoute('sev3'), 'digest');
+  assert.equal(ops.canaryCheck({ goldenSlipOk:true, testPaymentOk:false }).ok, false);
+});
+
+test('OpenAPI validate, synthetic staging seed, small load soak', async () => {
+  assert.equal(ops.validateOpenApi({ openapi:'3.1.0', info:{title:'x',version:'1'}, paths:{'/health':{get:{responses:{200:{description:'ok'}}}}} }).ok, true);
+  assert.equal(ops.validateOpenApi({ openapi:'2.0', paths:{} }).ok, false);
+  assert.equal(ops.syntheticSeedCheck([{ email:'a@example.com' }]).ok, true);
+  assert.equal(ops.syntheticSeedCheck([{ email:'real@gmail.com' }]).ok, false);
+  const load = await ops.loadSoakLocal({ jobs: 200, concurrency: 4 });
+  assert.equal(load.completed, 200); assert.ok(load.p95Ms >= 0);
+});
+
+test('reviewer adversarial: nested fields and configured status never leak', () => {
+  const log = ops.structuredLog({ msg: 'x', email: 'a@b.com', nested: { password: 'hunter2' } });
+  assert.ok(!JSON.stringify(log).includes('hunter2'));
+  const status = JSON.stringify(ops.adapterStatus({ SENTRY_DSN: 'https://secret@host/1', RESEND_API_KEY: 're_1234567890abcdef' }));
+  assert.ok(!status.includes('secret@')); assert.ok(!status.includes('re_1234'));
+  assert.ok(!ops.redactText('Bearer abc.def.ghi').includes('abc.def'));
+});
