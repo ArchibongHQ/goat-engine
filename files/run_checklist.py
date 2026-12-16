@@ -382,14 +382,20 @@ def category_rank_key(cat, leg, verdict=None):
     if not isinstance(leg, dict):
         return None
     x = dict(verdict) if isinstance(verdict, dict) else {}
-    if str(leg.get("sourced_from") or "").startswith("family_"):
+    if str(leg.get("sourced_from") or "").startswith(
+            ("family_", "tier1_")):
         # Alternative-market leg: no selection-specific verdict field
         # may fill its gaps. implied_prob/p_push/gate_labels from
         # the final selection changed the EV lower bound and FAILed
-        # 9 correctly ranked slips (16 Dec slip-build).
+        # 9 correctly ranked slips (16 Dec slip-build); its
+        # goal_verifier labels likewise inflated the leg penalty
+        # tier past the builder's own leg penalty and FAILed
+        # thousand/match/halves/corners rank order the same day.
         for _k in ("score_breakdown", "ranking_edge", "implied_prob",
                    "p_push", "p_push_pct", "p_draw", "gate_labels",
-                   "ev_value", "value_edge", "c_hat", "lb_ev"):
+                   "ev_value", "value_edge", "c_hat", "lb_ev",
+                   "goal_verifier", "ranking_penalty_pts",
+                   "combined_score_labelled", "story_conviction"):
             x.pop(_k, None)
     for k, v in leg.items():
         if v is not None:
