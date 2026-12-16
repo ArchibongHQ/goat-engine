@@ -446,6 +446,18 @@ def fetch_listing():
     return listing
 
 
+def fetch_listing_or_error(fetch, dry_run):
+    """(listing, error). Live booking: a listing failure is fatal
+    (listing None), never book unverified. Dry run posts nothing,
+    so it proceeds on an empty listing and legs bind by slip
+    eventId as unlisted (16 Dec 2026: an unparseable listing body
+    aborted the regen e2e dry run at the book step)."""
+    try:
+        return fetch(), None
+    except Exception as e:
+        return ({}, str(e)) if dry_run else (None, str(e))
+
+
 def resolve_event_id(leg, listing):
     """The slip leg's eventId is primary; verify it against the
     listing. If absent, fall back to Dice matching on team names
@@ -2236,11 +2248,15 @@ def main():
         early_booking_by_cat = _eb_slips if isinstance(_eb_slips, dict) else {}
         # Fixture listing (once) for eventId verification / Dice fallback.
         print("fetching fixture listing (pcUpcomingEvents, timeline=24)...")
-        try:
-            listing = fetch_listing()
-        except Exception as e:
-            print(f"FATAL: listing fetch failed: {e}")
+        listing, listing_error = fetch_listing_or_error(
+            fetch_listing, dry_run=args.dry_run)
+        if listing is None:
+            print(f"FATAL: listing fetch failed: {listing_error}")
             return 1
+        if listing_error:
+            print(f"WARNING: listing fetch failed ({listing_error}); "
+                  "dry run continues on an empty listing, legs bind "
+                  "by slip eventId as unlisted")
         print(f"listing: {len(listing)} events")
         # F5c re-price context (best-effort; never blocks booking).
         reprice_ctx = _build_reprice_ctx(run_dir, date)
