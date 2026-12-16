@@ -5,7 +5,7 @@
 // deploy time. Run: node server.mjs (PORT, default 8789)
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
@@ -41,6 +41,132 @@ const FLAG_DEFAULTS = [
   'conversion', 'llm-chat', 'corners-shadow', 'challenge', 'code-hub',
   'loyalty', 'telegram-parity', 'payments', 'feeling-lucky',
 ];
+// Q94: every flag carries an owner, an expiry and a rollout cohort. Local
+// defaults are unassigned on purpose, so the expiry and owner alerts show
+// until a real owner and date are set at deploy.
+const flagDefault = (name) => ({
+  name, enabled: false, owner: 'unassigned-local',
+  expiresAt: '2027-01-15T00:00:00.000Z', cohort: 'founding-first', rolloutPercent: 0,
+});
+const FLAG_COHORTS = ['founding-first', 'beta', 'all', 'dark'];
+
+// Q61 abuse rules: threshold, action and owner per rule, visible in admin.
+export const ABUSE_RULES = Object.freeze([
+  { id: 'trial-farming', label: 'Trial farming', threshold: 3, unit: 'trials per device in 7 days', action: 'throttle', owner: 'unassigned-local' },
+  { id: 'jjc-repeat', label: 'JJC repeat inside 7 days', threshold: 2, unit: 'JJC passes in 7 days', action: 'warn', owner: 'unassigned-local' },
+  { id: 'card-testing', label: 'Card testing', threshold: 5, unit: 'failed payments in 1 hour', action: 'suspend', owner: 'unassigned-local' },
+  { id: 'scrapers', label: 'Scrapers', threshold: 100, unit: 'board reads in 1 hour', action: 'throttle', owner: 'unassigned-local' },
+  { id: 'hammering', label: 'Hammering', threshold: 300, unit: 'requests in 10 minutes', action: 'throttle', owner: 'unassigned-local' },
+].map((r) => Object.freeze(r)));
+const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
+
+// Q31 support operating system and D28 tier routes. Articles and macros are
+// local drafts for beta rehearsal. Real inboxes stay gated on the domain.
+export const SUPPORT_TAGS = Object.freeze(['payment', 'conversion', 'board', 'account']);
+export const SUPPORT_ARTICLES = Object.freeze([
+  ['How billing works', 'You pay for a pass. There is no auto-renew. When the pass ends, access ends until you pay again.'],
+  ['Paid but no access yet', 'Access starts when the payment provider confirms your payment. If it takes over 2 minutes, send your payment reference.'],
+  ['Convert a code between bookmakers', 'Paste the code, pick the bookmaker it came from and the one you want. Bookmaker choice is compulsory.'],
+  ['Why a board was withheld', 'A withheld board means a safety check failed. We would rather send nothing than send a board we cannot stand behind.'],
+  ['Reading a pick rationale', 'Every pick shows the market, the odds, the confidence and the reasons from the match data.'],
+  ['Challenge rules', 'Five categories a day. Winners are verified before any prize is fulfilled.'],
+  ['Code Hub rules', 'Shared codes must name the bookmaker. Posts that break the rules are removed with a reason recorded.'],
+  ['Pause, limits and self-exclusion', 'You can pause or self-exclude at any time. A self-exclusion cannot be reversed early, by anyone.'],
+  ['Refunds and duplicate charges', 'Send the payment reference. A duplicate charge is refunded to the payment method used.'],
+  ['Account and sign-in help', 'Use the sign-in route for your account. Support will never ask for your password or a one-time code.'],
+].map(([title, body]) => Object.freeze({ title, body, status: 'local-draft' })));
+export const SUPPORT_MACROS = Object.freeze([
+  { id: 'payment-confirming', tag: 'payment', text: 'Thanks. Your payment is still confirming with the provider. Access starts as soon as it confirms. Your reference is noted here.' },
+  { id: 'payment-reference-ask', tag: 'payment', text: 'Please send the payment reference from your receipt so we can trace it. Never send card details.' },
+  { id: 'conversion-failed-leg', tag: 'conversion', text: 'One leg could not be matched at the target bookmaker, so it was left out and named. The rest of the code is ready to load.' },
+  { id: 'board-withheld', tag: 'board', text: 'Today board was withheld because a safety check failed. No code was issued. Your pass day is credited.' },
+  { id: 'account-signin', tag: 'account', text: 'Use the sign-in link for your account. We will never ask for your password or a one-time code.' },
+  { id: 'harm-self-exclude', tag: 'account', text: 'Your self-exclusion is recorded. It cannot be reversed early, even by support. Help links are on the responsible betting page.' },
+].map((m) => Object.freeze(m)));
+export const SUPPORT_ROUTES = Object.freeze([
+  { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
+  { tier: 'obong-owo', window: 'within 4 hours', route: 'standard queue' },
+  { tier: 'jjc', window: 'within 24 hours', route: 'standard queue' },
+  { tier: 'free-trial', window: 'within 24 hours', route: 'help articles first' },
+].map((r) => Object.freeze(r)));
+// Support windows rota shape. Staff are unassigned until beta staffing is
+// real. An unassigned slot is shown as unassigned, never filled with a name.
+export const SUPPORT_ROTA = Object.freeze(SUPPORT_ROUTES.map((r) => Object.freeze({
+  tier: r.tier, window: r.window, staffedBy: null, inWindowPercent: null,
+  note: 'Rota slot shape only. Staffing and in-window measurement start at beta.',
+})));
+
+// Route manifest: the RBAC contract. Tests iterate this list and prove
+// anonymous and under-role callers are refused on every route.
+export const ROUTES = Object.freeze([
+  { method: 'GET', path: '/api/auth/me', minRole: 'viewer' },
+  { method: 'POST', path: '/api/auth/step-up', minRole: 'operator' },
+  { method: 'GET', path: '/api/overview', minRole: 'viewer' },
+  { method: 'GET', path: '/api/users', minRole: 'viewer' },
+  { method: 'GET', path: '/api/entitlements', minRole: 'viewer' },
+  { method: 'GET', path: '/api/payments', minRole: 'viewer' },
+  { method: 'GET', path: '/api/board-runs', minRole: 'viewer' },
+  { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
+  { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
+  { method: 'GET', path: '/api/support', minRole: 'viewer' },
+  { method: 'GET', path: '/api/costs', minRole: 'viewer' },
+  { method: 'GET', path: '/api/kill-switches', minRole: 'operator' },
+  { method: 'GET', path: '/api/audit', minRole: 'admin' },
+  { method: 'GET', path: '/api/audit/verify', minRole: 'admin' },
+  { method: 'GET', path: '/api/vendors', minRole: 'viewer' },
+  { method: 'GET', path: '/api/feature-flags', minRole: 'viewer' },
+  { method: 'GET', path: '/api/abuse-rules', minRole: 'viewer' },
+  { method: 'GET', path: '/api/harm', minRole: 'viewer' },
+  { method: 'GET', path: '/api/announcements', minRole: 'viewer' },
+  { method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator' },
+  { method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/users/:id/tier', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/users/:id/suspend', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/users/:id/role', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/users/:id/beta-cohort', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/users/:id/founding-badge', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/users/:id/beta-consent', minRole: 'operator' },
+  { method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/entitlements/:id/revoke', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/payments/:id/reconcile', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge', minRole: 'operator' },
+  { method: 'POST', path: '/api/challenge/moderation/:id', minRole: 'operator' },
+  { method: 'POST', path: '/api/challenge/prizes/:id/fulfil', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/code-hub/moderation/:id', minRole: 'operator' },
+  { method: 'POST', path: '/api/support/report-problem', minRole: 'operator' },
+  { method: 'POST', path: '/api/support/:id/draft-prepare', minRole: 'operator' },
+  { method: 'POST', path: '/api/support/:id/send', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/abuse-rules/:name/apply', minRole: 'operator' },
+  { method: 'POST', path: '/api/abuse-rules/:name', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/harm/controls', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/harm/self-exclusions', minRole: 'operator' },
+  { method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true },
+].map((r) => Object.freeze(r)));
+
+// Audit entries are hash chained. Rewriting any earlier entry breaks every
+// later hash, so tampering is evident even in the local in-memory store.
+export function auditHash(entry) {
+  return createHash('sha256').update(JSON.stringify([
+    entry.prevHash, entry.id, entry.at, entry.actor, entry.role,
+    entry.action, entry.target, entry.reason, entry.detail,
+  ])).digest('hex');
+}
+export function verifyAuditChain(entries) {
+  let prevHash = 'genesis';
+  for (const entry of entries) {
+    if (entry.prevHash !== prevHash) return { ok: false, brokenAt: entry.id, why: 'prev_hash_mismatch' };
+    if (auditHash(entry) !== entry.hash) return { ok: false, brokenAt: entry.id, why: 'hash_mismatch' };
+    prevHash = entry.hash;
+  }
+  return { ok: true, entries: entries.length };
+}
 
 const VENDORS = [
   ['Clerk', 'Admin and user auth, roles', 'CLERK_SECRET_KEY'],
@@ -63,7 +189,24 @@ const VENDORS = [
 }));
 
 export function createState(seed = {}) {
-  const list = (key) => (Array.isArray(seed[key]) ? structuredClone(seed[key]) : []);
+  // Seeded records are labelled seededLocal so rehearsal data can never be
+  // read as real users, wins or money.
+  const list = (key) => (Array.isArray(seed[key])
+    ? structuredClone(seed[key]).map((x) => (x && typeof x === 'object' ? { seededLocal: true, ...x } : x))
+    : []);
+  const flags = new Map(FLAG_DEFAULTS.map((name) => [name, flagDefault(name)]));
+  if (Array.isArray(seed.featureFlags)) {
+    for (const f of seed.featureFlags) {
+      if (f?.name && flags.has(f.name)) flags.set(f.name, { ...flagDefault(f.name), ...structuredClone(f) });
+    }
+  }
+  const abuseRules = structuredClone(ABUSE_RULES);
+  if (Array.isArray(seed.abuseRules)) {
+    for (const r of seed.abuseRules) {
+      const i = abuseRules.findIndex((x) => x.id === r?.id);
+      if (i >= 0) abuseRules[i] = { ...abuseRules[i], ...structuredClone(r) };
+    }
+  }
   return {
     users: list('users'),
     entitlements: list('entitlements'),
@@ -74,8 +217,17 @@ export function createState(seed = {}) {
     prizes: list('prizes'),
     codeHubQueue: list('codeHubQueue'),
     supportQueue: list('supportQueue'),
+    announcements: list('announcements'),
+    consentRecords: list('consentRecords'),
+    selfExclusions: list('selfExclusions'),
+    costFeed: Array.isArray(seed.costFeed) ? structuredClone(seed.costFeed) : [],
+    harmControls: {
+      lowerVarianceFirst: true, lotteryTapGate: true, coolingOffHours: 24,
+      ...(seed.harmControls && typeof seed.harmControls === 'object' ? structuredClone(seed.harmControls) : {}),
+    },
+    abuseRules,
     killSwitches: new Map(Object.entries(KILL_DEFAULTS)),
-    featureFlags: new Map(FLAG_DEFAULTS.map((name) => [name, false])),
+    featureFlags: flags,
     audit: [],
     seq: 0,
   };
@@ -84,6 +236,7 @@ export function createState(seed = {}) {
 export function createApp({ now = () => new Date(), seed = {}, env = process.env } = {}) {
   const state = createState(seed);
   const sessions = new Map();
+  const loginFailures = new Map(); // ip -> count, local lockout shape
   const password = env.ADMIN_UI_LOCAL_PASSWORD || LOCAL_PASSWORD;
 
   const json = (res, code, body) => {
@@ -111,12 +264,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     const b = Buffer.from(password);
     return a.length === b.length && timingSafeEqual(a, b);
   };
+  // Append-only and hash chained. There is no update or delete path, and
+  // entries are frozen before they are stored or returned.
   const audit = (session, action, target, reason, detail = {}) => {
     const entry = {
       id: `audit-${++state.seq}`, at: now().toISOString(),
       actor: session.account.id, role: session.account.role,
-      action, target, reason, detail,
+      action, target, reference: target, reason,
+      detail: Object.freeze({ ...detail }),
+      prevHash: state.audit.length ? state.audit[state.audit.length - 1].hash : 'genesis',
     };
+    entry.hash = auditHash(entry);
+    Object.freeze(entry);
     state.audit.push(entry);
     return entry;
   };
@@ -153,10 +312,71 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     challengePending: state.challengeQueue.filter((x) => x.status === 'pending').length,
     prizesPending: state.prizes.filter((x) => x.status === 'pending').length,
     codeHubPending: state.codeHubQueue.filter((x) => x.status === 'pending').length,
-    supportPending: state.supportQueue.filter((x) => x.status === 'pending').length,
+    supportPending: state.supportQueue.filter((x) => ['pending', 'draft_prepared'].includes(x.status)).length,
     killSwitchesEngaged: [...state.killSwitches.values()].filter(Boolean).length,
     auditEntries: state.audit.length,
+    announcements: state.announcements.length,
+    consentRecords: state.consentRecords.length,
+    selfExclusionsActive: state.selfExclusions.filter((x) => x.status === 'active').length,
+    abuseRules: state.abuseRules.length,
   });
+  const userView = (u) => ({
+    ...u,
+    betaCohort: u.betaCohort ?? null,
+    foundingBadge: u.betaCohort === 'founding' || u.foundingBadge === true,
+  });
+  const activeExclusion = (userId) => state.selfExclusions.find(
+    (x) => x.userId === userId && x.status === 'active' && new Date(x.endsAt).getTime() > now().getTime(),
+  );
+  // Q83 FinOps feed shape: one line per vendor with spent, cap, currency,
+  // period, source and asOf. Invalid lines are reported, never guessed.
+  // Warn at 80 percent of cap, breach at 100 percent.
+  const costReport = () => {
+    const valid = []; const invalidFeedLines = [];
+    for (const line of state.costFeed) {
+      const ok = line && typeof line.vendor === 'string' && line.vendor
+        && Number.isFinite(line.spent) && line.spent >= 0
+        && Number.isFinite(line.cap) && line.cap > 0
+        && /^[A-Z]{3}$/.test(line.currency ?? '');
+      if (ok) valid.push(line); else invalidFeedLines.push({ line, why: 'vendor, spent >= 0, cap > 0 and a 3-letter currency are required' });
+    }
+    const byVendor = new Map(valid.map((l) => [l.vendor, l]));
+    const rows = VENDORS.map((v) => {
+      const line = byVendor.get(v.name);
+      if (!line) {
+        return { vendor: v.name, spent: null, cap: null, currency: null, status: 'not_configured', warnAtPercent: 80, breachAtPercent: 100, source: null, asOf: null };
+      }
+      const pctOfCap = Math.round((line.spent / line.cap) * 1000) / 10;
+      return {
+        vendor: v.name, spent: line.spent, cap: line.cap, currency: line.currency,
+        period: line.period ?? null, source: line.source ?? 'unlabelled', asOf: line.asOf ?? null,
+        pctOfCap, headroom: Math.round((line.cap - line.spent) * 100) / 100,
+        status: pctOfCap >= 100 ? 'breach' : pctOfCap >= 80 ? 'warn' : 'ok',
+        warnAtPercent: 80, breachAtPercent: 100,
+      };
+    });
+    const alerts = rows.filter((r) => ['warn', 'breach'].includes(r.status))
+      .map((r) => ({ vendor: r.vendor, kind: r.status, pctOfCap: r.pctOfCap, currency: r.currency }));
+    const paidUsers = state.users.filter((u) => u.tier && u.tier !== 'free-trial').length;
+    const totalsByCurrency = {};
+    for (const line of valid) totalsByCurrency[line.currency] = (totalsByCurrency[line.currency] ?? 0) + line.spent;
+    const costPerPaidUser = {};
+    for (const [currency, total] of Object.entries(totalsByCurrency)) {
+      costPerPaidUser[currency] = paidUsers > 0 ? Math.round((total / paidUsers) * 100) / 100 : null;
+    }
+    return { rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency, costPerPaidUser, feedShape: 'vendor, spent, cap, currency, period, source, asOf' };
+  };
+  const flagReport = () => {
+    const flags = [...state.featureFlags.values()].map((f) => ({ ...f }));
+    const alerts = [];
+    for (const f of flags) {
+      const expires = f.expiresAt ? new Date(f.expiresAt).getTime() : NaN;
+      if (Number.isFinite(expires) && expires <= now().getTime()) alerts.push({ flag: f.name, kind: 'expired', expiresAt: f.expiresAt, owner: f.owner });
+      else if (Number.isFinite(expires) && expires - now().getTime() <= 7 * 24 * 3600e3) alerts.push({ flag: f.name, kind: 'expiring_soon', expiresAt: f.expiresAt, owner: f.owner });
+      if (!f.owner || f.owner === 'unassigned-local') alerts.push({ flag: f.name, kind: 'owner_unassigned', owner: f.owner ?? null });
+    }
+    return { flags, alerts };
+  };
   const emptyNote = 'Local placeholder state. Empty until real records exist. Nothing here is invented.';
 
   const server = createServer(async (req, res) => {
@@ -172,9 +392,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
 
       if (path === '/api/auth/login' && req.method === 'POST') {
+        const ip = req.socket?.remoteAddress ?? 'unknown';
+        if ((loginFailures.get(ip) ?? 0) >= 10) return fail(res, 429, 'login_locked', { hint: 'Too many failed sign-ins from this address. Wait and retry.' });
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const account = ACCOUNTS[String(body.username || '').trim().toLowerCase()];
-        if (!account || !sameSecret(body.password)) return fail(res, 401, 'invalid_credentials');
+        if (!account || !sameSecret(body.password)) {
+          loginFailures.set(ip, (loginFailures.get(ip) ?? 0) + 1);
+          return fail(res, 401, 'invalid_credentials');
+        }
+        loginFailures.delete(ip);
         const token = randomBytes(24).toString('hex');
         sessions.set(token, { account, expiresAt: now().getTime() + SESSION_TTL_MS, steppedUpAt: null });
         return json(res, 200, { ok: true, token, account, mode: 'local placeholder login', note: 'Real auth provider and MFA plug in at deploy.' });
@@ -207,7 +433,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/users' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: emptyNote, tiers: TIERS, users: state.users });
+        return json(res, 200, {
+          ok: true, note: emptyNote, tiers: TIERS,
+          users: state.users.map(userView), consentRecords: state.consentRecords,
+          betaCohort: { target: 50, founding: state.users.filter((u) => u.betaCohort === 'founding').length },
+        });
       }
       if (path === '/api/entitlements' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -228,7 +458,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/board-runs' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: emptyNote, runs: state.boardRuns, incidents: state.incidents });
+        return json(res, 200, {
+          ok: true, note: emptyNote, runs: state.boardRuns,
+          incidents: state.incidents.map((i) => ({ fixAgentStatus: 'unknown', ...i })),
+        });
       }
       if (path === '/api/challenge' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -242,14 +475,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
           ok: true, note: emptyNote, queue: state.supportQueue,
-          rule: 'Drafts are approved by a person before anything is sent. Nothing sends from this local UI.',
+          rule: 'Operators prepare drafts. Only the owner role (admin) approves, and sending stays queued-not-sent until real inboxes exist.',
+          articles: SUPPORT_ARTICLES, macros: SUPPORT_MACROS, tags: SUPPORT_TAGS,
+          routes: SUPPORT_ROUTES, rota: SUPPORT_ROTA,
+          reportProblem: { fields: ['tag', 'summary'], tags: SUPPORT_TAGS },
+          satisfactionQuestion: 'Did this solve your problem? Reply yes or no.',
         });
       }
       if (path === '/api/costs' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
-          ok: true, note: 'No billing feed is wired locally, so spend is unknown, never guessed.',
-          rows: VENDORS.map((v) => ({ vendor: v.name, spent: null, cap: null, status: 'not_configured', warnAtPercent: 80, breachAtPercent: 100 })),
+          ok: true,
+          note: 'Spend comes only from the labelled FinOps feed shape. No feed line means unknown, never guessed. Warn at 80 percent of cap, breach at 100 percent.',
+          ...costReport(),
         });
       }
       if (path === '/api/kill-switches' && req.method === 'GET') {
@@ -258,15 +496,61 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/audit' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
-        return json(res, 200, { ok: true, entries: [...state.audit].reverse() });
+        const actor = url.searchParams.get('actor');
+        const reference = url.searchParams.get('reference');
+        const action = url.searchParams.get('action');
+        const entries = state.audit.filter((e) =>
+          (!actor || e.actor === actor) && (!reference || e.reference === reference) && (!action || e.action === action));
+        return json(res, 200, {
+          ok: true, entries: [...entries].reverse(), total: state.audit.length,
+          filters: { actor, reference, action }, chain: verifyAuditChain(state.audit),
+          note: 'Append-only and hash chained. No update or delete route exists.',
+        });
+      }
+      if (path === '/api/audit/verify' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
+        return json(res, 200, { ...verifyAuditChain(state.audit), entries: state.audit.length });
       }
       if (path === '/api/vendors' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, vendors: VENDORS });
+        const costs = Object.fromEntries(costReport().rows.map((r) => [r.vendor, r]));
+        return json(res, 200, {
+          ok: true,
+          vendors: VENDORS.map((v) => ({
+            ...v, health: 'unknown', lastSuccessfulCall: null,
+            capHeadroom: costs[v.name]?.headroom ?? null,
+            costStatus: costs[v.name]?.status ?? 'not_configured',
+          })),
+        });
       }
       if (path === '/api/feature-flags' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: 'Local flags only. Changing one here changes local state and writes an audit entry.', flags: [...state.featureFlags].map(([name, enabled]) => ({ name, enabled })) });
+        return json(res, 200, {
+          ok: true,
+          note: 'Local flags only, each with owner, expiry and rollout cohort. Expired and unassigned flags alert here.',
+          ...flagReport(),
+        });
+      }
+      if (path === '/api/abuse-rules' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        return json(res, 200, {
+          ok: true, rules: state.abuseRules,
+          note: 'Threshold, action and owner per rule. Applying a rule needs the threshold met, a reason and an audit entry. Suspend needs admin plus step-up.',
+        });
+      }
+      if (path === '/api/harm' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        return json(res, 200, {
+          ok: true, controls: state.harmControls, selfExclusions: state.selfExclusions,
+          rule: 'Lower-variance first, Lottery behind an explicit tap gate, cooling-off before higher-variance play. A self-exclusion cannot be reversed early by support or admin.',
+        });
+      }
+      if (path === '/api/announcements' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        return json(res, 200, {
+          ok: true, announcements: [...state.announcements].reverse(),
+          note: 'Community announcements are read-only. Replies are disabled by design.',
+        });
       }
 
       // Local placeholder queue items, so moderation flows can be exercised
@@ -314,10 +598,23 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           if (!state.featureFlags.has(seg[2])) return fail(res, 404, 'unknown_flag');
           if (typeof body.enabled !== 'boolean') return fail(res, 422, 'enabled_must_be_boolean');
-          const before = state.featureFlags.get(seg[2]);
-          state.featureFlags.set(seg[2], body.enabled);
-          const entry = audit(session, 'feature_flag.toggle', seg[2], reason, { before, after: body.enabled });
-          return json(res, 200, { ok: true, flag: { name: seg[2], enabled: body.enabled }, auditId: entry.id });
+          if (body.cohort !== undefined && !FLAG_COHORTS.includes(body.cohort)) return fail(res, 422, 'unknown_cohort', { cohorts: FLAG_COHORTS });
+          if (body.rolloutPercent !== undefined && (!Number.isFinite(body.rolloutPercent) || body.rolloutPercent < 0 || body.rolloutPercent > 100)) {
+            return fail(res, 422, 'rollout_percent_0_to_100');
+          }
+          if (body.owner !== undefined && !String(body.owner).trim()) return fail(res, 422, 'owner_required');
+          if (body.expiresAt !== undefined && Number.isNaN(new Date(body.expiresAt).getTime())) return fail(res, 422, 'expires_at_invalid');
+          const before = { ...state.featureFlags.get(seg[2]) };
+          const flag = {
+            ...before, enabled: body.enabled,
+            ...(body.cohort !== undefined ? { cohort: body.cohort } : {}),
+            ...(body.rolloutPercent !== undefined ? { rolloutPercent: body.rolloutPercent } : {}),
+            ...(body.owner !== undefined ? { owner: String(body.owner).trim() } : {}),
+            ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt).toISOString() } : {}),
+          };
+          state.featureFlags.set(seg[2], flag);
+          const entry = audit(session, 'feature_flag.toggle', seg[2], reason, { before: before.enabled, after: flag.enabled, cohort: flag.cohort, rolloutPercent: flag.rolloutPercent });
+          return json(res, 200, { ok: true, flag, auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'tier') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -334,6 +631,80 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const entry = audit(session, 'user.suspend_toggle', user.id, reason, { status: user.status });
           return json(res, 200, { ok: true, user, auditId: entry.id });
         }
+        if (seg[1] === 'users' && seg[2] && seg[3] === 'role') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
+          if (!ROLES.includes(body.role)) return fail(res, 422, 'unknown_role', { roles: ROLES });
+          const before = user.role ?? null; user.role = body.role;
+          const entry = audit(session, 'user.role_change', user.id, reason, { before, after: body.role });
+          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
+        }
+        if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-cohort') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
+          if (!['founding', 'beta', 'none'].includes(body.cohort)) return fail(res, 422, 'unknown_cohort');
+          const before = user.betaCohort ?? null;
+          user.betaCohort = body.cohort === 'none' ? null : body.cohort;
+          if (body.cohort === 'founding') user.foundingBadge = true;
+          const entry = audit(session, 'user.beta_cohort', user.id, reason, { before, after: user.betaCohort });
+          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
+        }
+        if (seg[1] === 'users' && seg[2] && seg[3] === 'founding-badge') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
+          if (typeof body.granted !== 'boolean') return fail(res, 422, 'granted_must_be_boolean');
+          user.foundingBadge = body.granted;
+          const entry = audit(session, 'user.founding_badge', user.id, reason, { granted: body.granted });
+          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
+        }
+        if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-consent') {
+          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
+          const boxes = body.boxes ?? {};
+          // Separate unticked boxes, all ticked by the user, plus 18 or over.
+          // A partial consent is not consent and records nothing.
+          if (boxes.logging !== true || boxes.retention !== true || boxes.chatEvaluation !== true || body.age18 !== true || !String(body.version ?? '').trim()) {
+            return fail(res, 422, 'consent_incomplete', { need: 'logging, retention and chatEvaluation boxes, age18 true, and a consent version' });
+          }
+          const record = {
+            id: `consent-${++state.seq}`, userId: user.id, version: String(body.version).trim(),
+            boxes: { logging: true, retention: true, chatEvaluation: true }, age18: true,
+            at: now().toISOString(), recordedBy: session.account.id, seededLocal: true,
+          };
+          state.consentRecords.push(record);
+          const entry = audit(session, 'user.beta_consent', user.id, reason, { version: record.version, recordId: record.id });
+          return json(res, 201, { ok: true, record, auditId: entry.id });
+        }
+        if (seg[1] === 'entitlements' && seg[2] === 'grant' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
+          if (!TIERS.some((t) => t.code === body.tier)) return fail(res, 422, 'unknown_tier');
+          if (!Number.isInteger(body.days) || body.days < 1 || body.days > 366) return fail(res, 422, 'days_1_to_366');
+          if (activeExclusion(user.id)) {
+            audit(session, 'entitlement.grant_denied', user.id, reason, { why: 'self_excluded' });
+            return fail(res, 409, 'self_excluded', { hint: 'An active self-exclusion blocks entitlement grants until it ends.' });
+          }
+          const entitlement = {
+            id: `ent-${++state.seq}`, userId: user.id, tier: body.tier, status: 'active',
+            grantedAt: now().toISOString(),
+            expiresAt: new Date(now().getTime() + body.days * 24 * 3600e3).toISOString(),
+            seededLocal: true, source: 'admin-grant-local',
+          };
+          state.entitlements.push(entitlement);
+          const entry = audit(session, 'entitlement.grant', entitlement.id, reason, { userId: user.id, tier: body.tier, days: body.days });
+          return json(res, 201, { ok: true, entitlement, auditId: entry.id });
+        }
+        if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'extend') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
+          if (ent.status === 'revoked') return fail(res, 409, 'entitlement_revoked');
+          if (!Number.isInteger(body.days) || body.days < 1 || body.days > 366) return fail(res, 422, 'days_1_to_366');
+          const base = Math.max(now().getTime(), new Date(ent.expiresAt ?? now()).getTime() || now().getTime());
+          ent.expiresAt = new Date(base + body.days * 24 * 3600e3).toISOString();
+          ent.status = 'active';
+          const entry = audit(session, 'entitlement.extend', ent.id, reason, { days: body.days, expiresAt: ent.expiresAt });
+          return json(res, 200, { ok: true, entitlement: ent, auditId: entry.id });
+        }
         if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'revoke') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
@@ -347,6 +718,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           pay.reconciled = true; pay.reconciledAt = now().toISOString();
           const entry = audit(session, 'payment.reconcile', pay.id, reason, {});
           return json(res, 200, { ok: true, payment: pay, auditId: entry.id });
+        }
+        if (seg[1] === 'payments' && seg[2] && seg[3] === 'refund') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
+          if (pay.status !== 'paid') return fail(res, 409, 'payment_not_refundable', { status: pay.status });
+          // Local record only. No money moves until the payment vendor and
+          // counsel-approved refund policy are live.
+          pay.status = 'refund_recorded_local';
+          pay.refundRecordedAt = now().toISOString();
+          const entry = audit(session, 'payment.refund_recorded', pay.id, reason, { moneyMoved: false });
+          return json(res, 200, { ok: true, payment: pay, moneyMoved: false, note: 'Refund recorded locally. No money moved.', auditId: entry.id });
         }
         if (seg[1] === 'board-runs' && seg[2] === 'incidents' && seg[3] && seg[4] === 'acknowledge') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
@@ -375,19 +757,164 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const prize = find('prizes', seg[3]); if (!prize) return fail(res, 404, 'prize_not_found');
           if (prize.status !== 'pending') return fail(res, 409, 'already_decided', { status: prize.status });
+          // Prize budget is a gated item. Fulfilment stays blocked until the
+          // budget is approved outside this local UI.
+          if (prize.budgetApproved !== true) {
+            audit(session, 'challenge.prize_fulfil_denied', prize.id, reason, { why: 'prize_budget_gate' });
+            return fail(res, 409, 'prize_budget_gate', { hint: 'Prize budget is gated. Fulfilment opens only after budget approval.' });
+          }
           prize.status = 'fulfilled'; prize.fulfilledBy = session.account.id; prize.fulfilledAt = now().toISOString();
           const entry = audit(session, 'challenge.prize_fulfil', prize.id, reason, {});
           return json(res, 200, { ok: true, prize, auditId: entry.id });
         }
-        if (seg[1] === 'support' && seg[2] && (seg[3] === 'draft-approve' || seg[3] === 'draft-reject')) {
+        if (seg[1] === 'support' && seg[2] === 'report-problem' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          if (!SUPPORT_TAGS.includes(body.tag)) return fail(res, 422, 'unknown_tag', { tags: SUPPORT_TAGS });
+          if (!String(body.summary ?? '').trim()) return fail(res, 422, 'summary_required');
+          const item = {
+            id: `support-${++state.seq}`, title: String(body.summary).trim().slice(0, 200),
+            tag: body.tag, status: 'pending', draft: null,
+            createdAt: now().toISOString(), seededLocal: true,
+          };
+          state.supportQueue.push(item);
+          const entry = audit(session, 'support.report_problem', item.id, reason, { tag: body.tag });
+          return json(res, 201, { ok: true, item, auditId: entry.id });
+        }
+        // Support drafts: operators prepare, only the owner role (admin,
+        // stepped up) approves or rejects, and send stays queued-not-sent
+        // until real inboxes exist. There is no auto-send path.
+        if (seg[1] === 'support' && seg[2] && seg[3] === 'draft-prepare') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
           const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
-          if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });
+          if (!['pending', 'draft_rejected'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
+          if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim();
+          if (!item.draft) return fail(res, 422, 'draft_required');
+          item.status = 'draft_prepared';
+          item.preparedBy = session.account.id; item.preparedAt = now().toISOString();
+          const entry = audit(session, 'support.draft_prepared', item.id, reason, { sent: false });
+          return json(res, 200, { ok: true, item, sent: false, auditId: entry.id });
+        }
+        if (seg[1] === 'support' && seg[2] && (seg[3] === 'draft-approve' || seg[3] === 'draft-reject')) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
+          if (!['pending', 'draft_prepared'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
           if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim();
           item.status = seg[3] === 'draft-approve' ? 'draft_approved' : 'draft_rejected';
           item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
+          item.approvedByRole = seg[3] === 'draft-approve' ? session.account.role : null;
           const entry = audit(session, 'support.draft_decision', item.id, reason, { decision: item.status, sent: false });
-          return json(res, 200, { ok: true, item, sent: false, note: 'Approved locally only. Sending plugs in with the support channel at deploy.', auditId: entry.id });
+          return json(res, 200, { ok: true, item, sent: false, note: 'Owner decision recorded locally. Sending plugs in with the support channel at deploy.', auditId: entry.id });
+        }
+        if (seg[1] === 'support' && seg[2] && seg[3] === 'send') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
+          if (item.status !== 'draft_approved' || item.approvedByRole !== 'admin') {
+            audit(session, 'support.send_denied', item.id, reason, { status: item.status, why: 'owner_approval_required' });
+            return fail(res, 409, 'owner_approval_required', { status: item.status });
+          }
+          item.status = 'queued_not_sent';
+          item.queuedAt = now().toISOString();
+          const entry = audit(session, 'support.queued_not_sent', item.id, reason, { sent: false });
+          return json(res, 200, { ok: true, item, sent: false, note: 'Queued, not sent. Real inboxes are gated on the domain.', auditId: entry.id });
+        }
+        if (seg[1] === 'abuse-rules' && seg[2] && seg[3] === 'apply') {
+          const rule = state.abuseRules.find((r) => r.id === seg[2]);
+          const suspend = rule?.action === 'suspend';
+          const session = gate(req, res, { minRole: suspend ? 'admin' : 'operator', stepUp: suspend, mutation: true, reason }); if (!session) return;
+          if (!rule) return fail(res, 404, 'unknown_rule');
+          const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
+          if (!Number.isFinite(body.observed) || body.observed < rule.threshold) {
+            return fail(res, 422, 'threshold_not_met', { threshold: rule.threshold, unit: rule.unit });
+          }
+          user.abuseFlags = [...(user.abuseFlags ?? []), { rule: rule.id, action: rule.action, observed: body.observed, at: now().toISOString() }];
+          if (rule.action === 'suspend') user.status = 'suspended';
+          if (rule.action === 'throttle') user.throttled = true;
+          if (rule.action === 'warn') user.warnings = (user.warnings ?? 0) + 1;
+          const entry = audit(session, 'abuse.action', user.id, reason, { rule: rule.id, action: rule.action, observed: body.observed, threshold: rule.threshold });
+          return json(res, 200, { ok: true, rule, user: userView(user), auditId: entry.id });
+        }
+        if (seg[1] === 'abuse-rules' && seg[2] && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const rule = state.abuseRules.find((r) => r.id === seg[2]);
+          if (!rule) return fail(res, 404, 'unknown_rule');
+          if (body.threshold !== undefined && (!Number.isFinite(body.threshold) || body.threshold <= 0)) return fail(res, 422, 'threshold_must_be_positive');
+          if (body.action !== undefined && !ABUSE_ACTIONS.includes(body.action)) return fail(res, 422, 'unknown_action', { actions: ABUSE_ACTIONS });
+          if (body.owner !== undefined && !String(body.owner).trim()) return fail(res, 422, 'owner_required');
+          const before = { ...rule };
+          Object.assign(rule, {
+            ...(body.threshold !== undefined ? { threshold: body.threshold } : {}),
+            ...(body.action !== undefined ? { action: body.action } : {}),
+            ...(body.owner !== undefined ? { owner: String(body.owner).trim() } : {}),
+          });
+          const entry = audit(session, 'abuse.rule_update', rule.id, reason, { before, after: { ...rule } });
+          return json(res, 200, { ok: true, rule, auditId: entry.id });
+        }
+        if (seg[1] === 'harm' && seg[2] === 'controls' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (body.coolingOffHours !== undefined && (!Number.isFinite(body.coolingOffHours) || body.coolingOffHours < 0)) return fail(res, 422, 'cooling_off_hours_invalid');
+          for (const key of ['lowerVarianceFirst', 'lotteryTapGate']) {
+            if (body[key] !== undefined && typeof body[key] !== 'boolean') return fail(res, 422, `${key}_must_be_boolean`);
+          }
+          const before = { ...state.harmControls };
+          Object.assign(state.harmControls, {
+            ...(body.coolingOffHours !== undefined ? { coolingOffHours: body.coolingOffHours } : {}),
+            ...(body.lowerVarianceFirst !== undefined ? { lowerVarianceFirst: body.lowerVarianceFirst } : {}),
+            ...(body.lotteryTapGate !== undefined ? { lotteryTapGate: body.lotteryTapGate } : {}),
+          });
+          const entry = audit(session, 'harm.controls_update', 'harm-controls', reason, { before, after: { ...state.harmControls } });
+          return json(res, 200, { ok: true, controls: state.harmControls, auditId: entry.id });
+        }
+        if (seg[1] === 'harm' && seg[2] === 'self-exclusions' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
+          const endsAt = new Date(body.endsAt ?? '');
+          if (Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= now().getTime()) return fail(res, 422, 'ends_at_must_be_future');
+          const exclusion = {
+            id: `excl-${++state.seq}`, userId: user.id, status: 'active',
+            startedAt: now().toISOString(), endsAt: endsAt.toISOString(), seededLocal: true,
+          };
+          state.selfExclusions.push(exclusion);
+          const entry = audit(session, 'harm.self_exclusion_start', exclusion.id, reason, { userId: user.id, endsAt: exclusion.endsAt });
+          return json(res, 201, { ok: true, exclusion, auditId: entry.id });
+        }
+        if (seg[1] === 'harm' && seg[2] === 'self-exclusions' && seg[3] && seg[4] === 'reverse') {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const exclusion = find('selfExclusions', seg[3]); if (!exclusion) return fail(res, 404, 'exclusion_not_found');
+          if (exclusion.status !== 'active') return fail(res, 409, 'already_decided', { status: exclusion.status });
+          // Q14 hard rule: nobody reverses a self-exclusion early. Not
+          // support, not admin. The denial itself is audited.
+          if (new Date(exclusion.endsAt).getTime() > now().getTime()) {
+            audit(session, 'harm.reverse_denied', exclusion.id, reason, { endsAt: exclusion.endsAt, why: 'cannot_reverse_early' });
+            return fail(res, 409, 'cannot_reverse_early', { endsAt: exclusion.endsAt });
+          }
+          exclusion.status = 'reversed';
+          exclusion.reversedAt = now().toISOString();
+          const entry = audit(session, 'harm.self_exclusion_reverse', exclusion.id, reason, { userId: exclusion.userId });
+          return json(res, 200, { ok: true, exclusion, auditId: entry.id });
+        }
+        if (seg[1] === 'costs' && seg[2] === 'feed' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (!Array.isArray(body.lines)) return fail(res, 422, 'lines_must_be_array');
+          state.costFeed = structuredClone(body.lines);
+          const report = costReport();
+          const entry = audit(session, 'costs.feed_ingest', 'cost-feed', reason, {
+            lines: body.lines.length, invalid: report.invalidFeedLines.length,
+            alerts: report.alerts.map((a) => `${a.vendor}:${a.kind}`),
+          });
+          return json(res, 200, { ok: true, ...report, auditId: entry.id });
+        }
+        if (seg[1] === 'announcements' && !seg[2]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (!String(body.title ?? '').trim() || !String(body.text ?? '').trim()) return fail(res, 422, 'title_and_text_required');
+          const announcement = {
+            id: `ann-${++state.seq}`, title: String(body.title).trim().slice(0, 200),
+            text: String(body.text).trim().slice(0, 2000),
+            readOnly: true, repliesEnabled: false,
+            publishedAt: now().toISOString(), publishedBy: session.account.id, seededLocal: true,
+          };
+          state.announcements.push(announcement);
+          const entry = audit(session, 'announcement.publish', announcement.id, reason, { readOnly: true });
+          return json(res, 201, { ok: true, announcement, auditId: entry.id });
         }
       }
 
