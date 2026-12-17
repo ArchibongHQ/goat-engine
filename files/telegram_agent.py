@@ -1269,9 +1269,26 @@ def poll_window(transport, ctx, window_seconds=POLL_WINDOW_SECONDS,
     wall time; the 5-minute cron cadence supervises the next window.
     Returns the merged summary."""
     deadline = time.monotonic() + window_seconds
-    total = {"updates": 0, "handled": 0, "duplicates": 0, "actions": []}
+    total = {"updates": 0, "handled": 0, "duplicates": 0, "actions": [],
+             "transport_errors": 0}
     while True:
-        summary = poll_once(transport, ctx)
+        try:
+            summary = poll_once(transport, ctx)
+        except Exception as exc:
+            # 17 Dec 2026: curl rc=23/rc=28 transport failures killed
+            # whole windows with no retry. Retry transport errors with
+            # backoff inside the window (bounded); terminal errors
+            # (401/403/409) and anything else fail at once. Dedup on
+            # update_id makes a retried getUpdates safe.
+            if getattr(exc, "kind", None) != "transport" \
+                    or total["transport_errors"] >= 3:
+                raise
+            total["transport_errors"] += 1
+            print("telegram-agent poll: transport error %d/3 (%s); "
+                  "retrying" % (total["transport_errors"], exc),
+                  file=sys.stderr, flush=True)
+            time.sleep(min(2 ** total["transport_errors"], 10))
+            continue
         total["updates"] += summary["updates"]
         total["handled"] += summary["handled"]
         total["duplicates"] += summary["duplicates"]
@@ -1346,7 +1363,9 @@ def _cmd_poll(args):
                         window_seconds=args.window_seconds,
                         verbose=args.verbose)
     print("telegram-agent poll: %(updates)d updates, %(handled)d handled, "
-          "%(duplicates)d duplicates" % total)
+          "%(duplicates)d duplicates" % total
+          + (", %d transport errors recovered" % total["transport_errors"]
+             if total.get("transport_errors") else ""))
     return 0
 
 
