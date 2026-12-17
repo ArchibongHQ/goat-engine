@@ -14,13 +14,16 @@
 // - No live bookmaker calls in this phase; local stub adapters
 //   never fabricate a booking code (code is always null here).
 
+import { randomUUID } from 'node:crypto';
 import { lookupMapping } from './mapping.js';
+import { cacheKeyFor, createConversionCache, createPairTelemetry } from './ops.js';
 
 export function createQuotaLedger(initial = {}) {
   const balances = new Map(Object.entries(initial));
   const chargedAttempts = new Set();
   return {
     balance(userId) { return balances.get(userId) ?? 0; },
+    hasCharged(userId, idempotencyKey) { return chargedAttempts.has(`${userId}:${idempotencyKey}`); },
     // Returns 'charged' | 'replay' | 'exhausted'.
     chargeAttempt(userId, idempotencyKey) {
       const attemptKey = `${userId}:${idempotencyKey}`;
@@ -48,7 +51,7 @@ export function createKillSwitches() {
   };
 }
 
-export function createConversionService({ mappingTable, registry, quotaLedger, sleeper, minDelayMs = 800, killSwitches = createKillSwitches() }) {
+export function createConversionService({ mappingTable, registry, quotaLedger, sleeper, minDelayMs = 800, killSwitches = createKillSwitches(), now = Date.now, onAlert = null, cache = createConversionCache({ now }), telemetry = createPairTelemetry({ now, onAlert }) }) {
   if (!mappingTable || !registry || !quotaLedger) throw new Error('mappingTable, registry, quotaLedger required');
   const sleep = sleeper ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   if (!Number.isFinite(minDelayMs) || minDelayMs < 0) throw new Error('minDelayMs must be >= 0');
@@ -65,17 +68,37 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
 
   // One direction, no quota movement. Callers charge once per attempt,
   // whether the attempt fans out to one bookmaker or many.
+  // CP-38: one telemetry row per direction attempt, counts and reason
+  // flags only. Failure class names the layer that stopped the leg.
+  function recordAttempt(requestId, sourceBookmaker, out, startedAt) {
+    const failedLegs = out.legs.filter((l) => !l.ok);
+    const reasons = [...new Set(failedLegs.flatMap((l) => l.flags))];
+    const failureClass = out.status === 'complete' ? 'none'
+      : out.status === 'adapter-killed' ? 'adapter-killed'
+      : reasons.includes('adapter-not-available') ? 'adapter-not-available'
+      : reasons.some((r) => r.includes('equivalent') || r.includes('mapping') || r.includes('market')) ? 'mapping'
+      : 'adapter';
+    telemetry.record({
+      requestId, pair: `${sourceBookmaker}->${out.targetBookmaker}`, status: out.status,
+      legsTotal: out.legs.length, legsOk: out.legs.length - failedLegs.length,
+      skippedReasons: reasons, latencyMs: Math.max(0, now() - startedAt), failureClass,
+    });
+    return { ...out, requestId };
+  }
+
   async function attempt({ sourceBookmaker, targetBookmaker, legs }) {
+    const requestId = randomUUID();
+    const startedAt = now();
     if (killSwitches.isOff(targetBookmaker)) {
-      return { targetBookmaker, status: 'adapter-killed', code: null,
+      return recordAttempt(requestId, sourceBookmaker, { targetBookmaker, status: 'adapter-killed', code: null,
         legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-killed'] })),
-        flags: ['adapter-killed'], killSwitches: killSwitches.snapshot() };
+        flags: ['adapter-killed'], killSwitches: killSwitches.snapshot() }, startedAt);
     }
     const adapter = registry.get(targetBookmaker);
     if (!adapter) {
-      return { targetBookmaker, status: 'failed', code: null,
+      return recordAttempt(requestId, sourceBookmaker, { targetBookmaker, status: 'failed', code: null,
         legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-not-available'] })),
-        flags: ['adapter-not-available'] };
+        flags: ['adapter-not-available'] }, startedAt);
     }
     const results = [];
     for (let i = 0; i < legs.length; i++) {
@@ -92,14 +115,16 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
     }
     const okCount = results.filter((l) => l.ok).length;
     const status = okCount === results.length ? 'complete' : okCount > 0 ? 'partial' : 'failed';
-    return { targetBookmaker, status,
+    return recordAttempt(requestId, sourceBookmaker, { targetBookmaker, status,
       code: null, // local stub: a real code only comes from a live, gated adapter phase
       legs: results,
-      flags: [...new Set(['odds-may-differ', ...(status !== 'complete' ? ['conversion-incomplete'] : [])])] };
+      flags: [...new Set(['odds-may-differ', ...(status !== 'complete' ? ['conversion-incomplete'] : [])])] }, startedAt);
   }
 
   return {
     killSwitches,
+    cache,
+    telemetry,
     // For the fan-out job: caller charges once for the whole attempt,
     // then attempts each direction. No quota moves inside attempt().
     attemptDirection: attempt,
@@ -130,11 +155,25 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
         const killed = await attempt({ sourceBookmaker, targetBookmaker, legs });
         return { ...killed, quotaCharged: 0 };
       }
+      // CP-37: a hit inside 30 minutes books nothing and charges
+      // nothing, because no attempt is made. Odds age rides along so
+      // the user sees how old the prices are.
+      const key = cacheKeyFor({ code: request.code, sourceBookmaker, targetBookmaker, legs });
+      const hit = cache.get(key);
+      if (hit) {
+        telemetry.record({ requestId: randomUUID(), pair: `${sourceBookmaker}->${targetBookmaker}`,
+          status: hit.value.status, legsTotal: legs.length, legsOk: legs.length,
+          skippedReasons: [], latencyMs: 0, failureClass: 'none', cached: true });
+        return { ...hit.value, cached: true, oddsAgeMs: hit.oddsAgeMs, quotaCharged: 0,
+          idempotentReplay: quotaLedger.hasCharged?.(userId, idempotencyKey) ?? false,
+          flags: [...new Set([...hit.value.flags, 'served-from-cache'])] };
+      }
       const charge = quotaLedger.chargeAttempt(userId, idempotencyKey);
       if (charge === 'exhausted') {
         return { status: 'quota-exhausted', quotaCharged: 0, code: null, legs: [], flags: ['quota-exhausted'] };
       }
       const out = await attempt({ sourceBookmaker, targetBookmaker, legs });
+      if (out.status === 'complete') cache.set(key, out);
       return { ...out, quotaCharged: charge === 'charged' ? 1 : 0, idempotentReplay: charge === 'replay' };
     },
     // Promise 18: one request, many target bookmakers. Sequential fan-out
