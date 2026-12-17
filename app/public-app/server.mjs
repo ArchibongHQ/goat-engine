@@ -22,6 +22,7 @@ import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs'
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { countryGate } from '../legal/policy.mjs';
+import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -70,6 +71,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
+    getBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
+    tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } } });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
@@ -238,7 +242,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/auth/me') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
-        return json(res, 200, { user, entitlement: payments.entitlementFor(user.id) });
+        return json(res, 200, { user, entitlement: payments.entitlementFor(user.id), trial: product.trialStatus(user.id).trial, founding: product.foundingFor(user.id), referral: product.referral(user.id) });
       }
       if (path === '/api/payments/checkout' && req.method === 'POST') {
         const user = auth.verify(bearer(req));
@@ -298,7 +302,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/board' || path === '/api/board/slips' || path === '/api/board/fixtures') {
         const user = auth.verify(bearer(req));
         const entitlement = user ? payments.entitlementFor(user.id) : null;
-        const board = boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), entitlement ? entitlement.tier : 'free-trial');
+        // Decision 41: an active 1 day trial sees the full board
+        // (no chat). Anonymous and expired trial stay summary only.
+        const trialFull = !entitlement && user && product.trialActive(user.id);
+        const board = boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
+          entitlement ? entitlement.tier : trialFull ? 'obong-owo' : 'free-trial');
+        if (trialFull) { board.tier = 'free-trial'; board.trial = product.trialStatus(user.id).trial; }
         if (path === '/api/board/slips') return json(res, 200, { status: board.status, date: board.date, access: board.access, slips: board.slips });
         if (path === '/api/board/fixtures') return json(res, 200, { status: board.status, date: board.date, access: board.access, counts: board.counts, fixtures: board.fixtures });
         return json(res, 200, board);
@@ -434,6 +443,50 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         try { return json(res, 201, loyalty.earn(a.body)); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
+      if (path === '/referral' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(referralPage());
+      }
+      if (path === '/cancel' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(cancelPage());
+      }
+      if (path === '/live-scores' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(liveScoresPage());
+      }
+      if (path === '/api/live-scores' && req.method === 'GET') return json(res, 200, product.liveScores());
+      if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
+      if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
+        || path === '/api/founding' || path === '/api/billing/cancel'
+        || path === '/api/convert/fan-out') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (path === '/api/trial' && req.method === 'GET') return json(res, 200, product.trialStatus(user.id));
+        if (path === '/api/referral' && req.method === 'GET') return json(res, 200, product.referral(user.id));
+        if (path === '/api/founding' && req.method === 'GET') return json(res, 200, product.foundingFor(user.id));
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (path === '/api/trial/start' && req.method === 'POST') {
+          const r = product.startTrial(user.id);
+          return json(res, r.ok ? 201 : 422, r);
+        }
+        if (path === '/api/referral/claim' && req.method === 'POST') {
+          const r = product.claimReferral(user.id, body.code);
+          return json(res, r.ok ? 200 : 422, r);
+        }
+        if (path === '/api/billing/cancel' && req.method === 'POST') {
+          // Decision 48 hard wall: no self-serve cancel exists. The
+          // request opens a support thread, entitlement is untouched.
+          return json(res, 403, product.requestCancel(user.id));
+        }
+        if (path === '/api/convert/fan-out' && req.method === 'POST') {
+          const entitlement = payments.entitlementFor(user.id);
+          const r = await product.convertFanOut(user.id,
+            entitlement ? entitlement.tier : 'free-trial', body);
+          return json(res, r.ok ? 200 : 422, r);
+        }
+        return json(res, 404, { error: 'not_found' });
+      }
       if (path.startsWith('/api/dashboard')) {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
@@ -497,7 +550,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       return json(res, 500, { error: 'server_error' });
     }
   });
-  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram };
+  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram, product };
   return server;
 }
 
