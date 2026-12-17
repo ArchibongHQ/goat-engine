@@ -352,6 +352,49 @@ def data_line(verdict, odds_retrieved_at=None, delivered_at=None,
             "text": text}
 
 
+def _apwin_shadow_found(verdict):
+    """True when the APWin shadow carries xG for this fixture.
+
+    Shadow only: this never counts toward real xG found.
+    """
+    if str(verdict.get("xg_shadow_source") or "").lower() == "apwin":
+        return True
+    block = verdict.get("apwin_xg")
+    if isinstance(block, dict):
+        return (block.get("home") is not None
+                and block.get("away") is not None)
+    return block is not None
+
+
+def xg_found_rate(verdicts):
+    """Per-board xG found-rate: real xG found N/M fixtures + rate.
+
+    Proxy/mirrored and APWin shadow are reported beside it under
+    their own labels and never pooled into the real count: pooling
+    shadow coverage into real xG is exactly the overclaim the
+    16 Dec 2026 probe (real 0/152, APWin shadow 20/152) ruled out.
+    Rate is None on an empty board, never a claimed 0%.
+    """
+    verdicts = list(verdicts or [])
+    m = len(verdicts)
+    bases = Counter(xg_basis(v) for v in verdicts)
+
+    def block(found, **extra):
+        return {"found": found, "fixtures": m,
+                "rate": round(found / m, 4) if m else None, **extra}
+
+    return {
+        "fixtures": m,
+        "real": block(bases.get("real", 0)),
+        "proxy_or_mirrored": block(bases.get("proxy", 0)
+                                   + bases.get("mirrored", 0)),
+        "apwin_shadow": block(
+            sum(1 for v in verdicts if _apwin_shadow_found(v)),
+            label="shadow_only_unpromoted"),
+        "none": block(bases.get("none", 0)),
+    }
+
+
 def data_line_completeness(verdicts):
     lines = [data_line(v) for v in verdicts]
     n = len(lines) or 1
@@ -368,6 +411,7 @@ def data_line_completeness(verdicts):
             "preview_status_unknown": preview_cov.get("status_unknown"),
             "xg_basis_counts": dict(sorted(Counter(
                 l["xg_basis"] for l in lines).items())),
+            "xg_found_rate": xg_found_rate(verdicts),
             "thin_data": sum(1 for l in lines if l["thin_data"]),
             "complete_share": round(sum(
                 1 for l in lines if l["data_score"] is not None
@@ -435,6 +479,18 @@ def render_text(report):
     lines.append(f"Odds retrieved: {age['retrieved_at']} · age at "
                  f"delivery: {age['age_label']}"
                  + (" (stale)" if age.get("stale") else ""))
+    fr = (report.get("data_completeness") or {}).get("xg_found_rate")
+    if fr:
+        def pct(b):
+            return "n/a" if b["rate"] is None else f"{b['rate']:.1%}"
+        lines.append(
+            f"xG found {fr['real']['found']}/{fr['fixtures']} "
+            f"fixtures ({pct(fr['real'])}) real; proxy/mirrored "
+            f"{fr['proxy_or_mirrored']['found']}/{fr['fixtures']} "
+            f"({pct(fr['proxy_or_mirrored'])}); APWin shadow "
+            f"{fr['apwin_shadow']['found']}/{fr['fixtures']} "
+            f"({pct(fr['apwin_shadow'])}, shadow only, not pooled "
+            "into real xG)")
     coh = report["coherence"]
     lines.append(f"Coherence: {coh['flagged']}/{coh['selections']} "
                  f"selections flagged {coh['by_code']}; "

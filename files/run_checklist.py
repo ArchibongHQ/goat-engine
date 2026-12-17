@@ -520,6 +520,30 @@ def resolve_xg_join(run):
     return None, None, xg_date
 
 
+def _xg_found_rate_evidence(cov, real_found):
+    """Per-board xG found-rate for checklist evidence (Gap 3).
+
+    Real xG found N/M fixtures + percent, with APWin shadow quoted
+    beside it under its own label and never pooled into the real
+    count (16 Dec 2026: real 0/152, APWin shadow 20/152). Returns
+    "" when the fixture total is not recorded, so no rate is ever
+    claimed from missing counts.
+    """
+    cov = cov or {}
+    shadow = cov.get("apwin_shadow") or {}
+    total = cov.get("verdicts") or shadow.get("fixtures")
+    if not isinstance(total, (int, float)) or not total:
+        return ""
+    text = (f"; xG found {real_found}/{int(total)} fixtures "
+            f"({real_found / total:.1%}) real")
+    both = shadow.get("fixtures_both_teams")
+    if isinstance(both, (int, float)):
+        text += (f"; APWin shadow {int(both)}/{int(total)} "
+                 f"({both / total:.1%}, shadow only, not pooled "
+                 "into real xG)")
+    return text
+
+
 def xg_fresh_status(xj, xj_err, xg_date):
     """(status, evidence) for acq-xg-fresh (F-354).
 
@@ -546,13 +570,16 @@ def xg_fresh_status(xj, xj_err, xg_date):
                 f"({cov.get('selections_with_xg', '?')}/"
                 f"{cov.get('selections', '?')} selections); "
                 f"teams {cov.get('teams_with_rows', '?')}/"
-                f"{cov.get('teams_requested', '?')}")
+                f"{cov.get('teams_requested', '?')}"
+                + _xg_found_rate_evidence(
+                    cov, cov.get("verdicts_with_xg") or 0))
     if isinstance(xj, dict) and xj.get("status") == "failed":
         fails = ((xj.get("freshness") or {}).get("failures") or [])
         return ("WARN",
                 "xG unavailable, disclosed: step failed loudly and "
                 "the board shipped goals-only (no stale reuse): "
-                + "; ".join(fails))
+                + "; ".join(fails)
+                + _xg_found_rate_evidence(xj.get("coverage"), 0))
     if xj_err:
         return ("FAIL",
                 f"xg_join_{xg_date}.json corrupt, cannot verify: "

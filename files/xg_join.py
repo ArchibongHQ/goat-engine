@@ -144,9 +144,43 @@ def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
             selections += 1
             if has:
                 selections_with_xg += 1
+    # Per-board found-rate (Gap 3): N/M plus rate, None when the
+    # denominator is 0 so an empty board never claims 0%.
     return {"verdicts": len(verdicts), "verdicts_with_xg": with_xg,
+            "verdicts_with_xg_rate": (round(with_xg / len(verdicts), 4)
+                                      if verdicts else None),
             "selections": selections,
-            "selections_with_xg": selections_with_xg}
+            "selections_with_xg": selections_with_xg,
+            "selections_with_xg_rate": (
+                round(selections_with_xg / selections, 4)
+                if selections else None)}
+
+
+def _apwin_shadow_block(run_dir):
+    """APWin shadow coverage copied under its shadow label, or None.
+
+    Shadow only: these counts are reported beside real xG found
+    and never pooled into it (Gap 3).
+    """
+    try:
+        shadow = _load_json(os.path.join(run_dir,
+                                         "apwin_xg_shadow.json"))
+    except (OSError, ValueError):
+        return None
+    cov = shadow.get("coverage") if isinstance(shadow, dict) else None
+    if not isinstance(cov, dict):
+        return None
+    fixtures = cov.get("fixtures")
+    both = cov.get("fixtures_both_teams")
+    return {
+        "label": "shadow_only_unpromoted",
+        "fixtures": fixtures,
+        "fixtures_both_teams": both,
+        "fixtures_both_teams_rate": (
+            round(both / fixtures, 4)
+            if isinstance(both, (int, float)) and fixtures else None),
+        "fixtures_any_team": cov.get("fixtures_any_team"),
+    }
 
 
 def _failed_coverage(run_dir, verdicts_path):
@@ -170,26 +204,21 @@ def _failed_coverage(run_dir, verdicts_path):
     coverage = {
         "verdicts": total,
         "verdicts_with_xg": 0,
+        "verdicts_with_xg_rate": 0.0 if total else None,
         "selections": 0,
         "selections_with_xg": 0,
+        "selections_with_xg_rate": None,
         "fotmob": {"verdicts": total, "verdicts_with_xg": 0,
-                   "selections": 0, "selections_with_xg": 0},
+                   "verdicts_with_xg_rate": 0.0 if total else None,
+                   "selections": 0, "selections_with_xg": 0,
+                   "selections_with_xg_rate": None},
         "fotmob_rows": 0,
         "coverage_mode": "unavailable_goals_only",
         "picks_unchanged": True,
     }
-    try:
-        shadow = _load_json(os.path.join(run_dir, "apwin_xg_shadow.json"))
-        cov = shadow.get("coverage") if isinstance(shadow, dict) else None
-        if isinstance(cov, dict):
-            coverage["apwin_shadow"] = {
-                "label": "shadow_only_unpromoted",
-                "fixtures": cov.get("fixtures"),
-                "fixtures_both_teams": cov.get("fixtures_both_teams"),
-                "fixtures_any_team": cov.get("fixtures_any_team"),
-            }
-    except (OSError, ValueError):
-        pass
+    shadow = _apwin_shadow_block(run_dir)
+    if shadow is not None:
+        coverage["apwin_shadow"] = shadow
     return coverage
 
 
@@ -314,6 +343,10 @@ def run(run_dir, run_date, source="footystats", n=5,
     coverage["teams_requested"] = (manifest or {}).get("teams_requested")
     coverage["teams_with_rows"] = (manifest or {}).get("teams_with_rows")
     coverage["rows_joined"] = len(rows)
+    # APWin shadow beside real xG found, labelled, never pooled.
+    shadow = _apwin_shadow_block(run_dir)
+    if shadow is not None:
+        coverage["apwin_shadow"] = shadow
     report["coverage"] = coverage
 
     if wrap is None:
