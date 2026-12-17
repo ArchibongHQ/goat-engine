@@ -100,6 +100,10 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/founding', 'user', 'Founding member state'],
   ['POST', '/api/billing/cancel', 'user', 'Cancel request opens a support thread, no self-serve cancel'],
   ['POST', '/api/convert/fan-out', 'user', 'Convert a code across bookmakers'],
+  ['GET', '/api/bookmakers/wall', 'public', 'Bookmaker wall with conversion routes'],
+  ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
+  ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
+  ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],
 ].map(([method, path, auth, summary]) => Object.freeze({ method, path, auth, summary })));
 
 export function buildOpenApi() {
