@@ -131,7 +131,7 @@ if __name__ == "__main__":
 
 
 class OddsBandTests(unittest.TestCase):
-    """Peter 11 Dec: leading-digit bands [3,4) [100,200) [1000,2000) [20000,30000)."""
+    """Strategy bands (17 Dec 2026): target to ceiling per category."""
 
     def test_accumulate_skips_breaching_leg_tries_later(self):
         import slip_builder
@@ -155,14 +155,16 @@ class OddsBandTests(unittest.TestCase):
         import slip_builder
         cfg = json.load(open(os.path.join(PARENT, "slips_config.json")))
         cats = {c["name"]: c for c in cfg["categories"]}
+        # Test-change-reason: strategy slips replaced the
+        # leading-digit bands with target/ceiling bands.
         self.assertEqual(slip_builder.odds_target_band(
-            cats["three_odds"]), (3.0, 4.0))
+            cats["steady_2"]), (2.0, 3.0))
         self.assertEqual(slip_builder.odds_target_band(
-            cats["hundred_odds"]), (100.0, 200.0))
+            cats["steady_5"]), (5.0, 10.0))
         self.assertEqual(slip_builder.odds_target_band(
-            cats["thousand_odds"]), (1000.0, 2000.0))
+            cats["bold_10"]), (10.0, 20.0))
         self.assertEqual(slip_builder.odds_target_band(
-            cats["twenty_thousand_odds"]), (20000.0, 30000.0))
+            cats["long_100"]), (100.0, None))
 
 
 class CornersTotalMappingTests(unittest.TestCase):

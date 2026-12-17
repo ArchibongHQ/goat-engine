@@ -95,7 +95,7 @@ class FamilyLegRankTest(unittest.TestCase):
                              {"GOAT_PHASE4_PRICE_BLIND_RANKING": "1"}):
             cats, err = run_checklist.load_slip_categories()
             self.assertIsNone(err)
-            cat = cats["match_result_10"]
+            cat = cats["value_picks"]  # strategy family/edge slip
             legs = []
             verdicts = {}
             for i, edge in enumerate((4.0, 2.6, 2.4)):

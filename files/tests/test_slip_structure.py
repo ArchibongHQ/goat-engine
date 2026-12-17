@@ -9,6 +9,44 @@ import os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import slip_builder as sb
 
+
+def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
+                 raw_prob=70.0, combined=60.0, edge=5.0, thin=False,
+                 early=False, action="KEEP", audit="SUPPORTED",
+                 agree=True, kickoff="12:00"):
+    """One synthetic supported, eligible verdict (shared helper).
+
+    Restored after the strategy-slips rewrite of this file dropped
+    it and broke test_ne27_report_codes at import. Kickoff is a
+    future date so date-reading gates do not rot it.
+    """
+    gv = {
+        "action": action,
+        "agreement": {"agree": agree, "distance_pts": 1.0,
+                      "evidence": "synthetic", "story_pick": None},
+        "evidence_audit": {"verdict": audit, "delta_pts": 0.5,
+                           "evidence": "synthetic", "flags": [],
+                           "recomputed_prob": raw_prob},
+        "reason": "no strong disagreement",
+        "swap": None,
+    }
+    return {
+        "eventId": "sr:match:900000%02d" % i,
+        "home": "Home %d" % i, "away": "Away %d" % i,
+        "league": "Synthetic League", "level": "Senior",
+        "kickoff_wat": "2027-12-02 %s:00+01:00" % kickoff,
+        "verdict": "SELECTION", "market": market, "outcome": outcome,
+        "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
+        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
+        "ev_value": round(92.0 * odds - 100.0, 1),
+        "implied_prob": (100.0 / odds if odds else None),
+        "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
+                            "lowvar": 85, "news": 70, "total": combined},
+        "value_edge": edge, "thin_data": thin, "early_pass_done": early,
+        "pivoted": False, "specifier": "total=1.5",
+        "goal_verifier": gv,
+    }
+
 class TestStructure(unittest.TestCase):
     def setUp(self):
         self.cfg = sb.load_config()

@@ -56,12 +56,12 @@ CONFIG = os.path.join(STAGE, "slips_config.json")
 
 # The 2 Dec regen codes (display-name map, as book_main_slips.py writes
 # them) and the morning codes they must never be mixed with.
+# Test-change-reason: strategy slips (17 Dec 2026) display names;
+# Steady 2 legged but uncoded, Overnight standing code.
 REGEN_CODES = {
-    "3 odds": "", "100 odds": "XYSRAG", "1000 odds": "L2XLNA",
-    "Lottery ticket": "Y1US6E", "20,000 odds": "K85U8B",
-    "Defensible 10": "K85U8B", "Match result 10": "JP6XFL",
-    "Halves 10": "GFBDCR", "Corners 10": "J5FMKD",
-    "Overnight": "KWTDBC",
+    "Steady 2": "", "Steady 5": "XYSRAG",
+    "Value Picks": "K85U8B", "Goal Rush": "GFBDCR",
+    "Banker Treble": "J5FMKD", "Overnight": "KWTDBC",
 }
 MORNING_CODES = {
     "Strongest 5": "L5ZH56", "Top 3 treble": "L91HSQ",
@@ -140,7 +140,7 @@ class BuildSlipsStandingCodeCase(unittest.TestCase):
         # (three_odds ships below its [3,4) band floor here and is
         # renamed to achieved odds, so key by category.)
         by_cat = {s["category"]: s for s in slips}
-        self.assertGreater(len(by_cat["three_odds"]["legs"]), 0)
+        self.assertGreater(len(by_cat["steady_2"]["legs"]), 0)
 
     def test_empty_pool_without_code_produces_no_row(self):
         # 11 Dec 2026: an empty category renders a row carrying its
@@ -178,7 +178,7 @@ class SlipTableCodeCellCase(unittest.TestCase):
 
     def test_legged_slip_without_code_uses_accurate_wording(self):
         html_out = br.slip_table(self.slips, REGEN_CODES)
-        # 3 odds has legs but no code in REGEN_CODES.
+        # Steady 2 has legs but no code in REGEN_CODES.
         self.assertIn("Code not yet booked", html_out)
         self.assertNotIn(STALE_WORDING, html_out)
 
@@ -319,8 +319,8 @@ class VerifyReportCodesCase(unittest.TestCase):
         # The other board slips are "" here so the row checks are scoped
         # to the table under test (the full 12-slip case is covered by
         # the dry end-to-end rebuild, not by these unit rows).
-        self.codes = {"3 odds": "", "100 odds": "XYSRAG",
-                      "Defensible 10": "K85U8B", "Overnight": "KWTDBC"}
+        self.codes = {"Steady 2": "", "Steady 5": "XYSRAG",
+                      "Value Picks": "K85U8B", "Overnight": "KWTDBC"}
         self.codes_path = os.path.join(self.tmp, "codes.json")
         self.report_path = os.path.join(self.tmp, "report.html")
         with open(self.codes_path, "w") as f:
@@ -335,10 +335,10 @@ class VerifyReportCodesCase(unittest.TestCase):
 
     def _good_rows(self):
         return [
-            ("3 odds", 4, "<i>Code not yet booked — this table updates once "
+            ("Steady 2", 4, "<i>Code not yet booked — this table updates once "
                           "booking completes.</i>"),
-            ("100 odds", 6, "XYSRAG"),
-            ("Defensible 10", 6, "K85U8B"),
+            ("Steady 5", 6, "XYSRAG"),
+            ("Value Picks", 6, "K85U8B"),
             ("Overnight", 0, "<b>KWTDBC</b> <i>Standing code — already "
                              "booked; no legs in this board's pool.</i>"),
         ]
@@ -351,28 +351,28 @@ class VerifyReportCodesCase(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_fails_when_a_code_is_not_in_its_row(self):
-        rows = [("3 odds", 4, "<i>Code not yet booked — this table updates "
+        rows = [("Steady 2", 4, "<i>Code not yet booked — this table updates "
                               "once booking completes.</i>"),
-                ("100 odds", 6, "<i>Code not yet booked — this table updates "
+                ("Steady 5", 6, "<i>Code not yet booked — this table updates "
                                 "once booking completes.</i>"),
-                ("Defensible 10", 6, "K85U8B"),
+                ("Value Picks", 6, "K85U8B"),
                 ("Overnight", 0, "<b>KWTDBC</b>")]
         self._write_report(rows)
         ok, problems = rb.verify_report_codes(
             self.tmp, self.codes_path, self.report_path, self.cfg)
         self.assertFalse(ok)
-        self.assertTrue(any("100 odds" in p and "XYSRAG" in p
+        self.assertTrue(any("Steady 5" in p and "XYSRAG" in p
                             for p in problems), problems)
 
     def test_fails_when_a_slip_has_a_code_but_no_row(self):
-        rows = [("3 odds", 4, "<i>Code not yet booked.</i>"),
-                ("Defensible 10", 6, "K85U8B"),
+        rows = [("Steady 2", 4, "<i>Code not yet booked.</i>"),
+                ("Value Picks", 6, "K85U8B"),
                 ("Overnight", 0, "<b>KWTDBC</b>")]
         self._write_report(rows)
         ok, problems = rb.verify_report_codes(
             self.tmp, self.codes_path, self.report_path, self.cfg)
         self.assertFalse(ok)
-        self.assertTrue(any("100 odds" in p and "no row" in p
+        self.assertTrue(any("Steady 5" in p and "no row" in p
                             for p in problems), problems)
 
     def test_fails_on_stale_placeholder_wording_anywhere(self):

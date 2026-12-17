@@ -45,9 +45,13 @@ br = _load("build_report", os.path.join(STAGE, "build_report.py"))
 import test_story_selector as tst  # staged copy; packet builder + select_full
 import repro_b15  # staged; SHOTS-heavy packet mirroring sr:match:72221446
 
-APPROVED_12 = ["3 odds", "100 odds", "1000 odds", "Lottery ticket",
-               "20,000 odds", "Defensible 10", "Match result 10",
-               "Halves 10", "Corners 10", "xG 10", "NONSENIOR", "Overnight"]
+# Test-change-reason: strategy slips (17 Dec 2026) replaced the
+# approved 12 with 16 categories.
+APPROVED_16 = ["Steady 2", "Steady 5", "Bold 10", "Bold 20",
+               "Long 50", "Long 100+", "Goal Rush", "Corners 10",
+               "Halves 10", "Value Picks", "Banker Treble",
+               "Clean Sheet", "Lottery ticket", "xG 10",
+               "NONSENIOR", "Overnight"]
 RETIRED = ["Strongest 5", "Top 3 treble", "3 odds slip", "Top 10 singles",
            "Best value 5", "Value acca, max 10", "Top Best 20", "40 best",
            "Goals", "Match result", "Handicap & DNB", "BTTS", "Halves",
@@ -152,16 +156,16 @@ class TestB12ApprovedSlips(ChecklistHarness):
         return {n: {"legs": legs} for n in names}
 
     def test_new_approved_names_pass(self):
-        # The 7 slips on the 2 Dec regen board (dry-run slips.json names).
-        self.slips = self._slips(["100 odds", "1000 odds", "Lottery ticket",
-                                  "20,000 odds", "Defensible 10",
-                                  "Match result 10", "Corners 10"])
+        self.slips = self._slips(["Steady 2", "Long 100+",
+                                  "Lottery ticket", "Value Picks",
+                                  "Banker Treble", "Clean Sheet",
+                                  "Corners 10"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
 
-    def test_all_ten_approved_names_pass(self):
-        self.slips = self._slips(APPROVED_12)
+    def test_all_sixteen_approved_names_pass(self):
+        self.slips = self._slips(APPROVED_16)
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
@@ -170,13 +174,13 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Strongest 5"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 12", items["slip-build"]["evidence"])
+        self.assertIn("approved 16", items["slip-build"]["evidence"])
         self.assertIn("Strongest 5", items["slip-build"]["evidence"])
 
     def test_every_retired_name_fails(self):
         for name in RETIRED:
-            if name in ("Defensible 10", "Overnight"):
-                continue  # still approved under the new structure
+            if name in ("Overnight",):
+                continue  # still approved under strategy slips
             self.slips = self._slips([name])
             items = self.check()
             self.assertEqual(items["slip-build"]["status"], "FAIL", name)
@@ -185,7 +189,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Mystery slip"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 12", items["slip-build"]["evidence"])
+        self.assertIn("approved 16", items["slip-build"]["evidence"])
 
     def test_rerun_categories_still_allowed(self):
         self.slips = self._slips(["top_10", "top_40", "over15_3odds"])

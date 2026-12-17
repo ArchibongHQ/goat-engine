@@ -2425,6 +2425,18 @@ def _family_synthetic_leg(v, fam, line):
     selection_desc) the booker binds on, sourced_from
     "family_best_line:<family>" so the validator checks it against
     the recorded best_line, never the final selection."""
+    # A recorded best_line may omit value_edge/implied_prob (older
+    # packets); derive them from raw_prob and odds instead of
+    # crashing the whole build on a KeyError.
+    _odds = float(line["odds"])
+    _implied = _num(line.get("implied_prob"))
+    if _implied is None:
+        _implied = 100.0 / _odds
+    _edge = _num(line.get("value_edge"))
+    if _edge is None:
+        _raw = _num(line.get("raw_prob"))
+        _edge = (_raw - _implied) if _raw is not None else (
+            _num(line.get("raw_edge")) or 0.0)
     leg = {
         "eventId": v["eventId"], "home": v.get("home"),
         "away": v.get("away"), "league": v.get("league"),
@@ -2436,9 +2448,9 @@ def _family_synthetic_leg(v, fam, line):
         "raw_prob": _num(line.get("raw_prob")),
         "combined_score": _num(line.get("combined_score")) or 0,
         "confidence": _num(line.get("confidence")) or 0,
-        "value_edge": float(line["value_edge"]),
+        "value_edge": _edge,
         "raw_edge": _num(line.get("raw_edge")),
-        "implied_prob": _num(line.get("implied_prob")),
+        "implied_prob": _implied,
         "score_breakdown": line.get("score_breakdown"),
         "thin_data": bool(v.get("thin_data")),
         "early_pass_done": False, "pivoted": False,

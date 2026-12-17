@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.join(HERE, "slips_config.json")
 DEFAULT_TEMPLATE = os.path.join(HERE, "run_checklist.json")
 
-GENERATED_MARKER = ("GENERATED — do not hand-edit. Run "
+GENERATED_MARKER = ("GENERATED - do not hand-edit. Run "
                     "generate_checklist_template.py to regenerate the "
                     "slip-build item from slips_config.json.")
 GENERATED_FROM = "slips_config.json approved_slips"
@@ -85,24 +85,29 @@ def slip_build_item(display_names, caps=None):
     caps = caps or {}
     max_cap = max([caps.get(d, 40) for d in display_names] or [40])
     holders = [d for d in display_names if caps.get(d, 40) == max_cap]
-    if len(set(caps.get(d, 40) for d in display_names)) > 1:
+    # Booking ceiling is 50 legs (run_checklist slip-build); a
+    # category cap above it would raise the stated cap, never lower.
+    cap = max(50, max_cap)
+    if max_cap >= 50 and len(set(caps.get(d, 40)
+                                 for d in display_names)) > 1:
         cap_text = (f"max {max_cap} legs each "
                     f"({', '.join(holders)}; others per config)")
     else:
-        cap_text = f"max {max_cap} legs each"
+        cap_text = f"max {cap} legs each"
     return {
         "blocking": True,
         "id": "slip-build",
         "rule": "Plan §14",
         "stage": "C. Slips & booking",
         "title": (f"Slip construction: {n} categories, {cap_text}, "
-                  "one leg per match, ranked by combined score "
-                  "(3 odds by c_hat); no Agree/Modify slips, "
-                  "no All-selections slip"),
-        "verify": (f"slips.json: leg counts <={max_cap}, unique eventIds per slip, "
+                  "one leg per match, clean floor -21.8 percent, "
+                  "thin excluded from clean slips, overlap cap 3; "
+                  "no Agree/Modify slips, no All-selections slip"),
+        "verify": (f"slips.json: leg counts <={cap}, unique eventIds per slip, "
                    f"categories match the approved {n} ({names}), legs "
-                   "ranked by combined score (3 odds by c_hat — carried as "
-                   "the leg's confidence field), no banned category names."),
+                   "ranked by the category rank key in slips_config.json, "
+                   "short slips renamed to achieved odds or leg count, "
+                   "no banned category names."),
     }
 
 

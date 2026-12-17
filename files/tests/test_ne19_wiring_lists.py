@@ -51,17 +51,28 @@ def _load_staged(name):
 
 vb = _load_staged("verify_board")
 sv = _load_staged("story_validator")
-from engine import goat_verifier_rederive as rd  # staged copy wins via sys.path order
+# Repo copy wins: LIVE ahead of MODULES silently tested the live
+# tree's engine package instead of this checkout.
+sys.path.insert(0, MODULES)
+from engine import goat_verifier_rederive as rd
 
-APPROVED_13_DISPLAY = (
-    "3 odds", "Top 5", "100 odds", "1000 odds", "Lottery ticket", "20,000 odds",
-    "Defensible 10", "Match result 10", "Halves 10", "Corners 10",
-    "xG 10", "NONSENIOR", "Overnight",
+# Test-change-reason: strategy slips (17 Dec 2026) replaced the
+# approved 13 with 16 categories; the old names are retired.
+APPROVED_16_DISPLAY = (
+    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
+    "Value Picks", "Banker Treble", "Clean Sheet",
+    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 )
-APPROVED_13_NORM = (
-    "3odds", "top5", "100odds", "1000odds", "lotteryticket", "20000odds",
-    "defensible10", "matchresult10", "halves10", "corners10", "xg10",
+APPROVED_16_NORM = (
+    "steady2", "steady5", "bold10", "bold20", "long50", "long100",
+    "goalrush", "corners10", "halves10", "valuepicks",
+    "bankertreble", "cleansheet", "lotteryticket", "xg10",
     "nonsenior", "overnight",
+)
+RETIRED_STRATEGY_NORM = (
+    "3odds", "top5", "100odds", "1000odds", "20000odds",
+    "defensible10", "matchresult10",
 )
 RETIRED_22_DISPLAY = (
     "Strongest 5", "Top 3 treble", "3 odds slip", "Top 10 singles",
@@ -160,15 +171,14 @@ class TestFix1BlockedByRowShape(unittest.TestCase):
 
 
 class TestFix2VerifyBoardD12(unittest.TestCase):
-    def test_approved_list_is_exactly_the_thirteen(self):
+    def test_approved_list_is_exactly_the_sixteen(self):
         self.assertEqual(tuple(vb.APPROVED_SLIP_CATEGORIES),
-                         APPROVED_13_NORM)
+                         APPROVED_16_NORM)
 
-    def test_retired_list_holds_the_old_22_minus_carryovers(self):
-        for name in RETIRED_20_NORM:
+    def test_retired_list_holds_the_old_names(self):
+        for name in RETIRED_20_NORM + RETIRED_STRATEGY_NORM:
             self.assertIn(name, vb.RETIRED_SLIP_CATEGORIES)
-        # Carry-overs are approved, not retired.
-        self.assertNotIn("defensible10", vb.RETIRED_SLIP_CATEGORIES)
+        # Overnight carries over: approved, not retired.
         self.assertNotIn("overnight", vb.RETIRED_SLIP_CATEGORIES)
 
     def test_no_approved_22_wording_left(self):
@@ -177,61 +187,57 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
         self.assertNotIn("approved 22", src)
 
     @requires_fixture("runs_2026_12_02")
-    def test_regen_slips_get_zero_approved_name_findings(self):
+    def test_regen_slips_flag_retired_names_only(self):
+        # The 2 Dec regen board is historical: its retired names
+        # must now be findings, its carry-over names must pass.
         slips_raw, by_id = _regen_slips_and_verdicts()
         names = [s["name"] for s in slips_raw["slips"]]
-        # Slip presence is data-dependent (a slip with 0 legs is omitted):
-        # dry-run 1 had 7 slips, dry-run 2 has 9 ('3 odds' + 'Halves 10'
-        # gained legs). Pin the set, not the count: every slip name must
-        # be one of the approved 13, and the board must not be empty.
         self.assertGreater(len(names), 0)
-        self.assertLessEqual(len(names), 13)
-        for name in names:
-            self.assertIn(name, APPROVED_13_DISPLAY)
         rep = vb.check_slip_arithmetic(slips_raw, names, by_id)
-        self.assertEqual(
-            [f for f in rep["findings"] if "approved 13" in f], [])
         for name in names:
-            self.assertTrue(rep["categories"][name]["category_ok"], name)
+            self.assertEqual(
+                rep["categories"][name]["category_ok"],
+                name in APPROVED_16_DISPLAY, name)
 
     @requires_fixture("runs_2026_12_02")
     def test_each_retired_display_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         for name in RETIRED_22_DISPLAY:
-            if name in ("Defensible 10", "Overnight"):
-                continue  # carry-overs: approved, not retired
+            if name in ("Overnight",):
+                continue  # carry-over: approved, not retired
             rep = vb.check_slip_arithmetic(
                 {"slips": [{"name": name, "legs": []}]}, [name], by_id)
             self.assertTrue(
                 any("retired slip category" in f
-                    or "approved 13" in f for f in rep["findings"]),
+                    or "approved strategy" in f
+                    for f in rep["findings"]),
                 name)
             self.assertFalse(rep["categories"][name]["category_ok"], name)
 
     @requires_fixture("runs_2026_12_02")
     def test_d12_arithmetic_untouched(self):
-        # 41 legs still flagged; misranking still flagged.
+        # 51 legs flagged over the 50 cap; misranking flagged.
         _slips, by_id = _regen_slips_and_verdicts()
-        legs41 = [{"eventId": "sr:match:x%02d" % i,
-                   "combined_score": 90.0 - i} for i in range(41)]
+        legs51 = [{"eventId": "sr:match:x%02d" % i,
+                   "combined_score": 90.0 - i} for i in range(51)]
         rep = vb.check_slip_arithmetic(
-            {"slips": [{"name": "3 odds", "legs": legs41}]},
-            ["3 odds"], by_id)
-        self.assertTrue(any("41 legs" in f and "> 40" in f
+            {"slips": [{"name": "Steady 2", "legs": legs51}]},
+            ["Steady 2"], by_id)
+        self.assertTrue(any("51 legs" in f and "> 50" in f
                             for f in rep["findings"]))
         bad_rank = [{"eventId": "sr:match:a", "combined_score": 80.0},
                     {"eventId": "sr:match:b", "combined_score": 90.0}]
         rep = vb.check_slip_arithmetic(
-            {"slips": [{"name": "3 odds", "legs": bad_rank}]},
-            ["3 odds"], by_id)
+            {"slips": [{"name": "Steady 2", "legs": bad_rank}]},
+            ["Steady 2"], by_id)
         self.assertTrue(any("not ranked by score" in f
                             for f in rep["findings"]))
 
 
 class TestFix2RederiveD12(unittest.TestCase):
-    def test_approved_set_is_exactly_the_thirteen_display_names(self):
+    def test_approved_set_is_exactly_the_sixteen_display_names(self):
         self.assertEqual(rd.APPROVED_CATEGORIES,
-                         set(APPROVED_13_DISPLAY))
+                         set(APPROVED_16_DISPLAY))
 
     def test_no_approved_22_wording_left(self):
         # Phase 5: the rederive module moved into engine/.
@@ -243,42 +249,44 @@ class TestFix2RederiveD12(unittest.TestCase):
     @requires_fixture("runs_2026_12_02")
     def test_each_approved_name_passes_the_name_check(self):
         _slips, by_id = _regen_slips_and_verdicts()
-        for name in APPROVED_13_DISPLAY:
+        for name in APPROVED_16_DISPLAY:
             findings = rd.check_slip_arithmetic(name, [], by_id)
             self.assertEqual(
                 [f for f in findings if "approved" in f], [], name)
 
     @requires_fixture("runs_2026_12_02")
-    def test_regen_slips_get_zero_approved_name_findings(self):
+    def test_regen_slips_flag_retired_names_only(self):
         slips_raw, by_id = _regen_slips_and_verdicts()
-        total = 0
         for slip in slips_raw["slips"]:
             findings = rd.check_slip_arithmetic(
                 slip["name"], slip.get("legs", []), by_id)
-            total += len([f for f in findings if "approved" in f])
-        self.assertEqual(total, 0)
+            approved_findings = [f for f in findings
+                                 if "approved" in f]
+            if slip["name"] in APPROVED_16_DISPLAY:
+                self.assertEqual(approved_findings, [], slip["name"])
+            else:
+                self.assertTrue(approved_findings, slip["name"])
 
     @requires_fixture("runs_2026_12_02")
     def test_retired_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         findings = rd.check_slip_arithmetic("Strongest 5", [], by_id)
-        self.assertTrue(any("not in the approved 13" in f
+        self.assertTrue(any("not in the approved 16" in f
                             for f in findings))
 
     @requires_fixture("runs_2026_12_02")
     def test_d12_arithmetic_untouched(self):
         _slips, by_id = _regen_slips_and_verdicts()
-        legs41 = ["sr:match:x%02d" % i for i in range(41)]
-        findings = rd.check_slip_arithmetic("3 odds", legs41, by_id)
-        self.assertTrue(any("exceeds the 40-leg cap" in f
+        legs51 = ["sr:match:x%02d" % i for i in range(51)]
+        findings = rd.check_slip_arithmetic("Steady 2", legs51, by_id)
+        self.assertTrue(any("exceeds the 50-leg cap" in f
                             for f in findings))
-        # F-329: 3 odds ranks by calibrated_p, not combined score;
-        # misranked calibrated_p is still a D12 finding.
-        v = {"sr:match:a": {"calibrated_p": 80.0},
-             "sr:match:b": {"calibrated_p": 90.0}}
+        # Steady 2 ranks by confidence; misranking is a D12 finding.
+        v = {"sr:match:a": {"confidence": 80.0},
+             "sr:match:b": {"confidence": 90.0}}
         findings = rd.check_slip_arithmetic(
-            "3 odds", ["sr:match:a", "sr:match:b"], v)
-        self.assertTrue(any("not ranked by calibrated_p" in f
+            "Steady 2", ["sr:match:a", "sr:match:b"], v)
+        self.assertTrue(any("not ranked by confidence" in f
                             for f in findings))
 
 

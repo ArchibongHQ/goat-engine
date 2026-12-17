@@ -172,8 +172,16 @@ class TestCleanLbEv(unittest.TestCase):
                          frozenset({"lottery_ticket", "overnight"}))
         self.assertFalse(lp.CLEAN_CATEGORIES
                          & lp.LABEL_ONLY_CATEGORIES)
-        self.assertEqual(lp.CLEAN_CATEGORIES
-                         | lp.LABEL_ONLY_CATEGORIES, approved)
+        # Approved slips partition exactly; retired names stay in
+        # CLEAN_CATEGORIES so historical boards keep the floor.
+        self.assertEqual(
+            (lp.CLEAN_CATEGORIES & approved)
+            | lp.LABEL_ONLY_CATEGORIES, approved)
+        self.assertEqual(
+            lp.CLEAN_CATEGORIES - approved,
+            frozenset({"three_odds", "top_5", "hundred_odds",
+                       "thousand_odds", "twenty_thousand_odds",
+                       "defensible_10", "match_result_10"}))
 
     def test_slip_gate_enforces_clean_on_former_label_only(self):
         for category in self.FORMER_LABEL_ONLY:

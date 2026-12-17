@@ -1950,9 +1950,10 @@ def _parse_kickoff(text):
 # 10 Dec 2026), replacing the retired 22.
 # Display names, as they appear in slips.json.
 APPROVED_CATEGORIES = {
-    "3 odds", "Top 5", "100 odds", "1000 odds", "Lottery ticket",
-    "20,000 odds", "Defensible 10", "Match result 10", "Halves 10",
-    "Corners 10", "xG 10", "NONSENIOR", "Overnight",
+    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
+    "Value Picks", "Banker Treble", "Clean Sheet",
+    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
 # D12 ranking (F-329): each slip ranks by its slips_config rank_key,
 # not by combined score. Demanding combined-score order flagged
@@ -1961,6 +1962,9 @@ APPROVED_CATEGORIES = {
 # whose rank field is absent on any leg cannot be judged on order
 # and is skipped, never flagged.
 RANK_FIELDS = {
+    "Steady 2": ("confidence", "c_hat"),
+    "Steady 5": ("confidence", "c_hat"),
+    "Banker Treble": ("confidence", "c_hat"),
     "3 odds": ("calibrated_p", "p_model_pct"),
     "100 odds": ("story_conviction",),
     "1000 odds": ("story_conviction",),
@@ -1970,14 +1974,14 @@ RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 
 
 def check_slip_arithmetic(slip_name, legs, verdicts_by_id, booking_totals=None):
-    """D12 for one slip: leg counts <= 40, category approved, legs ranked
+    """D12 for one slip: leg counts <= 50, category approved, legs ranked
     by combined score, slip total = product of bound odds (when a booking
     total is supplied). Returns a list of finding strings (empty = AGREE)."""
     findings = []
     if slip_name not in APPROVED_CATEGORIES and slip_name not in RERUN_CATEGORIES:
-        findings.append("D12 %s: category %r is not in the approved 13" % (slip_name, slip_name))
-    if len(legs) > 40:
-        findings.append("D12 %s: %d legs exceeds the 40-leg cap" % (slip_name, len(legs)))
+        findings.append("D12 %s: category %r is not in the approved 16" % (slip_name, slip_name))
+    if len(legs) > 50:
+        findings.append("D12 %s: %d legs exceeds the 50-leg cap" % (slip_name, len(legs)))
     fields = RANK_FIELDS.get(slip_name, _DEFAULT_RANK_FIELDS)
     scores = []
     for leg in legs:

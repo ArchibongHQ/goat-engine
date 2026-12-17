@@ -241,8 +241,9 @@ class TestSettleRunWiring(unittest.TestCase):
         self.assertIs(gr["enabled"], True)
         self.assertIs(gr["shadow"], False)
         self.assertIs(gr["kill_switch"], False)
-        self.assertEqual(gr["promoted_categories"],
-                         ["three_odds", "goal_rush"])
+        # Test-change-reason: strategy slips (17 Dec 2026) retired
+        # three_odds; goals-rich promotion is Goal Rush only.
+        self.assertEqual(gr["promoted_categories"], ["goal_rush"])
 
 
 class TestNightlyHook(unittest.TestCase):

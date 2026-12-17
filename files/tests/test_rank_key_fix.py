@@ -24,7 +24,7 @@ CPLUS_CODES = {"kicked_off", "buffer", "no_markets", "srl",
 
 
 def verdict(eid, combined, *, penalty=0.0, family="btts", raw_edge=2.0,
-            kickoff="2026-12-15 01:00:00+01:00"):
+            kickoff="2027-12-15 01:00:00+01:00"):  # future: gate reads now
     return {
         "eventId": eid, "home": "H" + eid[-1], "away": "A" + eid[-1],
         "league": "Test League", "kickoff_wat": kickoff,

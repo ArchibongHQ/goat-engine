@@ -240,7 +240,10 @@ class TestD27RegisterAndMaps(unittest.TestCase):
                       src)
 
     def test_early_label_maps_carry_new_labels(self):
-        src = _read("build_early_analysis.py")
+        # Labels live in early_label_map.py (single home, imported
+        # by build_early_analysis); the driver keeps the parsers.
+        src = _read("early_label_map.py") + _read(
+            "build_early_analysis.py")
         for label in ("1H Home Team Total Over 0.5",
                       "2H Away Team Total Over 1.5",
                       "1H 1X2 Home", "2H 1X2 Draw", "1H DC 1X",

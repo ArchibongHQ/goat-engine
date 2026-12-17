@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGE = os.path.dirname(HERE)
@@ -30,9 +30,14 @@ def _write(obj, path):
         json.dump(obj, f)
 
 
+RUN_DATE = (datetime.now(timezone.utc)
+            + timedelta(days=2)).strftime("%Y-%m-%d")
+
+
 def _verdict():
     return {"eventId": "sr:match:1", "home": "Alpha", "away": "Beta",
-            "league": "Test League", "kickoff_wat": "2026-12-14T15:00",
+            "league": "Test League",
+            "kickoff_wat": RUN_DATE + "T15:00",
             "verdict": "SELECTION", "market": "1X2", "market_id": "1",
             "specifier": "", "outcome": "Home", "odds": 2.00,
             "confidence": 55.0, "implied_prob": 48.3, "value_edge": 6.7,
@@ -80,7 +85,7 @@ class TestMergeMainEvClobber(unittest.TestCase):
     def _run_merge(self, story_first):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        run_dir = os.path.join(tmp, "2026-12-14")
+        run_dir = os.path.join(tmp, RUN_DATE)
         os.makedirs(os.path.join(run_dir, "analysis_batches"))
         os.makedirs(os.path.join(run_dir, "analysis_results"))
         _write({"batch": 1, "eventIds": ["sr:match:1"]},

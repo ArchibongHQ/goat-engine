@@ -279,9 +279,9 @@ class TestNonseniorSlip(unittest.TestCase):
         self.assertNotIn("sr:match:90000003",
                          {v["eventId"] for v in out["overnight"]["legs"]})
 
-    def test_hundred_and_thousand_inherit_senior_only(self):
+    def test_long_and_lottery_inherit_senior_only(self):
         # A non-senior leg that tops the lottery pool must not reach
-        # hundred_odds / thousand_odds through it.
+        # the Long bands or Lottery through it (strategy slips).
         vs = [
             make_verdict(1, league="Premier League U21", combined=99.0),
             make_verdict(2, league="Premier League", combined=60.0),
@@ -289,25 +289,23 @@ class TestNonseniorSlip(unittest.TestCase):
             make_verdict(4, league="Premier League", combined=58.0),
         ]
         out = slip_builder.build_slips(vs, None, self.cfg)
-        for name in ("hundred_odds", "thousand_odds", "lottery_ticket",
-                     "twenty_thousand_odds"):
+        for name in ("long_50", "long_100", "lottery_ticket",
+                     "steady_2"):
             ids = {v["eventId"] for v in out[name]["legs"]}
             self.assertNotIn("sr:match:90000001", ids, name)
         self.assertIn("sr:match:90000001",
                       {v["eventId"] for v in out["nonsenior"]["legs"]})
 
-    def test_tier1_blocks_womens_club_but_not_senior(self):
+    def test_routing_blocks_womens_club_but_not_senior(self):
         # Liga MX, Women passes the competition gate (women's senior
-        # leagues are not excluded by name alone) — the routing check
-        # is what keeps it out of three_odds.
+        # leagues are not excluded by name alone); routing keeps it
+        # off every main slip, Steady 2 included.
         def board(league):
             fixtures = []
             for i, (edge, combined) in enumerate(
                     [(12.0, 99.0), (11.0, 98.0), (10.0, 97.0)]):
-                # Over 1.5 at 1.50: the Tier 1 legs clear the
-                # clean-slip lb_ev gate (15 Dec 2026, three_odds
-                # is clean like every non-Lottery slip), so this
-                # test keeps proving routing, not the lb_ev trim.
+                # Over 1.5 at 1.50 clears the clean-slip lb_ev
+                # gate, so this proves routing, not the lb_ev trim.
                 v, ev = w_fixture(i + 1, edge=edge, combined=combined,
                                   league=league, o15_odds=1.50,
                                   o15_imp=66.7)
@@ -317,12 +315,12 @@ class TestNonseniorSlip(unittest.TestCase):
             return slip_builder.build_slips(vs, None, self.cfg, events=evs)
 
         women = board("Liga MX, Women")
-        self.assertEqual(women["three_odds"]["legs"], [])
-        self.assertIn("nonsenior_routing",
-                      " ".join(women["three_odds"].get("notes") or []))
-        self.assertEqual(len(women["nonsenior"]["legs"]), 3)
+        self.assertEqual(women["steady_2"]["legs"], [])
+        self.assertEqual(
+            {k: len(v["legs"]) for k, v in women.items()
+             if v["legs"]}, {"nonsenior": 3})
         senior = board("Premier League")
-        self.assertEqual(len(senior["three_odds"]["legs"]), 3)
+        self.assertEqual(len(senior["steady_2"]["legs"]), 3)
         self.assertEqual(senior["nonsenior"]["legs"], [])
 
 
@@ -352,12 +350,12 @@ class TestEarlyPassSplit(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_nonsenior_is_thirteenth_of_fourteen_approved_slips(self):
-        # Goal Rush (4596f8b) made it 14 approved slips and pushed
-        # nonsenior to 13th in board order (overnight stays last).
+    def test_nonsenior_is_fifteenth_of_sixteen_approved_slips(self):
+        # Test-change-reason: strategy slips (17 Dec 2026) made it
+        # 16 approved slips; nonsenior is 15th, overnight last.
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 14)
-        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 12)
+        self.assertEqual(len(cfg["approved_slips"]), 16)
+        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 14)
         self.assertIn("nonsenior", cfg["approved_slips"])
         self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
         self.assertIn("nonsenior", cfg["global"]["build_order"])
