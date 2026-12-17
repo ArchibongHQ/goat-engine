@@ -125,6 +125,7 @@ paths = [
   "docs/ops/CONVERSION-MCP-STANCE.md",
   "docs/ops/INCIDENT-TABLETOP-2026-12-17.md",
   "docs/ops/OPS-PROOF-2026-12-17.md",
+  "docs/ops/OPS41-RETRY-PROOF-2026-12-17.md",
   "docs/ops/PRIVILEGED-ACTIONS.md",
   "docs/ops/SECRET-ROTATION-CALENDAR.md",
   "docs/ops/SIGNING-KEY-CUSTODY.md",
