@@ -107,6 +107,10 @@ sys.path.insert(0, os.path.expanduser("~/workspace/goals/daily-oracle-report-pip
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+try:
+    import leg_parity as _parity_mod
+except Exception:  # noqa: BLE001 - fence fails closed below
+    _parity_mod = None
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-04"  # default; see --run-dir
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
@@ -1373,6 +1377,33 @@ def main():
             # not eventId alone — a fixture in three_odds (Over 1.5
             # line) and another slip (selected pick) has two bindings.
             sel, reason, _ = bound[_leg_key(x)]
+            if sel is not None and _parity_mod is not None:
+                # Sanity fences at the bound price (Option A,
+                # 17 Dec 2026): coherence quarantine, Lottery
+                # fence, bind drift. A failing leg drops with
+                # the reason recorded; this legacy booker has
+                # no backfill, so the slip ships short.
+                _cat = name.partition("_part")[0]
+                _fence = _parity_mod.bound_admission_reason(
+                    _cat, x, float(sel["odds"]))
+                if _fence is not None:
+                    _drift, _an, _bo = _parity_mod.bind_drift(
+                        x, float(sel["odds"]))
+                    unmatched.append({
+                        "eventId": x["eventId"],
+                        "match": f"{x['home']} v {x['away']}",
+                        "market": x.get("market"),
+                        "outcome": x.get("outcome"),
+                        "market_id": x.get("market_id"),
+                        "specifier": x.get("specifier"),
+                        "reason": _fence, "stage": "bind",
+                        "analysed_odds": _an, "bound_odds": _bo,
+                        "drift_pct": (round(_drift * 100.0, 1)
+                                      if _drift is not None
+                                      else None),
+                        "analysed_kickoff_wat":
+                            x.get("kickoff_wat")})
+                    continue
             if sel is None:
                 unmatched.append({
                     "eventId": x["eventId"],

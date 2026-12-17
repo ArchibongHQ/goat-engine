@@ -1065,14 +1065,23 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                     "reason": "parity_fail", "stage": "backfill"})
                 seen_events.add(eid)
                 continue
-            if not _parity_mod.clean_lb_ok(category, cand):
+            if not _parity_mod.slip_admission_ok(category, cand):
+                _reasons = _parity_mod.admission_reasons(
+                    category, cand)
+                _reason = ("coherence_quarantine"
+                           if "coherence_quarantine" in _reasons
+                           else "lottery_fence"
+                           if category == "lottery_ticket"
+                           else "negative_lb_ev")
                 drops.append({
                     "eventId": eid, "match": f"{cand.get('home')} v "
                     f"{cand.get('away')}", "market": cand.get("market"),
                     "outcome": cand.get("outcome"),
                     "market_id": cand.get("market_id"),
                     "specifier": cand.get("specifier"),
-                    "reason": "negative_lb_ev", "stage": "backfill",
+                    "reason": _reason, "stage": "backfill",
+                    "admission_reasons": _reasons,
+                    "analysed_odds": cand.get("odds"),
                     "lb_ev": cand.get("lb_ev")})
                 seen_events.add(eid)
                 continue
@@ -1156,15 +1165,26 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 cand["parity"]["bound_odds"] = float(sel["odds"])
                 cand["parity"]["lb_ev"] = cand.get("lb_ev")
                 cand["parity"]["repriced"] = True
-            if not _parity_mod.clean_lb_ok(category, cand):
+            _drift, _analysed, _bound = _parity_mod.bind_drift(
+                cand, float(sel["odds"]))
+            _reason = _parity_mod.bound_admission_reason(
+                category, cand, float(sel["odds"]))
+            if _reason is not None:
+                _reasons = _parity_mod.admission_reasons(
+                    category, cand, odds=float(sel["odds"]))
                 drops.append({
                     "eventId": eid, "match": f"{cand.get('home')} v "
                     f"{cand.get('away')}", "market": cand.get("market"),
                     "outcome": cand.get("outcome"),
                     "market_id": cand.get("market_id"),
                     "specifier": cand.get("specifier"),
-                    "reason": "negative_lb_ev_bound",
+                    "reason": _reason,
                     "stage": "backfill", "live_odds": sel["odds"],
+                    "analysed_odds": _analysed,
+                    "bound_odds": _bound,
+                    "drift_pct": (round(_drift * 100.0, 1)
+                                  if _drift is not None else None),
+                    "admission_reasons": _reasons,
                     "lb_ev": cand.get("lb_ev")})
                 seen_events.add(eid)
                 continue
@@ -1415,7 +1435,7 @@ def backfill_pool_for_category(category, verdicts, cfg,
                 if not (leg.get("parity") or {}).get("ok"):
                     continue
             _parity_mod.ensure_lb_fields(leg)
-            if not _parity_mod.clean_lb_ok(category, leg):
+            if not _parity_mod.slip_admission_ok(category, leg):
                 continue
             if not _parity_mod.shippable_proof_ok(leg) or \
                     not _parity_mod.verdict_r25_ok(verdict):
@@ -2857,6 +2877,41 @@ def main():
                                 "not_offered_rechecked")),
                         **_drop_audit(audit),
                         "reprice": (audit or {}).get("reprice")})
+                elif _parity_mod is not None and \
+                        name not in NEVER_REBOOK and \
+                        _parity_mod.bound_admission_reason(
+                            category, leg, float(sel["odds"])) \
+                        is not None:
+                    # Sanity fences at the bound price, judged
+                    # before refill so the drop backfills instead
+                    # of shipping short after the post-backfill
+                    # gate. Reason recorded for drop_summary.
+                    _drift, _analysed, _bound = \
+                        _parity_mod.bind_drift(
+                            leg, float(sel["odds"]))
+                    original_drops.append({
+                        "eventId": leg.get("eventId"),
+                        "match": f"{leg.get('home')} v "
+                        f"{leg.get('away')}",
+                        "market": leg.get("market"),
+                        "outcome": leg.get("outcome"),
+                        "market_id": leg.get("market_id"),
+                        "specifier": leg.get("specifier"),
+                        "reason": _parity_mod
+                        .bound_admission_reason(
+                            category, leg, float(sel["odds"])),
+                        "stage": "bind", "slip": name,
+                        "analysed_odds": _analysed,
+                        "bound_odds": _bound,
+                        "drift_pct": (round(_drift * 100.0, 1)
+                                      if _drift is not None
+                                      else None),
+                        "admission_reasons": _parity_mod
+                        .admission_reasons(
+                            category, leg,
+                            odds=float(sel["odds"])),
+                        "analysed_kickoff_wat":
+                            leg.get("kickoff_wat")})
                 else:
                     current.append((leg, sel))
             info = {"added": [], "drops": [], "shortfall": None,
