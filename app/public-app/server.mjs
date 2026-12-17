@@ -379,5 +379,6 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT || 8788);
-  createApp().listen(port, '127.0.0.1', () => console.log(`GOAT AI public app (local) http://127.0.0.1:${port}`));
+  const host = process.env.HOST || '127.0.0.1';
+  createApp().listen(port, host, () => console.log(`GOAT AI public app http://${host}:${port}`));
 }

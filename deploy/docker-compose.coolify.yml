@@ -1,0 +1,20 @@
+# Coolify: create resource from this compose file, domain getdefter.app,
+# port 8788. Env values come from Coolify secrets, never this file.
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8788"
+      # Set in Coolify only: GOAT_ENV, vendor keys, database URL.
+      # Live payments stay off until entity, counsel, compliance pass.
+    expose:
+      - "8788"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8788/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
