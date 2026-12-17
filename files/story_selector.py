@@ -1737,6 +1737,10 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     _pv_n = _num(enrichment.get("previews_found"))
     feats["previews_found"] = int(_pv_n) if _pv_n is not None else len(
         feats["previews"])
+    # Stamp travels with the count (17 Dec 2026: status was dropped
+    # here, so 83/83 verdicts shipped with no preview_status).
+    feats["preview_status"] = enrichment.get("preview_status")
+    feats["preview_note"] = enrichment.get("preview_note")
     # Livescore overview (audit 14 Dec: fetched 107/107, dropped at
     # the packet adapter, selector never read it). The adapter now
     # passes the block through; form_rating feeds the
@@ -5538,6 +5542,35 @@ def v3_frequency_fallback(event, idx, pool, error, priced_ladders=None):
 
 
 # ---------------------------------------------------------------- selection
+def _stamp_preview_status(verdict, enrichment):
+    """Stamp preview_status/preview_note on a verdict, every path.
+
+    17 Dec 2026: 83/83 verdicts shipped with no preview_status. The
+    stamp lives here, on the wrapper every return path passes, not
+    deep in the inner flow early returns skip. An explicit status
+    from the preview pass wins; a recorded count or preview rows
+    prove a search happened; anything else is not attempted and
+    says so. No preview is invented."""
+    enr = enrichment if isinstance(enrichment, dict) else {}
+    if verdict.get("previews_found") is None:
+        n = _num(enr.get("previews_found"))
+        verdict["previews_found"] = int(n) if n is not None else len(
+            enr.get("previews") or [])
+    verdict["preview_status"] = enr.get("preview_status") or (
+        "searched" if (verdict.get("previews_found") or 0) > 0
+        or verdict.get("preview_titles") or enr.get("previews")
+        else "not-attempted")
+    if str(verdict["preview_status"]).startswith("not-attempted") \
+            or verdict["preview_status"] == "search-error":
+        # No search ran (or it errored): None, never 0. Zero would
+        # claim a searched absence that never happened.
+        verdict["previews_found"] = None
+    verdict["preview_note"] = enr.get("preview_note") or (
+        None if verdict["preview_status"] == "searched"
+        else "Not publicly available")
+    return verdict
+
+
 def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                    devig_hook=None, devig_method=None, fallback_fn=None,
                    m2=None, mode=None, config=None, config_path=None,
@@ -5581,7 +5614,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
         if engine_final_pick is not None:
             flag_story_disagreement(result, engine_final_pick)
             stamp_story_flags(result)
-        return result
+        return _stamp_preview_status(result, enrichment)
     except Exception as exc:  # step 9 -- fallback, never kill the run
         verdict["fallback"] = True
         verdict["fallback_error"] = "%s: %s" % (type(exc).__name__, exc)
@@ -5611,7 +5644,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                 verdict, engine_candidates, engine_final_pick)
             if engine_final_pick is not None:
                 flag_story_disagreement(verdict, engine_final_pick)
-            return verdict
+            return _stamp_preview_status(verdict, enrichment)
         except Exception as exc2:
             verdict["no_bet"] = True
             verdict["no_bet_reason_code"] = "data_void"
@@ -5630,7 +5663,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                 verdict, engine_candidates, engine_final_pick)
             if engine_final_pick is not None:
                 flag_story_disagreement(verdict, engine_final_pick)
-            return verdict
+            return _stamp_preview_status(verdict, enrichment)
 
 
 def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
@@ -7701,14 +7734,19 @@ def load_previews_file(path):
     """preview_search file -> {eventId: {"rows": [...], "count": n}}.
 
     Accepted shapes (the preview step's file, rule 16):
+      {"records": [preview_search record, ...]}    (status + count)
       {"searched_ok": {eventId: count}}            (counts only)
       {"previews": {eventId: [row, ...] | count}}
       {eventId: [row, ...] | count | {"count": n, "rows": [...]}}
     Rows are {title, source, url, summary, retrieved_at} dicts (bare
     strings become {"title": ...}). Count-only fixtures keep
     rows=[] -- the citation labels them count-only; no preview fact
-    is invented from a count. Unreadable file -> {} (the run
-    continues; previews_found stays 0 and the checklist WARNs)."""
+    is invented from a count. The preview_status stamp travels with
+    the count: a searched_ok zero is a searched zero, and a
+    not-attempted record keeps its status and note (17 Dec 2026:
+    the stamp was dropped here and 83/83 verdicts shipped without
+    one). Unreadable file -> {} (the run continues; the verdict is
+    stamped not-attempted and the checklist WARNs)."""
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
@@ -7716,9 +7754,14 @@ def load_previews_file(path):
         return {}
     if not isinstance(doc, dict):
         return {}
-    raw = {}
+    raw, searched_ids = {}, set()
+    if isinstance(doc.get("records"), list):
+        for rec in doc["records"]:
+            if isinstance(rec, dict) and rec.get("eventId"):
+                raw[rec["eventId"]] = rec
     if isinstance(doc.get("searched_ok"), dict):
         raw.update(doc["searched_ok"])
+        searched_ids = set(doc["searched_ok"])
     if isinstance(doc.get("previews"), dict):
         raw.update(doc["previews"])
     if not raw:
@@ -7726,7 +7769,7 @@ def load_previews_file(path):
                if isinstance(v, (int, float, list, dict))}
     out = {}
     for eid, val in raw.items():
-        rows, count = [], None
+        rows, count, status, note = [], None, None, None
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             count = int(val)
         elif isinstance(val, list):
@@ -7737,11 +7780,26 @@ def load_previews_file(path):
             rows = [r if isinstance(r, dict) else {"title": str(r)}
                     for r in (val.get("rows") or val.get("previews")
                               or []) if r]
-            c = val.get("count", val.get("n", val.get("found")))
-            count = int(c) if isinstance(c, (int, float)) else len(rows)
-        if count is None:
+            c = val.get("count", val.get(
+                "n", val.get("found", val.get("previews_found"))))
+            status = val.get("preview_status") or val.get("status")
+            note = val.get("preview_note") or val.get("note")
+            if str(status or "").startswith("not-attempted") \
+                    or status == "search-error":
+                # Preserve the None count: 0 would claim a searched
+                # absence that never happened.
+                count = None
+            else:
+                count = int(c) if isinstance(c, (int, float)) \
+                    else len(rows)
+        if count is None and not status:
             continue
-        out[str(eid)] = {"rows": rows, "count": count}
+        entry = {"rows": rows, "count": count}
+        if status or eid in searched_ids:
+            entry["status"] = status or "searched"
+        if note:
+            entry["note"] = note
+        out[str(eid)] = entry
     return out
 
 
@@ -7870,7 +7928,13 @@ def main(argv=None):
                 _slot = _enr_merged.setdefault(_eid, {})
                 if isinstance(_slot, dict):
                     _slot["previews"] = _pv["rows"]
-                    _slot["previews_found"] = _pv["count"]
+                    _slot["previews_found"] = (None if str(
+                        _pv.get("status") or "").startswith(
+                        "not-attempted") else _pv["count"])
+                    if _pv.get("status"):
+                        _slot["preview_status"] = _pv["status"]
+                    if _pv.get("note"):
+                        _slot["preview_note"] = _pv["note"]
             enr = _enr_merged
             _adapter_used = True
         except Exception as exc:  # adapter failure never kills the run
@@ -7886,7 +7950,13 @@ def main(argv=None):
             _slot = enr.setdefault(_eid, {})
             if isinstance(_slot, dict):
                 _slot["previews"] = _pv["rows"]
-                _slot["previews_found"] = _pv["count"]
+                _slot["previews_found"] = (None if str(
+                    _pv.get("status") or "").startswith(
+                    "not-attempted") else _pv["count"])
+                if _pv.get("status"):
+                    _slot["preview_status"] = _pv["status"]
+                if _pv.get("note"):
+                    _slot["preview_note"] = _pv["note"]
     mode = None
     if args.live and args.shadow:
         ap.error("--live and --shadow are mutually exclusive")
