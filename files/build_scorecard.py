@@ -22,6 +22,8 @@ Inputs (all read-only, all optional except the guard below):
                               before this board builds; missing reads as
                               not yet run, never as OK)
     coverage.json          acquisition shares + payload_coverage usable shares
+    scored_share.json      D-20 census: share of offered markets scored,
+                              95 percent floor, logged-only residue
     feeling_lucky_code.json   the Feeling Lucky code (authoritative; see below)
     feeling_lucky.json        built legs (code field is null pre-booking: NOT used)
     early_codes.json          fallback source for the Feeling Lucky code
@@ -760,6 +762,11 @@ def gather(run_dir, flavour):
     out["harm_source"] = harm_name if out["harm"] else None
     coverage = load_json(os.path.join(run_dir, "coverage.json"))
     out["coverage"] = coverage if isinstance(coverage, dict) and coverage else None
+    # Scored-share census (D-20): written by the morning board.
+    # Missing or corrupt stays None and renders as not available,
+    # never as meeting the floor.
+    census = load_json(os.path.join(run_dir, "scored_share.json"))
+    out["scored_share"] = census if isinstance(census, dict) and census else None
 
     return out
 
@@ -1810,6 +1817,77 @@ def section_harm_coverage(data):
     return "\n".join(out) + "\n"
 
 
+def _count(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "not recorded"
+    return str(int(value))
+
+
+def section_scored_share(data):
+    """D-20 scored-share census, from scored_share.json as written by
+    the morning board. Record only: the floor is a published target
+    with a visible flag, not a gate, and this section never changes
+    it. The below-floor flag is derived from share and floor, never
+    trusted from the file."""
+    out = ['<h2 id="scored-share">Scored share</h2>']
+    census = data.get("scored_share")
+    if not census:
+        out.append(
+            '<p class="warn"><b>Scored share: not available.</b> '
+            "scored_share.json was not in this run folder, so no "
+            "share of offered markets scored is quoted and this must "
+            "never read as meeting the floor.</p>")
+        return "\n".join(out) + "\n"
+    if census.get("unavailable"):
+        out.append(
+            '<p class="warn"><b>Scored share: unavailable.</b> '
+            f"{esc(census.get('unavailable'))} No share is quoted, "
+            "and this must never read as meeting the floor.</p>")
+        return "\n".join(out) + "\n"
+    share = census.get("scored_share")
+    floor = census.get("floor")
+    floor_ok = isinstance(floor, (int, float)) and not isinstance(floor, bool)
+    share_ok = isinstance(share, (int, float)) and not isinstance(share, bool)
+    if share_ok and floor_ok:
+        flag = ("BELOW the %s floor." % _share_pct(floor)
+                if share < floor
+                else "At or above the %s floor." % _share_pct(floor))
+        cls = "warn" if share < floor else "note"
+    else:
+        flag = "Floor standing not recorded."
+        cls = "warn"
+    without = census.get("fixtures_without_payload")
+    without_n = len(without) if isinstance(without, list) else None
+    out.append(
+        f'<p class="{cls}"><b>Scored share: '
+        f"{_share_pct(share, 1)}</b> of offered markets were scored "
+        f"({_count(census.get('markets_scored'))} of "
+        f"{_count(census.get('markets_offered'))} market entries; "
+        f"{_count(census.get('markets_logged_only'))} logged only). "
+        f"<b>{esc(flag)}</b> The floor is a published target, not a "
+        "gate: the board ships either way and the shortfall is "
+        "printed, not hidden."
+        + (f" {without_n} fixtures had no acquired payload, so "
+           "their offered markets are unknown and stay out of the "
+           "count." if without_n else "")
+        + "</p>")
+    residue = [r for r in census.get("residue") or []
+               if isinstance(r, dict)][:5]
+    if residue:
+        rows = "".join(
+            f"<tr><td>{esc(r.get('market'))}</td>"
+            f"<td>{_count(r.get('offered'))}</td>"
+            f"<td>{_count(r.get('logged_only'))}</td></tr>"
+            for r in residue)
+        out.append(
+            '<p class="meta">Biggest logged-only residue, by market '
+            "name. Logged only means offered but never priced:</p>"
+            '<div class="scroll"><table><tr><th>Market</th>'
+            "<th>Offered</th><th>Logged only</th></tr>"
+            + rows + "</table></div>")
+    return "\n".join(out) + "\n"
+
+
 def section_s10(data):
     html_out = ["<h2 id=\"pending\">Pending and what's next</h2>"]
     picks = data.get("picks") or []
@@ -1887,7 +1965,7 @@ def build(data):
 <nav><a href="#glance">At a glance</a><a href="#slips">Slips</a><a href="#fixtures">Fixtures</a>
 <a href="#families">Families</a><a href="#leagues">Leagues</a><a href="#age">Senior vs junior</a>
 <a href="#confidence">Confidence</a><a href="#clv">Closing value</a><a href="#lessons">Lessons</a>
-<a href="#harm">Harm and coverage</a>
+<a href="#harm">Harm and coverage</a><a href="#scored-share">Scored share</a>
 <a href="#pending">Pending</a></nav>
 
 <h1>GOAT AI Nightly Scorecard</h1>
@@ -1914,6 +1992,7 @@ decided legs only; pending legs are never counted as losses.</div>
 {section_s8(data, clv)}
 {section_s9(data, clv)}
 {section_harm_coverage(data)}
+{section_scored_share(data)}
 {section_s10(data)}
 <footer>
 <p><b>Profit is notional.</b> 1 unit staked per slip, for measuring only — no
