@@ -1,6 +1,6 @@
 # ADR 0002: Cloudflare Tunnel plus Access for admin
 
-Status: accepted locally, deploy gated.
+Status: approved 17 Dec 2026 (Q66). Deploy gated on hosting, not on a decision.
 Context: admin must never be public, no inbound ports on the host, solo
 operator, zero spend until launch gates.
 Decision: Cloudflare Tunnel plus Access in front of admin and origin.
