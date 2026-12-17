@@ -66,10 +66,11 @@ Exact printed sequence (each step prints PASS / FAIL / SKIP with its evidence):
                        probe-output citation, evidence doc, or command).
 
 A pre-flight temp-space check (patch A3-4) runs before steps 4-5: the
-mutant and checklist steps copy large run artifacts into the temp dir,
-and /tmp here is a 512 MB tmpfs. If less than 400 MB is free, the run
-stops with the remedy (re-run with TMPDIR on a large filesystem) instead
-of dying mid-write with ENOSPC.
+mutant and checklist steps copy large run artifacts into one resolved
+temp root, and /tmp here is a 512 MB tmpfs. If the system temp has
+less than 400 MB free, both steps fall back to a scratch folder beside
+the run folder; if neither has room, both fail closed instead of
+dying mid-write with ENOSPC (17 Dec 2026).
 
 Overall: "ACCEPTANCE: PASS" and exit 0 iff every non-advisory step passes.
 Stdlib only. No live calls. Mutant boards are synthetic test fixtures,
@@ -129,18 +130,43 @@ def evidence_has_anchor(evidence):
     return bool(evidence and EVIDENCE_ANCHOR_RE.search(evidence))
 
 
-def check_temp_space():
-    """Pre-flight for steps 4-5 (patch A3-4). Returns (ok, free_mb, dir).
-
-    tempfile.gettempdir() honours TMPDIR, so the remedy for a short /tmp
-    is to re-run with TMPDIR pointed at a large filesystem.
-    """
-    tmpdir = tempfile.gettempdir()
+def _free_mb(path):
     try:
-        free_mb = shutil.disk_usage(tmpdir).free // (1024 * 1024)
+        return shutil.disk_usage(path).free // (1024 * 1024)
     except Exception:
-        return False, 0, tmpdir
+        return 0
+
+
+def check_temp_space():
+    """Pre-flight for steps 4-5 (patch A3-4). Returns (ok, free_mb, dir)."""
+    tmpdir = tempfile.gettempdir()
+    free_mb = _free_mb(tmpdir)
     return free_mb >= MIN_TEMP_FREE_MB, free_mb, tmpdir
+
+
+def resolve_temp_root(run_dir):
+    """One temp root shared by steps 4-5. Returns (ok, free_mb, root, fell_back).
+
+    17 Dec 2026: mutant-red failed on a short /tmp (44 MB free) and
+    checklist-final then copied into the same short /tmp and died
+    ENOSPC. Now a short system temp falls back to a scratch folder
+    beside the run folder (same large filesystem, run folder itself
+    untouched). If neither has room, ok is False and both steps fail
+    closed without copying anything.
+    """
+    ok, free_mb, tmpdir = check_temp_space()
+    if ok:
+        return True, free_mb, tmpdir, False
+    fallback = os.path.join(os.path.dirname(os.path.abspath(run_dir)),
+                            ".acceptance-tmp")
+    try:
+        os.makedirs(fallback, exist_ok=True)
+    except Exception:
+        return False, free_mb, tmpdir, False
+    fb_free = _free_mb(fallback)
+    if fb_free >= MIN_TEMP_FREE_MB:
+        return True, fb_free, fallback, True
+    return False, max(free_mb, fb_free), tmpdir, False
 
 
 # ---------------------------------------------------------------- register
@@ -680,18 +706,18 @@ def main():
     # 4. mutant-red (prove the gate can go red)
     # Patch A3-4: pre-flight temp-space check — the mutant + checklist
     # steps copy ~170 MB of run artifacts into the temp dir.
-    _tmp_ok, _tmp_free, _tmp_dir = check_temp_space()
+    _tmp_ok, _tmp_free, _tmp_root, _tmp_fell_back = resolve_temp_root(run)
     if not _tmp_ok:
         results["mutant-red"] = step(
             "4/7 mutant-red", "FAIL",
-            [f"temp dir {_tmp_dir} has only {_tmp_free} MB free "
-             f"(need >= {MIN_TEMP_FREE_MB} MB)",
-             "remedy: re-run with TMPDIR pointed at a large filesystem, "
-             "e.g. TMPDIR=~/workspace/daily-runs/<date>/tmp "
-             "python3 acceptance.py ..."])
+            [f"no temp root has room: best {_tmp_free} MB free "
+             f"(need >= {MIN_TEMP_FREE_MB} MB); system temp and the "
+             "fallback beside the run folder are both short",
+             "remedy: free space, or re-run with TMPDIR pointed at a "
+             "large filesystem"])
     else:
         try:
-            with tempfile.TemporaryDirectory(prefix="acceptance_mutant_") as td:
+            with tempfile.TemporaryDirectory(prefix="acceptance_mutant_", dir=_tmp_root) as td:
                 info = build_mutant_board(verdicts_p, slips_p, td)
                 m_verdicts = os.path.join(td, "verdicts_mutant.json")
                 m_slips = os.path.join(td, "slips_mutant.json")
@@ -767,9 +793,15 @@ def main():
                 "4/7 mutant-red", "FAIL", [f"mutant construction failed: {e}"])
 
     # 5. checklist --final on a temp copy of the run folder
-    if os.path.exists(checklist):
+    if not _tmp_ok:
+        results["checklist-final"] = step(
+            "5/7 checklist-final", "FAIL",
+            [f"no temp root has room: best {_tmp_free} MB free "
+             f"(need >= {MIN_TEMP_FREE_MB} MB); not copying run "
+             "artifacts into a short temp dir"])
+    elif os.path.exists(checklist):
         try:
-            with tempfile.TemporaryDirectory(prefix="acceptance_checklist_") as td:
+            with tempfile.TemporaryDirectory(prefix="acceptance_checklist_", dir=_tmp_root) as td:
                 # Patch A3-5: run_checklist.py derives run_date from the
                 # folder basename (run_checklist.py:840) and refuses to
                 # write a manifest for a non-date basename, which made
