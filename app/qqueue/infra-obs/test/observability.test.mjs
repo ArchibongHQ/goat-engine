@@ -74,3 +74,43 @@ test("Q83 FinOps forecast, thresholds and cost per subscriber", () => {
   assert.equal(r.costPerSubscriberUsd, 0.28);
   assert.ok(r.alerts.length >= 2);
 });
+
+test("Q78 zero ids and ff version are not a trace; span times and nested secrets fail closed", () => {
+  assert.equal(parseTraceparent(`ff-${"0".repeat(32)}-${"0".repeat(16)}-01`), null);
+  assert.equal(parseTraceparent(`00-${"0".repeat(32)}-00f067aa0ba902b7-01`), null);
+  const base = { name: "x", traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7" };
+  assert.throws(() => makeSpan({ ...base, startedAtMs: 250, endedAtMs: 100 }), /endedAtMs/);
+  assert.throws(() => makeSpan({ ...base, parentSpanId: "nope" }), /parentSpanId/);
+  const span = makeSpan({ ...base, attributes: { vendor: { apiKey: "should-not-appear", region: "eu" }, sessionId: "nope" } });
+  assert.equal(span.attributes.vendor.apiKey, "[redacted]");
+  assert.equal(span.attributes.vendor.region, "eu");
+  assert.equal(span.attributes.sessionId, "[redacted]");
+});
+
+test("Q79 to Q83 bad numbers never read as healthy, under cap or met", () => {
+  const rec = { model: "m", provider: "p", inputTokens: 1, outputTokens: 1, latencyMs: 1, costUsd: 0.01, outcome: "ok" };
+  assert.throws(() => llmRecord({ ...rec, costUsd: NaN }), /costUsd/);
+  assert.throws(() => llmRecord({ ...rec, inputTokens: -1 }), /inputTokens/);
+  assert.throws(() => summariseLlm([{ ...rec, costUsd: NaN }]), /costUsd/);
+  assert.throws(() => summariseLlm([{ ...rec, costUsd: -99 }]), /costUsd/);
+  assert.throws(() => sloReport({ id: "x", target: 0.99 }, { good: 200, total: 100 }), /good/);
+  assert.throws(() => sloReport({ id: "x", target: 1.5 }, { good: 1, total: 1 }), /target/);
+  assert.throws(() => finopsReport({ host: NaN }, { dayOfMonth: 15, daysInMonth: 30 }), /host/);
+  assert.throws(() => finopsReport({ llm: -100 }, { dayOfMonth: 15, daysInMonth: 30 }), /llm/);
+  assert.throws(() => finopsReport({ typo: 10 }, { dayOfMonth: 15, daysInMonth: 30 }), /typo/);
+});
+
+test("Q81 partial status is unknown, duplicates refused; Q82 bad drill dates are due", () => {
+  const partial = buildStatus([{ id: "web", state: "operational" }]);
+  assert.equal(partial.overall, "unknown");
+  assert.equal(partial.components.find((c) => c.id === "board").state, "unknown");
+  assert.throws(() => buildStatus([
+    { id: "web", state: "operational" }, { id: "web", state: "outage" },
+  ]), /duplicate/);
+  const due = gameDaysDue(
+    { "host-loss": "2999-01-01T00:00:00Z", "board-withheld": "garbage", "vendor-outage": "2026-12-15T00:00:00Z", "restore-drill": "2026-12-15T00:00:00Z" },
+    "2026-12-16T00:00:00Z",
+  );
+  assert.deepEqual(due, ["host-loss", "board-withheld"]);
+  assert.throws(() => gameDaysDue({}, "garbage"), /now/);
+});

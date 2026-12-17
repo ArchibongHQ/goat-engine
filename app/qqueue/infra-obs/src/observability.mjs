@@ -2,23 +2,45 @@
 // game days, FinOps. Local models and evaluators; no vendor SDK, no live
 // calls, no personal data in telemetry by construction.
 
-const SECRET_KEY = /(token|secret|password|authorization|cookie|api[-_]?key)/i;
+const SECRET_KEY = /(token|secret|password|authorization|cookie|api[-_]?key|bearer|session|credential|private[-_]?key)/i;
+
+// Fail closed: NaN and negative counts compare false against every
+// limit, so a bad number used to read as healthy, met or under cap.
+function nonNeg(value, label) {
+  if (!Number.isFinite(value) || value < 0) throw new Error(`${label} must be a non-negative number`);
+  return value;
+}
+function nonNegInt(value, label) {
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${label} must be a non-negative integer`);
+  return value;
+}
 
 // Q78 tracing. W3C traceparent shape; spans redact secret-looking attrs.
 export function parseTraceparent(header) {
   const m = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/.exec(String(header ?? ""));
-  if (!m) return null;
+  // W3C: version ff is invalid and all-zero ids mean no trace.
+  if (!m || m[1] === "ff" || /^0+$/.test(m[2]) || /^0+$/.test(m[3])) return null;
   return { version: m[1], traceId: m[2], spanId: m[3], flags: m[4], sampled: (parseInt(m[4], 16) & 1) === 1 };
 }
 
 export function makeSpan({ name, traceId, spanId, parentSpanId = null, startedAtMs, endedAtMs, attributes = {}, status = "ok" }) {
-  if (!name || !/^[0-9a-f]{32}$/.test(traceId ?? "") || !/^[0-9a-f]{16}$/.test(spanId ?? "")) {
+  if (!name || !/^[0-9a-f]{32}$/.test(traceId ?? "") || /^0+$/.test(traceId ?? "")
+      || !/^[0-9a-f]{16}$/.test(spanId ?? "") || /^0+$/.test(spanId ?? "")) {
     throw new Error("span needs name, 32-hex traceId, 16-hex spanId");
   }
-  const safeAttrs = {};
-  for (const [k, v] of Object.entries(attributes)) {
-    safeAttrs[k] = SECRET_KEY.test(k) ? "[redacted]" : v;
+  if (parentSpanId != null && (!/^[0-9a-f]{16}$/.test(parentSpanId) || /^0+$/.test(parentSpanId))) {
+    throw new Error("parentSpanId must be 16-hex");
   }
+  if (startedAtMs != null) nonNeg(startedAtMs, "startedAtMs");
+  if (endedAtMs != null) nonNeg(endedAtMs, "endedAtMs");
+  if (startedAtMs != null && endedAtMs != null && endedAtMs < startedAtMs) {
+    throw new Error("endedAtMs before startedAtMs");
+  }
+  const redact = (v) => Array.isArray(v) ? v.map(redact)
+    : v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET_KEY.test(k) ? "[redacted]" : redact(x)]))
+      : v;
+  const safeAttrs = redact(attributes ?? {});
   return {
     name, traceId, spanId, parentSpanId, status,
     durationMs: endedAtMs != null && startedAtMs != null ? endedAtMs - startedAtMs : null,
@@ -34,10 +56,14 @@ export function llmRecord({ model, provider, inputTokens, outputTokens, latencyM
   }
   if (!model || !provider) throw new Error("model and provider required (pinned versions)");
   if (!["ok", "clarify", "refused", "error"].includes(outcome)) throw new Error(`bad outcome ${outcome}`);
+  nonNegInt(inputTokens, "inputTokens"); nonNegInt(outputTokens, "outputTokens");
+  nonNeg(latencyMs, "latencyMs"); nonNeg(costUsd, "costUsd");
   return { model, provider, inputTokens, outputTokens, latencyMs, costUsd, outcome, at: new Date().toISOString() };
 }
 
 export function summariseLlm(records, { dailyCostCapUsd = 5 } = {}) {
+  nonNeg(dailyCostCapUsd, "dailyCostCapUsd");
+  for (const r of records) { nonNeg(r.costUsd, "costUsd"); nonNeg(r.latencyMs, "latencyMs"); }
   const totalCost = records.reduce((s, r) => s + r.costUsd, 0);
   const errors = records.filter((r) => r.outcome === "error").length;
   const sorted = [...records].map((r) => r.latencyMs).sort((a, b) => a - b);
@@ -63,7 +89,10 @@ export const SLOS = [
 export const CONVERSION_WORDING = "typically under 30 seconds";
 
 export function sloReport(slo, { good, total }) {
+  if (!Number.isFinite(slo?.target) || slo.target <= 0 || slo.target > 1) throw new Error("target must be in (0, 1]");
+  nonNegInt(good, "good"); nonNegInt(total, "total");
   if (!(total > 0)) throw new Error("total must be positive");
+  if (good > total) throw new Error("good must not exceed total");
   const ratio = good / total;
   const budgetTotal = 1 - slo.target;
   const budgetUsed = Math.max(0, 1 - ratio);
@@ -85,15 +114,20 @@ export const EXTERNAL_MONITORS = ["synthetic-sign-in", "synthetic-fetch-report",
 export const STATUS_STATES = ["operational", "degraded", "outage", "maintenance", "unknown"];
 
 export function buildStatus(components, incidents = []) {
+  const seen = new Set();
   for (const c of components) {
     if (!STATUS_COMPONENTS.includes(c.id)) throw new Error(`unknown component ${c.id}`);
     if (!STATUS_STATES.includes(c.state)) throw new Error(`bad state ${c.state}`);
+    if (seen.has(c.id)) throw new Error(`duplicate component ${c.id}`);
+    seen.add(c.id);
   }
+  // A component nobody reported is unknown, never operational by omission.
+  const full = STATUS_COMPONENTS.map((id) => components.find((c) => c.id === id) ?? { id, state: "unknown" });
   const worst = ["outage", "degraded", "maintenance", "unknown", "operational"]
-    .find((s) => components.some((c) => c.state === s)) ?? "unknown";
+    .find((s) => full.some((c) => c.state === s)) ?? "unknown";
   return {
     overall: worst,
-    components,
+    components: full,
     incidents: incidents.filter((i) => !i.resolvedAt),
     note: "Local placeholder. History begins when real measurement begins.",
   };
@@ -135,10 +169,13 @@ export const GAME_DAYS = [
 ];
 
 export function gameDaysDue(lastRunById, nowIso) {
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) throw new Error("now time unreadable");
   return GAME_DAYS.filter((g) => {
-    const last = lastRunById[g.id];
-    if (!last) return true;
-    return (Date.parse(nowIso) - Date.parse(last)) / 86400_000 >= g.cadenceDays;
+    const lastMs = Date.parse(lastRunById[g.id] ?? "");
+    // Unreadable or future last run proves nothing: the drill is due.
+    if (!Number.isFinite(lastMs) || lastMs > nowMs) return true;
+    return (nowMs - lastMs) / 86400_000 >= g.cadenceDays;
   }).map((g) => g.id);
 }
 
@@ -148,11 +185,22 @@ export function gameDaysDue(lastRunById, nowIso) {
 export const FINOPS_CAPS_USD = { host: 20, storage: 5, llm: 30, email: 5, misc: 10 };
 
 export function finopsReport(spendUsd, { dayOfMonth, daysInMonth, caps = FINOPS_CAPS_USD, subscribers = null }) {
-  if (!(dayOfMonth >= 1 && dayOfMonth <= daysInMonth)) throw new Error("bad day of month");
+  if (!Number.isInteger(daysInMonth) || daysInMonth < 28 || daysInMonth > 31
+      || !Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > daysInMonth) {
+    throw new Error("bad day of month");
+  }
+  if (subscribers != null && (!Number.isInteger(subscribers) || subscribers <= 0)) {
+    throw new Error("subscribers must be a positive integer");
+  }
+  for (const [category, spent] of Object.entries(spendUsd ?? {})) {
+    if (!(category in caps)) throw new Error(`unknown spend category ${category}`);
+    nonNeg(spent, category);
+  }
   const rows = Object.entries(caps).map(([category, cap]) => {
+    nonNeg(cap, `${category} cap`);
     const spent = spendUsd[category] ?? 0;
     const forecast = spent * (daysInMonth / dayOfMonth);
-    const pctOfCap = cap === 0 ? Infinity : forecast / cap;
+    const pctOfCap = cap === 0 ? (forecast > 0 ? Infinity : 0) : forecast / cap;
     const alert = pctOfCap >= 1 ? "over-cap" : pctOfCap >= 0.8 ? "80-percent" : pctOfCap >= 0.5 ? "50-percent" : null;
     return { category, cap, spent, forecast: Number(forecast.toFixed(2)), pctOfCap: Number(pctOfCap.toFixed(3)), alert };
   });
