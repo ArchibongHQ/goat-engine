@@ -30,6 +30,7 @@ import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds } from './slip-tools.mjs';
+import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
@@ -696,6 +697,30 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/cancel' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(cancelPage());
+      }
+      // CP-17: trust pages, public and static. Draft legal text,
+      // labelled draft on every page. No help line is printed
+      // until a contact is verified.
+      if (path === '/api/trust' && req.method === 'GET') return json(res, 200, trustIndex());
+      if (path === '/trust' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(trustPage());
+      }
+      if (path === '/responsible-play' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(responsiblePlayPage());
+      }
+      if (path === '/terms' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(termsPage());
+      }
+      if (path === '/privacy' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(privacyPage());
+      }
+      if (path === '/refunds' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(refundsPage());
       }
       if (path === '/live-scores' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
