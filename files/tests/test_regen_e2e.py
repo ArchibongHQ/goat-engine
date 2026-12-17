@@ -321,12 +321,14 @@ class TestRegenEndToEnd(unittest.TestCase):
         # (3 @3.05, 100 @104, 1000 @1105, 20,000 @20297 on this board);
         # xG and Overnight ship empty with written reasons. Top 5 is
         # Phase-4-only and absent with flags unset.
+        # Test-change-reason: strategy slips board landed 17 Dec
+        # 2026; the regen board now carries its 16 display names.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["100 odds", "1000 odds", "20,000 odds", "3 odds",
-                    "Corners 10", "Defensible 10", "Goal Rush", "Halves 10",
-                    "Lottery ticket", "Match result 10", "NONSENIOR",
-                    "Overnight", "xG 10"]))
+            sorted(["Banker Treble", "Bold 10", "Bold 20", "Clean Sheet",
+                    "Corners 10", "Goal Rush", "Halves 10", "Long 100+",
+                    "Long 50", "Lottery ticket", "NONSENIOR", "Overnight",
+                    "Steady 2", "Steady 5", "Value Picks", "xG 10"]))
         # The checklist step ran and recorded the verifier outcome
         # (even though it then failed the run on pre-existing FAILs).
         with open(os.path.join(run_dir, "checklist.json"),
