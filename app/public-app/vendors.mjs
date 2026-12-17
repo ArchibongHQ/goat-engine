@@ -11,6 +11,11 @@ import { createHash, createHmac } from 'node:crypto';
 import { vendorStatus } from './local-services.mjs';
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
 
+// Proven live model (generateContent HTTP 200, 16 Dec 2026). Pinned in
+// code so a restart without GEMINI_MODEL cannot silently revert to a
+// model that 404s; GEMINI_MODEL still overrides.
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 // Secure Vault helper route (local testing): GEMINI_HELPER_PATH points
 // at a helper script that holds no key itself. The credential stays in
 // the vault and reaches the vendor host through the connector
@@ -253,7 +258,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       // Billing is checked by the caller before this is invoked.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
         if (env.GEMINI_HELPER_PATH) {
-          const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+          const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
           const data = await runHelper(env.GEMINI_HELPER_PATH, ['chat', model, `${system}\n\n${prompt}`], Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
           if (data.status === 200 && data.text) {
             return { ok: true, mode: 'vendor', provider: 'gemini', model: data.model || model, reply: data.text };
@@ -272,13 +277,13 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
         } else if (env.GEMINI_API_KEY) {
           try {
-            const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+            const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
             const data = await call(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
               headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
               body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }] },
             });
             const reply = data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || null;
-            if (reply) return { ok: true, mode: 'vendor', provider: 'gemini', reply };
+            if (reply) return { ok: true, mode: 'vendor', provider: 'gemini', model, reply };
             throw new Error('gemini_empty_reply');
           } catch (e) {
             const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
@@ -292,7 +297,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
             body: { model: env.DEEPSEEK_MODEL || 'deepseek-chat', messages: [{ role: 'system', content: system }, { role: 'user', content: stripPersonalData(prompt) }] },
           });
-          return { ok: true, mode: 'vendor', provider: 'deepseek', reply: data.choices?.[0]?.message?.content || null };
+          return { ok: true, mode: 'vendor', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply: data.choices?.[0]?.message?.content || null };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
         return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });
