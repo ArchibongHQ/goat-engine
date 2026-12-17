@@ -26,6 +26,10 @@ waits for entity, counsel sign-off and Paystack compliance.
 - Phone-ready check: `node deploy/phone-ready-check.mjs` proves
   health, viewport meta, charset and page weight. It does not prove
   a real phone. That needs the public URL.
+- Config shape proof: `node deploy/validate-config.mjs` checks
+  non-root user, staging default, volume, healthcheck, no public
+  admin and no secret values, with no server. A rollback manifest
+  JSON can be passed as an argument; both digests must be pinned.
 - Fresh-boot proof: `node deploy/proof-local.mjs` boots the app on a
   spare port with a temp database, registers, signs in, reads the
   board, checks chat billing gate, then restores a backup copy into

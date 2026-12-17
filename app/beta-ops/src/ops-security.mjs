@@ -402,9 +402,9 @@ export function sloEvaluate({ boardOnTimeDays = 0, totalDays = 0, webhookP95Sec 
 export function doraMetrics({ deploys = 0, days = 28, leadTimeHours = [], changeFailures = 0, restoreHours = [] } = {}) {
   const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
   return {
-    deployFrequencyPerWeek: days ? deploys / (days / 7) : 0,
+    deployFrequencyPerWeek: days > 0 ? deploys / (days / 7) : null,
     leadTimeHoursAvg: avg(leadTimeHours),
-    changeFailureRate: deploys ? changeFailures / deploys : 0,
+    changeFailureRate: deploys > 0 ? changeFailures / deploys : null,
     restoreHoursAvg: avg(restoreHours),
   };
 }
@@ -444,17 +444,26 @@ export const VENDOR_EXIT = [
 
 // --- Alerting, canaries, rollback (Q65 Q82 G) ---
 export function alertRoute(severity) {
-  return { sev1: 'page', sev2: 'message', sev3: 'digest' }[severity] || 'digest';
+  // Unknown severity pages: a paging shape must fail loud, never digest.
+  return { sev1: 'page', sev2: 'message', sev3: 'digest' }[severity] || 'page';
 }
 export function canaryCheck({ goldenSlipOk, testPaymentOk } = {}) {
   return { ok: Boolean(goldenSlipOk && testPaymentOk), goldenSlipOk: Boolean(goldenSlipOk), testPaymentOk: Boolean(testPaymentOk) };
 }
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+export function isPinnedDigest(d) {
+  return DIGEST_RE.test(String(d ?? '')) && d !== `sha256:${'0'.repeat(64)}`;
+}
 export function rollbackPlan({ currentDigest, previousDigest, flag } = {}) {
+  const problems = [];
+  if (!isPinnedDigest(currentDigest)) problems.push('current digest missing, malformed or zero placeholder');
+  if (!isPinnedDigest(previousDigest)) problems.push('previous digest missing, malformed or zero placeholder');
+  if (currentDigest && currentDigest === previousDigest) problems.push('previous digest equals current digest');
   const steps = [];
-  if (previousDigest) steps.push(`redeploy previous digest ${previousDigest}`);
+  if (isPinnedDigest(previousDigest)) steps.push(`redeploy previous digest ${previousDigest}`);
   if (flag) steps.push(`turn flag ${flag} off`);
   steps.push('restore previous good bundle');
-  return { ok: Boolean(previousDigest && currentDigest !== previousDigest), steps };
+  return { ok: problems.length === 0, problems, steps };
 }
 
 // --- OpenAPI validate, synthetic seed, small local load (Q70 Q76 Q109) ---

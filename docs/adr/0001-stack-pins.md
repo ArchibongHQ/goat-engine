@@ -1,5 +1,15 @@
 # ADR 0001: Stack pins re-verified at scaffold (P1-05)
 
+Status: accepted locally, 13 Dec 2026 (WAT). Deploy gated on hosting.
+Context: pins drift silently when ranges float, and a scaffold that
+needs an install before CI runs cannot prove itself on a clean box.
+Decision: exact pins below, no ranges, each dependency installed with
+the slice that first needs it, lockfile committed then.
+Consequences: upgrades are deliberate edits with a registry recheck.
+The scaffold stays zero-dependency, so CI is green before any install.
+Revisit trigger: a pin blocks a security patch, or workspace count
+outgrows npm workspaces.
+
 Checked against npm registry 13 Dec 2026. Exact pins, no ranges, install with
 the slice that first needs each dependency; lockfile committed then.
 

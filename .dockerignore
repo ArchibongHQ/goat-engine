@@ -1,0 +1,12 @@
+# Build context is repo root, image copies app/ only. Keep secrets,
+# run data and heavy trees out of the context sent to the builder.
+.git
+.env
+.env.*
+!.env.example
+files
+worktrees
+docs
+**/node_modules
+**/*.log
+**/*.enc

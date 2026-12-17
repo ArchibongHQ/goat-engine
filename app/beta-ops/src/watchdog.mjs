@@ -12,7 +12,9 @@ export function boardWatchdog(snapshot, { now = new Date(), maxAgeHours = 26 } =
   }
   const publishedAt = Date.parse(snapshot.publishedAt || '');
   if (!Number.isFinite(publishedAt)) problems.push('board publish time missing or unreadable');
-  else if ((new Date(now).getTime() - publishedAt) / 3_600_000 > maxAgeHours) {
+  else if (publishedAt - new Date(now).getTime() > 5 * 60_000) {
+    problems.push('board publish time is in the future');
+  } else if ((new Date(now).getTime() - publishedAt) / 3_600_000 > maxAgeHours) {
     problems.push(`board stale: older than ${maxAgeHours}h`);
   }
   const codes = Array.isArray(snapshot.codes) ? snapshot.codes : [];
