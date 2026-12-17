@@ -1,5 +1,8 @@
-# Coolify: create resource from this compose file, domain getdefter.app,
-# port 8788. Env values come from Coolify secrets, never this file.
+# Coolify: create resource from this compose file, domain
+# usedefter.app, port 8788. Env values come from Coolify secrets,
+# never this file. Full env contract: deploy/DEPLOY.md.
+# The admin UI is not in this compose file and must never get a
+# public domain. Admin access is Cloudflare Tunnel plus Access.
 services:
   web:
     build:
@@ -9,8 +12,15 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "8788"
-      # Set in Coolify only: GOAT_ENV, vendor keys, database URL.
+      GOAT_ENV: "staging"
+      GOAT_LOCAL_DB: "/data/local-db.json"
+      GOAT_PAYMENTS_STORE_PATH: "/data/payments.json"
+      GOAT_BOARD_DIR: "/data/board"
+      # Set in Coolify secrets only, names in DEPLOY.md:
+      # vendor keys, database URL, webhook secrets.
       # Live payments stay off until entity, counsel, compliance pass.
+    volumes:
+      - app-data:/data
     expose:
       - "8788"
     healthcheck:
@@ -18,3 +28,5 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+volumes:
+  app-data:

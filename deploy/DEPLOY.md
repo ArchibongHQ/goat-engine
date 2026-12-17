@@ -1,46 +1,178 @@
-# Deploy prep: Coolify, domain, phone proof
+# Deploy: Coolify on Hetzner, domain usedefter.app
 
-No spend in this prep. Live payments off, test mode only.
+Settled 17 Dec 2026. Domain usedefter.app at Cloudflare, $8.20 first
+year, $14.20 renewal, free privacy, not bought yet. Host: one Hetzner
+VPS for all projects, Docker plus Coolify, CPX22 Helsinki, 2 vCPU,
+4 GB, 80 GB, about EUR 20.39 a month with backups before VAT, inside
+the EUR 25 cap. Peter held purchase and deploy on 17 Dec 2026: hold
+everything until he says buy. Nothing in this file authorises spend.
+
+Live payments stay off. First deploy runs test mode only. Live money
+waits for entity, counsel sign-off and Paystack compliance.
+
+## What is already proven without buying
+
+- Localhost app on 8788 and admin on 8789 answer HTTP 200, health
+  returns ok true, supervisor restarts the app after a crash.
+- Production mode fails closed: with GOAT_ENV or NODE_ENV set to
+  production and any required slot missing or placeholder shaped,
+  the app refuses to start. Tested in
+  app/public-app/test/deploy-proof.test.mjs.
+- Security headers ship on every response. HSTS ships only in
+  production, where TLS ends at the edge.
+- Phone-ready check: `node deploy/phone-ready-check.mjs` proves
+  health, viewport meta, charset and page weight. It does not prove
+  a real phone. That needs the public URL.
+- Fresh-boot proof: `node deploy/proof-local.mjs` boots the app on a
+  spare port with a temp database, registers, signs in, reads the
+  board, checks chat billing gate, then restores a backup copy into
+  a second boot and compares counts.
+
+Not proven until buy day: Docker image build (this VM has no
+Docker), container on the Hetzner host, public TLS, real phone,
+webhooks from Paystack and Telegram, DNS.
+
+## Buy day, in order, one sitting
+
+Pause points are Peter steps. Jarvis drives, Peter enters codes and
+payment himself. No secret ever goes in chat.
+
+1. Cloudflare domain. Sign in to Cloudflare, pause on OTP. Register
+   usedefter.app, 1 year, no upsells. Pause at checkout total:
+   expect $8.20 first year. If the total differs, stop and ask
+   Peter. Pay, pause on bank OTP or 3D Secure. Verify: registrar
+   lock on, auto renew on, privacy on, expiry one year out.
+   Cloudflare nameservers are required, which suits the edge plan.
+2. Hetzner account. Create account with Peter real name and Nigerian
+   billing address, no VPN. Currency euro, fixed at signup. Add
+   payment method, pause on bank OTP. Identity check may appear:
+   government ID or advance payment, Peter only, prefer ID route.
+3. Hetzner server. Project defter-prod. Add SSH public key first
+   (Jarvis supplies public key text only). Create CPX22 Helsinki
+   HEL1, Ubuntu 24.04 LTS, backups on, IPv4 on, name defter-app-1.
+   Pause at monthly total: expect EUR 20.39 before VAT. If Helsinki
+   creation is blocked, try Nuremberg once at EUR 23.99 with
+   backups. If both block, stop and report. Never buy a bigger plan
+   above cap without Peter.
+4. Harden. SSH key only, password login off. Firewall: 22, 80, 443
+   only. Coolify ports 8000, 6001, 6002 never stay public. Automatic
+   security updates on, fail2ban on SSH, log rotation on. Server
+   timezone UTC, product times stay Africa/Lagos.
+5. Coolify install. Read the installer before running it. Create the
+   admin account immediately: first visitor to the registration page
+   becomes admin, so it must never sit open on a public IP. Put the
+   dashboard behind its own HTTPS hostname with a strong password,
+   then firewall the direct ports.
+6. DNS at Cloudflare. A record @ to server IPv4. AAAA @ to IPv6 if
+   the proxy listens on IPv6. CNAME www to usedefter.app. CAA record
+   limiting issuers to letsencrypt.org. Email records (SPF, DKIM,
+   DMARC) come with the Resend setup, staged. DNSSEC on. Wait for
+   propagation before asking Coolify for a certificate: .app refuses
+   plain HTTP in browsers, so certificate order matters.
+7. Deploy. New Coolify resource from deploy/docker-compose.coolify.yml,
+   domain usedefter.app, port 8788. Set env values in Coolify
+   secrets only, names in the contract below, values pasted by Peter
+   from Secure Vault or typed by Jarvis from the vault route, never
+   in repo, image or chat. GOAT_ENV stays staging for test mode.
+   Deploy, watch build logs, health check on /health must pass.
+8. Board sync. Engine stays on this VM. After the morning gate
+   passes, publish the signed bundle into the app volume at
+   /data/board (GOAT_BOARD_DIR). Withheld board publishes withheld
+   state, never yesterday codes as today. Proof: test bundle shows
+   new date within 5 minutes, bad signature refused.
+9. Admin, never public. No admin domain in Coolify. Reach admin
+   through Cloudflare Tunnel plus Access with Peter identity only.
+   Proof: admin hostname refuses anonymous access, Peter passes.
+10. Telegram. Bot token goes in Coolify secret env
+    (TELEGRAM_BOT_TOKEN). The vault bridge is VM-only and must not
+    be the VPS route. Set webhook to the public URL with the secret
+    token header, prove one update end to end.
+11. Phone proof, Peter phone. usedefter.app opens with padlock,
+    register, board loads, chat answers, Paystack test checkout and
+    verify, admin refused without Access. Screenshot each step.
+12. Rollback drill same day. Redeploy previous image digest in
+    Coolify, health passes, board still today, then roll forward.
+    Backup check: Hetzner backup exists, app volume snapshot taken,
+    restore into a spare resource once.
+
+Costs on buy day: domain $8.20 once for year one. Hetzner bills in
+arrears, hourly to monthly cap, EUR 20.39 a month with backups
+before VAT. No other spend. Vendor free tiers carry the rest until
+launch gates.
+
+## Env contract
+
+Names only. Values live in Secure Vault and Coolify secrets. The
+deploy-proof test scans the code for env reads and fails if a name
+is missing from this list.
+
+Required before GOAT_ENV flips to production (app refuses to start
+without live-shaped values): CLERK_SECRET_KEY,
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, CLERK_WEBHOOK_SECRET,
+DATABASE_URL, PAYSTACK_SECRET_KEY, NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY,
+BACHS_API_KEY, BACHS_API_URL, BACHS_WEBHOOK_SECRET, GEMINI_API_KEY,
+TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
+
+Runtime: HOST, PORT, BASE_URL, GOAT_ENV, NODE_ENV, APP_ENV,
+ENVIRONMENT, GOAT_BUILD_ID, GIT_SHA, GOAT_ALLOW_LIVE_VENDORS,
+GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED.
+
+State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR.
+
+Vendors, optional until their gate: CLERK_API_URL, PAYSTACK_API_URL,
+NEON_SQL_URL, GEMINI_API_URL, GEMINI_MODEL, GEMINI_HELPER_PATH,
+GEMINI_HELPER_TIMEOUT_MS, DEEPSEEK_API_KEY, DEEPSEEK_API_URL,
+DEEPSEEK_MODEL, TELEGRAM_API_URL, RESEND_API_KEY, RESEND_FROM,
+UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, SENTRY_DSN,
+UMAMI_URL, UMAMI_WEBSITE_ID, R2_ENDPOINT, R2_BUCKET,
+R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+
+Local and test only, never set on the VPS: GOAT_LOCAL_WEBHOOK_SECRET,
+GOAT_LOCAL_CONFIRM_SECRET, GOAT_TEST_EMAIL, PAYSTACK_HELPER_PATH,
+CHROME, CHROME_PATH, LEDGER_KEY, PROMISES_CONFIRM_SECRET.
+
+Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
+GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
+Bachs staging: BACHS_STAGED_ENABLED.
+
+Fail-closed defaults: production without every required slot does
+not boot. Live vendor calls refuse unless GOAT_ALLOW_LIVE_VENDORS=1
+is set on purpose. Simulate flag in production is a boot error.
+Telegram webhook without its secret is refused in production.
+Unknown chat tier is refused. Chat checks billing before any AI
+call, tier comes from entitlement, never from the request.
+
+## Edge checklist (Q72), prove item by item after domain
+
+DNSSEC on, CAA to letsencrypt.org, TLS 1.2 minimum, HSTS staged
+(short max-age first, raise after one clean week), Cloudflare WAF
+on, Turnstile on auth forms, origin reachable only through
+Cloudflare or tunnel, admin behind Tunnel plus Access, Coolify
+dashboard not on a public port, security headers verified on the
+public URL, not just localhost.
+
+## Backup and rollback
+
+Hetzner automatic backups: seven daily server copies, already in
+the EUR 20.39. App state lives on the app-data volume
+(local-db.json, payments.json, board). Until Neon is live, dump the
+volume daily to R2 with a scoped token. Restore drill monthly,
+dated. Rollback is the previous image digest in Coolify; state
+volume is untouched by rollback. Database backups proper (hourly
+money tables, encrypted, PITR limits stated) land with Neon.
 
 ## Localhost supervisor
 
-App died on VM restart with no supervisor. Start once per VM boot:
+Start once per VM boot:
 
     nohup scripts/localhost-supervisor.sh > /tmp/goat-localhost.log 2>&1 &
 
-It restarts the app 3 seconds after any crash, keeps local DB path,
-Gemini and Paystack test helpers wired by path, no secret values.
-
-Proof: `curl http://127.0.0.1:8788/health` returns ok true.
-Phone-ready: `node deploy/phone-ready-check.mjs` checks health,
-viewport meta, charset, page under 500 KB. Real phone proof still
-needs the public URL below, VM localhost cannot open on Peter phone.
-
-## Public deploy, Coolify
-
-1. Oracle free Frankfurt first, Peter present for card check and OTP,
-   try up to 3 days. Hetzner fallback only after that, cap 25 euro
-   per month before VAT. No paid upgrade without Peter.
-2. Install Coolify, SSH key only, firewall 80 and 443.
-3. New resource from `deploy/docker-compose.coolify.yml`, domain
-   getdefter.app, port 8788, free certificate.
-4. Secrets in Coolify environment only, never in repo or image.
-   App binds 0.0.0.0 in container through HOST env, localhost
-   default stays 127.0.0.1.
-5. Health check `/health`, rollback is previous image.
-6. Proof on Peter phone: domain opens with padlock, register,
-   board, Gemini chat, Paystack test checkout and verify.
-
-## Domain getdefter.app, purchase ready
-
-Pending Peter payment only. Checked 16 Dec 2026: Porkbun $8.75
-year one, $14.93 renewal, free WHOIS privacy, max approved $10.
-Steps when Peter approves payment: Porkbun sign in, pause on OTP
-for Peter code, buy 1 year, verify registration, registrar lock,
-auto renew on, WHOIS privacy on, DNS A record to server, then
-Coolify certificate. Do not buy defter.app or defter.ai, both taken.
+It restarts the app 3 seconds after any crash and keeps the local DB
+path and test helpers wired by path, no secret values.
 
 ## Gates that stay shut
 
 Live money, live Paystack, public beta users: entity, bank, tax,
-counsel text, Paystack compliance. Deploy proof uses test mode.
+counsel text, Paystack compliance. CAC name reservation for Defter
+Technologies Limited is not submitted; reopen when Peter is ready
+to log in, pause on OTP and payment. Deploy proof uses test mode.

@@ -142,6 +142,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   });
 
   const server = createServer(async (req, res) => {
+    // Security headers on every response. HSTS only in production,
+    // where TLS is terminated at the edge; sending it from a plain
+    // HTTP localhost would pin a broken scheme in the browser.
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
+    res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('cross-origin-opener-policy', 'same-origin');
+    if (production) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     try {
