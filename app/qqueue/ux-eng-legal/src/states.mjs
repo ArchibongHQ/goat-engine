@@ -11,6 +11,7 @@ const S={
  void_leg:["A leg in your slip was voided.","The slip settles without that leg at most bookmakers. Check your bookmaker slip."],
  postponed:["A fixture was postponed.","Do not reuse the old code as if odds are current. Wait for the refreshed board."],
  code_expired:["This code has expired.","Refresh to get current odds. Old odds are never shown as current."],
+ off_season:["Off season. Few or no fixtures are scheduled.","We ship only what is real. Thin days ship short slips, never padded, and your pass extends if we miss a day."],
  thin_fixtures:["Few fixtures today.","Thin days ship short slips. We do not pad slips to fill a quota."],
  empty:["Nothing here yet.","New items appear here as soon as they exist."],
  loading:["Loading.","This should take a few seconds on a slow connection."]};

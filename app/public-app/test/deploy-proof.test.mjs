@@ -15,7 +15,7 @@ const compose = readFileSync(join(root, 'deploy/docker-compose.coolify.yml'), 'u
 
 function envNamesInCode() {
   const names = new Set();
-  const dirs = ['app/public-app', 'app/liveproof-publicapp', 'app/payments'];
+  const dirs = ['app/public-app', 'app/liveproof-publicapp', 'app/payments', 'app/admin-ui'];
   for (const dir of dirs) {
     for (const file of readdirSync(join(root, dir))) {
       if (!/\.(mjs|js)$/.test(file)) continue;

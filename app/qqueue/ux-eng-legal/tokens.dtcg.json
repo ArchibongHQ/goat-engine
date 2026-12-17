@@ -23,6 +23,14 @@
     "onAccent": {
       "$value": "#1a1400",
       "$type": "color"
+    },
+    "danger": {
+      "$value": "#ff8a80",
+      "$type": "color"
+    },
+    "ok": {
+      "$value": "#7ee2a8",
+      "$type": "color"
     }
   },
   "touch": {
