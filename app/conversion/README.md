@@ -49,6 +49,15 @@ What is here:
   alert callback once per streak. Counts and flags only, no user
   ids, codes or legs in telemetry.
 
+- `src/pair-dashboard.js` - pair-summary dashboard surface (CP-38).
+  Turns the telemetry summary into the view an operator reads:
+  broken routes first (failure streak at the alert threshold), then
+  degraded, healthy and idle, with the success rate per pair
+  recomputed from the counts. Only whitelisted count and flag fields
+  survive, so no user id, code, leg or secret can ride in, and the
+  HTML render escapes every name it prints. Pure and offline: an
+  admin route serving it and a live alert sink are still owed.
+
 - `src/webhooks.js` - signed outbound webhooks (CP-40). Track and
   settlement events only, signed the same way the auth webhook check
   verifies: HMAC-SHA256 over id, timestamp and payload, secret in the
