@@ -4279,8 +4279,10 @@ def combined_score(leg, feats):
     edge_pts = (leg["p_stats"] - leg["p_fair"]) * 100.0
     edge = W_EDGE * edge_component(edge_pts) / 100.0
     conf_adj = max(0.0, leg["final_p"] - band_discount(leg["final_p"]))
-    confidence = W_CONF * conf_adj
     data100 = data_score_100(feats)
+    from oracle_adopt import market_anchored_cap, data_tier, corroboration_count
+    conf_adj = market_anchored_cap(conf_adj, leg.get("p_fair"), data100)
+    confidence = W_CONF * conf_adj
     data = W_DATA * data100 / 100.0
     lowvar = lowvar_score(leg["odds"], leg["final_p"])
     news = W_NEWS * news_score(feats)
@@ -4297,7 +4299,9 @@ def combined_score(leg, feats):
             "data": round(data, 2), "data_100": data100,
             "lowvar": round(lowvar, 2), "news": round(news, 2),
             "combined": round(combined, 2),
-            "corner_discount": corner_discount}
+            "corner_discount": corner_discount,
+            "data_tier": data_tier(data100),
+            "corroboration_count": corroboration_count(feats)}
 
 
 # ---------------------------------------------------------------- leg building
