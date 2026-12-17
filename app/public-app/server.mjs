@@ -64,11 +64,17 @@ const pricingPage = () => {
 export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
-  const production = validateEnv(env).mode === 'production';
+  const envMode = validateEnv(env).mode;
+  const production = envMode === 'production';
+  // Staging is public. Placeholder webhook secrets and the simulate
+  // grant are localhost only, so both close in staging too.
+  const deployed = production || envMode === 'staging';
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
-  const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime() });
+  const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
+    webhookSecret: env.PAYSTACK_SECRET_KEY
+      || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
   const challenge = createChallengeStore({ now });
   const codeHub = createCodeHub({ now: () => now().getTime() });
@@ -90,7 +96,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     // entitlement and webhook replay survive a localhost restart.
     // The Neon adapter replaces the file store at deploy, gated.
     store: env.GOAT_PAYMENTS_STORE_PATH ? createFileStore(env.GOAT_PAYMENTS_STORE_PATH) : null,
-    webhookSecret: env.PAYSTACK_SECRET_KEY || env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret',
+    webhookSecret: env.PAYSTACK_SECRET_KEY
+      || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret'),
+    bachsWebhookSecret: env.BACHS_WEBHOOK_SECRET
+      || (deployed ? null : 'local-placeholder-webhook-secret'),
+    confirmSecret: deployed ? null
+      : env.GOAT_LOCAL_CONFIRM_SECRET || 'local-placeholder-confirm-secret',
     bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
   });
   // P0: write routes take identity from the verified session only.
@@ -202,7 +213,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user) return json(res, 401, { error: 'auth_required' });
         return json(res, 200, buildOpenApi());
       }
-      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
+      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', envMode, money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       // Q84: first ten minutes. Progress from server account state.
       if (path === '/api/onboarding' && req.method === 'GET') {
         const user = auth.verify(bearer(req));
@@ -317,7 +328,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/telegram/parity' && req.method === 'GET') {
         // Bot server-to-server only. Secret from env at deploy; the
         // local placeholder secret never works in production.
-        const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (production ? null : 'local-placeholder-parity-secret');
+        const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (deployed ? null : 'local-placeholder-parity-secret');
         if (!secretMatches(req.headers['x-telegram-parity-secret'], expected)) return json(res, 401, { error: 'parity_auth_required' });
         const linked = auth.userByTelegramId(url.searchParams.get('telegramId') || '');
         if (!linked) return json(res, 404, { error: 'telegram_not_linked' });
@@ -364,9 +375,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
         // Phase out placeholders: simulate-success never exists in
-        // production, nor once a real Paystack test key is wired.
-        // Then entitlement comes from the real signed test webhook.
-        if (production || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
+        // staging or production, nor once a real Paystack test key
+        // is wired. Then entitlement comes from the signed webhook.
+        if (deployed || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.simulateProviderSuccess(body.reference);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
@@ -455,7 +466,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // spares the web. Live needs a public URL and the secret set
         // through Secure Vault; locally a test secret is used.
         if (env.GOAT_TELEGRAM_BOT_DISABLED === '1') return json(res, 503, { error: 'bot_disabled', note: 'Bot kill switch is on. The web app is unaffected.' });
-        const expected = env.GOAT_TELEGRAM_WEBHOOK_SECRET || (production ? null : 'local-placeholder-webhook-secret');
+        // Canonical name first: DEPLOY.md requires
+        // TELEGRAM_WEBHOOK_SECRET, the GOAT_ spelling is the alias.
+        const expected = env.TELEGRAM_WEBHOOK_SECRET || env.GOAT_TELEGRAM_WEBHOOK_SECRET
+          || (deployed ? null : 'local-placeholder-webhook-secret');
         if (!secretMatches(req.headers['x-telegram-bot-api-secret-token'], expected)) return json(res, 401, { error: 'bad_webhook_secret' });
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
@@ -656,7 +670,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path.startsWith('/api/billing/webhook/') && req.method === 'POST') {
         const provider = path.split('/').pop();
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const signature = req.headers['x-paystack-signature'] || req.headers['x-bachs-signature'] || '';
+        const signature = (provider === 'bachs'
+          ? req.headers['x-bachs-signature'] : req.headers['x-paystack-signature']) || '';
         const r = billing.handleWebhook(req.rawBody, signature, { provider });
         return json(res, r.ok ? 200 : 422, r);
       }

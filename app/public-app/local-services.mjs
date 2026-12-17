@@ -338,6 +338,7 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       return { ok: true, entitlementGranted: true, entitlement };
     },
     handleWebhook(rawBody, signature) {
+      if (!webhookSecret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
       const expected = Buffer.from(sign(rawBody));
       const given = Buffer.from(signature || '');
       if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false, reason: 'bad_signature', entitlementGranted: false };

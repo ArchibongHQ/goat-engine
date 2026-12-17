@@ -14,6 +14,17 @@ export function validateDeployConfig({ dockerfile = "", compose = "", dockerigno
   if (!/HEALTHCHECK[\s\S]*127\.0\.0\.1:8788\/health/.test(dockerfile)) problems.push("image healthcheck must hit 127.0.0.1:8788/health");
   if (/COPY\s+\.\s/.test(dockerfile)) problems.push("image must not copy the whole build context");
   if (!/GOAT_ENV:\s*"staging"/.test(compose)) problems.push("compose must default GOAT_ENV staging");
+  // Staging is public: local stand-ins, simulate, live keys and
+  // placeholder values must never ride into the compose file, and a
+  // second GOAT_ENV line must not override the staging default.
+  if ((compose.match(/^\s+GOAT_ENV:/gm) || []).length !== 1) problems.push("compose must set GOAT_ENV exactly once");
+  if (/GOAT_ALLOW_SIMULATE\s*:\s*["']?(1|true|yes|on)/i.test(compose)) problems.push("compose must not enable simulate in staging");
+  if (/\b(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_EMAIL|GOAT_TEST_CLERK_SESSION_ID|PAYSTACK_HELPER_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET)\s*:/.test(compose)) problems.push("compose must not carry local-only env names");
+  if (/sk_live_|pk_live_|local-placeholder/.test(compose)) problems.push("compose must not carry live keys or placeholder secrets in staging");
+  if (/^\s+privileged:\s*true/m.test(compose)) problems.push("compose must not run privileged");
+  if (/^\s+network_mode:\s*["']?host/m.test(compose)) problems.push("compose must not use host networking");
+  if (/^\s+cap_add:/m.test(compose)) problems.push("compose must not add Linux capabilities");
+  if (/^\s+-\s*\/(?!tmp\b)[^\s:]*:/m.test(compose)) problems.push("compose must not bind-mount host paths; state lives on app-data");
   if (/^\s+ports:/m.test(compose)) problems.push("compose must expose, not publish, ports; Coolify owns the edge");
   if (!/app-data:\/data/.test(compose)) problems.push("compose must mount app-data at /data");
   if (/admin/i.test(compose.replace(/#.*$/gm, ""))) problems.push("admin must never be a public compose service");

@@ -58,7 +58,7 @@ const paystackEvent = ({ id, reference, amount, currency = 'NGN', status = 'succ
 const deliverBilling = async (provider, raw, signature) => {
   const r = await fetch(`${base}/api/billing/webhook/${provider}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-paystack-signature': signature },
+    headers: { 'content-type': 'application/json', [`x-${provider}-signature`]: signature },
     body: raw,
   });
   return { status: r.status, body: await r.json() };
