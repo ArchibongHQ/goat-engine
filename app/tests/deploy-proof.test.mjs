@@ -52,10 +52,10 @@ test('health buildId falls back to GIT_SHA, then honest local-unversioned', asyn
   }
 });
 
-test('admin refuses to start without ADMIN_UI_LOCAL_PASSWORD in any mode', async () => {
+test('admin refuses to start without ADMIN_UI_LOCAL_PASSWORD_HASH in any mode', async () => {
   const admin = await import('../admin-ui/server.mjs');
   for (const env of [{}, { NODE_ENV: 'production' }, { ADMIN_UI_LOCAL_PASSWORD: '' }]) {
-    assert.throws(() => admin.createApp({ env }), /ADMIN_UI_LOCAL_PASSWORD is required/);
+    assert.throws(() => admin.createApp({ env }), /ADMIN_UI_LOCAL_PASSWORD_HASH is required/);
   }
 });
 

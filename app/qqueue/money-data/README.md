@@ -29,7 +29,7 @@ Node 22 or newer. No dependencies.
 | Q25 | Chargeback policy logic | Entitlement freezes at once, evidence checklist, second chargeback bars the account, no auto re-charge. |
 | Q26 | Second payment rail | Rail registry with fail-closed routing and fallback order. |
 | Q27 | Crypto placeholder | Registered but gated behind account plus written provider terms. |
-| Q28 | No KYC | No KYC at all at any amount. Social logins are enforced instead. |
+| Q28 | No KYC | Decision: no KYC at all, at any amount. No tiers, vendor or gate. Social logins are enforced, identity documents are not collected. |
 | Q29 | VAT placeholder | Kobo-exact VAT split once a rate is configured. Unset rate fails closed. |
 | Q30 | Email audit | Template register, suppression, hard bounce and complaint handling, consent gate, deliverability checklist. |
 | Q31 | Support audit | Category triage, SLA clocks, draft-only rule. The assistant drafts, Peter sends. |
@@ -53,7 +53,7 @@ Node 22 or newer. No dependencies.
 - Crypto enablement, pending written provider terms (Q27).
 - VAT rate and treatment for digital subscriptions, pending an accountant (Q29).
 - Sending domain DNS for SPF, DKIM and DMARC, plus warm-up (Q30).
-- Refund windows and policy wording sign-off (Q24).
+- Live money on a real rail (Q24). No refunds, credit only is decided.
 - Backup store, PITR and restore drills on a real database (Q37).
 - Retention purge job on the live database (Q38, Q39). Keep everything 2 years is decided.
 
