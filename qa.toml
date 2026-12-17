@@ -145,5 +145,8 @@ paths = [
   # Graceful shutdown proof (17 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-GRACEFUL-SHUTDOWN-PROOF-2026-12-17.md",
+  # Vendor timeout proof (17 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/DEPLOY-VENDOR-TIMEOUT-PROOF-2026-12-17.md",
 ]
 exclude = []

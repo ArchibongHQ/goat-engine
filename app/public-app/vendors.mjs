@@ -103,10 +103,21 @@ export function stripPersonalData(text = '') {
 // and owns no database adapter; without an injected client the
 // database stays a local placeholder and makes no network call, even
 // when DATABASE_URL is set.
-export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database } = {}) {
+// Every vendor call is time bounded. A hung vendor must fail
+// closed in seconds, never hold a request, a checkout or the
+// graceful drain open. Budgets: 10s default, 5s for the rate
+// limiter and error capture on the request path, 15s for object
+// storage, 60s for model generation (the helper route allows
+// 70s). vendorTimeoutMs replaces every budget; it is the test
+// seam, production passes nothing.
+const VENDOR_TIMEOUT_MS = { default: 10000, cache: 5000, errors: 5000, storage: 15000, ai: 60000 };
+
+export function createVendorClients({ env = process.env, fetchImpl = globalThis.fetch, database, vendorTimeoutMs } = {}) {
+  const budget = (kind) => (Number.isFinite(vendorTimeoutMs) && vendorTimeoutMs > 0
+    ? vendorTimeoutMs : VENDOR_TIMEOUT_MS[kind] ?? VENDOR_TIMEOUT_MS.default);
   const outbox = { emails: [], events: [], errors: [], objects: [], ai: [] };
-  const call = async (url, { method = 'POST', headers = {}, body } = {}) => {
-    const res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const call = async (url, { method = 'POST', headers = {}, body, timeoutKind = 'default' } = {}) => {
+    const res = await fetchImpl(url, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(budget(timeoutKind)) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`vendor_http_${res.status}`);
     return data;
@@ -277,7 +288,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers, body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
           const count = Number(data[0]?.result);
           if (!Number.isFinite(count) || count < 1) throw new Error('upstash_bad_reply');
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
@@ -300,12 +311,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
         try {
-          const data = await call(`${base}/pipeline`, { headers,
+          const data = await call(`${base}/pipeline`, { headers, timeoutKind: 'cache',
             body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
           const count = Number(data[0]?.result);
           if (!Number.isFinite(count) || count < amount) throw new Error('upstash_bad_reply');
           if (count > limit) {
-            await call(`${base}/pipeline`, { headers, body: [['DECRBY', key, String(amount)]] });
+            await call(`${base}/pipeline`, { headers, timeoutKind: 'cache', body: [['DECRBY', key, String(amount)]] });
             return { ok: true, mode: 'vendor', allowed: false, remaining: Math.max(0, limit - (count - amount)) };
           }
           return { ok: true, mode: 'vendor', allowed: true, remaining: limit - count };
@@ -335,6 +346,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             method: 'POST',
             headers: { 'content-type': 'application/x-sentry-envelope', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${dsn.username}` },
             body: `${JSON.stringify({ sent_at: new Date().toISOString() })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify({ message, extra: clean(context) })}`,
+            signal: AbortSignal.timeout(budget('errors')),
           });
           if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
         } catch {
@@ -365,7 +377,8 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return fetchImpl(`https://${host}${path}`, { method,
           headers: { 'content-type': contentType, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate,
             authorization: `AWS4-HMAC-SHA256 Credential=${env.R2_ACCESS_KEY_ID}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${signature}` },
-          body: method === 'PUT' ? String(body) : undefined });
+          body: method === 'PUT' ? String(body) : undefined,
+          signal: AbortSignal.timeout(budget('storage')) });
       },
       _keyOk(key) {
         return typeof key === 'string' && key.length > 0 && !key.startsWith('/')
@@ -463,6 +476,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           try {
             const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
             const data = await call(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+              timeoutKind: 'ai',
               headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
               body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }] },
             });
@@ -478,6 +492,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         }
         if (env.DEEPSEEK_API_KEY) {
           const data = await call('https://api.deepseek.com/chat/completions', {
+            timeoutKind: 'ai',
             headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
             body: { model: env.DEEPSEEK_MODEL || 'deepseek-chat', messages: [{ role: 'system', content: stripPersonalData(system) }, { role: 'user', content: stripPersonalData(prompt) }] },
           });
