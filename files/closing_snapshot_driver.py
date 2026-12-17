@@ -129,10 +129,17 @@ RETRY_WINDOW_MAX = 15.0
 RETRY_WINDOW_LABEL = "T-5..15"
 RETRY_SOURCE = "bookie:close:t10_retry"
 # The retry queue is small (missed fixtures only) and shares the
-# .t30m.lock with the T-30 driver, so its fetch budget is shorter
-# than the T-30 tick's 240s: 180s leaves the write margin and frees
-# the lock sooner. A fetch landing after kickoff is dropped anyway.
-RETRY_TICK_DEADLINE_S = 180.0
+# .t30m.lock with the T-30 driver. Its cron slot starts at
+# xx:x3:55 and the next T-30 snapshot starts at xx:x5:10, 75s
+# later, so the fetch deadline is 60s: a longer budget would hold
+# the shared lock into the T-30 slot and starve that tick (it
+# skips when the lock is held), while 60s leaves about 15s for the
+# final write (measured 4-9s) and the summary inside the slot.
+# Load and dedup time counts against the 60s, since the deadline
+# anchors at tick start. A fetch landing after kickoff is dropped
+# anyway, and a fixture the deadline cuts is named missed for the
+# next tick.
+RETRY_TICK_DEADLINE_S = 60.0
 # Shared with t30m_snapshot_driver.py: every writer of
 # closing_prices.json in a run folder holds this lock for the whole
 # read-modify-write tick (M2, security review 2 Dec 2026 — the plain
@@ -439,7 +446,7 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         fetch=None, deadline=None, checkpoint_every=CHECKPOINT_EVERY_N,
         breaker=None, out_path=None, fixtures_paths=None, tick_summary=None,
         pace_seconds=0.0, sleep=None, booking_check=None,
-        retry_only=False, monotonic=None):
+        retry_only=False, monotonic=None, tick_start=None):
     """One snapshot tick. Returns (prices_doc, n_events, n_entries,
     n_absorbed).
 
@@ -495,11 +502,23 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     booking yield defers all but a shipped selection inside
     BOOKING_YIELD_URGENT_MIN of kickoff. monotonic is injectable for
     tests; it only measures elapsed tick time for the retry stamp.
+    The elapsed anchor is tick_start when main() passes it (captured
+    with now, before the lock), else run() entry: either way it sits
+    BEFORE the verdict, fixture and prices load and the dedup scan,
+    so load time counts in both the retrieved_at stamp and the
+    effective minutes to kickoff. Anchoring after the load (the
+    PR #544 review finding) stamped closes earlier than the fetch
+    really happened and overstated the minutes left.
     breaker is the shared per-tick C1 RateLimitBreaker; None creates
     a fresh one per run() call. out_path overrides the default
     <run-dir>/closing_prices.json (main() passes its --out so the
     checkpoint sits next to the doc it protects).
     """
+    # Anchor first, before any load: see the docstring. now is the
+    # wall time at tick_start, so now + (mono() - run_start_mono)
+    # is the honest current time whenever it is read.
+    mono = monotonic or time.monotonic
+    run_start_mono = tick_start if tick_start is not None else mono()
     date = os.path.basename(os.path.normpath(run_dir))
     if out_path is None:
         out_path = os.path.join(run_dir, "closing_prices.json")
@@ -620,8 +639,6 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
               f"write took {took:.1f}s) -> {checkpoint_path}")
 
     deadline_hit = False
-    mono = monotonic or time.monotonic
-    run_start_mono = mono()
     captured_events = set()
     deferred_booking = []
     if sleep is None:
@@ -734,15 +751,17 @@ def main(argv=None):
         args.window_min = RETRY_WINDOW_MIN if args.retry_missed else DEFAULT_WINDOW_MIN
     if args.window_max is None:
         args.window_max = RETRY_WINDOW_MAX if args.retry_missed else DEFAULT_WINDOW_MAX
-    # F1: the tick clock starts here; the fetch loop shares one deadline
-    # (start + 240s, closing_odds.TICK_DEADLINE_S) so a sustained 19411
-    # cannot eat the 300s cron window.
-    tick_start = time.monotonic()
-
     verdicts_path = args.verdicts or os.path.join(args.run_dir, "verdicts.json")
     out_path = args.out or os.path.join(args.run_dir, "closing_prices.json")
     # A missing main board is handled inside load_verdicts (empty list +
     # extras); with no board and no extras there is simply nothing due.
+    # F1: the tick clock starts here, captured with now so the pair
+    # stays honest: run() reads now + elapsed as the current time,
+    # and the fetch loop shares one deadline (start + 240s,
+    # closing_odds.TICK_DEADLINE_S; start + 60s for the retry queue)
+    # so a sustained 19411 cannot eat the cron window. tick_start is
+    # passed into run() so lock, load and dedup time all count.
+    tick_start = time.monotonic()
     now = (datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now
            else datetime.now(timezone.utc))
     if now.tzinfo is None:
@@ -782,7 +801,7 @@ def main(argv=None):
             fixtures_paths=fixtures_paths if fixtures_paths else None,
             tick_summary=tick_summary,
             booking_check=lambda: co_mod.booking_active(args.run_dir),
-            retry_only=args.retry_missed,
+            retry_only=args.retry_missed, tick_start=tick_start,
             **({"pace_seconds": args.pace_seconds} if args.pace_seconds else {}))
         summary = (f"{'retry driver' if args.retry_missed else 'snapshot driver'}: "
                    f"{n_entries} entries for {n_events} events "

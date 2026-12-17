@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES_DIR = os.path.dirname(HERE)
@@ -124,6 +125,12 @@ class TestRetryWindow(RetryCase):
         # kickoff. 10 min wide at a 5 min cadence gives two ticks.
         self.assertEqual(drv.RETRY_WINDOW_MIN, 5.0)
         self.assertEqual(drv.RETRY_WINDOW_MAX, 15.0)
+        # 60s, not 180s: the tick starts at xx:x3:55 and the T-30
+        # snapshot starts at xx:x5:10, 75s later. A 180s deadline
+        # would hold the shared tick lock into the T-30 slot and
+        # starve it; 60s leaves the final write its margin inside
+        # the offset slot.
+        self.assertEqual(drv.RETRY_TICK_DEADLINE_S, 60.0)
 
     def test_boundaries(self):
         fixtures = [_fixture("at5", 5), _fixture("at10", 10),
@@ -250,6 +257,70 @@ class TestRetryCapture(RetryCase):
         self.assertEqual(tick["breaker_skipped"], 1)
         self.assertEqual(tick["missed_event_ids"], ["a"])
 
+    def _dedup_advancing_clock(self, clock, seconds):
+        # The dedup scan reads both artifacts (the prices doc alone
+        # is ~90 MB by end of day), so it can take real time. Advance
+        # the fake monotonic clock inside it, then run the real scan.
+        real = drv.sweep_summary.captured_close_events
+
+        def slow_dedup(*args, **kw):
+            clock[0] += seconds
+            return real(*args, **kw)
+
+        return mock.patch.object(drv.sweep_summary,
+                                 "captured_close_events", slow_dedup)
+
+    def test_load_and_dedup_time_counts_in_retrieved_at(self):
+        # Reviewer, PR #544: the monotonic anchor sat after load and
+        # dedup, so that time vanished and retrieved_at was stamped
+        # earlier than the fetch really happened. Two minutes spent
+        # in dedup must show up in the stamp.
+        self._write([], [_fixture("missed", 10)])
+        clock = [1000.0]
+        with self._dedup_advancing_clock(clock, 120.0):
+            doc, _n, n_entries, _tick = self._run_retry(
+                monotonic=lambda: clock[0])
+        self.assertEqual(n_entries, 3)
+        for entry in doc["prices"]["missed"]:
+            self.assertEqual(entry["retrieved_at"], _iso(2))
+
+    def test_load_and_dedup_time_counts_in_effective_mins(self):
+        # Same anchor, other consumer: a shipped selection 6.5 min
+        # out is outside the 6 min booking-yield override at tick
+        # start, but 60s of dedup puts it at 5.5 min, inside the
+        # override, so it must fetch despite the booking yield.
+        self._write([_selection("shipped", 6.5)],
+                    [_fixture("shipped", 6.5)])
+        clock = [1000.0]
+        with self._dedup_advancing_clock(clock, 60.0):
+            self._run_retry(monotonic=lambda: clock[0],
+                            booking_check=lambda: True)
+        self.assertEqual(self.fetched, ["shipped"])
+
+    def test_kickoff_passing_during_dedup_writes_nothing(self):
+        # 5.5 min out at tick start, 6 min spent in dedup: kickoff
+        # has passed, so no fetch and no backdated close.
+        self._write([], [_fixture("missed", 5.5)])
+        clock = [1000.0]
+        with self._dedup_advancing_clock(clock, 360.0):
+            doc, _n, n_entries, tick = self._run_retry(
+                monotonic=lambda: clock[0])
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(n_entries, 0)
+        self.assertNotIn("missed", doc["prices"])
+        self.assertEqual(tick["missed_event_ids"], ["missed"])
+
+    def test_tick_start_anchor_counts_time_before_run(self):
+        # main() captures now and tick_start together, before the
+        # lock and the load, and passes tick_start in: time spent
+        # before run() entry counts too.
+        self._write([], [_fixture("missed", 10)])
+        doc, _n, n_entries, _tick = self._run_retry(
+            monotonic=lambda: 1120.0, tick_start=1000.0)
+        self.assertEqual(n_entries, 3)
+        for entry in doc["prices"]["missed"]:
+            self.assertEqual(entry["retrieved_at"], _iso(2))
+
     def test_booking_yield_with_urgent_shipped_override(self):
         # Booking holds the shared rate budget: plain fixtures defer,
         # a shipped selection inside 6 min fetches anyway (the T-20
@@ -316,6 +387,7 @@ class TestRetryCron(unittest.TestCase):
         self.assertIn("at: 2026-12-17T12:03:55", frontmatter)
         self.assertIn("--retry-missed", text)
         self.assertIn("--pace-seconds 1", text)
+        self.assertIn("60 second tick deadline", text)
         self.assertIn("Never book, never send, never deliver", text)
 
 
