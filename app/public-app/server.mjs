@@ -130,6 +130,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // sight of the exact request. The call site passes no enqueue
   // time, so a body clock or a pre-warmed different message cannot
   // skip the JJC 60s or Obong Owo 10s delay.
+  // Q47: auth and money routes reject unknown fields outright, so a
+  // smuggled tier, role, amount or entitlement field can never be
+  // silently carried into a handler that later trusts the body.
+  const unknownFields = (body, allowed) =>
+    Object.keys(body).filter((k) => !allowed.includes(k));
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -216,11 +221,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/auth/register' && req.method === 'POST') {
         if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['email', 'password', 'ageDeclared18', 'legalVersion']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = auth.register(body); if (r.ok) { try { await vendors.email.send({ to: r.user.email, subject: 'Welcome to GOAT AI', text: 'Your local beta account is ready.' }); } catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); } } return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
         if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['email', 'password']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = auth.login(body); return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
       }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
@@ -275,6 +284,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // always sends it.
         if (body.country !== undefined && !countryGate({ country: body.country }).allowed)
           return json(res, 422, { error: 'country_blocked', reason: countryGate({ country: body.country }).reason });
+        const extra = unknownFields(body, ['tier', 'days', 'provider', 'country']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
         if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
           const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });
@@ -588,6 +599,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
           if (body.country !== undefined && !countryGate({ country: body.country }).allowed)
             return json(res, 422, { error: 'country_blocked', reason: countryGate({ country: body.country }).reason });
+          const extra = unknownFields(body, ['tier', 'days', 'provider', 'country', 'fx']);
+          if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
           const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx });
           return json(res, r.ok ? 201 : 422, r);
         }
