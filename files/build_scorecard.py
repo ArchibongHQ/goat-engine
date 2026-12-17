@@ -18,6 +18,10 @@ Inputs (all read-only, all optional except the guard below):
     fixtures.json      full fixture list (for the "no verdict" box)
     events.json        acquired fixture set (second check for the "no verdict" box)
     results.json       final scores / missing-result reasons (S10 notes)
+    goals_rich_harm_<date>.json  paired harm monitor report (settled nightly
+                              before this board builds; missing reads as
+                              not yet run, never as OK)
+    coverage.json          acquisition shares + payload_coverage usable shares
     feeling_lucky_code.json   the Feeling Lucky code (authoritative; see below)
     feeling_lucky.json        built legs (code field is null pre-booking: NOT used)
     early_codes.json          fallback source for the Feeling Lucky code
@@ -745,6 +749,17 @@ def gather(run_dir, flavour):
             events_ids = None
     out["events_ids"] = events_ids
     out["events_gap"] = sorted(events_ids - verdict_ids) if events_ids is not None else None
+
+    # Goals-rich harm + coverage: written before this board builds
+    # (nightly paired settlement, acquisition). Missing or corrupt
+    # stays None and renders as not yet run, never as OK.
+    harm, harm_name = load_json_any(
+        run_dir, (f"goals_rich_harm_{date_iso}.json",
+                  "goals_rich_harm.json"))
+    out["harm"] = harm if isinstance(harm, dict) and harm else None
+    out["harm_source"] = harm_name if out["harm"] else None
+    coverage = load_json(os.path.join(run_dir, "coverage.json"))
+    out["coverage"] = coverage if isinstance(coverage, dict) and coverage else None
 
     return out
 
@@ -1694,6 +1709,107 @@ def section_s9(data, clv):
     return "\n".join(html_out) + "\n"
 
 
+def _share_pct(value, digits=0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "not recorded"
+    return f"{100 * value:.{digits}f}%"
+
+
+def _num(value, digits=4):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "not recorded"
+    return f"{value:.{digits}f}"
+
+
+def section_harm_coverage(data):
+    """Goals-rich harm status and usable coverage, from the files the
+    nightly settlement and acquisition already write. Record only:
+    this section never flips the kill switch and never pools
+    reconstructed rows into the harm verdict."""
+    out = ['<h2 id="harm">Goals-rich harm and coverage</h2>']
+    harm = data.get("harm")
+    if not harm:
+        out.append(
+            '<p class="warn"><b>Goals-rich harm: not yet run.</b> No '
+            "goals_rich_harm report was in this run folder, so the "
+            "status is INSUFFICIENT / not yet run and must never read "
+            "as OK. The monitor pools live paired with/without units "
+            "on three_odds and goal_rush and flags HARM the same day; "
+            "it never flips the kill switch itself.</p>")
+    else:
+        primary = harm.get("primary_pooled") or {}
+        status = str(harm.get("status") or primary.get("status")
+                     or "not recorded")
+        n = harm.get("n_live_paired_units", primary.get("n"))
+        cls = "warn" if status == "HARM" else "note"
+        by_cat = harm.get("by_category") or {}
+        cat_txt = "; ".join(
+            "%s: %s (n=%s)" % (esc(c), esc((by_cat[c] or {}).get(
+                "status", "not recorded")),
+                esc((by_cat[c] or {}).get("n", "not recorded")))
+            for c in sorted(by_cat) if isinstance(by_cat[c], dict))
+        out.append(
+            f'<p class="{cls}"><b>Goals-rich harm: {esc(status)}</b> '
+            f"({esc(data.get('harm_source'))}): {esc(n)}/30 live paired "
+            f"units, mean paired diff {_num(primary.get('mean_diff_per_unit'))}"
+            f"/unit, confidence sequence [{_num(primary.get('cs_lo'))}, "
+            f"{_num(primary.get('cs_hi'))}], scored days "
+            f"{esc(harm.get('scored_days', 'not recorded'))}, kill switch "
+            f"currently {esc(harm.get('kill_switch_current', 'not recorded'))}."
+            + (f" {cat_txt}." if cat_txt else "")
+            + f" {esc(harm.get('n_reconstructed_paired_units', 0))} "
+            "reconstructed paired units are labelled and excluded from "
+            "the verdict and the 30-unit gate; "
+            f"{esc(harm.get('n_quarantined_synthetic', 0))} synthetic "
+            "rows quarantined. "
+            f"{esc(harm.get('recommendation') or '')}</p>")
+    coverage = data.get("coverage")
+    if not coverage:
+        out.append(
+            '<p class="note"><b>Coverage: not available.</b> '
+            "coverage.json was not in this run folder, so no "
+            "acquisition or usable payload share is quoted.</p>")
+    else:
+        out.append(
+            "<p><b>Coverage</b> (coverage.json): odds "
+            f"{_share_pct(coverage.get('odds_present_share'))}, stats "
+            f"{_share_pct(coverage.get('stats_present_share'))}, xG "
+            f"{_share_pct(coverage.get('xg_share'), 1)}, weather "
+            f"{_share_pct(coverage.get('weather_share'))}, Elo "
+            f"{_share_pct(coverage.get('elo_share'))}, "
+            f"{esc(coverage.get('leagues_total', 'not recorded'))} "
+            "leagues.</p>")
+        payload = coverage.get("payload_coverage")
+        if isinstance(payload, dict) and payload:
+            worst = sorted(
+                ((fam, row) for fam, row in payload.items()
+                 if isinstance(row, dict)),
+                key=lambda kv: kv[1].get("nonempty_share")
+                if isinstance(kv[1].get("nonempty_share"), (int, float))
+                else 1.0)[:3]
+            rows = "".join(
+                f"<tr><td>{esc(fam)}</td>"
+                f"<td>{esc(row.get('nonempty', 'not recorded'))}/"
+                f"{esc(row.get('total', 'not recorded'))}</td>"
+                f"<td>{_share_pct(row.get('nonempty_share'), 1)}</td>"
+                f"<td>{esc(row.get('empty_shell', 'not recorded'))}</td></tr>"
+                for fam, row in worst)
+            out.append(
+                "<p class=\"meta\">Usable payload share counts payloads "
+                "that carry the section analysis reads. Present-file "
+                "counts overstate usable coverage, so the three weakest "
+                "families are named:</p>"
+                "<div class=\"scroll\"><table><tr><th>Family</th>"
+                "<th>Non-empty</th><th>Usable share</th>"
+                "<th>Empty shells</th></tr>" + rows + "</table></div>")
+        else:
+            out.append(
+                '<p class="note">Payload coverage unavailable: '
+                "coverage.json carries no payload_coverage, so "
+                "present-file shares may overstate usable coverage.</p>")
+    return "\n".join(out) + "\n"
+
+
 def section_s10(data):
     html_out = ["<h2 id=\"pending\">Pending and what's next</h2>"]
     picks = data.get("picks") or []
@@ -1771,6 +1887,7 @@ def build(data):
 <nav><a href="#glance">At a glance</a><a href="#slips">Slips</a><a href="#fixtures">Fixtures</a>
 <a href="#families">Families</a><a href="#leagues">Leagues</a><a href="#age">Senior vs junior</a>
 <a href="#confidence">Confidence</a><a href="#clv">Closing value</a><a href="#lessons">Lessons</a>
+<a href="#harm">Harm and coverage</a>
 <a href="#pending">Pending</a></nav>
 
 <h1>GOAT AI Nightly Scorecard</h1>
@@ -1796,6 +1913,7 @@ decided legs only; pending legs are never counted as losses.</div>
 {section_s7(data)}
 {section_s8(data, clv)}
 {section_s9(data, clv)}
+{section_harm_coverage(data)}
 {section_s10(data)}
 <footer>
 <p><b>Profit is notional.</b> 1 unit staked per slip, for measuring only — no
