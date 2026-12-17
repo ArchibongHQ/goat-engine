@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Rebook proof refresh: checklist fingerprint + bundle commitment.
+
+17 Dec 2026 defect: a lottery rebook changed slips.json after the
+checklist ran, so the checklist fingerprint no longer matched the
+shipped slips, and the bundle ledger latest entry stayed the morning
+board (77 picks) while the revised board shipped 74 selections.
+Delivery gates read checklist items only, so the stale proof passed.
+
+Rule: after any rebook, before delivery, the proof records must
+describe the board being shipped. ``ensure_current`` verifies the
+checklist fingerprint against verdicts.json/slips.json and the
+ledger latest commitment against the current selections; on any
+mismatch it re-commits the bundle (superseding visibly in the hash
+chain) and re-runs the checklist, then verifies again. Anything
+still stale is returned as problems and delivery withholds.
+
+CLI (manual rebook path):
+    python3 rebook_commit.py --run-dir <run folder> [--date YYYY-MM-DD]
+    python3 rebook_commit.py --run-dir <run folder> --check-only
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _date(run_dir, date=None):
+    if date:
+        return date
+    base = os.path.basename(os.path.normpath(run_dir))
+    return base if re.fullmatch(r"\d{4}-\d{2}-\d{2}", base) else None
+
+
+def _verdicts(run_dir):
+    path = os.path.join(run_dir, "verdicts.json")
+    if not os.path.exists(path):
+        return None
+    doc = _load(path)
+    return doc["verdicts"] if isinstance(doc, dict) else doc
+
+
+def verify(run_dir, date=None):
+    """Problems where proof records do not describe the current board.
+
+    Empty when current, and empty when no board artifacts exist yet
+    (the checklist-absent delivery gate owns that refusal)."""
+    date = _date(run_dir, date)
+    problems = []
+    # A full board (verdicts + slips) must carry both proofs; a
+    # partial folder is an early or notice send and the existing
+    # checklist gate owns that refusal.
+    full_board = all(os.path.exists(os.path.join(run_dir, name))
+                     for name in ("verdicts.json", "slips.json"))
+    checklist_path = os.path.join(run_dir, "checklist.json")
+    if os.path.exists(checklist_path):
+        try:
+            fp = _load(checklist_path).get("board_fingerprint") or {}
+        except (OSError, ValueError) as e:
+            return ["checklist.json unreadable (%s)" % e]
+        for key in ("verdicts", "slips"):
+            entry = fp.get(key) or {}
+            fname = entry.get("file")
+            if not fname or os.path.basename(fname) != fname:
+                # No fingerprint for a board file that exists proves
+                # nothing about it; that is stale, never a pass.
+                if full_board:
+                    problems.append(
+                        "checklist fingerprint has no %s entry; "
+                        "re-run the checklist on the current board" % key)
+                continue
+            path = os.path.join(run_dir, fname)
+            if not os.path.exists(path):
+                problems.append("%s missing, checklist fingerprint "
+                                "unverifiable" % fname)
+            elif entry.get("sha256") != _sha256(path):
+                problems.append(
+                    "%s changed after the checklist ran (rebook?); "
+                    "checklist fingerprint is stale" % fname)
+    ledger_path = os.path.join(run_dir, "bundle_ledger.jsonl")
+    if date:
+        verdicts = _verdicts(run_dir)
+        if (verdicts is not None and full_board
+                and not os.path.exists(ledger_path)):
+            # A shipped board with no commitment at all has no
+            # ledger proof; refresh commits it, never pass silently.
+            problems.append("bundle ledger absent; no commitment for "
+                            "the current board")
+        elif verdicts is not None and os.path.exists(ledger_path):
+            import daily_bundle_ledger as ledger
+            import p0_live
+            try:
+                entries = ledger.load_entries(ledger_path)
+            except ValueError as e:
+                return problems + ["bundle ledger unreadable (%s)" % e]
+            problems += ["bundle ledger chain: " + p
+                         for p in ledger.verify_chain(entries)]
+            bundle = p0_live.board_bundle(verdicts, date)
+            latest = ledger.latest(entries, ledger.COMMITMENT, date)
+            if latest is None:
+                problems.append("bundle ledger has no commitment for %s"
+                                % date)
+            elif latest.get("bundle_hash") != ledger.bundle_hash(bundle):
+                problems.append(
+                    "bundle ledger latest commitment is stale: %s picks "
+                    "committed, current board has %d selections; "
+                    "re-commit after the rebook"
+                    % (latest.get("picks"), len(bundle["picks"])))
+    return problems
+
+
+def _run_checklist(run_dir, date):
+    cmd = [sys.executable, os.path.join(HERE, "run_checklist.py"),
+           run_dir, "--final"]
+    verifier = os.path.join(
+        run_dir, "engine_selfcheck_result_%s.json" % date)
+    if date and os.path.exists(verifier):
+        cmd += ["--verifier", os.path.basename(verifier)]
+    booking = os.path.join(run_dir, "booking_%s.json" % date)
+    if date and os.path.exists(booking):
+        cmd += ["--booking", os.path.basename(booking)]
+    return subprocess.run(cmd, capture_output=True, text=True).returncode
+
+
+def refresh(run_dir, date=None, runner=None):
+    """Re-commit the bundle, re-run the checklist, verify. Problems
+    list out; empty means the proof describes the shipped board."""
+    date = _date(run_dir, date)
+    verdicts = _verdicts(run_dir)
+    if not date or verdicts is None:
+        return ["cannot refresh proof: no board date or verdicts.json "
+                "in %s" % run_dir]
+    import p0_live
+    try:
+        p0_live.bundle_commit(verdicts, date, run_dir)
+    except (OSError, ValueError) as e:
+        return ["bundle re-commit failed: %s" % e]
+    rc = (runner or _run_checklist)(run_dir, date)
+    if rc != 0:
+        return ["checklist re-run after rebook exited %s; board "
+                "withheld until run_checklist.py --final passes" % rc]
+    return verify(run_dir, date)
+
+
+def ensure_current(run_dir, date=None, runner=None):
+    """Delivery-gate entry: refresh stale proof once, else withhold."""
+    problems = verify(run_dir, date)
+    if not problems:
+        return []
+    if not (os.path.exists(os.path.join(run_dir, "verdicts.json"))
+            and os.path.exists(os.path.join(run_dir, "slips.json"))):
+        return problems
+    return refresh(run_dir, date, runner=runner)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--date", default=None)
+    ap.add_argument("--check-only", action="store_true",
+                    help="verify only; never re-commit or re-run")
+    args = ap.parse_args(argv)
+    problems = (verify(args.run_dir, args.date) if args.check_only
+                else ensure_current(args.run_dir, args.date))
+    for p in problems:
+        print("rebook_commit: STALE -- " + p, file=sys.stderr)
+    if problems:
+        return 1
+    print("rebook_commit: OK -- checklist fingerprint and bundle "
+          "ledger describe the current board in " + args.run_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

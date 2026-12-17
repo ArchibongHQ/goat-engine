@@ -6,6 +6,7 @@ codes. These tests pin: revised wording on every channel, old codes
 passed in (never hardcoded, never Feeling Lucky), --corrected
 withheld wording unchanged, fail-closed validation.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ sys.path.insert(0, FILES)
 
 import build_telegram_codes_message as bcm  # noqa: E402
 import create_whatsapp_jobs as cw  # noqa: E402
+import daily_bundle_ledger as ledger  # noqa: E402
 import revised_board as rb  # noqa: E402
 import send_feeling_lucky as sfl  # noqa: E402
 
@@ -56,10 +58,30 @@ def make_run(tmp):
     open(os.path.join(run, f"all_fixtures_{DATE}.html"), "w").write(
         "<html/>\n")
     # Slice 3: board delivery requires a passing checklist.
+    # Rebook proof (17 Dec 2026): a full board also carries a current
+    # checklist fingerprint and bundle ledger commitment, or the
+    # delivery gate refreshes them and withholds if it cannot.
+    def sha(name):
+        with open(os.path.join(run, name), "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
     with open(os.path.join(run, "checklist.json"), "w") as f:
         json.dump({"validator_exit": 0,
+                   "board_fingerprint": {
+                       "verdicts": {"file": "verdicts.json",
+                                    "sha256": sha("verdicts.json")},
+                       "slips": {"file": "slips.json",
+                                 "sha256": sha("slips.json")}},
                    "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]}, f)
+    ledger.append_commitment(
+        os.path.join(run, "bundle_ledger.jsonl"),
+        {"date": DATE,
+         "selector": "p0_live_global_argmax_constrained_non_under",
+         "picks": [{"eventId": "sr:match:1", "market": "Over 2.5",
+                    "outcome": "Yes", "odds": 1.9}]},
+        committed_at="2026-12-14T04:00:00+00:00",
+        env={"GOAT_BUNDLE_LEDGER": "on"},
+        earliest_kickoff="2026-12-14 20:00:00+01:00")
     return run
 
 
