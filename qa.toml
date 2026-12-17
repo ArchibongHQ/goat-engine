@@ -151,5 +151,8 @@ paths = [
   # Vendor timeout proof (17 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-VENDOR-TIMEOUT-PROOF-2026-12-17.md",
+  # Webhook retry proof (17 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/WEBHOOK-RETRY-PROOF-2026-12-17.md",
 ]
 exclude = []
