@@ -24,6 +24,19 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <section id="dashboard"><h2>My Dashboard</h2>
 <p><small>Your reports, slip codes, subscription meters, history, settings and help in one place. Sign in under Account first.</small></p>
 <div class="card"><button onclick="loadDashboard()">Load my dashboard</button><pre id="dashOut">Not loaded yet.</pre><div id="dashSlips"></div></div>
+<div class="card"><h3>Strategy builder</h3>
+<p><small>Pick a strategy, risk, leg count and target total odds. The slip is built from today board picks and charged to your research balance, one unit per leg at low or balanced risk, two at high risk. If your balance cannot cover it, nothing is built and nothing is charged. Your tier sets your daily balance, leg cap and unlocked strategies.</small></p>
+<label>Strategy <select id="sbStrategy">
+<option value="story-first">Story-first market</option>
+<option value="short-clean">Short clean slip</option>
+<option value="goals-rich">Goals-rich priority</option>
+<option value="asian-handicap-pivot">Asian Handicap pivot</option>
+<option value="lottery-labelled">Lottery ticket (top tier)</option></select></label>
+<label>Risk <select id="sbRisk"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+<label>Legs <input id="sbLegs" type="number" min="1" max="20" value="3"></label>
+<label>Target total odds (optional) <input id="sbTarget" type="number" min="1.01" step="0.1" placeholder="For example 5"></label>
+<button onclick="buildStrategy()">Build my slip</button>
+<pre id="sbOut">Sign in, load your dashboard to see your research balance, then build.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
 <label><input id="dashNotify" type="checkbox" checked style="width:auto"> Notifications on</label>
@@ -126,6 +139,7 @@ const d=r.body,m=d.subscription.meters;
 $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subscription.displayName,
 'Queries today: '+m.queries.used+' of '+m.queries.limit+' (resets '+m.queries.resetsAt+')',
 'Conversions today: '+m.conversions.used+' of '+m.conversions.limit,
+'Research balance: '+d.subscription.researchBalance.units+' of '+d.subscription.researchBalance.allowance+' units (resets '+d.subscription.researchBalance.resetsAt+'), leg cap '+d.subscription.researchBalance.maxLegs+', strategies: '+(d.subscription.researchBalance.strategies.join(', ')||'none on this tier'),
 'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
 'Feeling Lucky: WhatsApp only, sent once daily',
 'Telegram: '+(d.profile.telegram.linked?'linked':'not linked'),
@@ -133,6 +147,15 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 const slips=(d.slips||[]).filter(s=>s.code);
 $('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button></div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
+async function buildStrategy(){const target=$('sbTarget').value;
+const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
+const b=r.body;
+if(!b.ok){$('sbOut').textContent=(b.reason==='insufficient_research_balance'?'Not enough research balance. Nothing was built and nothing was charged.':'Refused: '+b.reason+'. Nothing was charged.')+' Balance: '+(b.researchBalance?b.researchBalance.units:'unknown')+' units.';return}
+$('sbOut').textContent=['Built '+b.slip.legs.length+' of '+b.slip.requestedLegs+' legs at '+b.slip.combinedOdds+' total odds'+(b.slip.lottery?' [Lottery, labelled]':''),
+'Charged '+b.chargedUnits+' research unit(s). Balance left: '+b.researchBalance.units+' of '+b.researchBalance.allowance+'.',
+b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met':'not met, slip ships as built')):'',
+...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
+b.slip.note].filter(Boolean).join('\n');loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
 const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit)})});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2)}

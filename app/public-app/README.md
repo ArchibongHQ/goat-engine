@@ -46,6 +46,23 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
+- Strategy builder (charged research, `#dashboard` card,
+  `POST /api/dashboard/strategy-builder`): the user picks a strategy
+  (story-first, short-clean, goals-rich, Asian Handicap pivot,
+  lottery-labelled), a risk level, a leg count and an optional target
+  total odds. The slip is built only from today board selections, one
+  leg per fixture, never an Under or GG-No pick, and ships short
+  rather than padded. The research balance is charged on a persisted
+  ledger for the legs actually built: one unit per leg at low or
+  balanced risk, two at high risk. If the balance cannot cover the
+  real cost, the build is refused (402), the slip is withheld and
+  nothing is charged. Tier variants set the daily balance (Lagos day
+  reset), leg cap and unlocked strategies: Free Trial 0 units and no
+  strategies, JJC 5 units and 5 legs, Obong Owo 20 units and 10 legs,
+  Odogwu 50 units, 20 legs and the labelled lottery strategy. Tier
+  comes from the entitlement, never the request body. An idempotency
+  key replays the same slip with no second charge. The dashboard
+  payload carries the balance, the catalogue and the build history.
 - Chat: billing checked before AI; entitled tier drives the delay
   (Free Trial none, JJC 60s, Obong Owo 10s, Odogwu instant). Model
   answers come from Gemini. Locally, set `GEMINI_HELPER_PATH` to the
