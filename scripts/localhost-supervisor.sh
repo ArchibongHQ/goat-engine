@@ -27,7 +27,11 @@ run_app() {
 run_admin() {
   while true; do
     if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ]; then
-      echo "[supervisor] admin held: ADMIN_UI_LOCAL_PASSWORD_HASH not set, retry in 30s"
+      if (exec 3<>"/dev/tcp/127.0.0.1/${ADMIN_PORT:-8789}") 2>/dev/null; then
+        echo "[supervisor] admin up on port ${ADMIN_PORT:-8789} outside supervisor (no hash in supervisor env, so supervisor cannot restart it if it crashes), retry in 30s"
+      else
+        echo "[supervisor] admin held: ADMIN_UI_LOCAL_PASSWORD_HASH not set, retry in 30s"
+      fi
       sleep 30
       continue
     fi

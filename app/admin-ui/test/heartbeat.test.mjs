@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.mjs';
+import { readFileSync } from 'node:fs';
 
 test('heartbeat SSE requires auth and ticks with status', async () => {
   const app = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: 'test-pass' } });
@@ -23,4 +24,14 @@ test('heartbeat SSE requires auth and ticks with status', async () => {
     assert.ok(data.at && data.counts && data.checks);
     ctrl.abort();
   } finally { app.close(); }
+});
+
+test('admin UI consumes the heartbeat and turns red after 5s without a tick', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="heartbeat"/);
+  assert.match(html, /fetch\('\/api\/heartbeat'/);
+  assert.match(html, /Date\.now\(\) - lastTick > 5000/);
+  assert.match(html, /Heartbeat lost/);
+  assert.match(html, /startHeartbeat\(\);/);
+  assert.doesNotMatch(html, /ADMIN_UI_LOCAL_PASSWORD<\/code> environment/);
 });

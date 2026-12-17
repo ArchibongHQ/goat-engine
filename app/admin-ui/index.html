@@ -73,6 +73,7 @@
   <span class="badge">Local placeholder state</span>
   <span class="badge">No money moves here</span>
   <span id="who" class="badge ok hidden"></span>
+  <span id="heartbeat" class="badge hidden" role="status">Heartbeat: waiting</span>
   <span style="flex:1"></span>
   <button id="logout" class="act ghost hidden">Sign out</button>
 </header>
@@ -80,7 +81,7 @@
 <div id="login">
   <h2>Admin sign in</h2>
   <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>operator</code>, <code>admin</code>.
-  Password comes from the <code>ADMIN_UI_LOCAL_PASSWORD</code> environment variable.
+  Password is checked against the scrypt hash in <code>ADMIN_UI_LOCAL_PASSWORD_HASH</code>.
   Real auth, roles and MFA plug in at deploy.</p>
   <form id="loginForm">
     <label>Username <input id="username" autocomplete="username" required value="admin"></label>
@@ -361,7 +362,52 @@ function enterApp() {
   $('#nav').innerHTML = SCREENS.map(([id, label]) => '<button data-screen="' + id + '">' + esc(label) + '</button>').join('');
   $('#screens').innerHTML = SCREENS.map(([id]) => '<section class="screen" id="screen-' + id + '"></section>').join('');
   if (account.role === 'viewer') msg('Viewer role: read only. Mutations will be refused by the server.');
+  startHeartbeat();
   show('overview');
+}
+// Heartbeat: one SSE tick per second from /api/heartbeat (Bearer token,
+// so fetch streaming, not EventSource). No tick for 5 seconds turns the
+// badge red, per the implementation plan. Reconnects while signed in.
+let heartbeatStarted = false;
+function startHeartbeat() {
+  if (heartbeatStarted) return;
+  heartbeatStarted = true;
+  const badge = $('#heartbeat');
+  badge.classList.remove('hidden');
+  let lastTick = Date.now();
+  setInterval(() => {
+    if (Date.now() - lastTick > 5000) {
+      badge.textContent = 'Heartbeat lost: no tick for 5 seconds';
+      badge.className = 'badge bad';
+    }
+  }, 1000);
+  (async () => {
+    while (token) {
+      try {
+        const res = await fetch('/api/heartbeat', { headers: { authorization: 'Bearer ' + token } });
+        if (!res.ok || !res.body) throw new Error('heartbeat ' + res.status);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let cut;
+          while ((cut = buf.indexOf('\n\n')) >= 0) {
+            const frame = buf.slice(0, cut); buf = buf.slice(cut + 2);
+            const line = frame.split('\n').find((l) => l.startsWith('data: '));
+            if (!line) continue;
+            const tick = JSON.parse(line.slice(6));
+            lastTick = Date.now();
+            badge.textContent = 'Heartbeat ok ' + String(tick.at).slice(11, 19) + ' UTC, board ' + tick.checks.board + ', payments ' + tick.checks.payments;
+            badge.className = 'badge ok';
+          }
+        }
+      } catch { /* stale check turns the badge red; retry below */ }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  })();
 }
 $('#loginForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
