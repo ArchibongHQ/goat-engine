@@ -5,7 +5,7 @@
 // register, sign in, checkout, signed webhook, entitlement, chat gate.
 // No real money, no subscriber data, no network calls.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const VENDOR_SLOTS = Object.freeze({
