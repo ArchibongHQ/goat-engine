@@ -7,6 +7,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
 import { lagosDayKey } from './dashboard.mjs';
+import { queueView } from './refill2.mjs';
 
 const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is configured in this local build, so no model answer was generated. Your billing, delay and quota checks passed for real.';
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
@@ -41,6 +42,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     reply: job.reply, aiMode: job.aiMode, aiProvider: job.aiProvider,
     aiModel: job.aiModel ?? null, aiStatus: job.aiStatus ?? null, aiError: job.aiError ?? null,
     quota: quotaView(job.userId, job.tier),
+    queue: queueView(job, db.data.chatJobs, now()),
   });
 
   async function processDue() {

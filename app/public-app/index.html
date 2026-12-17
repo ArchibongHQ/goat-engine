@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GOAT AI</title>
+<title>GOAT AI</title><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#060a07"><link rel="icon" href="/icon.svg">
 <style>
 body{font-family:system-ui;background:#060a07;color:#e8f5e9;margin:0}header,main{max-width:960px;margin:auto;padding:1rem}
 nav a{color:#9be15d;margin-right:1rem}section{display:none}section.on{display:block}
@@ -13,7 +13,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <header><h1>GOAT AI</h1>
 <p>Your AI-powered football analysis butler. Analyze, Edit, convert, and book evidence-driven, data-backed games intelligently with AI, hassle-free!</p>
 <p><small>Local build. No hosting, no money, no subscriber data yet. T &amp; C apply. 18+</small></p>
-<nav><a href="#home">Home</a><a href="#dashboard">Dashboard</a><a href="#board">Daily Board</a><a href="#challenge">Challenge</a><a href="#code-hub">Code Hub</a><a href="#rewards">Rewards</a><a href="#chat">Chat</a><a href="#account">Account</a></nav>
+<nav><a href="#home">Home</a><a href="#dashboard">Dashboard</a><a href="#board">Daily Board</a><a href="#challenge">Challenge</a><a href="#code-hub">Code Hub</a><a href="#rewards">Rewards</a><a href="#chat">Chat</a><a href="#account">Account</a><a href="/community">Announcements</a><a href="/never">Never list</a></nav>
 <label>Your tier <select id="tier"><option value="free-trial">Free Trial</option><option value="jjc" selected>JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select></label>
 <label>Your name <input id="user" value="local-user"></label></header>
 <main id="main">
@@ -120,12 +120,15 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 </main>
 <script>
 const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
+document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy);const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report)});
 const api=async(p,o)=>{const r=await fetch(p,o);return{status:r.status,body:await r.json()}};
 function route(){const h=(location.hash||'#home').slice(1);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h))}
 addEventListener('hashchange',route);route();
-(async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${t.displayName}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button onclick="location.hash='#account'">Subscribe</button></div>`).join('');
-const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${x}</option>`).join('');
-const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${x.name}</h3><p>${x.points} points</p></div>`).join('');
+(async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${esc(t.displayName)}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button onclick="location.hash='#account'">Subscribe</button></div>`).join('');
+const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${esc(x)}</option>`).join('');
+const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${esc(x.points)} points</p></div>`).join('');
 $('ladder').textContent=r.body.streakLadder.map(x=>x.days+' days: x'+x.multiplier).join('\n');loadCodes();})();
 async function submitChallenge(){let legs;try{legs=JSON.parse($('legs').value)}catch(e){$('challengeOut').textContent='Legs must be valid JSON';return}
 const r=await api('/api/challenge/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,tier:$('tier').value,legs})});
@@ -135,7 +138,7 @@ $('boardOut').textContent=r.body.rows.length?JSON.stringify(r.body.rows,null,2):
 async function submitCode(){const r=await api('/api/code-hub',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({submitterId:$('user').value,bookmaker:$('chBookmaker').value,category:$('chCategory').value,code:$('chCode').value,legs:Number($('chLegs').value)||null,totalOdds:Number($('chOdds').value)||null})});
 $('codeOut').textContent=JSON.stringify(r.body,null,2);loadCodes()}
 async function loadCodes(){const r=await api('/api/code-hub?search='+encodeURIComponent($('chSearch').value));
-$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${e.bookmaker}</span> <b>${e.code}</b> <small>${e.category}${e.legs?' · '+e.legs+' legs':''}${e.totalOdds?' · '+e.totalOdds+' odds':''}</small> <button onclick="reportCode('${e.id}')">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
+$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
 async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
 async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,action:'daily_checkin',idempotencyKey:$('user').value+'-'+new Date().toISOString().slice(0,10)})});
 $('earnOut').textContent=JSON.stringify(r.body,null,2)}
@@ -164,7 +167,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 const slips=(d.slips||[]).filter(s=>s.code);
-$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button>${explainerLink(s)}</div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
+$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${esc(s.name||s.category||'Slip')}</b> <span class="badge">${esc(s.code)}</span> <button data-copy="${esc(s.code)}">Copy code</button>${explainerLink(s)}</div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
@@ -197,7 +200,7 @@ async function sendChat(){const r=await api('/api/chat',{method:'POST',headers:a
 const b=r.body;
 if(!b.ok){$('chatOut').textContent=b.reason==='tier_no_chat'?'Free Trial has no chat. Subscribe under Account to chat.':b.reason==='quota_exceeded'?'Daily quota reached. It resets at Lagos midnight.':JSON.stringify(b,null,2);return}
 if(b.status==='answered'){$('chatOut').textContent=b.reply;return}
-$('chatOut').textContent='Queued. Your plan delay is '+Math.ceil(b.waitMs/1000)+' seconds. Waiting for your answer...';
+$('chatOut').textContent='Queued in the '+(b.queue?b.queue.lane:'standard')+' lane, position '+(b.queue?b.queue.position:'?')+'. Your plan delay is '+Math.ceil(b.waitMs/1000)+' seconds. Waiting for your answer...';
 const poll=async()=>{const s=await api('/api/chat/status?id='+b.jobId,{headers:authHeaders()});
 if(s.body.status==='answered'){$('chatOut').textContent=s.body.reply}else{setTimeout(poll,2000)}};
 setTimeout(poll,Math.min(b.waitMs+500,65000))}
