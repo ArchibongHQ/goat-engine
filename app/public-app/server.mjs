@@ -29,6 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
+import { createRateLimiter, policyFor } from './rate-limit.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -63,7 +64,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -179,6 +180,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     req.on('error', () => resolve(null));
   });
 
+  // CP-39: rate limits per address, account and key on the
+  // abuse-prone writes. Local memory counter until deploy swaps in
+  // the edge or Upstash counter behind the same policies. Tests may
+  // tighten a policy through rateLimits; a bad override fails
+  // closed inside the limiter, never open.
+  const rateLimiter = createRateLimiter({ now: () => now().getTime() });
+
   const server = createServer(async (req, res) => {
     // Security headers on every response. HSTS only in production,
     // where TLS is terminated at the edge; sending it from a plain
@@ -193,6 +201,31 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     try {
+      // CP-39 gate, before any handler or body read. Identity is
+      // the socket address (forwarded headers are not trusted), the
+      // signed-in account when a session is presented, and the API
+      // key when one is sent. All three are hashed before storage.
+      const policy = policyFor(req.method, path);
+      if (policy) {
+        const identities = [`ip:${req.socket?.remoteAddress || 'unknown'}`];
+        const token = bearer(req);
+        if (token) {
+          const user = auth.verify(token);
+          if (user) identities.push(`account:${user.id}`);
+        }
+        if (req.headers['x-api-key']) identities.push(`key:${req.headers['x-api-key']}`);
+        const verdict = rateLimiter.checkAll(policy.name, identities,
+          rateLimits?.[policy.name] ?? policy);
+        res.setHeader('ratelimit-limit', String(verdict.limit));
+        res.setHeader('ratelimit-remaining', String(verdict.remaining));
+        res.setHeader('ratelimit-reset', String(Math.ceil(verdict.resetAt / 1000)));
+        if (!verdict.allowed) {
+          res.setHeader('retry-after', String(verdict.retryAfterSec));
+          return json(res, 429, { error: 'rate_limited',
+            retryAfterSec: verdict.retryAfterSec,
+            note: 'Too many requests. Wait a moment, then try again.' });
+        }
+      }
       if (path === '/' || path === '/challenge' || path === '/code-hub' || path === '/rewards' || path === '/dashboard' || path === '/board') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
@@ -619,8 +652,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // visitor key is a hash of address plus browser string. The
       // raw values never reach the product layer or the store.
       // Forwarded headers are not trusted here, so a caller cannot
-      // mint a fresh identity by setting one. Edge identity and
-      // rate limits replace this seam at deploy (CP-39).
+      // mint a fresh identity by setting one. The CP-39 gate above
+      // limits this route locally; trusted edge identity replaces
+      // the address seam at deploy.
       if (path === '/api/convert/guest' && (req.method === 'GET' || req.method === 'POST')) {
         const visitorKey = createHash('sha256')
           .update(`${req.socket?.remoteAddress || 'unknown'}|${String(req.headers['user-agent'] || '').slice(0, 200)}`)
