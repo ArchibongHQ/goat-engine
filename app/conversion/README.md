@@ -36,4 +36,16 @@ What is here:
   alert callback once per streak. Counts and flags only, no user
   ids, codes or legs in telemetry.
 
+- `src/webhooks.js` - signed outbound webhooks (CP-40). Track and
+  settlement events only, signed the same way the auth webhook check
+  verifies: HMAC-SHA256 over id, timestamp and payload, secret in the
+  `whsec_` form. The event id and body stay the same across retries
+  so a receiver can dedupe, and each attempt gets a fresh timestamp
+  and signature. Retries back off with jitter, honour a capped
+  `Retry-After`, and stop at once on a plain 4xx. The receiver check
+  refuses tampered, stale and replayed deliveries by name. No network
+  call lives in the module. The caller injects the send transport, so
+  the live egress guard sits with the deploy wiring. Results carry no
+  secret, no url and no transport error detail.
+
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
