@@ -375,3 +375,166 @@ export function parseSlipPhotoText(input = {}) {
     unresolved, totalOddsRead, computedTotalOdds, totalOddsMismatch,
     lines, label: PHOTO_LABEL };
 }
+
+// CP-13 plain words slip editing, on the same supplied-leg footing.
+// The words are parsed by fixed rules, never by a model guessing: an
+// instruction the rules do not know refuses the whole edit, so
+// nothing is half applied. A leg switched to a new market does not
+// keep its old price. Its odds go null and it is marked as needing
+// a fresh price from the bookmaker, because copying the win price
+// onto a double chance leg would be an invented price.
+export const EDIT_INSTRUCTIONS = Object.freeze([
+  'remove the risky games',
+  'remove games above 2.5 odds',
+  'switch wins to double chance',
+  'remove leg 2',
+  'keep only the first 3 legs',
+  'chain steps with "and", for example: remove the risky games and switch wins to double chance',
+]);
+const EDIT_MAX_INSTRUCTION = 200;
+const RISKY_ODDS = 2;
+const WIN_MARKETS = ['1x2', '1 x 2', 'match winner', 'match result',
+  'full time result', 'winner'];
+
+function parseEditClause(clause) {
+  if (/^(remove|drop|take out) (the )?risky( games| legs| picks)?$/.test(clause)) {
+    return { type: 'remove_risky', threshold: RISKY_ODDS, strict: false };
+  }
+  let m = clause.match(/^remove (games|legs|picks) (above|over) (\d+(?:\.\d+)?)( odds)?$/);
+  if (m) {
+    const threshold = Number(m[3]);
+    if (!(threshold > 1 && threshold <= 1000)) return { error: 'threshold_invalid' };
+    return { type: 'remove_risky', threshold, strict: true };
+  }
+  if (/^(switch|change|turn) (the )?win( legs| picks| games)? to double chance$/.test(clause)
+    || /^(switch|change|turn) (the )?wins to double chance$/.test(clause)) {
+    return { type: 'switch_double_chance' };
+  }
+  m = clause.match(/^remove leg (\d+)$/);
+  if (m) return { type: 'remove_leg', legNumber: Number(m[1]) };
+  m = clause.match(/^keep( only)? the first (\d+) legs?$/)
+    || clause.match(/^keep( only)? first (\d+) legs?$/);
+  if (m) {
+    const count = Number(m[2]);
+    if (!Number.isInteger(count) || count < 1) return { error: 'keep_count_invalid' };
+    return { type: 'keep_first', count };
+  }
+  return null;
+}
+
+// The double chance selection for a win leg, or null when the leg is
+// not a plain win pick. Home and away get their 1X and X2 names; a
+// named team keeps its name. Draws and goals picks are not wins.
+function doubleChanceSelection(leg) {
+  if (!WIN_MARKETS.includes(leg.market.toLowerCase().replace(/\s+/g, ' '))) return null;
+  const sel = leg.selection.trim();
+  const lower = sel.toLowerCase();
+  if (lower === 'home' || sel === '1') return 'Home or Draw (1X)';
+  if (lower === 'away' || sel === '2') return 'Draw or Away (X2)';
+  if (['draw', 'x', 'yes', 'no'].includes(lower)) return null;
+  if (/^(over|under|btts|both teams)/i.test(sel)) return null;
+  const named = sel.match(/^(.+?) (win|wins|to win)$/i);
+  return `${named ? named[1] : sel} or draw`;
+}
+
+export function editSlip(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, reason: 'slip_required' };
+  }
+  if (Object.keys(input).some((k) => !['code', 'legs', 'instruction'].includes(k))) {
+    return { ok: false, reason: 'unknown_slip_fields' };
+  }
+  if (typeof input.instruction !== 'string' || !input.instruction.trim()) {
+    return { ok: false, reason: 'instruction_required', supported: EDIT_INSTRUCTIONS };
+  }
+  if (input.instruction.length > EDIT_MAX_INSTRUCTION) {
+    return { ok: false, reason: 'instruction_too_long', supported: EDIT_INSTRUCTIONS };
+  }
+  const slip = cleanSlip({ code: input.code, legs: input.legs });
+  if (!slip.ok) return slip;
+  const clauses = input.instruction.toLowerCase().trim().replace(/\.$/, '')
+    .split(/\s*;\s*|\s+(?:and then|then|and)\s+/).map((c) => c.trim()).filter(Boolean);
+  const operations = [];
+  for (const clause of clauses) {
+    const op = parseEditClause(clause);
+    if (!op) {
+      return { ok: false, reason: 'instruction_not_understood',
+        clause, supported: EDIT_INSTRUCTIONS };
+    }
+    if (op.error) return { ok: false, reason: op.error, supported: EDIT_INSTRUCTIONS };
+    operations.push(op);
+  }
+  if (!operations.length) {
+    return { ok: false, reason: 'instruction_required', supported: EDIT_INSTRUCTIONS };
+  }
+  let legs = slip.legs.map((leg) => ({ ...leg }));
+  const removed = [];
+  const changes = [];
+  for (const op of operations) {
+    if (op.type === 'remove_risky') {
+      const kept = [];
+      for (const leg of legs) {
+        const risky = leg.odds !== null
+          && (op.strict ? leg.odds > op.threshold : leg.odds >= op.threshold);
+        if (risky) {
+          removed.push({ leg, reason: 'risky_odds',
+            note: `Odds ${leg.odds.toFixed(2)} are at or above the risky line ${op.threshold.toFixed(2)}.` });
+          changes.push(`Removed ${leg.game} (${leg.market}: ${leg.selection} @ ${leg.odds.toFixed(2)}), risky odds.`);
+        } else kept.push(leg);
+      }
+      if (kept.length === legs.length) {
+        changes.push(`No legs at or above ${op.threshold.toFixed(2)} odds, nothing removed.`);
+      }
+      legs = kept;
+    } else if (op.type === 'switch_double_chance') {
+      let switched = 0;
+      legs = legs.map((leg) => {
+        const selection = leg.odds === null ? null : doubleChanceSelection(leg);
+        if (!selection) return leg;
+        switched += 1;
+        changes.push(`Switched ${leg.game} from ${leg.market}: ${leg.selection} to Double Chance: ${selection}. It needs a fresh price.`);
+        return { ...leg, market: 'Double Chance', selection,
+          odds: null, needsReprice: true };
+      });
+      if (!switched) changes.push('No win legs to switch, slip unchanged.');
+    } else if (op.type === 'remove_leg') {
+      if (!Number.isInteger(op.legNumber) || op.legNumber < 1
+        || op.legNumber > legs.length) {
+        return { ok: false, reason: 'leg_number_invalid', supported: EDIT_INSTRUCTIONS };
+      }
+      const [leg] = legs.splice(op.legNumber - 1, 1);
+      removed.push({ leg, reason: 'removed_by_number',
+        note: `Leg ${op.legNumber} removed as asked.` });
+      changes.push(`Removed leg ${op.legNumber}: ${leg.game} (${leg.market}: ${leg.selection}).`);
+    } else if (op.type === 'keep_first') {
+      if (op.count >= legs.length) {
+        changes.push(`Kept all ${legs.length} legs, nothing removed.`);
+      } else {
+        for (const leg of legs.slice(op.count)) {
+          removed.push({ leg, reason: 'beyond_keep_count',
+            note: `Only the first ${op.count} legs were kept.` });
+          changes.push(`Removed ${leg.game} (${leg.market}: ${leg.selection}), beyond the first ${op.count} legs.`);
+        }
+        legs = legs.slice(0, op.count);
+      }
+    }
+  }
+  if (!legs.length) {
+    return { ok: false, reason: 'no_legs_left', removed, changes,
+      supported: EDIT_INSTRUCTIONS };
+  }
+  const needsRepriceCount = legs.filter((l) => l.odds === null).length;
+  const total = needsRepriceCount ? null : totalOdds(legs);
+  const lines = [
+    ...legs.map((l, i) => `${i + 1}. ${l.game} - ${l.market}: ${l.selection} `
+      + (l.odds === null ? '(needs a fresh price from the bookmaker)'
+        : `@ ${l.odds.toFixed(2)}`)),
+    total === null
+      ? 'Total odds cannot be shown until every leg has a fresh price.'
+      : `Total odds ${total.toFixed(2)}`,
+  ];
+  return { ok: true, code: null, sourceCode: slip.code,
+    instruction: input.instruction.trim(), operations, legs,
+    legCount: legs.length, totalOdds: total, needsRepriceCount,
+    removed, changes, lines, label: LABEL };
+}

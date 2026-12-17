@@ -178,6 +178,20 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   No image reaches the server, no OCR runs here, nothing is stored
   and no code is minted. The home page card runs the tool. All
   five no-account slip tools sit in the guest rate bucket.
+  The home page card runs both tools. All four no-account slip
+  tools sit in the guest rate bucket.
+- Plain words editing (CP-13): `POST /api/slip/edit` takes a
+  supplied slip and one instruction, such as remove the risky
+  games, switch wins to double chance, remove leg 2, or keep only
+  the first 3 legs, chained with and. Fixed rules parse the words
+  and unknown words refuse the whole edit with the supported list.
+  A switched leg needs a fresh price from the bookmaker, so its
+  odds go null and no total is shown until every leg is priced.
+  Changes and removed legs are listed with reasons. Stateless, no
+  account, nothing stored, no bookmaker call, legs and odds as
+  supplied and labelled not verified, no code minted. The home
+  page card runs it, in the guest rate bucket with the other
+  no-account slip tools.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus

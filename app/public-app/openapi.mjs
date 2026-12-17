@@ -126,6 +126,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/slip/view', 'public', 'View a supplied slip as readable text with kick off and status (CP-03)'],
   ['POST', '/api/slip/compare-odds', 'public', 'Source and target odds side by side, unmatched legs named (CP-06)'],
   ['POST', '/api/slip/photo-text', 'public', 'Read slip photo text back for confirmation, unread lines named, no code minted (CP-14)'],
+  ['POST', '/api/slip/edit', 'public', 'Plain words slip editing, switched legs need a fresh price, no code minted (CP-13)'],
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],
