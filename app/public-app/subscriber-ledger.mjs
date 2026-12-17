@@ -4,8 +4,8 @@
 // report. It never holds money, places a bet or settles anything
 // itself. Support reports persist as one thread per reference so
 // the user can add to the same thread and close it. Staff replies
-// land in this same thread once the admin queue reads this store;
-// until then the thread says pending, never answered.
+// land in this same thread: the admin queue reads and writes this
+// same store file, and support reads reload it first.
 import { randomBytes } from 'node:crypto';
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -107,6 +107,7 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
       return { ok: deleted, deleted, ...(deleted ? {} : { reason: 'entry_not_found' }) };
     },
     openSupportThread(userId, { tag, summary }) {
+      db.reloadCollection?.('supportThreads');
       const at = new Date(now()).toISOString();
       const thread = { id: `support-user-${randomBytes(6).toString('hex')}`,
         reference: `SUP-${randomBytes(3).toString('hex').toUpperCase()}`,
@@ -118,11 +119,13 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
       return threadView(thread);
     },
     supportThreads(userId) {
+      db.reloadCollection?.('supportThreads');
       return { ok: true, threads: threadsFor(userId)
         .filter((t) => t.reference).map(threadView).reverse(),
         note: 'Support replies land in the same thread, under the same reference.' };
     },
     replySupportThread(userId, body = {}) {
+      db.reloadCollection?.('supportThreads');
       const thread = threadsFor(userId)
         .find((t) => t.reference === String(body.reference || '').trim().toUpperCase());
       if (!thread) return { ok: false, reason: 'thread_not_found' };
@@ -138,6 +141,7 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
       return { ok: true, thread: threadView(thread) };
     },
     satisfySupportThread(userId, body = {}) {
+      db.reloadCollection?.('supportThreads');
       const thread = threadsFor(userId)
         .find((t) => t.reference === String(body.reference || '').trim().toUpperCase());
       if (!thread) return { ok: false, reason: 'thread_not_found' };

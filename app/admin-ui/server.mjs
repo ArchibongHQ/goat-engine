@@ -5,7 +5,8 @@
 // deploy time. Run: node server.mjs (PORT, default 8789).
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -352,6 +353,70 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   }
 
   const find = (listName, id) => state[listName].find((x) => x.id === id);
+
+  // CP-18 join: the public app stores user support threads in the
+  // local db file, and the supervisor exports GOAT_LOCAL_DB to both
+  // processes. When it is set, this queue reads those real threads
+  // and an owner-approved send appends the staff reply into the
+  // user thread. Unset, the queue holds placeholders only and says
+  // it is not joined. A corrupt store fails closed with 503, never
+  // an empty queue claim. Each write re-reads the file first and
+  // writes it back whole, so other collections are not clobbered;
+  // the database adapter replaces this file seam at deploy.
+  const supportStorePath = env.GOAT_LOCAL_DB || null;
+  class SupportStoreCorrupt extends Error {}
+  const readSupportStore = () => {
+    if (!existsSync(supportStorePath)) return { data: {}, threads: [] };
+    let data;
+    try { data = JSON.parse(readFileSync(supportStorePath, 'utf8')); }
+    catch { throw new SupportStoreCorrupt('support store is not readable JSON'); }
+    if (!data || typeof data !== 'object' || Array.isArray(data)
+      || (data.supportThreads !== undefined && !Array.isArray(data.supportThreads)))
+      throw new SupportStoreCorrupt('support store shape is wrong');
+    data.supportThreads = data.supportThreads || [];
+    return { data, threads: data.supportThreads };
+  };
+  const writeSupportStore = (data) => {
+    mkdirSync(dirname(supportStorePath), { recursive: true });
+    const tmp = `${supportStorePath}.admin-${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data, null, 2));
+    renameSync(tmp, supportStorePath);
+  };
+  // Only referenced user threads join the queue. Cancellation
+  // records share the collection but carry no reference or message.
+  const threadItem = (t) => ({
+    id: t.id, reference: t.reference, title: t.summary, tag: t.tag,
+    status: t.queueStatus || t.status, draft: t.staffDraft || null,
+    approvedByRole: t.approvedByRole || null, source: 'user_thread',
+    userId: t.userId, messages: t.messages || [],
+    createdAt: t.createdAt, updatedAt: t.updatedAt,
+  });
+  const realSupportItems = () => (supportStorePath
+    ? readSupportStore().threads.filter((t) => t.reference).map(threadItem).reverse()
+    : []);
+  // Resolve a queue id to a mutable item plus a persist step.
+  // Placeholder items live in memory; real threads persist to the
+  // shared store. Returns null after sending 404 or 503.
+  const resolveSupportItem = (res, id) => {
+    const placeholder = find('supportQueue', id);
+    if (placeholder) return { item: placeholder, thread: null, persist: () => {} };
+    if (!supportStorePath) { fail(res, 404, 'item_not_found'); return null; }
+    let store;
+    try { store = readSupportStore(); }
+    catch { fail(res, 503, 'support_store_corrupt'); return null; }
+    const thread = store.threads.find((t) => t.id === id && t.reference);
+    if (!thread) { fail(res, 404, 'item_not_found'); return null; }
+    const item = threadItem(thread);
+    const persist = () => {
+      thread.queueStatus = ['draft_prepared', 'draft_approved', 'draft_rejected']
+        .includes(item.status) ? item.status : null;
+      thread.staffDraft = item.draft || null;
+      thread.approvedByRole = item.approvedByRole || null;
+      thread.updatedAt = now().toISOString();
+      writeSupportStore(store.data);
+    };
+    return { item, thread, persist };
+  };
   const counts = () => ({
     users: state.users.length,
     entitlements: state.entitlements.length,
@@ -361,7 +426,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     challengePending: state.challengeQueue.filter((x) => x.status === 'pending').length,
     prizesPending: state.prizes.filter((x) => x.status === 'pending').length,
     codeHubPending: state.codeHubQueue.filter((x) => x.status === 'pending').length,
-    supportPending: state.supportQueue.filter((x) => ['pending', 'draft_prepared'].includes(x.status)).length,
+    supportPending: (() => { try {
+      return [...state.supportQueue, ...realSupportItems()]
+        .filter((x) => ['pending', 'draft_prepared'].includes(x.status)).length;
+    } catch { return null; } })(),
     killSwitchesEngaged: [...state.killSwitches.values()].filter(Boolean).length,
     auditEntries: auditLog.entries().length,
     announcements: state.announcements.length,
@@ -532,9 +600,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/support' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        let real;
+        try { real = realSupportItems(); }
+        catch { return fail(res, 503, 'support_store_corrupt'); }
         return json(res, 200, {
-          ok: true, note: emptyNote, queue: state.supportQueue,
-          rule: 'Operators prepare drafts. Only the owner role (admin) approves, and sending stays queued-not-sent until real inboxes exist.',
+          ok: true, joined: Boolean(supportStorePath),
+          note: supportStorePath
+            ? 'Real user threads from the shared local store, plus any local placeholder items.'
+            : emptyNote,
+          queue: [...real, ...state.supportQueue],
+          rule: supportStorePath
+            ? 'Operators prepare drafts. Only the owner role (admin) approves. Send delivers the reply into the user thread under its reference. Placeholder items stay queued-not-sent.'
+            : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real user threads are not in this queue. Operators prepare drafts, only the owner role (admin) approves, and sending stays queued-not-sent.',
           articles: SUPPORT_ARTICLES, macros: SUPPORT_MACROS, tags: SUPPORT_TAGS,
           routes: SUPPORT_ROUTES, rota: SUPPORT_ROTA,
           reportProblem: { fields: ['tag', 'summary'], tags: SUPPORT_TAGS },
@@ -889,24 +966,28 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 201, { ok: true, item, auditId: entry.id });
         }
         // Support drafts: operators prepare, only the owner role (admin,
-        // stepped up) approves or rejects, and send stays queued-not-sent
-        // until real inboxes exist. There is no auto-send path.
+        // stepped up) approves or rejects. Send delivers into the real
+        // user thread when joined; placeholder items stay
+        // queued-not-sent. There is no auto-send path.
         if (seg[1] === 'support' && seg[2] && seg[3] === 'draft-prepare') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
-          const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
+          const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
+          const { item } = resolved;
           if (!['pending', 'draft_rejected'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
-          if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim();
+          if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim().slice(0, 2000);
           if (!item.draft) return fail(res, 422, 'draft_required');
           item.status = 'draft_prepared';
           item.preparedBy = session.account.id; item.preparedAt = now().toISOString();
+          resolved.persist();
           const entry = audit(session, 'support.draft_prepared', item.id, reason, { sent: false });
           return json(res, 200, { ok: true, item, sent: false, auditId: entry.id });
         }
         if (seg[1] === 'support' && seg[2] && (seg[3] === 'draft-approve' || seg[3] === 'draft-reject')) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
-          const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
+          const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
+          const { item } = resolved;
           if (!['pending', 'draft_prepared'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
-          if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim();
+          if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim().slice(0, 2000);
           // Approving nothing is not a decision: an empty or blank draft
           // cannot be approved (rejecting one stays allowed).
           if (seg[3] === 'draft-approve' && !String(item.draft || '').trim()) {
@@ -915,21 +996,37 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           item.status = seg[3] === 'draft-approve' ? 'draft_approved' : 'draft_rejected';
           item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
           item.approvedByRole = seg[3] === 'draft-approve' ? session.account.role : null;
+          resolved.persist();
           const entry = audit(session, 'support.draft_decision', item.id, reason, { decision: item.status, sent: false });
-          return json(res, 200, { ok: true, item, sent: false, note: 'Owner decision recorded locally. Sending plugs in with the support channel at deploy.', auditId: entry.id });
+          return json(res, 200, { ok: true, item, sent: false, note: resolved.thread ? 'Owner decision recorded. Send delivers the reply into the user thread.' : 'Owner decision recorded locally. Sending plugs in with the support channel at deploy.', auditId: entry.id });
         }
         if (seg[1] === 'support' && seg[2] && seg[3] === 'send') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
-          const item = find('supportQueue', seg[2]); if (!item) return fail(res, 404, 'item_not_found');
+          const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
+          const { item, thread } = resolved;
           if (item.status !== 'draft_approved' || item.approvedByRole !== 'admin') {
             audit(session, 'support.send_denied', item.id, reason, { status: item.status, why: 'owner_approval_required' });
             return fail(res, 409, 'owner_approval_required', { status: item.status });
           }
           if (!String(item.draft || '').trim()) return fail(res, 422, 'draft_required');
+          if (thread) {
+            if (thread.status === 'closed') return fail(res, 409, 'thread_closed', { reference: thread.reference });
+            const at = now().toISOString();
+            thread.messages = thread.messages || [];
+            thread.messages.push({ from: 'support', text: item.draft.trim(), at });
+            thread.status = 'answered';
+            item.status = 'answered'; item.draft = null; item.approvedByRole = null;
+            item.messages = thread.messages;
+            resolved.persist();
+            const entry = audit(session, 'support.reply_sent', item.id, reason,
+              { sent: true, delivered: 'in_app_thread', reference: thread.reference });
+            return json(res, 200, { ok: true, item, sent: true, delivered: 'in_app_thread',
+              note: `Reply delivered into the user thread ${thread.reference}. Email stays gated on the domain.`, auditId: entry.id });
+          }
           item.status = 'queued_not_sent';
           item.queuedAt = now().toISOString();
           const entry = audit(session, 'support.queued_not_sent', item.id, reason, { sent: false });
-          return json(res, 200, { ok: true, item, sent: false, note: 'Queued, not sent. Real inboxes are gated on the domain.', auditId: entry.id });
+          return json(res, 200, { ok: true, item, sent: false, note: 'Queued, not sent. This placeholder item has no user thread. Real inboxes are gated on the domain.', auditId: entry.id });
         }
         if (seg[1] === 'abuse-rules' && seg[2] && seg[3] === 'apply') {
           const rule = state.abuseRules.find((r) => r.id === seg[2]);
