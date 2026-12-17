@@ -43,11 +43,17 @@ test('tiers carry decided prices and delays', async () => {
   assert.equal(PRICES.jjc[0].days, 1);
 });
 
-test('chat gate enforces tier delay, free trial rejected', async () => {
-  const jjc = await post('/api/chat', { tier: 'jjc', message: 'hi' });
-  assert.equal(jjc.body.gate.waitMs, 60000);
-  const free = await post('/api/chat', { tier: 'free-trial', message: 'hi' });
-  assert.equal(free.body.gate.rejected, true);
+// Test-change-reason: chat now requires sign-in and takes tier only
+// from the paid entitlement. The old shape let a signed-out caller
+// name any tier in the body, which broke billing-before-AI. Delay and
+// Free Trial rejection are covered per tier in chat-telegram.test.mjs.
+test('chat gate requires sign-in, body tier never grants chat', async () => {
+  const spoof = await post('/api/chat', { tier: 'odogwu', message: 'hi' }, false);
+  assert.equal(spoof.status, 401);
+  const free = await post('/api/chat', { tier: 'odogwu', message: 'hi' });
+  assert.equal(free.body.ok, false);
+  assert.equal(free.body.reason, 'tier_no_chat');
+  assert.equal(free.body.aiMode, 'not-called');
 });
 
 test('challenge submit, category and leaderboard end to end', async () => {

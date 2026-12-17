@@ -59,6 +59,14 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const tier = entitlement ? entitlement.tier : 'free-trial';
       const policy = getTierPolicy(tier);
       const usage = usageFor(userId);
+      // One source for Telegram state: the link row. Profile and
+      // top level read the same view, so they cannot disagree.
+      const link = (db.data.telegramLinks || []).find((x) => x.userId === userId)
+        || (user.telegramId && !(db.data.telegramLinks || []).some((x) => String(x.telegramUserId) === String(user.telegramId))
+          ? { handle: null, telegramUserId: user.telegramId, linkedAt: null } : null);
+      const telegram = link
+        ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
+        : { linked: false, handle: null, telegramId: null };
       const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       const board = boardFor ? boardFor(tier) : null;
       return {
@@ -66,7 +74,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           id: user.id, email: user.email, createdAt: user.createdAt,
           displayName: user.displayName || '', ageDeclared18: true,
           emailConfirmed: Boolean(user.emailConfirmedAt),
-          telegram: { linked: Boolean(user.telegramId), telegramId: user.telegramId || null },
+          telegram,
           legal: { accepted: user.legalVersion === LEGAL_VERSION, version: user.legalVersion || null,
             currentVersion: LEGAL_VERSION },
         },
@@ -96,11 +104,13 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
           audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
         },
+        telegram,
+        chatHistory: (db.data.chatJobs || []).filter((j) => j.userId === userId).slice(-20).map((j) => ({ jobId: j.id, channel: j.channel, message: j.message, status: j.status, reply: j.reply, at: new Date(j.enqueuedAt).toISOString() })),
         settings: { ...DEFAULT_SETTINGS, ...(user.settings || {}) },
         responsibleBetting: { paused: Boolean(user.paused), selfExcluded: Boolean(user.excluded) },
         help: {
           supportWindow: policy.support,
-          routes: ['In-app chat by tier', 'Email support', 'Telegram: same plan, quota and history once linked'],
+          routes: ['In-app chat by tier', 'Email support (Resend at deploy)', 'Telegram: same plan, quota and history once linked'],
           note: 'Support drafts are prepared for human send. 18+. T & C apply.',
         },
       };
@@ -188,6 +198,15 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         entitlement: payments.entitlementFor(userId),
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
+        chatJobs: (db.data.chatJobs || []).filter((j) => j.userId === userId),
+        telegramLinks: (db.data.telegramLinks || []).filter((l) => l.userId === userId).length
+          ? (db.data.telegramLinks || []).filter((l) => l.userId === userId)
+          : (user.telegramId && !(db.data.telegramLinks || []).some((x) => String(x.telegramUserId) === String(user.telegramId))
+            ? [{ userId, telegramUserId: String(user.telegramId), handle: null, linkedAt: null }] : []),
+        // Pending codes export without their hash: the hash of a
+        // 6-digit code is guessable offline and helps nobody.
+        telegramLinkCodes: (db.data.telegramLinkCodes || []).filter((c) => c.userId === userId)
+          .map((c) => ({ userId: c.userId, expiresAt: new Date(c.expiresAt).toISOString(), attempts: c.attempts || 0 })),
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
         dsrRequests: (db.data.dsrRequests || []).filter((x) => x.userId === userId),
         audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
@@ -216,6 +235,11 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
       db.data.researchLedger = (db.data.researchLedger || []).filter((x) => x.userId !== userId);
       db.data.telegramLinkTokens = db.data.telegramLinkTokens.filter((x) => x.userId !== userId);
+      db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
+      db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
+      db.data.telegramLinkCodes = (db.data.telegramLinkCodes || []).filter((c) => c.userId !== userId);
+      db.data.telegramLinkAttempts = (db.data.telegramLinkAttempts || [])
+        .filter((a) => a.telegramUserId !== String(user.telegramId));
       // Audit survives anonymised: action and time stay, identity goes.
       for (const row of db.data.audit) if (row.detail?.userId === userId) row.detail = {};
       db.audit('dashboard.account_deleted', {}, t);
