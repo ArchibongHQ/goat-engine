@@ -54,7 +54,7 @@ test('clerk stub: verify and revoke session, fake secret enforced', async () => 
   const s = await clients.clerk.verifySession('sess_fake_1');
   assert.equal(s.status, 'active'); assert.equal(s.user_id, 'user_fake_1');
   assert.equal((await clients.clerk.revokeSession('sess_fake_1')).status, 'revoked');
-  const bad = createClients({ env: { ...env, CLERK_SECRET_KEY: 'sk_live_real_looking' } });
+  const bad = createClients({ env: { ...env, CLERK_SECRET_KEY: 'sk_test_dummy_dummy_dummy' } });
   await assert.rejects(() => bad.clerk.verifySession('sess_fake_1'), /vendor_http_401/);
 });
 

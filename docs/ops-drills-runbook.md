@@ -42,3 +42,13 @@ The status page is hosted outside the main host and fed by external
 monitors, so it stays up when the main host is down. Until deploy it
 shows not monitored yet for every component. Maintenance windows and
 incident notes carry times in WAT.
+
+## Board watchdog drill (localhost, then daily at deploy)
+
+Run `node app/beta-ops/scripts/watchdog-drill.mjs`. Six synthetic
+boards must pass: healthy ok; missing, stale over 26 hours, codeless
+and ledger-mismatch boards Sev-2; thin board Sev-3 note, never
+padded. At deploy the same check runs against the real bundle by
+06:30 WAT: board present, codes loadable, ledger fingerprint matches
+the bundle. A Sev-2 sends one message with the problem list and the
+manual re-run step. No alert route is live until deploy wires it.
