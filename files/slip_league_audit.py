@@ -46,7 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import goals_rich as gr  # noqa: E402
 
-PRIORITY_SLIPS = ("goal_rush",)
+PRIORITY_SLIPS = ("steady_2", "goal_rush", "three_odds")
 
 # Shipped slips.json uses display names, and a shortfall slip is
 # renamed to its achieved odds (2.71 odds is three_odds). Without
