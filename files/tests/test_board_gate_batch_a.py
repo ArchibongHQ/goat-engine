@@ -299,5 +299,57 @@ class TestShortOddsPreference(unittest.TestCase):
         self.assertEqual((v["outcome"], v["odds"]), ("Over 1.5", 1.85))
 
 
+class NoBetCodeTruthTest(unittest.TestCase):
+    """17 Dec 2026 R21: early nonsenior_thin (Data 35) was rewritten
+    to no_markets at main gate after published Data rose to 65 and
+    thin cleared, while the event offered 10 markets and kickoff
+    (00:30 WAT) had passed. The exception code must stay truthful."""
+
+    def _nb(self, **kw):
+        v = verdict(verdict="NO_BET", market=None, market_family=None,
+                    outcome=None, odds=None, confidence=None,
+                    level="Women's", thin_data=False,
+                    no_bet_reason_code="nonsenior_thin",
+                    no_bet_bucket="nonsenior_thin",
+                    score_breakdown={"data": 65.0},
+                    evaluated_families={f"fam{i}": {}
+                                        for i in range(22)})
+        v.update(kw)
+        return v
+
+    def test_past_kickoff_is_kicked_off_not_no_markets(self):
+        v = self._nb(kickoff_wat="2020-01-01 00:30:00+01:00")
+        self.assertEqual(
+            bg._cplus_no_bet_code(v, None, "nonsenior_thin"),
+            "kicked_off")
+
+    def test_markets_offered_future_kickoff_is_not_no_markets(self):
+        v = self._nb(kickoff_wat="2999-01-01 00:30:00+01:00")
+        self.assertIsNone(
+            bg._cplus_no_bet_code(v, None, "nonsenior_thin"))
+
+    def test_upstream_false_no_markets_past_kickoff_recoded(self):
+        v = self._nb(kickoff_wat="2020-01-01 00:30:00+01:00",
+                     no_bet_reason_code="no_markets")
+        self.assertEqual(
+            bg._cplus_no_bet_code(v, None, "no_markets"),
+            "kicked_off")
+
+    def test_proved_no_markets_kept_despite_offered_markets(self):
+        v = self._nb(kickoff_wat="2999-01-01 00:30:00+01:00",
+                     no_bet_reason_code="no_markets",
+                     no_markets_proof={"checked_at": "2026-12-17T01:00:00Z"})
+        self.assertEqual(
+            bg._cplus_no_bet_code(v, None, "no_markets"),
+            "no_markets")
+
+    def test_no_markets_offered_still_no_markets(self):
+        v = self._nb(kickoff_wat="2999-01-01 00:30:00+01:00",
+                     evaluated_families={})
+        self.assertEqual(
+            bg._cplus_no_bet_code(v, None, "nonsenior_thin"),
+            "no_markets")
+
+
 if __name__ == "__main__":
     unittest.main()
