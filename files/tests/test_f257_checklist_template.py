@@ -73,6 +73,18 @@ class TestChecklistTemplateThirteenSlips(unittest.TestCase):
                                 "xG 10", "NONSENIOR", "Overnight")]
         self.assertEqual(normalized, cfg["approved_slips"])
 
+    def test_approved_internal_is_exactly_the_approved_sixteen(self):
+        # The display map also carries retired names so old boards can
+        # be resolved. Resolving a name must not approve it: the
+        # internal approved set is the approved 16 and nothing else.
+        cfg = _load_json("slips_config.json")
+        self.assertEqual(rc.APPROVED_INTERNAL, set(cfg["approved_slips"]))
+        self.assertEqual(len(rc.APPROVED_INTERNAL), 16)
+        for retired in ("three_odds", "top_5", "hundred_odds",
+                        "thousand_odds", "twenty_thousand_odds",
+                        "defensible_10", "match_result_10"):
+            self.assertNotIn(retired, rc.APPROVED_INTERNAL)
+
 
 class TestOvernightNoteHasNoStaleCode(unittest.TestCase):
     def test_no_s4j5nu_literal(self):
