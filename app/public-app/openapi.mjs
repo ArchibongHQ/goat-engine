@@ -98,6 +98,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/privacy', 'public', 'Privacy page, draft legal text labelled draft (CP-17)'],
   ['GET', '/refunds', 'public', 'Refunds and credit rules page (CP-17)'],
   ['GET', '/api/trust', 'public', 'Trust page list, age gate and help line status (CP-17)'],
+  ['GET', '/record', 'public', 'Public scored record, misses included, interim claim (CP-07, CP-20)'],
+  ['GET', '/api/record', 'public', 'Scored days, hit rate against claimed confidence, calibration bands (CP-07, CP-20)'],
   ['GET', '/live-scores', 'public', 'Live scores page'],
   ['GET', '/api/live-scores', 'public', 'Live scores state'],
   ['GET', '/api/billing/cancel-info', 'public', 'How cancellation works'],
