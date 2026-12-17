@@ -71,6 +71,34 @@ app/beta-ops/test/ops-proof-advance.test.mjs.
   terminal with node app/admin-ui/scripts/restart-local-admin.mjs.
   No password was invented, piped or filed.
 
+## Suite and gate
+
+Local gate nightly, head edc8eb1, 17 Dec 2026 19:43 to 20:18 WAT:
+weaken scan pass with named reason, writing scan pass, app tests
+291 pass, liveproof 645 pass, lint pass, typecheck pass. Python
+suite both flag modes: 6358 tests, 11 skipped, 2 failures in each
+mode. Both fixed at cause after the run, never by weakening a test:
+
+1. Golden master byte-for-byte. The 17 Dec coherence quarantine
+   makes shipped legs with no recorded de-vigged implied probability
+   FAIL R31 parity fail-closed. On the frozen 1 Dec board that is
+   606 FAIL to 656 FAIL, 51 WARN unchanged, board hash unchanged.
+   Promoted v11 to v12 with the reason recorded in
+   files/golden_master/promotion_log.json, test pins updated.
+   Golden tests then pass 10 of 10.
+2. Phase 1 pricing subprocess. It passed alone and failed in the
+   suite worker: a leaked GOAT_RUN_DIR from an earlier test pointed
+   build_batch5 at a temp run with no batch_5.json. The test now
+   pins GOAT_RUN_DIR to the 2 Dec run it requires. Proven green
+   under a deliberately leaked GOAT_RUN_DIR.
+
+The e2e legal gate failure found by the earlier gate run is also
+fixed in this branch: the fixture proves chat refuses with 403
+legal_acceptance_required, accepts the current legal version, then
+keeps every later assertion. A full suite re-run on the final head
+is the merge proof; until it finishes green, suite green is not
+claimed.
+
 ## Item movement
 
 Zero items move. The 41 stay BUILT. Each still needs its named live

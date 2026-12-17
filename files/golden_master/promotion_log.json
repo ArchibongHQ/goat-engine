@@ -198,5 +198,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Peter Archibong (17 Dec 2026 no-shortcut closeout order: red gates fixed at cause, full suite to completion)",
+  "at_utc": "2026-12-17T19:21:14.224178+00:00",
+  "from_version": "v11",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "17 Dec 2026 coherence quarantine and lottery sanity fence (88b24e0): shipped legs with no recorded de-vigged implied probability now FAIL R31 parity fail-closed, frozen 1 Dec board validate 606 FAIL to 656 FAIL, 51 WARN unchanged, board unchanged. Reviewed legitimate behaviour change, not a regression.",
+  "to_version": "v12",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]

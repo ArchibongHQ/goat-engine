@@ -1,7 +1,7 @@
 R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123
 R31 top_10: 10 leg(s), priority classes {'0': 0, '1': 1, '2': 0, '3': 5, '4': 4}, resolved 5, unresolved 5, unknown country 1
 R31 top_40: 40 leg(s), priority classes {'0': 1, '1': 1, '2': 0, '3': 25, '4': 13}, resolved 15, unresolved 25, unknown country 4
-validate_board: 124 verdicts checked, 606 FAIL, 51 WARN
+validate_board: 124 verdicts checked, 656 FAIL, 51 WARN
   WARN R25 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R25 Turan Tovuz v FK Kapaz (sr:match:76420390): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R25 Germany v Norway (sr:match:73469160): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
@@ -55,104 +55,154 @@ validate_board: 124 verdicts checked, 606 FAIL, 51 WARN
   WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   FAIL R31 parity: top_10: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Notts County v AFC Wimbledon (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Notts County v AFC Wimbledon (confidence 61.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Bayern Munich v Hertha probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bayern Munich v Hertha (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Bayern Munich v Hertha (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Plymouth Argyle v Bromley FC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Plymouth Argyle v Bromley FC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Plymouth Argyle v Bromley FC (confidence 69.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Finland v Italy probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Finland v Italy (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Finland v Italy (confidence 76, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg AL Shamal Future v Umm-Salal SC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) AL Shamal Future v Umm-Salal SC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped AL Shamal Future v Umm-Salal SC (confidence 75, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Gillingham FC v Swindon Town probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Gillingham FC v Swindon Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Gillingham FC v Swindon Town (confidence 66.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Chesterfield FC v Exeter City probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Chesterfield FC v Exeter City (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Chesterfield FC v Exeter City (confidence 72.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Bouri v Isa Town probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bouri v Isa Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Bouri v Isa Town (confidence 64, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Isparta 32 Spor v Alanyaspor probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Isparta 32 Spor v Alanyaspor (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Isparta 32 Spor v Alanyaspor (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Cardiff City U21 v Colchester United U21 probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Cardiff City U21 v Colchester United U21 (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: coherence quarantine leg shipped Cardiff City U21 v Colchester United U21 (confidence 61, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Notts County v AFC Wimbledon (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Notts County v AFC Wimbledon (confidence 61.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Bayern Munich v Hertha probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bayern Munich v Hertha (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Bayern Munich v Hertha (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Plymouth Argyle v Bromley FC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Plymouth Argyle v Bromley FC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Plymouth Argyle v Bromley FC (confidence 69.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Finland v Italy probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Finland v Italy (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Finland v Italy (confidence 76, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg AL Shamal Future v Umm-Salal SC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) AL Shamal Future v Umm-Salal SC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped AL Shamal Future v Umm-Salal SC (confidence 75, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Gillingham FC v Swindon Town probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Gillingham FC v Swindon Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Gillingham FC v Swindon Town (confidence 66.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Chesterfield FC v Exeter City probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Chesterfield FC v Exeter City (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Chesterfield FC v Exeter City (confidence 72.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Bouri v Isa Town probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bouri v Isa Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Bouri v Isa Town (confidence 64, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Isparta 32 Spor v Alanyaspor probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Isparta 32 Spor v Alanyaspor (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Isparta 32 Spor v Alanyaspor (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Cardiff City U21 v Colchester United U21 probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Cardiff City U21 v Colchester United U21 (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Cardiff City U21 v Colchester United U21 (confidence 61, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Poland v Ireland probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Poland v Ireland (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Poland v Ireland (confidence 56, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Albacete Balompie v Las Palmas probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Albacete Balompie v Las Palmas (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Albacete Balompie v Las Palmas (confidence 70, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg AEK Larnaca v AEL Limassol probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) AEK Larnaca v AEL Limassol (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped AEK Larnaca v AEL Limassol (confidence 78, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Inter v Genoa probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Inter v Genoa (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Inter v Genoa (confidence 65, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Go Ahead Eagles v TOP Oss probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Go Ahead Eagles v TOP Oss (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Go Ahead Eagles v TOP Oss (confidence 79, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg CS Concordia Chiajna v CFR Cluj probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CS Concordia Chiajna v CFR Cluj (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped CS Concordia Chiajna v CFR Cluj (confidence 64, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Wales v Norway probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Wales v Norway (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Wales v Norway (confidence 59, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Barnsley FC v Wycombe Wanderers probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Barnsley FC v Wycombe Wanderers (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Barnsley FC v Wycombe Wanderers (confidence 76, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Portugal v Iceland probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Portugal v Iceland (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Portugal v Iceland (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg SD Huesca v Girona probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) SD Huesca v Girona (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped SD Huesca v Girona (confidence 71, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Kuwait SC v Al-Salmiya SC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Kuwait SC v Al-Salmiya SC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Kuwait SC v Al-Salmiya SC (confidence 61, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Northampton Town v Fleetwood Town probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Northampton Town v Fleetwood Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Northampton Town v Fleetwood Town (confidence 52.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg CD Numancia v Athletic Bilbao probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CD Numancia v Athletic Bilbao (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped CD Numancia v Athletic Bilbao (confidence 72, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Huddersfield v Stevenage FC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Huddersfield v Stevenage FC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Huddersfield v Stevenage FC (confidence 62.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg SD Ponferradina v FC Andorra probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) SD Ponferradina v FC Andorra (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped SD Ponferradina v FC Andorra (confidence 69, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg FC Petrolul Ploiesti v ACS Sepsi OSK Sfantu Gheorghe probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) FC Petrolul Ploiesti v ACS Sepsi OSK Sfantu Gheorghe (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped FC Petrolul Ploiesti v ACS Sepsi OSK Sfantu Gheorghe (confidence 57, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg York City FC v Shrewsbury Town probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) York City FC v Shrewsbury Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped York City FC v Shrewsbury Town (confidence 73.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Busaiteen v AL Budaiya probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Busaiteen v AL Budaiya (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Busaiteen v AL Budaiya (confidence 67, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Burton Albion v Wigan Athletic probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Burton Albion v Wigan Athletic (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Burton Albion v Wigan Athletic (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Uzbekistan v Ghana probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Uzbekistan v Ghana (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Uzbekistan v Ghana (confidence 61, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc (confidence 80, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Cheltenham Town v Rochdale AFC probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Cheltenham Town v Rochdale AFC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Cheltenham Town v Rochdale AFC (confidence 65.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Crawley Town v Port Vale probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Crawley Town v Port Vale (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Crawley Town v Port Vale (confidence 61.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Oxford United v Sheffield Wednesday probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Oxford United v Sheffield Wednesday (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Oxford United v Sheffield Wednesday (confidence 75.3, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg RKC Waalwijk v SC Cambuur probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) RKC Waalwijk v SC Cambuur (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped RKC Waalwijk v SC Cambuur (confidence 76, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Leyton Orient London v Peterborough United probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Leyton Orient London v Peterborough United (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Leyton Orient London v Peterborough United (confidence 76, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Chatham Town v St Albans City probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Chatham Town v St Albans City (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Chatham Town v St Albans City (confidence 61, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg CD Extremadura v Betis probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CD Extremadura v Betis (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped CD Extremadura v Betis (confidence 74, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Switzerland v Austria probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Switzerland v Austria (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped Switzerland v Austria (confidence 71, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg CE Europa v Rayo Vallecano probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CE Europa v Rayo Vallecano (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: coherence quarantine leg shipped CE Europa v Rayo Vallecano (confidence 64, implied None, gap 0.0 pts)
   FAIL R32 snapshot: 123 selection(s) have no odds_snapshot_id; one fresh snapshot must reprice every selection, then validate, before slips or booking
   FAIL R32 snapshot: 123 selection(s) have no readable odds_check.checked_at; every repriced selection must carry its snapshot time
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates negative_value_edge (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
