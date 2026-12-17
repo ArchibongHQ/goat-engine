@@ -157,7 +157,9 @@ def _scored_lines(run_dir):
     return lines, len(paths)
 
 
-def compute_scored_share(run_dir, events=None, verdicts=None):
+def compute_scored_share(run_dir, events=None, verdicts=None,
+                         verdicts_name="verdicts.json",
+                         events_name="events.json", scored_lines=None):
     """Compute the scored-share census for one run folder.
 
     ``events`` / ``verdicts`` may be passed pre-loaded (build_report.py
@@ -190,9 +192,9 @@ def compute_scored_share(run_dir, events=None, verdicts=None):
     }
     try:
         if verdicts is None:
-            vpath = _find(os.path.join(run_dir, "verdicts.json"))
+            vpath = _find(os.path.join(run_dir, verdicts_name))
             if vpath is None:
-                raise FileNotFoundError("verdicts.json missing")
+                raise FileNotFoundError("%s missing" % verdicts_name)
             verdicts = _load_json_or_gz(vpath)
         vs = _verdicts_list(verdicts)
         if not vs:
@@ -200,15 +202,20 @@ def compute_scored_share(run_dir, events=None, verdicts=None):
         census["fixtures_analysed"] = len(vs)
         verdict_ids = {v.get("eventId") for v in vs if v.get("eventId")}
         if events is None:
-            epath = _find(os.path.join(run_dir, "events.json"))
+            epath = _find(os.path.join(run_dir, events_name))
             if epath is None:
-                raise FileNotFoundError("events.json missing")
+                raise FileNotFoundError("%s missing" % events_name)
             events = _load_json_or_gz(epath)
         entries, with_payload, without_payload = _offered_entries(
             events, verdict_ids)
         census["fixtures_with_payload"] = len(with_payload)
         census["fixtures_without_payload"] = without_payload
-        scored, n_files = _scored_lines(run_dir)
+        if scored_lines is not None:
+            # Caller-priced lines (early pass: candidates mapped to
+            # market/outcome by early_artifacts). Same census math.
+            scored, n_files = set(scored_lines), 1
+        else:
+            scored, n_files = _scored_lines(run_dir)
         census["candidate_files"] = n_files
         # Total outcome lines offered (each outcome is one bettable side).
         total_outcomes = sum(len(key[2]) for key in entries)
