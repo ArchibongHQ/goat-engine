@@ -231,3 +231,46 @@ def readd_early_fixtures(kept, work_dir, run_date):
         else:
             report["n_early_done_false"] += 1
     return kept, report
+
+
+def stamp_fixtures_early_flags(work_dir):
+    """Stamp early_pass flags onto an existing fixtures.json.
+
+    The prep sweep can write fixtures.json before the early pass runs
+    (17 Dec 2026: prep sweep 22:02 WAT, early_events 22:08 WAT), so
+    every early fixture kept early_pass_done=False and the main
+    preflight failed until a manual re-sweep. The producer fixes it:
+    early_acquire calls this after writing early_events.json. A flag
+    is set True exactly when the early odds cache exists, the same
+    rule readd_early_fixtures applies; no cache leaves False so
+    acquire live-fetches. Missing fixtures/early_events is a no-op
+    (returns 0); corrupt input raises, never silently unstamped.
+    Returns the number of fixtures stamped done.
+    """
+    fixtures_path = os.path.join(work_dir, "fixtures.json")
+    early_path = os.path.join(work_dir, "early_events.json")
+    if not (os.path.exists(fixtures_path) and os.path.exists(early_path)):
+        return 0
+    with open(early_path, encoding="utf-8") as f:
+        early_events = json.load(f)
+    with open(fixtures_path, encoding="utf-8") as f:
+        fixtures = json.load(f)
+    if not isinstance(fixtures, list) or not isinstance(early_events, list):
+        raise ValueError("fixtures.json / early_events.json is not a list")
+    early_ids = {r.get("eventId") for r in early_events
+                 if isinstance(r, dict) and r.get("eventId")}
+    stamped = 0
+    for entry in fixtures:
+        if not isinstance(entry, dict) or entry.get("eventId") not in early_ids:
+            continue
+        mno = entry["eventId"].split(":")[-1]
+        done = os.path.exists(os.path.join(
+            work_dir, "raw", "early_odds_%s.json" % mno))
+        entry["early_pass_window"] = True
+        entry["early_pass_done"] = bool(done)
+        stamped += 1 if done else 0
+    tmp = fixtures_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(fixtures, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, fixtures_path)
+    return stamped

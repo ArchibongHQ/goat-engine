@@ -68,10 +68,11 @@ test('/start carries 18+ and truthful description, no guaranteed winnings', asyn
   assert.match(r, /18\+/);
   assert.doesNotMatch(r, /guaranteed/i);
 });
-test('/today stub invents no picks or codes', async () => {
+// Test-change-reason: Telegram parity local wiring, unlinked user gets link instruction.
+test('/today unlinked invents no picks or codes', async () => {
   const r = await dispatchCommand('/today', { userId: 1 });
   assert.doesNotMatch(r, /\b[A-Z0-9]{6}\b.*@\d/);
-  assert.match(r, /not live|coming|beta/i);
+  assert.match(r, /link/i);
 });
 test('unknown command gets honest fallback', async () => {
   assert.match(await dispatchCommand('/nope', { userId: 1 }), /unknown|help/i);

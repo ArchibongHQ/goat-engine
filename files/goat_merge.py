@@ -1096,6 +1096,26 @@ def normalise_verdict(v, event=None, enrichment=None):
             corrections.append("%s: market_family None -> %s (derived "
                                "from market/outcome)" % (tag, derived))
             v["market_family"] = derived
+            # Keep the family record in step with the derivation
+            # (17 Dec 2026: derived asian_handicap with the
+            # evaluated_families flag cleared and no best_line
+            # FAILed an-checklist candidate coverage).
+            _fams = v.get("evaluated_families")
+            if isinstance(_fams, dict) and isinstance(
+                    _fams.get(derived), dict):
+                for _fam, _rec in _fams.items():
+                    if isinstance(_rec, dict):
+                        _rec["selected"] = (_fam == derived)
+                if not _fams[derived].get("best_line"):
+                    _fams[derived]["best_line"] = {
+                        "market": v.get("market"),
+                        "outcome": v.get("outcome"),
+                        "specifier": v.get("specifier") or "",
+                        "odds": v.get("odds"),
+                        "confidence": v.get("confidence"),
+                        "raw_prob": v.get("raw_prob"),
+                        "combined_score": v.get("combined_score"),
+                    }
     elif fam in CUT_FAMILIES:
         problems.append("%s: market_family %r is a cut family "
                         "(5 Dec 2026 whitelist)" % (tag, fam))

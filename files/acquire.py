@@ -568,6 +568,12 @@ try:
                   "after": {k: v for k, v in
                             _iw.coverage_report(today).items()
                             if k != "rows"}})
+except ModuleNotFoundError as _e:
+    # Deployment fault, not a data fault (17 Dec 2026: module absent
+    # from the manifest, widening silently skipped). Fail closed.
+    raise SystemExit(
+        f"inventory widening module missing ({_e}) -- run folder is "
+        "not synced; re-run sync_run_folder.py and preflight")
 except Exception as _e:
     note("inventory_widening", f"widening pass failed (fail-open): {_e}")
     print(f"  inventory widening skipped (fail-open): {_e}", flush=True)
@@ -1260,6 +1266,14 @@ try:
                     note("football_data",
                          f"fd proof verification exited {_vp.returncode}")
             else:
+                # Issue #489: fail loudly, checklist-visible, never a
+                # quiet note. The missing proof file keeps acq-fd-proof
+                # at WARN/FAIL on the checklist face.
+                for _n in range(1, 7):
+                    print(f"FD-USE{_n}: FAIL - "
+                          "verify_football_data_uses.py not beside "
+                          "acquire.py; proof not emitted (issue #489)",
+                          flush=True)
                 note("football_data",
                      "verify_football_data_uses.py not beside acquire.py; "
                      "FD-USE proof lines not emitted")

@@ -2711,8 +2711,13 @@ def main():
         fx_path = os.path.join(run, fx_name)
         fx_lines, fx_exit, fx_stderr = [], None, ""
         try:
-            r = subprocess.run([sys.executable, VERIFY_FIXTURES, "--run-dir", run,
-                                "--html", fx_path],
+            # Early board: verify against the early_* inputs the
+            # file was built from (17 Dec 2026), same 9 checks.
+            _fx_cmd = [sys.executable, VERIFY_FIXTURES, "--run-dir", run,
+                       "--html", fx_path]
+            if os.path.basename(opt["verdicts"]).startswith("early_"):
+                _fx_cmd.append("--early")
+            r = subprocess.run(_fx_cmd,
                                capture_output=True, text=True, timeout=300)
             fx_lines = r.stdout.splitlines()
             fx_stderr = r.stderr

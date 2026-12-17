@@ -211,7 +211,8 @@ def resolve_run_date(run_dir, explicit=None):
             continue
     return None
 
-def run(run_dir, run_date, source="footystats", n=5):
+def run(run_dir, run_date, source="footystats", n=5,
+        verdicts_name="verdicts.json"):
     """Run the gate + join. Returns (exit_code, report dict).
 
     On gate failure the report is returned with status ``failed`` and
@@ -221,7 +222,7 @@ def run(run_dir, run_date, source="footystats", n=5):
     """
     manifest_path = os.path.join(run_dir, f"xg_prep_{run_date}.json")
     rows_path = os.path.join(run_dir, f"xg_rows_{run_date}.json")
-    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    verdicts_path = os.path.join(run_dir, verdicts_name)
     report_path = os.path.join(run_dir, f"xg_join_{run_date}.json")
 
     manifest = None
@@ -259,7 +260,7 @@ def run(run_dir, run_date, source="footystats", n=5):
         with open(report_path, "w") as f:
             json.dump(report, f, indent=1)
         print("XG_JOIN FAILED: " + "; ".join(failures))
-        print(f"wrote {report_path} (status failed); verdicts.json untouched")
+        print(f"wrote {report_path} (status failed); {verdicts_name} untouched")
         return 1, report
 
     try:
@@ -267,10 +268,10 @@ def run(run_dir, run_date, source="footystats", n=5):
     except (OSError, ValueError) as e:
         report["status"] = "failed"
         report["freshness"]["failures"] = [
-            f"verdicts.json missing or unparseable: {e}"]
+            f"{verdicts_name} missing or unparseable: {e}"]
         with open(report_path, "w") as f:
             json.dump(report, f, indent=1)
-        print(f"XG_JOIN FAILED: verdicts.json missing or unparseable: {e}")
+        print(f"XG_JOIN FAILED: {verdicts_name} missing or unparseable: {e}")
         return 1, report
 
     if isinstance(vdata, list):
@@ -333,7 +334,7 @@ def run(run_dir, run_date, source="footystats", n=5):
           f"({coverage['fotmob_rows']} rows)")
     if notes:
         print("XG_JOIN notes: " + "; ".join(notes))
-    print(f"wrote {report_path}; verdicts.json updated in place")
+    print(f"wrote {report_path}; {verdicts_name} updated in place")
     return 0, report
 
 
@@ -347,6 +348,9 @@ def main(argv=None):
     ap.add_argument("--source", default="footystats",
                     help="xG source to join (default: footystats; one "
                          "source only — the no-mix rule)")
+    ap.add_argument("--verdicts", default="verdicts.json",
+                    help="verdicts file in the run folder "
+                         "(early pass: early_verdicts.json)")
     ap.add_argument("--n", type=int, default=xf.DEFAULT_RECENT_N,
                     help="recent matches per team (default: 5)")
     args = ap.parse_args(argv)
@@ -359,7 +363,8 @@ def main(argv=None):
     except ValueError:
         ap.error(f"--date {run_date!r} is not YYYY-MM-DD")
     code, _report = run(args.run_dir, run_date,
-                        source=args.source, n=args.n)
+                        source=args.source, n=args.n,
+                        verdicts_name=args.verdicts)
     return code
 
 

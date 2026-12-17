@@ -153,7 +153,9 @@ class WhatsAppCase(unittest.TestCase):
                                "--old-code", OLD[0],
                                "--old-code", OLD[1]))
         self.assertEqual(rc, 0)
-        job = self.board_job()
+        specs0 = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json")))
+        job = specs0["jobs"][0]["delivery_text"]
         self.assertIn("REVISED / FRESH BOARD — Monday 14 Dec 2026", job)
         self.assertIn("DO NOT PLACE: 3 odds SportyBet code OLD111 · Goal Rush SportyBet code OLD222",
                       job)
@@ -163,13 +165,15 @@ class WhatsAppCase(unittest.TestCase):
         self.assertTrue(pkg.startswith("REVISED / FRESH BOARD"))
         specs = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json")))
-        self.assertIn("REVISED / FRESH", specs["jobs"][0]["body"])
+        self.assertIn("REVISED / FRESH", specs["jobs"][0]["delivery_text"])
         self.assertIn("REVISED / FRESH BOARD — this all-fixtures file",
-                      specs["jobs"][1]["body"])
+                      specs["jobs"][1]["delivery_text"])
 
     def test_corrected_still_withheld_wording(self):
         self.assertEqual(cw.main(self.args("--corrected")), 0)
-        job = self.board_job()
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json")))
+        job = specs["jobs"][0]["delivery_text"]
         self.assertIn("Corrected board", job)
         self.assertIn("supersedes the WITHHELD page", job)
         self.assertNotIn("REVISED", job)

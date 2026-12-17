@@ -99,6 +99,13 @@ _EXACT_NAME_FAMILY = {
     "1st Half - Over/Under": "halves", "2nd Half - Over/Under": "halves",
     "Home To Win Either Half": "halves", "Away To Win Either Half": "halves",
     "Home To Win Both Halves": "halves", "Away To Win Both Halves": "halves",
+    # Booked-leg series (issue 455): booking files before the family
+    # stamp carry bound name only; these names are unambiguous.
+    "1st Half - Double Chance": "halves",
+    "2nd Half - Double Chance": "halves",
+    "Excluded Goals": "excluded_number_of_goals",
+    "Excluded Number of Goals": "excluded_number_of_goals",
+    "Over/Under": "totals",
 }
 
 def _resolve_family(pick):

@@ -330,7 +330,7 @@ export function createClients({ env = {}, fetchImpl = globalThis.fetch } = {}) {
         if (delayReady !== true) return { ok: false, mode: 'not-called', reason: 'tier_delay_pending', reply: null };
         if (typeof prompt !== 'string' || prompt.trim() === '') return { ok: false, mode: 'not-called', reason: 'invalid_prompt', reply: null };
         try {
-          const model = env.GEMINI_MODEL || 'gemini-2.5-flash';
+          const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
           const data = await call(`${base('GEMINI_API_URL', 'https://generativelanguage.googleapis.com')}/v1beta/models/${model}:generateContent`, { allowedHosts: [VENDOR_HOSTS.GEMINI_API_URL], headers: { 'x-goog-api-key': env.GEMINI_API_KEY }, body: { contents: [{ parts: [{ text: prompt }] }] } });
           const reply = data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || null;
           if (!reply) throw new Error('gemini_empty_reply');

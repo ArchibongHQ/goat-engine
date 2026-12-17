@@ -115,6 +115,10 @@ import tempfile
 from datetime import datetime, timezone
 
 from goat_scoring import edge_component
+try:
+    from market_register import classify_market as _classify_market
+except ImportError:  # pragma: no cover - register lands with this file
+    _classify_market = None
 import xg_provenance
 import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
 
@@ -3137,6 +3141,17 @@ def story_scores(feats, central, grid, half_probs):
                       "consistency": consistency, "signals": signals,
                       "percentiles": pcts, "unscored_reason": None}
 
+    def _put_directional(story, signals):
+        # One-sided stories (clean sheet, win to nil): only a ratio
+        # above typical raises the score. The shared strength formula
+        # scores distance from 1.0 in either direction, which read a
+        # shootout (clean sheet unlikely) as the strongest story.
+        pcts = {k: _percentile(v) for k, v in signals.items()}
+        strength = sum(pcts.values()) / len(pcts)
+        out[story] = {"score": strength * 0.5, "strength": strength,
+                      "consistency": 0.5, "signals": signals,
+                      "percentiles": pcts, "unscored_reason": None}
+
     xg_h = feats.get("xg_home_pg")
     xg_a = feats.get("xg_away_pg")
     # GOALS: combined xG, xGA weakness, shot pace (D18: the shot-pace
@@ -3272,6 +3287,24 @@ def story_scores(feats, central, grid, half_probs):
     # cards / shots / fouls / offsides rates.
     _put("CORNERS", {"corners_volume": central["mu_corners"] / lg["corners"],
                      "shot_volume": (counts["shots"]["home"] + counts["shots"]["away"]) / lg["shots"]})
+    # CLEAN_SHEET: best side P(opponent scores 0) from the grid vs
+    # 0.30, a labelled judgement prior for the league-typical best
+    # clean sheet. Directional: only above-typical raises the score.
+    # Without a story score the leg took
+    # neutral 0.5 and zero order bonus and could never lead, even
+    # though the register marks the family selectable (Peter on,
+    # 16 Dec 2026).
+    _p_cs_best = max(
+        sum(grid[h][0] for h in range(len(grid))),
+        sum(grid[0][a] for a in range(len(grid[0]))))
+    _put_directional("CLEAN_SHEET",
+                     {"clean_sheet_best": _p_cs_best / 0.30})
+    # WIN_TO_NIL: best side P(win and opponent scores 0) vs typical.
+    _p_wtn_best = max(
+        sum(grid[h][0] for h in range(1, len(grid))),
+        sum(grid[0][a] for a in range(1, len(grid[0]))))
+    _put_directional("WIN_TO_NIL",
+                     {"win_to_nil_best": _p_wtn_best / 0.20})
     return out
 
 
@@ -3407,12 +3440,231 @@ def arbitration_score(leg, story_score_map, order_rank=None):
 def rank_story_legs(legs, story_score_map, arbitration_order=None):
     """All legs ranked by arbitration score (desc); arbitration
     order, then combined, break exact ties. Never first-hit."""
-    order_rank = {s: i for i, s in enumerate(arbitration_order or [])}
+    # Clean sheet / win-to-nil are new stories: they must not steal
+    # order bonus from established stories by pushing them down the
+    # rank ladder. They share the rank of the next established story.
+    order_rank = {}
+    _rank = 0
+    for _s in arbitration_order or []:
+        order_rank[_s] = _rank
+        if _s not in ("CLEAN_SHEET", "WIN_TO_NIL"):
+            _rank += 1
     def _key(leg):
         return (-arbitration_score(leg, story_score_map, order_rank),
                 order_rank.get(leg.get("story"), 99),
                 -(((leg.get("score") or {}).get("combined")) or 0.0))
     return sorted(legs or [], key=_key)
+
+
+# Peter directive 16 Dec 2026 19:48 WAT: analyse every fixture one by
+# one and select from all offered markets the market the story
+# narrative strongly supports. These three helpers make that
+# auditable per fixture: every offered market accounted for, the
+# pattern behind the story named, and value fall-through measured
+# inside the leading story only (shadow until board proof).
+_LEG_FAMILY_ALIASES = {"ah": "asian_handicap"}
+
+
+def _leg_register_family(leg):
+    market = str((leg or {}).get("market") or "")
+    name = market.lower()
+    exact = {"1X2": "1x2", "DNB": "draw_no_bet",
+             "Draw No Bet": "draw_no_bet",
+             "Double Chance": "double_chance", "AH": "asian_handicap",
+             "Handicap": "handicap_3way", "Over/Under": "totals",
+             "Asian Total": "asian_totals", "BTTS": "btts",
+             "GG/NG": "btts", "Draw or BTTS": "draw_or_btts",
+             "Team Over": "team_totals", "Clean Sheet": "clean_sheet",
+             "Win To Nil": "win_to_nil", "Goal Bounds": "goal_bounds",
+             "Excluded Goals": "excluded_number_of_goals",
+             "To Qualify": "to_qualify",
+             "Double Chance & Total": "result_and_totals",
+             "H2 Over 0.5": "second_half_goals",
+             "2nd Half - Double Chance": "halves",
+             "Win Either Half": "halves"}
+    if market in exact:
+        return exact[market]
+    if "both halves" in name:
+        return "both_halves"
+    if "corner" in name:
+        return "corners"
+    if "or over" in name or "or under" in name:
+        return "result_and_totals"
+    if "half" in name or name.startswith(("H1 ", "H2 ")):
+        return "halves"
+    if _classify_market is not None:
+        fam = _classify_market(market)["family"]
+        if fam != "unmapped":
+            return fam
+    fam = family_of_market(market, (leg or {}).get("story"))
+    return _LEG_FAMILY_ALIASES.get(fam, fam)
+
+
+def _leg_banned(leg):
+    """Under / GG-No / No-direction legs never count selectable and
+    never win fall-through, whatever eligible flag they carry."""
+    leg = leg or {}
+    if leg.get("direction") in ("under", "no"):
+        return True
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    if outcome.startswith("under") or outcome == "no":
+        return True
+    try:
+        from market_register import is_gg_no
+        if is_gg_no(leg.get("market"), leg.get("outcome"),
+                    leg.get("family")):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _leg_selectable(leg):
+    if not (leg or {}).get("eligible", True) or _leg_banned(leg):
+        return False
+    fam = _leg_register_family(leg)
+    if fam == "corners":
+        return True  # NB total/team Over selectable path (F-313)
+    if _classify_market is None:
+        return True
+    # Register stage by family name probe: classify a canonical
+    # market name is unreliable, so use the family stage table via
+    # a name that maps to the family when known, else trust eligible.
+    try:
+        from market_register import SELECTABLE_FAMILIES
+        return fam in SELECTABLE_FAMILIES
+    except Exception:
+        return _FAMILY_STAGE_PROBE.get(fam) in (None, "selectable")
+
+
+_FAMILY_STAGE_PROBE = {
+    "correct_score": "record_only", "ht_ft": "record_only",
+    "player_props": "record_only", "anytime_goalscorer": "record_only",
+    "cards_shots_fouls_offsides": "record_only",
+    "bookings": "record_only", "timing": "record_only",
+    "specials": "record_only", "early_up": "record_only",
+    "unmapped": "record_only", "exact_goals": "shadow",
+    "winning_margin": "shadow", "odd_even": "shadow",
+    "which_team_to_score": "shadow", "shots_on_target": "shadow",
+    "combos": "shadow",
+}
+
+
+def market_coverage_counts(event, legs, evaluated_not_selected=None,
+                           selectable_legs=None):
+    """Offered/priced/selectable/story-aligned counts for one fixture.
+
+    Every status-0 offered market is classified by the register:
+    selectable and shadow families must be priced or named as an
+    unpriced gap; record-only markets are counted with their reason,
+    never silently dropped. Priced legs include evaluated-not-
+    selected record legs (Under / GG-No priced, banned, never ship).
+    """
+    markets = [m for m in ((event or {}).get("odds") or {}).get(
+        "markets") or [] if isinstance(m, dict)
+        and m.get("status") in (0, None)]
+    legs = list(legs or [])
+    ens = list(evaluated_not_selected or [])
+    offered_families = {}
+    record_only_reasons = {}
+    counts = {"offered_markets": len(markets),
+              "offered_outcomes": sum(
+                  len(m.get("outcomes") or {}) for m in markets),
+              "priced_legs": len(legs) + len(ens),
+              "selectable_legs": sum(
+                  1 for l in (legs if selectable_legs is None
+                               else selectable_legs)
+                  if _leg_selectable(l)),
+              "story_aligned_legs": sum(
+                  1 for l in (legs if selectable_legs is None
+                               else selectable_legs)
+                  if _leg_selectable(l) and l.get("story")),
+              "record_only_markets": 0, "shadow_markets": 0,
+              "selectable_markets": 0}
+    for m in markets:
+        if _classify_market is None:
+            continue
+        c = _classify_market(m.get("name") or "", m.get("desc") or "")
+        offered_families.setdefault(c["family"], c["stage"])
+        if c["stage"] == "record_only":
+            counts["record_only_markets"] += 1
+            record_only_reasons[c["family"]] = c["reason"]
+        elif c["stage"] == "shadow":
+            counts["shadow_markets"] += 1
+        else:
+            counts["selectable_markets"] += 1
+    priced_families = {_leg_register_family(l) for l in legs + ens}
+    counts["record_only_reasons"] = record_only_reasons
+    counts["unpriced_selectable_families"] = sorted(
+        f for f, s in offered_families.items()
+        if s == "selectable" and f not in priced_families)
+    counts["unpriced_shadow_families"] = sorted(
+        f for f, s in offered_families.items()
+        if s == "shadow" and f not in priced_families)
+    return counts
+
+
+def story_pattern_text(story, story_score_map, central):
+    """Plain pattern behind the leading story: signals plus central
+    expected counts, so the board shows why this story leads."""
+    entry = (story_score_map or {}).get(story) or {}
+    signals = entry.get("signals") or {}
+    sig_txt = ", ".join("%s %.2f" % (k, v) for k, v in
+                        sorted(signals.items())
+                        if isinstance(v, (int, float))) or "no signals"
+    central = central or {}
+    return ("%s story from repeated-pattern signals (%s); expected "
+            "goals %.2f (home %.2f, away %.2f), expected corners %.2f"
+            % (story, sig_txt, central.get("mu_total") or 0.0,
+               central.get("mu_home") or 0.0,
+               central.get("mu_away") or 0.0,
+               central.get("mu_corners") or 0.0))
+
+
+def value_fallthrough_shadow(legs, arbitration_order, selection):
+    """Best value leg inside the leading story only, shadow mode.
+
+    The live pick ranks across stories; this records what pure
+    story-first value fall-through would pick (max delta_p, then EV,
+    then calibrated confidence) so tomorrow board can prove or kill
+    it before it changes any selection. Under and GG-No legs are
+    ineligible by construction and never enter. Floor routing uses
+    lb_ev when present: below -0.218 is Lottery only, never clean.
+    """
+    if not arbitration_order:
+        return None
+    leading = arbitration_order[0]
+    pool = [l for l in legs or [] if l.get("eligible", True)
+            and l.get("story") == leading and not _leg_banned(l)]
+    if not pool:
+        return None
+    def _num(v):
+        return float(v) if isinstance(v, (int, float)) else -9.0
+    def _key(l):
+        return (_num(l.get("delta_p")), _num(l.get("ev")),
+                _num((l.get("score") or {}).get("confidence_adj")))
+    best = max(pool, key=_key)
+    lb_ev = best.get("lb_ev")
+    p_push = best.get("p_push") or 0.0
+    # Push-corrected floor, same basis as leg_parity: lb_ev + p_push.
+    routing = ("unknown_no_lb_ev" if lb_ev is None else
+               "clean" if lb_ev + p_push >= -0.218 else "lottery_only")
+    sel = selection or {}
+    return {"mode": "shadow", "story": leading,
+            "market": best.get("market"), "line": best.get("line"),
+            "team": best.get("team"), "outcome": best.get("outcome"),
+            "specifier": best.get("specifier"),
+            "odds": best.get("odds"), "delta_p": best.get("delta_p"),
+            "ev": best.get("ev"), "lb_ev": lb_ev, "p_push": p_push,
+            "routing": routing,
+            "calibrated_confidence": (best.get("score") or {}).get(
+                "confidence_adj"),
+            "differs_from_selection": not (
+                best.get("market") == sel.get("market")
+                and best.get("line") == sel.get("line")
+                and best.get("story") == sel.get("story")
+                and best.get("team") == sel.get("team")
+                and best.get("outcome") == sel.get("outcome"))}
 
 
 def stamp_story_flags(verdict):
@@ -3515,7 +3767,7 @@ def index_inventory(event):
            "ah_euro": [], "ah_asian": [], "btts": None, "dnb": None,
            "weh": None, "team_totals": [], "halves": {},
            "dc": None, "goal_bounds": None, "to_qualify": None,
-           "clean_sheet": {}, "draw_or_btts": None, "excluded": None,
+           "clean_sheet": {}, "win_to_nil": {}, "draw_or_btts": None, "excluded": None,
            "dc_total": None, "asian_total": None,
            "rtg": None, "or_markets": [], "h2dc": None,
            "counts": {**{f.lower(): [] for f in COUNT_STORIES}, "corners_1h": []},
@@ -3598,6 +3850,9 @@ def index_inventory(event):
         elif name in ("Home Team Clean Sheet", "Away Team Clean Sheet"):
             idx["clean_sheet"]["home" if name.startswith("Home")
                                else "away"] = clean
+        elif name in ("Home Team Win To Nil", "Away Team Win To Nil"):
+            idx["win_to_nil"]["home" if name.startswith("Home")
+                              else "away"] = clean
         elif name == "Draw Or GG/NG":
             idx["draw_or_btts"] = clean
         elif name == "Asian Total":
@@ -4819,8 +5074,10 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                  "specifier": "hcp=%d:%d" % (_hx, _ax),
                  "p_fair_method": "three-way-devig"
                  if _fair3 else "model-only"}))
-    # CLEAN SHEET (shadow): grid-priced P(opponent scores 0), priced
-    # and recorded, eligible=False until family proof passes.
+    # CLEAN SHEET: grid-priced P(opponent scores 0), selectable.
+    # Register stage is selectable and Peter turned the family on
+    # 16 Dec 2026; the old shadow/eligible=False stamp contradicted
+    # both and the leg could never ship.
     for _side_cs, _outs_cs in (idx.get("clean_sheet") or {}).items():
         if "Yes" not in _outs_cs or "No" not in _outs_cs:
             continue
@@ -4833,13 +5090,38 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                           _outs_cs["Yes"], _p_cs, 0.0,
                           _fair_cs if _fair_cs is not None else _p_cs,
                           {"team": _side_cs, "outcome": "Yes",
-                           "shadow": True,
-                           "shadow_reason": "clean_sheet family proof "
-                                            "not met (F-327)",
                            "p_fair_method": "pair-devig (Yes/No)"
                            if _fair_cs is not None else "model-only"})
-        _leg_cs["eligible"] = False
         legs.append(_leg_cs)
+        ens.append({"story": "CLEAN_SHEET", "market": "Clean Sheet",
+                    "team": _side_cs, "outcome": "No",
+                    "line": None, "direction": "no", "eligible": False,
+                    "reason": "No-direction - never selected",
+                    "p_stats": round(1 - _p_cs, 4)})
+    # WIN TO NIL: grid-priced P(win and opponent scores 0), selectable
+    # (register stage selectable, Peter on 16 Dec 2026). Yes only;
+    # No is recorded banned-direction, never ships.
+    for _side_wtn, _outs_wtn in (idx.get("win_to_nil") or {}).items():
+        if "Yes" not in _outs_wtn or "No" not in _outs_wtn:
+            continue
+        _p_wtn = (sum(grid[h][0] for h in range(1, len(grid)))
+                  if _side_wtn == "home"
+                  else sum(grid[0][a] for a in range(1, len(grid[0]))))
+        _fair_wtn, _fm_wtn = _pair_fair(
+            _outs_wtn, "Yes", devig_hook, devig_method,
+            family="win_to_nil")
+        legs.append(_mk_leg(
+            "WIN_TO_NIL", "Win To Nil", None, _outs_wtn["Yes"],
+            _p_wtn, 0.0,
+            _fair_wtn if _fair_wtn is not None else _p_wtn,
+            {"team": _side_wtn, "outcome": "Yes",
+             "p_fair_method": "pair-devig (Yes/No)"
+             if _fair_wtn is not None else "model-only"}))
+        ens.append({"story": "WIN_TO_NIL", "market": "Win To Nil",
+                    "team": _side_wtn, "outcome": "No",
+                    "line": None, "direction": "no", "eligible": False,
+                    "reason": "No-direction - never selected",
+                    "p_stats": round(1 - _p_wtn, 4)})
     # DRAW OR BTTS: P(draw OR both score) from the grid union.
     if idx.get("draw_or_btts"):
         _dob = idx["draw_or_btts"]
@@ -5317,6 +5599,8 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
             fb["score"] = combined_score(fb, build_features(
                 event, fd_row, last5, enrichment))
             _stamp_phase2_corners_exemption(fb)
+            verdict["market_coverage"] = market_coverage_counts(
+                event, [fb], [])
             verdict.update({"story": fb["story"], "selection": fb,
                             "legs": [fb], "evaluated_not_selected": [],
                             "central": None, "adjustments": [],
@@ -5334,6 +5618,8 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
             verdict["fallback_error"] = (
                 "%s; fallback also failed: %s: %s"
                 % (verdict.get("fallback_error"), type(exc2).__name__, exc2))
+            verdict["market_coverage"] = market_coverage_counts(
+                event, [], [])
             verdict.update({"story": None, "selection": None, "legs": [],
                             "evaluated_not_selected": [],
                             "central": None, "adjustments": [],
@@ -5354,15 +5640,18 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["thin_reasons"] = feats["thin_reasons"]
     verdict["fallbacks"] = feats["fallbacks"]
     idx = index_inventory(event)
-    verdict["inventory_markets"] = len(
-        (event.get("odds") or {}).get("markets") or [])
+    verdict["inventory_markets"] = sum(
+        1 for m in (event.get("odds") or {}).get("markets") or []
+        if isinstance(m, dict) and m.get("status") in (0, None))
     if not idx["1x2"] and not idx["over_under"]:
         verdict["no_bet"] = True
         verdict["no_bet_reason_code"] = "no_markets"
         verdict.update({"story": None, "selection": None, "legs": [],
                         "evaluated_not_selected": [], "central": None,
                         "adjustments": [], "story_scores": [],
-                        "arbitration_order": [], "runner_up": None})
+                        "arbitration_order": [], "runner_up": None,
+                        "market_coverage": market_coverage_counts(
+                            event, [], [])})
         return verdict
 
     # Step 1: pool pricing + E5 ladder pricing (patch P-E5-B1-3).
@@ -5655,7 +5944,9 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         verdict["no_bet_reason_code"] = "data_void"
         verdict.update({"story": None, "selection": None, "legs": legs,
                         "evaluated_not_selected": ens,
-                        "runner_up": None})
+                        "runner_up": None,
+                        "market_coverage": market_coverage_counts(
+                            event, legs, ens)})
         return verdict
     # Slice 2 P0: scored arbitration across all stories (combined +
     # story strength), never first-hit in arbitration order.
@@ -5680,6 +5971,14 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
          "arbitration_score": l.get("arbitration_score")}
         for l in eligible]
     _stamp_phase2_corners_exemption(best)
+    verdict["market_coverage"] = market_coverage_counts(
+        event, legs, ens, selectable_legs=eligible)
+    _eligible_stories = {l.get("story") for l in eligible}
+    _leading = [s for s in order if s in _eligible_stories]
+    verdict["story_pattern"] = story_pattern_text(
+        _leading[0] if _leading else best["story"], scores, central)
+    verdict["value_fallthrough_shadow"] = value_fallthrough_shadow(
+        eligible, _leading, best)
     verdict["story"] = best["story"]
     verdict["selection"] = best
     verdict["runner_up"] = runner
@@ -5828,7 +6127,34 @@ def summarise_board(verdicts):
     for v in verdicts:
         s = v.get("story") or "NO_BET"
         by_story[s] = by_story.get(s, 0) + 1
-    return {"n_fixtures": n, "pivoted": pivoted,
+    _covs = [v["market_coverage"] for v in verdicts
+             if isinstance(v.get("market_coverage"), dict)]
+    def _median(key):
+        vals = sorted(c.get(key) or 0 for c in _covs)
+        if not vals:
+            return None
+        mid = len(vals) // 2
+        return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+    market_coverage = {
+        "fixtures_with_coverage": len(_covs),
+        "offered_markets_total": sum(c.get("offered_markets") or 0
+                                     for c in _covs),
+        "offered_outcomes_total": sum(c.get("offered_outcomes") or 0
+                                      for c in _covs),
+        "priced_legs_total": sum(c.get("priced_legs") or 0
+                                 for c in _covs),
+        "selectable_legs_total": sum(c.get("selectable_legs") or 0
+                                     for c in _covs),
+        "story_aligned_legs_total": sum(
+            c.get("story_aligned_legs") or 0 for c in _covs),
+        "record_only_markets_total": sum(
+            c.get("record_only_markets") or 0 for c in _covs),
+        "median_offered_markets": _median("offered_markets"),
+        "median_offered_outcomes": _median("offered_outcomes"),
+        "median_priced_legs": _median("priced_legs"),
+    }
+    return {"n_fixtures": n, "market_coverage": market_coverage,
+            "pivoted": pivoted,
             "pivot_rate": round(pivoted / n, 4) if n else 0.0,
             "step_down": stepped,
             "step_down_rate": round(stepped / n, 4) if n else 0.0,

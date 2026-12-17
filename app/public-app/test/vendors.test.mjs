@@ -82,3 +82,113 @@ test('database client is injected; uninjected stays placeholder, zero network', 
     role: 'user', statements: [{ sql: 'SELECT 1', params: [] }] })).mode, 'local-placeholder');
   assert.equal(calls.length, 0);
 });
+
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Mock Secure Vault helper: same contract as the real one. It takes
+// chat, model and prompt as args, prints one JSON line, exits 1 on a
+// non-200 status. No key exists anywhere in this route.
+const mockHelper = () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'gemini-helper-')), 'helper.py');
+  writeFileSync(path, [
+    'import json, sys',
+    'cmd, model, prompt = sys.argv[1], sys.argv[2], sys.argv[3]',
+    'if "FAIL400" in prompt:',
+    '    print(json.dumps({"status": 400, "model": model, "text": "", "error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}))',
+    '    sys.exit(1)',
+    'if "FAIL500" in prompt:',
+    '    print(json.dumps({"status": 500, "model": model, "text": "", "error": {"code": 500, "message": "internal error"}}))',
+    '    sys.exit(1)',
+    'print(json.dumps({"status": 200, "model": model, "text": "helper reply via " + model, "error": None}))',
+  ].join('\n'));
+  return path;
+};
+
+test('Gemini helper route returns vendor reply, no key, no fetch', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_MODEL: 'gemini-test-model' },
+    fetchImpl: mockFetch(calls),
+  });
+  const r = await v.ai.chat({ prompt: 'who wins tonight?' });
+  assert.equal(r.ok, true);
+  assert.equal(r.mode, 'vendor');
+  assert.equal(r.provider, 'gemini');
+  assert.equal(r.reply, 'helper reply via gemini-test-model');
+  assert.equal(calls.length, 0);
+  // Status names the slot, never the helper path value.
+  const status = v.status();
+  assert.equal(status.ai.mode, 'vendor');
+  assert.ok(status.ai.slots.includes('GEMINI_HELPER_PATH'));
+  assert.doesNotMatch(JSON.stringify(status), /gemini-helper-/);
+});
+
+test('Gemini helper 400 surfaces as vendor-error, never placeholder or masked fallback', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { GEMINI_HELPER_PATH: mockHelper(), DEEPSEEK_API_KEY: 'd' },
+    fetchImpl: mockFetch(calls, { choices: [{ message: { content: 'masked' } }] }),
+  });
+  const r = await v.ai.chat({ prompt: 'FAIL400 please' });
+  assert.equal(r.ok, false);
+  assert.equal(r.mode, 'vendor-error');
+  assert.equal(r.provider, 'gemini');
+  assert.equal(r.status, 400);
+  assert.equal(r.reply, null);
+  assert.match(r.error, /API key not valid/);
+  assert.equal(calls.length, 0);
+});
+
+test('Gemini helper 500 falls back to DeepSeek with personal data stripped', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { GEMINI_HELPER_PATH: mockHelper(), DEEPSEEK_API_KEY: 'd' },
+    fetchImpl: mockFetch(calls, { choices: [{ message: { content: 'fallback answer' } }] }),
+  });
+  const r = await v.ai.chat({ prompt: 'FAIL500 mail a@b.ng' });
+  assert.equal(r.provider, 'deepseek');
+  assert.equal(r.reply, 'fallback answer');
+  assert.doesNotMatch(calls[0].opts.body, /a@b\.ng/);
+});
+
+test('missing helper file is an honest vendor-error, not a placeholder', async () => {
+  const v = createVendorClients({ env: { GEMINI_HELPER_PATH: '/nonexistent/helper.py' }, fetchImpl: mockFetch([]) });
+  const r = await v.ai.chat({ prompt: 'hello' });
+  assert.equal(r.ok, false);
+  assert.equal(r.mode, 'vendor-error');
+  assert.equal(r.provider, 'gemini');
+  assert.equal(r.reply, null);
+});
+
+test('placeholder only when neither helper nor key configured, and labelled', async () => {
+  const v = createVendorClients({ env: {}, fetchImpl: mockFetch([]) });
+  const r = await v.ai.chat({ prompt: 'hello' });
+  assert.equal(r.mode, 'local-placeholder');
+  assert.equal(r.reply, null);
+  assert.match(r.note, /placeholder/i);
+});
+
+test('Gemini default model is pinned in code, env override still wins', async () => {
+  // Helper route, GEMINI_MODEL unset: a restart must not revert the pin.
+  const helper = createVendorClients({ env: { GEMINI_HELPER_PATH: mockHelper() }, fetchImpl: mockFetch([]) });
+  const viaHelper = await helper.ai.chat({ prompt: 'who wins tonight?' });
+  assert.equal(viaHelper.model, 'gemini-3.5-flash-lite');
+  assert.equal(viaHelper.reply, 'helper reply via gemini-3.5-flash-lite');
+  // Direct API route, GEMINI_MODEL unset: same default, model reported.
+  const calls = [];
+  const direct = createVendorClients({
+    env: { GEMINI_API_KEY: 'g' },
+    fetchImpl: mockFetch(calls, { candidates: [{ content: { parts: [{ text: 'direct reply' }] } }] }),
+  });
+  const viaDirect = await direct.ai.chat({ prompt: 'who wins tonight?' });
+  assert.match(calls[0].url, /models\/gemini-3\.5-flash-lite:generateContent/);
+  assert.equal(viaDirect.model, 'gemini-3.5-flash-lite');
+  // Env override wins on both routes.
+  const override = createVendorClients({
+    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_MODEL: 'gemini-override-model' },
+    fetchImpl: mockFetch([]),
+  });
+  assert.equal((await override.ai.chat({ prompt: 'hi' })).model, 'gemini-override-model');
+});
