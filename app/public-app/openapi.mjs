@@ -1,0 +1,165 @@
+// Q109 OpenAPI for the public app, generated from the route table
+// below. The table is the contract: scripts/check-openapi.mjs
+// fails CI when server.mjs serves a route the table misses, or the
+// table names a route the server does not serve. auth: public |
+// user | webhook. Served at GET /api/openapi.json.
+export const PUBLIC_ROUTES = Object.freeze([
+  ['GET', '/', 'public', 'App shell page'],
+  ['GET', '/challenge', 'public', 'App shell page (Challenge)'],
+  ['GET', '/code-hub', 'public', 'App shell page (Code Hub)'],
+  ['GET', '/rewards', 'public', 'App shell page (Rewards)'],
+  ['GET', '/dashboard', 'public', 'App shell page (Dashboard)'],
+  ['GET', '/board', 'public', 'App shell page (Daily Board)'],
+  ['GET', '/health', 'public', 'Liveness probe, no subscriber data'],
+  ['GET', '/pricing', 'public', 'Pricing page from the same tier data as /api/tiers'],
+  ['GET', '/explainer/accumulator-variance', 'public', 'Why long accumulators rarely land (page)'],
+  ['GET', '/manifest.webmanifest', 'public', 'PWA manifest (Q86)'],
+  ['GET', '/service-worker.js', 'public', 'PWA service worker, offline shell and push shape (Q86)'],
+  ['GET', '/icon.svg', 'public', 'PWA icon'],
+  ['GET', '/api/openapi.json', 'user', 'This OpenAPI document, auth required (Q109)'],
+  ['GET', '/api/onboarding', 'public', 'First ten minutes steps, progress and billing trust copy (Q84)'],
+  ['GET', '/api/help', 'public', 'Help articles and support tags (Q31)'],
+  ['POST', '/api/support/report-problem', 'user', 'Report a problem with a support tag (Q31)'],
+  ['GET', '/api/explainer/accumulator-variance', 'public', 'Accumulator variance explainer (Q117)'],
+  ['GET', '/api/vendors', 'public', 'Vendor slot status, names only, never values'],
+  ['POST', '/api/auth/register', 'public', 'Register local beta account, 18+ declaration required'],
+  ['POST', '/api/auth/login', 'public', 'Sign in'],
+  ['POST', '/api/auth/logout', 'user', 'Sign out'],
+  ['POST', '/api/auth/legal-accept', 'user', 'Accept current legal version'],
+  ['POST', '/api/auth/telegram/link-token', 'user', 'Mint Telegram link token'],
+  ['POST', '/api/auth/telegram/redeem', 'public', 'Redeem Telegram link token'],
+  ['POST', '/api/auth/telegram/unlink', 'user', 'Unlink Telegram'],
+  ['GET', '/api/telegram/parity', 'webhook', 'Bot parity read, shared secret header'],
+  ['GET', '/api/auth/me', 'user', 'Current user and entitlement'],
+  ['POST', '/api/payments/checkout', 'user', 'Start checkout, entitlement by webhook only'],
+  ['POST', '/api/payments/webhook', 'webhook', 'Signed provider webhook, only path that grants'],
+  ['POST', '/api/payments/simulate-success', 'public', 'Local placeholder webhook stand-in, absent in production'],
+  ['POST', '/api/payments/verify-reference', 'user', 'Verify hosted checkout return with provider'],
+  ['GET', '/api/payments/entitlement', 'user', 'Entitlement snapshot'],
+  ['GET', '/api/board', 'public', 'Daily board fenced by tier'],
+  ['GET', '/api/board/slips', 'public', 'Daily slips fenced by tier'],
+  ['GET', '/api/board/fixtures', 'public', 'Daily fixtures fenced by tier'],
+  ['GET', '/api/tiers', 'public', 'Tier policies and exact prices'],
+  ['POST', '/api/chat', 'user', 'Assistant query, billing and quota checked before AI'],
+  ['GET', '/api/chat/status', 'user', 'Queued chat answer status'],
+  ['GET', '/api/chat/history', 'user', 'Own chat history'],
+  ['POST', '/api/telegram/link-start', 'user', 'Start Telegram linking from dashboard'],
+  ['POST', '/api/telegram/unlink', 'user', 'Unlink Telegram from dashboard'],
+  ['GET', '/api/telegram', 'user', 'Telegram link status'],
+  ['POST', '/api/telegram/webhook', 'webhook', 'Telegram bot webhook, secret header'],
+  ['POST', '/api/board-chat', 'public', 'Board chat, tier from session entitlement only'],
+  ['GET', '/api/challenge/categories', 'public', 'Challenge categories and prize multipliers'],
+  ['POST', '/api/challenge/submit', 'user', 'Submit Challenge slip'],
+  ['GET', '/api/challenge/leaderboard', 'public', 'Challenge leaderboard'],
+  ['GET', '/api/code-hub/categories', 'public', 'Code Hub categories'],
+  ['GET', '/api/code-hub', 'public', 'Today codes, newest first'],
+  ['POST', '/api/code-hub', 'user', 'Share a code, bookmaker compulsory'],
+  ['POST', '/api/code-hub/report', 'user', 'Report a shared code'],
+  ['GET', '/api/rewards', 'public', 'Streak ladder, redeem catalogue, earn rules'],
+  ['POST', '/api/rewards/earn', 'user', 'Earn loyalty points'],
+  ['GET', '/api/dashboard', 'user', 'Dashboard: profile, meters, reports, slips, history'],
+  ['POST', '/api/dashboard/strategy-builder', 'user', 'Build strategy slip, charged on research ledger'],
+  ['POST', '/api/dashboard/settings', 'user', 'Update settings'],
+  ['POST', '/api/dashboard/pause', 'user', 'Pause account'],
+  ['POST', '/api/dashboard/self-exclude', 'user', 'Self-exclude, cannot be reversed early'],
+  ['GET', '/api/dashboard/export', 'user', 'Export own data'],
+  ['DELETE', '/api/dashboard/account', 'user', 'Delete account'],
+  ['GET', '/api/dashboard/conversations/export', 'user', 'Export own conversations'],
+  ['DELETE', '/api/dashboard/conversations', 'user', 'Delete own conversations'],
+  ['GET', '/api/billing/how-it-works', 'public', 'How billing works, before payment'],
+  ['POST', '/api/billing/webhook/{provider}', 'webhook', 'Signed billing webhook per provider rail'],
+  ['GET', '/api/billing/subscription', 'user', 'Subscription screen'],
+  ['GET', '/api/billing/snapshot', 'user', 'Billing snapshot'],
+  ['GET', '/api/billing/audit', 'user', 'Own billing audit events'],
+  ['GET', '/api/billing/pending', 'user', 'Pending payment screen by reference'],
+  ['POST', '/api/billing/checkout', 'user', 'Start billing checkout on a rail'],
+  ['GET', '/api/push/config', 'public', 'Web push config and gated state (Q86)'],
+  ['POST', '/api/push/subscribe', 'user', 'Store a web push subscription shape (Q86)'],
+  ['DELETE', '/api/push/subscribe', 'user', 'Remove a web push subscription (Q86)'],
+  ['POST', '/api/trial/preview/opt-in', 'user', 'Free Trial preview double opt-in, step 1 (Q19)'],
+  ['POST', '/api/trial/preview/confirm', 'user', 'Free Trial preview double opt-in, step 2 (Q19)'],
+  ['POST', '/api/trial/conversion-preview', 'user', 'One Free Trial conversion preview, no code minted (Q19)'],
+  ['GET', '/community', 'public', 'Read-only announcements page'],
+  ['GET', '/never', 'public', 'Never list page, unsigned draft'],
+  ['GET', '/api/community/announcements', 'public', 'Read-only announcements'],
+  ['GET', '/api/never-list', 'public', 'Never list, unsigned draft'],
+  ['GET', '/referral', 'public', 'Referral page'],
+  ['GET', '/cancel', 'public', 'Cancel information page'],
+  ['GET', '/live-scores', 'public', 'Live scores page'],
+  ['GET', '/api/live-scores', 'public', 'Live scores state'],
+  ['GET', '/api/billing/cancel-info', 'public', 'How cancellation works'],
+  ['GET', '/api/ticket/fixtures', 'user', 'Ticket tool fixtures, paid plan only'],
+  ['GET', '/api/ticket/bundle-contract', 'user', 'Ticket bundle contract, paid plan only'],
+  ['GET', '/api/ticket/screenshot-import', 'user', 'Screenshot import shape, paid plan only'],
+  ['POST', '/api/ticket/preview', 'user', 'Ticket tool preview, paid plan only'],
+  ['POST', '/api/ticket/execute', 'user', 'Ticket tool execute, paid plan only'],
+  ['GET', '/api/trial', 'user', 'Free Trial status'],
+  ['POST', '/api/trial/start', 'user', 'Start the one-day Free Trial'],
+  ['GET', '/api/referral', 'user', 'Own referral state'],
+  ['POST', '/api/referral/claim', 'user', 'Claim a referral code'],
+  ['GET', '/api/founding', 'user', 'Founding member state'],
+  ['POST', '/api/billing/cancel', 'user', 'Cancel request opens a support thread, no self-serve cancel'],
+  ['POST', '/api/convert/fan-out', 'user', 'Convert a code across bookmakers'],
+  ['GET', '/api/bookmakers/wall', 'public', 'Bookmaker wall with conversion routes'],
+  ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
+  ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
+  ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],
+].map(([method, path, auth, summary]) => Object.freeze({ method, path, auth, summary })));
+
+export function buildOpenApi() {
+  const paths = {};
+  for (const r of PUBLIC_ROUTES) {
+    paths[r.path] = paths[r.path] || {};
+    paths[r.path][r.method.toLowerCase()] = {
+      summary: r.summary,
+      'x-auth': r.auth,
+      responses: {
+        200: { description: 'OK' },
+        ...(r.auth === 'user' ? { 401: { description: 'auth_required' } } : {}),
+        422: { description: 'Refused with a plain reason' },
+      },
+    };
+  }
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'GOAT AI public app',
+      version: '0.1.0',
+      description: 'Subscriber app API. Entitlement comes from a signed provider webhook only. 18+ only.',
+    },
+    paths,
+  };
+}
+
+// Route literals the server compares against, exact and prefix.
+// The drift check uses these so a new server route cannot ship
+// undocumented and a documented route cannot quietly vanish.
+export function extractServerRoutes(source) {
+  const exact = new Set();
+  const prefixes = new Set();
+  for (const m of String(source).matchAll(/path === '([^']+)'/g)) exact.add(m[1]);
+  for (const m of String(source).matchAll(/path\.startsWith\('([^']+)'\)/g)) prefixes.add(m[1]);
+  return { exact, prefixes };
+}
+
+export function openApiDrift(source) {
+  const { exact, prefixes } = extractServerRoutes(source);
+  const docPaths = new Set(PUBLIC_ROUTES.map((r) => r.path));
+  const problems = [];
+  for (const p of exact) {
+    if (!docPaths.has(p)) problems.push(`server route ${p} missing from OpenAPI table`);
+  }
+  for (const r of PUBLIC_ROUTES) {
+    const templated = r.path.replace(/\{[^}]+\}$/, '');
+    const served = exact.has(r.path)
+      || [...prefixes].some((pre) => r.path.startsWith(pre) || templated.startsWith(pre));
+    if (!served) problems.push(`OpenAPI route ${r.method} ${r.path} not served by server.mjs`);
+  }
+  const seen = new Set();
+  for (const r of PUBLIC_ROUTES) {
+    const key = `${r.method} ${r.path}`;
+    if (seen.has(key)) problems.push(`duplicate OpenAPI route ${key}`);
+    seen.add(key);
+  }
+  return problems;
+}

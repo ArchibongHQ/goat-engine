@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GOAT AI</title><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#060a07"><link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#060a07">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>GOAT AI</title>
 <style>
 body{font-family:system-ui;background:#060a07;color:#e8f5e9;margin:0}header,main{max-width:960px;margin:auto;padding:1rem}
 nav a{color:#9be15d;margin-right:1rem}section{display:none}section.on{display:block}
@@ -13,11 +16,23 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <header><h1>GOAT AI</h1>
 <p>Your AI-powered football analysis butler. Analyze, Edit, convert, and book evidence-driven, data-backed games intelligently with AI, hassle-free!</p>
 <p><small>Local build. No hosting, no money, no subscriber data yet. T &amp; C apply. 18+</small></p>
-<nav><a href="#home">Home</a><a href="#dashboard">Dashboard</a><a href="#board">Daily Board</a><a href="#challenge">Challenge</a><a href="#code-hub">Code Hub</a><a href="#rewards">Rewards</a><a href="#chat">Chat</a><a href="#account">Account</a><a href="/community">Announcements</a><a href="/never">Never list</a></nav>
+<nav><a href="#home">Home</a><a href="#dashboard">Dashboard</a><a href="#board">Daily Board</a><a href="#challenge">Challenge</a><a href="#code-hub">Code Hub</a><a href="#rewards">Rewards</a><a href="#chat">Chat</a><a href="#help">Help</a><a href="#account">Account</a><a href="/community">Announcements</a><a href="/never">Never list</a></nav>
 <label>Your tier <select id="tier"><option value="free-trial">Free Trial</option><option value="jjc" selected>JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select></label>
 <label>Your name <input id="user" value="local-user"></label></header>
 <main id="main">
-<section id="home"><h2>Plans</h2><div class="grid" id="tiers"></div>
+<section id="home"><h2>Start here: your first ten minutes</h2>
+<div class="card"><p><small id="onboardNote">Subscribe in under 3 minutes on mobile. First value in under 10 minutes.</small></p>
+<ol id="onboardSteps"><li>Loading your steps.</li></ol>
+<pre id="onboardTrust"></pre>
+<button onclick="loadOnboarding()">Refresh my steps</button>
+<button onclick="enablePush()">Turn on board notifications</button>
+<pre id="pushOut"></pre></div>
+<div class="card"><h3>Free Trial: one conversion preview</h3>
+<p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
+<textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
+<button onclick="trialPreview()">Run my one preview</button>
+<pre id="trialOut"></pre></div>
+<h2>Plans</h2><div class="grid" id="tiers"></div>
 <div class="card"><h3>Daily board</h3><p>Subscribers receive a daily full list of up to 600+ scheduled fixtures, our AI-selected picks, and respective stats summaries, for you to build your accumulators.</p>
 <p><small>Daily board is wired locally from the delivered run. Empty slips stay empty, never padded.</small></p></div></section>
 
@@ -103,6 +118,15 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <select id="payProvider"><option value="paystack">Paystack</option><option value="bachs">Bachs</option></select>
 <label>Country (worldwide except blocked list, empty today) <input id="payCountry" value="NG" maxlength="2" style="width:4em"></label>
 <button onclick="checkout()">Start checkout</button><pre id="payOut"></pre></div></section>
+
+<section id="help"><h2>Help</h2>
+<p><small>Plain answers first. If you still need us, report the problem and quote your payment reference for payment issues. Support will never ask for your password or a one-time code.</small></p>
+<div id="helpArticles"><div class="card">Loading help articles.</div></div>
+<div class="card"><h3>Report a problem</h3>
+<label>Topic <select id="helpTag"></select></label>
+<textarea id="helpSummary" rows="3" placeholder="What happened? Quote your payment reference for payment issues."></textarea>
+<button onclick="reportProblem()">Send report</button>
+<pre id="helpOut">Sign in under Account first, then send.</pre></div></section>
 
 <section id="chat"><h2>Chat</h2>
 <p><small>Free Trial no chat. JJC 60 second delay. Ọbọñg Owo 10 seconds. Òdógwú instant. Billing is checked before any AI call.</small></p>
@@ -222,4 +246,34 @@ async function importPaste(){ticketRun('importSlip',{text:$('ticketPaste').value
 async function findFixture(){const r=await api('/api/ticket/fixtures?q='+encodeURIComponent($('ticketFixture').value),{headers:authHeaders()});
 $('ticketOut').textContent=r.body.results&&r.body.results.length?r.body.results.map(f=>f.home+' v '+f.away+' ('+(f.league||'league not listed')+')').join('\n'):(r.body.label||'No match in today board.')}
 async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;$('boardSlips').innerHTML=slipCards(b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=pickCard(b.freeTrialPick,'Free Trial pick')+((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
+async function loadOnboarding(){const t=localStorage.getItem('goatToken');const r=await api('/api/onboarding',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;
+$('onboardNote').textContent=b.budgetNote+' You are on '+(b.tier==='free-trial'?'Free Trial':b.tier)+'. '+b.progress.done+' of '+b.progress.total+' steps done.';
+$('onboardSteps').innerHTML=b.steps.map(s=>`<li>${s.done?'Done: ':''}<a href="${s.href}">${s.label}</a>${s.id===b.current&&!s.done?' (you are here)':''}</li>`).join('');
+$('onboardTrust').textContent=b.billingTrust.join('\n')}
+async function loadHelp(){const r=await api('/api/help');const b=r.body;
+$('helpArticles').innerHTML=b.articles.map(a=>`<div class="card"><h3>${a.title}</h3><p>${a.body}</p></div>`).join('');
+$('helpTag').innerHTML=b.tags.map(t=>`<option>${t}</option>`).join('')}
+async function reportProblem(){const r=await api('/api/support/report-problem',{method:'POST',headers:authHeaders(),body:JSON.stringify({tag:$('helpTag').value,summary:$('helpSummary').value})});
+$('helpOut').textContent=r.status===201?('Sent. Reference '+r.body.item.id+'. '+r.body.item.satisfactionQuestion):JSON.stringify(r.body,null,2)}
+async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
+const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
+if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}
+const conf=await api('/api/trial/preview/confirm',{method:'POST',headers:authHeaders(),body:JSON.stringify({token:opt.body.token})});
+if(conf.status!==200){$('trialOut').textContent=JSON.stringify(conf.body,null,2);return}
+const r=await api('/api/trial/conversion-preview',{method:'POST',headers:authHeaders(),body:JSON.stringify({legs,idempotencyKey:'ui-'+Date.now()})});
+const b=r.body;
+$('trialOut').textContent=b.status==='preview'
+?b.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'needs a fix')+' ['+l.flags.join(', ')+']').join('\n')+'\nNo code minted. No quota charged. '+b.upgrade
+:JSON.stringify(b,null,2)}
+async function enablePush(){const cfg=await api('/api/push/config');
+if(!cfg.body.configured){$('pushOut').textContent=cfg.body.gated;return}
+if(!('serviceWorker' in navigator)||!('PushManager' in window)){$('pushOut').textContent='Notifications are not supported in this browser.';return}
+const perm=await Notification.requestPermission();
+if(perm!=='granted'){$('pushOut').textContent='Notification permission was not granted. You can turn it on later in browser settings.';return}
+const reg=await navigator.serviceWorker.ready;
+const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:cfg.body.vapidPublicKey});
+const r=await api('/api/push/subscribe',{method:'POST',headers:authHeaders(),body:JSON.stringify({subscription:sub.toJSON()})});
+$('pushOut').textContent=r.body.ok?'Board notifications are on for this device.':'Sign in under Account first, then turn notifications on.'}
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/service-worker.js').catch(()=>{})}
+loadOnboarding();loadHelp();
 </script></body></html>

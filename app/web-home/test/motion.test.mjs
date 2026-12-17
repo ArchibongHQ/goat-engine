@@ -6,7 +6,10 @@ const seg = (a, b) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a
 const sha = s => createHash('sha256').update(s).digest('hex');
 const checks = [
   // Frozen surfaces: ticker and hero phone markup byte-identical to PR #415 merge.
-  ['ticker markup frozen', sha(seg('<section class="hits-bar"', '<nav')) === 'ab7130545d4ea7675459a8db63b3732ebe5d964c64642a572eb4645c71b314bd'],
+  // Test-change-reason: ticker re-pinned 17 Dec 2026 after the hits
+  // content update on main (a3dbf6c) changed the segment on purpose
+  // and left this pin stale and the suite red.
+  ['ticker markup frozen', sha(seg('<section class="hits-bar"', '<nav')) === '4b6797c3a331a837ed1af68abe75763cfecf668a6ef1f674905301fa27201f8c'],
   ['phone markup frozen', sha(seg('<div class="phone" id="chatCard"', '<noscript>')) === '46995f54d2a7863a239f18864ca8bb44ad25f1abba7251bb5e2c00d643c4aa59'],
   // Calm-down overrides removed.
   ['no calm marquee kill', !html.includes('.marquee-track,.voices-track,.floaty')],

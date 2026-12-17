@@ -122,6 +122,39 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   passes in `test/board-chat-call-site-reviewer.test.mjs` and
   `test/board-chat-call-site-review2.test.mjs`.
 
+- First ten minutes (Q84): `GET /api/onboarding` serves the seven
+  steps with progress derived from server account state, the 3 and
+  10 minute budgets, and the shared billing trust copy. The home
+  page renders it as Start here with a link per step.
+- PWA and push shape (Q86): `/manifest.webmanifest`,
+  `/service-worker.js` and `/icon.svg` make the app installable
+  (Defter shell in `refill2.mjs`). The worker caches the shell
+  only; every API call is network only, so no private or money
+  data is stored by the worker. Push and notification click
+  handlers are wired in the worker. `GET /api/push/config` names the gated
+  state until an HTTPS origin and VAPID keys land at deploy;
+  `POST /api/push/subscribe` stores only the endpoint and public
+  keys for a signed-in user. Permission is asked after first
+  value, never on first load. Nothing is sent yet.
+- Free Trial conversion preview (Q19): double opt-in
+  (`/api/trial/preview/opt-in`, `/confirm`), then one preview at
+  `POST /api/trial/conversion-preview`. Per-leg report, no code
+  minted, no quota charged, replay with the same idempotency key
+  returns the same result, a second preview is refused. Leg
+  availability is not checked live; that stays gated on the
+  conversion adapters and counsel clearance.
+- Help (Q31): `GET /api/help` articles render in the Help section
+  with the report-a-problem form (`POST /api/support/report-problem`,
+  signed-in only, support tag required).
+- Contract gates (Q103, Q109, Q56): money-path contract tests
+  replay recorded provider payload shapes against checkout,
+  webhook and entitlement (`test/money-path-contract.test.mjs`).
+  `GET /api/openapi.json` (auth required) serves the OpenAPI document generated
+  from the route table in `openapi.mjs`; `npm run check:openapi`
+  fails CI on any drift between the table and `server.mjs`, and
+  `npm run scan:bundle` secret-scans the served client assets
+  with no allowlist. Both run in App CI and the local CI gate.
+
 ## Launch gates remaining
 
 Rebrand name, then logo, CAC registration, Paystack and Bachs live

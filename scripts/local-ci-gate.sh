@@ -56,6 +56,8 @@ case "$MODE" in
     run app-liveproof sh -c 'cd app && npm run test:liveproof'
     run app-lint sh -c 'cd app && npm run lint'
     run app-typecheck sh -c 'cd app && npm run typecheck'
+    run app-openapi sh -c 'cd app && npm run check:openapi'
+    run app-bundle-scan sh -c 'cd app && npm run scan:bundle'
     ;;
   nightly|full)
     run python-suite-both-flags python3 .qa/qa_enforcement.py check --flag-mode both
@@ -63,6 +65,8 @@ case "$MODE" in
     run app-liveproof sh -c 'cd app && npm run test:liveproof'
     run app-lint sh -c 'cd app && npm run lint'
     run app-typecheck sh -c 'cd app && npm run typecheck'
+    run app-openapi sh -c 'cd app && npm run check:openapi'
+    run app-bundle-scan sh -c 'cd app && npm run scan:bundle'
     ;;
   *) echo "unknown mode: $MODE (pr|nightly)"; exit 2 ;;
 esac

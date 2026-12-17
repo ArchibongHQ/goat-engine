@@ -95,7 +95,7 @@ const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
 // Q31 articles and tags live in app/support/src/articles.mjs (one
 // source, published on the public app). Re-exported for admin callers.
 export { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
-import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
+import { SUPPORT_ARTICLES, SUPPORT_TAGS, SUPPORT_MACROS } from '../support/src/articles.mjs';
 export { SUPPORT_MACROS } from '../support/src/articles.mjs';
 export const SUPPORT_ROUTES = Object.freeze([
   { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
