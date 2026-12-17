@@ -1,20 +1,23 @@
-// Shared constants — single source of truth (P1-02 counsel slots, P1-03 18+ rule).
-// Tier ids are ASCII slugs; display names with diacritics live in UI copy.
+// Shared constants. Single source of truth for tier ids and the 18+
+// rule. Tier ids are ASCII slugs; display names with diacritics live
+// in UI copy. Legal calls decided 17 Dec 2026 live in
+// app/legal/policy.mjs: draft legal text, lawyer later, worldwide
+// except blocked list, no refunds credit only, no KYC at all with
+// social logins enforced, keep everything 2 years, any public data
+// at operator risk, one tick box for all consent, beta chats logged
+// under Terms accepted before pay.
 export const TIERS = Object.freeze(['free-trial', 'jjc', 'obong-owo', 'odogwu']);
 
 export const AGE_GATE = Object.freeze({
   minimumAge: 18,
-  launchScope: 'global',
-  counselSlot: '[COUNSEL: 18+ verification strength per market — self-declaration vs stronger check]',
+  launchScope: 'worldwide_except_blocked_list',
+  declaration: 'one tick box, 18 or older, before pay',
 });
 
-// Requirement slots counsel answers must fill or explicitly carry (P1-02).
-export const COUNSEL_SLOTS = Object.freeze([
-  '[COUNSEL: 18+ verification strength per market]',
-  '[COUNSEL: advertising rules per launch market]',
-  '[COUNSEL: terms/privacy/refund final texts]',
-  '[COUNSEL: responsible-use wording]',
-  '[COUNSEL: bookmaker conversion terms clearance]',
-  '[COUNSEL: stablecoin rail eligibility]',
-  '[COUNSEL: retention periods — bundles 90d, traces 180d]',
+// Draft legal slots a lawyer fills later. Decided items are not here.
+export const DRAFT_LEGAL_SLOTS = Object.freeze([
+  '[DRAFT, lawyer later: advertising rules per market]',
+  '[DRAFT, lawyer later: terms/privacy/refund final texts]',
+  '[DRAFT, lawyer later: responsible-use wording]',
+  '[DRAFT, lawyer later: stablecoin rail eligibility]',
 ]);

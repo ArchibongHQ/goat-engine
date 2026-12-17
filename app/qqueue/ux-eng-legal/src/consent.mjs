@@ -1,13 +1,13 @@
-// Q93 consent without dark patterns.
-export const CONSENT_FIELDS={age18:{required:true,preTicked:false,label:"I am 18 or older and will use this responsibly."},
- analytics:{required:false,preTicked:false,label:"Share anonymous usage analytics."},
- marketing:{required:false,preTicked:false,label:"Send me product news by email."},
- betaLogging:{required:false,preTicked:false,label:"Beta: log my chats to evaluate quality, kept 90 days."}};
+// Q93 consent without dark patterns. One tick box for all consent:
+// 18 plus, draft Terms and Privacy, beta chat logging, 2 year
+// retention, no refunds credit only. Nothing is pre-ticked.
+export const CONSENT_FIELDS={legalAccept:{required:true,preTicked:false,
+ label:"I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, and 2 year retention."}};
 export function validateConsent(c,{paying}={}){
   const errors=[];
-  if(paying&&!c.age18)errors.push("18+ declaration required before payment.");
+  if(paying&&c?.legalAccept!==true)errors.push("One tick box consent required before payment.");
   for(const[k,f]of Object.entries(CONSENT_FIELDS)) if(f.preTicked)errors.push(k+" must not be pre-ticked.");
-  return {ok:errors.length===0,errors,record:{...c,at:new Date().toISOString(),separate:true}};
+  return {ok:errors.length===0,errors,record:{legalAccept:c?.legalAccept===true,at:new Date().toISOString(),oneTickBox:true}};
 }
 export function validateTestimonial(t){
   const need=["permission","date","tier","exactText"];const missing=need.filter(k=>!t[k]);

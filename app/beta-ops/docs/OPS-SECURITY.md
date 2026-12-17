@@ -27,7 +27,7 @@ items name their owner at the end.
   views feeding Metabase. Funnels: checkout to activation, webhook to
   activation p95.
 - Q44 licence register: `LICENCE_REGISTER` in code, terms and risk per
-  source. Bookmaker name and logo counsel review gated, owner Peter.
+  source. Any public data may be used; the operator carries the risk.
 - Q53 secrets rotation: env names only everywhere, `rotationDue` calendar
   check at 90 days, canary token idea recorded here: plant a fake key in a
   private paste and alert if it is ever used. Agents hold no production
@@ -54,8 +54,8 @@ items name their owner at the end.
 - Q62 incident pack drills: pack exists in `INCIDENT-PACK.md`. Two tabletop
   drills scripted here: (1) payment webhook down at board time, (2) leaked
   key found in a log. Each drill ends with severity call, breach clock
-  start time written down, and one fix filed as an issue. Counsel confirms
-  the breach clock wording, gated, owner Peter.
+  start time written down, and one fix filed as an issue. Breach clock
+  wording is draft legal text, lawyer later.
 - Q64 host as code: `host/compose.local.yml` is the local shape of the
   Hetzner Frankfurt host, one-command rebuild is compose up plus restore
   drill. Patch SLA: critical 24h, rest weekly. Host spend gated, owner Peter.
@@ -184,6 +184,6 @@ rollback gated on deploy.
 - Domain, DNS, SPF, DKIM, DMARC, edge items: Peter.
 - Pen test on staging and any spend: Peter.
 - Hardware signing keys: Peter.
-- Counsel: licence register, breach clock, bookmaker logos: Peter.
+- Licence register and bookmaker logos: public data, operator carries the risk. Draft legal text, lawyer later.
 - GitHub settings: branch protection, CODEOWNERS required review, labels,
   merge queue: Peter, or an agent with his say-so in the browser.

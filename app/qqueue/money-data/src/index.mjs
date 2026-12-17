@@ -1,6 +1,6 @@
 // GOAT AI Q-queue slice 2: Money/Data Q22-Q44. Local only, beta ready.
 // No money moves, no hosting, no secrets, no live vendor calls.
-// Anything needing Peter, counsel, an account, or money is a labelled
+// Anything needing Peter, an account, or money is a labelled
 // placeholder that fails closed until its gate is opened by a human.
 import { createHash, randomUUID } from "node:crypto";
 
@@ -106,24 +106,23 @@ export function reconcile(localRows, remoteRows) {
     action: clean ? "none" : "human review required, no automatic adjustment" };
 }
 
-// Q24 refund policy logic. Policy values are defaults for beta and need
-// Peter and counsel sign-off before real money. Logic fails closed:
-// unknown cases go to a human, never to an automatic refund.
+// Q24 refund policy. Decided 17 Dec 2026: no refunds, credit only,
+// except where law requires a refund. Draft legal text, lawyer later.
+// Unknown cases go to a human, never to an automatic cash refund.
 export const REFUND_POLICY = Object.freeze({
-  status: PLACEHOLDER, fullRefundWindowHours: 24, unusedPassFullRefund: true,
-  duplicateChargeFullRefund: true, serviceOutageCreditFirst: true,
-  note: "Confirm windows and wording with Peter and counsel before launch.",
+  status: "draft_lawyer_later", refunds: "no_refunds_credit_only",
+  note: "Service credit replaces cash refund, except where law requires otherwise.",
 });
-export function refundDecision({ reason, amountKobo, hoursSincePurchase, passUsed = false, duplicate = false } = {}) {
+export function refundDecision({ reason, amountKobo, passUsed = false, duplicate = false, lawRequiresRefund = false } = {}) {
   requireKobo(amountKobo);
+  if (lawRequiresRefund)
+    return { decision: "refund_full", amountKobo, reason: "law requires a refund in this case" };
   if (duplicate || reason === "duplicate_charge")
-    return { decision: "refund_full", amountKobo, reason: "duplicate charge is always refunded in full" };
+    return { decision: "credit_only", amountKobo: 0, creditKobo: amountKobo, reason: "duplicate charge is credited, not refunded" };
   if (reason === "never_activated" && !passUsed)
-    return { decision: "refund_full", amountKobo, reason: "pass was never used" };
-  if (hoursSincePurchase != null && hoursSincePurchase <= REFUND_POLICY.fullRefundWindowHours && !passUsed)
-    return { decision: "refund_full", amountKobo, reason: "inside the full refund window and unused" };
+    return { decision: "credit_only", amountKobo: 0, creditKobo: amountKobo, reason: "pass was never used, credit only" };
   if (reason === "service_outage")
-    return { decision: "credit_first", amountKobo: 0, reason: "offer time credit first, cash only if the user declines" };
+    return { decision: "credit_only", amountKobo: 0, creditKobo: amountKobo, reason: "service failure is credited, not refunded" };
   if (reason === "changed_mind" && passUsed)
     return { decision: "decline", amountKobo: 0, reason: "pass already used, outside policy" };
   return { decision: "human_review", amountKobo: 0, reason: "case is outside written policy, a human decides" };
@@ -155,15 +154,15 @@ export class RailRegistry {
       ["primary_hosted_checkout", { id: "primary_hosted_checkout", kind: "card_transfer_ussd", enabled: false, status: PLACEHOLDER }],
       ["second_rail", { id: "second_rail", kind: "card_transfer_ussd", enabled: false, status: PLACEHOLDER }],
       ["crypto_stablecoin", { id: "crypto_stablecoin", kind: "crypto", enabled: false, status: GATED,
-        note: "Crypto stays off until Peter, counsel, tax and custody questions are settled in writing." }],
+        note: "Crypto stays off until written provider terms land: webhook scheme, minimums, coins, refund path." }],
     ]);
   }
-  enable(id, { accountConnected = false, counselCleared = false } = {}) {
+  enable(id, { accountConnected = false, writtenTerms = false } = {}) {
     const rail = this.rails.get(id);
     if (!rail) throw new Error(`unknown rail ${id}`);
     if (!accountConnected) return { enabled: false, reason: "no connected account for this rail" };
-    if (rail.kind === "crypto" && !counselCleared)
-      return { enabled: false, reason: "crypto needs written counsel and tax clearance first" };
+    if (rail.kind === "crypto" && !writtenTerms)
+      return { enabled: false, reason: "crypto needs written provider terms first" };
     rail.enabled = true; rail.status = "enabled_local";
     return { enabled: true, rail: { ...rail } };
   }
@@ -177,11 +176,8 @@ export class RailRegistry {
   }
 }
 
-// Q28 no KYC at all, by decision. There is no KYC tier, threshold,
-// vendor or gate in this module, at any spend or payout. Social
-// logins are enforced for account access instead, and identity
-// documents are not collected. A test pins the absence, so a caller
-// cannot wire a KYC gate back in from here.
+// Q28: no KYC at all, at any amount. Social logins are enforced
+// instead. There is no KYC tier, vendor or document store to wire.
 
 // Q29 VAT and tax placeholder. The rate is configuration, not code, and
 // starts unset so invoices fail closed until an accountant confirms the
@@ -413,15 +409,14 @@ export function backupHealth({ lastBackupAt, lastDrillAt, now = new Date().toISO
   return { ok: problems.length === 0, problems, policy: BACKUP_POLICY };
 }
 
-// Q38 retention, Q39 erasure. Legal hold beats retention and erasure.
-// Billing records are kept for the period counsel confirms, then erased.
+// Q38 retention, Q39 erasure. Decided 17 Dec 2026: keep everything
+// 2 years, then delete or anonymise, except records law requires
+// longer. Legal hold beats retention and erasure.
+const TWO_YEARS = { days: 730, basis: "keep everything 2 years" };
 export const RETENTION = Object.freeze({
-  account: { days: null, basis: "while account is open" },
-  billing_records: { days: null, basis: PLACEHOLDER + " counsel confirms the tax retention period" },
-  support_threads: { days: 730, basis: "support quality and dispute evidence" },
-  product_analytics: { days: 395, basis: "year over year comparison" },
-  security_logs: { days: 365, basis: "incident investigation" },
-  marketing_consent: { days: null, basis: "until consent is withdrawn, then proof of consent only" },
+  account: TWO_YEARS, billing_records: TWO_YEARS, chat_history: TWO_YEARS,
+  support_threads: TWO_YEARS, product_analytics: TWO_YEARS,
+  security_logs: TWO_YEARS, marketing_consent: TWO_YEARS,
 });
 export function retentionDue(category, createdAt, { legalHold = false, now = new Date().toISOString() } = {}) {
   const rule = RETENTION[category];
@@ -437,11 +432,11 @@ export function erasurePlan({ userId, legalHold = false } = {}) {
     "verify identity before touching anything",
     "delete account profile, preferences and chat history",
     "anonymise analytics rows so aggregates survive without the person",
-    "keep billing records only for the counsel-confirmed period, access restricted",
+    "keep billing records 2 years, access restricted, then delete or anonymise",
     "suppress the email address so marketing never resumes by accident",
     "record the erasure in the audit trail without keeping the erased content",
     "confirm completion to the user with the date",
-  ], deadlineDays: 30, note: "Confirm the response deadline with counsel for Nigeria data law." };
+  ], deadlineDays: 30, note: "Draft legal text, lawyer later. No lawyer opinion exists." };
 }
 
 // Q40 metrics as code. One register, plain definitions, computed from
@@ -491,15 +486,16 @@ export function bundleCheck({ files = [], maxTotalBytes = 2_000_000, production 
   return { ok: problems.length === 0, totalBytes: total, problems };
 }
 
-// Q42 licence register. Every dependency and data source is listed with
-// its licence. Copyleft and unknown licences block a public ship until
-// Peter or counsel clears them.
+// Q42 licence register. Dependencies keep the copyleft and unknown
+// block. Data sources follow the 17 Dec 2026 call: any public data
+// may be used and the operator carries the risk, so a data source
+// never blocks shipping here. The register still records it.
 export class LicenceRegister {
   constructor() { this.entries = new Map(); }
   add({ name, kind = "dependency", licence, source = "", commercialUse = null }) {
     if (!name || !licence) throw new Error("name and licence are required");
-    const risky = /gpl|agpl|unknown|proprietary/i.test(licence) && !/lgpl/i.test(licence);
-    const entry = { name, kind, licence, source, commercialUse, needsClearance: risky || commercialUse !== true };
+    const risky = kind !== "data-source" && /gpl|agpl|unknown|proprietary/i.test(licence) && !/lgpl/i.test(licence);
+    const entry = { name, kind, licence, source, commercialUse, needsClearance: kind !== "data-source" && (risky || commercialUse !== true), operatorRisk: kind === "data-source" };
     this.entries.set(name, entry); return entry;
   }
   blockers() { return [...this.entries.values()].filter((e) => e.needsClearance); }
@@ -565,19 +561,19 @@ export function sliceStatus() {
   return {
     builtLocal: ["Q22 billing audit trail", "Q23 reconciliation diff and poller shell",
       "Q24 refund logic", "Q25 chargeback logic", "Q26 rail registry", "Q27 crypto gate",
-      "Q28 no KYC decision", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
+      "Q28 no KYC, social login enforced", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
       "Q32 lifecycle and dunning", "Q33 conversion audit", "Q34 RLS pooling guard",
       "Q35 quota ledger", "Q36 pass edge cases", "Q37 backup policy", "Q38 retention",
       "Q39 erasure plan", "Q40 metrics as code", "Q41 bundle hardening",
       "Q42 licence register", "Q43 fixture lookup", "Q44 migration discipline"],
     gated: [
       "live payment rails and accounts (Q23, Q26)",
-      "crypto enablement, counsel and tax (Q27)",
+      "crypto enablement, written provider terms (Q27)",
       "VAT rate and treatment, accountant (Q29)",
       "sending domain DNS for SPF, DKIM, DMARC (Q30)",
-      "refund windows and wording sign-off (Q24)",
+      "live money on a real rail (Q24 credit only policy is decided)",
       "backup store and PITR on a real database (Q37)",
-      "billing retention period, counsel (Q38, Q39)",
+      "retention purge job on the live database (Q38, Q39: 2 years decided)",
     ],
   };
 }

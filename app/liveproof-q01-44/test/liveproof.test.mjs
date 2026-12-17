@@ -4,14 +4,14 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import * as lp from "../src/index.mjs";
 
-test("Q01 allowlist fails closed at signup and checkout", () => {
+test("Q01 worldwide except blocked list at signup and checkout", () => {
   assert.equal(lp.signupCountryCheck({ country: "NG" }).allowed, true);
   assert.equal(lp.checkoutCountryCheck({ country: "ng" }).allowed, true);
-  assert.equal(lp.signupCountryCheck({ country: "GH" }).allowed, false);
+  assert.equal(lp.signupCountryCheck({ country: "GH" }).allowed, true);
   assert.equal(lp.checkoutCountryCheck({}).allowed, false);
   assert.equal(lp.signupCountryCheck({ country: "Nigeria" }).allowed, false);
-  assert.equal(lp.countryGate({ country: "GH", counselApproved: ["GH"] }).allowed, true);
-  assert.match(lp.countryGate({ country: "KE" }).reason, /counsel/);
+  assert.equal(lp.countryGate({ country: "GH", blocked: ["GH"] }).allowed, false);
+  assert.match(lp.countryGate({ country: "KE" }).reason, /worldwide except blocked list/);
 });
 
 test("Q05 PII strip proof: nothing personal survives, raw never sent", () => {
@@ -211,8 +211,8 @@ test("registry covers Q01 to Q44 with an exact gate per item", () => {
   for (const q of ["Q01", "Q05", "Q06", "Q07", "Q09", "Q10", "Q14", "Q15",
     "Q22", "Q23", "Q35", "Q36", "Q38"])
     assert.ok(s.ready.includes(q), `${q} should be ready`);
-  // Q27 decision: no KYC at all. The gate that remains is counsel on
-  // sanctions scope for crypto, never a KYC vendor or threshold.
+  // Q27 decision: no KYC at all. What remains is sanctions scope for
+  // crypto, never a KYC vendor or threshold.
   const q27 = s.items.find((i) => i.q === "Q27");
   assert.match(q27.liveGate, /no KYC at all/);
   assert.match(q27.liveGate, /sanctions/);

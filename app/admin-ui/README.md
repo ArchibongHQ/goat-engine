@@ -77,9 +77,9 @@ articles, macros, tags, tier routes and the rota shape.
   adapter (`audit-store.mjs`) is the seam where Neon plugs in at deploy
   with a transactional insert; until then the Neon adapter refuses to run
   rather than falling back to memory.
-- Entitlement grant, extend and revoke, refund recording, role change,
-  beta cohort and founding badge need admin, step-up and a reason. A refund
-  is recorded locally only; no money moves here. An active self-exclusion
+- Entitlement grant, extend and revoke, credit recording, role change,
+  beta cohort and founding badge need admin, step-up and a reason. No
+  refunds, credit only: credit is recorded locally, no money moves here. An active self-exclusion
   blocks entitlement grants.
 - Harm controls: lower-variance first, Lottery tap gate, cooling-off.
   A self-exclusion cannot be reversed early by support or admin; the
@@ -95,9 +95,9 @@ articles, macros, tags, tier routes and the rota shape.
 - Support drafts: operators prepare, only the owner role (admin, stepped
   up) approves or rejects, and send stays queued-not-sent until real
   inboxes exist. There is no auto-send path.
-- Beta consent records need the separate logging, retention and chat
-  evaluation boxes plus 18 or over and a consent version. Partial consent
-  records nothing.
+- Beta consent records need the one tick box for all consent
+  (legalAccept true) plus a consent version. Anything else records
+  nothing.
 - Community announcements are read-only with replies disabled. Challenge
   prize fulfilment is blocked until the prize budget gate opens.
 - The public app carries no admin route, import or credential. A test

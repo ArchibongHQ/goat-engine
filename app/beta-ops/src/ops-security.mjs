@@ -420,11 +420,11 @@ export function claimsGate(claims = []) {
 
 // --- Registers: licence, rotation, vendor exit (Q44 Q53 Q77) ---
 export const LICENCE_REGISTER = [
-  { source: 'SportyBet Nigeria fixtures', terms: 'fixture universe only, no redistribution of odds feed', risk: 'bookmaker name and logo counsel review gated' },
+  { source: 'SportyBet Nigeria fixtures', terms: 'fixture universe only, no redistribution of odds feed', risk: 'public data, operator carries the risk' },
   { source: 'FotMob and preview sources', terms: 'enrichment only, facts with second source', risk: 'terms change, free tier limits' },
   { source: 'Gemini free tier', terms: 'provider terms, pinned model version', risk: 'quota and region availability' },
-  { source: 'DeepSeek fallback', terms: 'no personal data sent, redacted prompts only', risk: 'data residency, counsel review gated' },
-  { source: 'Bookmaker logos', terms: 'nominative use only until counsel clears', risk: 'trademark, gated on counsel' },
+  { source: 'DeepSeek fallback', terms: 'no personal data sent, redacted prompts only', risk: 'data residency, no personal data sent' },
+  { source: 'Bookmaker logos', terms: 'nominative use only', risk: 'trademark, operator carries the risk' },
 ];
 export function rotationDue({ name, lastRotated, now = new Date(), maxAgeDays = 90 } = {}) {
   const ageDays = (new Date(now) - new Date(lastRotated)) / 864e5;

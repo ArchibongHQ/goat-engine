@@ -101,6 +101,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <select id="payTier"><option value="jjc">JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select>
 <select id="payDays"><option>1</option><option>7</option><option>30</option></select>
 <select id="payProvider"><option value="paystack">Paystack</option><option value="bachs">Bachs</option></select>
+<label>Country (worldwide except blocked list, empty today) <input id="payCountry" value="NG" maxlength="2" style="width:4em"></label>
 <button onclick="checkout()">Start checkout</button><pre id="payOut"></pre></div></section>
 
 <section id="chat"><h2>Chat</h2>
@@ -137,7 +138,7 @@ if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('a
 async function login(){const r=await api('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
 async function me(){const r=await api('/api/auth/me',{headers:authHeaders()});$('accountOut').textContent=JSON.stringify(r.body,null,2)}
-async function checkout(){const r=await api('/api/payments/checkout',{method:'POST',headers:authHeaders(),body:JSON.stringify({tier:$('payTier').value,days:Number($('payDays').value),provider:$('payProvider').value})});
+async function checkout(){const r=await api('/api/payments/checkout',{method:'POST',headers:authHeaders(),body:JSON.stringify({tier:$('payTier').value,days:Number($('payDays').value),provider:$('payProvider').value,country:$('payCountry').value})});
 $('payOut').textContent=JSON.stringify(r.body,null,2);
 if(r.body.ok){const s=await api('/api/payments/simulate-success',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:r.body.checkout.reference})});
 $('payOut').textContent+='\nProvider webhook (local placeholder): '+JSON.stringify(s.body,null,2);me()}}

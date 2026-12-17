@@ -53,9 +53,10 @@ test("Q92 states, expiry, void detection",()=>{
  assert.ok(stateCopy("payment_pending","REF-9").footer.includes("REF-9"));
  assert.equal(codeFreshness(0,7*3600e3).expired,true);
  assert.equal(detectSlipIssues([{fixture:"A v B",status:"void"}])[0].notify,true);});
-test("Q93 consent separate, 18+ before pay, testimonial log",()=>{
+test("Q93 one tick box consent, 18+ before pay, testimonial log",()=>{
  assert.equal(validateConsent({},{paying:true}).ok,false);
- assert.equal(validateConsent({age18:true,analytics:false},{paying:true}).ok,true);
+ assert.equal(validateConsent({age18:true,analytics:false},{paying:true}).ok,false);
+ assert.equal(validateConsent({legalAccept:true},{paying:true}).ok,true);
  assert.equal(validateTestimonial({permission:true}).ok,false);});
 test("Q94 flags owner expiry cohort kill",()=>{
  assert.throws(()=>makeFlag({key:"x"}));

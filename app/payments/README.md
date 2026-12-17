@@ -36,7 +36,7 @@ one. A lower tier bought during a higher pass queues after it.
 | Q20 pricing and FX guard, code side | `fxGuard` 10 percent move makes price review due; Bachs checkout refuses stale (15 min) or moved quotes | Day-5 pricing questions and interviews, owner |
 | Q22 billing trust audit | `billingAudit` user-visible events, no secrets or card data stored | Profile billing card rendering, dashboard slice |
 | Q23 reference, webhook amount check, reconciliation poller | Unique references, exact kobo amount check, mismatch queue, `pollPending` for pending over 10 minutes | Paystack test-mode run with test keys, owner provides keys via Secure Vault |
-| Q24 refund, chargeback, dunning automation, local | Refund and dispute webhooks revoke pass and quota, terminal checkouts never resurrect, dunning reminders day 0, 1, 3, 5, 7 with no auto charge, underpaid crypto top-up record | Counsel final refund policy, then provider refund in test mode |
+| Q24 no refunds credit only, chargeback, dunning automation, local | Admin credit adds pass days, dispute webhooks revoke pass and quota, terminal checkouts never resurrect, dunning reminders day 0, 1, 3, 5, 7 with no auto charge, underpaid crypto top-up record | Live money on a real rail; policy is decided, draft legal text, lawyer later |
 | Q25 second rail interface | `second-ngn` provider, same initialize and verify shape, fails closed until configured | Pre-qualify a rail, check gambling-adjacent stance, owner |
 | Q26 Bachs staged shape | Staged off by default, `BACHS_STAGED_ENABLED=1` plus written terms to enable, sha256 webhook, underpaid handling | Written Bachs webhook, minimums, coins, refund path, exposure caps, owner |
 | Q27 no KYC | No KYC gate at any amount on any rail. Social logins are enforced instead, and production refuses password register and login | None local |
@@ -45,16 +45,16 @@ one. A lower tier bought during a higher pass queues after it.
 | Q58 webhook hardening and replay | Raw-body HMAC, constant-time compare, 5 minute timestamp window, event-id replay guard, paid-reference dedupe, redacted audit | Replay simulation with real provider fixtures in test mode |
 | F Paystack, F Bachs, D23 pricing rails | Adapters test-mode ready behind config, mock provider end to end local, live keys refused | Test-mode end to end after name, owner |
 
-Admin grant and refund are a route contract only here: signed confirm
+Admin grant and credit are a route contract only here: signed confirm
 cards, hash-bound to the exact payload, single-use, 10 minute expiry.
 The admin screens are a separate slice and call `issueConfirmCard`,
-`adminGrant` and `adminRefund`.
+`adminGrant` and `adminRefund` (credit only, no cash refund).
 
 ## Gated, not built
 
 - Live keys and live money: gated on the chosen name and CAC
   registration. Owner step.
-- Final refund policy wording: gated on counsel.
+- Refund policy: no refunds, credit only, except where law requires. Draft legal text, lawyer later.
 - Receipts and VAT treatment: gated on registration and accountant
   sign-off. The how-billing screen says so plainly.
 - Bachs enablement: gated on written provider terms.

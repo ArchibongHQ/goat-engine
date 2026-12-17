@@ -102,8 +102,7 @@ const CALLS = {
   'user.beta-cohort': ['/api/users/u1/beta-cohort', { cohort: 'founding' }],
   'user.founding-badge': ['/api/users/u1/founding-badge', { granted: true }],
   'user.beta-consent': ['/api/users/u1/beta-consent', {
-    boxes: { logging: true, retention: true, chatEvaluation: true },
-    age18: true, version: 'beta-consent-v1',
+    legalAccept: true, version: 'beta-consent-v1',
   }],
   'support.report-problem': ['/api/support/report-problem', { tag: 'payment', summary: 'Paid but no access.' }],
   'support.draft-prepare': ['/api/support/s4/draft-prepare', {}],

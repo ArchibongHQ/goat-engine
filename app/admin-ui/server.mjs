@@ -776,15 +776,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-consent') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
-          const boxes = body.boxes ?? {};
-          // Separate unticked boxes, all ticked by the user, plus 18 or over.
-          // A partial consent is not consent and records nothing.
-          if (boxes.logging !== true || boxes.retention !== true || boxes.chatEvaluation !== true || body.age18 !== true || !String(body.version ?? '').trim()) {
-            return fail(res, 422, 'consent_incomplete', { need: 'logging, retention and chatEvaluation boxes, age18 true, and a consent version' });
+          // One tick box for all consent, ticked by the user, plus a
+          // consent version. Anything else records nothing.
+          if (body.legalAccept !== true || !String(body.version ?? '').trim()) {
+            return fail(res, 422, 'consent_incomplete', { need: 'legalAccept true (one tick box for all consent) and a consent version' });
           }
           const record = {
             id: `consent-${++state.seq}`, userId: user.id, version: String(body.version).trim(),
-            boxes: { logging: true, retention: true, chatEvaluation: true }, age18: true,
+            legalAccept: true, oneTickBox: true,
             at: now().toISOString(), recordedBy: session.account.id, seededLocal: true,
           };
           state.consentRecords.push(record);
@@ -838,13 +837,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'payments' && seg[2] && seg[3] === 'refund') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
-          if (pay.status !== 'paid') return fail(res, 409, 'payment_not_refundable', { status: pay.status });
-          // Local record only. No money moves until the payment vendor and
-          // counsel-approved refund policy are live.
-          pay.status = 'refund_recorded_local';
-          pay.refundRecordedAt = now().toISOString();
-          const entry = audit(session, 'payment.refund_recorded', pay.id, reason, { moneyMoved: false });
-          return json(res, 200, { ok: true, payment: pay, moneyMoved: false, note: 'Refund recorded locally. No money moved.', auditId: entry.id });
+          if (pay.status !== 'paid') return fail(res, 409, 'payment_not_creditable', { status: pay.status });
+          // No refunds, credit only, except where law requires a
+          // refund. This records service credit; no money moves here.
+          pay.status = 'credit_recorded_local';
+          pay.creditRecordedAt = now().toISOString();
+          const entry = audit(session, 'payment.credit_recorded', pay.id, reason, { moneyMoved: false });
+          return json(res, 200, { ok: true, payment: pay, moneyMoved: false, note: 'Credit recorded locally. No refunds, credit only. No money moved.', auditId: entry.id });
         }
         if (seg[1] === 'board-runs' && seg[2] === 'incidents' && seg[3] && seg[4] === 'acknowledge') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;

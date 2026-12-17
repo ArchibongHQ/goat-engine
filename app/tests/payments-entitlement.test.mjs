@@ -188,7 +188,7 @@ test('missed-board credit adds one day once per board date, with audit', async (
   assert.equal(pay.billingAudit('u1').some((e) => e.action === 'credit.missed_board'), true);
 });
 
-test('signed confirm cards are hash-bound and single-use; admin grant and refund need one', async () => {
+test('signed confirm cards are hash-bound and single-use; admin grant and credit need one', async () => {
   const { pay } = setup();
   const card = pay.issueConfirmCard({ action: 'admin.grant', userId: 'u9', tier: 'odogwu', days: 7, actor: 'admin1' });
   assert.equal(pay.adminGrant({ userId: 'u9', tier: 'odogwu', days: 7, actor: 'admin1' }).reason, 'confirm_required');
@@ -196,9 +196,14 @@ test('signed confirm cards are hash-bound and single-use; admin grant and refund
   assert.equal(pay.adminGrant({ userId: 'u9', tier: 'odogwu', days: 7, actor: 'admin1', confirmToken: card.token }).ok, true);
   assert.equal(pay.snapshot('u9').tier, 'odogwu');
   assert.equal(pay.adminGrant({ userId: 'u9', tier: 'odogwu', days: 7, actor: 'admin1', confirmToken: card.token }).reason, 'confirm_used');
-  const card2 = pay.issueConfirmCard({ action: 'admin.refund', userId: 'u9', actor: 'admin1' });
-  assert.equal(pay.adminRefund({ userId: 'u9', actor: 'admin1', confirmToken: card2.token }).ok, true);
-  assert.equal(pay.snapshot('u9').tier, 'free-trial');
+  const card2 = pay.issueConfirmCard({ action: 'admin.refund', userId: 'u9', actor: 'admin1', days: 7 });
+  const expiryBefore = pay.snapshot('u9').expiresAtMs;
+  const credit = pay.adminRefund({ userId: 'u9', actor: 'admin1', confirmToken: card2.token, days: 7 });
+  assert.equal(credit.ok, true);
+  assert.equal(credit.refunded, false);
+  assert.equal(credit.credited, true);
+  assert.equal(pay.snapshot('u9').tier, 'odogwu');
+  assert.equal(pay.snapshot('u9').expiresAtMs, expiryBefore + 7 * DAY);
 });
 
 test('live keys fail closed; test-mode adapter uses injected fetch only', async () => {

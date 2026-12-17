@@ -21,6 +21,7 @@ import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
+import { countryGate } from '../legal/policy.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -244,6 +245,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user) return json(res, 401, { error: 'auth_required' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
+        // Worldwide except blocked list. Country is optional for API
+        // callers; when supplied it must pass the gate. The web page
+        // always sends it.
+        if (body.country !== undefined && !countryGate({ country: body.country }).allowed)
+          return json(res, 422, { error: 'country_blocked', reason: countryGate({ country: body.country }).reason });
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
         if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
           const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });
@@ -315,6 +321,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           return json(res, 400, { error: 'invalid_tier' });
         }
         if (!user) return json(res, 401, { error: 'auth_required', note: 'Sign in first. Billing is checked before any AI call; tier comes from your entitlement, never from the request.' });
+        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION, note: 'Beta chats are logged. Accept the draft Terms first.' });
         const r = await chatTelegram.submitChat({ userId: user.id, message: body.message || '', action: body.action || 'chat', channel: 'web' });
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Billing and quota checked before AI; tier delay queues the answer. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
       }
@@ -475,9 +482,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/billing/pending') return json(res, 200, billing.pendingPaymentScreen(url.searchParams.get('reference')));
         if (path === '/api/billing/checkout' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          // Same legal gate as /api/payments/checkout: no pay without
-          // acceptance, on either checkout route.
           if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
+          if (body.country !== undefined && !countryGate({ country: body.country }).allowed)
+            return json(res, 422, { error: 'country_blocked', reason: countryGate({ country: body.country }).reason });
           const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx });
           return json(res, r.ok ? 201 : 422, r);
         }

@@ -75,7 +75,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       granted: true, suspended: false, title: 'Probe', text: 'Probe announcement',
       observed: 999, threshold: 5, action: 'warn', owner: 'local-owner',
       coolingOffHours: 24, endsAt: '2027-01-01T00:00:00.000Z',
-      boxes: { logging: true, retention: true, chatEvaluation: true }, age18: true, version: 'beta-consent-v1',
+      legalAccept: true, version: 'beta-consent-v1',
       tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
@@ -175,7 +175,7 @@ test('entitlement grant and extend, refund record and role change are audited', 
     });
     assert.equal(refund.status, 200);
     assert.equal(refund.body.moneyMoved, false);
-    assert.equal(refund.body.payment.status, 'refund_recorded_local');
+    assert.equal(refund.body.payment.status, 'credit_recorded_local');
     const again = await app.call('/api/payments/seed-pay/refund', {
       method: 'POST', token: admin, body: { reason: 'second refund attempt' },
     });
@@ -186,7 +186,7 @@ test('entitlement grant and extend, refund record and role change are audited', 
     assert.equal(role.status, 200);
     assert.equal(role.body.user.role, 'operator');
     const audit = await app.call('/api/audit', { token: admin });
-    for (const action of ['entitlement.grant', 'entitlement.extend', 'payment.refund_recorded', 'user.role_change']) {
+    for (const action of ['entitlement.grant', 'entitlement.extend', 'payment.credit_recorded', 'user.role_change']) {
       assert.ok(audit.body.entries.some((e) => e.action === action), `audit has ${action}`);
     }
   } finally { app.close(); }
@@ -421,12 +421,12 @@ test('founding badge, beta cohort and beta consent record', async () => {
     const operator = await app.token('operator');
     const partial = await app.call('/api/users/seed-user/beta-consent', {
       method: 'POST', token: operator,
-      body: { boxes: { logging: true, retention: false, chatEvaluation: true }, age18: true, version: 'beta-consent-v1', reason: 'consent rehearsal' },
+      body: { boxes: { logging: true, retention: true, chatEvaluation: true }, age18: true, version: 'beta-consent-v1', reason: 'consent rehearsal' },
     });
     assert.equal(partial.status, 422);
     const consent = await app.call('/api/users/seed-user/beta-consent', {
       method: 'POST', token: operator,
-      body: { boxes: { logging: true, retention: true, chatEvaluation: true }, age18: true, version: 'beta-consent-v1', reason: 'consent rehearsal' },
+      body: { legalAccept: true, version: 'beta-consent-v1', reason: 'consent rehearsal' },
     });
     assert.equal(consent.status, 201);
     assert.equal(consent.body.record.version, 'beta-consent-v1');

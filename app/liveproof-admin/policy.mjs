@@ -61,7 +61,7 @@ export const MUTATIONS = [
   // locally with no money moved, role change writes the local user row.
   { id: 'entitlement.grant', method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', auditAction: 'entitlement.grant', status: 'ready' },
   { id: 'entitlement.extend', method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', auditAction: 'entitlement.extend', status: 'ready' },
-  { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.refund_recorded', status: 'ready' },
+  { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.credit_recorded', status: 'ready' },
   { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'ready' },
   // Newer beta admin routes. Audit actions match the upstream handlers.
   { id: 'auth.step-up', method: 'POST', path: '/api/auth/step-up', minRole: 'operator', auditAction: 'auth.step_up', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },

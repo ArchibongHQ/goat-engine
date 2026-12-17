@@ -23,7 +23,7 @@ const ALLOWLIST_META = { owner: '@ArchibongHQ', expires: '2027-01-15' };
 const FIXTURE_ALLOWLIST = new Map(Object.entries({
   'liveproof-publicapp/fake-vendors.mjs': '852d8a2a7db5e7dfeed7bdc5954e6e400a2755b6cfdaa63e07578cc9d5c37021',
   'liveproof-q45plus/test/liveproof.test.mjs': '605cafd9b100b46a487bfe7a4649d9871acbe267565d57c2f424f35fe7f0a497',
-  'qqueue/money-data/test/money-data.test.mjs': '38bd7ea98e32aa4fc50f5ff18be5e6137a59e16e6250fa1761322d7bb6cbf379',
+  'qqueue/money-data/test/money-data.test.mjs': 'c0654d77f3d18c7fbccbde61579f5478cb078ff5d554e37c9d7361f07c7f7b7f',
   'liveproof-userdash/test/review.test.mjs': '68214a86c90756f976b5297d983358b8a43bdcbd23f47f2a2a51a92944bdaf4c',
   'qqueue/infra-obs/test/observability.test.mjs': 'f0436e6b36d4e7e4f5d97f2beab8df74e6539ac0d011613f8162e619adfbff84',
 }).map(([path, sha256]) => [path, { sha256, ...ALLOWLIST_META }]));

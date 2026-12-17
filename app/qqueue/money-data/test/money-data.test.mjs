@@ -34,11 +34,12 @@ test("Q23 reconciliation reports, never adjusts; poller gated without account", 
   assert.equal(err.status, "error"); assert.ok(err.retryInMs >= 1000);
 });
 
-test("Q24 refund and Q25 chargeback logic fail closed", () => {
-  assert.equal(M.refundDecision({ reason: "duplicate_charge", amountKobo: 500 }).decision, "refund_full");
-  assert.equal(M.refundDecision({ reason: "never_activated", amountKobo: 500 }).decision, "refund_full");
+test("Q24 no refunds credit only and Q25 chargeback logic fail closed", () => {
+  assert.equal(M.refundDecision({ reason: "duplicate_charge", amountKobo: 500 }).decision, "credit_only");
+  assert.equal(M.refundDecision({ reason: "never_activated", amountKobo: 500 }).decision, "credit_only");
+  assert.equal(M.refundDecision({ reason: "duplicate_charge", amountKobo: 500, lawRequiresRefund: true }).decision, "refund_full");
   assert.equal(M.refundDecision({ reason: "changed_mind", amountKobo: 500, passUsed: true }).decision, "decline");
-  assert.equal(M.refundDecision({ reason: "service_outage", amountKobo: 500 }).decision, "credit_first");
+  assert.equal(M.refundDecision({ reason: "service_outage", amountKobo: 500 }).decision, "credit_only");
   assert.equal(M.refundDecision({ reason: "mystery", amountKobo: 500 }).decision, "human_review");
   const cb = M.chargebackAction({ amountKobo: 500, priorChargebacks: 1, evidence: {} });
   assert.equal(cb.freezeEntitlement, true);
@@ -129,7 +130,8 @@ test("Q37 backup health, Q38 retention, Q39 erasure", () => {
   const now = "2026-12-15T12:00:00Z";
   assert.equal(M.backupHealth({ lastBackupAt: "2026-12-15T11:30:00Z", lastDrillAt: "2026-12-01T00:00:00Z", now }).ok, true);
   assert.equal(M.backupHealth({ now }).problems.length, 2);
-  assert.equal(M.retentionDue("security_logs", "2025-01-01T00:00:00Z", { now }).due, true);
+  assert.equal(M.retentionDue("security_logs", "2024-12-15T12:00:00Z", { now }).due, true);
+  assert.equal(M.retentionDue("security_logs", "2025-01-01T00:00:00Z", { now }).due, false, "keep everything 2 years");
   assert.equal(M.retentionDue("security_logs", "2025-01-01T00:00:00Z", { legalHold: true, now }).due, false);
   assert.equal(M.erasurePlan({ userId: "u1", legalHold: true }).status, "blocked_legal_hold");
   assert.ok(M.erasurePlan({ userId: "u1" }).steps.length >= 6);
