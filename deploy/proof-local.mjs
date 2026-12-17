@@ -3,13 +3,16 @@
 // app/public-app/server.mjs, HOST and PORT from env, state paths
 // from env) on a spare port with a temp database, then proves:
 // health, security headers, register, sign in, board feed, chat
-// billing gate, billing 403 without legal acceptance, backup copy,
-// restore into a second boot, sign in
-// again on restored state. Prints one JSON line per step and
+// billing gate, billing 403 without legal acceptance, backup copy
+// of both state files with checksums, restore into a second boot
+// on fresh paths, sign in again on restored state, a corrupt copy
+// refused at boot, then rollback to the previous good copy.
+// Prints one JSON line per step and
 // exits non-zero on the first failure.
 // Usage: node deploy/proof-local.mjs
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +20,10 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'defter-proof-'));
 const dbPath = join(dir, 'local-db.json');
-const backupPath = join(dir, 'backup.json');
+const paymentsPath = join(dir, 'payments.json');
+const backupDb = join(dir, 'backup-db.json');
+const backupPayments = join(dir, 'backup-payments.json');
+const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const port = 18788;
 const base = `http://127.0.0.1:${port}`;
 const email = `proof-${Date.now()}@example.com`;
@@ -29,7 +35,7 @@ const step = (name, ok, detail = '') => {
   return ok;
 };
 
-async function boot(db) {
+async function boot(db, payments = paymentsPath) {
   const child = spawn('node', ['app/public-app/server.mjs'], {
     cwd: root,
     env: {
@@ -39,7 +45,7 @@ async function boot(db) {
         !/^(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_|PAYSTACK_HELPER_PATH|CHROME|CHROME_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET|GOAT_ALLOW_SIMULATE)$/.test(k))),
       HOST: '127.0.0.1', PORT: String(port),
       GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
-      GOAT_PAYMENTS_STORE_PATH: join(dir, 'payments.json'),
+      GOAT_PAYMENTS_STORE_PATH: payments,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -54,6 +60,28 @@ async function boot(db) {
   }
   child.kill();
   throw new Error(`boot failed: ${err.slice(0, 400)}`);
+}
+
+// A corrupt restored copy must exit, never serve an empty database.
+async function bootRefused(db, payments) {
+  const child = spawn('node', ['app/public-app/server.mjs'], {
+    cwd: root,
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+        !/^(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_|PAYSTACK_HELPER_PATH|CHROME|CHROME_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET|GOAT_ALLOW_SIMULATE)$/.test(k))),
+      HOST: '127.0.0.1', PORT: String(port),
+      GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
+      GOAT_PAYMENTS_STORE_PATH: payments,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (d) => { err += d; });
+  const code = await Promise.race([
+    new Promise((r) => child.on('exit', r)),
+    new Promise((r) => setTimeout(() => { child.kill(); r('still-running'); }, 5000)),
+  ]);
+  return { code, err };
 }
 
 const call = async (path, { method = 'GET', body, token } = {}) => {
@@ -113,23 +141,60 @@ try {
     && billing403.json.error === 'legal_acceptance_required',
     `status=${billing403.status} error=${billing403.json.error}`);
 
+  // A legal checkout writes the payments store, so the backup set
+  // holds both state files the volume carries, not just the db.
+  const checkout = await call('/api/billing/checkout', {
+    method: 'POST', token,
+    body: { tier: 'odogwu', days: 1, provider: 'paystack' },
+  });
+  step('billing checkout writes payments store', checkout.status === 201,
+    `status=${checkout.status}`);
+
   const before = await call('/health');
-  copyFileSync(dbPath, backupPath);
-  step('backup copy taken', before.json.counts.users >= 1, `users=${before.json.counts.users}`);
+  copyFileSync(dbPath, backupDb);
+  copyFileSync(paymentsPath, backupPayments);
+  const sums = { db: sha256(backupDb), payments: sha256(backupPayments) };
+  step('backup copy taken, both state files', before.json.counts.users >= 1
+    && sums.db === sha256(dbPath) && sums.payments === sha256(paymentsPath),
+    `users=${before.json.counts.users} db=${sums.db.slice(0, 12)} payments=${sums.payments.slice(0, 12)}`);
 
   child.kill();
   await new Promise((r) => setTimeout(r, 500));
 
-  const restoredDb = join(dir, 'restored.json');
-  copyFileSync(backupPath, restoredDb);
-  const second = await boot(restoredDb);
+  // Restore onto fresh paths. Reusing the live payments path would
+  // prove nothing about the payments half of the backup.
+  const restoredDb = join(dir, 'restored-db.json');
+  const restoredPayments = join(dir, 'restored-payments.json');
+  copyFileSync(backupDb, restoredDb);
+  copyFileSync(backupPayments, restoredPayments);
+  const second = await boot(restoredDb, restoredPayments);
   child = second.child;
   step('restore boot health', second.health.ok === true
-    && second.health.counts.users === before.json.counts.users,
-    `users=${second.health.counts.users}`);
+    && second.health.envMode === 'staging'
+    && second.health.counts.users === before.json.counts.users
+    && sha256(restoredDb) === sums.db,
+    `users=${second.health.counts.users} envMode=${second.health.envMode}`);
 
   const relogin = await call('/api/auth/login', { method: 'POST', body: { email, password } });
   step('sign in on restored state', relogin.status === 200, `status=${relogin.status}`);
+
+  child.kill();
+  await new Promise((r) => setTimeout(r, 500));
+
+  // Rollback drill: a torn copy is refused at boot and left as
+  // evidence, then the previous good copy serves again.
+  const corruptDb = join(dir, 'corrupt-db.json');
+  writeFileSync(corruptDb, readFileSync(backupDb, 'utf8').slice(0, 40));
+  const refused = await bootRefused(corruptDb, restoredPayments);
+  step('corrupt copy refused at boot', refused.code !== 0 && refused.code !== 'still-running'
+    && refused.err.includes('local_db_corrupt')
+    && readFileSync(corruptDb, 'utf8').length === 40,
+    `exit=${refused.code}`);
+  const third = await boot(restoredDb, restoredPayments);
+  child = third.child;
+  step('rollback to previous good copy', third.health.ok === true
+    && third.health.counts.users === before.json.counts.users,
+    `users=${third.health.counts.users}`);
 } finally {
   if (child) child.kill();
   rmSync(dir, { recursive: true, force: true });

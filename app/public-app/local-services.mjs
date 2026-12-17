@@ -5,7 +5,7 @@
 // register, sign in, checkout, signed webhook, entitlement, chat gate.
 // No real money, no subscriber data, no network calls.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const VENDOR_SLOTS = Object.freeze({
@@ -123,10 +123,42 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
 // users, subscriptions (entitlements), audit_log, plus sessions/checkouts.
+//
+// Restore rule, same as the payments store: a file that exists but is
+// torn, empty or the wrong shape refuses at boot and is left untouched.
+// Booting empty over a bad backup copy would drop users, entitlements
+// and webhook dedupe memory while health stays green, and the first
+// save would overwrite the evidence. Only a missing file starts empty.
+// Unknown keys survive, so a backup from a newer build still restores.
+const DB_COLLECTIONS = Object.freeze([
+  ...Object.keys(emptyDb()),
+  'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'referrals',
+  'researchLedger', 'supportThreads', 'telegramLinkAttempts',
+  'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trials',
+]);
+const corruptDb = (detail) => {
+  const e = new Error(`local_db_corrupt: ${detail}`);
+  e.code = 'local_db_corrupt';
+  return e;
+};
 export function createLocalDb({ path = null } = {}) {
   let data = emptyDb();
-  if (path && existsSync(path)) {
-    try { data = { ...emptyDb(), ...JSON.parse(readFileSync(path, 'utf8')) }; } catch { data = emptyDb(); }
+  if (path) {
+    let raw = null;
+    try { raw = readFileSync(path, 'utf8'); } catch (e) {
+      if (e.code !== 'ENOENT') throw corruptDb(`unreadable db file (${e.code || 'read_error'})`);
+    }
+    if (raw !== null) {
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { throw corruptDb('db file is not valid JSON'); }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        throw corruptDb('db file shape is not an object');
+      for (const key of DB_COLLECTIONS) {
+        if (key in parsed && !Array.isArray(parsed[key]))
+          throw corruptDb(`db collection ${key} is not an array`);
+      }
+      data = { ...emptyDb(), ...parsed };
+    }
   }
   // CP-18 join: admin writes staff replies and queue state into
   // this same file. A save here (even a session touch) must never
@@ -161,8 +193,18 @@ export function createLocalDb({ path = null } = {}) {
     if (!path) return;
     mergeSupportThreads();
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(`${path}.tmp`, JSON.stringify(data, null, 2));
-    renameSync(`${path}.tmp`, path);
+    // Atomic replace, owner only: the file holds password hashes and
+    // session hashes. A crash mid save leaves the old or the new
+    // state, never a torn file the next boot must refuse.
+    const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+    const fd = openSync(tmp, 'w', 0o600);
+    try {
+      writeSync(fd, JSON.stringify(data, null, 2));
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(tmp, path);
+    const dirFd = openSync(dirname(path), 'r');
+    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
   };
   return {
     get data() { return data; },
