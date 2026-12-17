@@ -324,6 +324,18 @@ CREATE TABLE IF NOT EXISTS ingest_log (
     note            TEXT
 );
 
+-- Incremental refresh state (17 Dec 2026): one row per loader section
+-- (a run day, a backfill date, an external source) holding the input
+-- fingerprint at its last committed load. A section whose inputs are
+-- unchanged is skipped, so a killed run resumes where it stopped
+-- instead of redoing every day and lake. Written in the same
+-- transaction as the section's data: a failed section records nothing.
+CREATE TABLE IF NOT EXISTS loader_state (
+    section       TEXT PRIMARY KEY,
+    fingerprint   TEXT NOT NULL,
+    completed_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS api_calls (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     recorded_at         TEXT,
