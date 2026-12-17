@@ -534,7 +534,7 @@ export function createProvidersFromEnv({ env = process.env, transport } = {}) {
   });
   const wrap = (fn) => async ({ message }) => fn({ message });
   return {
-    gemini: wrap(geminiAdapter({ apiKey: env.GEMINI_API_KEY, transport: fetchTransport, model: env.GEMINI_MODEL || 'gemini-2.5-flash' })),
+    gemini: wrap(geminiAdapter({ apiKey: env.GEMINI_API_KEY, transport: fetchTransport, model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite' })),
     deepseek: wrap(deepseekAdapter({ apiKey: env.DEEPSEEK_API_KEY, transport: fetchTransport, model: env.DEEPSEEK_MODEL || 'deepseek-chat' })),
     configured: { gemini: Boolean(env.GEMINI_API_KEY), deepseek: Boolean(env.DEEPSEEK_API_KEY) },
   };
