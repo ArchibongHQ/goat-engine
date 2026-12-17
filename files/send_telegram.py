@@ -923,7 +923,7 @@ def main(argv):
                       file=sys.stderr)
                 return 3
             decision = _withheld_page.delivery_decision(
-                items, checklist=checklist_doc)
+                items, checklist=checklist_doc, run_dir=run_dir)
             if decision["withhold"]:
                 print("send_telegram: WITHHELD -- hard "
                       "checklist failure(s): " + ", ".join(

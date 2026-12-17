@@ -612,7 +612,7 @@ def checklist_delivery_decision(run_dir):
     # Slice C item 4: validator_exit rides into the decision; an
     # exit 1 board withholds even if slip-validate recorded WARN.
     return _withheld_page.delivery_decision(
-        items, checklist=checklist), None
+        items, checklist=checklist, run_dir=run_dir), None
 
 
 def create(args):

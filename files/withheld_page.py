@@ -38,6 +38,7 @@ reads on a phone, in light and dark mode.
 Stdlib only. No network, no sends.
 """
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -220,7 +221,53 @@ def gate_failure_items(items, checklist=None):
     return bad
 
 
-def delivery_decision(items, checklist=None):
+def fingerprint_failures(run_dir, checklist):
+    """Hard failure when the checklist fingerprint no longer matches.
+
+    17 Dec 2026 board proof: the checklist bound slips.json, a
+    later rebook rewrote slips.json, and delivery still went out
+    on the stale checklist. The fingerprint is the proof the
+    checklist checked the files being delivered, so a missing
+    fingerprint entry, a missing file, or a hash mismatch
+    withholds until run_checklist.py is re-run. Names must be
+    plain basenames inside the run folder. A checklist with no
+    fingerprint at all is a legacy shape and passes here;
+    run_checklist.py always writes one, so a real board is
+    always bound.
+    """
+    fp = checklist.get("board_fingerprint") \
+        if isinstance(checklist, dict) else None
+    stale = []
+    if isinstance(fp, dict) and fp:
+        for key in ("verdicts", "slips"):
+            entry = fp.get(key)
+            name = entry.get("file") if isinstance(entry, dict) else None
+            want = entry.get("sha256") if isinstance(entry, dict) else None
+            if not name or not want or os.path.basename(name) != name:
+                stale.append("%s fingerprint entry missing or unsafe"
+                             % key)
+                continue
+            try:
+                h = hashlib.sha256()
+                with open(os.path.join(run_dir, name), "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(chunk)
+            except OSError:
+                stale.append("%s missing from run folder" % name)
+                continue
+            if h.hexdigest() != want:
+                stale.append("%s changed after the checklist was "
+                             "generated" % name)
+    if not stale:
+        return []
+    return [{"id": "board-fingerprint", "blocking": True,
+             "status": "FAIL", "title": "Board fingerprint fresh",
+             "evidence": "; ".join(stale) + "; re-run "
+                         "run_checklist.py --final against the "
+                         "current files before delivery"}]
+
+
+def delivery_decision(items, checklist=None, run_dir=None):
     """Hard FAIL/PENDING withholds; cosmetic disclosed on the board.
 
     Slice 3 (15 Dec 2026 audit): a revised board was delivered with
@@ -234,6 +281,8 @@ def delivery_decision(items, checklist=None):
     delivery disclosure on the board face, never silently dropped.
     """
     blocking = gate_failure_items(items or [], checklist=checklist)
+    if run_dir is not None:
+        blocking = blocking + fingerprint_failures(run_dir, checklist)
     cosmetic = [it for it in (_normalised(raw) for raw in items or [])
                 if not it["blocking"]
                 and it["status"] in ("FAIL", "PENDING")]
