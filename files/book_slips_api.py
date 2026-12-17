@@ -994,15 +994,48 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     dedup and one-leg-per-fixture. C-plus labels rank, never block.
     Returns {legs, added, drops, candidates_dropped, shortfall,
     total_odds}; shortfall is explicit text when full/band was not
-    reached, else None. Every entry in drops is a backfill
-    CANDIDATE that was tried and dropped before it could be added
-    (bind failure, kickoff buffer, band ceiling, mint recheck), so
-    candidates_dropped == len(drops) and none of them is counted
-    in requested or in added (F-362)."""
+    reached, else None. Current legs are rejudged at their bound
+    price first (Option A fences): a fence-failing current leg
+    drops at stage bind and backfills, never rides through. Every
+    other entry in drops is a backfill CANDIDATE that was tried
+    and dropped before it could be added (bind failure, kickoff
+    buffer, band ceiling, mint recheck), so candidates_dropped
+    counts candidate drops only and none of them is counted in
+    requested or in added (F-362)."""
     legs = list(current or [])
     if want_legs:
         max_legs = min(max_legs, want_legs)
     added, drops = [], []
+    _dropped_current_ids = set()
+    if category is not None and _parity_mod is not None:
+        _kept_current = []
+        for _leg, _sel in legs:
+            _bound = (_sel.get("odds", _sel.get("bound_odds"))
+                      if isinstance(_sel, dict) else None)
+            _reason = _parity_mod.bound_admission_reason(
+                category, _leg, _bound)
+            if _reason is None:
+                _kept_current.append((_leg, _sel))
+                continue
+            _drift, _analysed, _bo = _parity_mod.bind_drift(
+                _leg, _bound)
+            drops.append({
+                "eventId": _leg.get("eventId"),
+                "match": f"{_leg.get('home')} v {_leg.get('away')}",
+                "market": _leg.get("market"),
+                "outcome": _leg.get("outcome"),
+                "market_id": _leg.get("market_id"),
+                "specifier": _leg.get("specifier"),
+                "reason": _reason, "stage": "bind",
+                "analysed_odds": _analysed, "bound_odds": _bo,
+                "drift_pct": (round(_drift * 100.0, 1)
+                              if _drift is not None else None),
+                "admission_reasons": _parity_mod
+                .admission_reasons(category, _leg, odds=_bound),
+                "lb_ev": _leg.get("lb_ev")})
+            _dropped_current_ids.add(
+                str(_leg.get("eventId") or ""))
+        legs = _kept_current
     now = now or datetime.now(timezone.utc)
 
     def total():
@@ -1029,6 +1062,7 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     # re-trying recorded the same drop twice (bind + backfill) and
     # broke drop reconciliation on 13 Dec NONSENIOR.
     seen_events = {str(l.get("eventId") or "") for l, _ in legs}
+    seen_events |= _dropped_current_ids
     seen_events |= {str(e) for e in (exclude_event_ids or set())}
     seen_keys = {_leg_key(l) for l, _ in legs}
     for cand in ranked:
@@ -1071,7 +1105,8 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 _reason = ("coherence_quarantine"
                            if "coherence_quarantine" in _reasons
                            else "lottery_fence"
-                           if category == "lottery_ticket"
+                           if _parity_mod.normalize_category(
+                               category) == "lottery_ticket"
                            else "negative_lb_ev")
                 drops.append({
                     "eventId": eid, "match": f"{cand.get('home')} v "
@@ -1240,7 +1275,10 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     # 9 slips (16 Dec). Sort the final pairs by the category key.
     if category is not None and _slip_builder_mod is not None:
         _cat = next((c for c in (cfg or {}).get("categories") or []
-                     if c.get("name") == category), None)
+                     if _parity_mod is not None and
+                     _parity_mod.normalize_category(c.get("name"))
+                     == _parity_mod.normalize_category(category)
+                     or c.get("name") == category), None)
         legs = sorted(legs, key=lambda p: _slip_builder_mod
                       .category_rank_key(_cat, p[0]))
     shortfall = None
@@ -1256,7 +1294,8 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
             f"shortfall: {len(legs)} of {want_legs} legs after "
             f"backfill — pool exhausted; ships short, never padded")
     return {"legs": legs, "added": added, "drops": drops,
-            "candidates_dropped": len(drops),
+            "candidates_dropped": sum(
+                1 for d in drops if d.get("stage") != "bind"),
             "shortfall": shortfall,
             "total_odds": round(total(), 2) if legs else None}
 
