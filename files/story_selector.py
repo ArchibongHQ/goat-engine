@@ -7758,52 +7758,101 @@ def load_previews_file(path):
         return {}
     if not isinstance(doc, dict):
         return {}
-    raw, searched_ids = {}, set()
+    # Merge per fixture, never overwrite: the cron file carries
+    # rows AND searched_ok counts together, and letting the rows
+    # dict replace the count read every count-only fixture (rows
+    # not persisted) as 0 found -- 4 of the 6 verdict zeros on
+    # 17 Dec 2026, named as mismatches on the night board
+    # (PR #612). Count priority: searched_ok, then a record/dict
+    # count, then the rows actually persisted. Rows: longest list
+    # wins. Status/note ride from the record whatever else joins.
+    slots = {}
+
+    def _slot(eid):
+        return slots.setdefault(str(eid), {
+            "rows": [], "count": None, "count_rank": -1,
+            "status": None, "note": None})
+
+    def _valid_count(value):
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool) \
+                and math.isfinite(value) and value >= 0:
+            return int(value)
+        return None
+
+    def _rows(value):
+        if not isinstance(value, list):
+            return []
+        return [r if isinstance(r, dict) else {"title": str(r)}
+                for r in value if r]
+
+    def _offer(eid, rows=None, count=None, rank=-1, status=None,
+               note=None):
+        slot = _slot(eid)
+        if rows and len(rows) > len(slot["rows"]):
+            slot["rows"] = rows
+        valid = _valid_count(count)
+        if valid is not None and rank > slot["count_rank"]:
+            slot["count"], slot["count_rank"] = valid, rank
+        if status and not slot["status"]:
+            slot["status"] = status
+        if note and not slot["note"]:
+            slot["note"] = note
+
+    def _offer_value(eid, val, rank):
+        if isinstance(val, list):
+            _offer(eid, rows=_rows(val))
+        elif isinstance(val, dict):
+            _offer(eid, rows=_rows(val.get("rows")
+                                   or val.get("previews")),
+                   count=val.get("count", val.get(
+                       "n", val.get("found",
+                                    val.get("previews_found")))),
+                   rank=rank,
+                   status=val.get("preview_status")
+                   or val.get("status"),
+                   note=val.get("preview_note") or val.get("note"))
+        else:
+            _offer(eid, count=val, rank=rank)
+
     if isinstance(doc.get("records"), list):
         for rec in doc["records"]:
             if isinstance(rec, dict) and rec.get("eventId"):
-                raw[rec["eventId"]] = rec
-    if isinstance(doc.get("searched_ok"), dict):
-        raw.update(doc["searched_ok"])
-        searched_ids = set(doc["searched_ok"])
+                _offer_value(rec["eventId"], rec, rank=2)
     if isinstance(doc.get("previews"), dict):
-        raw.update(doc["previews"])
-    if not raw:
-        raw = {k: v for k, v in doc.items()
-               if isinstance(v, (int, float, list, dict))}
+        for eid, val in doc["previews"].items():
+            _offer_value(eid, val, rank=1)
+    if isinstance(doc.get("searched_ok"), dict):
+        for eid, val in doc["searched_ok"].items():
+            # searched_ok means the search ran: it outranks rows
+            # and a stale not-attempted stamp, and its zero is a
+            # searched zero.
+            if _valid_count(val) is not None:
+                slot = _slot(eid)
+                slot["status"] = "searched"
+                _offer(eid, count=val, rank=3)
+    if not slots:
+        for eid, val in doc.items():
+            if isinstance(val, (int, float, list, dict)):
+                _offer_value(eid, val, rank=1)
     out = {}
-    for eid, val in raw.items():
-        rows, count, status, note = [], None, None, None
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            count = int(val)
-        elif isinstance(val, list):
-            rows = [r if isinstance(r, dict) else {"title": str(r)}
-                    for r in val if r]
-            count = len(rows)
-        elif isinstance(val, dict):
-            rows = [r if isinstance(r, dict) else {"title": str(r)}
-                    for r in (val.get("rows") or val.get("previews")
-                              or []) if r]
-            c = val.get("count", val.get(
-                "n", val.get("found", val.get("previews_found"))))
-            status = val.get("preview_status") or val.get("status")
-            note = val.get("preview_note") or val.get("note")
-            if str(status or "").startswith("not-attempted") \
-                    or status == "search-error":
-                # Preserve the None count: 0 would claim a searched
-                # absence that never happened.
-                count = None
-            else:
-                count = int(c) if isinstance(c, (int, float)) \
-                    else len(rows)
-        if count is None and not status:
-            continue
-        entry = {"rows": rows, "count": count}
-        if status or eid in searched_ids:
-            entry["status"] = status or "searched"
-        if note:
-            entry["note"] = note
-        out[str(eid)] = entry
+    for eid, slot in slots.items():
+        status, count = slot["status"], slot["count"]
+        if str(status or "").startswith("not-attempted") \
+                or status == "search-error":
+            # Preserve the None count: 0 would claim a searched
+            # absence that never happened.
+            count = None
+        elif count is None:
+            count = len(slot["rows"]) if slot["rows"] else None
+            if count is None and not status:
+                continue
+        entry = {"rows": slot["rows"], "count": count}
+        if status:
+            entry["status"] = status
+        if slot["note"]:
+            entry["note"] = slot["note"]
+        out[eid] = entry
     return out
 
 
