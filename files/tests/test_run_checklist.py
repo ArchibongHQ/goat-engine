@@ -643,10 +643,13 @@ class TestSlipBuild(ChecklistCase):
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
 
-    # Slip-ranking ruling (7 Dec 2026): the Tier 1 "3 odds" slip ranks
-    # by c_hat, not combined_score — a Tier 1 leg's combined_score is
+    # Slip-ranking ruling (7 Dec 2026): the Tier 1 slip ranks by
+    # c_hat, not combined_score. A Tier 1 leg's combined_score is
     # borrowed from the verdict's totals family, not the Over 1.5 line.
     # The delivered leg carries c_hat as its confidence field.
+    # Test-change-reason: "3 odds" left the board in the 17 Dec 2026
+    # strategy slips; Steady 2 ranks by confidence, which is the
+    # c_hat the Tier 1 leg carries. Assertions unchanged in intent.
     def _tier1_leg(self, event_id, c_hat, combined_score):
         return dict(self.vs[0], eventId=event_id, home="Home " + event_id[-3:],
                     combined_score=combined_score, confidence=c_hat,
@@ -662,30 +665,32 @@ class TestSlipBuild(ChecklistCase):
         legs = [self._tier1_leg("sr:match:301", 69.4, 56.01),
                 self._tier1_leg("sr:match:302", 69.0, 56.93),
                 self._tier1_leg("sr:match:303", 68.6, 56.62)]
-        self.slips = {"3 odds": {"legs": legs}}
+        self.slips = {"Steady 2": {"legs": legs}}
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
-        self.assertIn("c_hat", items["slip-build"]["evidence"])
+        self.assertIn("confidence", items["slip-build"]["evidence"])
 
     def test_tier1_out_of_chat_order_fails(self):
         legs = [self._tier1_leg("sr:match:301", 68.6, 56.62),
                 self._tier1_leg("sr:match:302", 69.4, 56.01),
                 self._tier1_leg("sr:match:303", 69.0, 56.93)]
-        self.slips = {"3 odds": {"legs": legs}}
+        self.slips = {"Steady 2": {"legs": legs}}
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("c_hat", items["slip-build"]["evidence"])
+        self.assertIn("confidence", items["slip-build"]["evidence"])
 
     def test_tier1_without_calibrated_source_falls_back_to_combined_score(self):
         # Legs that are not Tier 1 synthetic legs (no sourced_from) use
         # the old combined-score check, so pre-calibrated re-run boards
-        # keep their verdict.
+        # keep their verdict. Test-change-reason: "3 odds" left the
+        # board 17 Dec 2026; top_10 is the approved re-run category
+        # that keeps the combined-score fallback.
         a = dict(self.vs[0], combined_score=80)
         b = dict(self.vs[0], eventId="sr:match:200", home="Other FC", combined_score=60)
-        self.slips = {"3 odds": {"legs": [a, b]}}
+        self.slips = {"top_10": {"legs": [a, b]}}
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
-        self.slips = {"3 odds": {"legs": [b, a]}}
+        self.slips = {"top_10": {"legs": [b, a]}}
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
 
@@ -1279,23 +1284,26 @@ class TestPhase4SlipRanking(ChecklistCase):
     # then haircut ranking edge) -- the pre-C-plus edge /
     # story_conviction expectation FAILed the correctly built
     # 12 Dec board. Misordered under C-plus still FAILs.
+    # Test-change-reason: top_5 left the board in the 17 Dec 2026
+    # strategy slips; value_picks is an edge-ranked category and
+    # keeps the C-plus rank check. Assertions unchanged in intent.
     def test_cplus_clean_before_labelled_passes_despite_edge(self):
         legs = [self._leg("sr:match:401", ranking_penalty_pts=0,
                           combined_score_labelled=50.0, value_edge=1.0),
                 self._leg("sr:match:402", ranking_penalty_pts=25,
                           combined_score_labelled=124.0, value_edge=99.0)]
-        self.slips = {"top_5": {"legs": legs}}
+        self.slips = {"value_picks": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
-        self.assertIn("top_5=cplus", items["slip-build"]["evidence"])
+        self.assertIn("value_picks=cplus", items["slip-build"]["evidence"])
 
     def test_misordered_cplus_slip_fails(self):
         legs = [self._leg("sr:match:401", ranking_penalty_pts=25,
                           combined_score_labelled=124.0, value_edge=99.0),
                 self._leg("sr:match:402", ranking_penalty_pts=0,
                           combined_score_labelled=50.0, value_edge=1.0)]
-        self.slips = {"top_5": {"legs": legs}}
+        self.slips = {"value_picks": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
         self.assertIn("cplus", items["slip-build"]["evidence"])
