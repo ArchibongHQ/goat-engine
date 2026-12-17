@@ -67,18 +67,10 @@ LOTTERY_HIT_RATE = 0.01
 # block there). Overnight is last: slips.json lists it first, but the
 # delivered 4 Dec message prints it last.
 CATEGORY_ORDER = [
-    "3 odds",
-    "100 odds",
-    "1000 odds",
-    "Lottery ticket",
-    "20,000 odds",
-    "Defensible 10",
-    "Match result 10",
-    "Halves 10",
-    "Corners 10",
-    "xG 10",
-    "NONSENIOR",
-    "Overnight",
+    "Steady 2", "Steady 5", "Bold 10", "Bold 20",
+    "Long 50", "Long 100+", "Goal Rush", "Corners 10",
+    "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
+    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 ]
 
 # booking_<date>.json keys slips by word-form name, not by the display
@@ -360,7 +352,8 @@ def build(run_dir, date, old_code_specs=None):
               and s["name"] not in order]
     order += [n for n in CATEGORY_ORDER
               if n in present and n not in order]
-    order += [n for n in CATEGORY_ORDER if n not in order]
+    order += [n for n in CATEGORY_ORDER if n not in order
+              and BOOKING_KEYS.get(n) not in cats_in_slips]
     order += [n for n, c in codes.items()
               if n not in order and isinstance(c, str) and c.strip()]
     # An unbooked slip is present even when it has no code string.

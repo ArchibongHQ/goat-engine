@@ -412,7 +412,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 defen["sr:match:90000001"]["bound_specifier"], "")
             self.assertEqual(
                 defen["sr:match:90000001"]["bound_outcome_id"], "1")
-            dup = log["slips"]["defensible_10"]
+            dup = log["slips"]["value_picks"]
             self.assertEqual(len(dup.get("booked_legs") or []), 3)
             self.assertEqual(dup["requested"], 3)
             self.assertEqual(dup["booked"], 3)
@@ -420,9 +420,10 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             built = booker.slip_builder.build_slips(
                 self._verdicts(), {"verdicts": self._verdicts()}, cfg,
                 regen_time=REGEN_TIME, events=self._events())
-            self.assertEqual(len(built["defensible_10"]["legs"]), 3)
-            self.assertNotIn("duplicate_of", built["defensible_10"])
-            self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
+            self.assertEqual(len(built["value_picks"]["legs"]), 3)
+            self.assertNotIn("duplicate_of", built["value_picks"])
+            self.assertEqual(built["banker_treble"].get("duplicate_of"),
+                             "value_picks")
         finally:
             shutil.rmtree(parent, ignore_errors=True)
 
