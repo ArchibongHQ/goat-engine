@@ -4,16 +4,19 @@
   "date": "2026-12-16",
   "generated_at_utc": "2026-12-16T03:36:08.658586+00:00",
   "codes": {
-    "3 odds": "",
+    "Steady 2": "",
+    "Steady 5": "",
+    "Bold 10": "",
+    "Bold 20": "",
+    "Long 50": "",
+    "Long 100+": "",
     "Goal Rush": "",
-    "100 odds": "",
-    "1000 odds": "",
-    "Lottery ticket": "TEST40",
-    "20,000 odds": "",
-    "Defensible 10": "",
-    "Match result 10": "",
-    "Halves 10": "",
     "Corners 10": "",
+    "Halves 10": "",
+    "Value Picks": "",
+    "Banker Treble": "",
+    "Clean Sheet": "",
+    "Lottery ticket": "TEST40",
     "xG 10": "",
     "NONSENIOR": "TEST01",
     "Overnight": ""
@@ -36,5 +39,5 @@
       "combined_odds": 1.82
     }
   ],
-  "source": "synthetic fixture in the codes.json shape: 40 leg Lottery ticket, 1 leg NONSENIOR, clean categories empty. Real booking codes must never be committed."
+  "source": "synthetic fixture in the codes.json shape: approved 13 categories, 40 leg Lottery ticket booked, clean categories empty, shadow NONSENIOR present in input so stripping is proven. Real booking codes must never be committed."
 }

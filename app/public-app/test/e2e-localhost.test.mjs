@@ -13,7 +13,7 @@ function fixtureBoardDir() {
   const dir = mkdtempSync(join(tmpdir(), 'goat-e2e-board-'));
   writeFileSync(join(dir, 'codes.json'), JSON.stringify({
     date: '2026-12-16',
-    slips: [{ category: 'clean', display_name: 'Clean slip', code: 'E2ETEST1', legs: 2, combined_odds: 3.5 }],
+    slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'E2ETEST1', legs: 2, combined_odds: 3.5 }],
     codes: {},
   }));
   writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
@@ -57,8 +57,7 @@ test('e2e localhost: account, real board dashboard, chat, entitlement, telegram,
     assert.equal(free.status, 200);
     assert.equal(free.body.reports.status, 'published');
     assert.equal(free.body.reports.date, '2026-12-16');
-    assert.equal(free.body.slips.length, 1);
-    assert.equal(free.body.slips[0].code, null, 'free trial never sees codes');
+    assert.deepEqual(free.body.slips, [], 'free trial has no slips');
     assert.notEqual(free.body.feelingLucky.status, 'placeholder');
     assert.equal(free.body.feelingLucky.available, false);
 

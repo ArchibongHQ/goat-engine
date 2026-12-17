@@ -13,7 +13,7 @@ const bundle = {
   schemaVersion: 1, generatedAt: '2026-12-13T00:05:00.000Z', validForDate: '2026-12-13',
   fixtures: [{ id: 'f1', home: 'Alpha', away: 'Beta', league: 'Test League', kickoff: '2026-12-13T15:00:00.000Z' }],
   selections: [{ fixtureId: 'f1', market: 'Match result', pick: 'Alpha', odds: 2.1, confidence: 0.6, rationale: 'Form edge.', labels: [] }],
-  slips: [{ name: '3 odds', code: 'ABC123', totalOdds: 3.2, legs: [{ fixtureId: 'f1', pick: 'Alpha' }] }],
+  slips: [{ name: 'Steady 2', code: 'ABC123', totalOdds: 3.2, legs: [{ fixtureId: 'f1', pick: 'Alpha' }] }],
   reports: [], scorecard: { settled: 0, hits: 0 },
 };
 function api(now = new Date('2026-12-13T01:00:00Z')) {

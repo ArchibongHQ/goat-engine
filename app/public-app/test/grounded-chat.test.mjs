@@ -4,7 +4,7 @@ import { groundedChatPrompt, boardForTier } from '../board-feed.mjs';
 
 const board = {
   status: 'published', date: '2026-12-16', counts: { fixtures: 2, selections: 1, noBets: 1, bookedSlips: 1 },
-  slips: [{ name: 'Top 5', code: 'ABC123', legs: 5, combinedOdds: 6.45, status: 'booked' }],
+  slips: [{ category: 'steady_5', name: 'Steady 5', code: 'ABC123', legs: 5, combinedOdds: 6.45, status: 'booked' }],
   fixtures: [
     { home: 'Arsenal', away: 'Chelsea', league: 'Premier League', decision: 'selection', pick: 'Over 2.5', odds: 1.9, confidencePct: 71, lbEv: 0.05, rationale: 'Both sides create chances.' },
     { home: 'Real Madrid', away: 'Getafe', league: 'La Liga', decision: 'no_bet', pick: null, odds: null, confidencePct: null, lbEv: null, rationale: 'Thin data, no clean market.' },

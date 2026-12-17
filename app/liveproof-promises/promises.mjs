@@ -101,29 +101,68 @@ export function credentialField(value, path = "args", seen = new Set()) {
   }
   return null;
 }
-// Corners stay shadow-only until promotion: only boolean true promotes.
-// Every surface that can return legs, categories or prices fences them out
-// while the flag is OFF, whatever shape the bundle smuggles them in.
+// Corners 10 is an approved specialist category. Corners legs are not
+// stripped from any surface. Shadow categories (xG 10, NONSENIOR) and
+// retired names are stripped from category lists, reported without a
+// code, and never counted in the approved 13.
 export const isCornersLeg = (l) => !!l && typeof l === "object" && /corner/i.test(String(l.market ?? ""));
-const cornersOn = (ctx) => ctx?.cornersPromoted === true;
-const fenceLegs = (legs, ctx) => (cornersOn(ctx) ? legs : legs.filter((l) => !isCornersLeg(l)));
-function fenceDeep(value, ctx) {
-  if (cornersOn(ctx) || !value || typeof value !== "object") return value;
-  if (Array.isArray(value))
-    return value.filter((x) => !isCornersLeg(x) && !(typeof x === "string" && /corner/i.test(x)))
-      .map((x) => fenceDeep(x, ctx));
-  const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (/corner/i.test(k) || (typeof v === "string" && /corner/i.test(v))) continue;
-    out[k] = fenceDeep(v, ctx);
+const fenceLegs = (legs) => legs;
+const fenceDeep = (value) => value;
+export const CATEGORIES_13 = Object.freeze(["Steady 2", "Steady 5", "Bold 10", "Bold 20",
+  "Long 50", "Long 100+", "Goal Rush", "Corners 10", "Halves 10", "Value Picks",
+  "Banker Treble", "Clean Sheet", "Lottery ticket"]);
+const CATEGORY_DEFS = [
+  ["steady_2", "Steady 2"], ["steady_5", "Steady 5"], ["bold_10", "Bold 10"],
+  ["bold_20", "Bold 20"], ["long_50", "Long 50"], ["long_100", "Long 100+"],
+  ["goal_rush", "Goal Rush"], ["corners_10", "Corners 10"], ["halves_10", "Halves 10"],
+  ["value_picks", "Value Picks"], ["banker_treble", "Banker Treble"],
+  ["clean_sheet", "Clean Sheet"], ["lottery_ticket", "Lottery ticket"],
+].map(([category, name]) => [category, name, "user"]);
+const ALL_DEFS = [...CATEGORY_DEFS,
+  ["xg_10", "xG 10", "shadow"], ["nonsenior", "NONSENIOR", "shadow"],
+  ["overnight", "Overnight", "early"],
+  ["three_odds", "3 odds", "retired"], ["hundred_odds", "100 odds", "retired"],
+  ["thousand_odds", "1000 odds", "retired"], ["twenty_thousand_odds", "20,000 odds", "retired"],
+  ["defensible_10", "Defensible 10", "retired"], ["match_result_10", "Match result 10", "retired"],
+  ["top_5", "Top 5", "retired"]];
+const norm = (v) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+function resolveDef(entry) {
+  const obj = typeof entry === "string" ? { name: entry } : entry;
+  if (!obj || typeof obj !== "object") return null;
+  return ALL_DEFS.find(([id]) => obj.category && norm(obj.category) === norm(id))
+    ?? ALL_DEFS.find(([, name]) => {
+      const label = obj.display_name ?? obj.name;
+      return label && norm(label) === norm(name);
+    }) ?? null;
+}
+const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
+  status: `${kind}-stripped`,
+  label: "Stripped and reported here. Never counted in the approved 13, never shown with a code." });
+// Category id first, display name shown, old name-only input as fallback.
+export function sanitizeCategories(categories = []) {
+  const byId = new Map(), shadow = new Map(), retired = new Map();
+  for (const entry of categories ?? []) {
+    const def = resolveDef(entry);
+    if (!def) continue;
+    if (def[2] === "shadow") { shadow.set(def[0], strippedRow(def)); continue; }
+    if (def[2] === "retired" || def[2] === "early") { retired.set(def[0], strippedRow(def)); continue; }
+    if (!byId.has(def[0])) {
+      const obj = typeof entry === "string" ? {} : entry;
+      byId.set(def[0], { ...obj, category: def[0],
+        name: obj.display_name ?? obj.name ?? def[1] });
+    }
   }
-  if (Array.isArray(out.legs) && "legCount" in out) out.legCount = out.legs.length;
-  return out;
+  const order = (map, kind) => ALL_DEFS.filter(([id, , k]) => k === kind && map.has(id))
+    .map(([id]) => map.get(id));
+  return {
+    categories: CATEGORY_DEFS.filter(([id]) => byId.has(id)).map(([id]) => byId.get(id)),
+    shadowStripped: order(shadow, "shadow"),
+    retiredStripped: [...order(retired, "retired"), ...order(retired, "early")],
+  };
 }
 const legOk = (l) => l && typeof l.fixtureId === "string" && typeof l.market === "string" && Number.isFinite(l.odds) && l.odds > 1;
 const needLegs = (legs, ctx) => {
   if (!Array.isArray(legs) || !legs.length || !legs.every(legOk)) throw new Error("legs must be non-empty priced legs from the bundle");
-  if (!cornersOn(ctx) && legs.some(isCornersLeg)) throw new Error("shadow-market legs are fenced while the promotion flag is OFF");
 };
 const product = (legs) => Math.round(legs.reduce((a, l) => a * l.odds, 1) * 1000) / 1000;
 const slip = (legs) => ({ legs, legCount: legs.length, totalOdds: product(legs) });
@@ -158,7 +197,6 @@ export const TOOLS = {
   swapMarket: { promise: 3, quota: 1, schema: { leg: "object:required", candidate: "object:required", snapshotId: "string:required" },
     run({ leg, candidate, snapshotId }, ctx) {
       needLegs([leg], ctx);
-      if (!cornersOn(ctx) && isCornersLeg(candidate)) throw new Error("shadow-market swaps are fenced while the promotion flag is OFF");
       if (!candidate.storyAligned) throw new Error("swaps must stay story-aligned");
       if (candidate.snapshotId !== snapshotId) throw new Error("candidate priced from a different snapshot; reprice from one snapshot");
       if (!legOk({ ...leg, ...candidate })) throw new Error("candidate is not a priced leg");
@@ -166,8 +204,6 @@ export const TOOLS = {
     } },
   explainPick: { promise: 4, quota: 0, schema: { leg: "object:required" },
     run({ leg }, ctx) {
-      if (!cornersOn(ctx) && isCornersLeg(leg))
-        return { gated: true, label: "Shadow market, flag OFF until promotion bars clear.", invented: false };
       const f = (k) => leg[k] ?? "Not publicly available";
       return { fixture: f("fixture"), market: f("market"), probability: f("probability"), lbEv: f("lbEv"),
         story: f("story"), rationale: f("rationale"), invented: false };
@@ -196,7 +232,7 @@ export const TOOLS = {
           const a = [...legs]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return slip(a); },
         removeRisky: () => slip(legs.filter((l) => (l.lbEv ?? 0) >= 0)),
         trim: () => slip([...legs].sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0)).slice(0, target ?? 3)),
-        changeMarkets: () => slip(legs.map((l) => { const c = candidates.find((x) => x.fixtureId === l.fixtureId && x.storyAligned && (cornersOn(ctx) || !isCornersLeg(x)));
+        changeMarkets: () => slip(legs.map((l) => { const c = candidates.find((x) => x.fixtureId === l.fixtureId && x.storyAligned && true);
           return c ? { ...l, market: c.market, odds: c.odds } : l; })),
       };
       if (!Object.hasOwn(verbs, verb)) throw new Error(`unknown reshape verb ${verb}; allowed: ${Object.keys(verbs).join(", ")}`);
@@ -355,49 +391,42 @@ export function dailyReport(bundle, tier, opts = {}) { // 13, 16, 22 share the t
   if (!bundle?.signed) throw new Error("unsigned bundle refused");
   const pick = bundle.strongestCleanPick ?? null;
   if (tier === "free_trial") return { tier, preview: true,
-    pick: pick && (cornersOn(opts) || !isCornersLeg(pick)) ? fenceDeep(pick, opts) : null, categories: [],
-    label: "Free Trial preview: one pick plus report preview. Full report is tier-fenced." };
-  return { tier, preview: false, categories: fenceDeep(bundle.categories ?? [], opts),
+    pick: pick ? fenceDeep(pick, opts) : null, categories: [], slips: [],
+    label: "Free Trial preview: one pick plus report preview. No slips. Full report is tier-fenced." };
+  const clean = sanitizeCategories(bundle.categories ?? []);
+  return { tier, preview: false, categories: clean.categories,
+    shadowStripped: clean.shadowStripped, retiredStripped: clean.retiredStripped,
     staleLabel: bundle.stale ? "Night-before board; odds may move before kickoff." : null };
 }
 export const earlyReport = (bundle, tier, opts) => ({ ...dailyReport({ ...bundle, stale: true }, tier, opts), early: true });
 export function slipCategories(bundle, opts = {}) { // 14
-  // Shadow-market categories are not among the 13 and never surface while
-  // the flag is OFF; shadow legs and copy are stripped from the rest.
-  const cats = (bundle.categories ?? []).filter((c) =>
-    cornersOn(opts) || !/corner/i.test(String(c?.name ?? c)));
-  const categories = cats.map((c) => {
-    const legs = Array.isArray(c?.legs) ? fenceLegs(c.legs, opts) : [];
-    return { name: c?.name ?? c, legCount: Math.min(legs.length, 50),
-      copyText: c?.copyText && (cornersOn(opts) || !/corner/i.test(c.copyText)) ? c.copyText : null };
+  const clean = sanitizeCategories(bundle.categories ?? []);
+  const categories = clean.categories.map((c) => {
+    const legs = Array.isArray(c?.legs) ? c.legs : [];
+    return { category: c.category, name: c.name, legCount: Math.min(legs.length, 50),
+      status: legs.length ? "booked" : "empty",
+      copyText: c?.copyText ?? null };
   });
-  return { count: categories.length, expected: 13, complete: categories.length === 13, categories,
+  return { count: categories.length, expected: 13, complete: categories.length === 13,
+    categories, shadowStripped: clean.shadowStripped, retiredStripped: clean.retiredStripped,
     label: categories.length === 13 ? null : `Bundle carries ${categories.length} of 13 categories. Missing ones are reported, not invented.` };
 }
 export function specialistSlips(bundle, opts = {}) { // 15
-  const promoted = cornersOn(opts); // boolean true only; "true", 1, {} stay OFF
   const raw = bundle.specialist ?? null;
-  const specialist = Array.isArray(raw) ? fenceLegs(raw, opts) : fenceDeep(raw, opts);
-  const smuggled = !promoted && JSON.stringify(raw ?? null) !== JSON.stringify(specialist ?? null);
-  // A bundle that smuggles shadow legs through the specialist slip is
-  // quarantined: the shadow field is dropped entirely, not just emptied.
-  if (smuggled) return { specialist, quarantined: true };
-  return { specialist,
-    corners: promoted ? (bundle.corners ?? null)
-      : { legs: [], label: "Shadow only, flag OFF until promotion bars clear (7 scored days plus other bars)." } };
+  const cornersRaw = bundle.corners ?? null;
+  const cornersLegs = Array.isArray(cornersRaw) ? cornersRaw : (cornersRaw?.legs ?? []);
+  return { specialist: raw,
+    corners: { legs: cornersLegs,
+      label: cornersLegs.length
+        ? "Corners 10 is a specialist category on the board."
+        : "Corners 10 is empty today. Ships empty, never padded." } };
 }
 export function feelingLucky(tier, slipFromBundle, seen, opts = {}) { // 17: once daily, tier-fenced
   if (tier === "free_trial") return { gated: true, label: "Feeling Lucky is not in the Free Trial." };
   const today = new Date().toISOString().slice(0, 10);
   if (seen.has(today)) return { gated: true, label: "Feeling Lucky is once daily. Already shown today." };
   seen.add(today);
-  let slip = slipFromBundle ?? null;
-  if (slip && !cornersOn(opts)) {
-    if (isCornersLeg(slip)) slip = null;
-    else if (Array.isArray(slip)) slip = fenceLegs(slip, opts);
-    else if (Array.isArray(slip.legs)) slip = { ...fenceDeep(slip, opts),
-      totalOdds: product(fenceLegs(slip.legs, opts)) };
-  }
+  const slip = slipFromBundle ?? null;
   return { gated: false, slip, label: slip ? null : "No curated slip in today's bundle. Nothing was invented." };
 }
 export function priorityQueue() { // 19: lanes, position, starvation cap
@@ -412,11 +441,8 @@ export function priorityQueue() { // 19: lanes, position, starvation cap
 export const foundingBadge = (user, cohort) => ({ founding: cohort.includes(user.id), // 21
   badge: cohort.includes(user.id) ? "Founding" : null, priceLock: cohort.includes(user.id) ? user.priceAtJoin ?? null : null });
 export function trialConversionPreview(legs, mappingTable, from, to, opts = {}) { // 22: per-leg, no code
-  if (!cornersOn(opts) && Array.isArray(legs) && legs.some(isCornersLeg))
-    return { status: "gated", code: null, perLeg: [], preview: true, codeMinted: false,
-      label: "Shadow-market legs are fenced while the promotion flag is OFF." };
   return { ...TOOLS.convertCode.run({ legs, sourceBookmaker: from, targetBookmaker: to },
-      { mappingTable, cornersPromoted: opts.cornersPromoted }),
+      { mappingTable }),
     preview: true, codeMinted: false };
 }
 export const PRICES = [ // 23: decided prices only, no invented plans
@@ -465,7 +491,7 @@ export const PROMISES = [
   [12, "Strategy and odds-shape search", "gated", DEFERRALS[12].blocker],
   [13, "Daily report", "ready", "bundle feed into dashboard"],
   [14, "13 slip categories", "ready", "categories plus copy buttons in dashboard"],
-  [15, "Specialist and corners slips", "gated", "corners promotion bars, 7 scored days plus other bars"],
+  [15, "Specialist slips including Corners 10", "ready", "specialist six wired into dashboard"],
   [16, "Early report", "ready", "night run scheduling plus stale labelling live"],
   [17, "Feeling Lucky in app", "ready", "in-app surface plus tier fence live"],
   [18, "Multi-book conversion one request", "gated", "same live-call gate as promise 5"],
