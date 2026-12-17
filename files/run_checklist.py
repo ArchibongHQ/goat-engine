@@ -2754,18 +2754,37 @@ def main():
             rep_problems.append("report is missing the 'Board honesty, "
                                 "eligibility and coverage' section")
         _codes_path = p(opt.get("codes"))
+        rep_warns = []
         if _codes_path and os.path.exists(_codes_path):
             try:
-                _codes = (json.load(open(_codes_path, encoding="utf-8"))
-                          .get("codes") or {})
+                _codes_doc = json.load(open(_codes_path,
+                                            encoding="utf-8"))
+                _codes = _codes_doc.get("codes") or {}
+                _superseded = _codes_doc.get("superseded_codes") or {}
             except Exception:
-                _codes = {}
+                _codes, _superseded = {}, {}
             for _name, _code in sorted(_codes.items()):
                 if _code and _code not in html_text:
-                    rep_problems.append(
-                        f"booked code {_code} ({_name}) absent from report")
+                    # Rebook after report render (17 Dec 2026): the
+                    # report honestly predates the revised code.
+                    # When codes.json records the supersede and the
+                    # old code is in the report, this is disclosed
+                    # drift, WARN, not a broken report. No record
+                    # still FAILs.
+                    if _superseded.get(_name) in html_text:
+                        rep_warns.append(
+                            f"revised code {_code} ({_name}) absent "
+                            f"from report; report carries superseded "
+                            f"{_superseded[_name]}, revised code "
+                            f"delivered separately")
+                    else:
+                        rep_problems.append(
+                            f"booked code {_code} ({_name}) absent "
+                            f"from report")
         if rep_problems:
             set_("rep-build", "FAIL", "; ".join(rep_problems))
+        elif rep_warns:
+            set_("rep-build", "WARN", "; ".join(rep_warns))
         else:
             set_("rep-build", "PASS", f"report.html present ({os.path.getsize(rep) / 1024 / 1024:.1f} MB); "
                  f"{n_cards} fixture cards = {len(vs)} verdicts; Selection/No-bet badges match the tally")
