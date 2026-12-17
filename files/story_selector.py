@@ -5560,6 +5560,11 @@ def _stamp_preview_status(verdict, enrichment):
         "searched" if (verdict.get("previews_found") or 0) > 0
         or verdict.get("preview_titles") or enr.get("previews")
         else "not-attempted")
+    if str(verdict["preview_status"]).startswith("not-attempted") \
+            or verdict["preview_status"] == "search-error":
+        # No search ran (or it errored): None, never 0. Zero would
+        # claim a searched absence that never happened.
+        verdict["previews_found"] = None
     verdict["preview_note"] = enr.get("preview_note") or (
         None if verdict["preview_status"] == "searched"
         else "Not publicly available")
@@ -7777,11 +7782,17 @@ def load_previews_file(path):
                               or []) if r]
             c = val.get("count", val.get(
                 "n", val.get("found", val.get("previews_found"))))
-            count = int(c) if isinstance(c, (int, float)) \
-                else len(rows)
             status = val.get("preview_status") or val.get("status")
             note = val.get("preview_note") or val.get("note")
-        if count is None:
+            if str(status or "").startswith("not-attempted") \
+                    or status == "search-error":
+                # Preserve the None count: 0 would claim a searched
+                # absence that never happened.
+                count = None
+            else:
+                count = int(c) if isinstance(c, (int, float)) \
+                    else len(rows)
+        if count is None and not status:
             continue
         entry = {"rows": rows, "count": count}
         if status or eid in searched_ids:
@@ -7917,7 +7928,9 @@ def main(argv=None):
                 _slot = _enr_merged.setdefault(_eid, {})
                 if isinstance(_slot, dict):
                     _slot["previews"] = _pv["rows"]
-                    _slot["previews_found"] = _pv["count"]
+                    _slot["previews_found"] = (None if str(
+                        _pv.get("status") or "").startswith(
+                        "not-attempted") else _pv["count"])
                     if _pv.get("status"):
                         _slot["preview_status"] = _pv["status"]
                     if _pv.get("note"):
@@ -7937,7 +7950,9 @@ def main(argv=None):
             _slot = enr.setdefault(_eid, {})
             if isinstance(_slot, dict):
                 _slot["previews"] = _pv["rows"]
-                _slot["previews_found"] = _pv["count"]
+                _slot["previews_found"] = (None if str(
+                    _pv.get("status") or "").startswith(
+                    "not-attempted") else _pv["count"])
                 if _pv.get("status"):
                     _slot["preview_status"] = _pv["status"]
                 if _pv.get("note"):

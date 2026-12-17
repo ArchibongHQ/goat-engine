@@ -325,7 +325,9 @@ def apply_preview_records(verdicts, records):
         if not isinstance(v, dict):
             continue
         rec = by_id.get(v.get("eventId"))
-        if not rec:
+        # A matched record with no preview_status is malformed: treat
+        # it as unmatched so it cannot stamp None over the verdict.
+        if not rec or not rec.get("preview_status"):
             if (_count(v) or 0) > 0 or v.get("preview_titles"):
                 v["preview_status"] = "searched"
                 v.setdefault("preview_note", None)
@@ -336,8 +338,13 @@ def apply_preview_records(verdicts, records):
                 v["preview_note"] = NOT_PUBLICLY_AVAILABLE
             continue
         v["preview_status"] = rec.get("preview_status")
-        v["previews_found"] = rec.get("previews_found")
-        v["vetted_preview_count"] = rec.get("vetted_preview_count")
+        if str(v["preview_status"]).startswith("not-attempted") \
+                or v["preview_status"] == "search-error":
+            v["previews_found"] = None
+            v["vetted_preview_count"] = None
+        else:
+            v["previews_found"] = rec.get("previews_found")
+            v["vetted_preview_count"] = rec.get("vetted_preview_count")
         v["preview_note"] = rec.get("preview_note")
         if rec.get("fallback_reason"):
             v["preview_fallback_reason"] = rec["fallback_reason"]

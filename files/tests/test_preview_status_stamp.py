@@ -51,6 +51,31 @@ class TestApplyStampsEveryVerdict(unittest.TestCase):
         self.assertEqual(verdicts[1]["preview_status"], "searched")
         self.assertEqual(verdicts[1]["previews_found"], 5)
 
+    def test_malformed_record_without_status_still_stamps(self):
+        # A matched record with no preview_status is malformed: it
+        # must not stamp None over the verdict. Treat it as
+        # unmatched, so the verdict evidence decides the stamp.
+        verdicts = [{"eventId": "a", "previews_found": 0},
+                    {"eventId": "b", "previews_found": 5},
+                    {"eventId": "c", "previews_found": 0}]
+        cov = ps.apply_preview_records(verdicts, [
+            {"eventId": "a", "previews_found": 0},
+            {"eventId": "b", "previews_found": None},
+            {"eventId": "c",
+             "preview_status": "not-attempted-credit",
+             "previews_found": 0, "vetted_preview_count": 0,
+             "preview_note": "Not publicly available"}])
+        self.assertEqual(cov["status_unknown"], 0)
+        self.assertEqual(verdicts[0]["preview_status"], "not-attempted")
+        self.assertIsNone(verdicts[0]["previews_found"])
+        self.assertEqual(verdicts[0]["preview_note"],
+                         "Not publicly available")
+        self.assertEqual(verdicts[1]["preview_status"], "searched")
+        self.assertEqual(verdicts[1]["previews_found"], 5)
+        # A not-attempted record never leaves a zero behind.
+        self.assertIsNone(verdicts[2]["previews_found"])
+        self.assertIsNone(verdicts[2]["vetted_preview_count"])
+
 
 class TestLoadPreviewsFileCarriesStatus(unittest.TestCase):
     def _load(self, doc):
@@ -74,6 +99,8 @@ class TestLoadPreviewsFileCarriesStatus(unittest.TestCase):
         self.assertEqual(out["sr:match:1"]["count"], 0)
         self.assertEqual(out["sr:match:2"]["status"],
                          "not-attempted-credit")
+        # None stays None: 0 would claim a searched absence.
+        self.assertIsNone(out["sr:match:2"]["count"])
         self.assertEqual(out["sr:match:2"]["note"],
                          "Not publicly available")
 
@@ -87,7 +114,17 @@ class TestSelectorVerdictStamp(unittest.TestCase):
     def test_no_previews_stamped_not_attempted(self):
         v = ss.select_fixture(_event())
         self.assertEqual(v["preview_status"], "not-attempted")
+        # None, never 0: no search ran, so no searched absence.
+        self.assertIsNone(v["previews_found"])
         self.assertEqual(v["preview_note"], "Not publicly available")
+
+    def test_not_attempted_credit_none_count_preserved(self):
+        v = ss.select_fixture(_event(), enrichment={
+            "previews": [], "previews_found": None,
+            "preview_status": "not-attempted-credit",
+            "preview_note": "Not publicly available"})
+        self.assertEqual(v["preview_status"], "not-attempted-credit")
+        self.assertIsNone(v["previews_found"])
 
     def test_count_stamped_searched(self):
         v = ss.select_fixture(_event(), enrichment={
