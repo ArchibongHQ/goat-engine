@@ -59,6 +59,113 @@ def _verdicts(run_dir):
     return doc["verdicts"] if isinstance(doc, dict) else doc
 
 
+def _codes_booking_mismatches(run_dir, date):
+    """(name, codes_code, booking_code) where codes.json and the
+    booking file disagree. A rebook that updates codes.json only
+    leaves this drift; the evening checklist then FAILs book-verify
+    on bookkeeping, not on the delivered board (17 Dec 2026)."""
+    if not date:
+        return []
+    codes_path = os.path.join(run_dir, "codes.json")
+    booking_path = os.path.join(run_dir, "booking_%s.json" % date)
+    if not (os.path.exists(codes_path) and os.path.exists(booking_path)):
+        return []
+    try:
+        codes = _load(codes_path).get("codes") or {}
+        slips = _load(booking_path).get("slips") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for name, entry in slips.items():
+        code = codes.get(name)
+        booked = (entry or {}).get("code")
+        if code and booked and code != booked:
+            out.append((name, code, booked))
+    return out
+
+
+def reconcile_booking(run_dir, date=None):
+    """Merge rebook booking entries into the main booking file.
+
+    For each codes/booking mismatch, find a rebook booking record
+    (a subdirectory booking_<date>.json) carrying the codes.json
+    code, merge that slip entry verbatim, keep the superseded entry
+    under superseded_entry for audit, and write atomically. No
+    matching record means fail closed: nothing is rewritten and the
+    mismatch is returned as a problem. Delivered codes never change
+    meaning here; the booking record is brought to delivered truth.
+    """
+    date = _date(run_dir, date)
+    mismatches = _codes_booking_mismatches(run_dir, date)
+    booking_path = os.path.join(run_dir, "booking_%s.json" % date)
+    if not mismatches:
+        # Codes agree but the drop summary may still be stale from
+        # an earlier partial merge; recompute it in place.
+        if not os.path.exists(booking_path):
+            return []
+        booking = _load(booking_path)
+        total = sum(len((e or {}).get("unmatched", []))
+                    for e in (booking.get("slips") or {}).values())
+        if (booking.get("drop_summary") or {}).get("instances") == total:
+            return []
+    else:
+        booking = _load(booking_path)
+    problems = []
+    for name, code, booked in mismatches:
+        found = None
+        for sub in sorted(os.listdir(run_dir)):
+            cand = os.path.join(run_dir, sub,
+                                "booking_%s.json" % date)
+            if not os.path.isfile(cand):
+                continue
+            try:
+                entry = (_load(cand).get("slips") or {}).get(name)
+            except (OSError, ValueError, AttributeError):
+                continue
+            if entry and entry.get("code") == code:
+                found = dict(entry)
+                found["reconciled_from"] = os.path.join(
+                    sub, "booking_%s.json" % date)
+                break
+        if found is None:
+            problems.append(
+                "booking file stale for %s: codes.json %s != booking "
+                "%s and no rebook booking record carries %s; "
+                "reconcile before delivery" % (name, code, booked, code))
+            continue
+        found["superseded_entry"] = booking["slips"][name]
+        booking["slips"][name] = found
+    if problems:
+        return problems
+    # Drop summary follows the merged entries: book-live reconciles
+    # it against unmatched records, so a stale summary FAILs the
+    # evening rerun on drift again.
+    unmatched = []
+    for entry in booking["slips"].values():
+        unmatched += [u for u in (entry or {}).get("unmatched", [])
+                      if isinstance(u, dict)]
+    tuples = {(str(u.get("eventId") or ""),
+               str(u.get("market_id") or u.get("market") or ""),
+               str(u.get("specifier") or ""),
+               str(u.get("outcome") or "")) for u in unmatched}
+    by_reason = {}
+    for u in unmatched:
+        by_reason[u.get("reason")] = by_reason.get(u.get("reason"), 0) + 1
+    booking["drop_summary"] = {
+        "unique_tuples": len(tuples),
+        "instances": len(unmatched),
+        "fixtures": len({str(u["eventId"]) for u in unmatched
+                         if u.get("eventId")}),
+        "mint_instances": sum(1 for u in unmatched
+                              if u.get("stage") == "mint"),
+        "by_reason": by_reason}
+    tmp = booking_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(booking, f, indent=1)
+    os.replace(tmp, booking_path)
+    return []
+
+
 def verify(run_dir, date=None):
     """Problems where proof records do not describe the current board.
 
@@ -66,6 +173,28 @@ def verify(run_dir, date=None):
     (the checklist-absent delivery gate owns that refusal)."""
     date = _date(run_dir, date)
     problems = []
+    for name, code, booked in _codes_booking_mismatches(run_dir, date):
+        problems.append(
+            "booking file stale for %s: codes.json %s != booking %s "
+            "(rebook updated codes only); reconcile the booking "
+            "record before delivery" % (name, code, booked))
+    if date:
+        _bp = os.path.join(run_dir, "booking_%s.json" % date)
+        if os.path.exists(_bp):
+            try:
+                _booking = _load(_bp)
+                _total = sum(len((e or {}).get("unmatched", []))
+                             for e in (_booking.get("slips")
+                                       or {}).values())
+                _inst = (_booking.get("drop_summary")
+                         or {}).get("instances")
+                if _inst is not None and _inst != _total:
+                    problems.append(
+                        "booking drop_summary stale: summary says %s "
+                        "instance(s), unmatched records %s; "
+                        "reconcile before delivery" % (_inst, _total))
+            except (OSError, ValueError, AttributeError):
+                pass
     # A full board (verdicts + slips) must carry both proofs; a
     # partial folder is an early or notice send and the existing
     # checklist gate owns that refusal.
@@ -150,6 +279,9 @@ def refresh(run_dir, date=None, runner=None):
         return ["cannot refresh proof: no board date or verdicts.json "
                 "in %s" % run_dir]
     import p0_live
+    problems = reconcile_booking(run_dir, date)
+    if problems:
+        return problems
     try:
         p0_live.bundle_commit(verdicts, date, run_dir)
     except (OSError, ValueError) as e:

@@ -13,7 +13,12 @@ Clerk + Headscale in Slice D). Destination: `app/admin/` in goat-engine.
   conversion/payments/LLM/provider surfaces default engaged (fail-closed).
 - `src/costs.js` — cost-vs-cap dashboard stub, labelled `stub: true`,
   warn ≥80%, breach ≥100% + alert stub. No provider billing calls.
+- `GET /admin/conversion/pairs` (operator) serves the CP-38 pair
+  dashboard from injected `pairTelemetry` (the conversion ops summary):
+  JSON by default, `?format=html` for the escaped HTML section. Auth and
+  role checks run before it like every route. Unwired or throwing
+  telemetry returns a plain 503, never a fake empty board or error text.
 - `src/audit.js` — append-only audit stub; tokens/CSRF stripped by construction.
 
-Tests: `node --test` (7/7). Every-route unauthenticated/bad-token/no-role
+Tests: `node --test` (10/10). Every-route unauthenticated/bad-token/no-role
 rejection is proven by iterating `ROUTES`.
