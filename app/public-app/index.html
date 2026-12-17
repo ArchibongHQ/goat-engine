@@ -36,7 +36,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <label>Legs <input id="sbLegs" type="number" min="1" max="20" value="3"></label>
 <label>Target total odds (optional) <input id="sbTarget" type="number" min="1.01" step="0.1" placeholder="For example 5"></label>
 <button onclick="buildStrategy()">Build my slip</button>
-<pre id="sbOut">Sign in, load your dashboard to see your research balance, then build.</pre></div>
+<div id="sbExplainer"></div><pre id="sbOut">Sign in, load your dashboard to see your research balance, then build.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
 <label><input id="dashNotify" type="checkbox" checked style="width:auto"> Notifications on</label>
@@ -46,6 +46,8 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p>
 <button onclick="dashAction('/api/dashboard/pause')">Pause my account</button>
 <button onclick="dashAction('/api/dashboard/self-exclude')">Self-exclude</button>
+<button onclick="exportConversations()">Export my conversations</button>
+<button onclick="deleteConversations()">Delete my conversations</button>
 <button onclick="exportData()">Export my data</button>
 <button onclick="deleteAccount()">Delete my account</button>
 <pre id="dashActionOut"></pre></div>
@@ -58,7 +60,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 
 <section id="board"><h2>Daily Board</h2>
 <div class="card"><button onclick="loadDailyBoard()">Load today board</button>
-<pre id="dailyBoardOut">Not loaded yet. Free Trial sees summary plus strongest clean pick. Paid tiers see codes and all fixtures.</pre></div></section>
+<div id="boardExplainer"></div><pre id="dailyBoardOut">Not loaded yet. Free Trial sees summary plus strongest clean pick. Paid tiers see codes and all fixtures.</pre></div></section>
 <section id="challenge"><h2>Weekly Challenge</h2>
 <p>Make your own picks from the Daily All Fixtures Report, submit them from your personal dashboard, and climb the daily, weekly and monthly leaderboards for amazing gifts. Open to JJC, Ọbọñg Owo and Òdógwú subscribers.</p>
 <div class="card"><h3>Submit a slip</h3>
@@ -127,6 +129,7 @@ $('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="ca
 async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
 async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,action:'daily_checkin',idempotencyKey:$('user').value+'-'+new Date().toISOString().slice(0,10)})});
 $('earnOut').textContent=JSON.stringify(r.body,null,2)}
+const explainerLink=s=>(s&&(s.combinedOdds>=10||s.lottery))?' <a href="/explainer/accumulator-variance">Why long accumulators rarely land</a>':'';
 let token=localStorage.getItem('goatToken')||'';
 const authHeaders=()=>({'content-type':'application/json',authorization:'Bearer '+token});
 async function register(){const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('legalAccept').checked,legalVersion:$('legalAccept').checked?'2026-12-draft':undefined})});
@@ -151,7 +154,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 const slips=(d.slips||[]).filter(s=>s.code);
-$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button></div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
+$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button>${explainerLink(s)}</div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
@@ -160,13 +163,18 @@ $('sbOut').textContent=['Built '+b.slip.legs.length+' of '+b.slip.requestedLegs+
 'Charged '+b.chargedUnits+' research unit(s). Balance left: '+b.researchBalance.units+' of '+b.researchBalance.allowance+'.',
 b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met':'not met, slip ships as built')):'',
 ...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
-b.slip.note].filter(Boolean).join('\n');loadDashboard()}
+b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
 const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit)})});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
 async function dashAction(p){const r=await api(p,{method:'POST',headers:authHeaders()});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
 async function exportData(){const r=await api('/api/dashboard/export',{headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+async function exportConversations(){const r=await api('/api/dashboard/conversations/export',{headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+async function deleteConversations(){if(!confirm('Delete your stored conversations? Your account stays.'))return;
+const r=await api('/api/dashboard/conversations',{method:'DELETE',headers:authHeaders()});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
 async function deleteAccount(){if(!confirm('Delete your account for good?'))return;
 const r=await api('/api/dashboard/account',{method:'DELETE',headers:authHeaders()});
@@ -183,5 +191,5 @@ $('chatOut').textContent='Queued. Your plan delay is '+Math.ceil(b.waitMs/1000)+
 const poll=async()=>{const s=await api('/api/chat/status?id='+b.jobId,{headers:authHeaders()});
 if(s.body.status==='answered'){$('chatOut').textContent=s.body.reply}else{setTimeout(poll,2000)}};
 setTimeout(poll,Math.min(b.waitMs+500,65000))}
-async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt}
+async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
 </script></body></html>

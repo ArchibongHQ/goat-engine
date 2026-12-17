@@ -168,6 +168,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, 200, { title: 'Why long accumulators rarely land',
           body: 'Every added leg multiplies the odds and multiplies the chance of one leg spoiling the ticket. A 20-leg ticket at 1.20 per leg pays about 38 times, but each leg must land: at 80 percent per leg the whole ticket lands about 1 time in 87. Long odds feel close more often than they land. Stake only money you can afford to lose. 18+ only.',
           scope: 'The assistant answers GOAT football picks, slips and plan questions only. Off-topic requests get a refusal with a suggested question.' });
+      // Q117: human page behind the long-odds slip link. Same words
+      // as the API explainer, readable without JSON.
+      if (path === '/explainer/accumulator-variance' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Why long accumulators rarely land</title></head><body><main><h1>Why long accumulators rarely land</h1><p>Every added leg multiplies the odds and multiplies the chance of one leg spoiling the ticket. A 20-leg ticket at 1.20 per leg pays about 38 times, but each leg must land: at 80 percent per leg the whole ticket lands about 1 time in 87. Long odds feel close more often than they land. Stake only money you can afford to lose. 18+ only.</p><p><a href="/#board">Back to the daily board</a></p></main></body></html>');
+      }
       // Q31: signed-in users report a problem. Anonymous callers get 401.
       if (path === '/api/support/report-problem' && req.method === 'POST') {
         const user = auth.verify(bearer(req));
@@ -427,6 +433,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // Legal gate (D27): data rights and safety routes stay open,
         // the dashboard itself needs the current legal version accepted.
         const legalOpen = path === '/api/dashboard/export' || path === '/api/dashboard/account'
+          || path === '/api/dashboard/conversations' || path === '/api/dashboard/conversations/export'
           || path === '/api/dashboard/pause' || path === '/api/dashboard/self-exclude';
         if (!legalOpen && !user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
@@ -447,6 +454,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/dashboard/self-exclude' && req.method === 'POST') return json(res, 200, dashboard.selfExclude(user.id));
         if (path === '/api/dashboard/export' && req.method === 'GET') return json(res, 200, dashboard.exportData(user.id));
         if (path === '/api/dashboard/account' && req.method === 'DELETE') return json(res, 200, dashboard.deleteAccount(user.id));
+        if (path === '/api/dashboard/conversations/export' && req.method === 'GET') return json(res, 200, dashboard.exportConversations(user.id));
+        if (path === '/api/dashboard/conversations' && req.method === 'DELETE') return json(res, 200, dashboard.deleteConversations(user.id));
         return json(res, 404, { error: 'not_found' });
       }
       if (path === '/api/billing/how-it-works') return json(res, 200, billing.howBillingWorks());
