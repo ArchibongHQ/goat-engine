@@ -1377,18 +1377,25 @@ def main():
             # not eventId alone — a fixture in three_odds (Over 1.5
             # line) and another slip (selected pick) has two bindings.
             sel, reason, _ = bound[_leg_key(x)]
-            if sel is not None and _parity_mod is not None:
+            if sel is not None:
                 # Sanity fences at the bound price (Option A,
                 # 17 Dec 2026): coherence quarantine, Lottery
                 # fence, bind drift. A failing leg drops with
                 # the reason recorded; this legacy booker has
-                # no backfill, so the slip ships short.
-                _cat = name.partition("_part")[0]
-                _fence = _parity_mod.bound_admission_reason(
-                    _cat, x, float(sel["odds"]))
-                if _fence is not None:
+                # no backfill, so the slip ships short. A missing
+                # leg_parity module fails closed: the leg drops
+                # with the reason recorded, never books unfenced.
+                if _parity_mod is None:
+                    _fence = "bind_error:leg_parity_missing"
+                    _drift = _an = None
+                    _bo = sel.get("odds")
+                else:
+                    _cat = _parity_mod.normalize_category(name)
+                    _fence = _parity_mod.bound_admission_reason(
+                        _cat, x, float(sel["odds"]))
                     _drift, _an, _bo = _parity_mod.bind_drift(
                         x, float(sel["odds"]))
+                if _fence is not None:
                     unmatched.append({
                         "eventId": x["eventId"],
                         "match": f"{x['home']} v {x['away']}",
