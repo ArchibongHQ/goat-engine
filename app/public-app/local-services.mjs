@@ -11,25 +11,109 @@ import { dirname } from 'node:path';
 export const VENDOR_SLOTS = Object.freeze({
   auth: ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET'],
   database: ['DATABASE_URL', 'DATABASE_URL_DIRECT'],
-  payments: ['PAYSTACK_SECRET_KEY', 'NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY', 'BACHS_API_KEY', 'BACHS_WEBHOOK_SECRET'],
-  email: ['RESEND_API_KEY'],
+  payments: ['PAYSTACK_SECRET_KEY', 'PAYSTACK_HELPER_PATH', 'NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY'],
+  bachs: ['BACHS_API_KEY', 'BACHS_API_URL', 'BACHS_WEBHOOK_SECRET'],
+  email: ['RESEND_API_KEY', 'RESEND_FROM'],
   cache: ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
   errors: ['SENTRY_DSN'],
   storage: ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ENDPOINT'],
+  analytics: ['UMAMI_URL', 'UMAMI_WEBSITE_ID'],
   ai: ['GEMINI_HELPER_PATH', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'],
 });
 
-// Reports only whether each vendor slot is configured. Values never leave.
-// AI is any-of: the Secure Vault helper route (GEMINI_HELPER_PATH, no
-// raw key in this process), a direct Gemini key, or DeepSeek alone
-// each make chat a real vendor call.
+// Required names per group. Payments accepts the local Secure Vault
+// helper instead of a raw Paystack key; ai accepts any one route for
+// status, while production validation separately requires Gemini.
+const VENDOR_REQUIRED = Object.freeze({
+  auth: VENDOR_SLOTS.auth, database: VENDOR_SLOTS.database,
+  payments: ['PAYSTACK_SECRET_KEY'], bachs: ['BACHS_API_KEY', 'BACHS_API_URL'],
+  email: VENDOR_SLOTS.email, cache: VENDOR_SLOTS.cache, errors: VENDOR_SLOTS.errors,
+  storage: VENDOR_SLOTS.storage, analytics: VENDOR_SLOTS.analytics, ai: ['GEMINI_HELPER_PATH'],
+});
+
+const vendorConfigured = (group, env) => group === 'payments'
+  ? Boolean(env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH)
+  : group === 'ai'
+    ? VENDOR_SLOTS.ai.some((n) => Boolean(env[n]))
+    : VENDOR_REQUIRED[group].every((n) => Boolean(env[n]));
+
+// Reports only whether each vendor slot is configured. Values never
+// leave. A partly filled group is named vendor-misconfigured, never
+// a silent local placeholder, so a half-wired vendor fails closed.
 export function vendorStatus(env = process.env) {
   return Object.fromEntries(Object.entries(VENDOR_SLOTS).map(([group, names]) => {
-    const configured = group === 'ai'
-      ? names.some((n) => Boolean(env[n]))
-      : names.every((n) => Boolean(env[n]));
-    return [group, { configured, slots: names, mode: configured ? 'vendor' : 'local-placeholder' }];
+    const configured = vendorConfigured(group, env);
+    const present = names.filter((n) => Boolean(env[n]));
+    const partial = !configured && present.length > 0;
+    const missing = configured ? []
+      : VENDOR_REQUIRED[group].filter((n) => !env[n]);
+    return [group, { configured, partial, missing, slots: names,
+      mode: configured ? 'vendor' : partial ? 'vendor-misconfigured' : 'local-placeholder' }];
   }));
+}
+
+export const isProductionEnv = (env = process.env) =>
+  env.NODE_ENV === 'production' || env.GOAT_ENV === 'production';
+
+// Env validation with names and codes only, never values. Partial or
+// malformed config is an issue in every environment. Production also
+// requires every launch vendor, a Gemini primary route, no local
+// helper routes, and no live Paystack key while live money is gated.
+export function validateVendorEnv(env = process.env) {
+  const production = isProductionEnv(env);
+  const status = vendorStatus(env);
+  const issues = [];
+  const add = (vendor, code, missing) =>
+    issues.push(missing ? { vendor, code, missing } : { vendor, code });
+  for (const [group, st] of Object.entries(status)) {
+    if (st.partial) add(group, 'partial_configuration', st.missing);
+    else if (production && !st.configured && group !== 'bachs')
+      add(group, 'vendor_not_configured', st.missing);
+  }
+  const httpsUrl = (vendor, name) => {
+    if (!env[name]) return;
+    try { if (new URL(env[name]).protocol !== 'https:') add(vendor, 'malformed_configuration'); }
+    catch { add(vendor, 'malformed_configuration'); }
+  };
+  httpsUrl('cache', 'UPSTASH_REDIS_REST_URL');
+  httpsUrl('storage', 'R2_ENDPOINT');
+  httpsUrl('analytics', 'UMAMI_URL');
+  httpsUrl('bachs', 'BACHS_API_URL');
+  if (env.SENTRY_DSN) {
+    try {
+      const dsn = new URL(env.SENTRY_DSN);
+      if (dsn.protocol !== 'https:' || !dsn.username || !/^\/\d+$/.test(dsn.pathname))
+        add('errors', 'malformed_configuration');
+    } catch { add('errors', 'malformed_configuration'); }
+  }
+  if (env.RESEND_FROM && (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(env.RESEND_FROM.replace(/^.*<|>.*$/g, ''))
+      || /example\.invalid/i.test(env.RESEND_FROM)))
+    add('email', 'malformed_configuration');
+  for (const name of ['DATABASE_URL', 'DATABASE_URL_DIRECT']) {
+    if (env[name] && !/^postgres(ql)?:\/\//.test(env[name]))
+      add('database', 'malformed_configuration');
+  }
+  if (env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+      && !/^pk_(test|live)_/.test(env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY))
+    add('auth', 'malformed_configuration');
+  if (env.PAYSTACK_SECRET_KEY?.startsWith('sk_live_'))
+    add('payments', 'live_money_gated');
+  else if (env.PAYSTACK_SECRET_KEY && !env.PAYSTACK_SECRET_KEY.startsWith('sk_test_'))
+    add('payments', 'malformed_configuration');
+  for (const [vendor, name] of [['ai', 'GEMINI_MODEL'], ['ai', 'DEEPSEEK_MODEL']]) {
+    if (env[name] && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(env[name]))
+      add(vendor, 'malformed_configuration');
+  }
+  if (production && !env.GEMINI_API_KEY) add('ai', 'gemini_primary_missing');
+  if (production && (env.GEMINI_HELPER_PATH || env.PAYSTACK_HELPER_PATH))
+    add(env.GEMINI_HELPER_PATH ? 'ai' : 'payments', 'helper_route_not_production');
+  // One issue per vendor and code, however many names were malformed.
+  const seen = new Set();
+  const deduped = issues.filter((i) => {
+    const k = `${i.vendor}:${i.code}`;
+    return seen.has(k) ? false : (seen.add(k), true);
+  });
+  return { ok: deduped.length === 0, production, issues: deduped };
 }
 
 export const LEGAL_VERSION = '2026-12-draft';

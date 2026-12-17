@@ -180,7 +180,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           satisfactionQuestion: 'Did this solve your problem? Reply yes or no.' };
         return json(res, 201, { ok: true, item });
       }
-      if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
+      if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
         if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
