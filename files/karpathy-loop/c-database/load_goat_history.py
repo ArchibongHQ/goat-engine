@@ -2416,8 +2416,12 @@ def main():
         def load_day(day=day):
             print("== %s ==" % day, flush=True)
             print("  fixtures:", load_day_fixtures(cur, day))
-            print("  offered_odds:", load_day_offered_odds(cur, day))
+            # Verdicts before offered_odds: the shrink guard lives in
+            # load_day_verdicts, and a refused day (6 Dec) must fail
+            # fast instead of re-parsing the whole events file first
+            # on every refresh. The day is one transaction either way.
             print("  verdicts:", load_day_verdicts(cur, day))
+            print("  offered_odds:", load_day_offered_odds(cur, day))
             print("  slips:", load_day_slips(cur, day))
             print("  results:", load_day_results(cur, day))
             print("  scores:", load_day_scores(cur, day))
