@@ -4,6 +4,7 @@
 // database (Neon) and payments (Paystack, Bachs) plug in at deploy time,
 // after the rebrand name is chosen. Run: node server.mjs (PORT, default 8788)
 import { createServer } from 'node:http';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { TIERS, getTierPolicy } from '../backend/chat-tiers/index.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS, createChallengeStore } from '../backend/challenge/index.js';
@@ -35,6 +36,12 @@ export const PRICES = Object.freeze({
 });
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+
+// Constant-time secret compare: hash both sides first so neither
+// length nor prefix leaks through timing.
+const secretMatches = (given, expected) => Boolean(expected)
+  && timingSafeEqual(createHash('sha256').update(String(given || '')).digest(),
+    createHash('sha256').update(String(expected)).digest());
 
 // One tier source for /api/tiers and /pricing, so the page can never
 // drift from the API prices.
@@ -181,7 +188,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // Bot server-to-server only. Secret from env at deploy; the
         // local placeholder secret never works in production.
         const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (production ? null : 'local-placeholder-parity-secret');
-        if (!expected || req.headers['x-telegram-parity-secret'] !== expected) return json(res, 401, { error: 'parity_auth_required' });
+        if (!secretMatches(req.headers['x-telegram-parity-secret'], expected)) return json(res, 401, { error: 'parity_auth_required' });
         const linked = auth.userByTelegramId(url.searchParams.get('telegramId') || '');
         if (!linked) return json(res, 404, { error: 'telegram_not_linked' });
         const d = dashboard.get(linked.id);
@@ -305,7 +312,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // through Secure Vault; locally a test secret is used.
         if (env.GOAT_TELEGRAM_BOT_DISABLED === '1') return json(res, 503, { error: 'bot_disabled', note: 'Bot kill switch is on. The web app is unaffected.' });
         const expected = env.GOAT_TELEGRAM_WEBHOOK_SECRET || (production ? null : 'local-placeholder-webhook-secret');
-        if (!expected || req.headers['x-telegram-bot-api-secret-token'] !== expected) return json(res, 401, { error: 'bad_webhook_secret' });
+        if (!secretMatches(req.headers['x-telegram-bot-api-secret-token'], expected)) return json(res, 401, { error: 'bad_webhook_secret' });
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = await chatTelegram.handleWebhookUpdate(body);
