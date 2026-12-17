@@ -49,7 +49,7 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
     the thin-data fixtures — the template used to say >=5 with no decision
     behind it (B16).
-  - slip-build checks the category names against the approved 13,
+  - slip-build checks the category names against the approved 16,
     FAILs on banned category names, and verifies each slip's legs are
     ranked by the category's effective rank_key from slips_config.json
     (Phase 4: edge / story_conviction / calibrated_p c_hat; flag OFF:
@@ -214,7 +214,12 @@ SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items(
 # too — slips.json now keys slips by "category", so a renamed slip
 # ("99.59 odds") arrives at the slip-build check under its internal
 # name, not its display name.
-APPROVED_INTERNAL = set(SLIP_NORMALIZED_TO_DISPLAY)
+APPROVED_INTERNAL = {
+    "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
+    "long_100", "goal_rush", "corners_10", "halves_10",
+    "value_picks", "banker_treble", "clean_sheet",
+    "lottery_ticket", "xg_10", "nonsenior", "overnight",
+}
 
 
 def slip_canonical(name):
@@ -2082,7 +2087,7 @@ def main():
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
         if unknown:
-            fail_problems.append(f"category names not in the approved 12: {unknown}")
+            fail_problems.append(f"category names not in the approved 16: {unknown}")
         # Ranking: each category's effective rank_key from
         # slips_config.json (source of truth), verified with the exact
         # tuple/tie handling slip_builder ranks by (leg_rank_key).

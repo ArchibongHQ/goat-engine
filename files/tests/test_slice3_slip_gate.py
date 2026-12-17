@@ -139,7 +139,7 @@ class TestPostBackfillCaps(unittest.TestCase):
 
     def test_overlap_70_still_enforced(self):
         base = [leg(f"e{i}") for i in range(10)]
-        slips = {"defensible_10": base, "lottery_ticket": base}
+        slips = {"value_picks": base, "lottery_ticket": base}  # OVERLAP_SLIP
         self.assertTrue(slip_gate.validate_overlap(slips))
         kept, removed = slip_gate.enforce_overlap(slips)
         self.assertEqual((len(kept), len(removed)), (7, 3))

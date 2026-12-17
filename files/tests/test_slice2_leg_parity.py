@@ -104,7 +104,7 @@ class TestCleanLbEv(unittest.TestCase):
                 "implied_prob": 60.0,
                 "story_pick": {"market": "1X2",
                                "outcome": "Home"},
-                "story_disagrees": False}
+                "story_disagrees": False, "thin_data": False}
         return [dict(base, eventId="a", lb_ev=0.05, ev_value=5.0),
                 dict(base, eventId="b", lb_ev=-0.30,
                      ev_value=-5.0),
@@ -180,8 +180,16 @@ class TestCleanLbEv(unittest.TestCase):
                          frozenset({"lottery_ticket", "overnight"}))
         self.assertFalse(lp.CLEAN_CATEGORIES
                          & lp.LABEL_ONLY_CATEGORIES)
-        self.assertEqual(lp.CLEAN_CATEGORIES
-                         | lp.LABEL_ONLY_CATEGORIES, approved)
+        # Approved slips partition exactly; retired names stay in
+        # CLEAN_CATEGORIES so historical boards keep the floor.
+        self.assertEqual(
+            (lp.CLEAN_CATEGORIES & approved)
+            | lp.LABEL_ONLY_CATEGORIES, approved)
+        self.assertEqual(
+            lp.CLEAN_CATEGORIES - approved,
+            frozenset({"three_odds", "top_5", "hundred_odds",
+                       "thousand_odds", "twenty_thousand_odds",
+                       "defensible_10", "match_result_10"}))
 
     def test_slip_gate_enforces_clean_on_former_label_only(self):
         for category in self.FORMER_LABEL_ONLY:
@@ -283,7 +291,7 @@ class TestBackfillRefill(unittest.TestCase):
                 "lb_ev": -0.30, "ev_value": 20.0,
                 "story_pick": {"market": "1X2",
                                "outcome": "Home"},
-                "story_disagrees": False,
+                "story_disagrees": False, "thin_data": False,
                 "kickoff_wat": "2099-01-01T00:00:00Z"}
         binder = lambda c: ({"odds": 2.0}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
@@ -410,7 +418,7 @@ class TestCleanLbFloor(unittest.TestCase):
                 "implied_prob": 60.0,
                 "story_pick": {"market": "1X2",
                                "outcome": "Home"},
-                "story_disagrees": False}
+                "story_disagrees": False, "thin_data": False}
         kept, removed, label = lp.apply_clean_lb_filter(
             "lottery_ticket",
             [dict(base, eventId="x", ev_value=-5.0, lb_ev=-0.30),

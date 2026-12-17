@@ -101,7 +101,7 @@ def leg(eid, odds):
             # Clean-slip lb_ev fields (15 Dec 2026): every
             # non-Lottery slip excludes negative/missing lb_ev.
             "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
-            "implied_prob": 50.0}
+            "implied_prob": 84.0}
 
 
 # Tier 1 (three_odds) definition is Over/Under "Over 1.5" only
@@ -124,7 +124,7 @@ def leg_over(eid, odds):
             "specifier": "total=1.5",
             "outcome": "Over 1.5", "odds": odds,
             "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
-            "implied_prob": 50.0}
+            "implied_prob": 84.0}
 
 
 def _five_at_two():

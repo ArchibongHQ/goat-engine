@@ -20,7 +20,7 @@ class T(unittest.TestCase):
   v=sel();board_gate.apply_board_gate([v],{},{},defer_odds_refresh=False);self.assertEqual(v['verdict'],'SELECTION')
  def test_refresh_consumer_clears_and_recomputes(self):
   v=sel(needs_odds_refresh=True)
-  payload={'bizCode':10000,'data':{'markets':[{'id':'1','specifier':'','outcomes':[{'desc':'Over 2.5','odds':1.8},{'desc':'Under 2.5','odds':2.0}]}]}}
+  payload={'bizCode':10000,'data':{'markets':[{'id':'1','name':'Over/Under','specifier':'','outcomes':[{'desc':'Over 2.5','odds':1.8},{'desc':'Under 2.5','odds':2.0}]}]}}
   st=r.refresh([v],lambda eid:payload,pace=0)
   self.assertEqual(st['pending_needs'],0);self.assertNotIn('needs_odds_refresh',v);self.assertAlmostEqual(v['implied_prob'],52.63,places=2);self.assertEqual(v['odds_age_hours'],0)
  def test_candidate_pace_and_gone_not_marked(self):
@@ -30,7 +30,7 @@ class T(unittest.TestCase):
   self.assertEqual(st['candidate_gone'],1);self.assertEqual(cand['verdict'],'NO_BET');self.assertIsNotNone(cand['market'])
  def test_candidate_pace_floor(self):
   a=sel(eventId='sr:match:2',verdict='NO_BET');b=sel(eventId='sr:match:3',verdict='NO_BET');sleeps=[]
-  payload={'bizCode':10000,'data':{'markets':[{'id':'1','specifier':'','outcomes':[{'desc':'Over 2.5','odds':2.0},{'desc':'Under 2.5','odds':2.0}]}]}}
+  payload={'bizCode':10000,'data':{'markets':[{'id':'1','name':'Over/Under','specifier':'','outcomes':[{'desc':'Over 2.5','odds':2.0},{'desc':'Under 2.5','odds':2.0}]}]}}
   r.refresh([a,b],lambda eid:payload,pace=0.4,include_candidates=True,sleep_fn=sleeps.append)
   self.assertEqual(sleeps,[1.0])
 if __name__=='__main__':unittest.main()

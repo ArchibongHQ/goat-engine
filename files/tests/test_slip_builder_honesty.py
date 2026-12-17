@@ -25,12 +25,12 @@ CONFIG = os.path.join(os.path.dirname(STAGE), "slips_config.json")
 # dir. The file is byte-identical to live; same config, adapted path.
 REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
-# Goal Rush joined 13 Dec 2026 (Peter 21:43 WAT, duplicate of
-# three_odds, max 50): built board flag-OFF is 13 slips.
-APPROVED = ["three_odds", "goal_rush", "hundred_odds", "thousand_odds",
-            "lottery_ticket", "twenty_thousand_odds", "defensible_10",
-            "match_result_10", "halves_10", "corners_10", "xg_10",
-            "nonsenior", "overnight"]
+# Test-change-reason: strategy slips (17 Dec 2026) replaced the
+# 13-slip board; built board is the 16 approved categories.
+APPROVED = ["steady_2", "steady_5", "bold_10", "bold_20", "long_50",
+            "long_100", "goal_rush", "corners_10", "halves_10",
+            "value_picks", "banker_treble", "clean_sheet",
+            "lottery_ticket", "xg_10", "nonsenior", "overnight"]
 
 FAKE_CONSENSUS = {
     "fixtures": {
@@ -69,6 +69,9 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "outcome": outcome, "odds": odds,
         "raw_prob": raw_prob, "combined_score": combined,
         "confidence": confidence, "c_hat": 92.0, "lb_ev": 0.05, "value_edge": edge,
+        "implied_prob": 84.0,
+        "story_pick": {"market": market, "outcome": outcome},
+        "story_disagrees": False,
         "ev_value": round(92.0 * odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
         "score_breakdown": {"edge": edge},
         "thin_data": thin, "early_pass_done": early,
@@ -141,7 +144,7 @@ class TestHonestyAttached(unittest.TestCase):
         cfg = slip_builder.load_config(CONFIG)
         slips = slip_builder.build_slips(board_verdicts(), None, cfg,
                                          regen_time=REGEN_TIME)
-        target = slips["defensible_10"]
+        target = slips["value_picks"]
         self.assertTrue(target["legs"])
         gap = target["honesty"]["acca_gap"]
         self.assertEqual(gap["n_legs"], len(target["legs"]))

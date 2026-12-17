@@ -41,7 +41,7 @@ def leg(**kw):
          "story_pick": {"market": "1X2", "outcome": "Home"},
          "story_disagrees": False,
          "ev_value": 10.0, "p_push": 0.0,
-         "lb_chance": 0.52, "lb_ev": 0.04}
+         "lb_chance": 0.52, "lb_ev": 0.04, "thin_data": False}
     l.update(kw)
     return l
 

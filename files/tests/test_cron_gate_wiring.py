@@ -80,11 +80,13 @@ class ProseRules(unittest.TestCase):
             with self.subTest(cron=name):
                 text = body(name)
                 self.assertIn("Goal Rush", text)
-                self.assertIn("Goals-rich priority is ACTIVE (not shadow)",
-                              text)
-                self.assertIn("three_odds", text)
-                self.assertIn("goal_rush", text)
-                self.assertIn("max 50 legs (maximum, not quota", text)
+                # Test-change-reason: strategy prose (17 Dec 2026)
+                # scopes goals-rich to Goal Rush only; three_odds
+                # is retired and must not be named as promoted.
+                self.assertIn(
+                    "Goals-rich priority is ACTIVE on Goal Rush only",
+                    text)
+                self.assertIn("max 50 legs", text)
 
 
 if __name__ == "__main__":

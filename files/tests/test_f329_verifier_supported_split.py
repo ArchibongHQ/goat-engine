@@ -47,25 +47,27 @@ class TestSplit(unittest.TestCase):
 
 
 class TestD12(unittest.TestCase):
-    def test_top5_approved_and_edge_ranking(self):
+    def test_value_picks_approved_and_edge_ranking(self):
         legs = [{"eventId": "a"}, {"eventId": "b"}]
         by_id = {"a": {"value_edge": 9.0, "combined_score": 1.0},
                  "b": {"value_edge": 3.0, "combined_score": 99.0}}
         self.assertEqual(
-            check_slip_arithmetic("Top 5", legs, by_id), [])
-        findings = check_slip_arithmetic("Top 5", legs[::-1], by_id)
+            check_slip_arithmetic("Value Picks", legs, by_id), [])
+        findings = check_slip_arithmetic("Value Picks", legs[::-1], by_id)
         self.assertTrue(any("value_edge" in f for f in findings))
 
-    def test_story_conviction_tuple_ranking(self):
-        legs = [{"eventId": "a", "story_conviction": [75, 0.9, 0.7, 80]},
-                {"eventId": "b", "story_conviction": [75, 0.8, 0.7, 70]}]
+    def test_edge_tuple_ranking(self):
+        # Tuple rank values compare lexicographically (strategy
+        # slips rank Long bands by edge, not story_conviction).
+        legs = [{"eventId": "a", "value_edge": [75, 0.9, 0.7, 80]},
+                {"eventId": "b", "value_edge": [75, 0.8, 0.7, 70]}]
         self.assertEqual(
-            check_slip_arithmetic("100 odds", legs, {}), [])
+            check_slip_arithmetic("Long 100+", legs, {}), [])
 
     def test_missing_rank_field_not_flagged(self):
         legs = [{"eventId": "a"}, {"eventId": "b"}]
         self.assertEqual(
-            check_slip_arithmetic("Defensible 10", legs, {}), [])
+            check_slip_arithmetic("Value Picks", legs, {}), [])
 
 
 if __name__ == "__main__":

@@ -52,17 +52,25 @@ class TestFillToName(unittest.TestCase):
         vs += [verdict(10 + i, 0.05, 20.0 - i) for i in range(15)]
         return sb.build_slips(vs, cfg=sb.load_config())
 
-    def test_defensible_fills_to_10_from_admitted(self):
+    def test_value_picks_fills_to_6_from_admitted(self):
+        # Test-change-reason: defensible_10 retired with strategy
+        # slips; Value Picks is the top_n fill-to-name slip.
         built = self.board()
-        legs = built["defensible_10"]["legs"]
-        self.assertEqual(len(legs), 10)
+        legs = built["value_picks"]["legs"]
+        self.assertEqual(len(legs), 6)
         self.assertTrue(all(l["lb_ev"] >= 0 for l in legs))
 
-    def test_hundred_reaches_band_from_admitted(self):
-        built = self.board()
-        legs = built["hundred_odds"]["legs"]
-        self.assertGreaterEqual(built["hundred_odds"]["combined_odds"], 100)
-        self.assertLess(built["hundred_odds"]["combined_odds"], 133.34)
+    def test_long_100_fills_from_admitted(self):
+        # Long 100+ needs 18 legs minimum; the small board cannot
+        # fill it under the overlap cap, so use a wider pool. The
+        # below-floor top 5 must still never enter.
+        vs = [verdict(i, -0.50, 100.0 - i) for i in range(5)]
+        vs += [verdict(10 + i, 0.05, 90.0 - i * 0.1)
+               for i in range(40)]
+        built = sb.build_slips(vs, cfg=sb.load_config())
+        legs = built["long_100"]["legs"]
+        self.assertEqual(len(legs), 18)
+        self.assertGreaterEqual(built["long_100"]["combined_odds"], 100)
         self.assertTrue(all(l["lb_ev"] >= 0 for l in legs))
 
     def test_lottery_keeps_below_floor_labelled(self):
@@ -73,17 +81,14 @@ class TestFillToName(unittest.TestCase):
 
 
 class TestGoalRushFill(unittest.TestCase):
-    def test_no_band_ceiling_no_fifth_gate(self):
-        cfg = sb.load_config()
-        cat = [c for c in cfg["categories"]
-               if c["name"] == "goal_rush"][0]
-        ranked = [{"eventId": "sr:match:%d" % i,
-                   "ft_over15_odds": 1.30, "p_model_pct": 60.0,
-                   "c_hat": 80.0, "kickoff_wat": "2026-12-16 12:00"}
-                  for i in range(10)]
-        acc = sb._tier1_accumulate(ranked, cat["build"])
-        self.assertEqual(len(acc["legs"]), 10)
-        self.assertGreater(acc["product"], 4.0)
+    def test_no_band_ceiling_fills_to_eight(self):
+        # Goal Rush is top_n 8 under strategy slips: no odds-band
+        # ceiling stops it at the old 3-odds band.
+        vs = [verdict(10 + i, 0.05, 20.0 - i) for i in range(15)]
+        built = sb.build_slips(vs, cfg=sb.load_config())
+        legs = built["goal_rush"]["legs"]
+        self.assertEqual(len(legs), 8)
+        self.assertGreater(built["goal_rush"]["combined_odds"], 4.0)
 
 
 if __name__ == "__main__":

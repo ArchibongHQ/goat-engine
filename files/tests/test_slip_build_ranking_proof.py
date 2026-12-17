@@ -113,9 +113,9 @@ class TestFamilyLegNeverInheritsVerdictEv(unittest.TestCase):
                          gate_labels=["negative_ev",
                                       "audit_weakly_supported",
                                       "story_unaligned"])
-        keys = [run_checklist.category_rank_key(cat("top_5"), final,
+        keys = [run_checklist.category_rank_key(cat("value_picks"), final,
                                                 leg("e1")),
-                run_checklist.category_rank_key(cat("top_5"), family,
+                run_checklist.category_rank_key(cat("value_picks"), family,
                                                 verdict_e2)]
         self.assertEqual(keys, sorted(keys))
 
@@ -180,10 +180,10 @@ class TestDataRichRouteResorts(unittest.TestCase):
                      combined_score_labelled=80.0,
                      ranking_edge=30.0, value_edge=10.0,
                      lb_ev=0.05)
-        built = {"defensible_10": {"legs": [weak], "notes": []}}
+        built = {"banker_treble": {"legs": [weak], "notes": []}}  # ROUTE_CATEGORY
         slip_eligibility.apply_data_rich_route(
             built, [weak, strong], cfg, eligible=[weak, strong])
-        legs = built["defensible_10"]["legs"]
+        legs = built["banker_treble"]["legs"]
         self.assertEqual([l["eventId"] for l in legs],
                          ["e2", "e1"])
 

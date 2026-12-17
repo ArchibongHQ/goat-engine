@@ -50,8 +50,9 @@ if not os.environ.get("TMPDIR"):
     tempfile.tempdir = SCRATCH
 
 RUN_DIR = os.path.expanduser("~/workspace/daily-runs/2026-12-01")
-GATE_DIR = os.path.expanduser(
-    "~/workspace/goals/daily-oracle-report-pipeline/files")
+# Repo validator/checklist/register, not the live tree (see
+# test_item3_acceptance: live sync shifted the baseline).
+GATE_DIR = STAGING
 VERDICTS = os.path.join(RUN_DIR, "verdicts_v6_corrected.json")
 SLIPS = os.path.join(RUN_DIR, "slips_v6_corrected.json")
 EVENTS = os.path.join(RUN_DIR, "events.json")
@@ -253,9 +254,9 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("497 FAIL", out)  # 16 Dec 2026 re-pin, slice 5g/5h evidence (clean 491)
+        self.assertIn("547 FAIL", out)  # 17 Dec 2026 re-pin (clean 541, lottery fence)
         self.assertEqual(
-            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 491, 6)
+            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 541, 6)
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
@@ -275,9 +276,9 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("493 FAIL", out)  # 16 Dec 2026 re-pin, slice 5g/5h evidence (clean 491)
+        self.assertIn("543 FAIL", out)  # 17 Dec 2026 re-pin (clean 541, lottery fence)
         self.assertEqual(
-            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 491, 2)
+            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 541, 2)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is

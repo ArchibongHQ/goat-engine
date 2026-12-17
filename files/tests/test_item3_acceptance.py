@@ -27,8 +27,9 @@ sys.path.insert(0, ITEM3)
 import acceptance  # noqa: E402
 
 RUN_DIR = os.path.expanduser("~/workspace/daily-runs/2026-12-01")
-GATE_DIR = os.path.expanduser(
-    "~/workspace/goals/daily-oracle-report-pipeline/files")
+# Repo validator, not the live tree: a live sync mid-suite shifted
+# the frozen-board baseline by 50 FAILs (17 Dec 2026).
+GATE_DIR = ITEM3
 VERDICTS = os.path.join(RUN_DIR, "verdicts_v6_corrected.json")
 SLIPS = os.path.join(RUN_DIR, "slips_v6_corrected.json")
 EVENTS = os.path.join(RUN_DIR, "events.json")
@@ -103,7 +104,7 @@ class MutantBoardTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
 
-    def test_clean_copy_baseline_is_491_fail_51_warn(self):
+    def test_clean_copy_baseline_is_541_fail_51_warn(self):
         """Pins the known state of the frozen 1 Dec corrected board: the
         validator FAILs it on 241 findings (118 pre-R29 plus 123 F-331 R29 no_story_pick findings, one per frozen selection; 5 pre-Batch-A true positives
         plus 98 Batch A R27 gate findings plus 15 F-326 coherence
@@ -113,7 +114,7 @@ class MutantBoardTest(unittest.TestCase):
         Was 2 FAIL / 24 WARN before the backstop."""
         rc, out = run_validator(self.v, self.s, self.e)
         self.assertEqual(rc, 1)
-        self.assertIn("491 FAIL, 51 WARN", out)  # 16 Dec 2026 re-pin, slice 5g/5h evidence: 409 +100 R31 +2 R32 -10 R27 -10 R28b = 491, WARN unchanged
+        self.assertIn("541 FAIL, 51 WARN", out)  # 17 Dec 2026 re-pin: lottery sanity fence (88b24e0, 4f07fbf) adds 50 FAILs on the frozen board, WARN unchanged; mutant deltas unchanged
         self.assertIn("RESULT: FAIL", out)
 
     def test_mutant_dnb_not_lose_edge_fails_validator(self):

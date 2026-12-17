@@ -144,7 +144,13 @@ class TestNoMarketsNotResurrected(unittest.TestCase):
         # refresh/regate loops forever with needs_odds_refresh.
         v = verdict(no_bet_reason_code="no_markets",
                     no_bet_reason="No bet (no_markets): shipped "
-                                  "market no longer offered.")
+                                  "market no longer offered.",
+                    # Refresh proof stamp: an unproved no_markets
+                    # falls through (17 Dec Palmeiras); proved
+                    # no_markets must never resurrect.
+                    no_markets_proof={
+                        "checked_at": "2026-12-15T16:20:41Z",
+                        "source": "fresh_event_payload"})
         bg.apply_board_gate([v], {}, {})
         self.assertEqual(v["verdict"], "NO_BET")
         self.assertEqual(v["no_bet_reason_code"], "no_markets")

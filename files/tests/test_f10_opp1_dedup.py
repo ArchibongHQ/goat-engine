@@ -124,6 +124,16 @@ def load_fixture_triple():
     defensible_10 10, halves_10 4, corners_10 5, the rest 0)."""
     with open(FIXTURE_TRIPLE, encoding="utf-8") as f:
         verdicts = json.load(f)["verdicts"]
+    # Test-change-reason: Option A fence (17 Dec 2026) admits a
+    # Lottery leg only with story proof. This bundled synthetic
+    # fixture predates the proof fields, so stamp the proof the
+    # current engine records for its own selection. The dedup
+    # assertions are unchanged. Real historical replays below
+    # keep their recorded fields and pin the fence outcome.
+    for v in verdicts:
+        v["story_pick"] = {"market": v.get("market"),
+                           "outcome": v.get("outcome")}
+        v["story_disagrees"] = False
     cfg = slip_builder.load_config(CFG_PATH)
     with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
         league_table = json.load(f)
@@ -419,9 +429,24 @@ class TestReplay(unittest.TestCase):
         # Clean floor 16 Dec 09:15 WAT (push-corrected lb_ev
         # >= -0.218, no point-EV gate). On this legacy board band
         # and family slips fill with distinct sets and nothing
-        # dedup-empties; the Lottery keeps 40 labelled. Counts
-        # re-measured 16 Dec 2026.
-        self.assertTrue(built["lottery_ticket"]["legs"])
+        # dedup-empties.
+        # Test-change-reason: Option A fence (17 Dec 2026) admits
+        # a Lottery leg only with story proof. These recorded
+        # verdicts predate the proof fields, so the Lottery now
+        # books empty with its shortfall named, never padded.
+        # The dedup invariant is pinned on every legged slip.
+        self.assertEqual(built["lottery_ticket"]["legs"], [])
+        self.assertIn("empty: no eligible leg in the pool",
+                      built["lottery_ticket"]["shortfall"])
+        seen = {}
+        for name, info in built.items():
+            if not info.get("legs"):
+                continue
+            key = slip_builder._slip_leg_set(info["legs"])
+            if key in seen:
+                self.assertIn(name, slip_builder.KEEP_LEGS_CATEGORIES,
+                              (name, seen[key]))
+            seen.setdefault(key, name)
         for name, info in built.items():
             if name in ("lottery_ticket", "overnight"):
                 continue
@@ -435,7 +460,7 @@ class TestReplay(unittest.TestCase):
         doc = slip_builder.slips_document(
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
-        self.assertTrue(by_cat["lottery_ticket"]["legs"])
+        self.assertEqual(by_cat["lottery_ticket"]["legs"], [])
         self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
@@ -472,12 +497,28 @@ class TestReplay(unittest.TestCase):
         # dedup-empties.
         # Re-measured under the -0.218 clean floor (16 Dec 2026
         # 09:15 WAT): band and family slips fill inside the floor
-        # with distinct sets; the Lottery keeps 40 labelled and
-        # the already-booked Overnight record keeps its 6.
-        self.assertTrue(built["lottery_ticket"]["legs"])
-        self.assertNotEqual(
-            {v["eventId"] for v in built["long_100"]["legs"]},
-            {v["eventId"] for v in built["lottery_ticket"]["legs"]})
+        # with distinct sets; the already-booked Overnight record
+        # keeps its 6.
+        # Test-change-reason: Option A fence (17 Dec 2026), as in
+        # the 2 Dec replay: recorded verdicts carry no story
+        # proof, so the Lottery books empty, never padded.
+        self.assertEqual(built["lottery_ticket"]["legs"], [])
+        self.assertIn("empty: no eligible leg in the pool",
+                      built["lottery_ticket"]["shortfall"])
+        # Long 100+ also books empty on this recorded board under
+        # the fence-era admission rules; the dedup invariant is
+        # pinned on every legged slip instead of a set difference
+        # between two empty slips.
+        self.assertEqual(built["long_100"]["legs"], [])
+        seen = {}
+        for name, info in built.items():
+            if not info.get("legs"):
+                continue
+            key = slip_builder._slip_leg_set(info["legs"])
+            if key in seen:
+                self.assertIn(name, slip_builder.KEEP_LEGS_CATEGORIES,
+                              (name, seen[key]))
+            seen.setdefault(key, name)
 
     @requires_fixture("runs_2026_12_04")
     def test_4dec_recorded_sets_differ_and_dedup_is_inert(self):

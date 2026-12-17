@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 def _usable_tmpdir():
@@ -68,7 +68,10 @@ def _event_1x2(home=2.00, draw=3.50, away=4.00):
 
 def _verdict(**kw):
     v = {"eventId": "sr:match:1", "home": "Alpha", "away": "Beta",
-         "league": "Test League", "kickoff_wat": "2026-12-02T15:00",
+          "league": "Test League",
+         "kickoff_wat": (datetime.now(timezone.utc)
+                         + timedelta(days=2)).strftime(
+                             "%Y-%m-%dT15:00"),
          "verdict": "SELECTION", "market": "1X2", "specifier": "",
          "outcome": "Home", "odds": 2.00, "confidence": 55.0,
          "implied_prob": 50.0, "value_edge": 5.0, "raw_edge": 5.0,
@@ -88,7 +91,7 @@ def _verdict(**kw):
          # Slice C item 6: one snapshot repriced this selection.
          "odds_snapshot_id": "snap-test",
          "odds_check": {"checked": True, "book_odds": 2.00,
-                        "checked_at": "2026-12-02T00:20:00Z",
+                        "checked_at": datetime.now(timezone.utc).isoformat(),
                         "snapshot_id": "snap-test"}}
     v.update(kw)
     # R29 story gate: clean selection is story-directed by default.
