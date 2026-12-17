@@ -27,4 +27,13 @@ What is here:
   from canary records. Synthetic fixtures prove mapping logic, not
   a live route. Proven wording stays 8 bookies plus Betway by link.
 
+- `src/ops.js` - short-life cache and pair telemetry (CP-37, CP-38).
+  Same code inside 30 minutes books once and charges nothing, with
+  odds age on the result. Failed results are never cached. Every
+  direction attempt logs request id, pair, leg counts, skipped
+  reasons, latency and failure class. The pair summary shows success
+  rate per route, and three straight failures on one route fire the
+  alert callback once per streak. Counts and flags only, no user
+  ids, codes or legs in telemetry.
+
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
