@@ -7,7 +7,7 @@ before(async () => {
   server = createApp({ env: {} });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  const r = await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'guard@example.com', password: 'password123', ageDeclared18: true }) });
+  const r = await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'guard@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' }) });
   const b = await r.json(); token = b.token; userId = b.user.id;
 });
 after(() => server.close());

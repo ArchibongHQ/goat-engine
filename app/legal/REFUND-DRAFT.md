@@ -1,8 +1,8 @@
-# GOAT AI — Refund Policy (shell)
+# GOAT AI - Refund Policy (shell)
 
-> **DRAFT — PENDING COUNSEL REVIEW. NOT PUBLISHED. NOT LEGAL ADVICE.**
+> **DRAFT - PENDING COUNSEL REVIEW. NOT PUBLISHED. NOT LEGAL ADVICE.**
 > Do not link publicly, do not rely on this text, and do not remove this banner until counsel has redlined and approved the final version and every [BRACKETED] placeholder is completed from verified records.
-> Provider: [COMPANY LEGAL NAME — CAC registration pending, proposed "Games Outcome AI Technologies"] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
+> Provider: [COMPANY LEGAL NAME - CAC registration pending, proposed "Games Outcome AI Technologies"] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
 
 ## 1. When we refund or credit
@@ -28,3 +28,10 @@ Please contact us first so we can fix errors quickly. [COUNSEL: chargeback wordi
 ## 6. Legal rights
 
 Nothing in this policy removes rights you have under applicable law. Provider: [COMPANY LEGAL NAME], effective [DATE], version [VERSION].
+
+## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
+
+Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
+
+- Policy: no refunds, credit only. Service credit replaces cash refund for duplicate charge, paid but never activated, and material service failure, except where law requires a refund.
+- Betting losses are never refunded or credited.
