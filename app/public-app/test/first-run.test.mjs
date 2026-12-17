@@ -55,7 +55,7 @@ test('Q84 onboarding: anonymous sees the map, signed-in sees real progress', asy
 test('Q86 PWA: manifest, service worker and icon are served installable', async () => {
   const manifest = await get('/manifest.webmanifest');
   assert.equal(manifest.status, 200);
-  assert.match(manifest.type, /manifest\+json/);
+  assert.equal(manifest.body.name, 'Defter');
   assert.equal(manifest.body.display, 'standalone');
   assert.equal(manifest.body.start_url, '/');
   assert.ok(manifest.body.icons.length >= 1);
@@ -63,9 +63,8 @@ test('Q86 PWA: manifest, service worker and icon are served installable', async 
   assert.equal(sw.status, 200);
   assert.equal(sw.headers.get('service-worker-allowed'), '/');
   const js = await sw.text();
-  // Money, auth and chat are never cached; board falls back to last.
-  assert.match(js, /api\\\/\(payments\|billing\|auth\|chat\|push\|trial\|support\)/);
-  assert.match(js, /\/api\/board\/last/);
+  // Every API call is network only; the shell is the offline copy.
+  assert.match(js, /url\.pathname\.startsWith\('\/api\/'\)/);
   assert.match(js, /addEventListener\('push'/);
   assert.match(js, /notificationclick/);
   const icon = await fetch(base + '/icon.svg');
@@ -154,7 +153,9 @@ test('Q31 help: articles served and the page carries help plus report form', asy
 });
 
 test('Q109 OpenAPI: served document matches server routes both ways', async () => {
-  const doc = await get('/api/openapi.json');
+  const anonDoc = await get('/api/openapi.json');
+  assert.equal(anonDoc.status, 401);
+  const doc = await get('/api/openapi.json', true);
   assert.equal(doc.status, 200);
   assert.equal(doc.body.openapi, '3.1.0');
   assert.ok(doc.body.paths['/api/onboarding'].get);
@@ -162,7 +163,7 @@ test('Q109 OpenAPI: served document matches server routes both ways', async () =
   const source = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
   const check = checkOpenApi(source);
   assert.deepEqual(check.problems, []);
-  assert.ok(check.routeCount >= 70);
+  assert.ok(check.routeCount >= 90);
   // Drift is caught, not waved through.
   const drifted = checkOpenApi(source + "\nif (path === '/api/undocumented') {}");
   assert.equal(drifted.ok, false);

@@ -6,7 +6,7 @@
 // legitimate reason to carry either.
 import { readFileSync } from 'node:fs';
 import { secretScan } from '../beta-ops/src/ops-security.mjs';
-import { PWA_MANIFEST, PWA_ICON_SVG, SERVICE_WORKER_JS } from '../public-app/first-run.mjs';
+import { MANIFEST, ICON_SVG, SERVICE_WORKER } from '../public-app/refill2.mjs';
 
 const PLACEHOLDER_SECRETS = [
   'local-placeholder-webhook-secret',
@@ -31,9 +31,9 @@ export function scanBundle(assets) {
 export function servedBundle() {
   return {
     'index.html': readFileSync(new URL('../public-app/index.html', import.meta.url), 'utf8'),
-    'service-worker.js': SERVICE_WORKER_JS,
-    'manifest.webmanifest': JSON.stringify(PWA_MANIFEST),
-    'icon.svg': PWA_ICON_SVG,
+    'service-worker.js': SERVICE_WORKER,
+    'manifest.webmanifest': JSON.stringify(MANIFEST),
+    'icon.svg': ICON_SVG,
   };
 }
 
