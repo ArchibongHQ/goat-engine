@@ -68,10 +68,7 @@ Polling (Bot API 10.5, core.telegram.org/bots/api#getupdates, read
 
 Token handling: this module never takes, stores, or prints a bot
 token. The live transport lazily imports send_telegram.py, which reads
-TELEGRAM_BOT_TOKEN from the project .env via goat_env.py (1 Dec 2026,
-Peter's direction: all credentials live in the one .env and are called
-from there; the vault/surrogate path was removed from send_telegram.py
-and must NOT be reintroduced). The token is never an argument, never
+Secure Vault surrogate via send_telegram.py (Peter override 17 Dec 2026). The token is never an argument, never
 an environment variable set by this module, and never in a log. The
 chat id comes from TELEGRAM_CHAT_ID in the same .env (via goat_env)
 or, failing that, from hidden_files/telegram.json written by

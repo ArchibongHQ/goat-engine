@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Send GOAT AI board deliveries through the dedicated Telegram bot.
 
-Reads the bot token from the project .env (TELEGRAM_BOT_TOKEN) via
-goat_env.py — the single source of truth for all GOAT AI credentials
-(1 Dec 2026, Peter's direction: store all in env, call from there).
+Uses Secure Vault surrogate custom.telegram (Peter override
+17 Dec 2026; VM .env cannot be edited by Peter). No raw token here.
 The token is never in this file, never in any process argument (neither
 this script's nor curl's), never printed and never in a log. Telegram
 requires the token in the request URL path, so that URL is fed to curl
@@ -107,16 +106,25 @@ class TelegramError(RuntimeError):
 def build_url(method, token_override=None):
     """The method URL with the credential in the path, as /bot{}/ requires.
 
-    The token comes from the project .env (TELEGRAM_BOT_TOKEN) via
-    goat_env, or from the token_override function parameter in tests
+    The credential is a Secure Vault surrogate, or token_override in tests
     (fake tokens only) — never from a command-line argument, never
     printed, never logged. The returned URL carries the token, so it
     must only ever reach curl via the stdin config in call_api(); it
     is never printed or logged anywhere in this script.
     """
-    token = token_override or goat_env.require("TELEGRAM_BOT_TOKEN")
-    return ("https://api.telegram.org/bot"
-            + urllib.parse.quote(token, safe="") + "/" + method)
+    if token_override:
+        return ("https://api.telegram.org/bot"
+                + urllib.parse.quote(token_override, safe="") + "/" + method)
+    sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+    from dynamic_credentials import dynamic_credential_entry
+    entry = dynamic_credential_entry("custom.telegram")
+    if entry.get("placement") != {"url_path_segment": "/bot{}"}:
+        raise TelegramError("Telegram vault placement mismatch", kind="transport")
+    surrogate = str(entry["surrogate"]).strip()
+    if not surrogate.startswith("hsurr:"):
+        raise TelegramError("Telegram vault surrogate missing", kind="transport")
+    # Raw surrogate required: quoting hsurr: breaks Sentinel swap (404).
+    return "https://api.telegram.org/bot" + surrogate + "/" + method
 
 
 def _curl_config_line(option, value):
