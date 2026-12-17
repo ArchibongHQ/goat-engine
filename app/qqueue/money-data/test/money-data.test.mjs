@@ -48,13 +48,34 @@ test("Q24 no refunds credit only and Q25 chargeback logic fail closed", () => {
   assert.equal(cb.submitEvidence, false);
 });
 
-test("Q26 rails and Q27 crypto stay gated until cleared", () => {
+test("Q25 second rail and Q26 crypto stay gated until evidence is on record", () => {
   const rails = new M.RailRegistry();
-  assert.equal(rails.route().routed, false);
+  const refused = rails.route();
+  assert.equal(refused.routed, false);
+  assert.equal(refused.tried.length, 3);
   assert.equal(rails.enable("second_rail", {}).enabled, false);
-  assert.equal(rails.enable("crypto_stablecoin", { accountConnected: true }).enabled, false);
-  assert.equal(rails.enable("second_rail", { accountConnected: true }).enabled, true);
-  assert.equal(rails.route({ prefer: "primary_hosted_checkout" }).railId, "second_rail");
+  // An opened account alone is not enough: written pre-qualification
+  // on the gambling-adjacent stance must be on record (Q25).
+  const noEvidence = rails.enable("second_rail", { accountConnected: true });
+  assert.equal(noEvidence.enabled, false);
+  assert.ok(noEvidence.missing.includes("stance"));
+  const wrongStance = rails.enable("second_rail", { accountConnected: true,
+    writtenPrequalification: { stance: "undecided", source: "email", at: "2026-12-17" } });
+  assert.equal(wrongStance.enabled, false);
+  // Crypto needs the four written terms named, not a bare flag (Q26).
+  const crypto = rails.enable("crypto_stablecoin",
+    { accountConnected: true, writtenTerms: { webhookScheme: "hmac" } });
+  assert.equal(crypto.enabled, false);
+  assert.deepEqual(crypto.missing, ["minimums", "coins", "refundPath"]);
+  assert.equal(rails.enable("second_rail", { accountConnected: true,
+    writtenPrequalification: { stance: "gambling-adjacent-accepted",
+      source: "provider letter", at: "2026-12-17" } }).enabled, true);
+  const routed = rails.route({ prefer: "primary_hosted_checkout" });
+  assert.equal(routed.railId, "second_rail");
+  assert.deepEqual(routed.tried.map((t) => t.railId),
+    ["primary_hosted_checkout", "second_rail"]);
+  assert.ok(rails.audit.some((a) => a.action === "enable_refused"));
+  assert.ok(rails.audit.some((a) => a.action === "routed"));
 });
 
 test("Q28 no KYC at all and Q29 VAT gate", () => {

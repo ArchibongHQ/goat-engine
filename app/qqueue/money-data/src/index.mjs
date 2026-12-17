@@ -145,34 +145,64 @@ export function chargebackAction({ amountKobo, priorChargebacks = 0, evidence = 
   };
 }
 
-// Q26 second payment rail placeholder, Q27 crypto placeholder.
-// Rails are registered but disabled. Routing skips disabled rails and
-// fails closed with a clear reason instead of pretending to charge.
+// Q25 second rail, Q26 crypto rail (checklist numbering; this file
+// also carries Q25 chargeback logic above). Rails are registered but
+// disabled. Enabling one needs evidence on record, not a bare flag:
+// the second rail needs written pre-qualification on its
+// gambling-adjacent stance, the crypto rail needs written terms
+// naming webhook scheme, minimums, coins and refund path. Routing
+// skips disabled rails, reports the order it tried, and fails closed
+// instead of pretending to charge. Every decision is audit logged.
 export class RailRegistry {
   constructor() {
     this.rails = new Map([
       ["primary_hosted_checkout", { id: "primary_hosted_checkout", kind: "card_transfer_ussd", enabled: false, status: PLACEHOLDER }],
-      ["second_rail", { id: "second_rail", kind: "card_transfer_ussd", enabled: false, status: PLACEHOLDER }],
+      ["second_rail", { id: "second_rail", kind: "card_transfer_ussd", enabled: false, status: GATED,
+        note: "Second rail stays off until it is pre-qualified in writing on its gambling-adjacent stance and the account is opened." }],
       ["crypto_stablecoin", { id: "crypto_stablecoin", kind: "crypto", enabled: false, status: GATED,
         note: "Crypto stays off until written provider terms land: webhook scheme, minimums, coins, refund path." }],
     ]);
+    this.audit = [];
   }
-  enable(id, { accountConnected = false, writtenTerms = false } = {}) {
+  enable(id, { accountConnected = false, writtenPrequalification = null, writtenTerms = null } = {}) {
     const rail = this.rails.get(id);
     if (!rail) throw new Error(`unknown rail ${id}`);
-    if (!accountConnected) return { enabled: false, reason: "no connected account for this rail" };
-    if (rail.kind === "crypto" && !writtenTerms)
-      return { enabled: false, reason: "crypto needs written provider terms first" };
+    const refuse = (reason, missing = []) => {
+      this.audit.push({ action: "enable_refused", railId: id, reason, missing });
+      return { enabled: false, reason, missing };
+    };
+    if (!accountConnected) return refuse("no connected account for this rail", ["account"]);
+    if (id === "second_rail") {
+      const missing = ["stance", "source", "at"].filter((f) => !writtenPrequalification?.[f]);
+      if (writtenPrequalification && writtenPrequalification.stance !== "gambling-adjacent-accepted")
+        missing.push("stance must accept gambling-adjacent business in writing");
+      if (missing.length) return refuse("second rail needs written pre-qualification first", missing);
+    }
+    if (rail.kind === "crypto") {
+      const missing = ["webhookScheme", "minimums", "coins", "refundPath"]
+        .filter((f) => !writtenTerms?.[f]);
+      if (missing.length) return refuse("crypto needs written provider terms first", missing);
+    }
     rail.enabled = true; rail.status = "enabled_local";
+    rail.evidence = id === "second_rail" ? { writtenPrequalification }
+      : rail.kind === "crypto" ? { writtenTerms } : { accountConnected: true };
+    this.audit.push({ action: "enabled", railId: id });
     return { enabled: true, rail: { ...rail } };
   }
   route({ prefer = "primary_hosted_checkout" } = {}) {
     const order = [prefer, ...[...this.rails.keys()].filter((id) => id !== prefer)];
+    const tried = [];
     for (const id of order) {
       const rail = this.rails.get(id);
-      if (rail?.enabled) return { routed: true, railId: id };
+      tried.push({ railId: id, enabled: Boolean(rail?.enabled) });
+      if (rail?.enabled) {
+        this.audit.push({ action: "routed", railId: id, tried });
+        return { routed: true, railId: id, tried };
+      }
     }
-    return { routed: false, status: GATED, reason: "no rail is enabled, checkout stays closed" };
+    this.audit.push({ action: "route_refused", tried });
+    return { routed: false, status: GATED, tried,
+      reason: "no rail is enabled, checkout stays closed" };
   }
 }
 

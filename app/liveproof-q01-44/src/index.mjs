@@ -169,6 +169,43 @@ export function checkPublicCopy({ headline = "", body = "", claim = {} } = {}) {
   return { allowed: reasons.length === 0, reasons };
 }
 
+// Q09 claims policy ledger. Every public-copy check is recorded on the
+// hash-chained ResultsLedger before anything may publish, allowed or
+// refused, so a refused claim cannot quietly ship later and an allowed
+// claim carries the exact copy and fields it was checked with. The
+// copy hash binds the verdict to that wording: edit the copy and the
+// old verdict no longer covers it.
+export class ClaimsLedger {
+  constructor() { this.ledger = new ResultsLedger(); this.checks = new Map(); }
+  record({ headline = "", body = "", claim = {}, surface = "unknown", at } = {}) {
+    const verdict = checkPublicCopy({ headline, body, claim });
+    const copyHash = sha256({ headline, body, claim });
+    const entry = this.ledger.append("claims_check",
+      { surface, copyHash, allowed: verdict.allowed, reasons: verdict.reasons },
+      at ?? new Date().toISOString());
+    const record = { seq: entry.seq, hash: entry.hash, surface, copyHash,
+      allowed: verdict.allowed, reasons: verdict.reasons, at: entry.at };
+    this.checks.set(entry.seq, record);
+    return { ...record };
+  }
+  // Publish gate: only a recorded, allowed check whose hash still
+  // matches the exact copy may publish. Anything else is refused.
+  mayPublish(seq, { headline = "", body = "", claim = {} } = {}) {
+    const record = this.checks.get(seq);
+    if (!record) return { ok: false, reason: "no claims check recorded for this copy" };
+    if (!record.allowed) return { ok: false, reason: "claims check refused this copy", reasons: record.reasons };
+    if (sha256({ headline, body, claim }) !== record.copyHash)
+      return { ok: false, reason: "copy changed since the claims check, check it again" };
+    return { ok: true, seq: record.seq, hash: record.hash };
+  }
+  verify() { return this.ledger.verify(); }
+  summary() {
+    const all = [...this.checks.values()];
+    return { checks: all.length, allowed: all.filter((c) => c.allowed).length,
+      refused: all.filter((c) => !c.allowed).length };
+  }
+}
+
 // Q10 ledger fingerprint with timing proof. Fingerprint must be
 // published before first kickoff; the score must come after, against
 // the same fingerprint. A late fingerprint proves nothing and is refused.
@@ -521,7 +558,7 @@ export const Q01_44 = Object.freeze({
   Q07: R("restoreDrill encrypts, restores, verifies checksum and row counts locally",
     "dated restore from the real R2 backup plus 25h age alert on the live store"),
   Q08: G("Peter physically enrols hardware keys, registrar lock, offline recovery codes"),
-  Q09: R("checkPublicCopy refuses banned words, thin samples, unlabelled examples",
+  Q09: R("checkPublicCopy refuses banned words, thin samples, unlabelled examples; ClaimsLedger records every verdict hash-chained and binds publish to the exact checked copy",
     "first public number published only with 30 plus scored picks and counsel-checked copy"),
   Q10: R("FingerprintProof refuses late fingerprints and mismatched bundles",
     "fingerprint published before kickoff on a real board day, scored after results"),
