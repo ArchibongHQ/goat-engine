@@ -28,9 +28,9 @@ const post = async (path, body) => {
 };
 
 test('view: readable slip with kick off in WAT, status and total odds', () => {
-  const r = viewSlip({ code: 'AAA111', bookmaker: 'SportyBet', legs: [A, B] });
+  const r = viewSlip({ code: 'TEST01', bookmaker: 'SportyBet', legs: [A, B] });
   assert.equal(r.ok, true);
-  assert.equal(r.code, 'AAA111');
+  assert.equal(r.code, 'TEST01');
   assert.equal(r.legCount, 2);
   assert.equal(r.totalOdds, 3.78);
   assert.equal(r.legs[0].kickoff, '2026-12-18T18:00:00.000Z');
@@ -38,7 +38,7 @@ test('view: readable slip with kick off in WAT, status and total odds', () => {
   assert.equal(r.legs[1].kickoff, null);
   assert.equal(r.legs[1].status, 'not supplied');
   const text = r.lines.join('\n');
-  assert.match(text, /SportyBet code AAA111/);
+  assert.match(text, /SportyBet code TEST01/);
   assert.match(text, /1\. Arsenal v Chelsea/);
   assert.match(text, /1x2: Home @ 2\.10/);
   assert.match(text, /Kick off 18 Dec 2026, 19:00 WAT\. Status: scheduled\./);
@@ -59,8 +59,8 @@ test('view: refuses bad kick off, bad status and unknown fields', () => {
 
 test('compare: per leg and total difference, better side named', () => {
   const r = compareOdds({
-    source: { code: 'AAA111', bookmaker: 'SportyBet', legs: [A, B] },
-    target: { code: 'BBB222', bookmaker: 'Bet9ja', legs: [
+    source: { code: 'TEST01', bookmaker: 'SportyBet', legs: [A, B] },
+    target: { code: 'TEST02', bookmaker: 'Bet9ja', legs: [
       leg('Arsenal v Chelsea', 'Home', 2.2),
       leg('Liverpool v Everton', 'Home', 1.75),
     ] },
@@ -109,7 +109,7 @@ test('compare: refuses duplicates, no match and unknown fields', () => {
 });
 
 test('routes: view and compare over HTTP, unknown fields refused', async () => {
-  const viewed = await post('/api/slip/view', { code: 'AAA111', legs: [A, B] });
+  const viewed = await post('/api/slip/view', { code: 'TEST01', legs: [A, B] });
   assert.equal(viewed.status, 200);
   assert.equal(viewed.body.legCount, 2);
   const compared = await post('/api/slip/compare-odds', {
