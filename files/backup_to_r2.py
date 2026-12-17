@@ -17,6 +17,8 @@ that locally, and no other tool may mint while a run is active.
 Layout in the bucket:
   goat-backup/runs/<YYYY-MM-DD>.tar.xz   one archive per settled run day
   goat-backup/goat_history.db.xz         latest DB snapshot, overwritten
+  goat-backup/repo/<date>-<head>.tar.xz  daily git bundle plus dirty
+                                         patch, untracked, live state
 Files over PART bytes are split into <key>.partNNN objects plus a
 <key>.manifest.json object recording whole-file and per-part size and
 sha256. Restore joins the parts in order and verifies the hashes.
@@ -241,6 +243,84 @@ def engine_snapshot(repo, head):
     return man
 
 
+_EXCLUDE_PARTS = {"worktrees", "~", "node_modules", "__pycache__",
+                  ".git", "backup-staging"}
+_EXCLUDE_SUFFIXES = (".pem", ".key", ".p12", ".lock")
+
+
+def _backup_excluded(rel):
+    """True for secrets and junk that must never enter a backup."""
+    parts = Path(rel).parts
+    name = parts[-1].lower() if parts else ""
+    if any(p in _EXCLUDE_PARTS for p in parts):
+        return True
+    if name == ".env" or name.startswith(".env."):
+        return True
+    if "credential" in name or "secret" in name or name.startswith("id_"):
+        return True
+    return name.endswith(_EXCLUDE_SUFFIXES)
+
+
+def repo_bundle_key(day, head):
+    return f"goat-backup/repo/{day}-{head[:12]}.tar.xz"
+
+
+def repo_bundle(repo, day):
+    """Daily repo plus live-data bundle, uploaded to R2.
+
+    Contents: git bundle of all refs (full history, restores any past
+    commit), dirty tracked patch, untracked files minus secrets and
+    junk, and small live pipeline state JSONs. Secrets never included:
+    .env files, credentials, keys are excluded by _backup_excluded.
+    """
+    import tarfile
+    repo = Path(repo)
+    def git(*args):
+        r = subprocess.run(["git", "-C", str(repo), *args],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode:
+            raise RuntimeError(f"git {' '.join(args)}: {r.stderr[-500:]}")
+        return r.stdout
+    head = git("rev-parse", "HEAD").strip()
+    key = repo_bundle_key(day, head)
+    if key in manifest():
+        log(f"skip repo bundle {key} in manifest")
+        return None
+    stage = base.STAGING / f"repo-bundle-{day}"
+    stage.mkdir(parents=True, exist_ok=True)
+    bundle = stage / "goat-engine.bundle"
+    git("bundle", "create", str(bundle), "--all")
+    (stage / "HEAD.txt").write_text(head + "\n")
+    (stage / "dirty.patch").write_text(git("diff", "HEAD"))
+    untracked = [p for p in git(
+        "ls-files", "--others", "--exclude-standard").splitlines()
+        if p and not _backup_excluded(p)]
+    (stage / "untracked-list.txt").write_text("\n".join(untracked) + "\n")
+    live = []
+    for p in sorted(HIDDEN.glob("*.json")):
+        if p.stat().st_size < 20_000_000 and not _backup_excluded(p.name):
+            live.append(p)
+    out = base.STAGING / f"repo-{day}-{head[:12]}.tar.xz"
+    with tarfile.open(out, "w:xz", preset=1) as tar:
+        for p in sorted(stage.iterdir()):
+            tar.add(p, arcname=f"repo/{p.name}")
+        for rel in untracked:
+            src = repo / rel
+            if src.is_file() and src.stat().st_size < 50_000_000:
+                tar.add(src, arcname=f"untracked/{rel}")
+        for p in live:
+            tar.add(p, arcname=f"live-state/{p.name}")
+    log(f"repo bundle {out} size={out.stat().st_size} head={head} "
+        f"untracked={len(untracked)} live_state={len(live)}")
+    man = upload_split(out, key, extra={
+        "snapshot_kind": "repo-bundle-daily",
+        "repo_head_sha": head,
+        "backup_day": day,
+    })
+    out.unlink(missing_ok=True)
+    return man
+
+
 def verify_only():
     entries = manifest()
     if not entries:
@@ -274,6 +354,9 @@ def main():
     ap.add_argument("--engine-snapshot", action="store_true")
     ap.add_argument("--engine-repo", default="")
     ap.add_argument("--engine-head", default="")
+    ap.add_argument("--repo-bundle-only", action="store_true")
+    ap.add_argument("--repo", default=str(
+        Path.home() / "workspace" / "goat-engine"))
     a = ap.parse_args()
     base.STAGING.mkdir(parents=True, exist_ok=True)
     lock = open(HIDDEN / "backup_to_r2.lock", "w")
@@ -296,6 +379,15 @@ def main():
         log(f"done engine snapshot key={man['key']} size={man['size']} "
             f"sha256={man['sha256']} repo_head_sha={man['repo_head_sha']}")
         return 0
+    if a.repo_bundle_only:
+        try:
+            man = repo_bundle(a.repo,
+                              datetime.now(WAT).date().isoformat())
+            log(f"done repo bundle {man['key'] if man else 'skipped'}")
+            return 0
+        except Exception as e:
+            log(f"FAIL repo bundle: {e}")
+            return 1
     man = manifest()
     only = {x.strip() for x in a.only_days.split(",") if x.strip()}
     uploaded, failed = [], []
@@ -337,6 +429,12 @@ def main():
         except Exception as e:
             log(f"FAIL db: {e}")
             failed.append("db")
+    try:
+        if repo_bundle(a.repo, today_wat.isoformat()):
+            uploaded.append("repo-bundle")
+    except Exception as e:
+        log(f"FAIL repo bundle: {e}")
+        failed.append("repo-bundle")
     try:
         objects = list_r2()
         total = sum(o["size"] for o in objects)
