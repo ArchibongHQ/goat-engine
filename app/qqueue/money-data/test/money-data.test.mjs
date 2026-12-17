@@ -56,11 +56,14 @@ test("Q26 rails and Q27 crypto stay gated until cleared", () => {
   assert.equal(rails.route({ prefer: "primary_hosted_checkout" }).railId, "second_rail");
 });
 
-test("Q28 KYC tiers and Q29 VAT gate", () => {
-  assert.equal(M.kycRequirement({}).tier, 0);
-  assert.equal(M.kycRequirement({ monthlySpendKobo: 100 }).tier, 1);
-  assert.equal(M.kycRequirement({ payout: true }).tier, 2);
-  assert.equal(M.kycRequirement({ payout: true }).storeDocumentsHere, false);
+test("Q28 no KYC at all and Q29 VAT gate", () => {
+  // Decision: no KYC at any amount, so this module exports no KYC
+  // tiers, requirement or vendor gate for a caller to wire in.
+  assert.equal(M.KYC_TIERS, undefined);
+  assert.equal(M.kycRequirement, undefined);
+  const s = M.sliceStatus();
+  assert.ok(s.builtLocal.some((x) => /Q28 no KYC/.test(x)), s.builtLocal.join(", "));
+  assert.ok(!s.gated.some((x) => /KYC/i.test(x)), s.gated.join(", "));
   assert.equal(M.vatBreakdown({ grossKobo: 107500 }).status, "GATED");
   const v = M.vatBreakdown({ grossKobo: 107500, rateBps: 750 });
   assert.equal(v.vatKobo, 7500); assert.equal(v.netKobo, 100000);

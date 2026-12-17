@@ -143,7 +143,7 @@ test('reviewer: public app boots on the file store path and persists billing sta
   try {
     const reg = await (await fetch(`${base}/api/auth/register`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'persist@example.invalid', password: 'password123', ageDeclared18: true }),
+      body: JSON.stringify({ email: 'persist@example.invalid', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' }),
     })).json();
     const co = await (await fetch(`${base}/api/billing/checkout`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${reg.token}` },

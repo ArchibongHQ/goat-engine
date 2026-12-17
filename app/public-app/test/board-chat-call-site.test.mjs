@@ -113,8 +113,11 @@ test('flag on: Free Trial gets no codes, entitled tier does, body tier cannot sp
     }
     // Register, check out JJC, local simulate-success stands in for
     // the provider webhook. Entitlement, not the body, sets the tier.
+    // Legal acceptance before pay (checkout gate): accept the current
+    // draft version at register, as the consent box does in the UI.
     const reg = await post(base, '/api/auth/register', {
       email: 'call-site@example.com', password: 'password123', ageDeclared18: true,
+      legalVersion: '2026-12-draft',
     });
     assert.equal(reg.status, 201);
     const token = reg.body.token;

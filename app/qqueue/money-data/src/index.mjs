@@ -177,21 +177,11 @@ export class RailRegistry {
   }
 }
 
-// Q28 KYC placeholder. Tiered by spend, vendor is a placeholder, and no
-// identity document is ever stored in this codebase. Only a status and a
-// vendor reference may be kept, once a vendor exists.
-export const KYC_TIERS = Object.freeze([
-  { tier: 0, name: "browse_and_trial", monthlySpendCapKobo: 0, checks: ["age_declaration_18_plus"] },
-  { tier: 1, name: "paying_subscriber", monthlySpendCapKobo: 2000000, checks: ["age_declaration_18_plus", "email_verified", "phone_verified"] },
-  { tier: 2, name: "high_spend_or_payout", monthlySpendCapKobo: null, checks: ["age_declaration_18_plus", "email_verified", "phone_verified", "government_id_vendor_check", "address_vendor_check"] },
-]);
-export function kycRequirement({ monthlySpendKobo = 0, payout = false } = {}) {
-  requireKobo(monthlySpendKobo, "monthlySpendKobo");
-  const tier = payout || monthlySpendKobo > KYC_TIERS[1].monthlySpendCapKobo ? KYC_TIERS[2]
-    : monthlySpendKobo > 0 ? KYC_TIERS[1] : KYC_TIERS[0];
-  return { ...tier, vendor: PLACEHOLDER, storeDocumentsHere: false,
-    note: "Thresholds are beta defaults. Confirm with counsel and the chosen vendor." };
-}
+// Q28 no KYC at all, by decision. There is no KYC tier, threshold,
+// vendor or gate in this module, at any spend or payout. Social
+// logins are enforced for account access instead, and identity
+// documents are not collected. A test pins the absence, so a caller
+// cannot wire a KYC gate back in from here.
 
 // Q29 VAT and tax placeholder. The rate is configuration, not code, and
 // starts unset so invoices fail closed until an accountant confirms the
@@ -575,7 +565,7 @@ export function sliceStatus() {
   return {
     builtLocal: ["Q22 billing audit trail", "Q23 reconciliation diff and poller shell",
       "Q24 refund logic", "Q25 chargeback logic", "Q26 rail registry", "Q27 crypto gate",
-      "Q28 KYC tiers", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
+      "Q28 no KYC decision", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
       "Q32 lifecycle and dunning", "Q33 conversion audit", "Q34 RLS pooling guard",
       "Q35 quota ledger", "Q36 pass edge cases", "Q37 backup policy", "Q38 retention",
       "Q39 erasure plan", "Q40 metrics as code", "Q41 bundle hardening",
@@ -583,7 +573,6 @@ export function sliceStatus() {
     gated: [
       "live payment rails and accounts (Q23, Q26)",
       "crypto enablement, counsel and tax (Q27)",
-      "KYC vendor and thresholds (Q28)",
       "VAT rate and treatment, accountant (Q29)",
       "sending domain DNS for SPF, DKIM, DMARC (Q30)",
       "refund windows and wording sign-off (Q24)",

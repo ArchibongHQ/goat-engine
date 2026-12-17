@@ -211,4 +211,10 @@ test("registry covers Q01 to Q44 with an exact gate per item", () => {
   for (const q of ["Q01", "Q05", "Q06", "Q07", "Q09", "Q10", "Q14", "Q15",
     "Q22", "Q23", "Q35", "Q36", "Q38"])
     assert.ok(s.ready.includes(q), `${q} should be ready`);
+  // Q27 decision: no KYC at all. The gate that remains is counsel on
+  // sanctions scope for crypto, never a KYC vendor or threshold.
+  const q27 = s.items.find((i) => i.q === "Q27");
+  assert.match(q27.liveGate, /no KYC at all/);
+  assert.match(q27.liveGate, /sanctions/);
+  assert.doesNotMatch(q27.liveGate, /vendor chosen|KYC and sanctions scope/);
 });

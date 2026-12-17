@@ -8,7 +8,7 @@ labelled in each slice README and GATED doc.
 - direction/ Q03 to Q21, 19 tests. Spend envelope, template routing,
   claims gate, tamper-evident ledger, beta scorecard, harm, credits.
 - money-data/ Q22 to Q44, 15 tests. Billing audit, reconciliation,
-  refunds, rails, KYC, VAT, email, support, RLS guard, quota ledger.
+  refunds, rails, no-KYC decision, VAT, email, support, RLS guard, quota ledger.
 - ai-security/ Q45 to Q63, 19 tests. Eval and Pidgin set, safe rendering,
   OWASP map, confirmations, token ceilings, broker, webhook replay.
 - infra-obs/ Q64 to Q83, 24 tests. Host spec, CI images, tunnel decision,

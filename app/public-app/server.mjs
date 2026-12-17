@@ -466,6 +466,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/billing/pending') return json(res, 200, billing.pendingPaymentScreen(url.searchParams.get('reference')));
         if (path === '/api/billing/checkout' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          // Same legal gate as /api/payments/checkout: no pay without
+          // acceptance, on either checkout route.
+          if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
           const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx });
           return json(res, r.ok ? 201 : 422, r);
         }

@@ -546,7 +546,7 @@ export const Q01_44 = Object.freeze({
   Q24: G("counsel and Peter sign refund, chargeback and dunning policy before live money"),
   Q25: G("second rail pre-qualified in writing on gambling-adjacent stance, account opened"),
   Q26: G("name chosen, then Bachs written terms: webhook, minimums, coins, refund path"),
-  Q27: G("counsel confirms KYC and sanctions scope, vendor chosen if screening is required"),
+  Q27: G("no KYC at all by decision, no KYC vendor or gate; counsel confirms sanctions screening scope for crypto before that rail opens"),
   Q28: G("counsel and accountant verify TIN, VAT line and sequential receipt numbers"),
   Q29: G("domain from Q02, then SPF, DKIM and staged DMARC records on the sending subdomain"),
   Q30: G("domain from Q02, then real support, privacy and legal inboxes with SLA timers staffed"),

@@ -68,11 +68,19 @@ test('expired and forged sessions rejected everywhere', async () => {
 
 test('legal gate cannot be bypassed through settings or profile routes', async () => {
   await withServer(async (call) => {
+    // No legalVersion: this user has not accepted the current legal
+    // text, so every gated route must refuse. Test-change-reason: a
+    // blanket edit added the current version here, which accepted the
+    // terms and defeated the setup. Assertions are unchanged, plus
+    // both checkout routes, since no pay without acceptance.
     const r = await call('/api/auth/register', { method: 'POST',
-      body: { email: 'gate@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' } });
+      body: { email: 'gate@example.com', password: 'password123', ageDeclared18: true } });
     const token = r.body.token;
+    assert.equal(r.body.user.legalAccepted, false);
     assert.equal((await call('/api/dashboard/settings', { method: 'POST', token, body: { notifications: false } })).status, 403);
     assert.equal((await call('/api/dashboard', { token })).status, 403);
+    assert.equal((await call('/api/payments/checkout', { method: 'POST', token, body: { tier: 'jjc', days: 1 } })).status, 403);
+    assert.equal((await call('/api/billing/checkout', { method: 'POST', token, body: { tier: 'jjc', days: 1, provider: 'paystack' } })).status, 403);
     // Safety and data rights stay open without acceptance.
     assert.equal((await call('/api/dashboard/pause', { method: 'POST', token, body: {} })).status, 200);
   });
