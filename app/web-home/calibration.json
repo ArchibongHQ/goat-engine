@@ -10,5 +10,13 @@
   "claimed_confidence_pct": 66.3,
   "clv_coverage_pct": 17.5,
   "mean_clv_pct": -0.11,
-  "source": "daily-runs scores.json, headline selections only"
+  "source": "daily-runs scores.json, headline selections only",
+  "claims_policy": {
+    "hit_rate_bar": "300 resolved per bin, 30 scored days, confidence interval printed",
+    "clv_bar": "80 percent coverage, labelled soft",
+    "publishable": false,
+    "reason": "16 scored days, per-bin sample and interval not published, CLV coverage 17.5 percent"
+  },
+  "per_bin_min_resolved": null,
+  "hit_rate_ci": null
 }
