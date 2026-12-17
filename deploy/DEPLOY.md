@@ -55,6 +55,17 @@ waits for entity, counsel sign-off and Paystack compliance.
   initialize commits nothing, and a hung verify leaves the
   checkout pending for the next poll. A redeploy drain therefore
   never waits on a vendor that will never answer.
+- Container resources are bounded for the shared host: 512m
+  memory with no swap past it, 1.0 CPU, 256 processes, and a
+  64m tmpfs at /tmp that is noexec, nosuid and nodev. The host
+  is 2 vCPU and 4 GB for every project, Coolify included, and
+  localhost RSS sits near 80 MB. A leak or a busy loop now hurts
+  this container first. The config validator refuses a missing
+  bound, a bound over a quarter of the host RAM or half its CPU,
+  swap past the memory bound, and a bare tmpfs, whose default
+  size is half the host RAM. Buy day check: docker inspect shows
+  the limits on the running container, because config shape is
+  not a running container.
 
 Not proven until buy day: Docker image build (this VM has no
 Docker), container on the Hetzner host, public TLS, real phone,

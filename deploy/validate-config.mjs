@@ -34,7 +34,32 @@ export function validateDeployConfig({ dockerfile = "", compose = "", dockerigno
   if (/\$\{[A-Z][A-Z0-9_]*:?-/.test(compose)) problems.push("compose must not carry a secret value as an interpolation default");
   if (/[a-z][a-z0-9+.-]*:\/\/[^/\s:@"']+:[^/\s:@"']+@/.test(compose)) problems.push("compose must not carry a credential inside a URL");
   if (!/read_only:\s*true/.test(compose)) problems.push("compose root filesystem must be read_only; state lives on /data");
-  if (!/tmpfs:[\s\S]*?-\s*\/tmp\b/.test(compose)) problems.push("compose must give the read-only container a tmpfs /tmp");
+  // Resource bounds for the one shared 2 vCPU, 4 GB host: this
+  // container may take at most a quarter of the RAM and half the
+  // CPU, with no swap past the memory bound, so a leak or a busy
+  // loop hurts this container and never Coolify or a neighbour.
+  // Floors stop a bound so small the app boot-loops instead.
+  const bytes = (v) => {
+    const m = String(v ?? "").match(/^(\d+(?:\.\d+)?)([bkmg])$/i);
+    return m ? Number(m[1]) * { b: 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[m[2].toLowerCase()] : NaN;
+  };
+  const field = (name) => compose.match(new RegExp(`^\\s+${name}:\\s*["']?([^"'\\s]+)["']?\\s*$`, "m"))?.[1];
+  const mem = bytes(field("mem_limit"));
+  if (!(mem >= 256 * 1024 ** 2 && mem <= 1024 ** 3)) problems.push("compose mem_limit must be between 256m and 1g on the shared 4 GB host");
+  if (bytes(field("memswap_limit")) !== mem) problems.push("compose memswap_limit must equal mem_limit; no swap past the memory bound");
+  const cpus = Number(field("cpus"));
+  if (!(cpus > 0 && cpus <= 1)) problems.push("compose cpus must be above 0 and at most 1.0 on the shared 2 vCPU host");
+  const pids = Number(field("pids_limit"));
+  if (!(Number.isInteger(pids) && pids >= 32 && pids <= 512)) problems.push("compose pids_limit must be between 32 and 512");
+  // Bare tmpfs defaults to half the host RAM, executable, and
+  // counts toward memory. Cap the size and shut the other doors.
+  const tmpfs = compose.match(/tmpfs:[\s\S]*?-\s*\/tmp(?::([^\s]+))?/);
+  const tmpOpts = (tmpfs?.[1] || "").split(",");
+  const tmpSize = bytes(tmpOpts.find((o) => o.startsWith("size="))?.slice(5));
+  if (!tmpfs || !["noexec", "nosuid", "nodev"].every((o) => tmpOpts.includes(o))
+      || !(tmpSize > 0 && tmpSize <= 64 * 1024 ** 2)) {
+    problems.push("compose tmpfs /tmp must be noexec,nosuid,nodev with size at most 64m");
+  }
   if (!/cap_drop:[\s\S]*?-\s*ALL\b/.test(compose)) problems.push("compose must drop all Linux capabilities");
   if (!/no-new-privileges:true/.test(compose)) problems.push("compose must set no-new-privileges");
   if (!/max-size:\s*["']?[1-9][0-9]*[kmg]["']?/i.test(compose) || !/max-file:\s*["']?[1-9]/.test(compose)) problems.push("compose logs must rotate with max-size and max-file");
@@ -67,6 +92,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     dockerignore: read(".dockerignore"),
     manifest,
   });
-  console.log(r.ok ? "deploy config ok: non-root, staging, volume, healthcheck, no public admin, no secret values" : r.problems.join("\n"));
+  console.log(r.ok ? "deploy config ok: non-root, staging, volume, healthcheck, bounded resources, no public admin, no secret values" : r.problems.join("\n"));
   process.exit(r.ok ? 0 : 1);
 }

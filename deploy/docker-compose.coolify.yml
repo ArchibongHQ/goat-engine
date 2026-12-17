@@ -12,9 +12,21 @@ services:
     # App drains in-flight requests for up to 8s on SIGTERM;
     # grace must cover that or Docker hard-kills mid-request.
     stop_grace_period: 15s
+    # One shared 2 vCPU, 4 GB host for every project, Coolify
+    # included: this container gets at most half the CPU and an
+    # eighth of the RAM, no swap past that, and a process cap.
+    # Localhost RSS sits near 80 MB, so 512m is headroom, not a
+    # squeeze. A leak OOMs this container, never the neighbours.
+    mem_limit: "512m"
+    memswap_limit: "512m"
+    cpus: "1.0"
+    pids_limit: 256
     read_only: true
     tmpfs:
-      - /tmp
+      # Default tmpfs size is half the host RAM and counts toward
+      # memory; cap it and keep it non-executable, no setuid,
+      # no devices.
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     cap_drop:
       - ALL
     security_opt:
