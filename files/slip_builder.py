@@ -5791,6 +5791,10 @@ LEG_FIELDS = (
     # Audit live (14 Dec 2026): lower-bound ranking input + ladder
     # rung ride on the leg so slip order is auditable from slips.json.
     "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    # lb_basis names the lb_ev basis (push included, issue 454);
+    # dropping it failed R31 on every shipped push leg and
+    # double-counted push in the clean gate (17 Dec 2026).
+    "lb_sd", "lb_shrink_weight", "lb_basis",
     "cal_rung", "cal_family_n", "cal_applied",
     # Slice 6: direction classification + market-shrunk printed
     # claim ride on the leg so caps/claims audit from slips.json.

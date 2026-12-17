@@ -1,6 +1,7 @@
 # Directive Register — GOAT AI board, labels, slips, scoring
 
-Consolidated 12 Dec 2026 (Peter, option A); C-plus amendment 12 Dec 2026 16:18 WAT (Peter approved penalty ranking + story assignment fix): every fixture analysed, story selector assigns, negative EV never blocks analysis/assignment/slips.
+Consolidated 12 Dec 2026 (Peter, option A); C-plus amendment 12 Dec 2026 16:18 WAT (Peter approved penalty ranking + story assignment fix): every fixture analysed, story selector assigns, negative EV never blocks analysis/assignment, and blocks slips only
+through the clean-slip floor below (15/16 Dec 2026).
 This file is the one place where directive precedence is stated.
 When two rules appear to conflict, the higher number below wins;
 the lower rule still applies everywhere it does not conflict.
@@ -15,9 +16,15 @@ All times WAT (Africa/Lagos).
 Every fixture is analysed and the story selector assigns its bet
 market (story pick, else story-aligned fall-through). Negative EV,
 value edge, confidence, data-thin, story labels, evidence delta and
-raw edge never prevent analysis, assignment, or making the slips:
-they are printed labels and ranking penalties only. Slips fill up
-from all assigned selections, penalty-ranked cleanest-first.
+raw edge never prevent analysis or assignment: they are printed
+labels and ranking penalties, except the clean-slip floor (Peter,
+15 Dec 2026; floor 16 Dec 09:15 WAT, PR #445): a clean slip leg
+needs push-corrected lb_ev at least -0.218 (`leg_parity.clean_lb_ok`);
+below that, Lottery-only labelled, with the already-booked
+Overnight record as the one other label-only exception. No point-EV
+requirement sits in the clean test. Slips fill penalty-ranked
+cleanest-first from admitted selections. Full reconciliation:
+`docs/audit-reconciliation-2026-12-16.md` (issue 459).
 Headline scoring is slip legs as shipped with clean/labelled split
 printed; board-only labelled selections are scored separately.
 
@@ -58,8 +65,9 @@ truthfully on board and slip legs.
 
 ### 4. Slips fill from all assigned selections
 
-Every assigned SELECTION may make slips (Under-direction and
-cut-family product definitions excepted). Penalty ranking
+Every assigned SELECTION may make slips (Under-direction, GG-No and
+cut-family product definitions excepted, and clean slips take only
+legs inside the -0.218 floor above). Penalty ranking
 cleanest-first fills each category to its max/band: Top 5 = 5,
 family/defensible = 10, Lottery/NONSENIOR/Overnight = 40 quota/max,
 band slips accumulate into [3,4) / [100,200) / [1000,2000) /
@@ -185,3 +193,18 @@ the pivot and the original GG-No recorded. Half GG/NG mixed outcomes
 merge_main, goat_merge, build_feeling_lucky, verify_board,
 validate_board, safety_gates and the booking bind in
 book_slips_api (drop reason `gg_no_banned`).
+
+## Audit reconciliation (issue 459, 16 Dec 2026)
+
+- Clean-slip floor as above: push-corrected lb_ev >= -0.218,
+  `leg_parity.clean_lb_ok`, PR #445. This is the resolved rule; the
+  unqualified C-plus slip text is superseded at slip membership only.
+- Calibration: live map is F7 interim fitted (`F7_INTERIM_BANDS`,
+  `F7_INTERIM_ENABLED = True` in `goat_scoring.py`); the old 9 to 33
+  point band table is superseded for live picks, diagnostics only.
+- Kickoff buffer: 30-minute kickoff buffer in the delivered-board
+  booker (`KICKOFF_BUFFER_MIN = 30`); older 10-minute text is
+  superseded for the main board.
+- GG-No banned like Under, only GG-Yes whitelisted (section above).
+- Dated record: `docs/audit-reconciliation-2026-12-16.md`. The
+  daily-runs rules copy syncs from it after merge, with the code.

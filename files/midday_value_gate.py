@@ -66,10 +66,14 @@ p_win. That is correct for pick legs, which is every DNB leg in
 practice; a non-pick DNB leg would borrow the pick's p_win. If such
 a leg ever appears, fix (e)'s rule should be extended to p_win too.
 
-Market matching is exact, like the booker: market id + specifier must
-match, outcome desc must match. A matched market whose outcome is absent
-= market no longer offered = DROP. An event absent from midday_odds.json
-= not yet fetched = PENDING, never a drop.
+Market matching is the Oracle booking identity (16 Dec 2026): exact
+market name + specifier + outcome, never market_id. SportyBet
+reassigns ids between analysis and booking (Handicap analysed under
+id 14/20, live under id 16, same name/specifier/outcome); matching on
+id DROPped three delivered legs whose product was still offered.
+Two exact triples is ambiguous: PENDING, never a guess. No exact
+triple = market no longer offered = DROP. An event absent from
+midday_odds.json = not yet fetched = PENDING, never a drop.
 
 This module is pure logic plus a thin CLI: gate_board() takes loaded
 data structures and returns the gate + flags dicts; main() reads a run
@@ -201,10 +205,11 @@ def dc_implied_from_1x2(prob_map, outcome, source_market="83"):
 
 
 def leg_is_pick(leg, verdict):
-    """True when the leg is the verdict's pick: same market_id,
-    specifier and outcome."""
+    """True when the leg is the verdict's pick: same market name,
+    specifier and outcome (Oracle identity, never market_id)."""
     return (
-        str(leg.get("market_id")) == str(verdict.get("market_id"))
+        str(leg.get("market") or "") == str(verdict.get("market") or "")
+        and bool(leg.get("market"))
         and norm_spec(leg.get("specifier")) == norm_spec(verdict.get("specifier"))
         and leg.get("outcome") == verdict.get("outcome")
     )
@@ -322,17 +327,28 @@ def gate_leg(leg, verdict, live_event, news_invalidates, morning_prob,
         row.update({"status": "no_live_odds_yet",
                     "bind": "not_fetched", "action": "pending"})
         return row
-    market = None
-    for m in live_event.get("markets") or []:
-        if str(m.get("id")) == leg["market_id"] and norm_spec(m.get("specifier")) == leg["specifier"]:
-            market = m
-            break
-    if market is None:
+    exact = [m for m in live_event.get("markets") or []
+             if isinstance(m, dict)
+             and str(m.get("name") or "") == str(leg.get("market") or "")
+             and bool(leg.get("market"))
+             and norm_spec(m.get("specifier")) == leg["specifier"]
+             and leg["outcome"] in (m.get("outcomes") or {})]
+    if len(exact) > 1:
+        row.update({"status": "ambiguous_exact_triple",
+                    "bind": "ambiguous_exact_triple", "action": "pending"})
+        return row
+    if not exact:
         row.update({"status": "market_no_longer_offered",
                     "bind": "no_market", "action": "DROP"})
         return row
+    market = exact[0]
+    row["bind"] = "exact_triple"
+    row["bound_market_id"] = str(market.get("id")) \
+        if market.get("id") is not None else None
+    if row["bound_market_id"] != leg.get("market_id"):
+        row["market_id_corrected_from"] = leg.get("market_id")
     outs = market.get("outcomes") or {}
-    if leg["outcome"] not in outs or outs.get(leg["outcome"]) is None:
+    if outs.get(leg["outcome"]) is None:
         row.update({"status": "market_no_longer_offered",
                     "bind": "no_outcome", "action": "DROP"})
         return row

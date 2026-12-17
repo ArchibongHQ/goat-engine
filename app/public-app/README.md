@@ -13,7 +13,8 @@ Frankfurt with Coolify or Dokploy, after the rebrand name is chosen.
 cd app/public-app
 node server.mjs                              # http://127.0.0.1:8788
 GOAT_LOCAL_DB=/tmp/goat-beta-db.json node server.mjs   # persistent local db
-node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
+node --test --test-concurrency=1 test/*.test.mjs
+node e2e-localhost.mjs                             # Peter e2e path, BASE_URL env
 ```
 
 ## Beta ready locally
@@ -40,13 +41,23 @@ node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
-  board feed, Feeling Lucky placeholder, history, settings, help, and
+  board feed (real bundle, tier-gated, codes withheld on Free Trial),
+  Feeling Lucky WhatsApp-only state, history, settings, help, and
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
 - Chat: billing checked before AI; entitled tier drives the delay
   (Free Trial none, JJC 60s, Obong Owo 10s, Odogwu instant). Model
-  answers plug in with the Gemini key at deploy.
+  answers come from Gemini. Locally, set `GEMINI_HELPER_PATH` to the
+  Secure Vault helper script: chat runs it as
+  `python3 <helper> chat <model> <prompt>` and parses its one JSON
+  line, `{status, model, text, error}`. The credential stays in the
+  vault; this process never holds a raw key. A vendor client error
+  (for example 400, key not valid) returns `aiMode: vendor-error`
+  with `aiStatus` and `aiError`, never a placeholder and never a
+  masked fallback. DeepSeek remains the fallback for vendor-side
+  failures only, with personal data stripped. With neither helper
+  nor key configured, chat stays a labelled local placeholder.
 - Board-chat call site: `server.mjs` imports the board-chat local
   entry (`app/board-chat/src/local-entry.js`) behind the
   `GOAT_BOARD_CHAT_ENABLED` config flag, default off. Flag off, the

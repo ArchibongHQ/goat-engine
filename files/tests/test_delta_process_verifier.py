@@ -87,7 +87,9 @@ class TestMiddayInformationOnlyDrops(unittest.TestCase):
            "outcome": "Over 2.5", "market": "Over/Under",
            "kickoff_wat": "2026-12-14T20:00:00+01:00",
            "analysed_odds": 2.0, "raw_prob": 70.0, "raw_edge": 10.0}
-    LIVE = {"markets": [{"id": "18", "specifier": "total=2.5",
+    # Test-change-reason: Oracle identity needs the market name.
+    LIVE = {"markets": [{"id": "18", "name": "Over/Under",
+                         "specifier": "total=2.5",
                          "outcomes": {"Over 2.5": 1.4,
                                       "Under 2.5": 3.0}}]}
 

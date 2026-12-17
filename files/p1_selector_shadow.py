@@ -105,8 +105,9 @@ def score_candidate(cand, z=1.0, shrink_k=50.0, thin_penalty=0.03):
     else:
         w, p_shrunk = 1.0, p
     sd = cand.get("sd")
+    # Issue 454: sd from chance, same as leg_parity.compute_lb.
     sd = (float(sd) / 100.0 if sd is not None and float(sd) > 1 else
-          float(sd)) if sd is not None else math.sqrt(p_shrunk * (1 - p_shrunk) / 30.0)
+          float(sd)) if sd is not None else math.sqrt(p * (1 - p) / 30.0)
     lb = max(0.0, p_shrunk - z * sd)
     odds = cand.get("odds")
     thin = bool(cand.get("thin")) or (
@@ -117,8 +118,13 @@ def score_candidate(cand, z=1.0, shrink_k=50.0, thin_penalty=0.03):
         "chance": round(p, 4), "market_prob": market,
         "shrink_weight": round(w, 4), "chance_shrunk": round(p_shrunk, 4),
         "sd": round(sd, 4), "z": z, "chance_lb": round(lb, 4),
-        "ev_point": round(p_shrunk * float(odds) - 1, 4) if odds else None,
-        "ev_lb": round(lb * float(odds) - 1, 4) if odds else None,
+        "ev_point": round(p_shrunk * float(odds)
+                          + (_prob(cand.get("p_push")) or 0.0) - 1, 4)
+        if odds else None,
+        # Push included (issue 454), same basis as ev_value.
+        "ev_lb": round(lb * float(odds)
+                       + (_prob(cand.get("p_push")) or 0.0) - 1, 4)
+        if odds else None,
         "thin": thin, "thin_penalty": thin_penalty if thin else 0.0,
         "rank_score": round(lb - (thin_penalty if thin else 0.0), 4),
         "under_direction": is_under_direction(cand),

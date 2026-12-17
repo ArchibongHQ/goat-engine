@@ -47,6 +47,7 @@ paths = [
   "README.md",
   "AGENT-QA.md",
   "docs/local-ci-gate.md",
+  "docs/audit-reconciliation-2026-12-16.md",
   "app/web-home/SPENDA-PASS.md",
   ".github/pull_request_template.md",
   ".qa/templates",

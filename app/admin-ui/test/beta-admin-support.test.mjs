@@ -80,7 +80,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: operator,
-      body: { userId: 'seed-user', endsAt: '2026-12-17T00:00:00.000Z', reason: 'seed exclusion' },
+      body: { userId: 'seed-user', endsAt: new Date(Date.now() + 7 * 864e5).toISOString(), reason: 'seed exclusion' },
     });
     assert.equal(excl.status, 201, JSON.stringify(excl.body));
     for (const route of ROUTES) {
