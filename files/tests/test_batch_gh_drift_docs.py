@@ -98,7 +98,7 @@ class TestGeneratedTables(unittest.TestCase):
         self.assertEqual(len(whitelist) + len(cut), 22)
         config = gdt.slip_categories()
         # 14 since Goal Rush joined the approved slips (4596f8b).
-        self.assertEqual(len(config["approved_slips"]), 14)
+        self.assertEqual(len(config["approved_slips"]), 16)
         text = gdt.render(today="2026-12-11")
         self.assertIn("22 keys", text)
         self.assertIn("[20000, 30000)", text)

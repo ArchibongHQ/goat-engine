@@ -46,7 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import goals_rich as gr  # noqa: E402
 
-PRIORITY_SLIPS = ("three_odds", "goal_rush")
+PRIORITY_SLIPS = ("steady_2", "goal_rush", "three_odds")
 
 # Shipped slips.json uses display names, and a shortfall slip is
 # renamed to its achieved odds (2.71 odds is three_odds). Without
@@ -63,12 +63,20 @@ _DISPLAY_NAMES = {
     "halves 10": "halves_10", "corners 10": "corners_10",
     "xg 10": "xg_10", "nonsenior": "nonsenior",
     "overnight": "overnight",
+    "steady 2": "steady_2", "steady 5": "steady_5",
+    "bold 10": "bold_10", "bold 20": "bold_20",
+    "long 50": "long_50", "long 100+": "long_100",
+    "value picks": "value_picks", "banker treble": "banker_treble",
+    "clean sheet": "clean_sheet",
 }
 
 
 def canonical_category(name):
     """Category id for a slip name or display name."""
     key = str(name or "").strip().lower()
+    # Achieved renames: "Steady 5 (achieved 2.25 odds)",
+    # "Corners 10 (4 legs)" resolve to their category.
+    key = key.split(" (")[0].strip()
     if key in _DISPLAY_NAMES:
         return _DISPLAY_NAMES[key]
     if key.endswith(" odds"):

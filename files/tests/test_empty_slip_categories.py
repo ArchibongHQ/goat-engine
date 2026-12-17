@@ -105,8 +105,14 @@ def family_board(n=14):
             # since 14 Dec 2026, so an incoherent raw 70.0 at
             # implied 69.0 would shrink below the both_halves line.
             "halves": {"best_line": line(
-                "2nd Half - Double Chance", "85", "Home or Draw",
-                odds=1.80, edge=8.5 - i * 0.1, raw_prob=97.0)},
+                "1st Half - Over/Under", "60", "Over 0.5",
+                odds=1.45, edge=8.5 - i * 0.1, specifier="total=0.5")},
+            "totals": {"best_line": line(
+                "Over/Under", "18", "Over 2.5", odds=1.80,
+                edge=8.8 - i * 0.1, specifier="total=2.5")},
+            "clean_sheet": {"best_line": line(
+                "Home Team Clean Sheet", "104", "Yes", odds=1.90,
+                edge=7.5 - i * 0.1)},
             "both_halves": {"best_line": line(
                 "Both Halves Under X.5", "59", "No", odds=1.55,
                 edge=3.0, specifier="total=1.5")},
@@ -176,20 +182,22 @@ class TestFamilyPools(unittest.TestCase):
 
     def test_family_categories_fill_from_best_lines(self):
         out = build(family_board())
-        for name, market in (("corners_10", "Corners - Over/Under"),
-                             ("match_result_10", "1X2"),
-                             ("halves_10", "2nd Half - Double Chance")):
+        for name, market, want in (
+                ("corners_10", "Corners - Over/Under", 10),
+                ("goal_rush", "Over/Under", 8),
+                ("clean_sheet", "Home Team Clean Sheet", 5),
+                ("halves_10", "1st Half - Over/Under", 10)):
             legs = out[name]["legs"]
-            self.assertEqual(len(legs), 10, name)
+            self.assertEqual(len(legs), want, name)
             self.assertTrue(all(l["market"] == market for l in legs), name)
-            self.assertEqual(len({l["eventId"] for l in legs}), 10, name)
+            self.assertEqual(len({l["eventId"] for l in legs}), want, name)
             for l in legs:
                 self.assertEqual(l["bookAs"]["market_id"], l["market_id"])
                 self.assertEqual(l["bookAs"]["market_name"], l["market"])
                 self.assertEqual(l["bookAs"]["specifier"], l["specifier"])
                 self.assertEqual(l["bookAs"]["selection_desc"], l["outcome"])
                 self.assertTrue(l["sourced_from"].startswith(
-                    "family_best_line:"), l)
+                    "family_"), l)
 
     def test_no_under_candidate_and_hard_fixture_labelled_in(self):
         vs = family_board(12)
@@ -216,72 +224,37 @@ class TestFamilyPools(unittest.TestCase):
         vs[10].update(market="Corners - Over/Under", outcome="Over 9.5",
                       market_family="corners", market_id="900100",
                       specifier="total=9.5", value_edge=50.0,
-                      confidence=75.0, raw_prob=75.0)
+                      confidence=92.0, c_hat=92.0, raw_prob=92.0,
+                      ev_value=38.0)
         vs[10]["bookAs"] = {"market_id": "900100",
                             "market_name": "Corners - Over/Under",
                             "specifier": "total=9.5",
                             "selection_desc": "Over 9.5"}
-        out = build(vs)
-        legs = out["corners_10"]["legs"]
-        self.assertEqual(legs[0]["eventId"], vs[10]["eventId"])
-        self.assertEqual(legs[0]["outcome"], "Over 9.5")
-        self.assertEqual(
-            [l["eventId"] for l in legs].count(vs[10]["eventId"]), 1)
+        # Candidate mechanism: the final selection is in the family
+        # pool once. On the built board the overlap cap may move it
+        # to earlier slips, so assert the pool, not the final slip.
+        cfg_ = cfg()
+        eligible, _ = slip_builder.eligible_legs(
+            [slip_builder.haircut_copy(v) for v in vs], cfg_)
+        cat = next(c for c in cfg_["categories"]
+                   if c["name"] == "corners_10")
+        pool, _counts = slip_builder._family_candidates(
+            cat, eligible, vs, cfg_)
+        mine = [l for l in pool if l["eventId"] == vs[10]["eventId"]]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["outcome"], "Over 9.5")
 
 
-class TestTwentyThousand(unittest.TestCase):
+class TestLong100(unittest.TestCase):
     def test_reaches_target_distinct_from_lottery(self):
         vs = [mk(i, edge=30.0 - i * 0.1, odds=1.60) for i in range(45)]
         out = build(vs)
-        legs = out["twenty_thousand_odds"]["legs"]
-        # Band [20000,30000): 1.60^21=19342.81, the next leg
-        # would reach 30948 >= ceiling, and every remaining leg is
-        # also 1.60, so no band fit exists — ship closest below
-        # the floor with the band reason, never over the ceiling.
-        self.assertLess(out["twenty_thousand_odds"]["combined_odds"],
-                        30000.0)
-        self.assertAlmostEqual(out["twenty_thousand_odds"]
-                               ["combined_odds"], 19342.81, places=1)
-        self.assertIn("band ceiling",
-                      out["twenty_thousand_odds"]["shortfall"])
-        self.assertLessEqual(len(legs), 40)
+        legs = out["long_100"]["legs"]
+        self.assertGreaterEqual(out["long_100"]["combined_odds"], 100.0)
+        self.assertLessEqual(len(legs), 30)
         self.assertNotEqual(
             {l["eventId"] for l in legs},
             {l["eventId"] for l in out["lottery_ticket"]["legs"]})
-
-    def test_identical_to_lottery_is_swapped_distinct(self):
-        # 41 legs: edge order = index order. Lottery takes 0..39.
-        # 20k accumulate in edge order reaches target only at leg 40,
-        # i.e. the identical set; leg 41 must be swapped in.
-        vs = []
-        for i in range(41):
-            odds = 1.30 if i < 40 else 1.60
-            v = mk(i, edge=50.0 - i, odds=odds)
-            # Doctrine EV ranking: confidence falls with index so
-            # lower-bound-EV order = edge order = index order.
-            v["confidence"] = 90.0 - i * 0.5 if i < 40 else 55.0
-            v["c_hat"] = v["confidence"]
-            # Stamped lb_ev stays positive and falls with index:
-            # twenty_thousand_odds is a clean slip (15 Dec 2026),
-            # so a negative leg would be excluded before the
-            # distinctness swap this test proves.
-            v["lb_ev"] = 0.40 - i * 0.005
-            v["raw_prob"] = v["confidence"]
-            vs.append(v)
-        # tune odds so target is first reached at leg 40
-        for v in vs[:40]:
-            v["odds"] = 1.285
-        self.assertLess(1.285 ** 39, 20000)
-        self.assertGreaterEqual(1.285 ** 40, 20000)
-        out = build(vs)
-        legs = out["twenty_thousand_odds"]["legs"]
-        self.assertTrue(legs)
-        self.assertNotEqual(
-            {l["eventId"] for l in legs},
-            {l["eventId"] for l in out["lottery_ticket"]["legs"]})
-        self.assertIn(vs[40]["eventId"], [l["eventId"] for l in legs])
-        self.assertTrue(any("identical" in n.lower()
-                            for n in out["twenty_thousand_odds"]["notes"]))
 
 
 class TestNonSeniorAndEmptyReasons(unittest.TestCase):
@@ -297,7 +270,7 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         out = build(vs)
         ns = [l["eventId"] for l in out["nonsenior"]["legs"]]
         self.assertEqual(set(ns), {vs[12]["eventId"], vs[13]["eventId"]})
-        for name in ("defensible_10", "corners_10", "match_result_10",
+        for name in ("value_picks", "corners_10", "goal_rush",
                      "lottery_ticket"):
             self.assertNotIn(vs[12]["eventId"],
                              [l["eventId"] for l in out[name]["legs"]],
@@ -308,7 +281,7 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         for v in vs:
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
-        self.assertEqual(len(out), 14)  # +Goal Rush Peter 13 Dec
+        self.assertEqual(len(out), 16)  # strategy slips 17 Dec
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)

@@ -68,10 +68,15 @@ LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
 # new slip cannot become label-only by omission.
 LABEL_ONLY_CATEGORIES = frozenset({"lottery_ticket", "overnight"})
 CLEAN_CATEGORIES = frozenset({
-    "three_odds", "goal_rush", "top_5", "hundred_odds",
-    "thousand_odds", "twenty_thousand_odds", "defensible_10",
-    "match_result_10", "halves_10", "corners_10", "xg_10",
-    "nonsenior"})
+    # Strategy slips, 17 Dec 2026 (12 categories, clean floor).
+    "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
+    "long_100", "goal_rush", "corners_10", "halves_10",
+    "value_picks", "banker_treble", "clean_sheet",
+    # Shadow slips stay clean; retired names stay listed so
+    # historical boards are judged by the same floor.
+    "xg_10", "nonsenior",
+    "three_odds", "top_5", "hundred_odds", "thousand_odds",
+    "twenty_thousand_odds", "defensible_10", "match_result_10"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
 EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
 

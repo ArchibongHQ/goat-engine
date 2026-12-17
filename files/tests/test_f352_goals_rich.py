@@ -159,14 +159,17 @@ class TestSlipBuilderShadow(unittest.TestCase):
         # Peter 13 Dec: live config promotes three_odds/goal_rush only;
         # explicit shadow=False in a test means promote top_5 too.
         cfg["global"]["goals_rich"]["promoted_categories"] = (
-            [] if shadow else ["three_odds", "goal_rush", "top_5"])
+            [] if shadow else ["goal_rush", "value_picks"])
+        cfg["global"]["goals_rich"]["weights"] = {
+            "goal_rush": {"A": 1.5, "B": 0.75},
+            "value_picks": {"A": 1.0, "B": 0.5}}
         return cfg
 
     def pool(self):
         # Eredivisie leg just behind on edge; bonus would lift it in.
         legs = [leg("a%d" % i, "Ligue 1", edge=6.0 - i * 0.1)
-                for i in range(5)]
-        legs.append(leg("gr", "Eredivisie", edge=5.55))
+                for i in range(6)]
+        legs.append(leg("gr", "Eredivisie", edge=5.45))
         return legs
 
     def test_config_shadow_default_on(self):
@@ -176,13 +179,12 @@ class TestSlipBuilderShadow(unittest.TestCase):
         g = cfg["global"]["goals_rich"]
         self.assertTrue(g["enabled"])
         self.assertFalse(g["shadow"])
-        self.assertEqual(g["promoted_categories"],
-                         ["three_odds", "goal_rush"])
+        self.assertEqual(g["promoted_categories"], ["goal_rush"])
         self.assertFalse(g["kill_switch"])
 
     def test_shadow_does_not_change_shipped_top5(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "top_5"][0]
+               if c["name"] == "value_picks"][0]
         legs, _q, _s, notes = sb._build_top_n(cat, self.pool(),
                                               self.cfg(shadow=True))
         self.assertNotIn("gr", [v["eventId"] for v in legs])
@@ -190,7 +192,7 @@ class TestSlipBuilderShadow(unittest.TestCase):
 
     def test_promoted_mode_bonus_lifts_and_annotates(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "top_5"][0]
+               if c["name"] == "value_picks"][0]
         legs, _q, _s, _n = sb._build_top_n(cat, self.pool(),
                                            self.cfg(shadow=False))
         ids = [v["eventId"] for v in legs]
@@ -204,14 +206,14 @@ class TestSlipBuilderShadow(unittest.TestCase):
 
     def test_kill_switch_restores_ranking(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "top_5"][0]
+               if c["name"] == "value_picks"][0]
         legs, _q, _s, _n = sb._build_top_n(
             cat, self.pool(), self.cfg(shadow=False, kill=True))
         self.assertNotIn("gr", [v["eventId"] for v in legs])
 
     def test_deterministic_replay(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "top_5"][0]
+               if c["name"] == "value_picks"][0]
         a, *_ = sb._build_top_n(cat, self.pool(), self.cfg(shadow=False))
         b, *_ = sb._build_top_n(cat, self.pool(), self.cfg(shadow=False))
         self.assertEqual([v["eventId"] for v in a],
