@@ -11,6 +11,7 @@ import { createConversionService, createQuotaLedger } from '../conversion/src/se
 import { BOOKMAKER_WALL } from '../board-product/src/index.js';
 import { createFanOutJobs, wallHealth, PROVEN_WORDING } from '../conversion/src/spike.js';
 import { trackSlip } from './live-tracking.mjs';
+import { createTrackingAlerts } from './tracking-alerts.mjs';
 
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
@@ -134,13 +135,14 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
       homeGoals: r.homeGoals, awayGoals: r.awayGoals,
       minute: Number.isInteger(r.minute) && r.minute >= 0 && r.minute <= 130 ? r.minute : null,
       sourceUrl: source.href, observedAt: new Date(seen).toISOString(),
-      ageSeconds, stale: ageSeconds > 180,
+      ageSeconds, stale: ageSeconds > 180, finished: r.finished === true,
     });
   }
   return { scores, dropped };
 }
 
-export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null }) {
+export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null, trackingSender = null }) {
+  const trackingAlerts = createTrackingAlerts({ db, now, provider: liveScoreProvider, sender: trackingSender });
   for (const key of ['trials', 'referrals', 'founding', 'supportThreads', 'guestConversions']) {
     db.data[key] = db.data[key] || [];
   }
@@ -368,6 +370,13 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const r = await trackSlip(legs, { provider: liveScoreProvider });
       return { ok: true, ...r };
     },
+    // CP-11: watch supplied legs and raise kick-off, goal, cut,
+    // stale and full-time alerts from sourced score changes. No
+    // sender wired means alerts are stored as not sent.
+    trackingWatch(userId, body) { return trackingAlerts.watch(userId, body); },
+    trackingWatches(userId) { return trackingAlerts.list(userId); },
+    trackingUnwatch(userId, id) { return trackingAlerts.unwatch(userId, id); },
+    trackingPoll(userId) { return trackingAlerts.poll(userId); },
     // Promise 18 as a pollable job. One quota charge, partial
     // directions visible while it runs, Betway stays link only.
     startFanOutJob(userId, tier, body = {}) {

@@ -817,7 +817,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'
         || path === '/api/convert/fan-out' || path === '/api/convert/fan-out/job'
-        || path === '/api/live-scores/track') {
+        || path === '/api/live-scores/track'
+        || path.startsWith('/api/live-scores/watch')
+        || path === '/api/live-scores/unwatch' || path === '/api/live-scores/poll') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         if (path === '/api/trial' && req.method === 'GET') return json(res, 200, product.trialStatus(user.id));
@@ -827,6 +829,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const r = product.fanOutJob(user.id, url.searchParams.get('id') || '');
           return json(res, r.ok ? 200 : 404, r);
         }
+        if (path === '/api/live-scores/watches' && req.method === 'GET')
+          return json(res, 200, product.trackingWatches(user.id));
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (path === '/api/trial/start' && req.method === 'POST') {
           const r = product.startTrial(user.id);
@@ -843,6 +847,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/live-scores/track' && req.method === 'POST') {
           const r = await product.liveScoresTracked(body.legs);
+          return json(res, 200, r);
+        }
+        // CP-11: tracking alerts on supplied legs, own watches only.
+        if (path === '/api/live-scores/watch' && req.method === 'POST') {
+          const extra = unknownFields(body, ['legs', 'channels', 'code']);
+          if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
+          const r = product.trackingWatch(user.id, body);
+          return json(res, r.ok ? 201 : 422, r);
+        }
+        if (path === '/api/live-scores/unwatch' && req.method === 'POST') {
+          const r = product.trackingUnwatch(user.id, String(body.id || ''));
+          return json(res, r.ok ? 200 : 404, r);
+        }
+        if (path === '/api/live-scores/poll' && req.method === 'POST') {
+          const r = await product.trackingPoll(user.id);
           return json(res, 200, r);
         }
         if (path === '/api/convert/fan-out/job' && req.method === 'POST') {
