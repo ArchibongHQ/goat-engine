@@ -178,8 +178,8 @@ export const TOOLS = {
       // only come from the signed bundle, never from model text.
       const m = request.toLowerCase().match(/(\d+)\s*(?:legs?|folds?)/);
       const want = Math.min(m ? Number(m[1]) : maxLegs, 50);
-      const family = /goal|over|btts/.test(request.toLowerCase()) ? ["Over 2.5", "BTTS"] : null;
-      const pool = fenceLegs(ctx.bundleLegs, ctx).filter((l) => !family || family.includes(l.market));
+      const family = /goal|over|btts/.test(request.toLowerCase()) ? /^(over|btts)/i : null;
+      const pool = fenceLegs(ctx.bundleLegs, ctx).filter((l) => !family || family.test(l.market));
       if (!pool.length) return { status: "no-match", legs: [], label: "No bundle legs match that request. Nothing was invented." };
       const legs = [...pool].sort((a, b) => (b.lbEv ?? 0) - (a.lbEv ?? 0)).slice(0, want);
       return { status: legs.length < want ? "short" : "built", ...slip(legs), source: "bundle-only" };

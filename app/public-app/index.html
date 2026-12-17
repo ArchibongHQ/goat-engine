@@ -107,7 +107,16 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <section id="chat"><h2>Chat</h2>
 <p><small>Free Trial no chat. JJC 60 second delay. Ọbọñg Owo 10 seconds. Òdógwú instant. Billing is checked before any AI call.</small></p>
 <div class="card"><textarea id="msg" rows="3" placeholder="Ask about a fixture, convert a code, book a code"></textarea>
-<button onclick="sendChat()">Send</button><pre id="chatOut"></pre></div></section>
+<button onclick="sendChat()">Send</button><pre id="chatOut"></pre></div>
+<div class="card"><h3>Ticket tools</h3>
+<p><small>Build, split and reshape tickets from today board picks only. Nothing is invented and no booking code is minted here. Import from X by screenshot or paste. No direct X integration at launch. Screenshot OCR is not wired on this page yet, so paste the slip text and confirm every leg.</small></p>
+<input id="ticketReq" placeholder="For example: give me a 2 leg goals ticket">
+<button onclick="buildTicket()">Build ticket</button>
+<textarea id="ticketPaste" rows="3" placeholder="Paste a slip, one leg per line, odds like @1.90"></textarea>
+<button onclick="importPaste()">Read pasted slip</button>
+<input id="ticketFixture" placeholder="Find a fixture, for example man utd">
+<button onclick="findFixture()">Find fixture</button>
+<pre id="ticketOut">Sign in with a paid plan first. Each ticket tool asks you to confirm before it runs.</pre></div></section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -192,5 +201,14 @@ $('chatOut').textContent='Queued. Your plan delay is '+Math.ceil(b.waitMs/1000)+
 const poll=async()=>{const s=await api('/api/chat/status?id='+b.jobId,{headers:authHeaders()});
 if(s.body.status==='answered'){$('chatOut').textContent=s.body.reply}else{setTimeout(poll,2000)}};
 setTimeout(poll,Math.min(b.waitMs+500,65000))}
+async function ticketRun(tool,args){const prev=await api('/api/ticket/preview',{method:'POST',headers:authHeaders(),body:JSON.stringify({tool,args})});
+if(prev.body.status!=='confirm-required'){$('ticketOut').textContent=prev.body.label||JSON.stringify(prev.body,null,2);return}
+if(!confirm('Run '+tool+'? One quota attempt is charged, including if it fails.')){$('ticketOut').textContent='Cancelled. Nothing was charged.';return}
+const r=await api('/api/ticket/execute',{method:'POST',headers:authHeaders(),body:JSON.stringify({tool,args:prev.body.groundedArgs,card:prev.body.card,idempotencyKey:'ui-'+Date.now()})});
+$('ticketOut').textContent=JSON.stringify(r.body.result||r.body,null,2)}
+async function buildTicket(){ticketRun('buildTicket',{request:$('ticketReq').value})}
+async function importPaste(){ticketRun('importSlip',{text:$('ticketPaste').value,source:'x-paste'})}
+async function findFixture(){const r=await api('/api/ticket/fixtures?q='+encodeURIComponent($('ticketFixture').value),{headers:authHeaders()});
+$('ticketOut').textContent=r.body.results&&r.body.results.length?r.body.results.map(f=>f.home+' v '+f.away+' ('+(f.league||'league not listed')+')').join('\n'):(r.body.label||'No match in today board.')}
 async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
 </script></body></html>

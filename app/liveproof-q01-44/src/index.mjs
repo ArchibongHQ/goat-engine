@@ -494,7 +494,11 @@ export class AliasFixtureLookup {
         similarity: Math.max(trigramSimilarity(q, f.home), trigramSimilarity(q, f.away)) }))
       .filter((f) => !query || f.similarity >= minSimilarity ||
         norm(f.home).includes(norm(q)) || norm(f.away).includes(norm(q)))
-      .sort((a, b) => b.similarity - a.similarity);
+      // Deterministic: equal similarity breaks by kickoff, then eventId,
+      // so the same query always returns the same order.
+      .sort((a, b) => b.similarity - a.similarity
+        || String(a.kickoff).localeCompare(String(b.kickoff))
+        || String(a.eventId).localeCompare(String(b.eventId)));
   }
 }
 
