@@ -379,7 +379,7 @@
     "nonsenior",
     "overnight"
    ],
-   "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery fills toward 40 fence-passing legs and stays labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382 \u2014 not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name.",
+   "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery fills toward 40 fence-passing legs and stays labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382, not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name.",
    "rule": "drop lowest-ranked legs until combined odds <= cap; never drop below 1 leg; counted in slip notes"
   },
   "dashboard": {
