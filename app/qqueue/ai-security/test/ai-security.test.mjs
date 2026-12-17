@@ -19,9 +19,16 @@ test("Q46 safe rendering escapes HTML and restricts links", () => {
   assert.ok(!html.includes("<script>"));
   assert.ok(html.includes("&lt;script&gt;"));
   assert.ok(html.includes("<strong>bold</strong>"));
-  assert.ok(html.includes('href="https://example.com/"'));
+  // Q46: arbitrary external host is label only, never a live anchor.
+  assert.ok(!html.includes('href="https://example.com/"'));
+  assert.ok(html.includes("ok"));
   assert.ok(!html.includes("javascript:"));
   assert.equal(S.sanitizeUrl("http://example.com"), null);
+  assert.equal(S.sanitizeUrl("https://evil.example"), null);
+  assert.equal(S.sanitizeUrl("https://usedefter.app/board", ["usedefter.app"]), "https://usedefter.app/board");
+  const own = S.renderSafeMarkdown("[board](/board) [x](https://evil.example)");
+  assert.ok(own.includes('href="/board"'));
+  assert.ok(!own.includes("evil.example"));
 });
 
 test("Q47 OWASP map covers LLM01 to LLM10 with controls", () => {

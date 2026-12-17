@@ -1,5 +1,6 @@
 // Builds an OpenAPI 3.1 shaped catalogue from the routes list (Q109).
-// Local placeholder: generated, never hand edited. Regenerate with npm run catalogue.
+// Generated, never hand edited. Regenerate with npm run catalogue.
+// Served behind admin auth at GET /api/openapi on the admin server (Q109).
 import { ROUTES } from "./routes.mjs";
 
 export function buildCatalogue(routes = ROUTES) {
@@ -23,7 +24,7 @@ export function buildCatalogue(routes = ROUTES) {
   }
   return {
     openapi: "3.1.0",
-    info: { title: "GOAT AI internal API catalogue (local placeholder)", version: "0.1.0" },
+    info: { title: "GOAT AI internal API catalogue", version: "0.1.0" },
     paths,
   };
 }

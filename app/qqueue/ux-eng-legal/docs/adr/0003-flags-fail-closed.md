@@ -1,5 +1,4 @@
-# ADR 0003 Flags fail closed
-Status: accepted locally. Context: stale flags cause mystery behaviour.
-Decision: owner and expiry mandatory, expired flags are off and audited.
-Consequences: someone must renew flags on purpose.
-Revisit trigger: flag count makes manual renewal painful.
+# Moved
+
+This record moved to `docs/adr/0005-flags-fail-closed.md` (ADR 0005) on 17 Dec 2026.
+One home for decisions: `docs/adr/README.md`. Pointer kept one release.

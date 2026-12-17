@@ -1,4 +1,4 @@
-# ADR 0006: Edge workers deferred, single host first
+# ADR 0008: Edge workers deferred, single host first
 
 Status: accepted locally, deploy gated. 17 Dec 2026 (WAT).
 Context: the beta audience is Nigeria plus diaspora. A single host

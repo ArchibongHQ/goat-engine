@@ -1,4 +1,4 @@
-# GOAT AI — continuous integration.
+# GOAT AI: continuous integration.
 #
 # Runs the same regression suite the team runs locally
 # (python3 files/tests/run_tests.py) on every push and pull request
@@ -21,15 +21,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Install dependencies
@@ -59,4 +62,9 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           tail -5 /tmp/suite.log
+          # Q104: any failure not recorded in files/tests/baseline.json
+          # is new and blocks, even if the suite exit code is masked.
+          python3 files/tests/baseline_gate.py /tmp/fails.txt
+          gate=$?
+          if [ $gate -ne 0 ]; then exit $gate; fi
           exit $rc

@@ -34,12 +34,27 @@ export function createQuotaLedger(initial = {}) {
   };
 }
 
-export function createConversionService({ mappingTable, registry, quotaLedger, sleeper, minDelayMs = 800 }) {
+// Q63 kill switches. Global switch stops every adapter; per-adapter
+// switch stops one bookmaker. Checked before any quota movement, so a
+// killed attempt is never charged. State is explicit, never inferred.
+export function createKillSwitches() {
+  let globalOff = false;
+  const off = new Set();
+  return {
+    setGlobal(v) { globalOff = Boolean(v); },
+    setAdapter(name, v) { v ? off.add(name) : off.delete(name); },
+    isOff(name) { return globalOff || off.has(name); },
+    snapshot() { return { globalOff, adaptersOff: [...off].sort() }; },
+  };
+}
+
+export function createConversionService({ mappingTable, registry, quotaLedger, sleeper, minDelayMs = 800, killSwitches = createKillSwitches() }) {
   if (!mappingTable || !registry || !quotaLedger) throw new Error('mappingTable, registry, quotaLedger required');
   const sleep = sleeper ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   if (!Number.isFinite(minDelayMs) || minDelayMs < 0) throw new Error('minDelayMs must be >= 0');
 
   return {
+    killSwitches,
     async convert(request) {
       const { userId, idempotencyKey, sourceBookmaker, targetBookmaker, authMode, legs } = request ?? {};
       if (authMode !== 'logged-out') throw new Error('conversion is logged-out only');
@@ -48,6 +63,11 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
       }
       if (!userId || !idempotencyKey) throw new Error('userId and idempotencyKey required');
       if (!Array.isArray(legs) || legs.length === 0) throw new Error('at least one leg required');
+      if (killSwitches.isOff(targetBookmaker)) {
+        return { status: 'adapter-killed', quotaCharged: 0, code: null,
+          legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-killed'] })),
+          flags: ['adapter-killed'], killSwitches: killSwitches.snapshot() };
+      }
 
       const charge = quotaLedger.chargeAttempt(userId, idempotencyKey);
       if (charge === 'exhausted') {

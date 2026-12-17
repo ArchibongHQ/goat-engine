@@ -1,0 +1,6 @@
+{
+  "owner": "Peter Archibong (ArchibongHQ)",
+  "recorded": "2026-12-17",
+  "note": "Known engine-suite failures allowed to stay red while they burn down. Empty means the suite must be fully green: any failure is new and blocks. Add an entry only with owner and date; remove it the day the test passes.",
+  "knownFailures": []
+}

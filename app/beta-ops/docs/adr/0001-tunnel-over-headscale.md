@@ -1,10 +1,4 @@
-# ADR 0001: Cloudflare Tunnel plus Access for admin
+# Moved
 
-Status: accepted locally, deploy gated.
-Context: admin must never be public, no inbound ports on the host, solo
-operator, zero spend until launch gates.
-Decision: Cloudflare Tunnel plus Access in front of admin and origin.
-Headscale is the recorded fallback.
-Consequences: edge checklist Q72 applies, free plan limits must be
-verified at deploy, origin locked to the tunnel.
-Revisit trigger: tunnel or Access limits bite, or seat cost appears.
+This record moved to `docs/adr/0002-tunnel-over-headscale.md` (ADR 0002) on 17 Dec 2026.
+One home for decisions: `docs/adr/README.md`. Pointer kept one release.

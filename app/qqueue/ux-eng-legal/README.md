@@ -21,7 +21,7 @@ Q95 privacy sharing: src/sharing.mjs
 Q96 Telegram parity: src/telegram-parity.mjs
 Q97 one implementation: src/boundary.mjs
 Q98 odds alerts roadmap: src/odds-alerts.mjs
-Q99 ADRs: docs/adr/
+Q99 ADRs: repo docs/adr/ (records 0003 to 0007 came from here)
 Q100 definition of done: docs/definition-of-done.md
 Q101 trunk flow, Q102 task tracking: docs/trunk-flow.md
 Q103 money-path tests: src/engineering.mjs, test/engineering.test.mjs

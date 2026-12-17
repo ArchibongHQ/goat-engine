@@ -20,6 +20,7 @@ import { createFileStore } from '../payments/store.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
+import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -150,6 +151,26 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return res.end(page);
       }
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
+      // Q31: help articles published from the one support source.
+      if (path === '/api/help' && req.method === 'GET')
+        return json(res, 200, { articles: SUPPORT_ARTICLES, tags: SUPPORT_TAGS, reportProblem: '/api/support/report-problem' });
+      // Q117: accumulator variance explainer, linked from long-odds slips.
+      if (path === '/api/explainer/accumulator-variance' && req.method === 'GET')
+        return json(res, 200, { title: 'Why long accumulators rarely land',
+          body: 'Every added leg multiplies the odds and multiplies the chance of one leg spoiling the ticket. A 20-leg ticket at 1.20 per leg pays about 38 times, but each leg must land: at 80 percent per leg the whole ticket lands about 1 time in 87. Long odds feel close more often than they land. Stake only money you can afford to lose. 18+ only.',
+          scope: 'The assistant answers GOAT football picks, slips and plan questions only. Off-topic requests get a refusal with a suggested question.' });
+      // Q31: signed-in users report a problem. Anonymous callers get 401.
+      if (path === '/api/support/report-problem' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (!SUPPORT_TAGS.includes(body.tag)) return json(res, 422, { error: 'unknown_tag', tags: SUPPORT_TAGS });
+        if (!String(body.summary ?? '').trim()) return json(res, 422, { error: 'summary_required' });
+        const item = { id: `support-user-${Date.now()}`, userId: user.id, tag: body.tag,
+          summary: String(body.summary).trim().slice(0, 500), status: 'pending',
+          satisfactionQuestion: 'Did this solve your problem? Reply yes or no.' };
+        return json(res, 201, { ok: true, item });
+      }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
         if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
