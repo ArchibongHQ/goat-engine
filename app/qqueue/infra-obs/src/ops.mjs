@@ -43,6 +43,11 @@ export const BOARD_SLOTS_WAT = ["07:00", "13:00", "17:10"];
 export const WATCHDOG = { lateAfterMinutes: 20, missingAfterMinutes: 60, timezone: "Africa/Lagos" };
 
 export function watchdogState({ slotWat, nowWat, deliveredAtWat = null, withheld = false }) {
+  // Fail closed on a bad clock: an unreadable time used to read as
+  // pending with no escalation, so a missing board paged nobody.
+  parseWat(slotWat, "slotWat");
+  parseWat(nowWat, "nowWat");
+  if (deliveredAtWat != null) parseWat(deliveredAtWat, "deliveredAtWat");
   if (withheld) return { slot: slotWat, state: "withheld", escalate: true };
   if (deliveredAtWat) {
     const lateMin = minutesBetween(slotWat, deliveredAtWat);
@@ -54,9 +59,14 @@ export function watchdogState({ slotWat, nowWat, deliveredAtWat = null, withheld
   return { slot: slotWat, state: "pending", waitedMinutes: waited, escalate: false };
 }
 
+function parseWat(value, label) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value ?? ""));
+  if (!m) throw new Error(`${label} must be HH:MM WAT, got ${JSON.stringify(value ?? null)}`);
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
 function minutesBetween(hhmmA, hhmmB) {
-  const toMin = (s) => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
-  return toMin(hhmmB) - toMin(hhmmA);
+  return parseWat(hhmmB, "time") - parseWat(hhmmA, "time");
 }
 
 // Q75 recovery targets. Placeholder targets for beta; a restore drill
@@ -73,12 +83,21 @@ export const RECOVERY_TARGETS = {
 
 export function checkRecovery(targets = RECOVERY_TARGETS, nowIso) {
   const problems = [];
+  // Fail closed: NaN cadences and unreadable or future drill dates
+  // used to compare false everywhere and read as healthy.
+  for (const key of ["rpoHours", "rpoMoneyTablesHours", "backupCadenceHours", "moneyBackupCadenceHours", "restoreDrillEveryDays"]) {
+    if (!Number.isFinite(targets[key]) || targets[key] <= 0) problems.push(`${key} must be a positive number`);
+  }
   if (targets.backupCadenceHours > targets.rpoHours) problems.push("backup cadence exceeds RPO");
   if ((targets.moneyBackupCadenceHours ?? Infinity) > (targets.rpoMoneyTablesHours ?? 0)) problems.push("money backup cadence exceeds money RPO");
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) problems.push("now time unreadable");
   if (!targets.lastRestoreDrillIso) problems.push("no restore drill recorded");
   else {
-    const ageDays = (Date.parse(nowIso) - Date.parse(targets.lastRestoreDrillIso)) / 86400_000;
-    if (ageDays > targets.restoreDrillEveryDays) problems.push("restore drill overdue");
+    const drillMs = Date.parse(targets.lastRestoreDrillIso);
+    if (!Number.isFinite(drillMs)) problems.push("restore drill date unreadable");
+    else if (Number.isFinite(nowMs) && drillMs > nowMs) problems.push("restore drill date is in the future");
+    else if (Number.isFinite(nowMs) && (nowMs - drillMs) / 86400_000 > targets.restoreDrillEveryDays) problems.push("restore drill overdue");
   }
   return { ok: problems.length === 0, problems };
 }
@@ -134,9 +153,11 @@ export function checkVendorExit(vendors = VENDOR_EXIT) {
 // every process is up. Alert by 06:30 WAT if the bundle is unpublished.
 export const WATCHDOG_ALERT_WAT = "06:30";
 export function semanticBoardCheck({ fixturesAcquired, selectionsAssigned, bundlePublished, nowWat }) {
+  parseWat(nowWat, "nowWat");
   const problems = [];
-  if (!(fixturesAcquired > 0)) problems.push("no fixtures acquired");
-  if (!(selectionsAssigned > 0)) problems.push("no selections assigned");
+  if (!Number.isInteger(fixturesAcquired) || fixturesAcquired <= 0) problems.push("fixtures acquired must be a positive integer");
+  if (!Number.isInteger(selectionsAssigned) || selectionsAssigned <= 0) problems.push("selections assigned must be a positive integer");
+  if (typeof bundlePublished !== "boolean") problems.push("bundlePublished must be true or false");
   if (!bundlePublished && minutesBetween(WATCHDOG_ALERT_WAT, nowWat) >= 0) problems.push("bundle unpublished at 06:30 WAT");
   return { ok: problems.length === 0, problems, escalate: problems.length > 0, noBoardBehaviour: "credit path per Q15, never a fallback board" };
 }
