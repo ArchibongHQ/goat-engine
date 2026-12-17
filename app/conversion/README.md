@@ -27,6 +27,19 @@ What is here:
   from canary records. Synthetic fixtures prove mapping logic, not
   a live route. Proven wording stays 8 bookies plus Betway by link.
 
+- `src/spike.js` fan-out queue (CP-36) - bounded bulk work. At most
+  2 jobs run at once in FIFO order, at most 20 wait, and one user
+  holds at most 5 places, so a single account cannot fill the
+  backlog. A full queue refuses with `queue-full` before any quota
+  moves and leaves the idempotency key unrecorded for a later retry.
+  Quota charges when a job leaves the queue, so cancelling a queued
+  job costs nothing. Polls carry queue position, progress and a
+  `sinceDirection` cursor for partial results. Finished jobs expire
+  after 30 minutes, retention is capped at 200, and adapter error
+  text never reaches a job view. Queue stats expose counts and
+  limits only. The queue is in memory: a restart drops waiting jobs,
+  so durable queueing stays with the deploy wiring.
+
 - `src/ops.js` - short-life cache and pair telemetry (CP-37, CP-38).
   Same code inside 30 minutes books once and charges nothing, with
   odds age on the result. Failed results are never cached. Every
