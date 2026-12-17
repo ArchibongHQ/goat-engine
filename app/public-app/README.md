@@ -63,18 +63,40 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   comes from the entitlement, never the request body. An idempotency
   key replays the same slip with no second charge. The dashboard
   payload carries the balance, the catalogue and the build history.
-- Chat: billing checked before AI; entitled tier drives the delay
-  (Free Trial none, JJC 60s, Obong Owo 10s, Odogwu instant). Model
-  answers come from Gemini. Locally, set `GEMINI_HELPER_PATH` to the
-  Secure Vault helper script: chat runs it as
-  `python3 <helper> chat <model> <prompt>` and parses its one JSON
-  line, `{status, model, text, error}`. The credential stays in the
-  vault; this process never holds a raw key. A vendor client error
-  (for example 400, key not valid) returns `aiMode: vendor-error`
-  with `aiStatus` and `aiError`, never a placeholder and never a
-  masked fallback. DeepSeek remains the fallback for vendor-side
-  failures only, with personal data stripped. With neither helper
-  nor key configured, chat stays a labelled local placeholder.
+- Chat: sign-in required, tier from entitlement only. Billing, then
+  capability, then quota, then delay queue, then AI. Free Trial no
+  chat; JJC 60s, Obong Owo 10s, Odogwu instant; quotas Free 0+0,
+  JJC 10+1, Obong Owo 50+10, Odogwu 200+50 queries plus conversions
+  per Lagos day, charged at enqueue. Queued answers land at
+  `GET /api/chat/status?id=`, shared history at `/api/chat/history`.
+  The prompt is grounded in the tier-fenced board bundle, so the
+  model cites today's selections and no-bets and never invents a
+  pick. Model answers come from Gemini. Locally, set
+  `GEMINI_HELPER_PATH` to the Secure Vault helper script: chat runs
+  it as `python3 <helper> chat <model> <prompt>` and parses its one
+  JSON line, `{status, model, text, error}`. The credential stays in
+  the vault; this process never holds a raw key. A vendor client
+  error (for example 400, key not valid) returns
+  `aiMode: vendor-error` with `aiStatus` and `aiError`, never a
+  placeholder and never a masked fallback. DeepSeek remains the
+  fallback for vendor-side failures only, with personal data
+  stripped. With neither helper nor key configured, chat stays a
+  labelled local placeholder reply.
+- Telegram link: start from the web dashboard profile
+  (`POST /api/telegram/link-start`, 6-digit code, 10 minutes, stored
+  hashed, single use), bot confirms identity with `/link CODE`
+  showing account, plan and quotas. Same store, so account, plan,
+  quota and history are shared. Unlink and relink work; a Telegram
+  account already linked elsewhere is rejected. Five wrong codes in
+  10 minutes lock that Telegram account out of linking for 10
+  minutes and touch nobody else code. Paused or self-excluded
+  owners get no bot account, history, status or chat reads, queued
+  jobs are skipped while paused and cancelled on exclusion before
+  any AI call, and only `/help` and `/unlink` stay open. Webhook
+  `POST /api/telegram/webhook` checks the secret header, dedupes
+  update_id, and a kill switch (`GOAT_TELEGRAM_BOT_DISABLED=1`)
+  stops the bot without touching the web. Live still needs a bot
+  token and webhook secret through Secure Vault plus a public URL.
 - Board-chat call site: `server.mjs` imports the board-chat local
   entry (`app/board-chat/src/local-entry.js`) behind the
   `GOAT_BOARD_CHAT_ENABLED` config flag, default off. Flag off, the

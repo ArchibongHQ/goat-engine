@@ -74,10 +74,13 @@ test('e2e localhost: account, real board dashboard, chat, entitlement, telegram,
     assert.equal(paid.body.slips[0].code, 'E2ETEST1', 'paid tier sees the real board code');
 
     // Chat: entitled, but no Gemini key in env, so honest not-vendor state.
+    // Test-change-reason: the shared chat queue returns a labelled
+    // placeholder reply text instead of null; aiMode still proves no
+    // model was called, and the text says so in plain words.
     const chat = await call('/api/chat', { method: 'POST', token, body: { message: 'Analyse Home FC v Away FC' } });
     assert.equal(chat.body.entitled, true);
     assert.equal(chat.body.aiMode, 'local-placeholder');
-    assert.equal(chat.body.reply, null);
+    assert.match(chat.body.reply, /Local placeholder/);
 
     // Telegram link token issue and redeem.
     const link = await call('/api/auth/telegram/link-token', { method: 'POST', token, body: {} });

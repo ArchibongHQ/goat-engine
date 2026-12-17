@@ -4,8 +4,9 @@
 // database (Neon) and payments (Paystack, Bachs) plug in at deploy time,
 // after the rebrand name is chosen. Run: node server.mjs (PORT, default 8788)
 import { createServer } from 'node:http';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { TIERS, getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
+import { TIERS, getTierPolicy } from '../backend/chat-tiers/index.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS, createChallengeStore } from '../backend/challenge/index.js';
 import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hub/src/code-hub.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
@@ -13,6 +14,7 @@ import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGA
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
+import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
@@ -35,6 +37,12 @@ export const PRICES = Object.freeze({
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
+// Constant-time secret compare: hash both sides first so neither
+// length nor prefix leaks through timing.
+const secretMatches = (given, expected) => Boolean(expected)
+  && timingSafeEqual(createHash('sha256').update(String(given || '')).digest(),
+    createHash('sha256').update(String(expected)).digest());
+
 // One tier source for /api/tiers and /pricing, so the page can never
 // drift from the API prices.
 const tiersPayload = () => Object.keys(TIERS).map((t) => ({ ...getTierPolicy(t), prices: PRICES[t] }));
@@ -46,7 +54,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const production = validateEnv(env).mode === 'production';
@@ -59,8 +67,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const codeHub = createCodeHub({ now: () => now().getTime() });
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
-  const vendors = createVendorClients({ env, database });
+  const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
+  const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
+    promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -131,7 +141,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     req.on('error', () => resolve(null));
   });
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     try {
@@ -178,7 +188,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // Bot server-to-server only. Secret from env at deploy; the
         // local placeholder secret never works in production.
         const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (production ? null : 'local-placeholder-parity-secret');
-        if (!expected || req.headers['x-telegram-parity-secret'] !== expected) return json(res, 401, { error: 'parity_auth_required' });
+        if (!secretMatches(req.headers['x-telegram-parity-secret'], expected)) return json(res, 401, { error: 'parity_auth_required' });
         const linked = auth.userByTelegramId(url.searchParams.get('telegramId') || '');
         if (!linked) return json(res, 404, { error: 'telegram_not_linked' });
         const d = dashboard.get(linked.id);
@@ -258,19 +268,55 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/chat' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
-        const t = now().getTime();
         const user = auth.verify(bearer(req));
+        // Unknown claimed tier fails closed with no detail echoed
+        // (main-side guard); an entitled caller ignores body tier.
         const entitlement = user ? payments.entitlementFor(user.id) : null;
-        const claimed = body.tier || 'free-trial';
-        if (!entitlement && !Object.hasOwn(TIERS, claimed)) {
+        if (!entitlement && body.tier !== undefined && !Object.hasOwn(TIERS, body.tier)) {
           return json(res, 400, { error: 'invalid_tier' });
         }
-        const tier = entitlement ? entitlement.tier : claimed;
-        const gate = enforceDelay({ tier, action: 'chat', enqueuedAtMs: t, nowMs: t });
-        if (user && !gate.rejected) dashboard.recordUsage(user.id, 'query');
-        // Billing before LLM: only an entitled user reaches the model.
-        let ai = { mode: 'not-called', provider: null, reply: null }; if (entitlement && gate.ready) { try { ai = await vendors.ai.chat({ prompt: groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), body.message || '') }); } catch (e) { await vendors.errors.capture(e, { route: 'chat' }); ai = { mode: 'vendor-error', provider: null, reply: null }; } }
-        return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, aiModel: ai.model ?? null, aiStatus: ai.status ?? null, aiError: ai.error ?? null, note: 'Billing checked before AI; tier delay enforced. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
+        if (!user) return json(res, 401, { error: 'auth_required', note: 'Sign in first. Billing is checked before any AI call; tier comes from your entitlement, never from the request.' });
+        const r = await chatTelegram.submitChat({ userId: user.id, message: body.message || '', action: body.action || 'chat', channel: 'web' });
+        return json(res, r.ok ? 200 : 422, { ...r, note: 'Billing and quota checked before AI; tier delay queues the answer. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
+      }
+      if (path === '/api/chat/status' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const r = await chatTelegram.jobStatus(user.id, url.searchParams.get('id') || '');
+        return json(res, r.ok ? 200 : 404, r);
+      }
+      if (path === '/api/chat/history' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, { history: chatTelegram.history(user.id) });
+      }
+      if (path === '/api/telegram/link-start' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const r = chatTelegram.linkStart(user.id);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/telegram/unlink' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, chatTelegram.unlink(user.id));
+      }
+      if (path === '/api/telegram' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, { telegram: chatTelegram.telegramStatus(user.id) });
+      }
+      if (path === '/api/telegram/webhook' && req.method === 'POST') {
+        // Q67 local webhook: secret header, dedupe, kill switch that
+        // spares the web. Live needs a public URL and the secret set
+        // through Secure Vault; locally a test secret is used.
+        if (env.GOAT_TELEGRAM_BOT_DISABLED === '1') return json(res, 503, { error: 'bot_disabled', note: 'Bot kill switch is on. The web app is unaffected.' });
+        const expected = env.GOAT_TELEGRAM_WEBHOOK_SECRET || (production ? null : 'local-placeholder-webhook-secret');
+        if (!secretMatches(req.headers['x-telegram-bot-api-secret-token'], expected)) return json(res, 401, { error: 'bad_webhook_secret' });
+        const body = await readBody(req);
+        if (!body) return json(res, 400, { error: 'invalid_json' });
+        const r = await chatTelegram.handleWebhookUpdate(body);
+        return json(res, r.status, r);
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
         const body = await readBody(req);
@@ -399,6 +445,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       return json(res, 500, { error: 'server_error' });
     }
   });
+  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram };
+  return server;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

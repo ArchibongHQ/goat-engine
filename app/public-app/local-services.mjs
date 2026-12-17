@@ -154,10 +154,18 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       const row = db.data.telegramLinkTokens.find((x) => x.tokenHash === hashToken(token || ''));
       if (!row || row.usedAt) return { ok: false, reason: 'token_used_or_unknown' };
       if (now() >= row.expiresAt) return { ok: false, reason: 'token_expired' };
-      const holder = db.data.users.find((u) => u.telegramId === String(telegramId));
-      if (holder && holder.id !== row.userId) return { ok: false, reason: 'telegram_already_linked' };
+      const holder = db.data.users.find((u) => u.telegramId === String(telegramId))
+        || (db.data.telegramLinks || []).find((l) => String(l.telegramUserId) === String(telegramId));
+      const holderId = holder ? (holder.id || holder.userId) : null;
+      if (holderId && holderId !== row.userId) return { ok: false, reason: 'telegram_already_linked' };
       const user = db.data.users.find((u) => u.id === row.userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
+      if (user.excluded) return { ok: false, reason: 'account_self_excluded' };
+      if (user.paused) return { ok: false, reason: 'account_paused' };
+      const ownRow = (db.data.telegramLinks || []).find((l) => l.userId === user.id);
+      if (ownRow && String(ownRow.telegramUserId) !== String(telegramId)) {
+        return { ok: false, reason: 'account_already_linked' };
+      }
       row.usedAt = now();
       user.telegramId = String(telegramId);
       db.audit('auth.telegram_linked', { userId: user.id }, now());
@@ -167,8 +175,11 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
     unlinkTelegram(userId) {
       const user = db.data.users.find((u) => u.id === userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
-      const was = Boolean(user.telegramId);
+      const was = Boolean(user.telegramId)
+        || (db.data.telegramLinks || []).some((l) => l.userId === userId);
       user.telegramId = null;
+      // Clear the link row too, or legacy sync resurrects the link.
+      db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
       db.audit('auth.telegram_unlinked', { userId }, now());
       db.save();
       return { ok: true, unlinked: was };
