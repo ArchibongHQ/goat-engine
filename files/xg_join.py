@@ -48,6 +48,7 @@ and pretend they are today's.
 
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import date, datetime, timezone
@@ -123,6 +124,69 @@ def check_freshness(manifest, rows, run_date):
     return (not failures), failures, notes
 
 
+def _valid_xg_value(value):
+    """A found xG value: finite, non-bool, above zero. Zero, NaN,
+    infinity, booleans and strings are placeholders or junk."""
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+
+
+def _valid_xg_block(block):
+    """Both sides carry a valid xG value. A label alone, one side
+    alone, or junk on either side is not found xG."""
+    return (isinstance(block, dict)
+            and _valid_xg_value(block.get("home"))
+            and _valid_xg_value(block.get("away")))
+
+
+def _is_real_xg_block(block):
+    if not _valid_xg_block(block):
+        return False
+    source = str(block.get("source") or "").lower()
+    return bool(source) and not any(
+        word in source for word in
+        ("apwin", "shadow", "proxy", "mirror", "not publicly"))
+
+
+def _real_xg_union(verdicts):
+    """Real xG found on either source, each fixture counted once.
+
+    FootyStats (``xg``) and FotMob (``xg_fotmob``) stay in their
+    own fields and are never averaged; the union is only the
+    found count, so a FotMob-only board never quotes 0% real and
+    a fixture covered by both is never double counted. APWin
+    shadow and proxy/mirrored blocks never enter the union.
+    """
+    verdicts = list(verdicts or [])
+    found = selections = selections_found = 0
+    for v in verdicts:
+        has = (_is_real_xg_block(v.get("xg"))
+               or _is_real_xg_block(v.get("xg_fotmob")))
+        if has:
+            found += 1
+        if v.get("verdict") == "SELECTION":
+            selections += 1
+            if has:
+                selections_found += 1
+    return {
+        "verdicts_with_real_xg": found,
+        "verdicts_with_real_xg_rate": (
+            round(found / len(verdicts), 4) if verdicts else None),
+        "selections_with_real_xg": selections_found,
+        "selections_with_real_xg_rate": (
+            round(selections_found / selections, 4)
+            if selections else None),
+    }
+
+
+def _valid_count(value, total):
+    """True only for a plain int count inside 0..total. Booleans,
+    floats (even whole ones), NaN and strings are not counts."""
+    return (type(value) is int and type(total) is int
+            and total >= 0 and 0 <= value <= total)
+
+
 def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
     """Attach xG to every verdict in place. Returns coverage counts.
 
@@ -134,10 +198,7 @@ def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
     selections = 0
     for v in verdicts:
         xf.attach_xg(v, rows, source=source, n=n, key=key)
-        xg = v.get(key)
-        has = (isinstance(xg, dict)
-               and isinstance(xg.get("home"), (int, float))
-               and isinstance(xg.get("away"), (int, float)))
+        has = _valid_xg_block(v.get(key))
         if has:
             with_xg += 1
         if v.get("verdict") == "SELECTION":
@@ -172,14 +233,24 @@ def _apwin_shadow_block(run_dir):
         return None
     fixtures = cov.get("fixtures")
     both = cov.get("fixtures_both_teams")
+    any_team = cov.get("fixtures_any_team")
+    # Counts are plain ints inside their own denominator or they
+    # are not quoted at all: a corrupt shadow file must not mint
+    # a rate above 100% or borrow the board total.
+    if not (type(fixtures) is int and fixtures >= 0):
+        fixtures = None
+    if not _valid_count(both, fixtures):
+        both = None
+    if not _valid_count(any_team, fixtures):
+        any_team = None
     return {
         "label": "shadow_only_unpromoted",
         "fixtures": fixtures,
         "fixtures_both_teams": both,
         "fixtures_both_teams_rate": (
             round(both / fixtures, 4)
-            if isinstance(both, (int, float)) and fixtures else None),
-        "fixtures_any_team": cov.get("fixtures_any_team"),
+            if both is not None and fixtures else None),
+        "fixtures_any_team": any_team,
     }
 
 
@@ -213,6 +284,10 @@ def _failed_coverage(run_dir, verdicts_path):
                    "selections": 0, "selections_with_xg": 0,
                    "selections_with_xg_rate": None},
         "fotmob_rows": 0,
+        "verdicts_with_real_xg": 0,
+        "verdicts_with_real_xg_rate": 0.0 if total else None,
+        "selections_with_real_xg": 0,
+        "selections_with_real_xg_rate": None,
         "coverage_mode": "unavailable_goals_only",
         "picks_unchanged": True,
     }
@@ -340,6 +415,9 @@ def run(run_dir, run_date, source="footystats", n=5,
     coverage["fotmob"] = join_xg(verdicts, fotmob_rows, source="fotmob",
                                  n=n, key="xg_fotmob")
     coverage["fotmob_rows"] = len(fotmob_rows)
+    # Union real found count (either source, once per fixture) so
+    # downstream quotes never read FootyStats-only as real xG.
+    coverage.update(_real_xg_union(verdicts))
     coverage["teams_requested"] = (manifest or {}).get("teams_requested")
     coverage["teams_with_rows"] = (manifest or {}).get("teams_with_rows")
     coverage["rows_joined"] = len(rows)

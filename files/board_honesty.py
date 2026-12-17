@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -352,18 +353,60 @@ def data_line(verdict, odds_retrieved_at=None, delivered_at=None,
             "text": text}
 
 
-def _apwin_shadow_found(verdict):
-    """True when the APWin shadow carries xG for this fixture.
+def _valid_xg_value(value):
+    """A found xG value: finite, non-bool, above zero. Zero, NaN,
+    infinity, booleans and strings are placeholders or junk."""
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
 
-    Shadow only: this never counts toward real xG found.
+
+def _valid_xg_pair(home, away):
+    return _valid_xg_value(home) and _valid_xg_value(away)
+
+
+def _apwin_shadow_found(verdict):
+    """True when the APWin shadow carries xG values for this fixture.
+
+    Values on both sides or it is not found: a shadow label alone
+    (xg_shadow_source) is provenance, not coverage. Shadow only:
+    this never counts toward real xG found.
     """
-    if str(verdict.get("xg_shadow_source") or "").lower() == "apwin":
-        return True
     block = verdict.get("apwin_xg")
-    if isinstance(block, dict):
-        return (block.get("home") is not None
-                and block.get("away") is not None)
-    return block is not None
+    if isinstance(block, dict) and _valid_xg_pair(
+            block.get("home"), block.get("away")):
+        return True
+    if _valid_xg_pair(verdict.get("shadow_lambda_home"),
+                      verdict.get("shadow_lambda_away")):
+        return True
+    block = verdict.get("xg")
+    return (isinstance(block, dict)
+            and "apwin" in str(block.get("source") or "").lower()
+            and _valid_xg_pair(block.get("home"), block.get("away")))
+
+
+def _found_basis(verdict):
+    """real / proxy_or_mirrored / none for the found-rate count.
+
+    Stricter than the data-line basis label: found needs valid
+    values on both sides from a named source. A basis label alone,
+    one side alone, or junk values count as none here.
+    """
+    proxy = False
+    for key in ("xg", "xg_fotmob"):
+        block = verdict.get(key)
+        if not isinstance(block, dict) or not _valid_xg_pair(
+                block.get("home"), block.get("away")):
+            continue
+        source = str(block.get("source") or "").lower()
+        if not source or "apwin" in source or "shadow" in source \
+                or "not publicly" in source:
+            continue
+        if "proxy" in source or "mirror" in source:
+            proxy = True
+            continue
+        return "real"
+    return "proxy_or_mirrored" if proxy else "none"
 
 
 def xg_found_rate(verdicts):
@@ -377,7 +420,7 @@ def xg_found_rate(verdicts):
     """
     verdicts = list(verdicts or [])
     m = len(verdicts)
-    bases = Counter(xg_basis(v) for v in verdicts)
+    bases = Counter(_found_basis(v) for v in verdicts)
 
     def block(found, **extra):
         return {"found": found, "fixtures": m,
@@ -386,8 +429,7 @@ def xg_found_rate(verdicts):
     return {
         "fixtures": m,
         "real": block(bases.get("real", 0)),
-        "proxy_or_mirrored": block(bases.get("proxy", 0)
-                                   + bases.get("mirrored", 0)),
+        "proxy_or_mirrored": block(bases.get("proxy_or_mirrored", 0)),
         "apwin_shadow": block(
             sum(1 for v in verdicts if _apwin_shadow_found(v)),
             label="shadow_only_unpromoted"),

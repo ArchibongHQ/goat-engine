@@ -520,28 +520,65 @@ def resolve_xg_join(run):
     return None, None, xg_date
 
 
-def _xg_found_rate_evidence(cov, real_found):
+def _valid_count(found, total):
+    """True only for plain int counts with 0 <= found <= total and
+    a positive total. Booleans, floats (even whole ones), NaN and
+    strings are not counts and are never quoted as a rate."""
+    return (type(found) is int and type(total) is int
+            and total > 0 and 0 <= found <= total)
+
+
+def _xg_found_rate_evidence(cov):
     """Per-board xG found-rate for checklist evidence (Gap 3).
 
-    Real xG found N/M fixtures + percent, with APWin shadow quoted
-    beside it under its own label and never pooled into the real
-    count (16 Dec 2026: real 0/152, APWin shadow 20/152). Returns
-    "" when the fixture total is not recorded, so no rate is ever
-    claimed from missing counts.
+    Real xG found N/M fixtures + percent, from the union count
+    (either source, once per fixture) xg_join writes, so a
+    FotMob-only board never quotes 0% real. Legacy coverage with
+    no union is quoted source-labelled per source, never pooled
+    and never as a real total it cannot prove. APWin shadow is
+    quoted beside it over its own fixture denominator, under its
+    own label, never pooled into real (16 Dec 2026: real 0/152,
+    APWin shadow 20/152). Any count that is not a plain int inside
+    its denominator omits that quote only.
     """
-    cov = cov or {}
+    cov = cov if isinstance(cov, dict) else {}
+    total = cov.get("verdicts")
+    parts = []
+    if "verdicts_with_real_xg" in cov:
+        union = cov.get("verdicts_with_real_xg")
+        if _valid_count(union, total):
+            parts.append(f"xG found {union}/{total} fixtures "
+                         f"({union / total:.1%}) real")
+    else:
+        footy = cov.get("verdicts_with_xg")
+        fotmob_block = cov.get("fotmob")
+        fotmob = fotmob_block.get("verdicts_with_xg") \
+            if isinstance(fotmob_block, dict) else None
+        if fotmob_block is None:
+            if _valid_count(footy, total):
+                parts.append(f"xG found {footy}/{total} fixtures "
+                             f"({footy / total:.1%}) real")
+        elif _valid_count(footy, total) and _valid_count(fotmob, total):
+            if footy == 0 or fotmob == 0:
+                union = footy + fotmob
+                parts.append(f"xG found {union}/{total} fixtures "
+                             f"({union / total:.1%}) real")
+            else:
+                # No union recorded and both sources found some:
+                # the overlap is unknown, so label each source.
+                parts.append(
+                    f"FootyStats xG found {footy}/{total} fixtures "
+                    f"({footy / total:.1%}); FotMob xG found "
+                    f"{fotmob}/{total} fixtures ({fotmob / total:.1%})")
     shadow = cov.get("apwin_shadow") or {}
-    total = cov.get("verdicts") or shadow.get("fixtures")
-    if not isinstance(total, (int, float)) or not total:
-        return ""
-    text = (f"; xG found {real_found}/{int(total)} fixtures "
-            f"({real_found / total:.1%}) real")
-    both = shadow.get("fixtures_both_teams")
-    if isinstance(both, (int, float)):
-        text += (f"; APWin shadow {int(both)}/{int(total)} "
-                 f"({both / total:.1%}, shadow only, not pooled "
-                 "into real xG)")
-    return text
+    if isinstance(shadow, dict):
+        both = shadow.get("fixtures_both_teams")
+        fixtures = shadow.get("fixtures")
+        if _valid_count(both, fixtures):
+            parts.append(f"APWin shadow {both}/{fixtures} fixtures "
+                         f"({both / fixtures:.1%}, shadow only, "
+                         "not pooled into real xG)")
+    return ("; " + "; ".join(parts)) if parts else ""
 
 
 def xg_fresh_status(xj, xj_err, xg_date):
@@ -554,10 +591,18 @@ def xg_fresh_status(xj, xj_err, xg_date):
     failures -- join never ran, report corrupt, or a join that
     claims ok while landing xG on zero verdicts. Stale reuse is
     still impossible: the freshness gate refuses it upstream."""
+    _cov = xj.get("coverage") if isinstance(xj, dict) else None
+    _cov = _cov if isinstance(_cov, dict) else {}
+    _total = _cov.get("verdicts")
+    _found = [c for c in (_cov.get("verdicts_with_real_xg"),
+                          _cov.get("verdicts_with_xg"),
+                          ((_cov.get("fotmob") or {})
+                           .get("verdicts_with_xg")
+                           if isinstance(_cov.get("fotmob"), dict)
+                           else None))
+              if _valid_count(c, _total)]
     if isinstance(xj, dict) and xj.get("status") == "ok" and not (
-            ((xj.get("coverage") or {}).get("verdicts_with_xg") or 0)
-            + (((xj.get("coverage") or {}).get("fotmob") or {})
-               .get("verdicts_with_xg") or 0)):
+            _found and max(_found) > 0):
         return ("FAIL",
                 "xG join reported ok but 0 verdicts carry xG "
                 "(FootyStats + FotMob); board shipped goals-only")
@@ -571,15 +616,14 @@ def xg_fresh_status(xj, xj_err, xg_date):
                 f"{cov.get('selections', '?')} selections); "
                 f"teams {cov.get('teams_with_rows', '?')}/"
                 f"{cov.get('teams_requested', '?')}"
-                + _xg_found_rate_evidence(
-                    cov, cov.get("verdicts_with_xg") or 0))
+                + _xg_found_rate_evidence(cov))
     if isinstance(xj, dict) and xj.get("status") == "failed":
         fails = ((xj.get("freshness") or {}).get("failures") or [])
         return ("WARN",
                 "xG unavailable, disclosed: step failed loudly and "
                 "the board shipped goals-only (no stale reuse): "
                 + "; ".join(fails)
-                + _xg_found_rate_evidence(xj.get("coverage"), 0))
+                + _xg_found_rate_evidence(xj.get("coverage")))
     if xj_err:
         return ("FAIL",
                 f"xg_join_{xg_date}.json corrupt, cannot verify: "
