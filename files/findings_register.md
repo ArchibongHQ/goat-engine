@@ -4528,3 +4528,12 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: preview_search.plan_missing_stat_searches (cap 2 per fixture, 40 per board, top-confidence/near-gate/thin-data first, deduped by team+stat) plus run_missing_stat_pass (free search first, keyed only behind credit pre-flight and circuit-break, two independent vetted sources required, attempt recorded, unavailable stays "Not publicly available"). Cron step 6 wires it before finalising verdicts and persists missing_stat_search_<date>.json. Checklist an-previews line reports attempted/found/unavailable.
 - Verifier: files/tests/test_missing_stat_search.py (8 tests, red first: 8 errors; green after) plus test_preview_search_credit_guard.py; dry run on 17 Dec verdicts planned 40 searches (xg 24, h2h 9, half_goals 5, btts 2).
+
+### F-368: Preview pass sent every fixture to keyed search (17 Dec 2026)
+- Date: 2026-12-17
+- Severity: MEDIUM
+- Source: Peter approved 17 Dec 2026 11:56 WAT, gap fix 2 of 4 (preview credits).
+- Claim: preview_search.run_preview_pass had one injected search and sent every fixture to it when credits allowed, so a keyed Firecrawl caller burned 2 credits per fixture across the whole board (107 fixtures, 214 credits at limit 10). The missing-stat pass from PR #535 already ran free first; the preview pass did not, and its circuit-break covered 402 only, not 429 or auth refusals. No production code called run_preview_pass; the cron prose left provider choice to the run agent.
+- Status: fixed
+- Fix: Free search is the default for every fixture. Keyed search supplements only the top 20 fixtures ranked by combined score, then confidence, then input order, and only where free search found fewer than 10 vetted previews. Credit pre-flight is sized to the top-20 cap; unknown or zero credits means no keyed call and the free records stand. The first 402, 429 or auth error breaks the keyed circuit. A fixture nobody searched records previews_found None, preview_status not-attempted-credit and the note Not publicly available. Cron steps 5a and 6 wire the provider rule; the keyed supplement runs in step 6 once confidence ranking exists. Missing-stat caps (2 per fixture, 40 per board, two-source rule) are untouched; that pass now shares the same break helper.
+- Verifier: files/tests/test_preview_credits_top20.py (9 tests, red first: 2 failures, 10 errors; green after) plus test_preview_search_credit_guard.py and the missing-stat suites.

@@ -18,18 +18,23 @@ search per fixture at limit 10 therefore costs 2 credits per fixture
 how the plan died). DEFAULT_LIMIT is 10 for exactly this reason.
 
 Contract for callers (cron / analysis agent):
-  * Inject `search_fn(query, limit) -> list[dict]` (title/url keys) and
-    `credit_fn() -> int | None` (remaining credits) from the registered
-    connector. This module never reads a key or token itself.
+  * Free search is the default (Peter, 17 Dec 2026): inject
+    `free_search_fn(query, limit) -> list[dict]` (title/url keys) and
+    every fixture is searched free first. Keyed Firecrawl, injected as
+    `keyed_search_fn` (legacy name `search_fn`), is reserved for the
+    top 20 fixtures only, ranked by combined_score, then confidence,
+    then input order, and only where free search found fewer than 10
+    vetted previews. Inject `credit_fn() -> int | None` (remaining
+    credits) from the registered connector. This module never reads a
+    key or token itself.
   * Pre-flight: if remaining credits are unknown or zero, NO keyed call
-    is made; every fixture goes to the fallback queue instead
-    (fail-open to fallback, never burn). If credits cover only part of
-    the pass, only the affordable prefix is searched keyed and the
-    overflow is queued.
-  * Circuit-break: the first 402 / out-of-credits error stops all
-    further keyed calls. The failed fixture and everything after it are
-    recorded not-attempted-credit and queued for the free fallback
-    (browser.search, vetted/deduped count only).
+    is made; the free results stand (fail-open to free, never burn).
+    If credits cover only part of the top 20, the highest ranked
+    fixtures get the keyed supplement and the rest stay free-only.
+  * Circuit-break: the first 402 / 429 / auth error stops all further
+    keyed calls. A fixture the free pass already searched keeps its
+    free record; a fixture nobody searched is recorded
+    not-attempted-credit and queued for the free fallback.
   * Honest recording: a fixture that was not searched gets
     previews_found=None (never 0, which would claim absence),
     preview_status="not-attempted-credit" and
@@ -67,6 +72,21 @@ def is_credit_error(exc):
     return ("402" in text or "out_of_credits" in text
             or "out of credits" in text or "insufficient credit" in text
             or "no credits" in text)
+
+
+def is_keyed_break_error(exc):
+    """True when a keyed call must break the circuit: out of credits,
+    rate limited, or auth refused. Retrying any of these only burns
+    calls against a provider that has already said no."""
+    text = str(exc).lower()
+    return (is_credit_error(exc) or "429" in text or "401" in text
+            or "403" in text or "rate limit" in text
+            or "rate_limit" in text or "unauthorized" in text
+            or "forbidden" in text)
+
+
+KEYED_TOP_N = 20
+KEYED_SUPPLEMENT_BELOW = 10  # rule 16: top fixtures owed 10 sources
 
 
 def vet_results(results):
@@ -114,18 +134,37 @@ def _not_attempted(fixture, reason):
     }
 
 
-def run_preview_pass(fixtures, search_fn, credit_fn=None,
-                     limit=DEFAULT_LIMIT, fallback_queue_path=None):
+def _rank_score(fixture):
+    for key in ("combined_score", "confidence"):
+        value = fixture.get(key) if isinstance(fixture, dict) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    return 0.0
+
+
+def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
+                     limit=DEFAULT_LIMIT, fallback_queue_path=None,
+                     free_search_fn=None, keyed_search_fn=None,
+                     keyed_top_n=KEYED_TOP_N):
     """Run one guarded preview pass. Returns {records, fallback_queue,
-    summary}. Never raises for credit failures; a non-credit search
-    error is recorded per fixture and that fixture is queued."""
+    summary}. Free search covers every fixture; keyed search only
+    supplements the top `keyed_top_n` ranked fixtures that free search
+    left below 10 vetted previews. `search_fn` is the legacy name for
+    the keyed search. Never raises for credit failures; a non-credit
+    search error is recorded per fixture and that fixture is queued."""
     fixtures = list(fixtures)
+    keyed_fn = keyed_search_fn if keyed_search_fn is not None else search_fn
     per_fixture = estimate_credits(1, limit)
+    ranked = sorted(range(len(fixtures)),
+                    key=lambda i: -_rank_score(fixtures[i]))
+    eligible = ranked[:keyed_top_n] if keyed_fn is not None else []
+    eligible_set = set(eligible)
 
     # --- pre-flight credit gate: unknown/zero never burns a call ---
-    affordable = len(fixtures)
+    # Sized to the keyed cap, not the whole board: free is the default.
+    affordable = len(eligible)
     preflight_reason = None
-    if credit_fn is not None:
+    if keyed_fn is not None and credit_fn is not None:
         try:
             remaining = credit_fn()
         except Exception:
@@ -134,49 +173,104 @@ def run_preview_pass(fixtures, search_fn, credit_fn=None,
             affordable, preflight_reason = 0, "preflight-credit-unknown"
         elif remaining <= 0:
             affordable, preflight_reason = 0, "preflight-zero-credits"
-        elif remaining < estimate_credits(len(fixtures), limit):
+        elif remaining < estimate_credits(len(eligible), limit):
             affordable = int(remaining) // per_fixture
             preflight_reason = "preflight-insufficient-credits"
 
-    records, queue = [], []
+    # --- phase 1: free search for every fixture ---
+    free = {}  # index -> (vetted, raw_count, error)
+    if free_search_fn is not None:
+        for i, fixture in enumerate(fixtures):
+            try:
+                results = free_search_fn(fixture.get("query"), limit)
+                free[i] = (vet_results(results), len(results or []), None)
+            except Exception as exc:  # free failure never blocks the board
+                free[i] = ([], 0, str(exc)[:200])
+
+    # --- phase 2: keyed supplement, highest ranked first ---
+    keyed = {}  # index -> (vetted, raw_count)
+    keyed_error = {}
+    keyed_break = set()
     broken = False
-    for i, fixture in enumerate(fixtures):
-        if broken or i >= affordable:
-            reason = ("circuit-break-402" if broken
-                      else preflight_reason or "preflight-insufficient-credits")
-            rec = _not_attempted(fixture, reason)
-            records.append(rec)
-            queue.append({"eventId": rec["eventId"], "query": rec["query"],
-                          "reason": reason})
+    keyed_used = 0
+    for i in eligible:
+        vetted_so_far = len(free[i][0]) if i in free else 0
+        if free_search_fn is not None and i in free \
+                and free[i][2] is None \
+                and vetted_so_far >= KEYED_SUPPLEMENT_BELOW:
+            continue  # free already delivered the 10-source treatment
+        if broken or keyed_used >= affordable:
             continue
+        keyed_used += 1
         try:
-            results = search_fn(fixture.get("query"), limit)
+            results = keyed_fn(fixtures[i].get("query"), limit)
+            keyed[i] = (vet_results(results), len(results or []))
         except Exception as exc:
-            if is_credit_error(exc):
-                # First 402 breaks the circuit: no repeat keyed calls.
+            keyed_error[i] = str(exc)[:200]
+            if is_keyed_break_error(exc):
+                # First 402 / 429 / auth breaks the circuit.
                 broken = True
-                rec = _not_attempted(fixture, "circuit-break-402")
-            else:
-                rec = _not_attempted(fixture, "search-error")
-                rec["preview_status"] = "search-error"
-                rec["error"] = str(exc)[:200]
+                keyed_break.add(i)
+
+    records, queue = [], []
+    for i, fixture in enumerate(fixtures):
+        free_vetted, free_raw, free_err = free.get(i, ([], 0, None))
+        free_ok = free_search_fn is not None and free_err is None
+        if i in keyed:
+            seen = {r["domain"] for r in free_vetted}
+            vetted = free_vetted + [r for r in keyed[i][0]
+                                    if r["domain"] not in seen]
+            raw = free_raw + keyed[i][1]
+            provider = "free+keyed" if free_ok else "keyed"
+        elif free_ok:
+            vetted, raw, provider = free_vetted, free_raw, "free"
+        else:
+            vetted = None
+        if vetted is not None:
+            rec = {
+                "eventId": fixture.get("eventId"),
+                "query": fixture.get("query"),
+                "preview_status": "searched",
+                "previews_found": len(vetted),
+                "vetted_preview_count": len(vetted),
+                "raw_result_count": raw,
+                "previews": vetted,
+                "preview_note": (None if vetted else
+                                 "no further previews exist"),
+                "fallback_reason": None,
+                "provider": provider,
+            }
+            if i in keyed_error:
+                rec["keyed_error"] = keyed_error[i]
             records.append(rec)
-            queue.append({"eventId": rec["eventId"], "query": rec["query"],
-                          "reason": rec["fallback_reason"]})
             continue
-        vetted = vet_results(results)
-        records.append({
-            "eventId": fixture.get("eventId"),
-            "query": fixture.get("query"),
-            "preview_status": "searched",
-            "previews_found": len(vetted),
-            "vetted_preview_count": len(vetted),
-            "raw_result_count": len(results or []),
-            "previews": vetted,
-            "preview_note": (None if vetted else
-                             "no further previews exist"),
-            "fallback_reason": None,
-        })
+        # Nobody searched this fixture. Say so; never claim absence.
+        if i in keyed_error and i not in keyed_break:
+            rec = _not_attempted(fixture, "search-error")
+            rec["preview_status"] = "search-error"
+            rec["error"] = keyed_error[i]
+        elif i not in eligible_set and keyed_fn is not None \
+                and free_search_fn is None:
+            rec = _not_attempted(fixture, "keyed-reserved-top-%d"
+                                 % keyed_top_n)
+        elif broken or i in keyed_error:
+            rec = _not_attempted(fixture, "circuit-break-keyed")
+            if i in keyed_error:
+                rec["error"] = keyed_error[i]
+        elif free_err is not None and i not in eligible_set:
+            rec = _not_attempted(fixture, "search-error")
+            rec["preview_status"] = "search-error"
+            rec["error"] = free_err
+        else:
+            rec = _not_attempted(
+                fixture, preflight_reason
+                or "preflight-insufficient-credits")
+            if free_err is not None:
+                rec["error"] = free_err
+        rec["provider"] = None
+        records.append(rec)
+        queue.append({"eventId": rec["eventId"], "query": rec["query"],
+                      "reason": rec["fallback_reason"]})
 
     if fallback_queue_path:
         tmp = fallback_queue_path + ".tmp"
@@ -208,7 +302,12 @@ def run_preview_pass(fixtures, search_fn, credit_fn=None,
                 if r["preview_status"] == "not-attempted-credit"),
             "queued_for_fallback": len(queue),
             "limit": limit,
-            "estimated_credits": estimate_credits(len(fixtures), limit),
+            "estimated_credits": estimate_credits(len(eligible), limit),
+            "keyed_eligible": len(eligible),
+            "keyed_used": keyed_used,
+            "free_searched": sum(1 for r in records
+                                 if r.get("provider")
+                                 in ("free", "free+keyed")),
             "circuit_broken": broken,
             "preflight_reason": preflight_reason,
             "zero": sum(1 for r in records
@@ -471,10 +570,7 @@ def run_missing_stat_pass(plan, free_search_fn, keyed_search_fn=None,
                 vetted += [r for r in kv if r["domain"] not in seen]
                 provider = "keyed" if error else "free+keyed"
             except Exception as exc:
-                text = str(exc).lower()
-                if is_credit_error(exc) or "429" in text \
-                        or "401" in text or "403" in text \
-                        or "rate limit" in text or "unauthorized" in text:
+                if is_keyed_break_error(exc):
                     broken = True
                 error = str(exc)[:200]
         found = len(vetted) >= 2
