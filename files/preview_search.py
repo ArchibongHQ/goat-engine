@@ -24,13 +24,27 @@ Contract for callers (cron / analysis agent):
     `keyed_search_fn` (legacy name `search_fn`), is reserved for the
     top 20 fixtures only, ranked by combined_score, then confidence,
     then input order, and only where free search found fewer than 10
-    vetted previews. Inject `credit_fn() -> int | None` (remaining
-    credits) from the registered connector. This module never reads a
-    key or token itself.
-  * Pre-flight: if remaining credits are unknown or zero, NO keyed call
-    is made; the free results stand (fail-open to free, never burn).
-    If credits cover only part of the top 20, the highest ranked
-    fixtures get the keyed supplement and the rest stay free-only.
+    vetted previews. Ranking is a tuple, never a blended score:
+    confidence is compared only with confidence and combined_score
+    only with combined_score, so the two scales never mix. A missing,
+    non-numeric or non-finite value ranks below every recorded value,
+    including zero and negatives, so a confidence-only fixture ranks
+    below any fixture with a recorded combined_score. Callers must
+    still use one confidence scale across the board. Inject
+    `credit_fn() -> int | None` (remaining credits) from the
+    registered connector. This module never reads a key or token
+    itself.
+  * Pre-flight: keyed search requires a finite numeric credit count.
+    An omitted credit_fn, or a count that is None, NaN, infinite, a
+    string, a bool or any other non-number, is unknown: NO keyed call
+    is made and nothing raises; the free results stand (fail-open to
+    free, never burn). Zero or negative credits also make no keyed
+    call. If credits cover only part of the top 20, the highest
+    ranked fixtures get the keyed supplement and the rest stay
+    free-only. `keyed_top_n` is clamped to [0, 20] and total keyed
+    spend is capped at 40 credits whatever `limit` is passed, so a
+    larger limit buys fewer keyed searches, never more credits. The
+    cron pins limit=10.
   * Circuit-break: the first 402 / 429 / auth error stops all further
     keyed calls. A fixture the free pass already searched keeps its
     free record; a fixture nobody searched is recorded
@@ -48,11 +62,15 @@ Contract for callers (cron / analysis agent):
 import json
 import math
 import os
+import re
 from urllib.parse import urlparse
 
 DEFAULT_LIMIT = 10
 CREDITS_PER_10_RESULTS = 2
 NOT_PUBLICLY_AVAILABLE = "Not publicly available"
+KEYED_TOP_N = 20
+KEYED_SUPPLEMENT_BELOW = 10  # rule 16: top fixtures owed 10 sources
+KEYED_CREDIT_CAP = 40  # 20 keyed searches at limit 10, hard ceiling
 
 # Pages that are never previews, however relevant they look.
 _EXCLUDED_MARKERS = ("odds", "livescore", "live-score", "fixtures",
@@ -66,27 +84,85 @@ def estimate_credits(n_fixtures, limit=DEFAULT_LIMIT):
     return n_fixtures * per_fixture
 
 
+def _finite_number(value):
+    """Float value, or None unless it is a finite int/float. Bools,
+    strings, NaN and infinities are not numbers for our purposes."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _remaining_credits(credit_fn):
+    """Finite remaining-credit count, or None when unknown. An omitted
+    credit_fn, a raising credit_fn and any non-finite or non-numeric
+    return all mean unknown, and unknown never burns a keyed call."""
+    if credit_fn is None:
+        return None
+    try:
+        return _finite_number(credit_fn())
+    except Exception:
+        return None
+
+
+def _status_code(exc):
+    """HTTP status from the exception or its response, when present."""
+    try:
+        objects = (exc, getattr(exc, "response", None))
+    except Exception:
+        objects = (exc,)
+    for obj in objects:
+        for attr in ("status_code", "status"):
+            try:
+                raw = getattr(obj, attr, None)
+            except Exception:
+                continue
+            if isinstance(raw, str) and raw.strip().isdigit():
+                return int(raw.strip())
+            value = _finite_number(raw)
+            if value is not None and value == int(value):
+                return int(value)
+    return None
+
+
+def _error_text(exc):
+    try:
+        text = str(exc).lower()
+    except Exception:
+        return ""
+    return re.sub(r"[_-]+", " ", text)
+
+
+def _has_status(text, *codes):
+    # Standalone codes only: 4030 and 14290 are not 403 and 429.
+    return re.search(r"(?<!\d)(?:%s)(?!\d)" % "|".join(map(str, codes)),
+                     text) is not None
+
+
 def is_credit_error(exc):
     """True for a 402 / out-of-credits failure in any common shape."""
-    text = str(exc).lower()
-    return ("402" in text or "out_of_credits" in text
-            or "out of credits" in text or "insufficient credit" in text
-            or "no credits" in text)
+    text = _error_text(exc)
+    return (_status_code(exc) == 402 or _has_status(text, 402)
+            or "out of credits" in text
+            or "insufficient credit" in text
+            or "no credits" in text or "payment required" in text)
 
 
 def is_keyed_break_error(exc):
     """True when a keyed call must break the circuit: out of credits,
     rate limited, or auth refused. Retrying any of these only burns
     calls against a provider that has already said no."""
-    text = str(exc).lower()
-    return (is_credit_error(exc) or "429" in text or "401" in text
-            or "403" in text or "rate limit" in text
-            or "rate_limit" in text or "unauthorized" in text
-            or "forbidden" in text)
-
-
-KEYED_TOP_N = 20
-KEYED_SUPPLEMENT_BELOW = 10  # rule 16: top fixtures owed 10 sources
+    text = _error_text(exc)
+    return (is_credit_error(exc)
+            or _status_code(exc) in (401, 403, 429)
+            or _has_status(text, 401, 403, 429)
+            or any(phrase in text for phrase in (
+                "rate limit", "too many requests", "unauthorized",
+                "forbidden", "invalid api key", "api key expired",
+                "expired api key", "api key invalid",
+                "authentication failed", "authentication error",
+                "invalid authentication", "unauthenticated",
+                "auth failed")))
 
 
 def vet_results(results):
@@ -134,12 +210,33 @@ def _not_attempted(fixture, reason):
     }
 
 
-def _rank_score(fixture):
-    for key in ("combined_score", "confidence"):
+def _rank_key(index, fixture):
+    """Sort key: combined_score desc, confidence desc, input order.
+
+    Mixed-scale rule: the fields are compared only within themselves,
+    never against each other. Missing, non-numeric or non-finite
+    values rank below every recorded value, so a confidence-only
+    fixture sits below any recorded combined_score."""
+    def recorded(key):
         value = fixture.get(key) if isinstance(fixture, dict) else None
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
-    return 0.0
+        number = _finite_number(value)
+        return -number if number is not None else math.inf
+
+    return (recorded("combined_score"), recorded("confidence"), index)
+
+
+def _clamp_keyed_top_n(value):
+    number = _finite_number(value)
+    if number is None:
+        return 0
+    return max(0, min(KEYED_TOP_N, int(number)))
+
+
+def _normalise_limit(limit):
+    number = _finite_number(limit)
+    if number is None or number <= 0:
+        return DEFAULT_LIMIT
+    return max(1, int(number))
 
 
 def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
@@ -154,28 +251,33 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
     search error is recorded per fixture and that fixture is queued."""
     fixtures = list(fixtures)
     keyed_fn = keyed_search_fn if keyed_search_fn is not None else search_fn
+    limit = _normalise_limit(limit)
+    keyed_top_n = _clamp_keyed_top_n(keyed_top_n)
     per_fixture = estimate_credits(1, limit)
     ranked = sorted(range(len(fixtures)),
-                    key=lambda i: -_rank_score(fixtures[i]))
+                    key=lambda i: _rank_key(i, fixtures[i]))
     eligible = ranked[:keyed_top_n] if keyed_fn is not None else []
     eligible_set = set(eligible)
 
     # --- pre-flight credit gate: unknown/zero never burns a call ---
     # Sized to the keyed cap, not the whole board: free is the default.
-    affordable = len(eligible)
+    # Keyed spend is capped at KEYED_CREDIT_CAP whatever the limit.
+    affordable = 0
     preflight_reason = None
-    if keyed_fn is not None and credit_fn is not None:
-        try:
-            remaining = credit_fn()
-        except Exception:
-            remaining = None
+    if keyed_fn is not None:
+        remaining = _remaining_credits(credit_fn)
         if remaining is None:
-            affordable, preflight_reason = 0, "preflight-credit-unknown"
+            preflight_reason = "preflight-credit-unknown"
         elif remaining <= 0:
-            affordable, preflight_reason = 0, "preflight-zero-credits"
-        elif remaining < estimate_credits(len(eligible), limit):
-            affordable = int(remaining) // per_fixture
-            preflight_reason = "preflight-insufficient-credits"
+            preflight_reason = "preflight-zero-credits"
+        else:
+            budget = min(remaining, KEYED_CREDIT_CAP)
+            affordable = min(len(eligible), int(budget) // per_fixture)
+            if affordable < len(eligible):
+                preflight_reason = (
+                    "preflight-insufficient-credits"
+                    if remaining < KEYED_CREDIT_CAP
+                    else "preflight-keyed-credit-cap")
 
     # --- phase 1: free search for every fixture ---
     free = {}  # index -> (vetted, raw_count, error)
@@ -250,7 +352,7 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
             rec["preview_status"] = "search-error"
             rec["error"] = keyed_error[i]
         elif i not in eligible_set and keyed_fn is not None \
-                and free_search_fn is None:
+                and keyed_top_n > 0 and free_search_fn is None:
             rec = _not_attempted(fixture, "keyed-reserved-top-%d"
                                  % keyed_top_n)
         elif broken or i in keyed_error:
@@ -302,7 +404,9 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
                 if r["preview_status"] == "not-attempted-credit"),
             "queued_for_fallback": len(queue),
             "limit": limit,
-            "estimated_credits": estimate_credits(len(eligible), limit),
+            "estimated_credits": min(
+                KEYED_CREDIT_CAP,
+                estimate_credits(len(eligible), limit)),
             "keyed_eligible": len(eligible),
             "keyed_used": keyed_used,
             "free_searched": sum(1 for r in records
@@ -546,13 +650,11 @@ def run_missing_stat_pass(plan, free_search_fn, keyed_search_fn=None,
     than two vetted sources AND credits are known and cover it.
     First keyed 402 breaks the circuit. Returns records + summary."""
     plan = list(plan or [])
+    limit = _normalise_limit(limit)
     affordable_keyed = 0
-    if keyed_search_fn is not None and credit_fn is not None:
-        try:
-            remaining = credit_fn()
-        except Exception:
-            remaining = None
-        if isinstance(remaining, (int, float)) and remaining > 0:
+    if keyed_search_fn is not None:
+        remaining = _remaining_credits(credit_fn)
+        if remaining is not None and remaining > 0:
             affordable_keyed = int(remaining) // estimate_credits(1, limit)
     records, broken, keyed_used = [], False, 0
     for item in plan:
