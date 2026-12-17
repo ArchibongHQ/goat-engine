@@ -183,8 +183,10 @@ test("review: prototype tool names are unknown tools, not a crash; no pollution"
 
 // --- Deferred promises charge nothing -----------------------------------------
 
-test("review: deferred 7, 12, 20 charge nothing, promise no date, registry agrees", () => {
-  for (const n of [7, 12, 20]) {
+// Test-change-reason: promise 7 left the deferral list on 17 Dec 2026
+// (AI search day-one route); only 12 and 20 stay deferred.
+test("review: deferred 12, 20 charge nothing, promise no date, registry agrees", () => {
+  for (const n of [12, 20]) {
     const d = P.deferred(n);
     assert.equal(d.status, "deferred"); assert.equal(d.available, false);
     assert.equal(d.quotaCharged, 0);
@@ -192,9 +194,10 @@ test("review: deferred 7, 12, 20 charge nothing, promise no date, registry agree
     assert.ok(!/\d{4}-\d{2}-\d{2}/.test(d.label), d.label);
     assert.equal(P.PROMISES.find((p) => p.n === n).status, "gated");
   }
-  const d = P.deferred(7); d.quotaCharged = 99; d.available = true;
-  assert.equal(P.deferred(7).quotaCharged, 0);
-  assert.equal(P.deferred(7).available, false);
+  const d = P.deferred(12); d.quotaCharged = 99; d.available = true;
+  assert.equal(P.deferred(12).quotaCharged, 0);
+  assert.equal(P.deferred(12).available, false);
+  assert.notEqual(P.deferred(7).status, "deferred");
 });
 
 test("review: non-deferred or unknown promise numbers are not labelled deferred", () => {
