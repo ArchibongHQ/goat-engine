@@ -128,8 +128,38 @@ export function createLocalDb({ path = null } = {}) {
   if (path && existsSync(path)) {
     try { data = { ...emptyDb(), ...JSON.parse(readFileSync(path, 'utf8')) }; } catch { data = emptyDb(); }
   }
+  // CP-18 join: admin writes staff replies and queue state into
+  // this same file. A save here (even a session touch) must never
+  // clobber them with stale memory, so support threads merge with
+  // the disk copy first: union by id, newer updatedAt wins, then
+  // more messages, then a version carrying queue state. Ids purged
+  // on account delete stay deleted. The database adapter replaces
+  // this file seam at deploy.
+  const purgedThreadIds = new Set();
+  const mergeSupportThreads = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')).supportThreads; } catch { return; }
+    if (!Array.isArray(disk)) return;
+    const newer = (a, b) => {
+      const at = String(a.updatedAt || ''), bt = String(b.updatedAt || '');
+      if (at !== bt) return at > bt ? a : b;
+      const am = (a.messages || []).length, bm = (b.messages || []).length;
+      if (am !== bm) return am > bm ? a : b;
+      if (Boolean(a.queueStatus) !== Boolean(b.queueStatus)) return a.queueStatus ? a : b;
+      return a;
+    };
+    const byId = new Map();
+    for (const t of disk) if (t?.id && !purgedThreadIds.has(t.id)) byId.set(t.id, t);
+    for (const t of data.supportThreads || []) {
+      if (!t?.id || purgedThreadIds.has(t.id)) continue;
+      byId.set(t.id, byId.has(t.id) ? newer(t, byId.get(t.id)) : t);
+    }
+    data.supportThreads = [...byId.values()];
+  };
   const save = () => {
     if (!path) return;
+    mergeSupportThreads();
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(`${path}.tmp`, JSON.stringify(data, null, 2));
     renameSync(`${path}.tmp`, path);
@@ -138,6 +168,27 @@ export function createLocalDb({ path = null } = {}) {
     get data() { return data; },
     mode: path ? 'local-file' : 'local-memory',
     save,
+    // The admin support queue writes staff replies into this same
+    // file (CP-18 join). Reload one collection from disk before a
+    // support read or write, so a staff reply shows in the user
+    // thread and the next save here cannot clobber it. A missing or
+    // unreadable file keeps memory as is, never wipes it.
+    // Account delete: drop the user threads and remember the ids,
+    // so the save merge cannot resurrect them from disk.
+    purgeSupportThreads(userId) {
+      for (const t of data.supportThreads || [])
+        if (t.userId === userId && t.id) purgedThreadIds.add(t.id);
+      data.supportThreads = (data.supportThreads || []).filter((t) => t.userId !== userId);
+    },
+    reloadCollection(name) {
+      if (!path || !existsSync(path)) return false;
+      try {
+        const fresh = JSON.parse(readFileSync(path, 'utf8'));
+        if (!Array.isArray(fresh[name])) return false;
+        data[name] = fresh[name];
+        return true;
+      } catch { return false; }
+    },
     audit(action, detail = {}, nowMs = Date.now()) {
       data.audit.push({ id: data.audit.length + 1, action, detail, at: new Date(nowMs).toISOString() });
       save();

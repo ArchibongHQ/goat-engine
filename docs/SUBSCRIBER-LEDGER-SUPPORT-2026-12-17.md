@@ -34,11 +34,11 @@ way to add to the same report.
 - CP-12 live proof needs the deployed app with real accounts and
   the database. Nothing here needs a vendor key, a purchase or a
   phone check.
-- CP-18 staff replies still need the admin queue to read this same
-  store, so a reply lands in the user thread. Until then a thread
-  reads pending. It never claims support has answered. Email
-  support stays behind the Resend and domain gates named in the
-  vendor proof note.
+- CP-18 staff replies: the admin queue now reads this same store
+  and a reply lands in the user thread. See
+  docs/SUPPORT-THREAD-JOIN-2026-12-17.md. Email support stays
+  behind the Resend and domain gates named in the vendor proof
+  note.
 
 ## Proof commands
 

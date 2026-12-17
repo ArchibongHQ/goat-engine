@@ -36,7 +36,7 @@ Proven wording rule: conversion is 8 bookies plus Betway by link until more rout
 | CP-15 | P0 | Bookmaker coverage roadmap to 19, then 61 | AT-CP-15: supported list page shows per bookmaker convert, book, view and track flags, count matches proven routes only. | 8 plus Betway link, gap is the biggest parity item. |
 | CP-16 | P0 | Market coverage list per route | AT-CP-16: each route page lists markets that carry over and markets that stay behind. | market breadth in engine, route level list missing. |
 | CP-17 | P0 | Responsible play and trust pages | AT-CP-17: 18+ gate, help line, self exclusion signpost, terms, privacy, refund and cancel rules, all reachable in two taps. | partial, needs public pages. |
-| CP-18 | P0 | Support that answers in thread | AT-CP-18: user reports a wrong conversion in app, support replies in same thread with a reference number. | in app thread built locally 17 Dec 2026 with reference, staff reply wiring and live proof owed. See docs/SUBSCRIBER-LEDGER-SUPPORT-2026-12-17.md. |
+| CP-18 | P0 | Support that answers in thread | AT-CP-18: user reports a wrong conversion in app, support replies in same thread with a reference number. | in app thread built locally 17 Dec 2026 with reference, admin queue joined so staff reply lands in the same thread, live proof owed. See docs/SUPPORT-THREAD-JOIN-2026-12-17.md. |
 
 ## Must beat, 12
 

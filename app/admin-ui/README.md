@@ -93,8 +93,12 @@ articles, macros, tags, tier routes and the rota shape.
 - Feature flags carry an owner, expiry and rollout cohort. Expired,
   expiring and unassigned flags alert on the flags screen.
 - Support drafts: operators prepare, only the owner role (admin, stepped
-  up) approves or rejects, and send stays queued-not-sent until real
-  inboxes exist. There is no auto-send path.
+  up) approves or rejects. When GOAT_LOCAL_DB is set (the supervisor
+  exports it to both processes), the queue lists real user threads from
+  that shared store and send delivers the reply into the user thread
+  under its reference. Placeholder items stay queued-not-sent, admin
+  without the store says it is not joined, and a corrupt store returns
+  503. There is no auto-send path.
 - Beta consent records need the one tick box for all consent
   (legalAccept true) plus a consent version. Anything else records
   nothing.
@@ -131,7 +135,7 @@ articles, macros, tags, tier routes and the rota shape.
   `POST /api/code-hub/moderation/:id`,
   `POST /api/support/report-problem`, `POST /api/support/:id/draft-prepare`,
   `POST /api/support/:id/draft-approve`, `POST /api/support/:id/draft-reject`,
-  `POST /api/support/:id/send` (queued-not-sent),
+  `POST /api/support/:id/send` (delivers into a real user thread when joined, queued-not-sent for placeholders),
   `POST /api/abuse-rules/:id/apply`, `POST /api/abuse-rules/:id`,
   `POST /api/harm/controls`, `POST /api/harm/self-exclusions`,
   `POST /api/harm/self-exclusions/:id/reverse` (never early),

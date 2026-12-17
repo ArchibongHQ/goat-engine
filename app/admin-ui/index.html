@@ -136,7 +136,7 @@ const SUBS = {
   board: 'Daily board runs and withheld incidents. A withheld board is an incident to acknowledge, never a silent fallback.',
   challenge: 'Moderate Challenge entries and fulfil prizes. Prize fulfilment needs admin, step-up and a reason.',
   codehub: 'Moderate shared codes. Bookmaker is compulsory on every post in the public app.',
-  support: 'Approve or reject drafted replies. Approval here sends nothing; sending plugs in at deploy.',
+  support: 'Real user threads join this queue when admin shares the local store. Operator drafts, owner approves, send delivers into the user thread. Placeholder items stay queued-not-sent.',
   costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
   kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
   audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
@@ -220,10 +220,17 @@ const RENDER = {
   },
   support(d) {
     return '<p class="sub">' + esc(d.rule) + '</p>' + seedBtn('support', 'Add local placeholder thread') +
-      table(['Thread', 'Tag', 'Draft', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i), esc(i.tag || 'not tagged'), esc(i.draft || ''), esc(i.status),
-        i.status === 'pending' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-prepare">Prepare draft</button>' :
+      table(['Thread', 'Tag', 'Draft reply', 'Status', 'Actions'], d.queue.map((i) => [
+        esc(i.title || i.id) + ph(i) + (i.reference ? ' ' + badge(i.reference) : '')
+          + (i.messages?.length ? '<br><span class="sub">Last: ' + esc(i.messages[i.messages.length - 1].from) + ': ' + esc(i.messages[i.messages.length - 1].text) + '</span>' : ''),
+        esc(i.tag || 'not tagged'),
+        ['pending', 'draft_rejected', 'draft_prepared'].includes(i.status)
+          ? '<textarea data-draft-for="' + esc(i.id) + '" rows="3" maxlength="2000" placeholder="Write the reply the user will read">' + esc(i.draft || '') + '</textarea>'
+          : esc(i.draft || ''),
+        esc(i.status),
+        i.status === 'pending' || i.status === 'draft_rejected' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-prepare">Prepare draft</button>' :
         i.status === 'draft_prepared' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="draft-approve">Owner approve</button><button class="act danger" data-support="' + esc(i.id) + '" data-decision="draft-reject">Owner reject</button>' :
-        i.status === 'draft_approved' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="send">Queue send</button>' : ''])) +
+        i.status === 'draft_approved' ? '<button class="act" data-support="' + esc(i.id) + '" data-decision="send">' + (i.source === 'user_thread' ? 'Send into thread' : 'Queue send') + '</button>' : ''])) +
       '<h3>Support operating system</h3>' +
       '<p class="sub">Tags: ' + d.tags.map(esc).join(', ') + '. Satisfaction question: ' + esc(d.satisfactionQuestion) + '</p>' +
       '<h4>Help articles (local drafts)</h4>' +
@@ -327,7 +334,12 @@ document.addEventListener('click', (ev) => {
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
   else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
   else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
-  else if (b.dataset.support) act(() => post('/api/support/' + encodeURIComponent(b.dataset.support) + '/' + b.dataset.decision, {}), 'Draft decision recorded. Nothing was sent.', 'support');
+  else if (b.dataset.support) {
+    const draftEl = document.querySelector('[data-draft-for="' + CSS.escape(b.dataset.support) + '"]');
+    const editedDraft = draftEl ? draftEl.value.trim() : '';
+    act(() => post('/api/support/' + encodeURIComponent(b.dataset.support) + '/' + b.dataset.decision, editedDraft ? { editedDraft } : {}),
+      b.dataset.decision === 'send' ? 'Send recorded. A real thread reply is now in the user thread; a placeholder stays queued-not-sent.' : 'Draft decision recorded. Nothing was sent yet.', 'support');
+  }
   else if (b.dataset.prize) act(() => post('/api/challenge/prizes/' + encodeURIComponent(b.dataset.prize) + '/fulfil', {}), 'Prize marked fulfilled.', 'challenge');
   else if (b.dataset.incAck) act(() => post('/api/board-runs/incidents/' + encodeURIComponent(b.dataset.incAck) + '/acknowledge', {}), 'Incident acknowledged.', 'board');
   else if (b.dataset.payReconcile) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payReconcile) + '/reconcile', {}), 'Payment marked reconciled.', 'payments');

@@ -264,7 +264,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.telegramLinkTokens = db.data.telegramLinkTokens.filter((x) => x.userId !== userId);
       db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
       db.data.bankrollEntries = (db.data.bankrollEntries || []).filter((e) => e.userId !== userId);
-      db.data.supportThreads = (db.data.supportThreads || []).filter((t) => t.userId !== userId);
+      if (db.purgeSupportThreads) db.purgeSupportThreads(userId);
+      else db.data.supportThreads = (db.data.supportThreads || []).filter((t) => t.userId !== userId);
       db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
       db.data.telegramLinkCodes = (db.data.telegramLinkCodes || []).filter((c) => c.userId !== userId);
       db.data.telegramLinkAttempts = (db.data.telegramLinkAttempts || [])
