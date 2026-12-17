@@ -157,12 +157,23 @@ def _find_market(payload, book_as):
         return any(isinstance(o, dict) and o.get("desc") == desc
                    for o in m.get("outcomes") or [])
 
-    for m in markets:
-        if str(m.get("id")) == str(book_as.get("market_id")) \
-                and _specifier_matches(book_as.get("specifier"),
-                                       m.get("specifier")) \
-                and has_outcome(m):
-            return m
+    # Market id is a GROUP id (864 clean-sheet variants, 92 team
+    # totals): name is part of identity (Peter booking identity
+    # rule). Id+specifier+outcome first-match priced Away Team
+    # Clean Sheet Yes at Draw Or Any Clean Sheet's 1.24 on
+    # 17 Dec 2026. Name-exact when a name is on record.
+    want_name = str(book_as.get("market_name") or "")
+    tier1 = [m for m in markets
+             if str(m.get("id")) == str(book_as.get("market_id"))
+             and (not want_name
+                  or str(m.get("name") or "") == want_name)
+             and _specifier_matches(book_as.get("specifier"),
+                                    m.get("specifier"))
+             and has_outcome(m)]
+    if len(tier1) == 1:
+        return tier1[0]
+    if len(tier1) > 1:
+        return None  # ambiguous identity fails closed, never first
     if _canonical_specifier(book_as.get("specifier"))[0] != "hcp":
         return None
     exact = [m for m in markets
@@ -428,7 +439,7 @@ def build_fresh_snapshot(base_events, payloads, verdicts=None):
         for market in odds.get("markets") or []:
             if not isinstance(market, dict):
                 continue
-            key = (str(market.get("id")), market.get("specifier") or "")
+            key = (str(market.get("id")), str(market.get("name") or ""), market.get("specifier") or "")
             if key not in merged:
                 merged_order.append(key)
             merged[key] = market
@@ -438,11 +449,12 @@ def build_fresh_snapshot(base_events, payloads, verdicts=None):
                 continue
             converted = _snapshot_market(market)
             key = (str(converted.get("id")),
+                   str(converted.get("name") or ""),
                    converted.get("specifier") or "")
             if key not in merged:
                 merged_order.append(key)
             merged[key] = converted
-            fresh_keys.append("%s|%s" % key)
+            fresh_keys.append("%s|%s|%s" % key)
         odds["markets"] = [merged[key] for key in merged_order]
         odds["market_count"] = len(odds["markets"])
         odds["retrieved_at"] = retrieved_at

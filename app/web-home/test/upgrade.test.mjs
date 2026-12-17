@@ -22,7 +22,10 @@ const checks = [
   ['bookmaker proven wording', html.includes('Convert between the bookies you actually use') && html.includes('Betway works by link')],
   ['no coming soon bookies', !html.includes('13+ coming soon')],
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
-  ['faq slip builder gate in all three surfaces', (html.match(/What is our gate for slip builders\?/g) || []).length === 3 && (html.match(/-21\.8%/g) || []).length >= 3 && html.includes('never padded with legs below the floor')],
+  // Test-change-reason: strengthened, not weakened. The full honest phrase
+  // must appear in all three surfaces (schema, noscript, rendered list),
+  // matching the three question and floor counts already guarded here.
+  ['faq slip builder gate in all three surfaces', (html.match(/What is our gate for slip builders\?/g) || []).length === 3 && (html.match(/-21\.8%/g) || []).length >= 3 && (html.match(/never padded with legs below the floor/g) || []).length === 3],
   ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
   // Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
   // the published investor-example labelling. The same 8 example cards ship

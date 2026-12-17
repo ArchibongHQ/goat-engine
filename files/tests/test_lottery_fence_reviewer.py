@@ -267,5 +267,18 @@ class TestStoryAndBoundaries(unittest.TestCase):
         self.assertFalse(parity.coherence_quarantined(at))
 
 
+class TestStoryProofProjection(unittest.TestCase):
+    """17 Dec live defect: slips.json legs carried no story proof,
+    so the booker fence dropped 27 of 38 admitted Lottery legs."""
+
+    def test_projected_leg_still_passes_fence(self):
+        import build_report
+        v = leg()
+        for proj in (slip_builder.leg_object, build_report._leg_object):
+            out = proj(v)
+            self.assertTrue(parity.lottery_fence(out)[0],
+                            (proj.__module__, parity.lottery_fence(out)))
+
+
 if __name__ == "__main__":
     unittest.main()
