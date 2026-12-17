@@ -38,6 +38,13 @@ export function validateDeployConfig({ dockerfile = "", compose = "", dockerigno
   if (!/cap_drop:[\s\S]*?-\s*ALL\b/.test(compose)) problems.push("compose must drop all Linux capabilities");
   if (!/no-new-privileges:true/.test(compose)) problems.push("compose must set no-new-privileges");
   if (!/max-size:\s*["']?[1-9][0-9]*[kmg]["']?/i.test(compose) || !/max-file:\s*["']?[1-9]/.test(compose)) problems.push("compose logs must rotate with max-size and max-file");
+  // Graceful stop: the app drains for up to 8s after SIGTERM, so
+  // compose grace must cover it, and the image CMD must be exec
+  // form or a shell sits at PID 1 and swallows the stop signal.
+  const grace = compose.match(/^\s+stop_grace_period:\s*["']?(\d+)(s|m)["']?\s*$/m);
+  const graceSeconds = grace ? Number(grace[1]) * (grace[2] === "m" ? 60 : 1) : 0;
+  if (graceSeconds < 10) problems.push("compose stop_grace_period must be at least 10s to cover the 8s drain");
+  if (!/^CMD \["node", "app\/public-app\/server\.mjs"\]$/m.test(dockerfile)) problems.push("image CMD must be exec form so the stop signal reaches node");
   for (const need of [".git", ".env", "**/.env", "**/.env.*", "files", "worktrees"]) {
     if (!dockerignore.split(/\r?\n/).includes(need)) problems.push(`.dockerignore must exclude ${need}`);
   }
