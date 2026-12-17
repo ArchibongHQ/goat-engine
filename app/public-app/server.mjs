@@ -48,7 +48,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier) });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -336,6 +336,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!legalOpen && !user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         if (path === '/api/dashboard' && req.method === 'GET') return json(res, 200, dashboard.get(user.id));
+        if (path === '/api/dashboard/strategy-builder' && req.method === 'POST') {
+          // Charged research: identity and tier come from the session
+          // entitlement only. Insufficient balance refuses at 402 and
+          // charges nothing; a built slip is charged on the ledger.
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const r = dashboard.buildStrategy(user.id, body);
+          return json(res, r.ok ? 201 : r.reason === 'insufficient_research_balance' ? 402 : 422, r);
+        }
         if (path === '/api/dashboard/settings' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
