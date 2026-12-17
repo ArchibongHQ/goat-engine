@@ -8,12 +8,17 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
 import { lagosDayKey } from './dashboard.mjs';
 import { queueView } from './refill2.mjs';
+import { parseConvertCommand, createLocalTelegramConverter,
+  formatConvertReply, convertUsage } from '../conversion/src/telegram-convert.js';
 
 const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is configured in this local build, so no model answer was generated. Your billing, delay and quota checks passed for real.';
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null } = {}) {
+export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null, telegramConverter = null } = {}) {
+  // CP-05: one local converter per service unless a test or a later
+  // live adapter injects its own. Quota stays on the shared counter.
+  const convertOnTelegram = telegramConverter || createLocalTelegramConverter();
   db.data.usage = db.data.usage || [];
   db.data.chatJobs = db.data.chatJobs || [];
   db.data.telegramLinks = db.data.telegramLinks || [];
@@ -278,6 +283,55 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       : { linked: false, handle: null };
   }
 
+  // CP-05 Telegram converter. Bad input, an unknown or link-only
+  // target and a bare pasted code are refused before quota moves.
+  // A real attempt charges the shared conversion counter first, so
+  // failed and partial attempts count the same as on web.
+  async function handleConvert(userId, body) {
+    const parsed = parseConvertCommand(body);
+    if (!parsed.ok) {
+      const why = {
+        usage: convertUsage(),
+        unknown_bookmaker: 'That bookmaker is not on the supported list yet.\n' + convertUsage(),
+        target_link_only: 'Betway is by link, so there is no conversion to run for it.',
+        target_is_source: 'SportyBet is the source slip. Pick a different target bookmaker.',
+        code_resolution_owed: 'A pasted booking code cannot be read back into legs yet. '
+          + 'Send the legs instead, one per line as fixture | market | selection.',
+        leg_format: 'Each leg needs three parts: fixture | market | selection, one leg per line.',
+        too_many_legs: 'That slip has more than 50 legs. Split it and send each part on its own.',
+      }[parsed.reason] || convertUsage();
+      return `${why}\nNo conversion quota was used.`;
+    }
+    const entitlement = payments.entitlementFor(userId);
+    const tier = entitlement ? entitlement.tier : 'free-trial';
+    const policy = getTierPolicy(tier);
+    if (!policy.capabilities.convert) {
+      return 'Your plan does not include conversion. Subscribe on the web to convert here. '
+        + 'No conversion quota was used.';
+    }
+    const usage = usageFor(userId);
+    const limit = policy.quotas.conversionsPerDay;
+    if (usage.conversions >= limit) {
+      return `You have used your conversion quota for today (${limit} of ${limit}). `
+        + 'It resets at Lagos midnight. See /account.';
+    }
+    usage.conversions += 1; // charged on any attempt, before it runs
+    db.data.historyEvents = db.data.historyEvents || [];
+    db.data.historyEvents.push({ userId, kind: 'conversion',
+      detail: { channel: 'telegram', target: parsed.target, legs: parsed.legs.length },
+      at: new Date(now()).toISOString() });
+    db.audit('conversion.telegram', { userId, target: parsed.target, legs: parsed.legs.length }, now());
+    db.save();
+    const quotaLine = `${Math.max(0, limit - usage.conversions)} of ${limit} conversions left today.`;
+    try {
+      const result = await convertOnTelegram({ target: parsed.target, legs: parsed.legs, userId });
+      return formatConvertReply(result, { quotaLine });
+    } catch {
+      return 'That conversion could not be completed. No code was minted. '
+        + `Your conversion quota was charged for the attempt. ${quotaLine}`;
+    }
+  }
+
   // --- Bot text dispatch (Q96 parity: same service, same words) ---
   async function handleTelegramText({ telegramUserId, handle, text } = {}) {
     const body = String(text || '').trim();
@@ -297,7 +351,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     }
     const link = linkForTelegram(telegramUserId);
     if (body === '/start' || body === '/help') {
-      return 'Welcome to GOAT AI. Link your web account first: open your web profile, start Telegram linking, then send /link CODE here. Commands: /account, /history, /unlink, /help. 18+ only. Analysis is not a promise of winnings.';
+      return 'Welcome to GOAT AI. Link your web account first: open your web profile, start Telegram linking, then send /link CODE here. Commands: /convert, /account, /history, /unlink, /help. 18+ only. Analysis is not a promise of winnings.';
     }
     if (!link || !db.data.users.some((u) => u.id === link.userId)) {
       if (link) unlink(link.userId);
@@ -309,6 +363,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const owner = db.data.users.find((u) => u.id === link.userId);
     if (owner.excluded) return 'Your account is self-excluded, so account, history, status and chat are off here. No quota was used. Send /unlink to unlink this Telegram account, or /help for commands.';
     if (owner.paused) return 'Your account is paused, so account, history, status and chat are off here. No quota was used. Send /unlink to unlink this Telegram account, or /help for commands.';
+    if (/^\/convert(@\w+)?(\s|$)/i.test(body)) return handleConvert(link.userId, body);
     if (body === '/account') {
       const id = identityText(link.userId);
       return `Account ${id.user.email}, plan ${id.displayName}. ${id.quota.queries.remaining} of ${id.quota.queries.limit} queries left today, ${id.quota.conversions.remaining} of ${id.quota.conversions.limit} conversions left. Resets at Lagos midnight.`;
@@ -346,7 +401,9 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const reply = await handleTelegramText({
       telegramUserId: msg.from?.id, handle: msg.from?.username, text: msg.text || '',
     });
-    return { status: 200, action: 'handled', updateId, reply };
+    // chatId rides back so the sender replies in the same chat,
+    // group included (CP-05), never only in a private chat.
+    return { status: 200, action: 'handled', updateId, chatId: msg.chat?.id ?? null, reply };
   }
 
   return { submitChat, jobStatus, history, processDue, quotaView, linkStart, linkConfirm, unlink, telegramStatus, handleTelegramText, handleWebhookUpdate };
