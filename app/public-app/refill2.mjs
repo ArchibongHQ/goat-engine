@@ -101,6 +101,25 @@ self.addEventListener('fetch', (e) => {
     return r;
   }).catch(() => caches.match(url.pathname).then((hit) => hit || caches.match('/'))));
 });
+// Q86 push wiring shape. No sender exists until VAPID keys and an
+// HTTPS origin land at deploy; the handler only shows what a
+// future sender sends, and only same-origin paths open.
+self.addEventListener('push', (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { data = {}; }
+  const url = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/#board';
+  e.waitUntil(self.registration.showNotification(data.title || 'Defter', {
+    body: data.body || 'Today board is ready.', icon: '/icon.svg', data: { url },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/#board';
+  e.waitUntil(clients.matchAll({ type: 'window' }).then((list) => {
+    for (const c of list) if ('focus' in c) { c.navigate(url); return c.focus(); }
+    return clients.openWindow(url);
+  }));
+});
 `.trim();
 
 // Q109 ref 184. OpenAPI 3.1 generated from one route table, served

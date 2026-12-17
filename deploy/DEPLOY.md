@@ -152,6 +152,10 @@ only. A corrupt audit file also fails closed at boot.
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
 Bachs staging: BACHS_STAGED_ENABLED.
+Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
+is the public half only and is served to browsers. The private half
+never enters the public app process; sending stays gated on an
+HTTPS origin and a sender holding the private key in Secure Vault.
 
 Fail-closed defaults: production without every required slot does
 not boot. Live vendor calls refuse unless GOAT_ALLOW_LIVE_VENDORS=1

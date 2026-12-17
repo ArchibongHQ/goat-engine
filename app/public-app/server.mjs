@@ -24,7 +24,9 @@ import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
-import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, openApi, communityPage, neverPage } from './refill2.mjs';
+import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
+import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
+import { buildOpenApi } from './openapi.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -93,6 +95,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   });
   // P0: write routes take identity from the verified session only.
   const ticketTools = createTicketTools({ boardFor: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
+  // Q84/Q86/Q19 first-run wiring: onboarding map, push shape, one
+  // Free Trial conversion preview. In-memory until Neon
+  // persistence lands at deploy; gated pieces say so.
+  const pushStore = createPushStore({ env });
+  const trialPreview = createTrialPreviewWiring({
+    now: () => now().getTime(),
+    trialWindow: (userId) => product.trialStatus(userId).trial,
+  });
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
   // Board-chat composition, flag default off. Flag on with missing
@@ -185,12 +195,59 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, 200, { announcements: ANNOUNCEMENTS, readOnly: true });
       }
       if (path === '/api/never-list' && req.method === 'GET') return json(res, 200, NEVER_LIST);
+      // Q109: OpenAPI contract for this app, behind auth, generated
+      // from the full route table CI checks against this file.
       if (path === '/api/openapi.json' && req.method === 'GET') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
-        return json(res, 200, openApi());
+        return json(res, 200, buildOpenApi());
       }
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
+      // Q84: first ten minutes. Progress from server account state.
+      if (path === '/api/onboarding' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        return json(res, 200, onboardingPayload({ user, entitlement: user ? payments.entitlementFor(user.id) : null }));
+      }
+      // Q86 push shape: config names the gated state, subscribe
+      // stores only endpoint plus public keys for a signed-in user.
+      if (path === '/api/push/config' && req.method === 'GET') return json(res, 200, pushStore.config());
+      if (path === '/api/push/subscribe' && (req.method === 'POST' || req.method === 'DELETE')) {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const r = req.method === 'POST'
+          ? pushStore.subscribe(user.id, body.subscription)
+          : pushStore.unsubscribe(user.id, body.endpoint);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      // Q19: one Free Trial conversion preview. Double opt-in, then
+      // a per-leg report with no code minted and no quota charged.
+      if (path === '/api/trial/preview/opt-in' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, trialPreview.requestOptIn(user.id));
+      }
+      if (path === '/api/trial/preview/confirm' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const r = trialPreview.confirmOptIn(user.id, body.token);
+        return json(res, r.status === 'opted-in' ? 200 : 422, r);
+      }
+      if (path === '/api/trial/conversion-preview' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (!Array.isArray(body.legs) || body.legs.length === 0 || body.legs.length > 50)
+          return json(res, 422, { error: 'legs_required', note: 'Send 1 to 50 legs: fixtureId, market, selection per leg.' });
+        if (!body.idempotencyKey) return json(res, 422, { error: 'idempotency_key_required' });
+        const r = await trialPreview.preview({
+          user, entitlement: payments.entitlementFor(user.id),
+          legs: body.legs, idempotencyKey: String(body.idempotencyKey),
+        });
+        return json(res, r.status === 'preview' ? 200 : 422, r);
+      }
       // Q31: help articles published from the one support source.
       if (path === '/api/help' && req.method === 'GET')
         return json(res, 200, { articles: SUPPORT_ARTICLES, tags: SUPPORT_TAGS, reportProblem: '/api/support/report-problem' });
