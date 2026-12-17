@@ -254,7 +254,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (user && !gate.rejected) dashboard.recordUsage(user.id, 'query');
         // Billing before LLM: only an entitled user reaches the model.
         let ai = { mode: 'not-called', provider: null, reply: null }; if (entitlement && gate.ready) { try { ai = await vendors.ai.chat({ prompt: groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), body.message || '') }); } catch (e) { await vendors.errors.capture(e, { route: 'chat' }); ai = { mode: 'vendor-error', provider: null, reply: null }; } }
-        return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, aiStatus: ai.status ?? null, aiError: ai.error ?? null, note: 'Billing checked before AI; tier delay enforced. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
+        return json(res, 200, { gate, tier, entitled: Boolean(entitlement), reply: ai.reply, aiMode: ai.mode, aiProvider: ai.provider, aiModel: ai.model ?? null, aiStatus: ai.status ?? null, aiError: ai.error ?? null, note: 'Billing checked before AI; tier delay enforced. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
         const body = await readBody(req);
@@ -379,5 +379,6 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT || 8788);
-  createApp().listen(port, '127.0.0.1', () => console.log(`GOAT AI public app (local) http://127.0.0.1:${port}`));
+  const host = process.env.HOST || '127.0.0.1';
+  createApp().listen(port, host, () => console.log(`GOAT AI public app http://${host}:${port}`));
 }

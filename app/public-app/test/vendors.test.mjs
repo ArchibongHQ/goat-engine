@@ -169,3 +169,26 @@ test('placeholder only when neither helper nor key configured, and labelled', as
   assert.equal(r.reply, null);
   assert.match(r.note, /placeholder/i);
 });
+
+test('Gemini default model is pinned in code, env override still wins', async () => {
+  // Helper route, GEMINI_MODEL unset: a restart must not revert the pin.
+  const helper = createVendorClients({ env: { GEMINI_HELPER_PATH: mockHelper() }, fetchImpl: mockFetch([]) });
+  const viaHelper = await helper.ai.chat({ prompt: 'who wins tonight?' });
+  assert.equal(viaHelper.model, 'gemini-3.5-flash-lite');
+  assert.equal(viaHelper.reply, 'helper reply via gemini-3.5-flash-lite');
+  // Direct API route, GEMINI_MODEL unset: same default, model reported.
+  const calls = [];
+  const direct = createVendorClients({
+    env: { GEMINI_API_KEY: 'g' },
+    fetchImpl: mockFetch(calls, { candidates: [{ content: { parts: [{ text: 'direct reply' }] } }] }),
+  });
+  const viaDirect = await direct.ai.chat({ prompt: 'who wins tonight?' });
+  assert.match(calls[0].url, /models\/gemini-3\.5-flash-lite:generateContent/);
+  assert.equal(viaDirect.model, 'gemini-3.5-flash-lite');
+  // Env override wins on both routes.
+  const override = createVendorClients({
+    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_MODEL: 'gemini-override-model' },
+    fetchImpl: mockFetch([]),
+  });
+  assert.equal((await override.ai.chat({ prompt: 'hi' })).model, 'gemini-override-model');
+});

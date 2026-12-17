@@ -1266,6 +1266,15 @@ def main(argv=None):
         print("warning: P2 day-effect refit failed: %r" % (_exc,),
               file=sys.stderr)
 
+    # Confidence-honesty website feed: regenerate from scored records.
+    try:
+        import calibration_website_feed as _cal
+        _feed = _cal.write(RUNS, os.path.join(FILES, "calibration_website.json"),
+                           os.path.expanduser("~/workspace/goat-engine/app/web-home/calibration.json"))
+        print("Calibration website feed: %s" % (_feed,))
+    except Exception as _exc:
+        print("warning: calibration feed failed: %r" % (_exc,), file=sys.stderr)
+
     print(plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note))
     print(f"\nTracker: {args.tracker} ({n_days} days). "
           f"Strip: {run_dir}/postmortem_{date_iso}.html")

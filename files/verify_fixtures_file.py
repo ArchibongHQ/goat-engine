@@ -113,14 +113,43 @@ def main():
                          "all_fixtures_<date>.manifest.json in run dir; "
                          "F-336, no rebuild needed)")
     ap.add_argument("--codes-json", default=None)
+    ap.add_argument("--early", action="store_true",
+                    help="verify against the early_* inputs "
+                         "(fixture list derived from early_events.json)")
     args = ap.parse_args()
+    # Early pass input names (17 Dec 2026); same 9 checks.
+    _names = {
+        "events.json": "early_events.json",
+        "enrichment_v2.json": "early_enrichment_v2.json",
+        "verdicts.json": "early_verdicts.json",
+        "msport_comparison.json": "early_msport_comparison.json",
+        "football_data.json": "early_football_data.json",
+    } if args.early else {}
+
+    def _inp(name):
+        return os.path.join(run, _names.get(name, name))
+
+    def _load_opt(name):
+        path = _inp(name)
+        return load_json(path) if os.path.isfile(path) else {}
 
     run = args.run_dir
     with open(args.html, encoding="utf-8") as f:
         html_text = f.read()
     size = os.path.getsize(args.html)
 
-    fixtures = load_json(os.path.join(run, "fixtures.json"))
+    if args.early:
+        _early_events = load_json(_inp("events.json"))
+        if isinstance(_early_events, dict):
+            _early_events = (_early_events.get("events")
+                             or _early_events.get("fixtures") or [])
+        fixtures = [{
+            "eventId": e.get("eventId"), "home": e.get("home"),
+            "away": e.get("away"), "league": e.get("league"),
+            "ko": e.get("kickoff_wat") or e.get("ko") or "",
+        } for e in _early_events if isinstance(e, dict)]
+    else:
+        fixtures = load_json(os.path.join(run, "fixtures.json"))
     # F-339 follow-up: events.json ~774MB whole-load peaked 3.39GiB
     # in this child while checklist parent held ~1.9GiB (same OOM
     # shape as validator -9). Stream per-event, keep counts only.
@@ -130,7 +159,7 @@ def main():
     inv_outcomes = 0
     _counts = []
     for _e in fixture_stream.iter_json_array(
-            os.path.join(run, "events.json")):
+            _inp("events.json")):
         if not isinstance(_e, dict) or not _e.get("eventId"):
             continue
         _mkts = ((_e.get("odds") or {}).get("markets")) or []
@@ -144,10 +173,10 @@ def main():
                              for m in _mkts if isinstance(m, dict))
         _counts.append((len(_mkts), _e["eventId"]))
     events = list(ev_map.values())
-    enrichment = load_json(os.path.join(run, "enrichment_v2.json"))
-    verdicts = load_json(os.path.join(run, "verdicts.json"))
-    msport = load_json(os.path.join(run, "msport_comparison.json"))
-    football_data = load_json(os.path.join(run, "football_data.json"))
+    enrichment = _load_opt("enrichment_v2.json") if args.early else load_json(_inp("enrichment_v2.json"))
+    verdicts = _load_opt("verdicts.json") if args.early else load_json(_inp("verdicts.json"))
+    msport = _load_opt("msport_comparison.json") if args.early else load_json(_inp("msport_comparison.json"))
+    football_data = _load_opt("football_data.json") if args.early else load_json(_inp("football_data.json"))
 
     fx_ids = [f["eventId"] for f in fixtures]
     missing_ids = [i for i in fx_ids if i not in ev_map]
