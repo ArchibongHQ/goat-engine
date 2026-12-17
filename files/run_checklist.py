@@ -1851,7 +1851,17 @@ def main():
         retry_owed = len({id(x) for x in
                           zero_prev + missing_prev + top_thin
                           + near_thin + unc_thin})
-        zero_note = (f"{len(zero_prev)}/{len(vs)} fixtures have 0 "
+        try:
+            import preview_search as _ps_ms
+            _ms = _ps_ms.missing_stat_coverage(vs)
+            ms_note = (f"missing-stat searches attempted {_ms['attempted']}, "
+                       f"found {_ms['found']}, unavailable "
+                       f"{_ms['unavailable']} (Not publicly available, "
+                       f"attempt recorded); ")
+        except Exception as _ms_exc:
+            ms_note = ("missing-stat coverage unknown (%s); "
+                       % type(_ms_exc).__name__)
+        zero_note = ms_note + (f"{len(zero_prev)}/{len(vs)} fixtures have 0 "
                      f"previews ({len(zero_sel)}/{len(sel_vs)} "
                      f"selections); {len(ge10)}/{len(vs)} reached "
                      f"10 sources; preview_status unknown on "

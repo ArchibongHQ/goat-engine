@@ -82,7 +82,16 @@ def vet_results(results):
         haystack = (url + " " + (r.get("title") or "")).lower()
         if any(m in haystack for m in _EXCLUDED_MARKERS):
             continue
-        domain = urlparse(url).netloc.lower().removeprefix("www.")
+        host = urlparse(url).netloc.lower().removeprefix("www.")
+        parts = host.split(".")
+        if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "net",
+                                             "ac", "gov") \
+                and len(parts[-1]) == 2:
+            domain = ".".join(parts[-3:])
+        elif len(parts) >= 2:
+            domain = ".".join(parts[-2:])
+        else:
+            domain = host
         if not domain or domain in seen_domains:
             continue
         seen_domains.add(domain)
@@ -242,6 +251,10 @@ def coverage_summary(verdicts):
                              if s.startswith("not-attempted")),
         "search_error": sum(1 for s in statuses if s == "search-error"),
         "status_unknown": sum(1 for s in statuses if not s),
+        "missing_stat_attempted": missing_stat_coverage(vs)["attempted"],
+        "missing_stat_found": missing_stat_coverage(vs)["found"],
+        "missing_stat_unavailable":
+            missing_stat_coverage(vs)["unavailable"],
     }
 
 
@@ -314,3 +327,211 @@ def apply_preview_records(verdicts, records):
         if rec.get("fallback_reason"):
             v["preview_fallback_reason"] = rec["fallback_reason"]
     return coverage_summary(verdicts)
+
+
+# --- Missing-stats search (Peter, 17 Dec 2026) -------------------------
+# Before a stat the story/market choice needs is recorded
+# "Not publicly available", run ONE targeted search for that stat.
+# Free search first (Firecrawl credits burned on 14 Dec); keyed search
+# only behind the same credit pre-flight and circuit-break as previews.
+# A fact needs two independent vetted sources before it may enter a
+# rationale or selection. One source, or none, stays unavailable with
+# the attempt recorded. Nothing here invents a stat.
+
+STAT_LABELS = {
+    "xg": "expected goals xG",
+    "corners": "corners per match",
+    "half_goals": "first half second half goals",
+    "clean_sheet": "clean sheet record",
+    "btts": "both teams to score record",
+    "h2h": "head to head record",
+    "referee": "referee",
+}
+_GOAL_FAMILIES = {"totals", "asian_totals", "team_totals", "result_and_totals", "btts",
+                  "clean_sheet", "halves", "second_half_goals",
+                  "goal_bounds", "draw_or_btts"}
+_FAMILY_STATS = {
+    "corners": ["corners"],
+    "halves": ["half_goals"],
+    "both_halves": ["half_goals"],
+    "second_half_goals": ["half_goals"],
+    "clean_sheet": ["clean_sheet"],
+    "btts": ["btts"],
+    "draw_or_btts": ["btts"],
+}
+MAX_MISSING_STAT_PER_FIXTURE = 2
+MAX_MISSING_STAT_PER_BOARD = 40
+
+
+def missing_stats_for(verdict):
+    """Stats this fixture lacks that its market choice needs.
+
+    Explicit `missing_stats` from analysis wins. Otherwise infer only
+    from recorded absence: no engine xG on a goal family, the family
+    stat on a thin-data fixture, H2H on thin data. Referee is never
+    inferred, only explicit."""
+    if not isinstance(verdict, dict):
+        return []
+    explicit = verdict.get("missing_stats")
+    if isinstance(explicit, list):
+        return list(dict.fromkeys(s for s in explicit if s in STAT_LABELS))
+    family = str(verdict.get("market_family") or verdict.get("family")
+                 or "")
+    stats = []
+    xg_src = str(verdict.get("xg_source") or "none").strip().lower()
+    if family in _GOAL_FAMILIES and xg_src in (
+            "none", "", "apwin", "not publicly available", "shadow"):
+        stats.append("xg")
+    if verdict.get("thin_data") or verdict.get("story_thin_data"):
+        stats += _FAMILY_STATS.get(family, [])
+        stats.append("h2h")
+    return list(dict.fromkeys(stats))
+
+
+def plan_missing_stat_searches(verdicts,
+                               per_fixture_cap=MAX_MISSING_STAT_PER_FIXTURE,
+                               board_cap=MAX_MISSING_STAT_PER_BOARD):
+    """Capped, deduped, priority-ordered search plan.
+
+    Priority: top confidence first, near-gate and thin-data boosted.
+    Dedupe by home team + stat: repeat teams share one search and the
+    record stamps every eventId it covers."""
+    vs = [v for v in verdicts or [] if isinstance(v, dict)]
+    sels = sorted((v for v in vs if v.get("verdict") == "SELECTION"),
+                  key=lambda v: -(v.get("combined_score")
+                                  if isinstance(v.get("combined_score"),
+                                                (int, float)) else 0))
+    top_ids = {id(v) for v in sels[:20]}
+
+    def priority(v):
+        score = v.get("combined_score")
+        score = score if isinstance(score, (int, float)) else 0
+        edge = v.get("raw_edge")
+        if id(v) in top_ids:
+            score += 1000
+        if isinstance(edge, (int, float)) and abs(edge) <= 3:
+            score += 500
+        if v.get("thin_data"):
+            score += 250
+        return -score
+
+    plan, by_key = [], {}
+    for v in sorted(vs, key=priority):
+        for stat in missing_stats_for(v)[:per_fixture_cap]:
+            home_key = str(v.get("home") or "").strip().lower()
+            if stat in ("h2h", "referee"):
+                home_key += "|" + str(v.get("away") or "").strip().lower()
+            key = (home_key, stat)
+            if key in by_key:
+                by_key[key]["eventIds"].append(v.get("eventId"))
+                continue
+            if len(plan) >= board_cap:
+                continue
+            item = {
+                "stat": stat,
+                "home": v.get("home"), "away": v.get("away"),
+                "league": v.get("league"),
+                "eventIds": [v.get("eventId")],
+                "query": "%s vs %s %s statistics %s" % (
+                    v.get("home"), v.get("away"), STAT_LABELS[stat],
+                    v.get("league") or ""),
+            }
+            by_key[key] = item
+            plan.append(item)
+    return plan
+
+
+def run_missing_stat_pass(plan, free_search_fn, keyed_search_fn=None,
+                          credit_fn=None, limit=DEFAULT_LIMIT):
+    """Run the plan: free search first, keyed only if free found fewer
+    than two vetted sources AND credits are known and cover it.
+    First keyed 402 breaks the circuit. Returns records + summary."""
+    plan = list(plan or [])
+    affordable_keyed = 0
+    if keyed_search_fn is not None and credit_fn is not None:
+        try:
+            remaining = credit_fn()
+        except Exception:
+            remaining = None
+        if isinstance(remaining, (int, float)) and remaining > 0:
+            affordable_keyed = int(remaining) // estimate_credits(1, limit)
+    records, broken, keyed_used = [], False, 0
+    for item in plan:
+        vetted, provider, error = [], "free", None
+        try:
+            vetted = vet_results(free_search_fn(item["query"], limit))
+        except Exception as exc:  # free failure never blocks the board
+            error = str(exc)[:200]
+        if len(vetted) < 2 and not broken \
+                and keyed_used < affordable_keyed:
+            keyed_used += 1
+            try:
+                kv = vet_results(keyed_search_fn(item["query"], limit))
+                seen = {r["domain"] for r in vetted}
+                vetted += [r for r in kv if r["domain"] not in seen]
+                provider = "keyed" if error else "free+keyed"
+            except Exception as exc:
+                text = str(exc).lower()
+                if is_credit_error(exc) or "429" in text \
+                        or "401" in text or "403" in text \
+                        or "rate limit" in text or "unauthorized" in text:
+                    broken = True
+                error = str(exc)[:200]
+        found = len(vetted) >= 2
+        records.append({
+            "stat": item["stat"], "query": item["query"],
+            "eventIds": item["eventIds"], "attempted": True,
+            "status": "found" if found else "unavailable",
+            "provider": provider, "vetted_count": len(vetted),
+            "sources": vetted, "second_source_ok": found,
+            "note": None if found else NOT_PUBLICLY_AVAILABLE,
+            "error": error,
+        })
+    return {"records": records, "summary": {
+        "planned": len(plan),
+        "attempted": len(records),
+        "found": sum(1 for r in records if r["status"] == "found"),
+        "unavailable": sum(1 for r in records
+                           if r["status"] == "unavailable"),
+        "keyed_used": keyed_used, "circuit_broken": broken,
+    }}
+
+
+def missing_stat_coverage(verdicts):
+    """Coverage truth for the checklist line."""
+    attempted = found = unavailable = 0
+    seen = set()
+    for v in verdicts or []:
+        for r in (v.get("missing_stat_searches") or []) \
+                if isinstance(v, dict) else []:
+            key = (r.get("stat"), r.get("query"))
+            if key in seen:
+                continue
+            seen.add(key)
+            attempted += 1
+            if r.get("status") == "found":
+                found += 1
+            else:
+                unavailable += 1
+    return {"attempted": attempted, "found": found,
+            "unavailable": unavailable}
+
+
+def apply_missing_stat_records(verdicts, records):
+    """Stamp search records onto verdicts by eventId. Unavailable stats
+    are listed by name; the stat itself is never filled in here, the
+    analysis agent reads the two sources before using any figure."""
+    by_id = {}
+    for r in records or []:
+        for eid in r.get("eventIds") or []:
+            by_id.setdefault(eid, []).append(r)
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        recs = by_id.get(v.get("eventId"))
+        if not recs:
+            continue
+        v["missing_stat_searches"] = recs
+        v["missing_stats_unavailable"] = [
+            r["stat"] for r in recs if r.get("status") != "found"]
+    return missing_stat_coverage(verdicts)
