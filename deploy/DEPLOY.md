@@ -32,8 +32,11 @@ waits for entity, counsel sign-off and Paystack compliance.
   JSON can be passed as an argument; both digests must be pinned.
 - Fresh-boot proof: `node deploy/proof-local.mjs` boots the app on a
   spare port with a temp database, registers, signs in, reads the
-  board, checks chat billing gate, then restores a backup copy into
-  a second boot and compares counts.
+  board, checks chat billing gate, backs up both state files
+  (local-db.json and payments.json) with checksums, restores them
+  onto fresh paths into a second boot, signs in on restored state,
+  proves a torn copy is refused at boot, then rolls back to the
+  previous good copy.
 
 Not proven until buy day: Docker image build (this VM has no
 Docker), container on the Hetzner host, public TLS, real phone,
@@ -202,6 +205,13 @@ volume daily to R2 with a scoped token. Restore drill monthly,
 dated. Rollback is the previous image digest in Coolify; state
 volume is untouched by rollback. Database backups proper (hourly
 money tables, encrypted, PITR limits stated) land with Neon.
+A restored state file that is torn, empty or the wrong shape refuses
+at boot with local_db_corrupt and is left untouched, same rule as the
+payments store. Only a missing file starts empty. Health never goes
+green over an empty database that a bad restore created, so rollback
+is: stop, put the previous good copy back, boot, check health and
+counts. Never delete a refused file before the good copy serves; it
+is the evidence of what the backup held.
 
 ## Localhost supervisor
 

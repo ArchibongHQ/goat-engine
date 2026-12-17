@@ -139,5 +139,8 @@ paths = [
   # Gap 3 (17 Dec 2026): new weekly xG re-probe cron prose, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "crons/weekly/goat-xg-endpoint-reprobe__weekly@Sun-04:30:00.md",
+  # Restore fail-closed proof (17 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/DEPLOY-RESTORE-FAILCLOSED-PROOF-2026-12-17.md",
 ]
 exclude = []
