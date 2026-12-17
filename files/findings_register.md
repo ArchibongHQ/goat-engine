@@ -4547,3 +4547,13 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: emit_withheld.py falls back to a preflight log in the run folder (early_preflight_<date>.log first) when checklist.json is absent, parses its FAIL checks with evidence, and emits the same event and code-free page naming them. A preflight PASS log exits 2, nothing withheld. No checklist and no log still exits 1. The gate itself is unchanged.
 - Verifier: files/tests/test_emit_withheld.py TestEmitWithheldPreflightOnly (2 tests, red first: exit 1 where 0 and 2 were required; green after), full test_emit_withheld module 18 tests OK.
+
+### F-370: Gate manifest missed board_gate and validator imports (17 Dec 2026)
+- Date: 2026-12-17
+- Severity: HIGH
+- Source: 18 Dec 2026 early pass after preflight PASS. merge_early failed closed with board_gate unavailable (No module named market_register); validate_board then failed R28 corners_pricing unavailable and R32 xg_provenance missing.
+- Claim: gate_modules_manifest.json did not name market_register.py, corners_pricing.py or xg_provenance.py, although board_gate.py and validate_board.py import them, so sync_run_folder produced a run folder the gates could not run in.
+- Evidence: early_merge.log and early_validator.log first runs in the 2026-12-18 run folder; manifest held 91 names, none of the three.
+- Status: fixed
+- Fix: the three modules join import_closure in gate_modules_manifest.json with the reason recorded in import_closure_why. Sync then copies 94 modules and preflight check (k) proves them present at live hashes.
+- Verifier: files/tests/test_slice_d_preflight.py ManifestImportClosureTest (1 test, red first, green after).

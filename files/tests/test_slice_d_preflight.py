@@ -186,5 +186,21 @@ class FailClosedSourceTest(unittest.TestCase):
         self.assertIn("stamp_fixtures_early_flags", src)
 
 
+class ManifestImportClosureTest(unittest.TestCase):
+    """18 Dec 2026 early pass: board_gate and validate_board import
+    market_register, corners_pricing and xg_provenance, but none were
+    in the gate manifest, so a synced run folder failed closed at
+    merge and validation until the files were copied in by hand."""
+
+    def test_gate_imports_are_in_manifest(self):
+        manifest = json.load(open(os.path.join(
+            FILES, "gate_modules_manifest.json")))
+        names = set(manifest["modules"]) | set(
+            manifest["import_closure"])
+        for name in ("market_register.py", "corners_pricing.py",
+                     "xg_provenance.py"):
+            self.assertIn(name, names)
+
+
 if __name__ == "__main__":
     unittest.main()

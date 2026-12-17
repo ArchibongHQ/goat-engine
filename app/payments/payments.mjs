@@ -63,6 +63,8 @@ export function createPayments({
   fxReferenceRate = null,   // Q20 reference NGN per unit for the FX guard
   pendingPollAfterMs = 10 * 60e3,
   webhookWindowMs = 5 * 60e3,
+  providerTimeoutMs = 15000, // a hung provider fails the call in
+  // bounded time; the test seam passes a small value
   store = null, // persistence adapter (store.mjs); null keeps the
                 // original in-memory behaviour exactly
 } = {}) {
@@ -313,11 +315,15 @@ export function createPayments({
       const key = env.PAYSTACK_SECRET_KEY || '';
       if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
       if (!key) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
-      const res = await fetchImpl('https://api.paystack.co/transaction/initialize', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify({ email, amount: checkout.amountMinor, reference: checkout.reference, currency: 'NGN' }),
-      });
+      let res;
+      try {
+        res = await fetchImpl('https://api.paystack.co/transaction/initialize', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+          body: JSON.stringify({ email, amount: checkout.amountMinor, reference: checkout.reference, currency: 'NGN' }),
+          signal: AbortSignal.timeout(providerTimeoutMs),
+        });
+      } catch { return { ok: false, reason: 'provider_initialize_failed' }; }
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.data?.authorization_url) return { ok: false, reason: 'provider_initialize_failed' };
       return { ok: true, mode: 'test', hostedCheckoutUrl: data.data.authorization_url };
@@ -326,11 +332,15 @@ export function createPayments({
       const key = env.BACHS_API_KEY || '';
       if (key.startsWith('sk_live_')) return { ok: false, reason: 'live_money_gated' };
       if (!key || !bachs.apiUrl) return { ok: true, mode: 'mock', hostedCheckoutUrl: `/pay/mock?reference=${checkout.reference}` };
-      const res = await fetchImpl(`${bachs.apiUrl.replace(/\/$/, '')}/checkouts`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify({ email, amount_minor: checkout.amountMinor, reference: checkout.reference, currency: 'NGN' }),
-      });
+      let res;
+      try {
+        res = await fetchImpl(`${bachs.apiUrl.replace(/\/$/, '')}/checkouts`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+          body: JSON.stringify({ email, amount_minor: checkout.amountMinor, reference: checkout.reference, currency: 'NGN' }),
+          signal: AbortSignal.timeout(providerTimeoutMs),
+        });
+      } catch { return { ok: false, reason: 'provider_initialize_failed' }; }
       const data = await res.json().catch(() => ({}));
       const url = data.checkout_url || data.url;
       if (!res.ok || !url) return { ok: false, reason: 'provider_initialize_failed' };
@@ -355,9 +365,13 @@ export function createPayments({
       return { status: 'unknown', reason: 'live_money_gated' };
     }
     if (provider === 'paystack' && env.PAYSTACK_SECRET_KEY) {
-      const res = await fetchImpl(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-        method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
-      });
+      let res;
+      try {
+        res = await fetchImpl(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+          method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+          signal: AbortSignal.timeout(providerTimeoutMs),
+        });
+      } catch { return { status: 'unknown', reason: 'provider_verify_failed' }; }
       const data = await res.json().catch(() => ({}));
       return { status: data.data?.status, amountMinor: data.data?.amount, currency: data.data?.currency || 'NGN' };
     }
