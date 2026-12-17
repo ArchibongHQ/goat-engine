@@ -9,8 +9,11 @@ import { loadBoard, boardForTier } from '../board-feed.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'goat-board-'));
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   date: 'final-1710', generated_at_utc: '2026-12-15T16:37:31Z',
-  codes: { '3 odds': '', '1000 odds': 'RETNXD' },
-  slips: [{ category: 'thousand_odds', display_name: '1000 odds', code: 'RETNXD', status: 'booked', legs: 13, combined_odds: 1176.36, shortfall: null }],
+  codes: { 'Steady 2': 'RETNXD', 'Corners 10': '', '1000 odds': 'TEST10' },
+  slips: [
+    { category: 'steady_2', display_name: 'Steady 2', code: 'RETNXD', status: 'booked', legs: 2, combined_odds: 2.4, shortfall: null },
+    { category: 'thousand_odds', display_name: '1000 odds', code: 'TEST10', status: 'booked', legs: 13, combined_odds: 1176.36, shortfall: null },
+  ],
 }));
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
   date: '2026-12-15',
@@ -32,12 +35,15 @@ const post = async (path, body, headers = {}) => {
   return { status: r.status, body: await r.json() };
 };
 
-test('loadBoard reads delivered run, empty slips disclosed, no feeling lucky', () => {
+// Test-change-reason: owner order 16 Dec 2026 wires Feeling Lucky in app, tier-fenced.
+test('loadBoard reads delivered run, empty slips disclosed', () => {
   const b = loadBoard({ dir });
   assert.equal(b.status, 'published');
   assert.deepEqual(b.counts, { fixtures: 2, selections: 1, noBets: 1, bookedSlips: 1 });
-  assert.equal(b.slips.find((s) => s.name === '3 odds').code, null);
-  assert.ok(!JSON.stringify(b).toLowerCase().includes('feeling'));
+  assert.equal(b.slips.find((s) => s.name === 'Corners 10').code, null);
+  assert.deepEqual(b.retiredStripped.map((s) => s.name), ['1000 odds']);
+  assert.ok(!JSON.stringify(b.slips).includes('TEST10'));
+  assert.equal(b.feelingLucky.available, false);
 });
 
 test('missing board is honest empty, never invented', () => {
@@ -49,7 +55,7 @@ test('free trial gets summary and clean pick, codes gated', async () => {
   const b = await (await fetch(base + '/api/board')).json();
   assert.equal(b.access, 'summary');
   assert.equal(b.freeTrialPick.home, 'A');
-  assert.equal(b.slips[0].code, null);
+  assert.deepEqual(b.slips, []);
   assert.equal(b.fixtures.length, 0);
 });
 
@@ -64,11 +70,44 @@ test('entitled paid tier gets full board with SportyBet load link', async () => 
   assert.equal(b.slips[0].loadUrl, 'https://www.sportybet.com/ng/?shareCode=RETNXD');
   assert.equal(b.fixtures.length, 2);
   const slips = await (await fetch(base + '/api/board/slips', { headers: { authorization: `Bearer ${token}` } })).json();
-  assert.equal(slips.slips.length, 2);
+  assert.equal(slips.slips.length, 13);
 });
 
 test('board page section served', async () => {
   const html = await (await fetch(base + '/board')).text();
   assert.ok(html.includes('Daily Board'));
   assert.ok(html.includes('loadDailyBoard'));
+});
+
+// Test-change-reason: approved categories only in the board feed. Retired
+// and shadow rows are stripped and reported, Overnight is Odogwu only.
+test('board feed exact approved rows, shadow and retired stripped, tiers fenced', () => {
+  const approved = ['Steady 2', 'Steady 5', 'Bold 10', 'Bold 20', 'Long 50', 'Long 100+',
+    'Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet',
+    'Lottery ticket'];
+  const dir2 = mkdtempSync(join(tmpdir(), 'goat-board-cats-'));
+  writeFileSync(join(dir2, 'codes.json'), JSON.stringify({
+    date: '2026-12-17',
+    codes: { 'Steady 2': 'TEST02', 'Corners 10': '', NONSENIOR: 'TEST01', '1000 odds': 'TEST10', Overnight: 'TESTON' },
+    slips: [
+      { category: 'steady_2', display_name: 'Steady Pair', code: 'TEST02', legs: 2, combined_odds: 2.4 },
+      { category: 'corners_10', display_name: 'Corners 10', code: '', legs: 0, combined_odds: null },
+      { category: 'nonsenior', display_name: 'NONSENIOR', code: 'TEST01', legs: 1, combined_odds: 1.8 },
+      { category: 'thousand_odds', display_name: '1000 odds', code: 'TEST10', legs: 13, combined_odds: 1176.36 },
+      { category: 'overnight', display_name: 'Overnight', code: 'TESTON', legs: 3, combined_odds: 3.1 },
+    ],
+  }));
+  writeFileSync(join(dir2, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', verdicts: [] }));
+  const b = loadBoard({ dir: dir2 });
+  assert.deepEqual(b.slips.map((s) => s.name), ['Steady Pair', ...approved.slice(1)]);
+  assert.equal(b.slips[0].category, 'steady_2');
+  assert.equal(b.slips.find((s) => s.name === 'Corners 10').status, 'empty');
+  assert.deepEqual(b.shadowStripped.map((s) => s.name), ['NONSENIOR']);
+  assert.deepEqual(b.retiredStripped.map((s) => s.name), ['1000 odds']);
+  assert.ok(!JSON.stringify(b.slips).includes('TEST01'));
+  assert.ok(!JSON.stringify(b.slips).includes('TEST10'));
+  assert.equal(b.counts.bookedSlips, 1);
+  assert.deepEqual(boardForTier(b, 'free-trial').slips, []);
+  assert.ok(!JSON.stringify(boardForTier(b, 'jjc')).includes('TESTON'));
+  assert.ok(boardForTier(b, 'odogwu').slips.some((s) => s.name === 'Overnight' && s.code === 'TESTON'));
 });

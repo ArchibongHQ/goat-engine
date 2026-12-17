@@ -365,7 +365,10 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
 
     def test_corners_10_takes_the_four_eligible_legs(self):
         # All 7 proof corners legs are eligible under Phase 5
-        # eligibility and fill Corners 10, ranked by calibrated edge.
+        # eligibility; Corners 10 fills ranked by calibrated edge.
+        # Issue 454 unified lb basis: sr:match:72514030 stamps
+        # lb_ev -0.2189, below the -0.218 clean floor, so 6 legs
+        # qualify and that leg is Lottery-only, never clean.
         with open(os.path.join(STAGE, "slips_config.json")) as f:
             cfg = json.load(f)
         cat = [c for c in cfg["categories"]
@@ -380,8 +383,10 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
                 self.assertEqual(len(eligible), 7)
                 legs, qualified, shortfall, _notes = \
                     slip_builder._build_top_n(cat, eligible, cfg)
-                self.assertEqual(qualified, 7)
-                self.assertEqual(len(legs), 7)
+                self.assertEqual(qualified, 6)
+                self.assertEqual(len(legs), 6)
+                self.assertNotIn("sr:match:72514030",
+                                 [l["eventId"] for l in legs])
                 self.assertTrue(all(l["market_family"] == "corners"
                                     for l in legs))
                 self.assertEqual(legs[0]["eventId"], "sr:match:71945446")

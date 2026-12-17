@@ -95,8 +95,8 @@ class BookingLinksTest(unittest.TestCase):
         whatsapp = "\n".join(
             create_whatsapp_jobs.slip_lines(run, "2026-12-15"))
         self.assertIn("SportyBet code: VKJLYH — Load:", whatsapp)
-        body = create_whatsapp_jobs.build_board_body(
-            run, "2026-12-15", corrected=False)
+        body = create_whatsapp_jobs.build_board_payload(
+            run, "2026-12-15", corrected=False)["delivery_text"]
         self.assertIn("https://www.sportybet.com/ng/?shareCode=VKJLYH", body)
         pkg_path = create_whatsapp_jobs.write_main_chat_package(
             run, "2026-12-15", corrected=False)

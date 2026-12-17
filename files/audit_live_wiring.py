@@ -210,26 +210,23 @@ def restamp_selection(v, env=None):
     stamped = False
     if enabled(LB_ENV, env) and chance is not None and odds \
             and odds > 1.0:
-        import p1_selector_shadow as sel
-        sd_mult = XG_SD_MULT.get(v.get("xg_bucket"), 1.25) \
-            if enabled(XG_ENV, env) else 1.0
-        sd = math.sqrt(chance * (1.0 - chance) / 30.0) * sd_mult
-        scored = sel.score_candidate({
-            "market": v.get("market"), "outcome": v.get("outcome"),
-            "family": v.get("market_family"), "odds": odds,
-            "chance": chance, "fair_prob": fair, "sd": sd,
-            "thin": bool(v.get("thin_data")),
-            "data_score": v.get("verdict_data_score")})
+        # One lb definition (issue 454): leg_parity.compute_lb, the
+        # same function themed/backfill/booking reprice use. The
+        # xG multiplier lives in that function; XG_ENV off means the
+        # bucket is ignored by clearing it for the stamp only.
+        import leg_parity as _lp
+        _src = dict(v)
+        if not enabled(XG_ENV, env):
+            _src["xg_bucket"] = "xg_real"
+        scored = _lp.compute_lb(_src, odds=odds)
         if scored:
-            v["lb_chance"] = scored["chance_lb"]
-            v["lb_ev"] = scored["ev_lb"]
-            v["lb_rank_score"] = scored["rank_score"]
-            v["lb_sd"] = scored["sd"]
-            v["lb_shrink_weight"] = scored["shrink_weight"]
+            for key in ("lb_chance", "lb_ev", "lb_rank_score", "lb_sd",
+                        "lb_shrink_weight", "lb_basis"):
+                v[key] = scored[key]
             stamped = True
     if not stamped:
         for key in ("lb_chance", "lb_ev", "lb_rank_score", "lb_sd",
-                    "lb_shrink_weight"):
+                    "lb_shrink_weight", "lb_basis"):
             v[key] = None
     combined = _num(v.get("combined_score"))
     if combined is None:

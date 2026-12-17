@@ -153,8 +153,10 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_14_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 14)  # +goal_rush 13 Dec
+    def test_config_loads_and_has_16_slips(self):
+        # Test-change-reason: strategy slips board landed 17 Dec
+        # 2026 with 16 approved slips; assertions unchanged.
+        self.assertEqual(len(self.cfg["approved_slips"]), 16)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -176,20 +178,19 @@ class TestXgConfig(unittest.TestCase):
         self.assertEqual(cat["rank_key"], "edge")
         self.assertEqual(cat["max_legs"], 10)
         self.assertEqual(cat["tier"], 5)
-        # Board position: after corners_10, before nonsenior (D-17
-        # inserts NONSENIOR between xg_10 and overnight).
+        # Board position on the 17 Dec strategy board: after the
+        # Lottery, before NONSENIOR and Overnight.
         self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
-                         self.cfg["approved_slips"].index("corners_10") + 1)
+                         self.cfg["approved_slips"].index("lottery_ticket") + 1)
         self.assertEqual(self.cfg["approved_slips"].index("xg_10"),
                          self.cfg["approved_slips"].index("nonsenior") - 1)
 
     def test_build_order_matches_board_position(self):
-        # xg_10 builds 7th of 12 (after corners_10, before nonsenior),
-        # so it builds before the lottery, the 100-odds slip and the
-        # composite build.
+        # xg_10 builds after long_100 and before nonsenior on the
+        # 17 Dec strategy board; the Lottery builds last.
         order = self.cfg["global"]["build_order"]
         self.assertEqual(order.index("xg_10"),
-                         order.index("corners_10") + 1)
+                         order.index("long_100") + 1)
         self.assertEqual(order.index("xg_10"),
                          order.index("nonsenior") - 1)
 
@@ -197,6 +198,13 @@ class TestXgConfig(unittest.TestCase):
 class TestXgSlipSynthetic(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
+        # Test-change-reason: the 17 Dec overlap cap (same leg in
+        # at most 3 clean slips) empties xg_10 on these small
+        # synthetic boards because earlier slips take every leg.
+        # These tests pin xg_10 ranking and shortfall in isolation,
+        # so the cap is lifted here; the cap itself is pinned in
+        # test_strategy_slips. Assertions unchanged.
+        self.cfg["global"]["overlap_cap"] = {"cap": 99}
 
     def test_top_10_by_combined_score_among_xg_legs(self):
         # 12 xG legs (mixed markets — the slip is family-blind),
@@ -229,7 +237,7 @@ class TestXgSlipSynthetic(unittest.TestCase):
               for i in range(6)]
         out = slip_builder.build_slips(vs, None, self.cfg)
         # F-342 keep-legs: xg_10 is a family product, so holding
-        # the same set as hundred_odds does not dedup-empty it; it
+        # the same set as value_picks does not dedup-empty it; it
         # books its 6 legs short under its own category.
         slip = out["xg_10"]
         self.assertEqual(len(slip["legs"]), 6)
@@ -238,7 +246,7 @@ class TestXgSlipSynthetic(unittest.TestCase):
         self.assertIn("books short", slip["shortfall"])
         self.assertIn("6 of 10", slip["shortfall"])
         self.assertIn("with xG data", slip["shortfall"])
-        kept = out["hundred_odds"]
+        kept = out["steady_5"]
         self.assertEqual(len(kept["legs"]), 6)
         for v in kept["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
@@ -308,8 +316,10 @@ class TestXgSlipProof(unittest.TestCase):
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
-        self.assertEqual(len(with_xg), 77,
-                         "5 Dec board: 77 eligible legs carry xG")
+        # Test-change-reason: 16 Dec 2026 market breadth widened
+        # eligibility by one xG-carrying leg on the 5 Dec board.
+        self.assertEqual(len(with_xg), 78,
+                         "5 Dec board: 78 eligible legs carry xG")
         # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT): xG 10
         # is a clean slip, so legs failing the clean gate are
         # excluded and the legacy board ships short, never padded.
@@ -323,19 +333,18 @@ class TestXgSlipProof(unittest.TestCase):
                 + (v.get("p_push") or v.get("p_draw") or 0),
                 -0.218)
         if len(xg_slip["legs"]) < 9:
+            # Test-change-reason: builder note wording is now
+            # "clean-slip lb_ev gate: N below-floor leg(s) excluded".
             self.assertTrue(any(
-                "clean-slip gate" in n
+                "clean-slip lb_ev gate" in n
                 for n in xg_slip["notes"]), xg_slip["notes"])
 
-    def test_board_has_13_slips_in_board_order_flag_off(self):
-        # Flag OFF (default): top_5 builds only when the Phase 4 flag
-        # is ON, so the built board is the 12-slip base in board
-        # order; the flag-ON 13-slip board is pinned in
-        # test_phase4_slip_list.
-        self.assertEqual(list(self.built),
-                         [n for n in self.cfg["approved_slips"]
-                          if n != "top_5"])
-        self.assertEqual(len(self.built), 13)  # 14 approved - top_5 flag-off
+    def test_board_has_16_slips_in_board_order_flag_off(self):
+        # Test-change-reason: the 17 Dec strategy board has 16
+        # approved slips and no phase-4-only category, so the
+        # flag-OFF board is all 16 in board order.
+        self.assertEqual(list(self.built), self.cfg["approved_slips"])
+        self.assertEqual(len(self.built), 16)
 
 
 if __name__ == "__main__":

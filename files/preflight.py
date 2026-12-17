@@ -49,7 +49,13 @@ fault, on any of:
       and the other booking/delivery gate modules must be NAMED in
       gate_modules_manifest.json and present in repo and live (and in
       a synced run folder). Absent means booking is refused, never
-      proceeded ungated and copied in after codes are minted.
+      proceeded ungated and copied in after codes are minted;
+  (k) run-folder manifest completeness (17 Dec 2026): a partially
+      synced run folder must hold every manifest file at the live
+      hash. inventory_widening.py was absent from the manifest, so
+      sync never copied it and acquisition fail-opened without the
+      widening pass; a wholly unsynced folder still SKIPs, deferred
+      to the sync step, exactly like checks (d) and (j).
 
 Fast, no network, no booking, no live mutation: every check is a local
 file read, hash, or import in a subprocess. Exit 0 only when every
@@ -229,9 +235,41 @@ def check_drift(repo_dir, live_dir):
             c.fail(f"drifted: {name} differs between live and repo "
                    f"(live sha256 {sha256_file(live_path)[:12]}… vs repo "
                    f"{sha256_file(repo_path)[:12]}…) — port the fix or sync it")
+    stale = _stale_checkout(repo_dir)
+    if stale:
+        c.fail(stale)
     if c.status == "PASS":
         c.note(f"{len(names)} manifest files identical live vs repo")
     return c
+
+
+def _stale_checkout(repo_dir):
+    """Name a checkout strictly behind origin/main (local ref only,
+    no network). 17 Dec 2026: live had the merged grading.py fix, the
+    checkout did not, and drift read as a live fault. Ahead or
+    diverged checkouts (feature worktrees) are not stale."""
+    root = os.path.dirname(os.path.abspath(repo_dir))
+    def git(*args):
+        try:
+            proc = subprocess.run(["git", "-C", root] + list(args),
+                                  capture_output=True, text=True,
+                                  timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return proc.stdout.strip() if proc.returncode == 0 else None
+    head = git("rev-parse", "HEAD")
+    origin = git("rev-parse", "--verify", "-q", "refs/remotes/origin/main")
+    if not head or not origin or head == origin:
+        return None
+    behind = git("rev-list", "--count", f"{head}..{origin}")
+    ahead = git("rev-list", "--count", f"{origin}..{head}")
+    if behind and behind != "0" and ahead == "0":
+        return (f"repo checkout is stale: HEAD {head[:12]}... is "
+                f"{behind} commit(s) behind origin/main "
+                f"{origin[:12]}... -- pull/fast-forward the checkout "
+                "before judging live drift (live may already carry "
+                "the merged fix)")
+    return None
 
 
 def _event_ids(data):
@@ -530,6 +568,16 @@ def check_release_sha(repo_dir, live_dir, run_dir=None, env=None):
     if recorded.get("manifest_digest") and recorded["manifest_digest"] != live_digest:
         drift.append(f"live manifest digest {live_digest[:12]}… != recorded "
                      f"release {recorded['manifest_digest'][:12]}…")
+    if recorded.get("manifest_digest"):
+        try:
+            repo_digest = manifest_digest(repo_dir, repo_dir)
+        except (OSError, ValueError):
+            repo_digest = None
+        if repo_digest and repo_digest != recorded["manifest_digest"]:
+            drift.append(f"repo manifest digest {repo_digest[:12]}… != "
+                         f"recorded release "
+                         f"{recorded['manifest_digest'][:12]}… (checkout "
+                         "and live disagree; one of them is stale)")
     if recorded.get("sha") and head and recorded["sha"] != head:
         drift.append(f"repo HEAD {head[:12]}… != recorded release SHA "
                      f"{recorded['sha'][:12]}…")
@@ -571,10 +619,20 @@ def check_release_sha(repo_dir, live_dir, run_dir=None, env=None):
 
 def record_release(repo_dir, live_dir):
     """Write release_sha.json into the live dir: repo HEAD + live
-    manifest digest. Explicit operator action only (--record-release-sha)."""
+    manifest digest. Explicit operator action only (--record-release-sha).
+    Refuses when live and repo manifest digests differ: recording then
+    would bless a drifted live tree against a stale HEAD (17 Dec 2026)."""
+    live_digest = manifest_digest(live_dir, repo_dir)
+    repo_digest = manifest_digest(repo_dir, repo_dir)
+    if live_digest != repo_digest:
+        raise ValueError(
+            "refusing to record release: live manifest digest "
+            f"{live_digest[:12]}... != repo digest "
+            f"{repo_digest[:12]}... -- sync live from the repo (or "
+            "pull the checkout) until check (b) passes, then record")
     record = {
         "sha": _repo_head(repo_dir),
-        "manifest_digest": manifest_digest(live_dir, repo_dir),
+        "manifest_digest": live_digest,
         "recorded_at": datetime.now(timezone(timedelta(hours=1))).isoformat(),
     }
     path = os.path.join(live_dir, "release_sha.json")
@@ -616,6 +674,40 @@ def check_booking_gate_manifest(repo_dir, live_dir, run_dir=None):
     return c
 
 
+def check_run_folder_manifest(repo_dir, live_dir, run_dir=None):
+    """(k) a partially synced run folder holds the full manifest set
+    at live hashes; wholly unsynced defers to the sync step."""
+    c = Check("(k) run-folder manifest completeness")
+    if not run_dir or not os.path.isdir(run_dir):
+        c.skip("no run folder yet -- completeness deferred until sync")
+        return c
+    try:
+        names = _manifest_names(repo_dir)
+    except (OSError, ValueError) as e:
+        c.fail(f"cannot load manifest: {e}")
+        return c
+    present = [n for n in names
+               if os.path.isfile(os.path.join(run_dir, n))]
+    if not present:
+        c.skip("run folder unsynced (no manifest files yet) -- "
+               "completeness deferred until sync_run_folder.py")
+        return c
+    for name in names:
+        dst = os.path.join(run_dir, name)
+        src = os.path.join(live_dir, name)
+        if not os.path.isfile(dst):
+            c.fail(f"run folder missing {name} -- re-run "
+                   "sync_run_folder.py before acquisition (a missing "
+                   "module fail-opens silently downstream)")
+        elif os.path.isfile(src) and sha256_file(src) != sha256_file(dst):
+            c.fail(f"run folder copy of {name} differs from live -- "
+                   "re-run sync_run_folder.py before acquisition")
+    if c.status == "PASS":
+        c.note(f"all {len(names)} manifest files present in run "
+               "folder at live hashes")
+    return c
+
+
 def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
             env=None):
     repo_dir = repo_dir or HERE
@@ -630,6 +722,7 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
         check_determinism(repo_dir, live_dir),
         check_hypothesis_registry(repo_dir, live_dir),
         check_booking_gate_manifest(repo_dir, live_dir, run_dir),
+        check_run_folder_manifest(repo_dir, live_dir, run_dir),
     ]
     if with_suite:
         checks.append(check_suite(repo_dir))
@@ -658,7 +751,11 @@ def main(argv=None):
                         "digest as the immutable release, then exit")
     args = p.parse_args(argv)
     if args.record_release_sha:
-        path, record = record_release(args.repo_dir, args.live_dir)
+        try:
+            path, record = record_release(args.repo_dir, args.live_dir)
+        except ValueError as e:
+            print(f"record-release refused: {e}", file=sys.stderr)
+            return 1
         print(f"recorded immutable release in {path}: {record}")
         return 0
     env = dict(os.environ)

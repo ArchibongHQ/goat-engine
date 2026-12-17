@@ -13,7 +13,8 @@ Frankfurt with Coolify or Dokploy, after the rebrand name is chosen.
 cd app/public-app
 node server.mjs                              # http://127.0.0.1:8788
 GOAT_LOCAL_DB=/tmp/goat-beta-db.json node server.mjs   # persistent local db
-node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
+node --test --test-concurrency=1 test/*.test.mjs
+node e2e-localhost.mjs                             # Peter e2e path, BASE_URL env
 ```
 
 ## Beta ready locally
@@ -40,18 +41,47 @@ node --test --test-concurrency=1 test/*.test.mjs   # 50 tests
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
-  board feed, Feeling Lucky placeholder, history, settings, help, and
+  board feed (real bundle, tier-gated, codes withheld on Free Trial),
+  Feeling Lucky WhatsApp-only state, history, settings, help, and
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
+- Strategy builder (charged research, `#dashboard` card,
+  `POST /api/dashboard/strategy-builder`): the user picks a strategy
+  (story-first, short-clean, goals-rich, Asian Handicap pivot,
+  lottery-labelled), a risk level, a leg count and an optional target
+  total odds. The slip is built only from today board selections, one
+  leg per fixture, never an Under or GG-No pick, and ships short
+  rather than padded. The research balance is charged on a persisted
+  ledger for the legs actually built: one unit per leg at low or
+  balanced risk, two at high risk. If the balance cannot cover the
+  real cost, the build is refused (402), the slip is withheld and
+  nothing is charged. Tier variants set the daily balance (Lagos day
+  reset), leg cap and unlocked strategies: Free Trial 0 units and no
+  strategies, JJC 5 units and 5 legs, Obong Owo 20 units and 10 legs,
+  Odogwu 50 units, 20 legs and the labelled lottery strategy. Tier
+  comes from the entitlement, never the request body. An idempotency
+  key replays the same slip with no second charge. The dashboard
+  payload carries the balance, the catalogue and the build history.
 - Chat: sign-in required, tier from entitlement only. Billing, then
   capability, then quota, then delay queue, then AI. Free Trial no
   chat; JJC 60s, Obong Owo 10s, Odogwu instant; quotas Free 0+0,
   JJC 10+1, Obong Owo 50+10, Odogwu 200+50 queries plus conversions
   per Lagos day, charged at enqueue. Queued answers land at
   `GET /api/chat/status?id=`, shared history at `/api/chat/history`.
-  Gemini primary, DeepSeek fallback with personal data stripped;
-  no live key means an honest labelled placeholder reply.
+  The prompt is grounded in the tier-fenced board bundle, so the
+  model cites today's selections and no-bets and never invents a
+  pick. Model answers come from Gemini. Locally, set
+  `GEMINI_HELPER_PATH` to the Secure Vault helper script: chat runs
+  it as `python3 <helper> chat <model> <prompt>` and parses its one
+  JSON line, `{status, model, text, error}`. The credential stays in
+  the vault; this process never holds a raw key. A vendor client
+  error (for example 400, key not valid) returns
+  `aiMode: vendor-error` with `aiStatus` and `aiError`, never a
+  placeholder and never a masked fallback. DeepSeek remains the
+  fallback for vendor-side failures only, with personal data
+  stripped. With neither helper nor key configured, chat stays a
+  labelled local placeholder reply.
 - Telegram link: start from the web dashboard profile
   (`POST /api/telegram/link-start`, 6-digit code, 10 minutes, stored
   hashed, single use), bot confirms identity with `/link CODE`

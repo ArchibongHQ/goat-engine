@@ -16,15 +16,20 @@ export const VENDOR_SLOTS = Object.freeze({
   cache: ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
   errors: ['SENTRY_DSN'],
   storage: ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ENDPOINT'],
-  ai: ['GEMINI_API_KEY', 'DEEPSEEK_API_KEY'],
+  ai: ['GEMINI_HELPER_PATH', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'],
 });
 
 // Reports only whether each vendor slot is configured. Values never leave.
+// AI is any-of: the Secure Vault helper route (GEMINI_HELPER_PATH, no
+// raw key in this process), a direct Gemini key, or DeepSeek alone
+// each make chat a real vendor call.
 export function vendorStatus(env = process.env) {
-  return Object.fromEntries(Object.entries(VENDOR_SLOTS).map(([group, names]) => [
-    group,
-    { configured: names.every((n) => Boolean(env[n])), slots: names, mode: names.every((n) => Boolean(env[n])) ? 'vendor' : 'local-placeholder' },
-  ]));
+  return Object.fromEntries(Object.entries(VENDOR_SLOTS).map(([group, names]) => {
+    const configured = group === 'ai'
+      ? names.some((n) => Boolean(env[n]))
+      : names.every((n) => Boolean(env[n]));
+    return [group, { configured, slots: names, mode: configured ? 'vendor' : 'local-placeholder' }];
+  }));
 }
 
 export const LEGAL_VERSION = '2026-12-draft';
@@ -167,6 +172,22 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       db.save();
       return { ok: true, userId: user.id, telegramId: String(telegramId) };
     },
+    unlinkTelegram(userId) {
+      const user = db.data.users.find((u) => u.id === userId);
+      if (!user) return { ok: false, reason: 'user_not_found' };
+      const was = Boolean(user.telegramId)
+        || (db.data.telegramLinks || []).some((l) => l.userId === userId);
+      user.telegramId = null;
+      // Clear the link row too, or legacy sync resurrects the link.
+      db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
+      db.audit('auth.telegram_unlinked', { userId }, now());
+      db.save();
+      return { ok: true, unlinked: was };
+    },
+    userByTelegramId(telegramId) {
+      const user = db.data.users.find((u) => u.telegramId && u.telegramId === String(telegramId));
+      return user && !user.paused && !user.excluded ? publicUser(user) : null;
+    },
     verify(token) {
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));
@@ -213,6 +234,25 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       return { ok: true, checkout, hostedCheckoutUrl: `/pay/placeholder?reference=${checkout.reference}`, entitlementGranted: false, note: 'Local placeholder checkout. No money moves. Entitlement comes from the signed webhook only.' };
     },
     confirmFromClient() { return { ok: false, reason: 'webhook_only', entitlementGranted: false }; },
+    // Paystack webhook verified through the Secure Vault helper verify
+    // API (secret never in this process, so HMAC cannot be computed
+    // here; provider verify plus amount/currency/reference match is
+    // the proof). Entitlement only through this path.
+    grantVerifiedPaystack({ reference, amountMinor, currency = 'NGN', status } = {}) {
+      const checkout = db.data.checkouts.find((c) => c.reference === reference);
+      if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
+      if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
+      if (status !== 'success') return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
+      if (amountMinor !== checkout.amountMinor || currency !== checkout.currency) return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
+      const t = now();
+      checkout.status = 'paid';
+      const entitlement = { userId: checkout.userId, tier: checkout.tier, reference: checkout.reference, provider: 'paystack', grantedAt: t, expiresAt: t + checkout.days * 24 * 3600e3, source: 'paystack_webhook_verified' };
+      db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
+      db.data.entitlements.push(entitlement);
+      db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
+      db.save();
+      return { ok: true, entitlementGranted: true, entitlement };
+    },
     handleWebhook(rawBody, signature) {
       const expected = Buffer.from(sign(rawBody));
       const given = Buffer.from(signature || '');

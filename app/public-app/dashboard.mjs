@@ -1,10 +1,13 @@
 // User dashboard service (PRD 8.2), local beta. Reads the same local
-// database placeholder that auth and payments use. Board feed is not
-// wired yet, so reports, slip codes and Feeling Lucky return an honest
-// empty placeholder. No invented picks, codes or wins, ever.
+// database placeholder that auth and payments use, plus the real
+// daily board bundle through the injected board provider, tier-fenced
+// by entitlement. Feeling Lucky is WhatsApp only, never served here.
+// No invented picks, codes or wins, ever.
 import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION } from './local-services.mjs';
+import { loadBoard, boardForTier } from './board-feed.mjs';
+import { createStrategyBuilder } from './strategy-builder.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
   country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
@@ -21,7 +24,9 @@ export function lagosDayKey(nowMs) {
   return new Date(nowMs + 3600e3).toISOString().slice(0, 10);
 }
 
-export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
+export function createDashboard({ db, payments, now = () => Date.now(), boardFor = null, rawBoard = null } = {}) {
+  const strategyBuilder = createStrategyBuilder({ db, payments, now,
+    loadRawBoard: () => (rawBoard ? rawBoard() : loadBoard()), lagosDayKey, nextLagosMidnight });
   const findUser = (id) => db.data.users.find((u) => u.id === id) || null;
   const usageFor = (userId) => {
     db.data.usage = db.data.usage || [];
@@ -31,13 +36,21 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
     return row;
   };
   return {
-    recordUsage(userId, kind) {
+    recordUsage(userId, kind, detail = {}) {
       if (!userId) return null;
       const row = usageFor(userId);
       if (kind === 'query') row.queries += 1;
       if (kind === 'conversion') row.conversions += 1;
+      db.data.historyEvents = db.data.historyEvents || [];
+      db.data.historyEvents.push({ userId, kind, detail, at: new Date(now()).toISOString() });
       db.save();
       return row;
+    },
+    recordImport(userId, detail = {}) {
+      if (!userId) return null;
+      db.data.historyEvents = db.data.historyEvents || [];
+      const row = { userId, kind: 'import', detail, at: new Date(now()).toISOString() };
+      db.data.historyEvents.push(row); db.save(); return row;
     },
     get(userId) {
       const user = findUser(userId);
@@ -55,6 +68,7 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
         : { linked: false, handle: null, telegramId: null };
       const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
+      const board = boardFor ? boardFor(tier) : null;
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
@@ -71,13 +85,23 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
             queries: meter(usage.queries, policy.quotas.queriesPerDay),
             conversions: meter(usage.conversions, policy.quotas.conversionsPerDay),
           },
+          researchBalance: strategyBuilder.balance(userId),
         },
-        // Board feed plugs in at deploy. Until then: honest empty state.
-        reports: { status: 'board_feed_local', endpoint: '/api/board', note: 'Daily report and slip codes load from the local board feed by tier. Empty slips stay empty.' },
-        slips: [],
-        feelingLucky: { status: 'placeholder', available: false, note: 'Feeling Lucky follows the morning board once daily. It appears here when the board feed is wired.' },
+        reports: board ? { status: board.status, date: board.date, access: board.access, counts: board.counts,
+          fixtures: board.fixtures || [], freeTrialPick: board.freeTrialPick || null,
+          freeTrialNote: board.freeTrialNote || null, note: board.note }
+          : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
+        slips: board?.slips || [],
+        strategyBuilder: strategyBuilder.catalogue(userId),
+        feelingLucky: { status: 'whatsapp_only', available: false, code: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
         history: {
           checkouts: db.data.checkouts.filter((c) => c.userId === userId),
+          queries: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'query'),
+          conversions: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'conversion'),
+          imports: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'import'),
+          strategyBuilds: (db.data.researchLedger || []).filter((r) => r.userId === userId),
+          usage: (db.data.usage || []).filter((x) => x.userId === userId),
+        researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
           audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
         },
         telegram,
@@ -86,10 +110,14 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         responsibleBetting: { paused: Boolean(user.paused), selfExcluded: Boolean(user.excluded) },
         help: {
           supportWindow: policy.support,
-          routes: ['In-app chat by tier', 'Email support (Resend at deploy)', 'Telegram linked account, same plan and quota'],
+          routes: ['In-app chat by tier', 'Email support (Resend at deploy)', 'Telegram: same plan, quota and history once linked'],
           note: 'Support drafts are prepared for human send. 18+. T & C apply.',
         },
       };
+    },
+    buildStrategy(userId, input = {}) {
+      if (!findUser(userId)) return { ok: false, reason: 'user_not_found', slip: null, chargedUnits: 0 };
+      return strategyBuilder.build(userId, input);
     },
     updateSettings(userId, input = {}) {
       const user = findUser(userId);
@@ -179,6 +207,7 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
         // 6-digit code is guessable offline and helps nobody.
         telegramLinkCodes: (db.data.telegramLinkCodes || []).filter((c) => c.userId === userId)
           .map((c) => ({ userId: c.userId, expiresAt: new Date(c.expiresAt).toISOString(), attempts: c.attempts || 0 })),
+        researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
         dsrRequests: (db.data.dsrRequests || []).filter((x) => x.userId === userId),
         audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
       };
@@ -204,6 +233,7 @@ export function createDashboard({ db, payments, now = () => Date.now() } = {}) {
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
       db.data.checkouts = db.data.checkouts.filter((c) => c.userId !== userId);
       db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
+      db.data.researchLedger = (db.data.researchLedger || []).filter((x) => x.userId !== userId);
       db.data.telegramLinkTokens = db.data.telegramLinkTokens.filter((x) => x.userId !== userId);
       db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
       db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);

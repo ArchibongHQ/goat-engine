@@ -708,71 +708,7 @@ for eid, md in MODEL.items():
                 cands.append(c)
     ALL[eid] = cands
 
-_LABEL_MAP = {
-    "1X2 Home": ("1X2", "Home"), "1X2 Draw": ("1X2", "Draw"), "1X2 Away": ("1X2", "Away"),
-    "DNB Home": ("Draw No Bet", "Home"), "DNB Away": ("Draw No Bet", "Away"),
-    "DC 1X": ("Double Chance", "Home or Draw"), "DC 12": ("Double Chance", "Home or Away"),
-    "DC X2": ("Double Chance", "Draw or Away"),
-    "Over 1.5": ("Over/Under", "Over 1.5"), "Over 2.5": ("Over/Under", "Over 2.5"),
-    # Phase 1: the new families' labels (flag-gated candidates above).
-    "Asian Total Over 1.5": ("Asian Total", "Over 1.5"),
-    "Asian Total Over 2.5": ("Asian Total", "Over 2.5"),
-    "Draw or BTTS Yes": ("Draw Or GG/NG", "Yes"),
-    "BTTS Yes": ("GG/NG", "Yes"),
-    "BTTS Yes (Which Team To Score - Both teams)": ("Which Team To Score", "Both teams"),
-    "Home Team Total Over 0.5": ("Home O/U", "Over 0.5"),
-    "Home Team Total Over 1.5": ("Home O/U", "Over 1.5"),
-    "Away Team Total Over 0.5": ("Away O/U", "Over 0.5"),
-    "Away Team Total Over 1.5": ("Away O/U", "Over 1.5"),
-    "1H Over 0.5": ("1st Half - Over/Under", "Over 0.5"),
-    "1H Over 1.5": ("1st Half - Over/Under", "Over 1.5"),
-    "2H Over 0.5": ("2nd Half - Total", "Over 0.5"),
-    "2H Over 1.5": ("2nd Half - Total", "Over 1.5"),
-    # D-27: half-scoped team totals / half 1X2 / 1H DC / Clean Sheet.
-    "1H Home Team Total Over 0.5": ("1st Half - Home O/U", "Over 0.5"),
-    "1H Home Team Total Over 1.5": ("1st Half - Home O/U", "Over 1.5"),
-    "1H Away Team Total Over 0.5": ("1st Half - Away O/U", "Over 0.5"),
-    "1H Away Team Total Over 1.5": ("1st Half - Away O/U", "Over 1.5"),
-    "2H Home Team Total Over 0.5": ("2nd Half - Home Team Total", "Over 0.5"),
-    "2H Home Team Total Over 1.5": ("2nd Half - Home Team Total", "Over 1.5"),
-    "2H Away Team Total Over 0.5": ("2nd Half - Away Team Total", "Over 0.5"),
-    "2H Away Team Total Over 1.5": ("2nd Half - Away Team Total", "Over 1.5"),
-    "1H 1X2 Home": ("1st Half - 1X2", "Home"), "1H 1X2 Draw": ("1st Half - 1X2", "Draw"),
-    "1H 1X2 Away": ("1st Half - 1X2", "Away"),
-    "2H 1X2 Home": ("2nd Half - 1X2", "Home"), "2H 1X2 Draw": ("2nd Half - 1X2", "Draw"),
-    "2H 1X2 Away": ("2nd Half - 1X2", "Away"),
-    "1H DC 1X": ("1st Half - Double Chance", "Home or Draw"),
-    "1H DC 12": ("1st Half - Double Chance", "Home or Away"),
-    "1H DC X2": ("1st Half - Double Chance", "Draw or Away"),
-    "Clean Sheet Home": ("Home Team Clean Sheet", "Yes"),
-    "Clean Sheet Away": ("Away Team Clean Sheet", "Yes"),
-    "Win To Nil Home": ("Home Team Win To Nil", "Yes"),
-    "Win To Nil Away": ("Away Team Win To Nil", "Yes"),
-    "Or Any Clean Sheet Home": ("Home Or Any Clean Sheet", "Yes"),
-    "Or Any Clean Sheet Draw": ("Draw Or Any Clean Sheet", "Yes"),
-    "Or Any Clean Sheet Away": ("Away Or Any Clean Sheet", "Yes"),
-    "1H Clean Sheet Home": ("1st Half - Home Clean Sheet", "Yes"),
-    "1H Clean Sheet Away": ("1st Half - Away Clean Sheet", "Yes"),
-    "2H Clean Sheet Home": ("2nd Half - Home Clean Sheet", "Yes"),
-    "2H Clean Sheet Away": ("2nd Half - Away Clean Sheet", "Yes"),
-    "1H Win To Nil Home": ("HT Home to Win to Nil Yes/No", "Yes"),
-    "1H Win To Nil Away": ("HT Away to Win to Nil Yes/No", "Yes"),
-    "2H Win To Nil Home": ("2nd Half Home to Win to Nil Y/N", "Yes"),
-    "2H Win To Nil Away": ("2nd Half Away to Win to Nil Y/N", "Yes"),
-    "Both Halves Under 1.5 - No": ("Both Halves Under X.5", "No"),
-    "Win Either Half Home": ("Home To Win Either Half", "Yes"),
-    "Win Either Half Away": ("Away To Win Either Half", "Yes"),
-    "Goal Bounds 1-3": ("Goal Bounds", "1-3"), "Goal Bounds 2-4": ("Goal Bounds", "2-4"),
-    "Home Corners Over 3.5": ("Home Team Total Corners", "Over 3.5"),
-    "Away Corners Over 3.5": ("Away Team Total Corners", "Over 3.5"),
-    "Total Corners Over 7.5": ("Corners - Over/Under", "Over 7.5"),
-    "AH Home +1.5": ("Handicap", "Home (+1.5)"), "AH Away +1.5": ("Handicap", "Away (+1.5)"),
-    "AH Home -0.5": ("Handicap", "Home (-0.5)"), "AH Away -0.5": ("Handicap", "Away (-0.5)"),
-    "AH Home -1.5": ("Handicap", "Home (-1.5)"), "AH Away -1.5": ("Handicap", "Away (-1.5)"),
-    "AH Away +0.5": ("Handicap", "Away (+0.5)"), "AH Home +0.5": ("Handicap", "Home (+0.5)"),
-    "AH Away +1.0": ("Handicap", "Away (+1.0)"), "AH Home +1.0": ("Handicap", "Home (+1.0)"),
-    "AH Home -1.0": ("Handicap", "Home (-1.0)"), "AH Away -1.0": ("Handicap", "Away (-1.0)"),
-}
+from early_label_map import LABEL_MAP as _LABEL_MAP
 
 
 def pick_meta_from_label(eid, label):
@@ -971,7 +907,53 @@ def attach_early_verdict_records(verdicts, events_by_id, story_by_id):
         sv = (story_by_id or {}).get(eid) if eid else None
         if isinstance(sv, dict):
             v["story_verdict"] = sv
+            # Lift the story pick + truthful alignment flags to the
+            # verdict top level, where board_gate / validate_board
+            # read the printed flags. story_gate.story_pick_of already
+            # falls back to the nested pick, so nested-only no longer
+            # reads as no_story_pick; the lift keeps the printed flags
+            # present and truthful under the single story_gate
+            # definition instead of absent or stale. Flags recomputed
+            # from the shipped market/outcome, never copied from the
+            # nested record: aligned fallthrough needs the chosen+
+            # matched entry to be the shipped leg on the same side as
+            # the story pick, and the printed fallthrough flag is
+            # fallthrough-only (aligned and not exact) so exact and
+            # fallthrough counts never double count one leg.
+            sp = sv.get("story_pick")
+            if isinstance(sp, dict) and sp.get("market"):
+                from story_gate import same_side as _same_side
+                v["story_pick"] = sp
+                _norm = lambda x: " ".join(
+                    str(x or "").strip().lower().split())
+                _exact = (_norm(v.get("market")) == _norm(sp.get("market"))
+                          and _norm(v.get("outcome"))
+                          == _norm(sp.get("outcome")))
+                v.setdefault("story_fallthrough", [])
+                _aligned_ft = any(
+                    isinstance(e, dict) and e.get("chosen")
+                    and e.get("matched")
+                    and _norm(e.get("market")) == _norm(v.get("market"))
+                    and _norm(e.get("outcome")) == _norm(v.get("outcome"))
+                    for e in v.get("story_fallthrough") or []) \
+                    and _same_side(sp.get("outcome"), v.get("outcome"))
+                v["story_exact_match"] = _exact
+                v["story_aligned_fallthrough"] = _aligned_ft \
+                    and not _exact
+                v["story_disagrees"] = not (_exact or _aligned_ft)
+            else:
+                # No usable nested pick: clear any stale top-level
+                # pick/flags so they cannot be read as this
+                # verdict's story state.
+                for _key in ("story_pick", "story_exact_match",
+                             "story_aligned_fallthrough",
+                             "story_disagrees"):
+                    v.pop(_key, None)
         else:
+            for _key in ("story_pick", "story_exact_match",
+                         "story_aligned_fallthrough",
+                         "story_disagrees"):
+                v.pop(_key, None)
             v["story_record_missing"] = True
             v["story_record_missing_reason"] = (
                 "no story record for %s in "
@@ -1062,7 +1044,15 @@ if os.environ.get("EARLY_CANDIDATES_ONLY") == "1":
                       "market": _pm["market"], "specifier": _pm["specifier"],
                       "outcome": _pm["outcome"],
                       "edge_basis": "ev" if b.get("ev") else "implied",
-                      "candidates": [{k: v for k, v in c.items()} for c in ALL[eid]]}
+                      # Market/outcome per priced candidate so the
+                      # scored-share census can count priced lines
+                      # (labels alone do not match offered entries).
+                      "candidates": [
+                          {k: v for k, v in c.items()} | (
+                              {"market": _LABEL_MAP[c["label"]][0],
+                               "outcome": _LABEL_MAP[c["label"]][1]}
+                              if c.get("label") in _LABEL_MAP else {})
+                          for c in ALL[eid]]}
     json.dump(_dump, open(os.path.join(BASE, "early_candidates.json"), "w"),
               indent=1, default=str)
     print("CANDIDATES ONLY — wrote early_candidates.json; exiting before verdicts")
@@ -1698,6 +1688,10 @@ for eid in ORDER:
         "kickoff_wat": ev["kickoff_wat"],
         "verdict": "SELECTION",
         "market": book_market,
+        # The driver knows the pick family; shipping it as None
+        # left the selected flag as the only family record and
+        # board_gate cleared it (17 Dec 2026 an-checklist FAIL).
+        "market_family": family_of_label(b["label"]),
         "market_id": live_market_id(eid, book_market, book_outcome),
         "specifier": book_spec,
         "outcome": book_outcome,

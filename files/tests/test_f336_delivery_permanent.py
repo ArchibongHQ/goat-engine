@@ -113,7 +113,10 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
                       "--fixtures-withheld", "determinism unverified"])
         self.assertEqual(rc, 0)
         fx = self._job(f"goat-all-fixtures-whatsapp-{DATE}")
-        self.assertIn("determinism unverified", fx)
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        self.assertIn("determinism unverified",
+                      specs["jobs"][1]["delivery_text"])
         self.assertIn("--artifact all_fixtures_withheld", fx)
         self.assertNotIn(f"all_fixtures_{DATE}.html attached", fx)
 

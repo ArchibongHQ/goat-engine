@@ -313,6 +313,123 @@ class TestAttachHelper(unittest.TestCase):
                          stories["sr:match:1"])
         self.assertNotIn("story_record_missing", verdicts[0])
 
+    def _attach_with_story_pick(self, verdict, story_pick):
+        _, attach = _early_helpers()
+        verdicts = [dict(verdict, eventId="sr:match:1")]
+        stories = {"sr:match:1": {"eventId": "sr:match:1",
+                                  "story_pick": story_pick}}
+        self.assertEqual(attach(verdicts, {}, stories), [])
+        return verdicts[0]
+
+    def test_story_pick_lifted_exact_match(self):
+        # Board gate reads story_pick and alignment flags at verdict
+        # top level, not nested under story_verdict.
+        v = self._attach_with_story_pick(
+            {"market": "1X2", "outcome": "Home"},
+            {"market": "1x2", "outcome": " home "})
+        self.assertEqual(v["story_pick"],
+                         {"market": "1x2", "outcome": " home "})
+        self.assertIs(v["story_exact_match"], True)
+        self.assertIs(v["story_aligned_fallthrough"], False)
+        self.assertIs(v["story_disagrees"], False)
+
+    def test_story_pick_lifted_aligned_fallthrough(self):
+        v = self._attach_with_story_pick(
+            {"market": "Over/Under", "outcome": "Over 1.5",
+             "story_fallthrough": [
+                 {"chosen": True, "matched": True,
+                  "market": "Over/Under", "outcome": "Over 1.5"}]},
+            {"market": "1X2", "outcome": "Home"})
+        self.assertEqual(v["story_pick"]["market"], "1X2")
+        self.assertIs(v["story_exact_match"], False)
+        self.assertIs(v["story_aligned_fallthrough"], True)
+        self.assertIs(v["story_disagrees"], False)
+
+    def test_story_pick_lifted_disagrees(self):
+        v = self._attach_with_story_pick(
+            {"market": "Over/Under", "outcome": "Over 1.5"},
+            {"market": "1X2", "outcome": "Home"})
+        self.assertEqual(v["story_pick"]["outcome"], "Home")
+        self.assertIs(v["story_exact_match"], False)
+        self.assertIs(v["story_aligned_fallthrough"], False)
+        self.assertIs(v["story_disagrees"], True)
+        self.assertEqual(v["story_fallthrough"], [])
+
+    def test_opposite_side_fallthrough_disagrees(self):
+        # Canonical story_gate.aligned_fallthrough requires the
+        # fall-through leg on the same side as the story pick; an
+        # opposite-side chosen+matched entry is unaligned, and the
+        # printed flags must not read aligned (validator truthfulness).
+        import story_gate
+        v = self._attach_with_story_pick(
+            {"verdict": "SELECTION", "market": "1X2", "outcome": "Away",
+             "story_fallthrough": [
+                 {"chosen": True, "matched": True,
+                  "market": "1X2", "outcome": "Away"}]},
+            {"market": "1X2", "outcome": "Home"})
+        self.assertIs(v["story_exact_match"], False)
+        self.assertIs(v["story_aligned_fallthrough"], False)
+        self.assertIs(v["story_disagrees"], True)
+        self.assertEqual(story_gate.violations(v), ["story_unaligned"])
+
+    def test_exact_with_fallthrough_not_double_counted(self):
+        # story_aligned_fallthrough is fallthrough-only (aligned and
+        # not exact), matching story_gate.violations truthfulness and
+        # the exact + fallthrough-only counts reconciliation.
+        import story_gate
+        v = self._attach_with_story_pick(
+            {"verdict": "SELECTION", "market": "1X2", "outcome": "Home",
+             "story_fallthrough": [
+                 {"chosen": True, "matched": True,
+                  "market": "1X2", "outcome": "Home"}]},
+            {"market": "1X2", "outcome": "Home"})
+        self.assertIs(v["story_exact_match"], True)
+        self.assertIs(v["story_aligned_fallthrough"], False)
+        self.assertIs(v["story_disagrees"], False)
+        self.assertEqual(story_gate.violations(v), [])
+
+    def test_chosen_unmatched_fallthrough_not_aligned(self):
+        v = self._attach_with_story_pick(
+            {"market": "Over/Under", "outcome": "Over 1.5",
+             "story_fallthrough": [
+                 {"chosen": True, "matched": False,
+                  "market": "Over/Under", "outcome": "Over 1.5"}]},
+            {"market": "1X2", "outcome": "Home"})
+        self.assertIs(v["story_exact_match"], False)
+        self.assertIs(v["story_aligned_fallthrough"], False)
+        self.assertIs(v["story_disagrees"], True)
+
+    def test_internal_double_space_exact_match(self):
+        v = self._attach_with_story_pick(
+            {"market": "Over  /  Under", "outcome": "Over  1.5"},
+            {"market": "over / under", "outcome": "over 1.5"})
+        self.assertIs(v["story_exact_match"], True)
+        self.assertIs(v["story_aligned_fallthrough"], False)
+        self.assertIs(v["story_disagrees"], False)
+
+    def test_stale_top_level_cleared_when_pick_missing(self):
+        # No nested pick (marketless) or no story record at all: a
+        # stale top-level story_pick/flags from an earlier attach must
+        # not survive to be read as this verdict's story state.
+        _, attach = _early_helpers()
+        stale = {"story_pick": {"market": "1X2", "outcome": "Home"},
+                 "story_exact_match": True,
+                 "story_aligned_fallthrough": False,
+                 "story_disagrees": False}
+        verdicts = [dict(stale, eventId="sr:match:1",
+                         market="1X2", outcome="Away"),
+                    dict(stale, eventId="sr:match:2",
+                         market="1X2", outcome="Away")]
+        stories = {"sr:match:1": {"eventId": "sr:match:1",
+                                  "story_pick": {"outcome": "Home"}}}
+        gaps = attach(verdicts, {}, stories)
+        self.assertEqual(gaps, ["sr:match:2"])
+        for v in verdicts:
+            for key in stale:
+                self.assertNotIn(key, v)
+        self.assertNotIn("story_record_missing", verdicts[0])
+        self.assertIs(verdicts[1]["story_record_missing"], True)
+
     def test_missing_story_flagged_and_listed(self):
         _, attach = _early_helpers()
         verdicts = [{"eventId": "sr:match:1", "market": "1X2"},

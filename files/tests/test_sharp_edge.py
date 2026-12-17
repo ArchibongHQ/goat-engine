@@ -82,6 +82,9 @@ def make_verdict(i, market="1X2", outcome="Home", odds=2.44,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": False, "early_pass_done": False,
+        # Test-change-reason: R25 proof fence drops DC/DNB verdicts
+        # without structured p_win/p_draw; fixture carries them.
+        "p_win": 0.5, "p_draw": 0.25,
         "market_family": family, "specifier": specifier,
         "pivoted": False, "goal_verifier": gv,
     }
@@ -504,14 +507,17 @@ class TestBuilderWiring(unittest.TestCase):
         vs = self._board()
         cfg = slip_builder.load_config()
         cfg = copy.deepcopy(cfg)
+        # Test-change-reason: defensible_10 left the board in the
+        # 17 Dec strategy slips; value_picks is the top_n pool
+        # mutated here. Assertions unchanged.
         for cat in cfg["categories"]:
-            if cat["name"] == "defensible_10":
+            if cat["name"] == "value_picks":
                 cat["rank_key"] = "sharp_edge"
                 cat["build"] = {"kind": "top_n", "n": 10,
                                 "pool": "eligible"}
         built = slip_builder.build_slips(
             copy.deepcopy(vs), None, cfg, sharp_closes=self._closes(vs))
-        legs = built["defensible_10"]["legs"]
+        legs = built["value_picks"]["legs"]
         pcts = [slip_builder._sharp_edge_pct(l) for l in legs]
         available = [p for p in pcts if p is not None]
         self.assertEqual(len(available), 4)
@@ -520,7 +526,7 @@ class TestBuilderWiring(unittest.TestCase):
         # EV prefix, labelled score) -- never the sharp edge. Raw
         # combined_score alone no longer orders the pool.
         cat = next(c for c in cfg["categories"]
-                   if c["name"] == "defensible_10")
+                   if c["name"] == "value_picks")
         keys = [slip_builder.category_rank_key(cat, l) for l in legs]
         self.assertEqual(keys, sorted(keys))
 

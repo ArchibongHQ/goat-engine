@@ -12,7 +12,7 @@ const PLACEHOLDER_REPLY = 'Local placeholder reply: no live Gemini key is config
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator } = {}) {
+export function createChatTelegram({ db, payments, vendors, now = () => Date.now(), codeGenerator, promptFor = null } = {}) {
   db.data.usage = db.data.usage || [];
   db.data.chatJobs = db.data.chatJobs || [];
   db.data.telegramLinks = db.data.telegramLinks || [];
@@ -39,6 +39,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     channel: job.channel, waitMs: Math.max(0, job.releaseAt - now()),
     releaseAt: new Date(job.releaseAt).toISOString(),
     reply: job.reply, aiMode: job.aiMode, aiProvider: job.aiProvider,
+    aiModel: job.aiModel ?? null, aiStatus: job.aiStatus ?? null, aiError: job.aiError ?? null,
     quota: quotaView(job.userId, job.tier),
   });
 
@@ -52,6 +53,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       if (!owner || owner.excluded) {
         job.status = 'cancelled'; job.reply = null;
         job.aiMode = 'not-called'; job.aiProvider = null;
+        job.aiModel = null; job.aiStatus = null; job.aiError = null;
         job.cancelledAt = now();
         db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel }, now());
         continue;
@@ -59,12 +61,23 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       if (owner.paused || job.releaseAt > now()) continue;
       job.status = 'processing';
       try {
-        const ai = await vendors.ai.chat({ prompt: job.message });
+        // Grounded prompt from the caller (tier-fenced board bundle);
+        // the raw message alone would lose main-side grounding.
+        const prompt = promptFor ? promptFor(job.tier, job.message) : job.message;
+        const ai = await vendors.ai.chat({ prompt });
         job.aiMode = ai.mode; job.aiProvider = ai.provider || null;
-        job.reply = ai.reply || PLACEHOLDER_REPLY;
+        job.aiModel = ai.model ?? null;
+        job.aiStatus = ai.status ?? null;
+        job.aiError = ai.error ?? null;
+        // A vendor error is never masked as the placeholder reply.
+        job.reply = ai.reply || (ai.mode === 'vendor-error'
+          ? 'The AI provider could not be reached. No answer was generated. Please try again.'
+          : PLACEHOLDER_REPLY);
       } catch (e) {
         await vendors.errors.capture(e, { route: 'chat', jobId: job.id });
-        job.aiMode = 'vendor-error'; job.aiProvider = null;
+        job.aiMode = 'vendor-error'; job.aiProvider = null; job.aiModel = null;
+        job.aiStatus = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
+        job.aiError = e?.message || 'vendor_error';
         job.reply = 'The AI provider could not be reached. No answer was generated. Please try again.';
       }
       job.status = 'answered'; job.answeredAt = now();
@@ -79,7 +92,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const user = userId ? db.data.users.find((u) => u.id === userId) : null;
     const entitlement = user ? payments.entitlementFor(userId) : null;
     const tier = entitlement ? entitlement.tier : 'free-trial';
-    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, quota: user ? quotaView(userId, tier) : null });
+    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, aiModel: null, aiStatus: null, aiError: null, quota: user ? quotaView(userId, tier) : null });
     if (!userId) return reject('auth_required');
     // Responsible betting and deletion reach every channel: a paused,
     // self-excluded or deleted account never chats or spends quota,
@@ -100,11 +113,16 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const t = now();
     const gate = enforceDelay({ tier, action: 'chat', enqueuedAtMs: t, nowMs: t });
     usage[kind] += 1; // charged at enqueue; conversions charge on any attempt
+    // Dashboard history reads historyEvents; record the same event
+    // dashboard.recordUsage writes, without double-charging usage.
+    db.data.historyEvents = db.data.historyEvents || [];
+    db.data.historyEvents.push({ userId, kind: action === 'convert' ? 'conversion' : 'query',
+      detail: { channel, action }, at: new Date(now()).toISOString() });
     const job = {
       id: `job_${randomBytes(8).toString('hex')}`, userId, tier, action, channel,
       message: message.slice(0, 4000), enqueuedAt: t,
       releaseAt: gate.releaseAtMs, status: 'queued', reply: null,
-      aiMode: 'not-called', aiProvider: null,
+      aiMode: 'not-called', aiProvider: null, aiModel: null, aiStatus: null, aiError: null,
     };
     db.data.chatJobs.push(job);
     db.audit('chat.queued', { userId, jobId: job.id, channel, action }, t);

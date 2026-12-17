@@ -99,8 +99,12 @@ class LedgerFreshnessTest(unittest.TestCase):
 
 class HalvesGuardTest(unittest.TestCase):
     def _leg(self, i, fam, edge=5.0):
+        # Test-change-reason: 16 Dec clean gate requires guard
+        # replacements to carry lb_ev >= -0.218; fixture legs are
+        # admitted legs, assertions unchanged.
         return {"eventId": "sr:match:%d" % i, "market_family": fam,
-                "value_edge": edge, "odds": 1.5}
+                "value_edge": edge, "odds": 1.5, "lb_ev": 0.05,
+                "ev_value": edge, "c_hat": 70.0}
 
     def test_top5_capped_with_swaps(self):
         legs = [self._leg(i, "halves", 10 - i) for i in range(5)]

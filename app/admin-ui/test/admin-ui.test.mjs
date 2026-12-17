@@ -7,7 +7,7 @@ let server; let base;
 const PASSWORD = 'local-admin-placeholder';
 
 before(async () => {
-  server = createApp();
+  server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });

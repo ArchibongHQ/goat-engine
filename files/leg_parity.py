@@ -68,10 +68,15 @@ LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
 # new slip cannot become label-only by omission.
 LABEL_ONLY_CATEGORIES = frozenset({"lottery_ticket", "overnight"})
 CLEAN_CATEGORIES = frozenset({
-    "three_odds", "goal_rush", "top_5", "hundred_odds",
-    "thousand_odds", "twenty_thousand_odds", "defensible_10",
-    "match_result_10", "halves_10", "corners_10", "xg_10",
-    "nonsenior"})
+    # Strategy slips, 17 Dec 2026 (12 categories, clean floor).
+    "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
+    "long_100", "goal_rush", "corners_10", "halves_10",
+    "value_picks", "banker_treble", "clean_sheet",
+    # Shadow slips stay clean; retired names stay listed so
+    # historical boards are judged by the same floor.
+    "xg_10", "nonsenior",
+    "three_odds", "top_5", "hundred_odds", "thousand_odds",
+    "twenty_thousand_odds", "defensible_10", "match_result_10"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
 EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
 
@@ -152,15 +157,26 @@ def direction_agrees(leg, verdict):
     }
 
 
-def compute_lb(leg, odds=None):
-    """Leg-specific lower-bound EV, mirroring p1_selector_shadow.
+LB_BASIS = "push_included_v2"
+XG_SD_MULT = {"xg_real": 1.0, "xg_proxy": 1.15, "xg_mirrored": 1.15,
+              "xg_fallback": 1.25}
 
-    chance is the leg's own c_hat (else confidence), shrunk toward
+
+def compute_lb(leg, odds=None):
+    """The one lower-bound EV definition (issue 454).
+
+    Used at verdict stamp, slip build, themed/backfill stamping and
+    booking reprice, so the gate number cannot change between board
+    and booking. chance is c_hat (else confidence), shrunk toward
     the de-vigged implied probability with weight 0.7 when a fair
-    probability is recorded, sd from n=30 (widened on thin data),
-    lb = shrunk chance minus one sd, lb_ev = lb * odds - 1.
-    Returns {} when the leg carries no usable chance or odds: a
-    missing lb_ev is a parity failure, never a silent zero."""
+    probability is recorded. sd = sqrt(chance(1-chance)/30) times
+    the xG bucket multiplier (missing bucket defaults 1.25, the
+    board-wide default the audit measured). lb_chance is the shrunk
+    chance minus one sd. lb_ev = lb_chance * odds + p_push - 1:
+    push included, the same basis as ev_value. lb_basis stamps the
+    basis so legacy legs (push omitted) are corrected once, never
+    double-counted. Returns {} when unpriceable: a missing lb_ev is
+    a parity failure, never a silent zero."""
     chance = _pct(leg.get("c_hat"))
     if chance is None:
         chance = _pct(leg.get("confidence"))
@@ -173,15 +189,16 @@ def compute_lb(leg, odds=None):
         weight = 0.7
     else:
         p_shrunk, weight = chance, 1.0
-    sd = math.sqrt(max(p_shrunk * (1.0 - p_shrunk), 0.0) / 30.0)
-    if leg.get("thin_data"):
-        sd *= 1.25
+    sd_mult = XG_SD_MULT.get(leg.get("xg_bucket"), 1.25)
+    sd = math.sqrt(max(chance * (1.0 - chance), 0.0) / 30.0) * sd_mult
     lb = max(0.0, p_shrunk - sd)
+    push = _push_frac(leg) or 0.0
     return {"lb_chance": round(lb, 4),
-            "lb_ev": round(lb * price - 1.0, 4),
+            "lb_ev": round(lb * price + push - 1.0, 4),
             "lb_sd": round(sd, 4),
             "lb_shrink_weight": weight,
-            "lb_rank_score": round(lb, 4)}
+            "lb_rank_score": round(lb, 4),
+            "lb_basis": LB_BASIS}
 
 
 def ensure_lb_fields(leg, odds=None):
@@ -205,7 +222,7 @@ def ensure_lb_fields(leg, odds=None):
         # A failed bound reprice clears ev_value too, for the same
         # reason: the analysed point EV no longer prices the leg.
         for key in ("lb_chance", "lb_ev", "lb_sd",
-                    "lb_shrink_weight", "lb_rank_score"):
+                    "lb_shrink_weight", "lb_rank_score", "lb_basis"):
             leg[key] = None
         if odds is not None:
             leg["ev_value"] = None
@@ -406,6 +423,8 @@ def push_corrected_lb_ev(leg):
     lb_ev = _num((leg or {}).get("lb_ev"))
     if lb_ev is None:
         return None
+    if (leg or {}).get("lb_basis") == LB_BASIS:
+        return lb_ev  # push already in the stamp (issue 454)
     push = _push_frac(leg)
     return round(lb_ev + push, 4) if push is not None else lb_ev
 
@@ -485,7 +504,10 @@ def leg_probability_truth_violations(leg):
         if leg.get("push_split_known") is False or abs(ev-(c_hat*odds+push-100))>0.2: out.append("ev_basis_mismatch")
     lb_ev,lb_chance=vals["lb_ev"],vals["lb_chance"]
     if lb_chance is not None and not (0<=lb_chance<=1): out.append("lb_chance_out_of_range")
-    if lb_ev is not None and lb_chance is not None and odds and abs(lb_ev-(lb_chance*odds-1))>0.001: out.append("lb_ev_identity_mismatch")
+    if lb_ev is not None and lb_chance is not None and odds:
+        _push_id = (_push_pct(leg) / 100.0
+                    if leg.get("lb_basis") == LB_BASIS else 0.0)
+        if abs(lb_ev-(lb_chance*odds+_push_id-1))>0.001: out.append("lb_ev_identity_mismatch")
     return out
 
 

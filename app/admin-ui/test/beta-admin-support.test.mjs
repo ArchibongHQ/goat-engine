@@ -13,7 +13,7 @@ import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(seed = {}, now) {
-  const server = createApp({ seed, ...(now ? { now } : {}) });
+  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...(now ? { now } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {
@@ -80,7 +80,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: operator,
-      body: { userId: 'seed-user', endsAt: '2026-12-17T00:00:00.000Z', reason: 'seed exclusion' },
+      body: { userId: 'seed-user', endsAt: new Date(Date.now() + 7 * 864e5).toISOString(), reason: 'seed exclusion' },
     });
     assert.equal(excl.status, 201, JSON.stringify(excl.body));
     for (const route of ROUTES) {

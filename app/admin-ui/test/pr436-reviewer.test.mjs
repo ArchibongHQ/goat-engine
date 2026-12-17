@@ -10,7 +10,7 @@ import { MUTATIONS } from '../../liveproof-admin/policy.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(seed = {}) {
-  const server = createApp({ seed });
+  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body } = {}) => {

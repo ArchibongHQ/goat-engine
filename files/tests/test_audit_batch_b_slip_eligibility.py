@@ -151,13 +151,13 @@ class TestEligibilityReport(unittest.TestCase):
         vs = [mk(i) for i in range(1, 6)] + [flagged(9, trigger="M1")]
         with Phase4On():
             rep = se.eligibility_report(vs, cfg)
-        self.assertIn("defensible_10", rep["categories"])
-        d = rep["categories"]["defensible_10"]
+        self.assertIn("value_picks", rep["categories"])
+        d = rep["categories"]["value_picks"]
         self.assertEqual(d["eligible"], 6)  # C-plus
         self.assertEqual(d["excluded"], 0)
         self.assertEqual(d["exclusion_reasons"], {})
         lines = se.format_eligibility_report(rep)
-        self.assertTrue(any("defensible_10" in ln and "6 eligible" in ln
+        self.assertTrue(any("value_picks" in ln and "6 eligible" in ln
                             for ln in lines), lines)
         self.assertEqual(rep["flag_scope"]["hard"], 1)
 
@@ -182,7 +182,7 @@ class TestDataRichRoute(unittest.TestCase):
         entry = [r for r in route if r["eventId"] == rich["eventId"]]
         self.assertTrue(entry and entry[0]["routed_to"], route)
         # one leg per fixture, cap respected
-        dlegs = built["defensible_10"]["legs"]
+        dlegs = built["banker_treble"]["legs"]
         self.assertLessEqual(len(dlegs), 10)
         self.assertEqual(len({l["eventId"] for l in dlegs}),
                          len(dlegs))
@@ -213,7 +213,7 @@ class TestDataRichRoute(unittest.TestCase):
         vs.append(rich)
         built, rep = self._built(vs, cfg)
         dlegs = {leg["eventId"]
-                 for leg in built["defensible_10"]["legs"]}
+                 for leg in built["banker_treble"]["legs"]}
         self.assertNotIn(rich["eventId"], dlegs)
         entry = [r for r in rep["data_rich_route"]
                  if r["eventId"] == rich["eventId"]][0]
@@ -229,7 +229,7 @@ class TestDataRichRoute(unittest.TestCase):
         rich = mk(23, edge=1.0, conf=90.0, data=90)
         rich.pop("lb_ev", None)
         rich.pop("ev_value", None)
-        built = {"defensible_10": {
+        built = {"banker_treble": {
             "legs": [mk(i, edge=10.0, conf=60.0)
                      for i in range(1, 11)],
             "category": {"build": {"n": 10}}, "notes": []}}
@@ -237,7 +237,7 @@ class TestDataRichRoute(unittest.TestCase):
             entries = se.apply_data_rich_route(
                 built, [rich], cfg, eligible=[rich])
         dlegs = {leg["eventId"]
-                 for leg in built["defensible_10"]["legs"]}
+                 for leg in built["banker_treble"]["legs"]}
         self.assertNotIn(rich["eventId"], dlegs)
         self.assertIsNone(entries[0]["routed_to"])
         self.assertIn("lb_ev", entries[0]["exclusion_reason"])

@@ -11,7 +11,7 @@ import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hu
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
 import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
-import { loadBoard, boardForTier } from './board-feed.mjs';
+import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
@@ -36,10 +36,22 @@ export const PRICES = Object.freeze({
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
+// One tier source for /api/tiers and /pricing, so the page can never
+// drift from the API prices.
+const tiersPayload = () => Object.keys(TIERS).map((t) => ({ ...getTierPolicy(t), prices: PRICES[t] }));
+const pricingPage = () => {
+  const sections = tiersPayload().map((tier) => {
+    const items = tier.prices.map((p) => `<li>NGN ${p.naira} for ${p.days} day${p.days === 1 ? '' : 's'}</li>`).join('');
+    return `<section><h2>${tier.displayName}</h2><ul>${items}</ul></section>`;
+  }).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
+};
+
 export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const production = validateEnv(env).mode === 'production';
+  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime() });
@@ -49,8 +61,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime() });
-  const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime() });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
+  const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
+    promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -129,7 +142,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
       }
-      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', database: db.mode, counts: db.counts() });
+      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
@@ -158,6 +171,24 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = auth.redeemTelegramLink(body.token, body.telegramId);
         return json(res, r.ok ? 200 : 422, r);
       }
+      if (path === '/api/auth/telegram/unlink' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const r = auth.unlinkTelegram(user.id);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/telegram/parity' && req.method === 'GET') {
+        // Bot server-to-server only. Secret from env at deploy; the
+        // local placeholder secret never works in production.
+        const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (production ? null : 'local-placeholder-parity-secret');
+        if (!expected || req.headers['x-telegram-parity-secret'] !== expected) return json(res, 401, { error: 'parity_auth_required' });
+        const linked = auth.userByTelegramId(url.searchParams.get('telegramId') || '');
+        if (!linked) return json(res, 404, { error: 'telegram_not_linked' });
+        const d = dashboard.get(linked.id);
+        return json(res, 200, { userId: linked.id, profile: d.profile, subscription: d.subscription,
+          reports: { status: d.reports.status, date: d.reports.date, access: d.reports.access, counts: d.reports.counts },
+          slips: d.slips, feelingLucky: d.feelingLucky, history: d.history });
+      }
       if (path === '/api/auth/me') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
@@ -168,19 +199,44 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user) return json(res, 401, { error: 'auth_required' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
+        if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
+          const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });
+          if (!init.ok) return json(res, 502, { ok: false, error: 'paystack_init_failed', detail: init.error || null, checkout: r.checkout });
+          return json(res, 201, { ...r, hostedCheckoutUrl: init.authorizationUrl, mode: 'paystack-test', note: 'Paystack test hosted checkout. Entitlement from verified webhook only.' });
+        }
         return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/payments/webhook' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (env.PAYSTACK_HELPER_PATH && body.event === 'charge.success') {
+          const reference = body.data?.reference;
+          const verified = await vendors.payments.paystackVerify(reference);
+          const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+          return json(res, r.ok ? 200 : 422, r);
+        }
         const r = payments.handleWebhook(req.rawBody, req.headers['x-local-signature']);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/simulate-success' && req.method === 'POST') {
-        // P0: simulate-success never exists in production.
-        if (production) return json(res, 404, { error: 'not_found' });
+        // Phase out placeholders: simulate-success never exists in
+        // production, nor once a real Paystack test key is wired.
+        // Then entitlement comes from the real signed test webhook.
+        if (production || env.PAYSTACK_SECRET_KEY || env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = payments.simulateProviderSuccess(body.reference);
         return json(res, r.ok ? 200 : 422, { ...r, note: 'Local placeholder only: stands in for the provider webhook. No money moved.' });
+      }
+      if (path === '/api/payments/verify-reference' && req.method === 'POST') {
+        // Localhost cannot receive Paystack webhooks. After hosted
+        // checkout return, provider verify API is the proof; client
+        // claim alone grants nothing.
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!env.PAYSTACK_HELPER_PATH) return json(res, 404, { error: 'not_found' });
+        const body = await readBody(req); if (!body?.reference) return json(res, 400, { error: 'reference_required' });
+        const verified = await vendors.payments.paystackVerify(body.reference);
+        const r = payments.grantVerifiedPaystack({ reference: body.reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
+        return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/payments/entitlement') {
         const user = auth.verify(bearer(req));
@@ -195,8 +251,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/board/fixtures') return json(res, 200, { status: board.status, date: board.date, access: board.access, counts: board.counts, fixtures: board.fixtures });
         return json(res, 200, board);
       }
+      if (path === '/pricing') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(pricingPage());
+      }
       if (path === '/api/tiers') {
-        return json(res, 200, { tiers: Object.keys(TIERS).map((t) => ({ ...getTierPolicy(t), prices: PRICES[t] })) });
+        return json(res, 200, { tiers: tiersPayload() });
       }
       if (path === '/api/chat' && req.method === 'POST') {
         const body = await readBody(req);
@@ -210,7 +270,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (!user) return json(res, 401, { error: 'auth_required', note: 'Sign in first. Billing is checked before any AI call; tier comes from your entitlement, never from the request.' });
         const r = await chatTelegram.submitChat({ userId: user.id, message: body.message || '', action: body.action || 'chat', channel: 'web' });
-        return json(res, r.ok ? 200 : 422, { ...r, note: 'Billing and quota checked before AI; tier delay queues the answer. Local placeholder reply until a Gemini key is configured.' });
+        return json(res, r.ok ? 200 : 422, { ...r, note: 'Billing and quota checked before AI; tier delay queues the answer. aiMode is vendor for a real model reply, vendor-error with aiStatus and aiError when the vendor call failed, local-placeholder when no model is configured.' });
       }
       if (path === '/api/chat/status' && req.method === 'GET') {
         const user = auth.verify(bearer(req));
@@ -331,6 +391,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!legalOpen && !user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         if (path === '/api/dashboard' && req.method === 'GET') return json(res, 200, dashboard.get(user.id));
+        if (path === '/api/dashboard/strategy-builder' && req.method === 'POST') {
+          // Charged research: identity and tier come from the session
+          // entitlement only. Insufficient balance refuses at 402 and
+          // charges nothing; a built slip is charged on the ledger.
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const r = dashboard.buildStrategy(user.id, body);
+          return json(res, r.ok ? 201 : r.reason === 'insufficient_research_balance' ? 402 : 422, r);
+        }
         if (path === '/api/dashboard/settings' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           const r = dashboard.updateSettings(user.id, body); return json(res, r.ok ? 200 : 422, r);
@@ -376,5 +444,6 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT || 8788);
-  createApp().listen(port, '127.0.0.1', () => console.log(`GOAT AI public app (local) http://127.0.0.1:${port}`));
+  const host = process.env.HOST || '127.0.0.1';
+  createApp().listen(port, host, () => console.log(`GOAT AI public app http://${host}:${port}`));
 }

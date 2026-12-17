@@ -10,7 +10,7 @@ const KNOWN = new Set([...FENCED, ...('NG GH KE ZA EG MA US CA BR IN AE SA TR JP
 const hasPII = (t) => /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+/i.test(t) ||
   [...t.matchAll(/\+?\d[\d\s()./-]{7,}\d/g)].some(m => m[0].replace(/\D/g,'').length >= 10);
 
-export function geminiAdapter({ apiKey, transport, model = 'gemini-2.5-flash' } = {}) {
+export function geminiAdapter({ apiKey, transport, model = 'gemini-3.5-flash-lite' } = {}) {
   return async ({ message }) => {
     if (!apiKey || typeof transport !== 'function') return { ok: false, reason: 'provider_unavailable' };
     const res = await transport({

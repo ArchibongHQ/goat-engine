@@ -706,6 +706,10 @@ _LEG_FIELDS = (
     "xg_kind", "xg_bucket",
     # Audit live (14 Dec 2026): lower-bound ranking input + ladder.
     "lb_chance", "lb_ev", "lb_rank_score", "live_rank_score",
+    # lb_basis names the lb_ev basis (push included, issue 454);
+    # dropping it failed R31 on every shipped push leg and
+    # double-counted push in the clean gate (17 Dec 2026).
+    "lb_sd", "lb_shrink_weight", "lb_basis",
     "cal_rung", "cal_family_n", "cal_applied",
     # Slice 6: direction + market-shrunk claim (mirror slip_builder).
     "side", "favourite_side", "opposite_favourite", "plus_line",

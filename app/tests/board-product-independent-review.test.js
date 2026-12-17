@@ -35,7 +35,7 @@ test('review: tier views never share mutable objects with the board', () => {
   const ob = tierReadModel(board, 'obong-owo', { now: NOW });
   ob.specialist.categories[0].code = 'MUTATED';
   ob.feelingLucky.code = 'MUTATED';
-  const specialist = board.categories.find((c) => c.name === 'Defensible 10');
+  const specialist = board.categories.find((c) => c.name === 'Goal Rush');
   assert.equal(specialist.code, null);
   assert.equal(board.feelingLucky.code, 'TEST40');
 });

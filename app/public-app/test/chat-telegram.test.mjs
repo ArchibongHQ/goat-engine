@@ -6,14 +6,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 import { createChatTelegram } from '../chat-telegram.mjs';
 
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 
-function harness({ env = {}, fetchImpl } = {}) {
+function harness({ env = {}, fetchImpl, boardDir = '/nonexistent' } = {}) {
   let t = Date.parse('2026-12-16T12:00:00Z'); // 13:00 WAT
-  const server = createApp({ now: () => new Date(t), env, fetchImpl, boardDir: '/nonexistent' });
+  const server = createApp({ now: () => new Date(t), env, fetchImpl, boardDir });
   return {
     server,
     advance: (ms) => { t += ms; },
@@ -539,5 +542,90 @@ test('legacy telegramId reconciles with link rows both ways', async () => {
     assert.equal(issued.ok, true);
     assert.equal(h.server.goat.auth.redeemTelegramLink(issued.token, '888002').reason, 'telegram_already_linked');
     assert.ok(u4.token);
+  } finally { h.server.close(); }
+});
+
+// Merge with main (grounded chat, aiModel reporting, dashboard
+// history): the shared queue must not drop those behaviours.
+test('chat prompt is grounded in the board, reply carries aiModel, dashboard history records the query', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-chat-board-'));
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify({
+    date: '2026-12-16', codes: { 'Steady 2': 'ABC123' },
+    slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'ABC123', legs: 2, combined_odds: 2.4 }],
+  }));
+  writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
+    date: '2026-12-16',
+    verdicts: [{ eventId: 'sr:match:1', home: 'Arsenal', away: 'Chelsea', league: 'Premier League', verdict: 'SELECTION', market: 'Over 2.5', outcome: 'Yes', odds: 1.9, c_hat: 71, lb_ev: 0.05, rationale: 'Both sides create chances.' }],
+  }));
+  writeFileSync(join(dir, 'feeling_lucky_code.json'), JSON.stringify({ date: '2026-12-16', code: 'SECRETFL', totalOdds: 1.82, booked: 1 }));
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    calls.push(opts.body);
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'grounded answer' }] } }] }) };
+  };
+  const h = harness({ env: { GEMINI_API_KEY: 'test-gemini' }, fetchImpl, boardDir: dir });
+  const base = await h.start();
+  try {
+    const u = await user(base, 'grounded@example.com', 'odogwu', 1);
+    const r = await chat(base, u.token, 'Why Arsenal?');
+    assert.equal(r.reply, 'grounded answer');
+    assert.equal(r.aiProvider, 'gemini');
+    assert.equal(r.aiModel, 'gemini-3.5-flash-lite');
+    assert.match(calls[0], /Arsenal/);
+    assert.match(calls[0], /Over 2\.5/);
+    assert.match(calls[0], /never invent/i);
+    assert.doesNotMatch(calls[0], /SECRETFL/);
+    const d = await (await get(base, '/api/dashboard', u.token)).json();
+    assert.equal(d.subscription.meters.queries.used, 1);
+    assert.equal(d.history.queries.length, 1);
+  } finally { h.server.close(); }
+});
+
+test('vendor error is reported with status and error, never masked as placeholder', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 400, json: async () => ({}) });
+  const h = harness({ env: { GEMINI_API_KEY: 'test-gemini' }, fetchImpl });
+  const base = await h.start();
+  try {
+    const u = await user(base, 'vendorerr@example.com', 'odogwu', 1);
+    const r = await chat(base, u.token, 'analyse this');
+    assert.equal(r.aiMode, 'vendor-error');
+    assert.equal(r.aiStatus, 400);
+    assert.match(String(r.aiError), /vendor_http_400/);
+    assert.doesNotMatch(String(r.reply), /Local placeholder/);
+  } finally { h.server.close(); }
+  // Helper route returns a vendor-error object instead of throwing:
+  // same rule, reply must not become the placeholder text.
+  const db = { data: { users: [{ id: 'u1', email: 'u1@example.com' }] }, audit() {}, save() {} };
+  const svc = createChatTelegram({
+    db,
+    payments: { entitlementFor: () => ({ tier: 'odogwu' }) },
+    vendors: {
+      ai: { chat: async () => ({ mode: 'vendor-error', provider: 'gemini', model: 'gemini-3.5-flash-lite', status: 400, error: 'key not valid', reply: null }) },
+      errors: { capture: async () => {} },
+    },
+    now: () => Date.parse('2026-12-16T12:00:00Z'),
+  });
+  const r2 = await svc.submitChat({ userId: 'u1', message: 'analyse this' });
+  assert.equal(r2.aiMode, 'vendor-error');
+  assert.equal(r2.aiModel, 'gemini-3.5-flash-lite');
+  assert.equal(r2.aiStatus, 400);
+  assert.equal(r2.aiError, 'key not valid');
+  assert.doesNotMatch(String(r2.reply), /Local placeholder/);
+});
+
+test('legacy auth unlink also clears the link row, nothing resurrects', async () => {
+  const h = harness(); const base = await h.start();
+  try {
+    const u = await user(base, 'auth-unlink@example.com', 'jjc', 1);
+    const start = await (await post(base, '/api/telegram/link-start', {}, u.token)).json();
+    const svc = h.server.goat.chatTelegram;
+    assert.match(await svc.handleTelegramText({ telegramUserId: 777001, text: `/link ${start.linkCode}` }), /Linked/);
+    assert.equal((await post(base, '/api/auth/telegram/unlink', {}, u.token)).status, 200);
+    const status = await (await get(base, '/api/telegram', u.token)).json();
+    assert.equal(status.telegram.linked, false);
+    const parity = await fetch(base + '/api/telegram/parity?telegramId=777001',
+      { headers: { 'x-telegram-parity-secret': 'local-placeholder-parity-secret' } });
+    assert.equal(parity.status, 404);
+    assert.match(await svc.handleTelegramText({ telegramUserId: 777001, text: '/account' }), /not linked/i);
   } finally { h.server.close(); }
 });

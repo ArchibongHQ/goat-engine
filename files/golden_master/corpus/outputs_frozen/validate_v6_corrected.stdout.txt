@@ -1,7 +1,7 @@
 R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123
 R31 top_10: 10 leg(s), priority classes {'0': 0, '1': 1, '2': 0, '3': 5, '4': 4}, resolved 5, unresolved 5, unknown country 1
 R31 top_40: 40 leg(s), priority classes {'0': 1, '1': 1, '2': 0, '3': 25, '4': 13}, resolved 15, unresolved 25, unknown country 4
-validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
+validate_board: 124 verdicts checked, 606 FAIL, 51 WARN
   WARN R25 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R25 Turan Tovuz v FK Kapaz (sr:match:76420390): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R25 Germany v Norway (sr:match:73469160): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
@@ -53,6 +53,108 @@ validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
   WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
+  FAIL R31 parity: top_10: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Notts County v AFC Wimbledon (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Bayern Munich v Hertha probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bayern Munich v Hertha (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Plymouth Argyle v Bromley FC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Plymouth Argyle v Bromley FC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Finland v Italy probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Finland v Italy (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg AL Shamal Future v Umm-Salal SC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) AL Shamal Future v Umm-Salal SC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Gillingham FC v Swindon Town probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Gillingham FC v Swindon Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Chesterfield FC v Exeter City probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Chesterfield FC v Exeter City (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Bouri v Isa Town probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bouri v Isa Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Isparta 32 Spor v Alanyaspor probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Isparta 32 Spor v Alanyaspor (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_10: shipped leg Cardiff City U21 v Colchester United U21 probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Cardiff City U21 v Colchester United U21 (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Notts County v AFC Wimbledon (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Bayern Munich v Hertha probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bayern Munich v Hertha (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Plymouth Argyle v Bromley FC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Plymouth Argyle v Bromley FC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Finland v Italy probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Finland v Italy (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg AL Shamal Future v Umm-Salal SC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) AL Shamal Future v Umm-Salal SC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Gillingham FC v Swindon Town probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Gillingham FC v Swindon Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Chesterfield FC v Exeter City probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Chesterfield FC v Exeter City (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Bouri v Isa Town probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Bouri v Isa Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Isparta 32 Spor v Alanyaspor probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Isparta 32 Spor v Alanyaspor (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Cardiff City U21 v Colchester United U21 probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Cardiff City U21 v Colchester United U21 (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Poland v Ireland probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Poland v Ireland (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Albacete Balompie v Las Palmas probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Albacete Balompie v Las Palmas (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg AEK Larnaca v AEL Limassol probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) AEK Larnaca v AEL Limassol (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Inter v Genoa probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Inter v Genoa (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Go Ahead Eagles v TOP Oss probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Go Ahead Eagles v TOP Oss (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg CS Concordia Chiajna v CFR Cluj probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CS Concordia Chiajna v CFR Cluj (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Wales v Norway probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Wales v Norway (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Barnsley FC v Wycombe Wanderers probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Barnsley FC v Wycombe Wanderers (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Portugal v Iceland probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Portugal v Iceland (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg SD Huesca v Girona probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) SD Huesca v Girona (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Kuwait SC v Al-Salmiya SC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Kuwait SC v Al-Salmiya SC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Northampton Town v Fleetwood Town probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Northampton Town v Fleetwood Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg CD Numancia v Athletic Bilbao probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CD Numancia v Athletic Bilbao (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Huddersfield v Stevenage FC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Huddersfield v Stevenage FC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg SD Ponferradina v FC Andorra probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) SD Ponferradina v FC Andorra (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg FC Petrolul Ploiesti v ACS Sepsi OSK Sfantu Gheorghe probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) FC Petrolul Ploiesti v ACS Sepsi OSK Sfantu Gheorghe (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg York City FC v Shrewsbury Town probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) York City FC v Shrewsbury Town (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Busaiteen v AL Budaiya probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Busaiteen v AL Budaiya (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Burton Albion v Wigan Athletic probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Burton Albion v Wigan Athletic (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Uzbekistan v Ghana probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Uzbekistan v Ghana (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Cheltenham Town v Rochdale AFC probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Cheltenham Town v Rochdale AFC (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Crawley Town v Port Vale probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Crawley Town v Port Vale (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Oxford United v Sheffield Wednesday probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Oxford United v Sheffield Wednesday (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg RKC Waalwijk v SC Cambuur probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) RKC Waalwijk v SC Cambuur (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Leyton Orient London v Peterborough United probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Leyton Orient London v Peterborough United (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Chatham Town v St Albans City probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Chatham Town v St Albans City (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg CD Extremadura v Betis probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CD Extremadura v Betis (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg Switzerland v Austria probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Switzerland v Austria (lb_ev=None, ev_value=None)
+  FAIL R31 parity: top_40: shipped leg CE Europa v Rayo Vallecano probability truth: proof_fields_missing_or_nonfinite
+  FAIL R31 parity: top_40: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) CE Europa v Rayo Vallecano (lb_ev=None, ev_value=None)
+  FAIL R32 snapshot: 123 selection(s) have no odds_snapshot_id; one fresh snapshot must reprice every selection, then validate, before slips or booking
+  FAIL R32 snapshot: 123 selection(s) have no readable odds_check.checked_at; every repriced selection must carry its snapshot time
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates negative_value_edge (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates raw_edge_nonpositive (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
   FAIL R27 Gomora United v North West University FC (sr:match:111111114714240): shipped selection violates no_story_pick (Double Chance Home or Away conf 59 value_edge -9.0 raw_edge 0.0) [unlabelled violation]
@@ -214,7 +316,6 @@ validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
   FAIL R27 Borussia M´gladbach v Darmstadt (sr:match:76314462): shipped selection violates negative_value_edge (Handicap Home (+0.5) conf 72 value_edge -11.0 raw_edge 1.0) [unlabelled violation]
   FAIL R27 Borussia M´gladbach v Darmstadt (sr:match:76314462): shipped selection violates no_story_pick (Handicap Home (+0.5) conf 72 value_edge -11.0 raw_edge 1.0) [unlabelled violation]
   FAIL R27 Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): shipped selection violates negative_value_edge (Away Team Total Corners Over 1.5 conf 69 value_edge -10.4 raw_edge 5.6) [unlabelled violation]
-  FAIL R27 Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 1.5 conf 69 value_edge -10.4 raw_edge 5.6) [unlabelled violation]
   FAIL R27 Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): shipped selection violates no_story_pick (Away Team Total Corners Over 1.5 conf 69 value_edge -10.4 raw_edge 5.6) [unlabelled violation]
   FAIL R27 Greenock Morton FC v Ayr United FC (sr:match:76573888): shipped selection violates negative_value_edge (Handicap Away (+1.5) conf 76 value_edge -8.2 raw_edge 3.8) [unlabelled violation]
   FAIL R27 Greenock Morton FC v Ayr United FC (sr:match:76573888): shipped selection violates no_story_pick (Handicap Away (+1.5) conf 76 value_edge -8.2 raw_edge 3.8) [unlabelled violation]
@@ -229,18 +330,14 @@ validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
   FAIL R27 Cambridge United v Leicester (sr:match:72341438): shipped selection violates negative_value_edge (Handicap Away (+0.5) conf 62 value_edge -9.0 raw_edge 3.0) [unlabelled violation]
   FAIL R27 Cambridge United v Leicester (sr:match:72341438): shipped selection violates no_story_pick (Handicap Away (+0.5) conf 62 value_edge -9.0 raw_edge 3.0) [unlabelled violation]
   FAIL R27 Huddersfield v Stevenage FC (sr:match:72341440): shipped selection violates negative_value_edge (Away Team Total Corners Over 2.5 conf 62.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
-  FAIL R27 Huddersfield v Stevenage FC (sr:match:72341440): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 2.5 conf 62.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Huddersfield v Stevenage FC (sr:match:72341440): shipped selection violates no_story_pick (Away Team Total Corners Over 2.5 conf 62.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Mansfield Town v Stockport County FC (sr:match:72341444): shipped selection violates negative_value_edge (Away Team Total Corners Over 4.5 conf 61.0 value_edge -4.7 raw_edge 8.3) [unlabelled violation]
-  FAIL R27 Mansfield Town v Stockport County FC (sr:match:72341444): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 4.5 conf 61.0 value_edge -4.7 raw_edge 8.3) [unlabelled violation]
   FAIL R27 Mansfield Town v Stockport County FC (sr:match:72341444): shipped selection violates no_story_pick (Away Team Total Corners Over 4.5 conf 61.0 value_edge -4.7 raw_edge 8.3) [unlabelled violation]
   FAIL R27 Notts County v AFC Wimbledon (sr:match:72341446): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 3.5 conf 61.0 value_edge 6.2 raw_edge 21.2) [unlabelled violation]
-  FAIL R27 Notts County v AFC Wimbledon (sr:match:72341446): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 61.0 value_edge 6.2 raw_edge 21.2) [unlabelled violation]
   FAIL R27 Notts County v AFC Wimbledon (sr:match:72341446): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 61.0 value_edge 6.2 raw_edge 21.2) [unlabelled violation]
   FAIL R27 Oxford United v Sheffield Wednesday (sr:match:72341448): shipped selection violates negative_value_edge (Over/Under Over 1 conf 75.3 value_edge -9.1 raw_edge 2.9) [unlabelled violation]
   FAIL R27 Oxford United v Sheffield Wednesday (sr:match:72341448): shipped selection violates no_story_pick (Over/Under Over 1 conf 75.3 value_edge -9.1 raw_edge 2.9) [unlabelled violation]
   FAIL R27 Plymouth Argyle v Bromley FC (sr:match:72341450): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 3.5 conf 69.0 value_edge 15.2 raw_edge 30.2) [unlabelled violation]
-  FAIL R27 Plymouth Argyle v Bromley FC (sr:match:72341450): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 69.0 value_edge 15.2 raw_edge 30.2) [unlabelled violation]
   FAIL R27 Plymouth Argyle v Bromley FC (sr:match:72341450): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 69.0 value_edge 15.2 raw_edge 30.2) [unlabelled violation]
   FAIL R27 Accrington Stanley v Crewe Alexandra (sr:match:72342430): shipped selection violates negative_value_edge (Asian Handicap 1.5 Home (+1.5) conf 77.5 value_edge -8.8 raw_edge 3.2) [unlabelled violation]
   FAIL R27 Accrington Stanley v Crewe Alexandra (sr:match:72342430): shipped selection violates no_story_pick (Asian Handicap 1.5 Home (+1.5) conf 77.5 value_edge -8.8 raw_edge 3.2) [unlabelled violation]
@@ -249,22 +346,17 @@ validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
   FAIL R27 Cheltenham Town v Rochdale AFC (sr:match:72342434): shipped selection violates negative_value_edge (Both Halves Under 1.5 No conf 65.0 value_edge -0.4 raw_edge 8.6) [unlabelled violation]
   FAIL R27 Cheltenham Town v Rochdale AFC (sr:match:72342434): shipped selection violates no_story_pick (Both Halves Under 1.5 No conf 65.0 value_edge -0.4 raw_edge 8.6) [unlabelled violation]
   FAIL R27 Chesterfield FC v Exeter City (sr:match:72342436): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 2.5 conf 72.0 value_edge 3.4 raw_edge 16.4) [unlabelled violation]
-  FAIL R27 Chesterfield FC v Exeter City (sr:match:72342436): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 2.5 conf 72.0 value_edge 3.4 raw_edge 16.4) [unlabelled violation]
   FAIL R27 Chesterfield FC v Exeter City (sr:match:72342436): shipped selection violates no_story_pick (Away Team Total Corners Over 2.5 conf 72.0 value_edge 3.4 raw_edge 16.4) [unlabelled violation]
   FAIL R27 Crawley Town v Port Vale (sr:match:72342438): shipped selection violates negative_value_edge (Away Team Total Corners Over 4.5 conf 61.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
-  FAIL R27 Crawley Town v Port Vale (sr:match:72342438): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 4.5 conf 61.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Crawley Town v Port Vale (sr:match:72342438): shipped selection violates no_story_pick (Away Team Total Corners Over 4.5 conf 61.0 value_edge -3.7 raw_edge 9.3) [unlabelled violation]
   FAIL R27 Gillingham FC v Swindon Town (sr:match:72342440): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 3.5 conf 66.0 value_edge 3.7 raw_edge 16.7) [unlabelled violation]
-  FAIL R27 Gillingham FC v Swindon Town (sr:match:72342440): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 66.0 value_edge 3.7 raw_edge 16.7) [unlabelled violation]
   FAIL R27 Gillingham FC v Swindon Town (sr:match:72342440): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 66.0 value_edge 3.7 raw_edge 16.7) [unlabelled violation]
   FAIL R27 Grimsby Town v Colchester United (sr:match:72342442): shipped selection violates negative_value_edge (Grimsby Town Over/Under Over 0.5 conf 74.5 value_edge -10.4 raw_edge 1.6) [unlabelled violation]
   FAIL R27 Grimsby Town v Colchester United (sr:match:72342442): shipped selection violates no_story_pick (Grimsby Town Over/Under Over 0.5 conf 74.5 value_edge -10.4 raw_edge 1.6) [unlabelled violation]
   FAIL R27 Newport County v Walsall FC (sr:match:72342444): shipped selection violates negative_value_edge (Away Team Total Corners Over 3.5 conf 59.0 value_edge -6.7 raw_edge 6.3) [unlabelled violation]
-  FAIL R27 Newport County v Walsall FC (sr:match:72342444): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 3.5 conf 59.0 value_edge -6.7 raw_edge 6.3) [unlabelled violation]
   FAIL R27 Newport County v Walsall FC (sr:match:72342444): shipped selection violates no_story_pick (Away Team Total Corners Over 3.5 conf 59.0 value_edge -6.7 raw_edge 6.3) [unlabelled violation]
   FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates raw_edge_quarantine (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
   FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates negative_value_edge (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
-  FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates corners_flag_off_shadow (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
   FAIL R27 Northampton Town v Fleetwood Town (sr:match:72342446): shipped selection violates no_story_pick (Away Team Total Corners Over 4.5 conf 52.0 value_edge -0.6 raw_edge 14.4) [unlabelled violation]
   FAIL R27 Oldham Athletic v Bristol Rovers (sr:match:72342448): shipped selection violates negative_value_edge (Draw No Bet Home conf 60.0 value_edge -4.9 raw_edge 2.9) [unlabelled violation]
   FAIL R27 Oldham Athletic v Bristol Rovers (sr:match:72342448): shipped selection violates no_story_pick (Draw No Bet Home conf 60.0 value_edge -4.9 raw_edge 2.9) [unlabelled violation]
@@ -320,16 +412,6 @@ validate_board: 124 verdicts checked, 524 FAIL, 51 WARN
   FAIL R27 Club Sando v Violette AC (sr:match:76244858): shipped selection violates negative_value_edge (Double Chance Home or Away conf 59 value_edge -17.9 raw_edge -5.5) [unlabelled violation]
   FAIL R27 Club Sando v Violette AC (sr:match:76244858): shipped selection violates raw_edge_nonpositive (Double Chance Home or Away conf 59 value_edge -17.9 raw_edge -5.5) [unlabelled violation]
   FAIL R27 Club Sando v Violette AC (sr:match:76244858): shipped selection violates no_story_pick (Double Chance Home or Away conf 59 value_edge -17.9 raw_edge -5.5) [unlabelled violation]
-  FAIL R28b Dunfermline Athletic FC v Arbroath FC (sr:match:76488398): corners selection Away Team Total Corners Over 1.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Huddersfield v Stevenage FC (sr:match:72341440): corners selection Away Team Total Corners Over 2.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Mansfield Town v Stockport County FC (sr:match:72341444): corners selection Away Team Total Corners Over 4.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Notts County v AFC Wimbledon (sr:match:72341446): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Plymouth Argyle v Bromley FC (sr:match:72341450): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Chesterfield FC v Exeter City (sr:match:72342436): corners selection Away Team Total Corners Over 2.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Crawley Town v Port Vale (sr:match:72342438): corners selection Away Team Total Corners Over 4.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Gillingham FC v Swindon Town (sr:match:72342440): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Newport County v Walsall FC (sr:match:72342444): corners selection Away Team Total Corners Over 3.5 while corners flag OFF [unlabelled corners verdict leak]
-  FAIL R28b Northampton Town v Fleetwood Town (sr:match:72342446): corners selection Away Team Total Corners Over 4.5 while corners flag OFF [unlabelled corners verdict leak]
   FAIL R29 Gomora United v North West University FC (sr:match:111111114714240): no_story_pick — Double Chance Home or Away (C-plus label) [unlabelled violation]
   FAIL R29 Midlands Wanderers v Lerumo Lions (sr:match:111111114714243): no_story_pick — Double Chance Draw or Away (C-plus label) [unlabelled violation]
   FAIL R29 Orbit College FC v Cape Town City F.C. (sr:match:111111114714244): no_story_pick — Double Chance Draw or Away (C-plus label) [unlabelled violation]

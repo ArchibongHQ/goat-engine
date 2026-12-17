@@ -228,6 +228,12 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "xG 10": "xg_10",
     "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
+    "Goal Rush": "goal_rush",
+    "Steady 2": "steady_2", "Steady 5": "steady_5",
+    "Bold 10": "bold_10", "Bold 20": "bold_20",
+    "Long 50": "long_50", "Long 100+": "long_100",
+    "Value Picks": "value_picks", "Banker Treble": "banker_treble",
+    "Clean Sheet": "clean_sheet",
 }
 
 
@@ -1236,7 +1242,8 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
 
 
 HALVES_EXEMPT_CATEGORIES = ("lottery_ticket", "halves_10", "overnight",
-                            "xg_10", "corners_10", "match_result_10")
+                            "xg_10", "corners_10", "match_result_10",
+                            "goal_rush", "clean_sheet")
 
 
 def backfill_leg_record(leg):
@@ -1278,8 +1285,8 @@ def slip_target(category, slip, cfg):
             "combined_odds_cap") or {}
         if category not in (cap_spec.get("exempt") or []):
             ceiling = cap_spec.get("cap") or 1000.0
-    rank_mode = ("calibrated_p" if category in (
-        "three_odds", "goal_rush") else "cplus")
+    rank_mode = ("calibrated_p" if category == "three_odds"
+                 else "cplus")
     return (want, floor, ceiling, max_legs,
             category in HALVES_EXEMPT_CATEGORIES, rank_mode)
 
@@ -1362,7 +1369,7 @@ def backfill_pool_for_category(category, verdicts, cfg,
     try:
         eligible, _ineligible = sb.eligible_legs(verdicts, cfg)
         eligible = [sb.haircut_copy(v) for v in eligible]
-        if category in ("three_odds", "goal_rush") or \
+        if category == "three_odds" or \
                 (cat.get("build") or {}).get("pool_source") == \
                 "tier1_calibrated_pool":
             # Goal Rush is the Tier 1 duplicate (Over 1.5 only);

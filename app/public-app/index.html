@@ -24,6 +24,19 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <section id="dashboard"><h2>My Dashboard</h2>
 <p><small>Your reports, slip codes, subscription meters, history, settings and help in one place. Sign in under Account first.</small></p>
 <div class="card"><button onclick="loadDashboard()">Load my dashboard</button><pre id="dashOut">Not loaded yet.</pre><div id="dashSlips"></div></div>
+<div class="card"><h3>Strategy builder</h3>
+<p><small>Pick a strategy, risk, leg count and target total odds. The slip is built from today board picks and charged to your research balance, one unit per leg at low or balanced risk, two at high risk. If your balance cannot cover it, nothing is built and nothing is charged. Your tier sets your daily balance, leg cap and unlocked strategies.</small></p>
+<label>Strategy <select id="sbStrategy">
+<option value="story-first">Story-first market</option>
+<option value="short-clean">Short clean slip</option>
+<option value="goals-rich">Goals-rich priority</option>
+<option value="asian-handicap-pivot">Asian Handicap pivot</option>
+<option value="lottery-labelled">Lottery ticket (top tier)</option></select></label>
+<label>Risk <select id="sbRisk"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
+<label>Legs <input id="sbLegs" type="number" min="1" max="20" value="3"></label>
+<label>Target total odds (optional) <input id="sbTarget" type="number" min="1.01" step="0.1" placeholder="For example 5"></label>
+<button onclick="buildStrategy()">Build my slip</button>
+<pre id="sbOut">Sign in, load your dashboard to see your research balance, then build.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
 <label><input id="dashNotify" type="checkbox" checked style="width:auto"> Notifications on</label>
@@ -50,7 +63,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <p>Make your own picks from the Daily All Fixtures Report, submit them from your personal dashboard, and climb the daily, weekly and monthly leaderboards for amazing gifts. Open to JJC, Ọbọñg Owo and Òdógwú subscribers.</p>
 <div class="card"><h3>Submit a slip</h3>
 <p><small>One entry per category, all five categories daily. Every leg must kick off at least 30 minutes from now. Slip must reach 5+ total odds.</small></p>
-<textarea id="legs" rows="4">[{"eventId":"demo-1","selection":"Home win","odds":2.5,"kickoffAt":"2099-01-01T12:00:00Z"},{"eventId":"demo-2","selection":"Over 1.5","odds":2.4,"kickoffAt":"2099-01-01T15:00:00Z"}]</textarea>
+<textarea id="legs" rows="4" placeholder="Paste your legs as JSON: eventId, selection, odds, kickoffAt per leg"></textarea>
 <button onclick="submitChallenge()">Submit entry</button><pre id="challengeOut"></pre></div>
 <div class="card"><h3>Leaderboard</h3>
 <select id="period"><option>day</option><option>week</option><option>month</option></select>
@@ -75,14 +88,14 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <div class="grid" id="redeem"></div><div class="card"><h3>Streak ladder</h3><pre id="ladder"></pre></div></section>
 
 <section id="account"><h2>Account</h2>
-<p><small>Local beta account. Vendor accounts exist (Clerk, Neon, Paystack, Bachs); keys plug in at deploy. Until then this local placeholder runs the same flow: register, sign in, checkout, signed webhook, entitlement. No real money moves.</small></p>
+<p><small>Local beta account. Register, sign in, checkout in Paystack test mode, entitlement by signed webhook only. No real money moves in test mode. Remaining local placeholders are named in the vendor inventory with their removal gates.</small></p>
 <div class="card"><h3>Register or sign in</h3>
 <input id="email" type="email" placeholder="Email">
 <input id="password" type="password" placeholder="Password, 8+ characters">
 <label><input id="age18" type="checkbox" style="width:auto"> I am 18 or older</label><br>
 <button onclick="register()">Register</button> <button onclick="login()">Sign in</button> <button onclick="me()">My entitlement</button>
 <pre id="accountOut"></pre></div>
-<div class="card"><h3>Subscribe (local placeholder checkout)</h3>
+<div class="card"><h3>Subscribe (Paystack test mode when keys are wired)</h3>
 <select id="payTier"><option value="jjc">JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select>
 <select id="payDays"><option>1</option><option>7</option><option>30</option></select>
 <select id="payProvider"><option value="paystack">Paystack</option><option value="bachs">Bachs</option></select>
@@ -131,12 +144,23 @@ const d=r.body,m=d.subscription.meters;
 $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subscription.displayName,
 'Queries today: '+m.queries.used+' of '+m.queries.limit+' (resets '+m.queries.resetsAt+')',
 'Conversions today: '+m.conversions.used+' of '+m.conversions.limit,
-'Feeling Lucky: '+d.feelingLucky.note,
-'History: '+d.history.checkouts.length+' checkout(s)','Telegram: '+(d.telegram&&d.telegram.linked?('linked as '+d.telegram.handle):'not linked')].join('\n');
+'Research balance: '+d.subscription.researchBalance.units+' of '+d.subscription.researchBalance.allowance+' units (resets '+d.subscription.researchBalance.resetsAt+'), leg cap '+d.subscription.researchBalance.maxLegs+', strategies: '+(d.subscription.researchBalance.strategies.join(', ')||'none on this tier'),
+'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
+'Feeling Lucky: WhatsApp only, sent once daily',
+'Telegram: '+(d.telegram&&d.telegram.linked?('linked'+(d.telegram.handle?' as '+d.telegram.handle:'')):'not linked'),
+'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
-const b=await api('/api/board/slips',{headers:authHeaders()});
-const slips=(b.body.slips||[]).filter(s=>s.code);
+const slips=(d.slips||[]).filter(s=>s.code);
 $('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button></div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
+async function buildStrategy(){const target=$('sbTarget').value;
+const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
+const b=r.body;
+if(!b.ok){$('sbOut').textContent=(b.reason==='insufficient_research_balance'?'Not enough research balance. Nothing was built and nothing was charged.':'Refused: '+b.reason+'. Nothing was charged.')+' Balance: '+(b.researchBalance?b.researchBalance.units:'unknown')+' units.';return}
+$('sbOut').textContent=['Built '+b.slip.legs.length+' of '+b.slip.requestedLegs+' legs at '+b.slip.combinedOdds+' total odds'+(b.slip.lottery?' [Lottery, labelled]':''),
+'Charged '+b.chargedUnits+' research unit(s). Balance left: '+b.researchBalance.units+' of '+b.researchBalance.allowance+'.',
+b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met':'not met, slip ships as built')):'',
+...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
+b.slip.note].filter(Boolean).join('\n');loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
 const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit)})});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2)}

@@ -1883,6 +1883,15 @@ def _story_abstains(pick, story_verdict):
 def _is_under_candidate(c):
     market=(c.get("market") or c.get("market_name") or "")
     outcome=(c.get("outcome") or "").strip().lower()
+    # GG-No banned exactly like Under (Peter, 16 Dec 2026 13:24 WAT);
+    # without this a GG-No candidate could enter the unaligned
+    # fallback pool before later gates rejected it.
+    try:
+        from market_register import is_gg_no
+        if is_gg_no(market, c.get("outcome"), c.get("family")):
+            return True
+    except Exception:
+        pass
     if outcome.startswith("under"):
         return True
     if is_or_under_market(market, c.get("outcome")):
