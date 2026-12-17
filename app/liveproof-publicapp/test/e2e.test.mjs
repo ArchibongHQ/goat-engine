@@ -44,7 +44,7 @@ test('home and prices: decided tiers, delays, quotas served', async () => {
 
 test('register requires 18+, sign in and out with session invalidation', async () => {
   assert.equal((await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123' } })).status, 422);
-  const reg = await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123', ageDeclared18: true } });
+  const reg = await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' } });
   assert.equal(reg.status, 201); token = reg.body.token;
   assert.equal((await call('/api/auth/me', { auth: token })).body.entitlement, null);
   // Chat before entitlement: billing gate keeps AI uncalled.
