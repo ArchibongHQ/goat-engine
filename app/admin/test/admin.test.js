@@ -30,10 +30,11 @@ async function call(handler, method, path, { token, csrf, body } = {}) {
   if (csrf) headers['x-csrf-token'] = csrf;
   const req = { method, url: path, headers, socket: { remoteAddress: '127.0.0.1' },
     async *[Symbol.asyncIterator]() { if (body) yield Buffer.from(JSON.stringify(body)); } };
-  let status, payload = '';
-  const res = { writeHead(s) { status = s; }, end(p) { payload = p ?? ''; } };
+  let status, payload = '', headersOut = {};
+  const res = { writeHead(s, h) { status = s; headersOut = h ?? {}; }, end(p) { payload = p ?? ''; } };
   await handler(req, res);
-  return { status, json: payload ? JSON.parse(payload) : null };
+  let json = null; try { json = payload ? JSON.parse(payload) : null; } catch { json = null; }
+  return { status, json, raw: payload, headers: headersOut };
 }
 
 test('every route rejects unauthenticated and bad-token requests', async () => {
@@ -126,4 +127,55 @@ test('edge: URL-encoded switch name, query string, verify throwing', async () =>
   assert.equal(registry.bundleServingAllowed(), false);
   const bad = setup({ verify: () => { throw new Error('provider down'); } });
   assert.equal((await call(bad.handler, 'GET', '/admin', { token: 'x' })).status, 401);
+});
+
+test('pair dashboard route: operator reads JSON, viewer refused, fields whitelisted', async () => {
+  const pairTelemetry = { summary: () => [
+    { pair: 'a->b', attempts: 4, complete: 1, partial: 0, failed: 3, cachedHits: 2,
+      avgLatencyMs: 120, lastFailureClass: 'timeout', consecutiveFailures: 3,
+      userId: 'u-secret', code: 'CODESECRET', secret: 'shh' },
+    { pair: 'c->d', attempts: 2, complete: 2, partial: 0, failed: 0, cachedHits: 0,
+      avgLatencyMs: 40, lastFailureClass: null, consecutiveFailures: 0 },
+  ] };
+  const { handler } = setup({ pairTelemetry });
+  assert.equal((await call(handler, 'GET', '/admin/conversion/pairs')).status, 401);
+  assert.equal((await call(handler, 'GET', '/admin/conversion/pairs', { token: 'tok-viewer' })).status, 403);
+  const ok = await call(handler, 'GET', '/admin/conversion/pairs', { token: 'tok-operator' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.totals.pairs, 2);
+  assert.equal(ok.json.totals.broken, 1);
+  assert.equal(ok.json.rows[0].pair, 'a->b'); // broken route first
+  assert.equal(ok.json.rows[0].health, 'broken');
+  assert.equal(ok.json.rows[0].successRatePct, '25.0%');
+  for (const leak of ['u-secret', 'CODESECRET', 'shh']) assert.ok(!ok.raw.includes(leak), leak);
+  assert.equal(ok.headers['cache-control'], 'no-store');
+  assert.equal((await call(handler, 'POST', '/admin/conversion/pairs', { token: 'tok-admin' })).status, 405);
+});
+
+test('pair dashboard route: HTML format escapes names, bad format refused', async () => {
+  const pairTelemetry = { summary: () => [
+    { pair: '<script>x</script>->b', attempts: 1, complete: 0, partial: 0, failed: 1,
+      cachedHits: 0, avgLatencyMs: 9, lastFailureClass: '<b>wall</b>', consecutiveFailures: 1 },
+  ] };
+  const { handler } = setup({ pairTelemetry });
+  const html = await call(handler, 'GET', '/admin/conversion/pairs?format=html', { token: 'tok-operator' });
+  assert.equal(html.status, 200);
+  assert.match(html.headers['content-type'], /text\/html/);
+  assert.equal(html.headers['x-content-type-options'], 'nosniff');
+  assert.ok(!html.raw.includes('<script>'));
+  assert.ok(html.raw.includes('&lt;script&gt;'));
+  assert.equal((await call(handler, 'GET', '/admin/conversion/pairs?format=xml', { token: 'tok-operator' })).status, 400);
+});
+
+test('pair dashboard route: unwired or throwing telemetry fails closed, no leak', async () => {
+  const unwired = setup();
+  const r1 = await call(unwired.handler, 'GET', '/admin/conversion/pairs', { token: 'tok-operator' });
+  assert.equal(r1.status, 503);
+  assert.equal(r1.json.error, 'pair_dashboard_unavailable');
+  const throwing = setup({ pairTelemetry: { summary: () => { throw new Error('db password hunter2'); } } });
+  const r2 = await call(throwing.handler, 'GET', '/admin/conversion/pairs', { token: 'tok-admin' });
+  assert.equal(r2.status, 503);
+  assert.ok(!r2.raw.includes('hunter2'));
+  const malformed = setup({ pairTelemetry: { summary: () => [{ attempts: 1 }] } });
+  assert.equal((await call(malformed.handler, 'GET', '/admin/conversion/pairs', { token: 'tok-admin' })).status, 503);
 });
