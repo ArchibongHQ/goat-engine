@@ -64,7 +64,7 @@ test('no drift copy of the old Gemini default remains in the pinned files', () =
     '../llm-adapters/src/index.js': 1,
     '../chat-agent/src/chat-agent.mjs': 1,
     '../liveproof-publicapp/liveproof.mjs': 1,
-    '../public-app/vendors.mjs': 2,
+    '../public-app/vendors.mjs': 1,
   };
   for (const [rel, copies] of Object.entries(files)) {
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
