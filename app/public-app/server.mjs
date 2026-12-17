@@ -31,6 +31,7 @@ import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
+import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
@@ -115,7 +116,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -721,6 +722,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/refunds' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(refundsPage());
+      }
+      // CP-07 and CP-20: public scored record and calibration,
+      // from scored records only, misses included, interim claim
+      // until 30 scored days. No account, nothing stored.
+      if (path === '/api/record' && req.method === 'GET') {
+        return json(res, 200, loadPublicRecord({ runsDir: runsDir ?? findRunsDir(env) }));
+      }
+      if (path === '/record' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(recordPage(loadPublicRecord({ runsDir: runsDir ?? findRunsDir(env) })));
       }
       if (path === '/live-scores' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
