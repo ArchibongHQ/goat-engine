@@ -33,6 +33,14 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <textarea id="guestLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"1x2","selection":"home"}]'></textarea>
 <button onclick="guestConvert()">Convert as guest</button>
 <pre id="guestOut"></pre></div>
+<div class="card"><h3>Share card</h3>
+<p><small>One tap makes a clean PNG for WhatsApp with your code, games and odds. The code and odds are as supplied by you and are not verified here. No account data goes on the card. 18+</small></p>
+<input id="shareTitle" placeholder="Slip title, for example Weekend slip">
+<input id="shareBookmaker" placeholder="Bookmaker, for example SportyBet">
+<input id="shareCode" placeholder="Booking code (optional, never invented here)">
+<textarea id="shareLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"Over/Under","selection":"Over 2.5","odds":1.85}]'></textarea>
+<button onclick="makeShareCard()">Make share card</button>
+<pre id="shareOut"></pre><img id="shareImg" alt="Your share card preview" style="max-width:100%;display:none"></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -291,6 +299,14 @@ const r=await api('/api/convert/guest',{method:'POST',headers:{'content-type':'a
 const b=r.body;
 if(b.cap)$('guestCap').textContent=b.cap.used+' of '+b.cap.dailyCap+' free guest conversions used today, '+b.cap.remaining+' left. No sign up needed.';
 $('guestOut').textContent=b.ok?b.direction.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'does not carry over')+' ['+l.flags.join(', ')+']').join('\n')+'\n'+b.label:(b.label||b.reason||JSON.stringify(b,null,2))}
+async function makeShareCard(){let legs;try{legs=JSON.parse($('shareLegs').value)}catch(e){$('shareOut').textContent='Legs must be valid JSON';return}
+const r=await fetch('/api/share-card',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:$('shareTitle').value,bookmaker:$('shareBookmaker').value,code:$('shareCode').value,legs})});
+if(!r.ok){const b=await r.json().catch(()=>({}));$('shareOut').textContent='Refused: '+(b.reason||b.error||r.status)+'. Check the code, games and odds.';return}
+const blob=await r.blob();const file=new File([blob],'defter-share-card.png',{type:'image/png'});
+const img=$('shareImg');img.src=URL.createObjectURL(blob);img.style.display='block';
+if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Shared slip'});$('shareOut').textContent='Share card sent. Code and odds as supplied, not verified here.';return}catch(e){if(e.name==='AbortError'){$('shareOut').textContent='Sharing cancelled. Your card is below.';return}}}
+const a=document.createElement('a');a.href=img.src;a.download='defter-share-card.png';a.click();
+$('shareOut').textContent='Share card downloaded. Send it on WhatsApp. Code and odds as supplied, not verified here.'}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

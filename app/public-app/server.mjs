@@ -28,6 +28,7 @@ import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, com
 import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
+import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -630,6 +631,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = await product.guestConvert(visitorKey, body);
         return json(res, r.ok ? 200 : r.reason === 'guest_daily_cap_reached' ? 429 : r.reason === 'conversion_in_progress' ? 409 : 422, r);
+      }
+      // CP-04: shareable slip image. Stateless PNG from an
+      // allowlist, no account, nothing stored, no bookmaker call.
+      // Code and odds are as supplied and labelled not verified.
+      if (path === '/api/share-card' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['title', 'bookmaker', 'code', 'legs', 'totalOdds']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = normalizeShareCard(body);
+        if (!r.ok) return json(res, 422, r);
+        const png = renderShareCardPng(r.card);
+        res.writeHead(200, { 'content-type': 'image/png',
+          'content-disposition': 'attachment; filename="defter-share-card.png"',
+          'cache-control': 'no-store', 'content-length': png.length });
+        return res.end(png);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());

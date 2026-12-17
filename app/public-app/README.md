@@ -144,6 +144,12 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   refused before the cap moves, replays are free, and a second
   run the same day is refused with a sign-up prompt. The visitor
   key is stored only as a day-scoped hash.
+- Share card (CP-04): `POST /api/share-card` returns a 1080 pixel
+  PNG with the code, games and odds, built statelessly from an
+  allowlist in `share-card.mjs`. No account, nothing stored, no
+  bookmaker call. Code and odds are as supplied and labelled not
+  verified on the card. The home page form shares the file where
+  the browser supports it and downloads it where it does not.
 - Free Trial conversion preview (Q19): double opt-in
   (`/api/trial/preview/opt-in`, `/confirm`), then one preview at
   `POST /api/trial/conversion-preview`. Per-leg report, no code

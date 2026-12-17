@@ -110,6 +110,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/bookmakers/wall', 'public', 'Bookmaker wall with conversion routes'],
   ['GET', '/api/convert/guest', 'public', 'Guest conversion cap for today, no sign up (CP-02)'],
   ['POST', '/api/convert/guest', 'public', 'One free guest conversion a day, no sign up (CP-02)'],
+  ['POST', '/api/share-card', 'public', 'Shareable slip PNG, code and odds as supplied, not verified (CP-04)'],
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],
