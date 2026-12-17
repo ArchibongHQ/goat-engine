@@ -1,7 +1,7 @@
 // GOAT AI user dashboard, standalone local beta. Port 8790.
 // No new dependencies, no hosting, no money, no subscriber data.
-// Board feed, Telegram bot, screenshot OCR, X import and live scores
-// are honest placeholders. Responsible controls, meters, ticket maths,
+// Board feed, Telegram bot, screenshot OCR and X import are honest
+// placeholders. Live scores run by injected AI search, sourced only. Responsible controls, meters, ticket maths,
 // typed picks, export and delete run for real on local state.
 // Run: node server.mjs   (PORT env overrides 8790)
 import { createServer } from 'node:http';
@@ -11,10 +11,11 @@ import {
   splitSlip, editSwapMarket, reshapeSlip, parseTypedPicks, searchStrategies,
   scorePerformance, formatWAT,
 } from './dashboard-core.mjs';
+import { liveScoresFromSearch } from '../blocked-slice/index.mjs';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
-export function createApp({ now = () => Date.now(), env = process.env } = {}) {
+export function createApp({ now = () => Date.now(), env = process.env, liveScoresSearch = null } = {}) {
   // Data routes serve local placeholder state with no sign-in yet, so a
   // production start would expose them unauthenticated. Fail closed
   // until real auth is wired; local development is unchanged.
@@ -80,7 +81,14 @@ export function createApp({ now = () => Date.now(), env = process.env } = {}) {
         return json(res, 200, { ok: true, available: false, code: null, reason: 'board_not_wired_locally', note: 'Feeling Lucky runs once daily from the real board. No code is invented in the dashboard.' });
       }
       if (path === '/api/live-scores') {
-        return json(res, 200, { ok: true, status: 'unavailable', label: 'AI search result, not a licensed live feed. Open the source and check the time before you act.', matches: [], note: 'Live scores run by AI search from day one. Search provider not connected on localhost yet. No scores are invented.' });
+        // Day-one route: AI search, injected by the caller. No injected
+        // search, or no query, means unavailable. Scores are never
+        // invented and every match keeps its source and label.
+        const query = (url.searchParams.get('q') || '').trim();
+        const r = await liveScoresFromSearch({ query, search: liveScoresSearch });
+        return json(res, 200, { ...r, note: r.status === 'ai-search'
+          ? 'Sourced AI search results. Open the source and check the time before you act.'
+          : 'Live scores run by AI search from day one. No sourced result right now. No scores are invented.' });
       }
       if (path === '/api/community') {
         return json(res, 200, { ok: true, status: 'placeholder', members: null, posts: [], note: 'Opens with the founding cohort. No members or posts are invented.' });

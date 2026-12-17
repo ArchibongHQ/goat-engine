@@ -8,7 +8,9 @@
 // Clerk auth, Neon database, Resend, Upstash, Sentry, R2, Umami.
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
-import { vendorStatus } from './local-services.mjs';
+import { vendorStatus, validateVendorEnv, isProductionEnv } from './local-services.mjs';
+
+export { validateVendorEnv };
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
 
 // Proven live model (generateContent HTTP 200, 16 Dec 2026). Pinned in
@@ -110,6 +112,23 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     return data;
   };
   const placeholder = (kind, detail) => ({ ok: true, mode: 'local-placeholder', kind, ...detail });
+  const production = isProductionEnv(env);
+  const validation = validateVendorEnv(env);
+  // Fail closed: partial or malformed config never falls back to a
+  // placeholder that looks like success, and production never runs
+  // on a placeholder at all. Zero network on every gated path.
+  const gate = (vendor, detail = {}, { allowPartial = false } = {}) => {
+    const issue = validation.issues.find((i) => i.vendor === vendor
+      && i.code !== 'vendor_not_configured' && i.code !== 'gemini_primary_missing'
+      && !(allowPartial && i.code === 'partial_configuration'));
+    if (issue) return { ok: false, mode: 'vendor-error', vendor, reason: issue.code,
+      ...(issue.missing ? { missing: issue.missing } : {}), ...detail };
+    if (production && !vendorStatus(env)[vendor]?.configured)
+      return { ok: false, mode: 'vendor-error', vendor, reason: 'vendor_not_configured', ...detail };
+    return null;
+  };
+  const invalid = (vendor, detail = {}) =>
+    ({ ok: false, mode: 'vendor-error', vendor, reason: 'invalid_input', ...detail });
   // One verifier for the client lifetime, so its JWKS cache holds.
   // A fresh verifier per call fetched JWKS on every verification.
   const clerkVerifier = createClerkSessionVerifier({ env, fetchImpl });
@@ -117,6 +136,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
   return {
     outbox,
     status: () => vendorStatus(env),
+    validation: () => validation,
 
     auth: {
       // JWT path: RS256 against Clerk JWKS, roles and admin MFA gate in
@@ -125,7 +145,11 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return clerkVerifier.verify(token);
       },
       async clerkVerifySession(sessionId) {
-        if (!env.CLERK_SECRET_KEY) return placeholder('clerk', { sessionId, verified: false });
+        const gated = gate('auth', { verified: false }, { allowPartial: true }); if (gated) return gated;
+        if (!sessionId) return invalid('auth', { verified: false });
+        if (production && !env.CLERK_SECRET_KEY)
+          return { ok: false, mode: 'vendor-error', vendor: 'auth', reason: 'vendor_not_configured', verified: false };
+        if (!env.CLERK_SECRET_KEY) return { ok: false, mode: 'local-placeholder', kind: 'clerk', sessionId, verified: false, reason: 'vendor_not_configured' };
         const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
           method: 'GET', headers: { authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
         });
@@ -134,12 +158,18 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     },
 
     database: database || {
-      async neonRlsQuery() { return placeholder('neon', { rows: [] }); },
-      async neonQuery() { return placeholder('neon', { rows: [] }); },
+      async neonRlsQuery() { return gate('database', { rows: [] })
+        || { ok: false, mode: 'local-placeholder', kind: 'neon', rows: [], reason: 'database_client_not_injected' }; },
+      async neonQuery() { return gate('database', { rows: [] })
+        || { ok: false, mode: 'local-placeholder', kind: 'neon', rows: [], reason: 'database_client_not_injected' }; },
     },
 
     payments: {
       async paystackInitialize({ email, amountMinor, reference, callbackUrl } = {}) {
+        const gated = gate('payments', { reference }); if (gated) return gated;
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')
+          || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
+          return invalid('payments', { reference });
         if (env.PAYSTACK_HELPER_PATH) {
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['init', email, String(amountMinor), reference], 60000);
           if (data.status === 200 && data.authorization_url) return { ok: true, mode: 'vendor-test', authorizationUrl: data.authorization_url, reference };
@@ -154,20 +184,30 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return { ok: true, mode: 'vendor', authorizationUrl: data.data?.authorization_url, reference };
       },
       async paystackVerify(reference) {
+        const gated = gate('payments', { reference, verified: false }); if (gated) return gated;
+        if (!reference) return invalid('payments', { verified: false });
         if (env.PAYSTACK_HELPER_PATH) {
           const data = await runHelper(env.PAYSTACK_HELPER_PATH, ['verify', reference], 60000);
-          return { ok: data.status === 200, mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
+          return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
         }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, verified: false });
         const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
           method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
         });
-        return { ok: true, mode: 'vendor', status: data.data?.status, amountMinor: data.data?.amount };
+        return { ok: data.data?.status === 'success', mode: 'vendor', status: data.data?.status,
+          amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference };
       },
       // Bachs hosted checkout shape; live endpoint confirmed at deploy
       // with the account docs, placeholder until then even if key set
       // is avoided: configured mode posts to BACHS_API_URL when given.
       async bachsCheckout({ email, amountMinor, reference } = {}) {
+        const gated = gate('bachs', { reference })
+          || (production && (!env.BACHS_API_KEY || !env.BACHS_API_URL)
+            ? { ok: false, mode: 'vendor-error', vendor: 'bachs', reason: 'vendor_not_configured', reference } : null);
+        if (gated) return gated;
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')
+          || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
+          return invalid('bachs', { reference });
         if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
         const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
           headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
@@ -178,8 +218,13 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     },
 
     email: {
-      async send({ to, subject, text, from = env.RESEND_FROM || 'GOAT AI <hello@example.invalid>' } = {}) {
+      async send({ to, subject, text, from = env.RESEND_FROM } = {}) {
+        const gated = gate('email', { queued: false }); if (gated) return gated;
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to || '') || !subject || !text)
+          return invalid('email', { queued: false });
         if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: true }); }
+        if (!from || /example\.invalid/i.test(from))
+          return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
         const data = await call('https://api.resend.com/emails', {
           headers: { authorization: `Bearer ${env.RESEND_API_KEY}` }, body: { from, to, subject, text },
         });
@@ -189,67 +234,127 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
 
     cache: {
       async rateLimit({ key, limit = 60, windowSec = 60 } = {}) {
+        const gated = gate('cache', { allowed: false, remaining: 0 }); if (gated) return gated;
+        if (!key || !Number.isSafeInteger(limit) || limit <= 0
+          || !Number.isSafeInteger(windowSec) || windowSec <= 0)
+          return invalid('cache', { allowed: false, remaining: 0 });
         if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) return placeholder('upstash', { allowed: true, remaining: limit });
         const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
-        const data = await call(`${base}/pipeline`, { headers, body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
-        const count = Number(data[0]?.result || 0);
-        return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
+        try {
+          const data = await call(`${base}/pipeline`, { headers, body: [['INCR', key], ['EXPIRE', key, String(windowSec), 'NX']] });
+          const count = Number(data[0]?.result);
+          if (!Number.isFinite(count) || count < 1) throw new Error('upstash_bad_reply');
+          return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
+        } catch {
+          // A rate limiter that cannot count must not wave traffic through.
+          return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
+        }
       },
     },
 
     errors: {
       async capture(error, context = {}) {
-        if (!env.SENTRY_DSN) { outbox.errors.push({ message: String(error?.message || error), context }); return placeholder('sentry', { captured: true }); }
+        const gated = gate('errors', { captured: false }); if (gated) return gated;
+        const clean = (v, depth = 0) => {
+          if (depth > 4) return '[truncated]';
+          if (typeof v === 'string') return stripPersonalData(v);
+          if (Array.isArray(v)) return v.map((x) => clean(x, depth + 1));
+          if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) =>
+            [k, /(pass|secret|token|key|auth|cookie|dsn|card|cvv|email|phone)/i.test(k) ? '[redacted]' : clean(x, depth + 1)]));
+          return v;
+        };
+        const message = stripPersonalData(String(error?.message || error));
+        if (!env.SENTRY_DSN) { outbox.errors.push({ message, context: clean(context) }); return placeholder('sentry', { captured: true }); }
         const dsn = new URL(env.SENTRY_DSN);
         const projectId = dsn.pathname.replace('/', '');
-        await fetchImpl(`https://${dsn.host}/api/${projectId}/envelope/`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-sentry-envelope', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${dsn.username}` },
-          body: `${JSON.stringify({ dsn: env.SENTRY_DSN })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify({ message: String(error?.message || error), extra: context })}`,
-        });
+        try {
+          const res = await fetchImpl(`https://${dsn.host}/api/${projectId}/envelope/`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-sentry-envelope', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${dsn.username}` },
+            body: `${JSON.stringify({ sent_at: new Date().toISOString() })}\n${JSON.stringify({ type: 'event' })}\n${JSON.stringify({ message, extra: clean(context) })}`,
+          });
+          if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
+        } catch {
+          return { ok: false, mode: 'vendor-error', vendor: 'errors', reason: 'vendor_unavailable', captured: false };
+        }
         return { ok: true, mode: 'vendor', captured: true };
       },
     },
 
     storage: {
-      // R2 is S3-compatible: real SigV4 signed PUT when configured.
+      // R2 is S3-compatible: real SigV4 signed PUT and GET when
+      // configured, so a put then get round trip proves the route.
       // Unconfigured records metadata only, never file contents.
-      async putObject({ key, body = '', contentType = 'application/octet-stream', bytes } = {}) {
-        const size = bytes ?? Buffer.byteLength(String(body));
-        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
-          outbox.objects.push({ key, contentType, bytes: size });
-          return placeholder('r2', { key, stored: 'metadata-only' });
-        }
+      async _signed(method, key, body, contentType) {
         const host = new URL(env.R2_ENDPOINT).host;
         const path = `/${env.R2_BUCKET}/${String(key).split('/').map(encodeURIComponent).join('/')}`;
         const now = new Date();
         const amzDate = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
         const date = amzDate.slice(0, 8);
         const payloadHash = createHash('sha256').update(String(body)).digest('hex');
-        const canonical = ['PUT', path, '', `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`,
+        const canonical = [method, path, '', `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`,
           'host;x-amz-content-sha256;x-amz-date', payloadHash].join('\n');
         const scope = `${date}/auto/s3/aws4_request`;
         const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(canonical).digest('hex')].join('\n');
         const hmac = (k, v) => createHmac('sha256', k).update(v).digest();
         const signingKey = hmac(hmac(hmac(hmac(`AWS4${env.R2_SECRET_ACCESS_KEY}`, date), 'auto'), 's3'), 'aws4_request');
         const signature = createHmac('sha256', signingKey).update(toSign).digest('hex');
-        const res = await fetchImpl(`https://${host}${path}`, { method: 'PUT',
+        return fetchImpl(`https://${host}${path}`, { method,
           headers: { 'content-type': contentType, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate,
             authorization: `AWS4-HMAC-SHA256 Credential=${env.R2_ACCESS_KEY_ID}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${signature}` },
-          body: String(body) });
-        if (!res.ok) throw new Error(`vendor_http_${res.status}`);
+          body: method === 'PUT' ? String(body) : undefined });
+      },
+      _keyOk(key) {
+        return typeof key === 'string' && key.length > 0 && !key.startsWith('/')
+          && !key.split('/').includes('..') && !key.includes('\\');
+      },
+      async putObject({ key, body = '', contentType = 'application/octet-stream', bytes } = {}) {
+        const gated = gate('storage', { key, stored: null }); if (gated) return gated;
+        if (!this._keyOk(key)) return invalid('storage', { key, stored: null });
+        const size = bytes ?? Buffer.byteLength(String(body));
+        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
+          outbox.objects.push({ key, contentType, bytes: size });
+          return placeholder('r2', { key, stored: 'metadata-only' });
+        }
+        try {
+          const res = await this._signed('PUT', key, body, contentType);
+          if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', status: res.status, key, stored: null };
+        } catch {
+          return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', key, stored: null };
+        }
         return { ok: true, mode: 'vendor', key, stored: 'r2', bytes: size };
+      },
+      async getObject({ key } = {}) {
+        const gated = gate('storage', { key, body: null }); if (gated) return gated;
+        if (!this._keyOk(key)) return invalid('storage', { key, body: null });
+        if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT)
+          return { ok: false, mode: 'local-placeholder', kind: 'r2', key, body: null, reason: 'vendor_not_configured' };
+        try {
+          const res = await this._signed('GET', key, '', 'application/octet-stream');
+          if (res.status === 404) return { ok: false, mode: 'vendor', vendor: 'storage', reason: 'not_found', key, body: null };
+          if (!res.ok) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', status: res.status, key, body: null };
+          const body = await res.text();
+          return { ok: true, mode: 'vendor', key, body, bytes: Buffer.byteLength(body) };
+        } catch {
+          return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'vendor_unavailable', key, body: null };
+        }
       },
     },
 
     analytics: {
       async track({ name, data = {}, consent = false } = {}) {
         if (consent !== true) return placeholder('umami', { tracked: false, reason: 'consent_required' });
+        const gated = gate('analytics', { tracked: false }); if (gated) return gated;
+        if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name || '')) return invalid('analytics', { tracked: false });
         if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data }); return placeholder('umami', { tracked: true }); }
-        await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
-          body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data } },
-        });
+        try {
+          await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
+            body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data } },
+          });
+        } catch {
+          return { ok: false, mode: 'vendor-error', vendor: 'analytics', reason: 'vendor_unavailable', tracked: false };
+        }
         return { ok: true, mode: 'vendor', tracked: true };
       },
     },
@@ -257,6 +362,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     ai: {
       // Billing is checked by the caller before this is invoked.
       async chat({ prompt, system = 'You are the GOAT AI football analysis butler. Be honest about uncertainty.' } = {}) {
+        const gated = gate('ai', { provider: null, reply: null }); if (gated) return gated;
+        if (typeof prompt !== 'string' || !prompt.trim())
+          return invalid('ai', { provider: null, reply: null });
         if (env.GEMINI_HELPER_PATH) {
           const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
           const data = await runHelper(env.GEMINI_HELPER_PATH, ['chat', model, `${system}\n\n${prompt}`], Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
@@ -295,9 +403,13 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (env.DEEPSEEK_API_KEY) {
           const data = await call('https://api.deepseek.com/chat/completions', {
             headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
-            body: { model: env.DEEPSEEK_MODEL || 'deepseek-chat', messages: [{ role: 'system', content: system }, { role: 'user', content: stripPersonalData(prompt) }] },
+            body: { model: env.DEEPSEEK_MODEL || 'deepseek-chat', messages: [{ role: 'system', content: stripPersonalData(system) }, { role: 'user', content: stripPersonalData(prompt) }] },
           });
-          return { ok: true, mode: 'vendor', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply: data.choices?.[0]?.message?.content || null };
+          const reply = data.choices?.[0]?.message?.content || null;
+          // Route log proves the fallback ran stripped, with no text kept.
+          outbox.ai.push({ provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', stripped: true });
+          if (!reply) return { ok: false, mode: 'vendor-error', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply: null, error: 'deepseek_empty_reply' };
+          return { ok: true, mode: 'vendor', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
         return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });

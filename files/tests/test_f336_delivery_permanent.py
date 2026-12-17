@@ -7,6 +7,7 @@ board/all-fixtures/feeling-lucky delivered but never ledger-recorded
 only at 06:05 health; all-fixtures withheld 8/9 because determinism
 check 9 demanded a second build that OOM-killed.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -83,7 +84,17 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
         open(os.path.join(self.run, "feeling_lucky_message.txt"),
              "w").write("Feeling Lucky\n")
         # Slice 3: board delivery requires a passing checklist.
+        # Fingerprint gate: checklist must bind current files.
+        json.dump({"slips": []},
+                  open(os.path.join(self.run, "slips.json"), "w"))
+        def _fp(name):
+            data = open(os.path.join(self.run, name), "rb").read()
+            return {"file": name,
+                    "sha256": hashlib.sha256(data).hexdigest()}
         json.dump({"validator_exit": 0,
+                   "board_fingerprint": {
+                       "verdicts": _fp("verdicts.json"),
+                       "slips": _fp("slips.json")},
                    "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]},
                   open(os.path.join(self.run, "checklist.json"), "w"))

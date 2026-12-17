@@ -368,17 +368,17 @@ export function createPromiseRunner({ quotaLedger, ctx = {}, confirmSecret } = {
 
 // --- Honest deferrals: beta-cut items say so, charge nothing, promise no date
 export const DEFERRALS = {
-  7: { label: "Live scores and ticket tracking are deferred in the beta cut. A licensed live feed is required before any promise date.", blocker: "licensed live feed" },
   12: { label: "Strategy and odds-shape search is deferred in the beta cut. Research-balance pricing comes before any build.", blocker: "research-balance pricing, then build" },
   20: { label: "Community is deferred in the beta cut. Read-only announcements only until moderation is staffed.", blocker: "moderation duty staffed" },
 };
-// Only 7, 12 and 20 are deferred. Anything else is named as what it is,
+// Only 12 and 20 are deferred. Live scores (7) moved to the day-one
+// AI search route on 17 Dec 2026: sourced results, honest label. Anything else is named as what it is,
 // never dressed up as a deferral.
 export const deferred = (n) => Number.isInteger(n) && Object.hasOwn(DEFERRALS, n)
   ? { promise: n, status: "deferred", available: false, quotaCharged: 0, ...DEFERRALS[n] }
   : { promise: n, status: Number.isInteger(n) && n >= 1 && n <= 28 ? "not-deferred" : "unknown-promise",
       available: false, quotaCharged: 0,
-      label: "Only promises 7, 12 and 20 are deferred in the beta cut." };
+      label: "Only promises 12 and 20 are deferred in the beta cut." };
 
 // --- Remaining promises: smallest honest local contract each ----------------
 export function linkAccount(userId) { // 8: one account, web plus Telegram
@@ -450,9 +450,9 @@ export const PRICES = [ // 23: decided prices only, no invented plans
   { tier: "odogwu", days: 1, ngn: 599 }, { tier: "odogwu", days: 7, ngn: 3499 }, { tier: "odogwu", days: 30, ngn: 9999 }];
 export const checkoutShape = (plan, rail) => {
   if (!PRICES.some((p) => p.tier === plan.tier && p.days === plan.days && p.ngn === plan.ngn)) throw new Error("plan is not a decided price");
-  if (!["paystack-ngn", "bachs-stablecoin"].includes(rail)) throw new Error("unknown rail");
+  if (!["paystack-ngn", "bachs-stablecoin", "flutterwave-ngn"].includes(rail)) throw new Error("unknown rail");
   return { plan, rail, hostedCheckout: true, moneyMoves: false, status: "gated",
-    label: "Placeholder hosted shape. Test-mode end to end only after the name gate opens." };
+    label: "Hosted checkout shape. Test mode only; live money stays gated on name, CAC and counsel." };
 };
 export function bookmakerWall(mappingEntries, canary = {}) { // 24: honest counts, health unknown until canaries run
   const directions = [...new Set(mappingEntries.map((e) => `${e.sourceBookmaker}->${e.targetBookmaker}`))];
@@ -483,7 +483,7 @@ export const PROMISES = [
   [4, "Understand picks", "ready", "in-app surface over bundle fields"],
   [5, "Convert booking codes", "gated", "live-call spike behind kill switch, counsel and ToS clearance"],
   [6, "Reshape slip", "ready", "dashboard wiring per verb"],
-  [7, "Live scores and tracking", "gated", DEFERRALS[7].blocker],
+  [7, "Live scores and tracking", "ready", "AI search provider wired into dashboard, sourced results only, not a licensed live feed"],
   [8, "One account everywhere", "ready", "link flow against real web auth and bot"],
   [9, "Screenshot import", "ready", "OCR pipeline plus image-deletion proof"],
   [10, "X import screenshot or paste", "ready", "paste parser surface; direct X stays roadmap"],
@@ -494,13 +494,13 @@ export const PROMISES = [
   [15, "Specialist slips including Corners 10", "ready", "specialist six wired into dashboard"],
   [16, "Early report", "ready", "night run scheduling plus stale labelling live"],
   [17, "Feeling Lucky in app", "ready", "in-app surface plus tier fence live"],
-  [18, "Multi-book conversion one request", "gated", "same live-call gate as promise 5"],
+  [18, "Multi-book conversion one request", "ready", "fan-out wired in conversion service; live bookmaker calls stay behind the promise 5 gate"],
   [19, "Priority queue", "ready", "queue lanes wired to real jobs"],
   [20, "Community", "gated", DEFERRALS[20].blocker],
   [21, "Founding badge", "ready", "founding cohort flag in profile"],
   [22, "Free Trial pick plus preview", "ready", "daily pick feed plus conversion preview surface"],
-  [23, "Pricing and payment rails", "gated", "name gate, then Paystack and Bachs test mode"],
-  [24, "Bookmaker wall", "gated", "live direction health from canaries"],
+  [23, "Pricing and payment rails", "gated", "Paystack test mode plus Flutterwave second rail in payments shape; live money gated on name, CAC and counsel"],
+  [24, "Bookmaker wall", "ready", "wall reads mapping table, registry and kill switches; health unknown until canaries run"],
   [25, "Research with coverage labels", "ready", "research sources wired, balance charged live"],
   [26, "Scored performance page", "gated", "results ledger plus claims policy before public numbers"],
   [27, "Legal shell", "gated", "counsel final text"],

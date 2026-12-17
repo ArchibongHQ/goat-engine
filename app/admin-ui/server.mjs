@@ -283,7 +283,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   if (password && passwordHash) {
     throw new Error('Set only one of ADMIN_UI_LOCAL_PASSWORD_HASH or ADMIN_UI_LOCAL_PASSWORD, not both');
   }
-  if (!password && !passwordHash) throw new Error('ADMIN_UI_LOCAL_PASSWORD_HASH is required: set it in the local environment before starting the admin UI');
+  if (!password && !passwordHash) throw new Error('ADMIN_UI_LOCAL_PASSWORD_HASH is required (or ADMIN_UI_LOCAL_PASSWORD for local tests only): set exactly one in the local environment before starting the admin UI');
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {

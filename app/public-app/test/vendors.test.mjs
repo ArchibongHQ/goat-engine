@@ -20,8 +20,11 @@ test('unconfigured vendors are local placeholders, no network', async () => {
 test('configured Resend, Upstash, Paystack call vendor APIs with auth header', async () => {
   const calls = [];
   const v = createVendorClients({
-    env: { RESEND_API_KEY: 're_test', UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok', PAYSTACK_SECRET_KEY: 'sk_test' },
-    fetchImpl: mockFetch(calls, { id: '1', result: 1, data: { authorization_url: 'https://pay.example' } }),
+    env: { RESEND_API_KEY: 're_test', RESEND_FROM: 'GOAT AI <hello@usegoatai.com>', UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok', PAYSTACK_SECRET_KEY: 'sk_test_x' },
+    fetchImpl: async (url, opts = {}) => { calls.push({ url, opts });
+      const body = url.includes('/pipeline') ? [{ result: 1 }, { result: 1 }]
+        : { id: '1', data: { authorization_url: 'https://pay.example' } };
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }; },
   });
   await v.email.send({ to: 'a@b.ng', subject: 'Hi', text: 'x' });
   assert.match(calls[0].url, /api\.resend\.com\/emails/);
@@ -77,9 +80,12 @@ test('database client is injected; uninjected stays placeholder, zero network', 
     env: { DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
     fetchImpl: mockFetch(calls),
   });
-  assert.equal((await bare.database.neonQuery('select 1 as one')).mode, 'local-placeholder');
+  const bareQuery = await bare.database.neonQuery('select 1 as one');
+  assert.equal(bareQuery.ok, false);
+  assert.equal(bareQuery.reason, 'partial_configuration');
+  assert.deepEqual(bareQuery.missing, ['DATABASE_URL_DIRECT']);
   assert.equal((await bare.database.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111',
-    role: 'user', statements: [{ sql: 'SELECT 1', params: [] }] })).mode, 'local-placeholder');
+    role: 'user', statements: [{ sql: 'SELECT 1', params: [] }] })).ok, false);
   assert.equal(calls.length, 0);
 });
 

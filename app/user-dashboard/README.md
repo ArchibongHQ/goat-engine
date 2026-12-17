@@ -3,8 +3,8 @@
 Standalone subscriber dashboard, built and tested locally end to end.
 No hosting, no domain, no real money, no subscriber data, no new
 dependencies. Vendor keys plug in through env at deploy, never in code.
-Board feed, Telegram bot, screenshot OCR, X import and live scores are
-honest placeholders. Everything that can run locally for real does.
+Board feed, Telegram bot, screenshot OCR and X import are honest
+placeholders. Live scores run by AI search, injected into createApp. Everything that can run locally for real does.
 
 ## Run
 
@@ -33,7 +33,9 @@ node --test test/*.test.mjs        # tests
   local catalogue, priority queue ordered by tier then first in first
   out. Screenshot import and X import check the input shape and say the
   provider is not connected. No legs are guessed.
-- Live scores: provider not connected, empty, nothing invented.
+- Live scores: AI search injected as `liveScoresSearch`, sourced results
+  only with the not-a-licensed-feed label. No search injected, or no
+  query, means unavailable. Nothing is invented.
 - Scored performance: empty until scored entries exist, then hit rate
   against claimed confidence, calibration gap and Brier score.
 - History: every local action, timestamped in WAT.
@@ -79,5 +81,5 @@ against the daily meters.
 
 Rebrand name, then logo, CAC registration, board feed wiring, Telegram
 bot connection, Clerk and Neon wiring, Paystack and Bachs live keys,
-scores and OCR providers, founding cohort, hosting. Each plugs into
+OCR provider, founding cohort, hosting. Each plugs into
 the routes already wired and tested here.

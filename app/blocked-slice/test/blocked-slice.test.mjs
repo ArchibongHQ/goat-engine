@@ -29,13 +29,17 @@ test('flutterwave second rail: test key only, live key fails closed, webhook has
   assert.equal(rail.configured, true);
   const init = await rail.initialize({ reference: 'ref-1', amountMinor: 20000, currency: 'NGN' }, 'a@example.com');
   assert.equal(init.checkoutUrl, 'https://checkout.example/x');
+  assert.equal(init.hostedCheckoutUrl, 'https://checkout.example/x', 'payments module reads hostedCheckoutUrl');
+  assert.equal(init.mode, 'test');
   assert.match(calls[0][0], /api\.flutterwave\.com\/v3\/payments/);
   assert.equal(JSON.parse(calls[0][1].body).amount, 200);
   assert.equal(rail.verifyWebhookHash('hash-1'), true);
   assert.equal(rail.verifyWebhookHash('wrong'), false);
-  const verified = await rail.verify('7');
+  const verified = await rail.verify('ref-1');
   assert.equal(verified.ok, true);
+  assert.equal(verified.status, 'success', 'payments poller reads status');
   assert.equal(verified.amountMinor, 20000);
+  assert.match(calls.at(-1)[0], /verify_by_reference\?tx_ref=ref-1/);
 });
 
 test('receipt: sequential number, VAT 7.5 percent breakdown, test label, TIN gated', () => {

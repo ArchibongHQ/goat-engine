@@ -1,6 +1,6 @@
 // Beta exit scorecard generator (Q12). Go or no-go on evidence, not feelings.
-// Missing metric = unknown, and unknown blocks exit. Thresholds are starting
-// numbers from the audit queue, to be tuned with the owner before beta.
+// Missing metric = unknown, and unknown blocks exit. Thresholds approved
+// 17 Dec 2026 (Q12, beta exit by numbers). Real metrics are fed daily in beta.
 export const THRESHOLDS = [
   { key: "crashFreePct", label: "Crash-free sessions percent", op: ">=", target: 99.5 },
   { key: "sev1OpenDays", label: "Days with zero open Sev-1", op: ">=", target: 14 },
