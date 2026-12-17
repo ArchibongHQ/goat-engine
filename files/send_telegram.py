@@ -150,8 +150,12 @@ def curl_call(args, timeout, config_lines=()):
                 "it must go through the stdin config", kind="transport")
     config = ("\n".join(config_lines) + "\n").encode("utf-8")
     try:
+        # --connect-timeout: a stale egress proxy must fail fast
+        # (rc=28 in ~15 s, retryable) instead of eating the whole
+        # -m budget before the long-poll even starts (17 Dec 2026).
         out = subprocess.run(
-            ["curl", "-s", "-m", str(timeout), "-K", "-"] + args,
+            ["curl", "-s", "--connect-timeout", "15",
+             "-m", str(timeout), "-K", "-"] + args,
             input=config, capture_output=True, timeout=timeout + 10)
     except subprocess.TimeoutExpired:
         raise TelegramError(

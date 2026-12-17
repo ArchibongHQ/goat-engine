@@ -11,8 +11,8 @@ import { dispatchCommand } from '../../bot/src/commands.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'goat-slice2-'));
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
-  date: '2026-12-16', codes: { 'Top 5': 'ABC123' },
-  slips: [{ category: 'top_5', display_name: 'Top 5', code: 'ABC123', legs: 5, combined_odds: 6.45 }],
+  date: '2026-12-16', codes: { 'Steady 2': 'ABC123' },
+  slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'ABC123', legs: 2, combined_odds: 2.4 }],
 }));
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
   date: '2026-12-16',
@@ -88,7 +88,7 @@ test('free trial dashboard gets summary, no slip or feeling lucky code', async (
     const reg = await post(base, '/api/auth/register', { email: 'free2@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
     const d = (await get(base, '/api/dashboard', reg.body.token)).body;
     assert.equal(d.reports.access, 'summary');
-    assert.equal(d.slips[0].code, null);
+    assert.deepEqual(d.slips, []);
     assert.equal(d.feelingLucky.code, null);
     assert.ok(d.reports.freeTrialPick);
   });
@@ -123,7 +123,7 @@ test('telegram parity: link, same plan quota history, wrong user rejected, unlin
 test('bot commands render parity snapshot, unlinked stays honest', async () => {
   const parity = { subscription: { tier: 'odogwu', displayName: 'Odogwu', meters: { queries: { used: 1, limit: 200 }, conversions: { used: 0, limit: 50 } } },
     reports: { status: 'published', date: '2026-12-16', counts: { fixtures: 143, selections: 40 } },
-    slips: [{ name: 'Top 5', code: 'ABC123', legs: 5, combinedOdds: 6.45 }] };
+    slips: [{ category: 'steady_2', name: 'Steady 2', code: 'ABC123', legs: 2, combinedOdds: 2.4 }] };
   assert.match(await dispatchCommand('/account', { parity }), /odogwu|Odogwu/);
   assert.match(await dispatchCommand('/today', { parity }), /2026-12-16/);
   assert.match(await dispatchCommand('/slips', { parity }), /ABC123/);

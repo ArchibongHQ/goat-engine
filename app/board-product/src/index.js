@@ -1,16 +1,87 @@
 // Board product wiring: local read models only. No engine delivery files,
 // no live bookmaker calls, no invented winners or proof. Fixture codes are
 // synthetic and labelled; real booking codes are never committed.
-// Board input shape mirrors codes.json (13 categories, empty means empty).
+// Board input shape mirrors codes.json. The user board is the approved 13
+// strategy categories below, with the Lottery ticket labelled. Shadow
+// categories are stripped and reported, never carried with a code.
+// Overnight is an early Odogwu row only. Retired names never surface.
 import { createHash, sign, verify, timingSafeEqual } from 'node:crypto';
 import { canonicalJson } from '../../bundle-bridge/src/schema.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS } from '../../backend/challenge/index.js';
 
-export const CATEGORIES_13 = Object.freeze([
-  '3 odds', 'Goal Rush', '100 odds', '1000 odds', 'Lottery ticket', '20,000 odds',
-  'Defensible 10', 'Match result 10', 'Halves 10', 'Corners 10', 'xG 10',
-  'NONSENIOR', 'Overnight',
-]);
+export const CATEGORY_DEFS = Object.freeze([
+  ['steady_2', 'Steady 2'], ['steady_5', 'Steady 5'], ['bold_10', 'Bold 10'],
+  ['bold_20', 'Bold 20'], ['long_50', 'Long 50'], ['long_100', 'Long 100+'],
+  ['goal_rush', 'Goal Rush'], ['corners_10', 'Corners 10'], ['halves_10', 'Halves 10'],
+  ['value_picks', 'Value Picks'], ['banker_treble', 'Banker Treble'],
+  ['clean_sheet', 'Clean Sheet'], ['lottery_ticket', 'Lottery ticket'],
+].map(([category, name]) => Object.freeze({ category, name })));
+export const CATEGORIES_13 = Object.freeze(CATEGORY_DEFS.map((c) => c.name));
+export const SPECIALIST_CATEGORIES = Object.freeze(
+  ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
+export const SHADOW_CATEGORIES = Object.freeze(['xG 10', 'NONSENIOR']);
+const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
+const EARLY_DEF = ['overnight', 'Overnight'];
+const RETIRED_DEFS = [
+  ['three_odds', '3 odds'], ['hundred_odds', '100 odds'], ['thousand_odds', '1000 odds'],
+  ['twenty_thousand_odds', '20,000 odds'], ['defensible_10', 'Defensible 10'],
+  ['match_result_10', 'Match result 10'], ['top_5', 'Top 5'],
+];
+const ALL_DEFS = [
+  ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
+  ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
+  [EARLY_DEF[0], EARLY_DEF[1], 'early'],
+  ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
+];
+const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Internal category id wins first, so a renamed thin slip still lands on
+// its row and its display name is what the user sees. Old input with no
+// id falls back to the display name.
+function resolveDef(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const byId = ALL_DEFS.find(([id]) => entry.category && norm(entry.category) === norm(id));
+  if (byId) return byId;
+  const label = entry.display_name ?? entry.name;
+  return ALL_DEFS.find(([, name]) => label && norm(label) === norm(name)) ?? null;
+}
+const strippedRow = ([category, name, kind]) => ({
+  category, name, code: null, legs: 0, status: `${kind}-stripped`,
+  label: kind === 'shadow'
+    ? 'Shadow category: stripped before signing, reported here, never counted or shown with a code.'
+    : 'Retired category: stripped, reported here, never shown with a code.',
+});
+function mergeStripped(existing, found, kind) {
+  const byId = new Map();
+  for (const row of [...(existing ?? []), ...found]) {
+    const def = resolveDef(row);
+    if (def && def[2] === kind && !byId.has(def[0])) byId.set(def[0], strippedRow(def));
+  }
+  return ALL_DEFS.filter(([id, , k]) => k === kind && byId.has(id)).map((def) => byId.get(def[0]));
+}
+// One fence for every surface: approved user rows only, Overnight moved
+// to its early row, shadow and retired codes dropped and reported.
+export function sanitizeBoardPayload(payload) {
+  const out = structuredClone(payload);
+  const seen = new Set();
+  const categories = [];
+  const shadow = [], retired = [];
+  let early = out.earlyOvernight ?? null;
+  for (const row of out.categories ?? []) {
+    const def = resolveDef(row);
+    if (!def) continue;
+    if (def[2] === 'shadow') { shadow.push(row); continue; }
+    if (def[2] === 'retired') { retired.push(row); continue; }
+    if (def[2] === 'early') { early = early ?? { ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] }; continue; }
+    if (seen.has(def[0])) continue;
+    seen.add(def[0]);
+    categories.push({ ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] });
+  }
+  out.categories = categories;
+  out.earlyOvernight = early;
+  out.shadowStripped = mergeStripped(out.shadowStripped, shadow, 'shadow');
+  out.retiredStripped = mergeStripped(out.retiredStripped, retired, 'retired');
+  return out;
+}
 export const BOOKMAKER_WALL = Object.freeze([
   'SportyBet', 'Bet9ja', '1xBet', 'Betway', 'BetKing', 'MSport', 'Betano', 'Premier Bet',
 ].map((name) => Object.freeze({ name, conversion: 'mock-adapter', liveCalls: 'gated-mock-only' })));
@@ -19,26 +90,49 @@ const lagosDate = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
 
 export function boardFromCodes(codesJson, { selections = [], feelingLucky = null, earlyReport = null } = {}) {
   if (!codesJson?.date || !codesJson?.codes) throw new Error('codesJson with date and codes required');
-  const slipByName = new Map((codesJson.slips ?? []).map((s) => [s.display_name, s]));
-  const categories = CATEGORIES_13.map((name) => {
-    const code = codesJson.codes[name] || null;
-    const slip = slipByName.get(name);
+  const slipById = new Map();
+  const present = new Map();
+  for (const slip of codesJson.slips ?? []) {
+    const def = resolveDef(slip);
+    if (!def) continue;
+    present.set(def[0], def);
+    if (!slipById.has(def[0])) slipById.set(def[0], slip);
+  }
+  const codeById = new Map();
+  for (const [key, code] of Object.entries(codesJson.codes)) {
+    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+    if (!def) continue;
+    present.set(def[0], def);
+    if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+  }
+  const rowFor = ([category, approvedName]) => {
+    const slip = slipById.get(category);
+    const name = slip?.display_name ?? slip?.name ?? approvedName;
+    const code = slip?.code || codeById.get(category) || null;
+    const legs = Array.isArray(slip?.legs) ? slip.legs.length : (slip?.legs ?? null);
     return code
-      ? { name, code, legs: slip?.legs ?? null, combinedOdds: slip?.combined_odds ?? null, status: 'booked', label: name === 'Lottery ticket' ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.' }
-      : { name, code: null, legs: 0, combinedOdds: null, status: 'empty', label: 'Empty today: no clean legs qualified. Ships empty, never padded.' };
-  });
+      ? { category, name, code, legs, combinedOdds: slip?.combined_odds ?? slip?.combinedOdds ?? null,
+          status: 'booked',
+          label: category === 'lottery_ticket'
+            ? 'Lottery ticket: long slip, honest hit rate is low.' : 'Booked.' }
+      : { category, name, code: null, legs: 0, combinedOdds: null, status: 'empty',
+          label: 'Empty today: no clean legs qualified. Ships empty, never padded.' };
+  };
+  const categories = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
   const synthetic = codesJson.synthetic === true;
   return {
     date: codesJson.date, generatedAt: codesJson.generated_at_utc ?? null,
-    // Synthetic fixture codes stay labelled through signing and every
-    // read model, so no surface can present them as real bookable codes.
     synthetic,
-    // Generic label only: a fixture label may name the codes, and the
-    // label reaches fenced tiers that must never see a code.
     codeLabel: synthetic
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
-    categories, selections: structuredClone(selections),
+    categories,
+    earlyOvernight: present.has(EARLY_DEF[0]) ? rowFor(EARLY_DEF) : null,
+    shadowStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'shadow')
+      .map(([category, name]) => ({ category, name })), 'shadow'),
+    retiredStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'retired')
+      .map(([category, name]) => ({ category, name })), 'retired'),
+    selections: structuredClone(selections),
     feelingLucky: structuredClone(feelingLucky),
     earlyReport: structuredClone(earlyReport ?? { date: codesJson.date, note: 'Early report: first look before the full board.' }),
   };
@@ -54,6 +148,7 @@ function validatePayload(p) {
 }
 
 export function signBundle({ payload, privateKeyPem, keyId, sequence, issuedAt, expiresAt }) {
+  payload = sanitizeBoardPayload(payload);
   validatePayload(payload);
   if (!Number.isInteger(sequence) || sequence < 1) throw new Error('sequence must be a positive integer');
   const envelope = { keyId, sequence, issuedAt, expiresAt, fingerprint: fingerprint(payload), payload: structuredClone(payload) };
@@ -83,9 +178,10 @@ export function createBundleConsumer({ keyring }) {
       const { signature, algorithm, ...signed } = envelope;
       if (!verify(null, Buffer.from(canonicalJson(signed)), key.publicKeyPem, Buffer.from(signature, 'base64')))
         throw new Error('signature verification failed');
-      validatePayload(envelope.payload);
+      const payload = sanitizeBoardPayload(envelope.payload);
+      validatePayload(payload);
       lastSequence = envelope.sequence;
-      return { payload: structuredClone(envelope.payload), fingerprint: envelope.fingerprint, sequence: envelope.sequence };
+      return { payload, fingerprint: envelope.fingerprint, sequence: envelope.sequence };
     },
   };
 }
@@ -120,9 +216,13 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
       pickLabel: board.selections[0] ? 'Your Free Trial pick for today.' : 'No pick qualified today. Nothing invented.',
       slips: [] };
   }
-  const rm = { ...base, categories: structuredClone(board.categories),
-    slips: board.categories.filter((c) => c.code).map((c) => ({
-      name: c.name, code: c.code, legs: c.legs,
+  const clean = sanitizeBoardPayload(board);
+  const paidCategories = clean.categories;
+  const overnight = tier === 'odogwu' ? clean.earlyOvernight : null;
+  const slipRows = [...paidCategories, ...(overnight ? [overnight] : [])];
+  const rm = { ...base, categories: structuredClone(paidCategories),
+    slips: slipRows.filter((c) => c.code).map((c) => ({
+      category: c.category, name: c.name, code: c.code, legs: c.legs,
       synthetic: board.synthetic === true,
       label: board.synthetic === true ? `${c.label} Synthetic fixture code, not bookable.` : c.label,
     })),
@@ -130,11 +230,12 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
     bookmakerWall: structuredClone(BOOKMAKER_WALL) };
   if (tier === 'jjc') return rm;
   rm.feelingLucky = structuredClone(board.feelingLucky ?? { code: null, label: 'Feeling Lucky: no code issued on this board. Once daily, never invented.' });
-  rm.specialist = { categories: structuredClone(board.categories.filter((c) => ['Defensible 10', 'Match result 10', 'Halves 10', 'xG 10'].includes(c.name))) };
+  const specialistIds = CATEGORY_DEFS.filter((c) => SPECIALIST_CATEGORIES.includes(c.name)).map((c) => c.category);
+  rm.specialist = { categories: structuredClone(
+    specialistIds.map((id) => paidCategories.find((c) => c.category === id)).filter(Boolean)) };
   if (tier === 'odogwu') {
     rm.earlyReport = structuredClone(board.earlyReport);
-    rm.corners = { label: 'Corners: shadow only, flag OFF. Promotion gated on scored days.', code: null };
-    rm.cornersShadow = rm.corners;
+    rm.earlyOvernight = structuredClone(overnight);
   }
   return rm;
 }
@@ -165,8 +266,8 @@ export function surfaces(input = {}) {
     calibration: { scoredDays: cal.scoredDays,
       label: cal.scoredDays < 30 ? `Calibration is interim: ${cal.scoredDays} scored days, band map in use until 30.` : 'Calibration fitted on scored days.',
       bins: cal.bins.map((b) => ({ ...b, hitRate: b.settled ? b.hits / b.settled : null })) },
-    corners: { ...corners, shadow: true, flag: 'OFF',
-      label: `Corners and APWin: shadow only, flag OFF. Promotion gated on scored days (${corners.scoredDays} of ${corners.requiredDays}).` },
+    corners: { ...corners, shadow: false, flag: 'ON',
+      label: `Corners 10 is a specialist category on the board. APWin stays shadow, gated on scored days (${corners.scoredDays} of ${corners.requiredDays}).` },
     goalsRich: { ...gr, label: gr.harm == null || gr.settled < 30
       ? `Goals-rich harm: INSUFFICIENT (${gr.settled}/30 settled). No claim made.` : `Goals-rich harm ${gr.harm} over ${gr.settled} settled.` },
     models: (input.models ?? []).map((m) => ({ ...m, label: 'Shadow row: measured, not shipped.' })),

@@ -765,5 +765,42 @@ class TestReplyPath(unittest.TestCase):
                                 or line.endswith("QNBF9J"))
 
 
+class TestPollWindowTransportRetry(AgentTestCase):
+    """17 Dec 2026: curl rc=23/rc=28 killed whole poll windows.
+
+    One transport error must not end the window: retry with backoff
+    inside the window, succeed, and report the error count. Terminal
+    errors (401/403) still fail at once.
+    """
+
+    def _flaky(self, failures, kind="transport"):
+        import send_telegram as st
+        outer = self
+
+        class Flaky(FakeTransport):
+            def get_updates(self, **kw):
+                if failures[0] > 0:
+                    failures[0] -= 1
+                    raise st.TelegramError(
+                        "curl failed (rc=28) calling the Bot API",
+                        kind=kind)
+                return []
+        return Flaky([])
+
+    def test_transport_error_retries_inside_window(self):
+        transport = self._flaky([2])
+        with mock.patch.object(ta.time, "sleep", lambda s: None):
+            total = ta.poll_window(transport, self.ctx, window_seconds=0)
+        self.assertEqual(total["updates"], 0)
+        self.assertEqual(total["transport_errors"], 2)
+
+    def test_terminal_error_fails_at_once(self):
+        import send_telegram as st
+        transport = self._flaky([1], kind="terminal")
+        with mock.patch.object(ta.time, "sleep", lambda s: None):
+            with self.assertRaises(st.TelegramError):
+                ta.poll_window(transport, self.ctx, window_seconds=0)
+
+
 if __name__ == "__main__":
     unittest.main()

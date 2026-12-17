@@ -7,6 +7,33 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CATEGORY_DEFS } from '../board-product/src/index.js';
+
+// Approved 13 user categories only. Shadow and retired rows are stripped
+// and reported without a code. Overnight is an early Odogwu row only.
+const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
+const RETIRED_DEFS = [['three_odds', '3 odds'], ['hundred_odds', '100 odds'],
+  ['thousand_odds', '1000 odds'], ['twenty_thousand_odds', '20,000 odds'],
+  ['defensible_10', 'Defensible 10'], ['match_result_10', 'Match result 10'],
+  ['top_5', 'Top 5']];
+const ALL_DEFS = [
+  ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
+  ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
+  ['overnight', 'Overnight', 'early'],
+  ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
+];
+const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function resolveDef(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  return ALL_DEFS.find(([id]) => entry.category && norm(entry.category) === norm(id))
+    ?? ALL_DEFS.find(([, name]) => {
+      const label = entry.display_name ?? entry.name;
+      return label && norm(label) === norm(name);
+    }) ?? null;
+}
+const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
+  status: `${kind}-stripped`,
+  label: 'Stripped and reported here. Never counted, never shown with a code.' });
 
 const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') : v;
 const num = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -39,23 +66,49 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
   if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
-  const slips = (codes.slips || []).filter((s) => !/feeling.?lucky/i.test(`${s.category || ''} ${s.display_name || s.name || ''}`)).map((s) => ({
-    category: s.category || null,
-    name: clean(s.display_name || s.name || s.category || 'Slip'),
-    code: s.code || null,
-    bookmaker: s.code ? 'SportyBet' : null,
-    loadUrl: s.code ? `https://www.sportybet.com/ng/?shareCode=${s.code}` : null,
-    status: s.code ? 'booked' : 'empty',
-    legs: typeof s.legs === 'number' ? s.legs : (Array.isArray(s.legs) ? s.legs.length : 0),
-    combinedOdds: num(s.combined_odds),
-    shortfall: clean(s.shortfall || null),
-    lottery: /lottery/i.test(s.category || s.display_name || ''),
-  }));
-  // Empty categories from the codes map stay visible, disclosed, no code.
-  const named = new Set(slips.map((s) => s.name));
-  for (const [name, code] of Object.entries(codes.codes || {})) {
-    if (!code && !named.has(name)) slips.push({ category: null, name: clean(name), code: null, bookmaker: null, loadUrl: null, status: 'empty', legs: 0, combinedOdds: null, shortfall: 'empty: below floor or no clean legs, never padded', lottery: /lottery/i.test(name) });
+  const slipById = new Map();
+  const present = new Map();
+  for (const slip of codes.slips || []) {
+    if (/feeling.?lucky/i.test(`${slip.category || ''} ${slip.display_name || slip.name || ''}`)) continue;
+    const def = resolveDef(slip);
+    if (!def) continue;
+    present.set(def[0], def);
+    if (!slipById.has(def[0])) slipById.set(def[0], slip);
   }
+  const codeById = new Map();
+  for (const [key, code] of Object.entries(codes.codes || {})) {
+    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+    if (!def) continue;
+    present.set(def[0], def);
+    if (code && !codeById.has(def[0])) codeById.set(def[0], code);
+  }
+  // Category id first, display name shown, old name-only input as fallback.
+  const rowFor = ([category, approvedName]) => {
+    const slip = slipById.get(category) || {};
+    const code = slip.code || codeById.get(category) || null;
+    return {
+      category,
+      name: clean(slip.display_name || slip.name || approvedName),
+      code,
+      bookmaker: code ? 'SportyBet' : null,
+      loadUrl: code ? `https://www.sportybet.com/ng/?shareCode=${code}` : null,
+      status: code ? 'booked' : 'empty',
+      legs: code ? (typeof slip.legs === 'number' ? slip.legs
+        : (Array.isArray(slip.legs) ? slip.legs.length : 0)) : 0,
+      combinedOdds: code ? num(slip.combined_odds ?? slip.combinedOdds) : null,
+      shortfall: code ? clean(slip.shortfall || null)
+        : 'empty: below floor or no clean legs, never padded',
+      lottery: category === 'lottery_ticket',
+      label: category === 'lottery_ticket'
+        ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
+    };
+  };
+  const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
+  const earlyOvernight = present.has('overnight') ? rowFor(['overnight', 'Overnight']) : null;
+  const stripped = (kind) => ALL_DEFS
+    .filter(([id, , k]) => k === kind && present.has(id)).map(strippedRow);
+  const shadowStripped = stripped('shadow');
+  const retiredStripped = stripped('retired');
   const fixtures = verdicts.map((v) => ({
     eventId: v.eventId || null,
     home: clean(v.home || ''), away: clean(v.away || ''), league: clean(v.league || ''),
@@ -77,7 +130,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source: 'local-run-folder',
-    slips, fixtures, feelingLucky,
+    slips, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
@@ -86,16 +139,23 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
 // Tiered delivery: free trial sees summary plus one strongest clean pick;
 // paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial') {
-  const feelingLucky0 = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
-  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky: feelingLucky0 };
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
-  if (tier && tier !== 'free-trial') return { ...board, tier, access: 'full', feelingLucky };
+  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky };
+  // Fence even a hand built board: approved rows only, Overnight Odogwu only.
+  const userSlips = (board.slips || []).filter((slip) => resolveDef(slip)?.[2] === 'user');
+  const overnight = board.earlyOvernight
+    ?? (board.slips || []).find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
+  if (tier && tier !== 'free-trial') {
+    const slips = tier === 'odogwu' && overnight ? [...userSlips, overnight] : userSlips;
+    return { ...board, tier, access: 'full', slips,
+      earlyOvernight: tier === 'odogwu' ? overnight : null, feelingLucky };
+  }
   const cleanPicks = board.fixtures.filter((f) => f.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
     .sort((a, b) => b.lbEv - a.lbEv);
   return {
     status: board.status, date: board.date, run: board.run, generatedAt: board.generatedAt,
     tier: 'free-trial', access: 'summary', counts: board.counts, note: board.note,
-    slips: board.slips.map((s) => ({ name: s.name, status: s.status, legs: s.legs, combinedOdds: s.combinedOdds, lottery: s.lottery, code: null, loadUrl: null })),
+    slips: [], earlyOvernight: null,
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
     freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
