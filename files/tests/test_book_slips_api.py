@@ -71,7 +71,9 @@ def leg(**kw):
          # non-Lottery slip excludes negative/missing lb_ev, so a
          # bookable synthetic leg carries them.
          "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
-         "implied_prob": 66.7}
+         # De-vigged implied near confidence: coherent leg
+         # (Option A coherence quarantine, 17 Dec 2026).
+         "implied_prob": 84.0}
     x.update(kw)
     return x
 

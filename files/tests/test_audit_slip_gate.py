@@ -28,7 +28,9 @@ def leg(eid, odds=1.25, market="Over/Under", outcome="Over 1.5",
             "outcome": outcome, "odds": odds,
             "kickoff_wat": "2027-12-12T21:00:00+01:00",
             "ranking_penalty_pts": 0.0, "value_edge": 1.0,
-            "c_hat": 90.0, "confidence": 90.0, "lb_ev": 0.05,
+            "c_hat": 90.0, "confidence": 90.0, "implied_prob": 85.0,
+            "story_pick": {"market": market, "outcome": outcome},
+            "story_disagrees": False, "lb_ev": 0.05,
             "ev_value": round(90.0 * odds - 100.0, 1)} # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
 
 

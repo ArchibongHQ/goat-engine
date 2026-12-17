@@ -2245,17 +2245,20 @@ def _clean_pool(cat_name, legs):
     """Admitted legs only, judged before the take (Peter 16 Dec
     2026: the slip builder fills each slip to its name from the
     best admitted picks; it is a filler, not a second engine).
-    The clean lb_ev gate lives in leg_parity.clean_lb_ok alone;
-    this only moves it ahead of selection so below-floor legs
-    ranked in the top N are replaced by the next admitted legs
-    instead of leaving the slip short. Label-only slips (Lottery,
-    carried Overnight) keep every leg, labelled."""
+    Slip admission lives in leg_parity.slip_admission_ok alone
+    (clean lb_ev gate, coherence quarantine, Lottery sanity
+    fence); this only moves it ahead of selection so inadmissible
+    legs ranked in the top N are replaced by the next admitted
+    legs instead of leaving the slip short. The Lottery quota is
+    a ceiling under its fence: it ships short, never pads, and
+    kept below-floor legs stay labelled. Carried Overnight keeps
+    its already-booked record."""
     if _parity is None:
         return list(legs)
     out = []
     for leg in legs:
         _parity.ensure_lb_fields(leg)
-        if _parity.clean_lb_ok(cat_name, leg) and \
+        if _parity.slip_admission_ok(cat_name, leg) and \
                 _parity.shippable_proof_ok(leg):
             out.append(leg)
     excluded = len(legs) - len(out)
@@ -4101,7 +4104,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                       "implied_prob": _r.get("p_market_pct"),
                       "thin_data": False}
             _parity.ensure_lb_fields(_probe)
-            if _parity.clean_lb_ok(cat["name"], _probe):
+            if _parity.slip_admission_ok(cat["name"], _probe):
                 _admitted.append(_r)
         if len(_admitted) < len(ranked):
             notes.append(
@@ -4940,12 +4943,12 @@ def apply_halves_guard(built, eligible, cfg=None):
         for leg in excess:
             # Clean gate (16 Dec soften): a guard replacement must
             # pass the same clean test as the leg it replaces;
-            # label-only slips keep labelled legs (clean_lb_ok
-            # returns True for them).
+            # admission gate: a guard replacement must pass slip
+            # admission (clean gate, coherence, Lottery fence).
             repl = next((v for v in pool
                          if v.get("eventId") not in on_ids
                          and (_parity is None
-                              or _parity.clean_lb_ok(name, v))), None)
+                              or _parity.slip_admission_ok(name, v))), None)
             idx = legs.index(leg)
             trial = list(legs)
             if repl is not None:
@@ -5164,7 +5167,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                     if verdict is None:
                         continue
                     _parity.ensure_lb_fields(cand)
-                    if not _parity.clean_lb_ok(name, cand) or \
+                    if not _parity.slip_admission_ok(name, cand) or \
                             not _parity.shippable_proof_ok(cand) or \
                             not _parity.verdict_r25_ok(verdict):
                         continue
@@ -5493,8 +5496,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     (v for v in _pool
                      if not _doctrine.is_handicap(v)
                      and _doctrine.leg_story_aligned(v)
-                     and (_parity is None or _parity.clean_lb_ok(
-                         name, v))),
+                     and (_parity is None
+                          or _parity.slip_admission_ok(name, v))),
                     key=lambda v: cplus_rank_key(v, name))
             _preserve = bool(_build.get("quota")
                              or _build.get("target")
@@ -5556,13 +5559,28 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             legs = _one_leg_per_fixture(_apply_direction_caps(
                 name, legs, _alts, _preserve_dc, notes,
                 run_dir=run_dir))
-        # Final clean-slip guard: doctrine swaps must not
-        # reintroduce legs failing the clean gate, or excess
-        # halves legs, after the parity gate.
-        if _parity is not None and name in _parity.CLEAN_CATEGORIES:
-            legs, _removed, _ = _parity.apply_clean_lb_filter(
+        # Final admission guard: doctrine/direction swaps must not
+        # reintroduce legs failing slip admission (clean gate,
+        # coherence quarantine, Lottery fence), or excess halves
+        # legs, after the parity gate. Removals are recorded.
+        if _parity is not None and name != "overnight":
+            legs, _removed, _label = _parity.apply_clean_lb_filter(
                 name, legs)
-            if name != "halves_10":
+            if _removed:
+                notes = list(notes or [])
+                notes.append(
+                    "slip admission gate: %d leg(s) removed (%s); "
+                    "ships short, never padded"
+                    % (len(_removed), "; ".join(
+                        "%s v %s: %s" % (
+                            l.get("home"), l.get("away"),
+                            ",".join(_parity.admission_reasons(
+                                name, l)) or "inadmissible")
+                        for l in _removed)))
+            if _label and _label not in (notes or []):
+                notes = list(notes or []) + [_label]
+            if name in _parity.CLEAN_CATEGORIES and \
+                    name != "halves_10":
                 while len(legs) > 1 and halves_share(legs) > 0.35:
                     for _i in range(len(legs) - 1, -1, -1):
                         if _is_halves_leg(legs[_i]):
@@ -5813,7 +5831,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                  and _doctrine.leg_story_aligned(v)
                  and not v.get("early_pass_done")
                  and (_parity is None
-                      or _parity.clean_lb_ok(_name, v))
+                      or _parity.slip_admission_ok(_name, v))
                  and (is_nonsenior_leg(v) == (_name == "nonsenior"))),
                 key=lambda v: cplus_rank_key(v, _name))
             _preserve = bool(_build.get("quota")
@@ -5859,7 +5877,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                  if not _is_halves_leg(v)
                  and not v.get("early_pass_done")
                  and (_parity is None
-                      or _parity.clean_lb_ok(_name, v))),
+                      or _parity.slip_admission_ok(_name, v))),
                 key=lambda v: (
                     0 if (_doctrine is not None
                           and _doctrine.leg_story_aligned(v)) else 1,

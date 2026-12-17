@@ -854,6 +854,8 @@ def drop_reason_allowed(reason):
                   "family_cap", "handicap_cap", "overlap_cap",
                   "duplicate_fixture", "negative_lb_ev",
                   "negative_lb_ev_bound", "parity_fail",
+                  "bind_drift", "coherence_quarantine",
+                  "lottery_fence",
                   "mint_gate_not_ok"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
