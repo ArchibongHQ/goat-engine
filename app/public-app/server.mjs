@@ -158,6 +158,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
     res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('cross-origin-opener-policy', 'same-origin');
+    // Q56 CSP on every response. shortcut: 'unsafe-inline' for script
+    // and style while the page is one inline file with onclick
+    // handlers; extract to nonce or hashed assets before deploy, then
+    // drop it. External, object, frame and form targets stay locked.
+    res.setHeader('content-security-policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     if (production) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;

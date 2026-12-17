@@ -1,0 +1,39 @@
+# Refill 3 security proof, 17 Dec 2026
+
+Claimed after PR #579, outside the running board, onboarding,
+conversion, dashboard and next-queue slices: ref 134 Q56, ref 124
+Q46 and ref 125 Q47. Strict counts do not move. DONE 34, BUILT 219,
+BLOCKED 20, total 273. Localhost proof is BUILT, never DONE.
+
+## What changed
+
+- Q56: the public app now sends a Content-Security-Policy on every
+  response, with the header set it already had. External scripts,
+  objects, frames and form targets are locked to this origin or
+  none. The page is still one inline file with onclick handlers, so
+  script and style keep unsafe-inline for now. That limit is named
+  in the code. Extract the inline page to nonce or hashed assets
+  before deploy, then drop it. HSTS stays production only.
+- Q46: Code Hub entries and dashboard slip codes are user or board
+  data. They reached innerHTML unescaped, and a code was copied by
+  interpolating it into an onclick handler. Both now escape first
+  and use data attributes with one delegated click handler. Tier,
+  category and reward names escape too.
+- Q47: tests now pin the fail-closed shape. Write routes do not
+  answer reads, unknown API paths return a plain 404, and extra
+  tier, role or entitlement fields in a register body grant
+  nothing. This part already held. The test stops it regressing.
+- Q56 client scan: the shipped page carries no secret-shaped
+  strings. The test checks the common shapes on every run.
+
+## Proof
+
+`node --test --test-concurrency=2 app/public-app/test/refill3-security.test.mjs`
+passes 4 of 4. The two new-behaviour tests failed before the change
+and pass after it.
+
+## Still gated
+
+Deploy and edge headers, source maps to the error tracker only,
+dropping unsafe-inline, and any live subscriber proof. No spend,
+no secret, no vendor call in this slice.

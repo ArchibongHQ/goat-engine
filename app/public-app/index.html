@@ -120,12 +120,15 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 </main>
 <script>
 const $=id=>document.getElementById(id);
+// Q46: escape every server or user value before it reaches innerHTML.
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.addEventListener('click',e=>{const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report);const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy)});
 const api=async(p,o)=>{const r=await fetch(p,o);return{status:r.status,body:await r.json()}};
 function route(){const h=(location.hash||'#home').slice(1);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h))}
 addEventListener('hashchange',route);route();
-(async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${t.displayName}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button onclick="location.hash='#account'">Subscribe</button></div>`).join('');
-const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${x}</option>`).join('');
-const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${x.name}</h3><p>${x.points} points</p></div>`).join('');
+(async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${esc(t.displayName)}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button onclick="location.hash='#account'">Subscribe</button></div>`).join('');
+const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${esc(x)}</option>`).join('');
+const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${esc(x.points)} points</p></div>`).join('');
 $('ladder').textContent=r.body.streakLadder.map(x=>x.days+' days: x'+x.multiplier).join('\n');loadCodes();})();
 async function submitChallenge(){let legs;try{legs=JSON.parse($('legs').value)}catch(e){$('challengeOut').textContent='Legs must be valid JSON';return}
 const r=await api('/api/challenge/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,tier:$('tier').value,legs})});
@@ -135,7 +138,7 @@ $('boardOut').textContent=r.body.rows.length?JSON.stringify(r.body.rows,null,2):
 async function submitCode(){const r=await api('/api/code-hub',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({submitterId:$('user').value,bookmaker:$('chBookmaker').value,category:$('chCategory').value,code:$('chCode').value,legs:Number($('chLegs').value)||null,totalOdds:Number($('chOdds').value)||null})});
 $('codeOut').textContent=JSON.stringify(r.body,null,2);loadCodes()}
 async function loadCodes(){const r=await api('/api/code-hub?search='+encodeURIComponent($('chSearch').value));
-$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${e.bookmaker}</span> <b>${e.code}</b> <small>${e.category}${e.legs?' · '+e.legs+' legs':''}${e.totalOdds?' · '+e.totalOdds+' odds':''}</small> <button onclick="reportCode('${e.id}')">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
+$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
 async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
 async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,action:'daily_checkin',idempotencyKey:$('user').value+'-'+new Date().toISOString().slice(0,10)})});
 $('earnOut').textContent=JSON.stringify(r.body,null,2)}
@@ -164,7 +167,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 const slips=(d.slips||[]).filter(s=>s.code);
-$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${s.name||s.category||'Slip'}</b> <span class="badge">${s.code}</span> <button onclick="navigator.clipboard.writeText('${s.code}')">Copy code</button>${explainerLink(s)}</div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
+$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${esc(s.name||s.category||'Slip')}</b> <span class="badge">${esc(s.code)}</span> <button data-copy="${esc(s.code)}">Copy code</button>${explainerLink(s)}</div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
