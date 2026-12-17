@@ -294,6 +294,8 @@ def xg_basis(verdict):
     """real / proxy / mirrored / none, from provenance actually recorded."""
     explicit = str(verdict.get("xg_basis")
                    or verdict.get("xg_provenance") or "").lower()
+    if "apwin" in explicit or "shadow" in explicit:
+        return "none"
     for basis in ("mirrored", "proxy", "real", "none"):
         if basis in explicit:
             return basis
@@ -302,6 +304,8 @@ def xg_basis(verdict):
         if not isinstance(block, dict):
             continue
         source = str(block.get("source") or "").lower()
+        if "apwin" in source:
+            continue
         has_values = (block.get("home") is not None
                       and block.get("away") is not None)
         if "mirror" in source:
