@@ -29,8 +29,11 @@ Exact printed sequence (each step prints PASS / FAIL / SKIP with its evidence):
                        out at its cap, recorded as a timeout, not a
                        verdict); otherwise the suite runs once and its
                        result is recorded under that hash. A timeout is
-                       a real FAIL with the named cause "suite timeout",
-                       never a neutral record. --force-suite re-runs.
+                       a real FAIL with a named cause, never a neutral
+                       record. The 900s cap covers execution only;
+                       time queued behind the suite lock has its own
+                       cap and cause (17 Dec 2026). --force-suite
+                       re-runs.
   3. validator-real — validate_board.py on the run's own verdicts + slips +
                        events; PASS iff exit 0 (a shippable board).
   4. mutant-red      — the prove-it-can-go-red step (ORACLE F-04): a mutant
@@ -82,11 +85,15 @@ import datetime
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 DEFAULT_GATE_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files")
@@ -97,6 +104,14 @@ DEFAULT_GATE_DIR = os.path.expanduser(
 # headroom for suite growth; if the suite passes 900s, the timeout itself
 # is the finding, not the suite.
 SUITE_TIMEOUT_S = 900
+# Queue wait is not execution (17 Dec 2026): since the suite lock landed,
+# a suite step could burn its whole 900s queued behind another suite and
+# fail before it started, with the cause recorded as a plain timeout.
+# The 900s cap now starts at the runner's "suite started" marker. Queue
+# wait has its own cap and its own named cause. Both still fail closed.
+SUITE_QUEUE_TIMEOUT_S = 1800
+SUITE_STARTED_MARKERS = ("suite started:", "suite workers started:",
+                         "suite lock acquired")
 # A3 ratification patch A3-4: temp-space pre-flight. The mutant step and
 # the checklist step copy large run artifacts (events.json alone is
 # ~170 MB) into tempfile.gettempdir() (/tmp is a 512 MB tmpfs here). A run
@@ -243,6 +258,97 @@ def run_cmd(cmd, timeout):
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
         return 124, out, f"TIMEOUT after {timeout}s"
+
+
+def _kill_process_group(proc):
+    """Stop proc and its workers. Killing only the runner parent left
+    suite workers orphaned, stacking against the next suite."""
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            proc.kill()
+        proc.wait()
+
+
+def run_suite_cmd(cmd, exec_timeout=SUITE_TIMEOUT_S,
+                  queue_timeout=SUITE_QUEUE_TIMEOUT_S):
+    """Run the regression suite; return (exit, stdout, stderr, kind).
+
+    kind is None, "queue" or "execution". The execution clock starts
+    when the runner prints its started marker, so time queued behind
+    the suite lock is charged to queue_timeout, never to the 900s
+    execution cap. A timeout of either kind is exit 124 and kills the
+    whole process group, workers included.
+    """
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            start_new_session=True)
+    lines = queue.Queue()
+
+    def _reader():
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        except Exception:
+            pass
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_reader, daemon=True).start()
+    out_lines = []
+    started_at = None
+    queue_deadline = time.monotonic() + queue_timeout
+    exec_deadline = None
+    kind = None
+    while True:
+        now = time.monotonic()
+        deadline = exec_deadline if started_at is not None else queue_deadline
+        wait = max(0.0, min(0.2, deadline - now))
+        try:
+            line = lines.get(timeout=wait)
+        except queue.Empty:
+            line = ""
+        if line is None:
+            break
+        if line:
+            out_lines.append(line)
+            if started_at is None and line.startswith(
+                    SUITE_STARTED_MARKERS):
+                started_at = time.monotonic()
+                exec_deadline = started_at + exec_timeout
+        # No early break on proc.poll(): the reader may not have queued
+        # the final lines yet. The None sentinel at pipe EOF ends it.
+        now = time.monotonic()
+        if started_at is None and now >= queue_deadline:
+            kind = "queue"
+            break
+        if started_at is not None and now >= exec_deadline:
+            kind = "execution"
+            break
+    if kind is not None:
+        _kill_process_group(proc)
+        # Collect any final output the reader captured before the kill.
+        try:
+            while True:
+                rest = lines.get(timeout=0.2)
+                if rest is None:
+                    break
+                out_lines.append(rest)
+        except queue.Empty:
+            pass
+        cap = queue_timeout if kind == "queue" else exec_timeout
+        proc.stdout.close()
+        return 124, "".join(out_lines), f"TIMEOUT ({kind}) after {cap}s", kind
+    proc.wait()
+    proc.stdout.close()
+    return proc.returncode, "".join(out_lines), "", None
 
 
 def load_verdicts(path):
@@ -648,16 +754,23 @@ def main():
             ev.append(f"cause: {recorded['cause']}")
         results["suite"] = step("2/7 suite", recorded["status"], ev)
     elif os.path.exists(suite):
-        rc, out, err = run_cmd([sys.executable, suite],
-                               timeout=SUITE_TIMEOUT_S)
+        rc, out, err, timeout_kind = run_suite_cmd(
+            [sys.executable, suite])
         combined = out + "\n" + err
         ran_line, res_line = parse_suite_result(combined)
         cause = None
-        if rc == 124:
-            cause = (f"suite timeout after {SUITE_TIMEOUT_S}s -- the "
-                     "suite did not finish; this is a failure, not a "
-                     "neutral record (re-run with --force-suite once "
-                     "the cause is fixed)")
+        if rc == 124 and timeout_kind == "queue":
+            cause = (f"suite queue timeout after "
+                     f"{SUITE_QUEUE_TIMEOUT_S}s -- the suite never "
+                     "started because another suite held the lock; "
+                     "this is a failure, not a neutral record "
+                     "(re-run with --force-suite once the box is free)")
+        elif rc == 124:
+            cause = (f"suite timeout after {SUITE_TIMEOUT_S}s of "
+                     "execution -- the suite started and did not "
+                     "finish; this is a failure, not a neutral record "
+                     "(re-run with --force-suite once the cause is "
+                     "fixed)")
         status = "PASS" if rc == 0 else "FAIL"
         try:
             record_suite_result(suite_result_path, board_hash, status, rc,

@@ -176,13 +176,17 @@ def _jobs():
 
 
 @contextlib.contextmanager
-def suite_lock(path=None, blocking=True):
+def suite_lock(path=None, blocking=True, on_wait=None, poll_s=0.2):
     """One full suite at a time on this box; later suites queue.
 
     Yields True when the lock is held. With blocking=False it yields
     False at once instead of queueing. Worker subprocesses never take
     it, and GOAT_SUITE_LOCK_HELD=1 (set while held) stops a nested
     suite run deadlocking on its parent.
+
+    on_wait fires once when this run has to queue, so a caller with a
+    timeout (acceptance.py) can tell queue wait from suite execution
+    instead of charging both to one clock (17 Dec 2026).
     """
     try:
         import fcntl
@@ -194,12 +198,20 @@ def suite_lock(path=None, blocking=True):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     handle = open(path, "a+")
     try:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX
-                        if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
+        waited = False
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not blocking:
+                    yield False
+                    return
+                if not waited:
+                    waited = True
+                    if on_wait is not None:
+                        on_wait()
+                time.sleep(poll_s)
         os.environ["GOAT_SUITE_LOCK_HELD"] = "1"
         try:
             yield True
@@ -214,6 +226,10 @@ def main():
     modules = [os.path.splitext(os.path.basename(p))[0]
                for p in glob.glob(os.path.join(HERE, "test_*.py"))]
     jobs = _jobs()
+    # Execution-start marker: acceptance.py starts its 900s clock here,
+    # not while this run is still queued behind the suite lock.
+    print("suite started: %d workers, %d modules" % (jobs, len(modules)),
+          flush=True)
     if jobs == 1:
         loader = unittest.TestLoader()
         suite = loader.discover(HERE, pattern="test_*.py")
@@ -289,5 +305,8 @@ if __name__ == "__main__":
     if os.environ.get("GOAT_SUITE_LOCK_HELD") == "1":
         with scratch_tmp():
             sys.exit(main())
-    with scratch_tmp(), suite_lock():
+    def _queued():
+        print("suite queued: waiting for suite lock", flush=True)
+
+    with scratch_tmp(), suite_lock(on_wait=_queued):
         sys.exit(main())
