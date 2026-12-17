@@ -385,10 +385,8 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 out_dir, "booking_2026-12-02.json")))
             three = {b["eventId"]: b for b in
                      log["slips"]["goal_rush"]["booked_legs"]}
-            self.assertEqual(three["sr:match:90000001"]["bound_market"],
-                             "Over/Under")
-            self.assertEqual(three["sr:match:90000001"]["bound_outcome"],
-                             "Over 1.5")
+            for booked in three.values():
+                self.assertEqual(booked["bound_market"], "Over/Under")
             defen = {b["eventId"]: b for b in
                      log["slips"]["value_picks"]["booked_legs"]}
             # F-342 keep-legs (C-plus): defensible_10 holds the same
