@@ -298,7 +298,7 @@ VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
-                   "calibrated_p", "story_conviction")
+                   "calibrated_p", "story_conviction", "confidence")
 # D-13 (10 Dec 2026): "sharp_edge" is deliberately NOT a valid rank
 # key. The Pinnacle sharp price is a closing-line-value REFERENCE
 # only -- it is recorded on the pick, never used to choose one. Any
@@ -730,7 +730,8 @@ def _fmt_achieved_odds(odds):
     return f"{float(odds):,.2f} odds"
 
 
-def achieved_display_name(internal_name, combined_odds, cfg):
+def achieved_display_name(internal_name, combined_odds, cfg,
+                          n_legs=None):
     """The user-facing name for one built slip (D-21).
 
     Returns (display_name, renamed, note): the config display name
@@ -746,6 +747,16 @@ def achieved_display_name(internal_name, combined_odds, cfg):
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     cat = cats.get(internal_name)
     display = (cat or {}).get("display") or internal_name
+    build = (cat or {}).get("build") or {}
+    # Strategy slips (17 Dec 2026): a short top_n slip names its
+    # achieved leg count, so "Corners 10" shipping 4 reads
+    # "Corners 10 (4 legs)", never the full-size name.
+    if build.get("rename_short") and isinstance(n_legs, int) \
+            and 0 < n_legs < (build.get("n") or 0):
+        achieved = "%s (%d legs)" % (display, n_legs)
+        return achieved, True, (
+            "renamed from '%s': shipped %d of %d legs, sold as '%s'"
+            % (display, n_legs, build["n"], achieved))
     band = odds_target_band(cat)
     odds = None
     if (isinstance(combined_odds, (int, float))
@@ -755,7 +766,22 @@ def achieved_display_name(internal_name, combined_odds, cfg):
         return display, False, None
     floor, _ceiling = band
     if odds >= floor:
+        # Band reached but leg range missed (ceiling blocked the
+        # fill): name the achieved leg count too.
+        if build.get("rename_achieved") and isinstance(n_legs, int) \
+                and 0 < n_legs < (build.get("min_legs") or 0):
+            achieved = "%s (%d legs)" % (display, n_legs)
+            return achieved, True, (
+                "renamed from '%s': %d legs, below the %d-leg "
+                "minimum, sold as '%s'"
+                % (display, n_legs, build["min_legs"], achieved))
         return display, False, None
+    if build.get("rename_achieved"):
+        achieved = "%s (achieved %s)" % (display,
+                                         _fmt_achieved_odds(odds))
+        note = (f"renamed from '{display}': achieved {odds:.2f}, "
+                f"below the {floor:g} floor, sold as '{achieved}'")
+        return achieved, True, note
     achieved = _fmt_achieved_odds(odds)
     note = (f"renamed from '{display}': achieved {odds:.2f}, below "
             f"the {floor:g} floor — sold as '{achieved}'")
@@ -1058,7 +1084,8 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     gated/labelled leg is rescued past a clean leg; probability,
     EV, confidence and labels are untouched and printed as before."""
     g = _goals_rich_cfg(cfg)
-    if g is None or cat_name not in ("three_odds", "top_5"):
+    if g is None or cat_name not in ("three_odds", "top_5",
+                                     "goal_rush"):
         return take(ranked)
     weights = g.get("weights") or None
     shadow_ranked = _goals_rich.shadow_rank(
@@ -1170,6 +1197,27 @@ def _rank_calibrated_p(legs):
 
 
 RANKERS["calibrated_p"] = _rank_calibrated_p
+
+
+def _confidence_of(v):
+    c = _num(v.get("c_hat"))
+    if c is None:
+        c = _num(v.get("confidence"))
+    return c if c is not None else -1.0
+
+
+def _rank_confidence(legs):
+    """Highest confidence first, clean before labelled (Steady bands
+    and Banker Treble, 17 Dec 2026)."""
+    return sorted(legs, key=lambda x: (penalty_pts(x),
+                                       *_ev_prefix(x),
+                                       -_confidence_of(x),
+                                       -_edge_of(x),
+                                       str(x.get("kickoff_wat") or ""),
+                                       str(x.get("eventId") or "")))
+
+
+RANKERS["confidence"] = _rank_confidence
 
 
 def _sharp_edge_pct(v):
@@ -2252,7 +2300,11 @@ def _filtered_pool(cat, eligible, cfg):
     # still apply; nothing here filters on odds or probability.
     if build.get("over_1_5_only"):
         pool = [v for v in pool if is_over_1_5(v, cfg)]
-    # C-plus: require_agree / exclude_thin_data are labels+penalty, not pool fences.
+    # Strategy slips (17 Dec 2026): thin data is excluded from clean
+    # categories that name exclude_thin_data. Categories without the
+    # flag keep the C-plus label-and-penalty rule.
+    if build.get("exclude_thin_data"):
+        pool = [v for v in pool if not v.get("thin_data")]
     if build.get("require_xg"):
         # xG slip (5 Dec 2026, Peter-ordered, issue #12): only legs
         # whose fixture carries xG data (any source — PREV_XG,
@@ -2425,9 +2477,12 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                     "final_selection_candidates": 0,
                     "senior_eligible_fixtures": 0,
                     "corners_flag_off": True}
+    build = cat.get("build") or {}
     eligible_ids = {v["eventId"] for v in eligible
                     if not v.get("early_pass_done")
-                    and not is_nonsenior_leg(v)}
+                    and not is_nonsenior_leg(v)
+                    and not (build.get("exclude_thin_data")
+                             and v.get("thin_data"))}
     by_id = {}
     for v in (verdicts if verdicts is not None else eligible):
         if isinstance(v, dict) and v.get("eventId") in eligible_ids:
@@ -2457,6 +2512,11 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             if line is None:
                 continue
             leg = _family_synthetic_leg(v, fam, line)
+            if build.get("family_filter_best_lines") and family \
+                    and not in_family(leg, family, cfg):
+                continue  # e.g. Goal Rush: Over/GG-Yes lines only
+            if is_under_direction(leg):
+                continue  # never Under, never GG-No, any family pool
             if _parity is not None and not (
                     leg.get("parity") or {}).get("ok"):
                 continue  # themed parity: direction/lb/cal/floors
@@ -2479,6 +2539,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         else:
             n_final += 1
         candidates.append(leg)
+    if build.get("exclude_thin_data"):
+        candidates = [c for c in candidates if not c.get("thin_data")]
     candidates = _clean_pool(cat.get("name") or "clean", candidates)
     if _phase7_on():
         candidates.sort(key=lambda x: (
@@ -2492,6 +2554,19 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             -(_num(x.get("value_edge")) or 0.0),
             -labelled_score(x),
             x.get("kickoff_wat") or "", x["eventId"]))
+    # Goal Rush (17 Dec 2026): goals-rich leagues first when the
+    # goals-rich promotion is on; membership only, printed order
+    # stays the category rank order.
+    if cat.get("name") == "goal_rush":
+        g = _goals_rich_cfg(cfg)
+        if g is not None and _goals_rich_promoted(g, "goal_rush"):
+            candidates = _goals_rich.shadow_rank(
+                "goal_rush", candidates, penalty_fn=penalty_pts,
+                edge_fn=lambda v: _num(v.get("value_edge")) or 0.0,
+                weights=g.get("weights") or None)
+            for v in candidates:
+                _goals_rich.annotate("goal_rush", v,
+                                     weights=g.get("weights") or None)
     return candidates, {"best_line_candidates": n_best,
                         "final_selection_candidates": n_final,
                         "senior_eligible_fixtures": len(eligible_ids)}
@@ -2579,7 +2654,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
     return legs, qualified, shortfall, notes
 
 
-def _accumulate_take(ranked, target, cap, ceiling=None):
+def _accumulate_take(ranked, target, cap, ceiling=None, min_legs=0):
     """The NE24 take rule, shared by the selected-legs and totals-line
     accumulate builds: keep adding in rank order while the running
     product is below target; stop at the first product >= target, at
@@ -2605,7 +2680,7 @@ def _accumulate_take(ranked, target, cap, ceiling=None):
             continue
         legs.append(v)
         prod = nxt
-        if prod >= target:
+        if prod >= target and len(legs) >= min_legs:
             break
     return legs, prod, ceiling_stopped, ceiling_next
 
@@ -2675,7 +2750,9 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
     ceiling = build.get("ceiling")
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
-    legs, prod, stopped, nxt = _accumulate_take(ranked, target, cap, ceiling)
+    legs, prod, stopped, nxt = _accumulate_take(
+        ranked, target, cap, ceiling,
+        min_legs=int(build.get("min_legs") or 0))
     notes = []
     is_20k = cat["name"] == "twenty_thousand_odds"
     if is_20k and legs and prod < target:
@@ -2784,6 +2861,11 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
         legs, prod, target, cap, qualified,
         "empty: no eligible leg in the pool",
         ceiling=ceiling, ceiling_stopped=stopped, ceiling_next=nxt)
+    min_legs = int(build.get("min_legs") or 0)
+    if legs and min_legs and len(legs) < min_legs:
+        extra = ("leg range not met: %d of %d minimum legs; ships "
+                 "short, never padded" % (len(legs), min_legs))
+        shortfall = (shortfall + "; " + extra) if shortfall else extra
     return legs, qualified, shortfall, notes
 
 
@@ -4595,7 +4677,8 @@ HALVES_MAX_SHARE = 0.35
 # Every non-lottery slip except the family-specific Halves slip
 # itself (100% halves by definition, named as such).
 HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10", "overnight",
-                       "xg_10", "corners_10", "match_result_10")
+                       "xg_10", "corners_10", "match_result_10",
+                       "goal_rush", "clean_sheet")
 RAW_EDGE_QUARANTINE_PTS = 10.0
 # Family calibration haircuts (pts) live in family_calibration.py
 # (F-358 Slice 5 P1): partial pooling gap*n/(n+100), 11 Dec prior
@@ -4743,6 +4826,11 @@ def category_rank_key(cat, v, phase4=None):
                   or _num(v.get("raw_prob")) or 0.0),
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
+    if rk == "confidence":
+        return (penalty_pts(v), *_ev_prefix(v, (cat or {}).get("name")),
+                -_confidence_of(v), -_edge_of(v),
+                str(v.get("kickoff_wat") or ""),
+                str(v.get("eventId") or ""))
     if rk == "story_conviction":
         conv = _story_conviction_key(v)
         pen = penalty_pts(v)
@@ -4755,7 +4843,8 @@ def category_rank_key(cat, v, phase4=None):
         return (pen, *ev, 0, -conv[0], -conv[1], -conv[2], -conv[3],
                 str(v.get("kickoff_wat") or ""),
                 str(v.get("eventId") or ""))
-    if rk not in ("edge", "story_conviction", "calibrated_p"):
+    if rk not in ("edge", "story_conviction", "calibrated_p",
+                  "confidence"):
         # Legacy combined_score (flag OFF) and any locked-out key
         # (sharp_edge, D-13): the builder fill ranker _rank_combined
         # is penalty tier first, then doctrine EV prefix, then
@@ -4836,9 +4925,10 @@ def apply_halves_guard(built, eligible, cfg=None):
         excess = excess[:len(halves) - cap]
         on_ids = {l.get("eventId") for l in legs}
         swapped = dropped = kept_for_band = 0
-        band_floor = {"three_odds": 3.0, "hundred_odds": 100.0,
-                      "thousand_odds": 1000.0,
-                      "twenty_thousand_odds": 20000.0}.get(name)
+        _cat = next((c for c in (cfg or {}).get("categories") or []
+                     if c.get("name") == name), None)
+        _band = odds_target_band(_cat)
+        band_floor = _band[0] if _band else None
         for leg in excess:
             # Clean gate (16 Dec soften): a guard replacement must
             # pass the same clean test as the leg it replaces;
@@ -4942,7 +5032,7 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
         info["combined_odds"] = combined_odds(kept) if kept else None
         if cfg is not None:
             disp, renamed, rnote = achieved_display_name(
-                name, info["combined_odds"], cfg)
+                name, info["combined_odds"], cfg, n_legs=len(kept))
             info["display_name"] = disp
             info["renamed"] = renamed
             if renamed and rnote:
@@ -4952,6 +5042,159 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
             "(proof-missing or R25-unstructured verdict)" % dropped)
     return out
 
+
+# Overlap cap priority (17 Dec 2026): smallest slips keep their
+# legs first, big band slips absorb the removals and ship short.
+OVERLAP_PRIORITY = ("banker_treble", "steady_2", "value_picks",
+                    "steady_5", "goal_rush", "corners_10",
+                    "halves_10", "clean_sheet", "bold_10",
+                    "bold_20", "long_50", "long_100", "xg_10",
+                    "nonsenior")
+OVERLAP_EXEMPT = frozenset({"lottery_ticket", "overnight"})
+
+
+def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
+    """Same exact leg in at most 3 clean slips (config
+    global.overlap_cap.cap, default 3). Lottery and the carried
+    Overnight record are exempt and do not count. Smallest slips
+    keep their legs first; a later slip that loses a leg refills
+    from its own category pool (clean, thin-excluded, ranked) with
+    legs still under the cap, and ships short with the reason when
+    the pool cannot refill. The refill also tops up slips the
+    parity gate left below their leg range or band floor.
+    Mutates built in place; returns {category: removed}."""
+    cap = 3
+    spec = ((cfg or {}).get("global") or {}).get("overlap_cap") or {}
+    if isinstance(spec.get("cap"), int) and spec["cap"] > 0:
+        cap = spec["cap"]
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+    by_id = {str(v.get("eventId")): v for v in verdicts or []
+             if isinstance(v, dict)}
+    order = [n for n in OVERLAP_PRIORITY if n in built]
+    order += [n for n in built
+              if n not in order and n not in OVERLAP_EXEMPT]
+    counts = {}
+
+    def key(leg):
+        return (str(leg.get("eventId") or ""),
+                str(leg.get("market") or ""),
+                str(leg.get("specifier") or ""),
+                str(leg.get("outcome") or ""))
+
+    def pool_for(name):
+        cat = cats.get(name)
+        if cat is None or eligible is None:
+            return []
+        try:
+            if _family_sources(cat):
+                pool, _counts = _family_candidates(
+                    cat, eligible, verdicts, cfg)
+                return pool
+            pool = _filtered_pool(cat, eligible, cfg)
+        except Exception:  # noqa: BLE001 - refill never crashes build
+            return []
+        return _one_leg_per_fixture(
+            RANKERS[_effective_rank_key(cat)](pool))
+
+    removals = {}
+    for name in order:
+        info = built[name]
+        cat = cats.get(name) or {}
+        build = cat.get("build") or {}
+        kept, removed = [], 0
+        for leg in info.get("legs") or []:
+            if counts.get(key(leg), 0) >= cap:
+                removed += 1
+                continue
+            counts[key(leg)] = counts.get(key(leg), 0) + 1
+            kept.append(leg)
+        # Refill target: top_n fills to n; a band fills to its leg
+        # minimum and its odds floor, inside its ceiling and cap.
+        want = build.get("n") or build.get("min_legs") or len(kept)
+        ceiling = build.get("ceiling")
+        target = build.get("target")
+        max_legs = build.get("cap") or cat.get("max_legs") or want
+        refilled = 0
+        if eligible is not None and (
+                len(kept) < want or (target and kept and
+                                     combined_odds(kept) < target
+                                     and len(kept) < max_legs)):
+            on_ids = {str(l.get("eventId") or "") for l in kept}
+            for cand in pool_for(name):
+                prod = combined_odds(kept) if kept else 1.0
+                if len(kept) >= want and (
+                        not target or prod >= target):
+                    break
+                if len(kept) >= max_legs:
+                    break
+                if str(cand.get("eventId") or "") in on_ids:
+                    continue
+                if counts.get(key(cand), 0) >= cap:
+                    continue
+                if is_under_direction(cand):
+                    continue
+                if build.get("exclude_thin_data") and \
+                        cand.get("thin_data"):
+                    continue
+                if _parity is not None:
+                    verdict = by_id.get(str(cand.get("eventId") or ""))
+                    if verdict is None:
+                        continue
+                    _parity.ensure_lb_fields(cand)
+                    if not _parity.clean_lb_ok(name, cand) or \
+                            not _parity.shippable_proof_ok(cand) or \
+                            not _parity.verdict_r25_ok(verdict):
+                        continue
+                odds = _num(cand.get("odds")) or 0.0
+                if odds <= 1.0:
+                    continue
+                if ceiling is not None and prod * odds >= ceiling:
+                    continue
+                trial = kept + [cand]
+                if name not in HALVES_GUARD_EXEMPT and \
+                        halves_share(trial) > 0.35:
+                    continue
+                if _doctrine is not None and _doctrine.ah_cap_on() \
+                        and sum(1 for l in trial
+                                if _doctrine.is_handicap(l)) > \
+                        _doctrine.max_handicap_legs(len(trial)):
+                    continue
+                kept.append(cand)
+                on_ids.add(str(cand.get("eventId") or ""))
+                counts[key(cand)] = counts.get(key(cand), 0) + 1
+                refilled += 1
+        if removed or refilled:
+            if removed:
+                removals[name] = removed
+            info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
+            info["combined_odds"] = combined_odds(kept) if kept else None
+            notes = []
+            if removed:
+                notes.append(
+                    "overlap cap %d: %d leg(s) already on %d clean "
+                    "slips removed" % (cap, removed, cap))
+            if refilled:
+                notes.append(
+                    "refilled %d leg(s) from the category pool "
+                    "(clean, thin-excluded, under the overlap cap)"
+                    % refilled)
+            if len(kept) < want:
+                notes.append(
+                    "ships short: %d of %d legs, pool cannot refill "
+                    "under the guardrails, never padded"
+                    % (len(kept), want))
+                if not info.get("shortfall"):
+                    info["shortfall"] = notes[-1]
+            info.setdefault("notes", []).extend(notes)
+            disp, renamed, rnote = achieved_display_name(
+                name, info["combined_odds"], cfg, n_legs=len(kept))
+            info["display_name"] = disp
+            info["renamed"] = renamed
+            if rnote:
+                info["notes"].append(rnote)
+        else:
+            info["legs"] = kept
+    return removals
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
@@ -5309,7 +5552,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         # display_name is what slips.json, the report, the booker and
         # the delivered message show.
         disp_name, renamed, rename_note = achieved_display_name(
-            name, combined, cfg)
+            name, combined, cfg, n_legs=len(legs))
         if renamed:
             notes.append(rename_note)
         # F5b: one board-visible line per slip when sharp closes were
@@ -5557,7 +5800,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["combined_odds"] = combined_odds(_info["legs"]) \
                 if _info["legs"] else None
             _disp, _renamed, _rnote = achieved_display_name(
-                _name, _info["combined_odds"], cfg)
+                _name, _info["combined_odds"], cfg,
+                n_legs=len(_info["legs"]))
             _info["display_name"] = _disp
             _info["renamed"] = _renamed
             _note = _doctrine.cap_note(_name, _cap)
@@ -5611,7 +5855,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _info["combined_odds"] = combined_odds(_new) \
                     if _new else None
                 _disp, _renamed, _rnote = achieved_display_name(
-                    _name, _info["combined_odds"], cfg)
+                    _name, _info["combined_odds"], cfg,
+                    n_legs=len(_info["legs"]))
                 _info["display_name"] = _disp
                 _info["renamed"] = _renamed
                 _info["notes"].extend(
@@ -5631,6 +5876,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
                 "raw-edge quarantine / halves guard (F-333)")
+    apply_overlap_cap(out, cfg, eligible=eligible,
+                      verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
     # P2-1/R18: Goal Rush vs 3-odds overlap audit (Jaccard +
     # <=70% leg-sharing cap). Warn-only: Goal Rush is a sanctioned

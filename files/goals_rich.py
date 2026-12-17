@@ -31,7 +31,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY_PATH = os.path.join(_HERE, "league_goals_registry.json")
 
 WEIGHTS = {"three_odds": {"A": 1.50, "B": 0.75},
-           "top_5": {"A": 1.00, "B": 0.50}}
+           "top_5": {"A": 1.00, "B": 0.50},
+           "goal_rush": {"A": 1.50, "B": 0.75}}
 GLOBAL_MEAN_GOALS = 2.70
 SEASON_WEIGHTS = (0.5, 0.3, 0.2)
 SHRINK_PSEUDO = 150.0  # pseudo-matches toward global mean
@@ -248,7 +249,8 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
             score = (c * 100.0 if 0 < c <= 1 else c) + pts
         else:
             score = (edge_fn(v) if edge_fn else 0) + pts
-        pclass = priority(v, registry)[0] if category == "three_odds" else 0
+        pclass = priority(v, registry)[0] if category in (
+            "three_odds", "goal_rush") else 0
         return (penalty_fn(v), pclass, -score, v.get("kickoff_wat") or "",
                 str(v.get("eventId")))
     return sorted(legs, key=key)

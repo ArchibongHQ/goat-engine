@@ -39,7 +39,7 @@ except Exception:  # noqa: BLE001 - gate must not crash booking
     _parity = None
 
 OVERLAP_CAP = 0.70
-OVERLAP_SLIP = "defensible_10"
+OVERLAP_SLIP = "value_picks"
 FAMILY_CAP = 0.35
 HANDICAP_CAP = 0.35
 HANDICAP_FAMILIES = frozenset({
@@ -49,7 +49,7 @@ HANDICAP_FAMILIES = frozenset({
 # general family cap cannot apply (the handicap cap still does).
 FAMILY_CAP_EXEMPT = frozenset({
     "three_odds", "goal_rush", "match_result_10", "halves_10",
-    "corners_10"})
+    "corners_10", "clean_sheet"})
 
 
 def _cat_cfg(category, cfg):
@@ -95,7 +95,7 @@ def leg_definition_ok(category, leg, cfg=None):
     build = cat.get("build") or {}
     family = str(leg.get("market_family") or "")
     if build.get("pool_source") == "tier1_calibrated_pool" or \
-            category in ("three_odds", "goal_rush"):
+            category == "three_odds":
         # Tier 1 definition: match Over/Under, outcome Over 1.5 only.
         return _leg_market(leg) == "Over/Under" and outcome == "Over 1.5"
     if family == "corners" and category != "corners_10":

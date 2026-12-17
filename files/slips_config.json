@@ -1,16 +1,18 @@
 {
  "approved_slips": [
-  "three_odds",
+  "steady_2",
+  "steady_5",
+  "bold_10",
+  "bold_20",
+  "long_50",
+  "long_100",
   "goal_rush",
-  "top_5",
-  "hundred_odds",
-  "thousand_odds",
-  "lottery_ticket",
-  "twenty_thousand_odds",
-  "defensible_10",
-  "match_result_10",
-  "halves_10",
   "corners_10",
+  "halves_10",
+  "value_picks",
+  "banker_treble",
+  "clean_sheet",
+  "lottery_ticket",
   "xg_10",
   "nonsenior",
   "overnight"
@@ -18,173 +20,160 @@
  "categories": [
   {
    "build": {
-    "admit_band_c": true,
-    "band_cap": 2.1,
     "cap": 5,
-    "ceiling": 4.0,
+    "ceiling": 3,
     "exclude_thin_data": true,
-    "fifth_key": "p_model_pct",
-    "fifth_min": 75.0,
-    "joint_floor": 0.25,
-    "joint_input": "p_model",
     "kind": "accumulate",
+    "min_legs": 3,
     "pool": "eligible",
-    "pool_source": "tier1_calibrated_pool",
-    "product_floor": 3.0,
-    "strict_tier": false,
-    "target": 3.0
+    "rename_achieved": true,
+    "target": 2
    },
-   "display": "3 odds",
+   "display": "Steady 2",
    "max_legs": 5,
-   "name": "three_odds",
-   "note": "Tier 1 3-odds slip (Over 1.5 goals only), plan 4 Dec 2026, Peter-approved; full spec in ~/workspace/daily-runs/AGENTS.md, which governs. Pool: all main-run fixtures; FT Over 1.5 offered (market 18) and priced; not thin-data; no youth/reserve/U21/U23/friendlies/no-data competitions; no leagues with a multi-season Over 1.5 base rate below 70% (>= 200 matches); no relegation six-pointers (both teams in the danger band, rounds remaining <= 8); dead rubbers eligible with confirmed line-ups. Supported = Over 2.5 price Tier A (< 1.50), Tier B (1.50-1.69) or Tier C (1.70-2.10) AND combined expected goals >= 2.5 (strong >= 3.0; npxG preferred, goals/match fallback) AND the league prior passes. Rank by calibrated_p (the band-discounted calibrated P(Over 1.5) from the Dixon-Coles attack x defence lambda); shape test underdog lambda >= 0.50 or favourite lambda >= 2.00; market/model disagreement > 10pts demotes the leg. Accumulate to target 2.50, hard ceiling 3.50 (try later legs that fit before stopping); 4 legs preferred, 5th only to reach 2.50 and only if p_model >= 75%; never 6. Book if legs >= 3, product >= 2.00 and joint hit rate (prod p_model) >= 25%. Tier 1 builds first. pool_source tier1_calibrated_pool is implemented by B7 (replaces over25_edge_pool) — the B7 staging compiler in compiler/slip_builder.py; do not land this config before the B7 compiler lands with it. C2/C5 decision 4 Dec 2026 ~11:28 WAT (Peter): target 3.00 -> 2.50, joint floor 40% -> 25% on prod(p_model) (not prod(c_hat)), band widened to Tier C <= 2.10, 5th-leg gate p_model >= 75%. Supersedes the 3 Dec 2026 W-pool rule (rank by Over 2.5 edge) and the 2 Dec 2.80 product rule. Provisional on evidence: the first scored outcome is the test. The verdict comes at the weekly review. BAND (Peter 11 Dec 2026): accumulate into [3,4) — floor 3, ceiling 4 exclusive; try later legs that fit; never exceed; closest below floor ships with reason. Supersedes target 2.50/ceiling 3.50.",
-   "rank_key": "calibrated_p",
+   "name": "steady_2",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 2.00 to 2.99 odds, 3 to 5 legs, highest confidence first.",
+   "rank_key": "confidence",
    "source": "accumulate",
    "tier": 1
   },
   {
    "build": {
-    "admit_band_c": true,
-    "band_cap": 2.1,
-    "cap": 50,
-    "ceiling": null,
+    "cap": 8,
+    "ceiling": 10,
     "exclude_thin_data": true,
-    "fifth_key": "p_model_pct",
-    "fifth_min": 75.0,
-    "joint_floor": 1e-06,
-    "joint_input": "p_model",
     "kind": "accumulate",
+    "min_legs": 5,
     "pool": "eligible",
-    "pool_source": "tier1_calibrated_pool",
-    "product_floor": 3.0,
-    "strict_tier": false,
-    "target": 3.0,
-    "no_band_stop": true
+    "rename_achieved": true,
+    "target": 5
    },
-   "display": "Goal Rush",
-   "max_legs": 50,
-   "name": "goal_rush",
-   "note": "Peter 13 Dec 2026 21:43 WAT: duplicate of three_odds (same Tier 1 calibrated Over 1.5 pool, gates, c_hat ranking, goals-rich priority), named Goal Rush, max 50 legs (maximum, not quota: fewer if pool/gates exhaust), no [3,4) band stop so it accumulates past the 3 odds slip; joint floor removed (impossible at long leg counts), product floor 3.0 kept. Total daily slips +1.",
-   "rank_key": "calibrated_p",
+   "display": "Steady 5",
+   "max_legs": 8,
+   "name": "steady_5",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 5.00 to 9.99 odds, 5 to 8 legs, highest confidence first.",
+   "rank_key": "confidence",
    "source": "accumulate",
    "tier": 1
   },
   {
    "build": {
-    "kind": "top_n",
-    "n": 5,
+    "cap": 12,
+    "ceiling": 20,
+    "exclude_thin_data": true,
+    "kind": "accumulate",
+    "min_legs": 8,
     "pool": "eligible",
-    "shortfall_when_short": true
+    "rename_achieved": true,
+    "target": 10
    },
-   "display": "Top 5",
-   "max_legs": 5,
-   "name": "top_5",
-   "note": "Top 5 legs of the day by calibrated edge, any family, one leg per fixture, supported only. NEW, provisional trial (Phase 4 adopted slip list, Peter 10 Dec 2026 19:50 WAT). Exactly 5 legs when 5 eligible legs exist; ships short with a reason when fewer, never pads. Trial rule (recorded, not a timer): 14 scored days; keep if it wins as a slip at least twice in that window, or its legs hit at least 75%; retire otherwise. The verdict comes at the weekly review.",
-   "phase4_only": true,
+   "display": "Bold 10",
+   "max_legs": 12,
+   "name": "bold_10",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 10 to 19.99 odds, 8 to 12 legs.",
    "rank_key": "edge",
-   "source": "top_n",
-   "tier": 5
-  },
-  {
-   "build": {
-    "cap": 40,
-    "ceiling": 200,
-    "floor": 100,
-    "kind": "first_reach",
-    "source_slip": "lottery_ticket"
-   },
-   "display": "100 odds",
-   "max_legs": 40,
-   "name": "hundred_odds",
-   "note": "Legs from the Tier 4 lottery ticket's legs (now the top 40 best legs overall, issue #7), in story-conviction order (data tier, story strength, stats chance, edge -- D-23), until combined odds first reach ~100 (band 80-125). Hard cap 40 legs. Supported only. BAND (Peter 11 Dec 2026): [100,133.3) floor 100 ceiling target*4/3 exclusive. Leading-digit band (Peter 11 Dec 13:45 WAT): ceiling is the next leading digit, exclusive.",
-   "rank_key": "story_conviction",
-   "source": "first_reach",
+   "source": "accumulate",
    "tier": 2
   },
   {
    "build": {
-    "base_slips": [
-     "three_odds",
-     "hundred_odds"
-    ],
-    "cap": 40,
-    "ceiling": 2000,
-    "floor": 1000,
-    "kind": "composite_first_reach",
-    "rest_pool": "tier5_union"
+    "cap": 16,
+    "ceiling": 50,
+    "exclude_thin_data": true,
+    "kind": "accumulate",
+    "min_legs": 10,
+    "pool": "eligible",
+    "rename_achieved": true,
+    "target": 20
    },
-   "display": "1000 odds",
-   "max_legs": 40,
-   "name": "thousand_odds",
-   "note": "Composite: the legs of the 3-odds slip + the legs of the 100-odds slip + the rest selected from the top best of the Tier 5 pools combined, deduplicated by eventId+market, added in story-conviction order (D-23) until combined odds first reach ~1,000 (band 800-1,250). Hard cap 40 legs. All legs supported only. BAND (Peter 11 Dec 2026): [1000,1333.3). Leading-digit band (Peter 11 Dec 13:45 WAT): ceiling is the next leading digit, exclusive.",
-   "rank_key": "story_conviction",
-   "source": "composite",
+   "display": "Bold 20",
+   "max_legs": 16,
+   "name": "bold_20",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 20 to 49.99 odds, 10 to 16 legs.",
+   "rank_key": "edge",
+   "source": "accumulate",
+   "tier": 2
+  },
+  {
+   "build": {
+    "cap": 20,
+    "ceiling": 100,
+    "exclude_thin_data": true,
+    "kind": "accumulate",
+    "min_legs": 14,
+    "pool": "eligible",
+    "rename_achieved": true,
+    "target": 50
+   },
+   "display": "Long 50",
+   "max_legs": 20,
+   "name": "long_50",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 50 to 99.99 odds, 14 to 20 legs, long shot.",
+   "rank_key": "edge",
+   "source": "accumulate",
    "tier": 3
   },
   {
    "build": {
-    "kind": "top_n",
-    "n": 40,
-    "pool": "eligible",
-    "quota": true
-   },
-   "display": "Lottery ticket",
-   "max_legs": 40,
-   "name": "lottery_ticket",
-   "note": "40 legs, the top 40 best legs of the day OVERALL by calibrated edge (Phase 4 adopted slip list, 10 Dec 2026; combined score while the Phase 4 flag is OFF) (any market family — the goals-only restriction is removed 7 Dec 2026, Peter's slip-structure model, issue #7), pooled from all analysed fixtures. No weak or unsupported leg allowed in. 40 is a QUOTA: fill to exactly 40 from the eligible pool. If fewer than 40 eligible legs exist, supported-only wins — the ticket books short and reports it, never pads with a weak leg.",
-   "rank_key": "edge",
-   "rank_key_legacy": "combined_score",
-   "source": "top_n",
-   "tier": 4
-  },
-  {
-   "build": {
-    "cap": 40,
-    "ceiling": 30000,
+    "cap": 30,
+    "ceiling": null,
+    "exclude_thin_data": true,
     "kind": "accumulate",
+    "min_legs": 18,
     "pool": "eligible",
-    "target": 20000
+    "rename_achieved": true,
+    "target": 100
    },
-   "display": "20,000 odds",
-   "max_legs": 40,
-   "name": "twenty_thousand_odds",
-   "note": "Accumulate the top eligible legs by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) until combined odds first reach 20,000 (7 Dec 2026, Peter's slip-structure model, issue #8) — the old fixed pool union (Strongest 5 + Top 3 + Best value 5 + Top 10 singles, max 23 legs) is retired. Cap 40 legs; if the pool exhausts first the slip books short and reports it, never pads. Supported only. The four pools still exist in global.pools: they feed the dashboard Strongest 5 table, not this slip. BAND (Peter 11 Dec 2026): [20000,26666.7) ceiling exclusive, never exceeded. Leading-digit band (Peter 11 Dec 13:45 WAT): ceiling is the next leading digit, exclusive.",
+   "display": "Long 100+",
+   "max_legs": 30,
+   "name": "long_100",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. 100 plus odds, 18 to 30 legs, labelled long shot. Folds in the retired 1000 and 20,000 odds slips.",
    "rank_key": "edge",
-   "rank_key_legacy": "combined_score",
    "source": "accumulate",
-   "tier": 5
+   "tier": 3
   },
   {
    "build": {
+    "best_line_families": [
+     "totals",
+     "team_totals",
+     "btts",
+     "goal_bounds"
+    ],
+    "exclude_thin_data": true,
+    "family": "goals",
+    "family_filter_best_lines": true,
     "kind": "top_n",
-    "n": 10,
-    "pool": "eligible"
+    "n": 8,
+    "pool": "eligible",
+    "rename_short": true,
+    "shortfall_when_short": true
    },
-   "display": "Defensible 10",
-   "max_legs": 10,
-   "name": "defensible_10",
-   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) across all market families, supported only, cap 10.",
+   "display": "Goal Rush",
+   "max_legs": 8,
+   "name": "goal_rush",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Goals markets only: Over and GG-Yes, 8 legs, goals-rich leagues first.",
    "rank_key": "edge",
-   "rank_key_legacy": "combined_score",
    "source": "top_n",
    "tier": 5
   },
   {
    "build": {
     "best_line_families": [
-     "1x2",
-     "draw_no_bet",
-     "double_chance"
+     "corners"
     ],
-    "family": "match_result",
+    "exclude_thin_data": true,
+    "family": "corners",
     "kind": "top_n",
     "n": 10,
-    "pool": "eligible"
+    "pool": "eligible",
+    "rename_short": true,
+    "shortfall_when_short": true
    },
-   "display": "Match result 10",
+   "display": "Corners 10",
    "max_legs": 10,
-   "name": "match_result_10",
-   "note": "Top 10 from the match-result family (1X2, DNB, Double Chance), ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10.",
+   "name": "corners_10",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Top 10 from the corners family, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. Provisional: verdict after Phase 2 lands + 7 scored days; retire if the pool stays under 3 legs. The verdict comes at the weekly review.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
@@ -197,15 +186,19 @@
      "both_halves",
      "second_half_goals"
     ],
-    "family": "halves",
+    "exclude_thin_data": true,
+    "family": "halves_goals",
+    "family_filter_best_lines": true,
     "kind": "top_n",
     "n": 10,
-    "pool": "eligible"
+    "pool": "eligible",
+    "rename_short": true,
+    "shortfall_when_short": true
    },
    "display": "Halves 10",
    "max_legs": 10,
    "name": "halves_10",
-   "note": "Top 10 from the halves family including win either half, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10.",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Top 10 from the halves family including win either half, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. First and second half goals only.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
@@ -213,22 +206,75 @@
   },
   {
    "build": {
-    "best_line_families": [
-     "corners"
-    ],
-    "family": "corners",
+    "exclude_thin_data": true,
     "kind": "top_n",
-    "n": 10,
-    "pool": "eligible"
+    "n": 6,
+    "pool": "eligible",
+    "rename_short": true,
+    "shortfall_when_short": true
    },
-   "display": "Corners 10",
-   "max_legs": 10,
-   "name": "corners_10",
-   "note": "Top 10 from the corners family, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. Provisional: verdict after Phase 2 lands + 7 scored days; retire if the pool stays under 3 legs. The verdict comes at the weekly review.",
+   "display": "Value Picks",
+   "max_legs": 6,
+   "name": "value_picks",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Best value edge first, any story market, 6 legs, edge printed per leg.",
+   "rank_key": "edge",
+   "source": "top_n",
+   "tier": 5
+  },
+  {
+   "build": {
+    "exclude_thin_data": true,
+    "kind": "top_n",
+    "n": 3,
+    "pool": "eligible",
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "Banker Treble",
+   "max_legs": 3,
+   "name": "banker_treble",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Three highest confidence legs only, any odds, joint chance printed. Replaces Top 5.",
+   "rank_key": "confidence",
+   "source": "top_n",
+   "tier": 5
+  },
+  {
+   "build": {
+    "best_line_families": [
+     "clean_sheet"
+    ],
+    "exclude_thin_data": true,
+    "family": "clean_sheet",
+    "family_filter_best_lines": true,
+    "kind": "top_n",
+    "n": 5,
+    "pool": "eligible",
+    "rename_short": true,
+    "shortfall_when_short": true
+   },
+   "display": "Clean Sheet",
+   "max_legs": 5,
+   "name": "clean_sheet",
+   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Clean sheet and win to nil only when the story supports it, 5 legs, GG-No still banned. Ships short or empty honest.",
+   "rank_key": "edge",
+   "source": "top_n",
+   "tier": 5
+  },
+  {
+   "build": {
+    "kind": "top_n",
+    "n": 40,
+    "pool": "eligible",
+    "quota": true
+   },
+   "display": "Lottery ticket",
+   "max_legs": 40,
+   "name": "lottery_ticket",
+   "note": "40 legs, the top 40 best legs of the day OVERALL by calibrated edge (Phase 4 adopted slip list, 10 Dec 2026; combined score while the Phase 4 flag is OFF) (any market family \u2014 the goals-only restriction is removed 7 Dec 2026, Peter's slip-structure model, issue #7), pooled from all analysed fixtures. No weak or unsupported leg allowed in. 40 is a QUOTA: fill to exactly 40 from the eligible pool. If fewer than 40 eligible legs exist, supported-only wins \u2014 the ticket books short and reports it, never pads with a weak leg.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
-   "tier": 5
+   "tier": 4
   },
   {
    "build": {
@@ -240,9 +286,10 @@
    "display": "xG 10",
    "max_legs": 10,
    "name": "xg_10",
-   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) among legs whose fixture carries xG data (any source — PREV_XG, Football Charts, APWin), supported only, cap 10. Books short, never pads: the xG pool is small until the fetchers land (the analysis must write verdict[\"xg\"] — issue #2 — or the slip builds empty). Peter-ordered 5 Dec 2026, issue #12. Provisional: verdict after the xG wires land + 7 scored days; retire if its legs duplicate Defensible 10's legs or it keeps failing to book. The verdict comes at the weekly review.",
+   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) among legs whose fixture carries xG data (any source \u2014 PREV_XG, Football Charts, APWin), supported only, cap 10. Books short, never pads: the xG pool is small until the fetchers land (the analysis must write verdict[\"xg\"] \u2014 issue #2 \u2014 or the slip builds empty). Peter-ordered 5 Dec 2026, issue #12. Provisional: verdict after the xG wires land + 7 scored days; retire if its legs duplicate Defensible 10's legs or it keeps failing to book. The verdict comes at the weekly review.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
+   "shadow": true,
    "source": "top_n",
    "tier": 5
   },
@@ -255,9 +302,10 @@
    "display": "NONSENIOR",
    "max_legs": 40,
    "name": "nonsenior",
-   "note": "D-17 (Peter, 10 Dec 2026): junior / reserve / youth / women's fixtures get their own slip instead of mixing into the senior slips or being dropped silently. Top 40 non-senior eligible legs by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) (cap 40, a ceiling never a quota — books short, never pads). Women's senior internationals with Data >= 40 stay senior-eligible (OD2) and are NOT on this slip. Early-pass non-senior legs are booked by the early pass on its own NONSENIOR slip, never re-booked here. Tier 6, not Tier 5: its legs never enter the thousand_odds composite rest pool (the Tier 5 union).",
+   "note": "D-17 (Peter, 10 Dec 2026): junior / reserve / youth / women's fixtures get their own slip instead of mixing into the senior slips or being dropped silently. Top 40 non-senior eligible legs by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) (cap 40, a ceiling never a quota \u2014 books short, never pads). Women's senior internationals with Data >= 40 stay senior-eligible (OD2) and are NOT on this slip. Early-pass non-senior legs are booked by the early pass on its own NONSENIOR slip, never re-booked here. Tier 6, not Tier 5: its legs never enter the thousand_odds composite rest pool (the Tier 5 union).",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
+   "shadow": true,
    "source": "top_n",
    "tier": 6
   },
@@ -272,7 +320,7 @@
    "max_legs": 40,
    "name": "overnight",
    "never_rebook": true,
-   "note": "The early-pass slip for the 00:00-06:00 fixtures, supported only, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF). Uncapped (Phase 4 adopted slip list, 10 Dec 2026): all supported early selections, n=40 (the pipeline ceiling), never re-booked — already booked by the 22:00 early pass. The main board carries the early-pass slip verbatim from early_slips.json (F-260, 10 Dec 2026). When its pool is empty, the slip is skipped, not booked and not re-coded. (The old n=6 is kept as n_legacy for the flag-OFF build.) The delivered Overnight code lives in early_codes.json / the booking journal.",
+   "note": "The early-pass slip for the 00:00-06:00 fixtures, supported only, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF). Uncapped (Phase 4 adopted slip list, 10 Dec 2026): all supported early selections, n=40 (the pipeline ceiling), never re-booked \u2014 already booked by the 22:00 early pass. The main board carries the early-pass slip verbatim from early_slips.json (F-260, 10 Dec 2026). When its pool is empty, the slip is skipped, not booked and not re-coded. (The old n=6 is kept as n_legacy for the flag-OFF build.) The delivered Overnight code lives in early_codes.json / the booking journal.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "early_pass",
@@ -281,38 +329,59 @@
  ],
  "global": {
   "board_order": [
-   "three_odds",
+   "steady_2",
+   "steady_5",
+   "bold_10",
+   "bold_20",
+   "long_50",
+   "long_100",
    "goal_rush",
-   "top_5",
-   "hundred_odds",
-   "thousand_odds",
-   "lottery_ticket",
-   "twenty_thousand_odds",
-   "defensible_10",
-   "match_result_10",
-   "halves_10",
    "corners_10",
+   "halves_10",
+   "value_picks",
+   "banker_treble",
+   "clean_sheet",
+   "lottery_ticket",
    "xg_10",
    "nonsenior",
    "overnight"
   ],
   "build_order": [
-   "three_odds",
+   "banker_treble",
+   "value_picks",
+   "steady_2",
+   "steady_5",
    "goal_rush",
-   "top_5",
-   "twenty_thousand_odds",
-   "defensible_10",
-   "match_result_10",
-   "halves_10",
    "corners_10",
+   "halves_10",
+   "clean_sheet",
+   "bold_10",
+   "bold_20",
+   "long_50",
+   "long_100",
    "xg_10",
    "nonsenior",
    "overnight",
-   "lottery_ticket",
-   "hundred_odds",
-   "thousand_odds"
+   "lottery_ticket"
   ],
-  "build_order_note": "Tier 1 (three_odds) first, then Top 5 with the Tier 5 pools + Tier 4 ticket, then Tier 2 from Tier 4, then Tier 3 from Tier 1 + Tier 2 + Tier 5. Tier 1 builds first so Tier 3, which needs its built legs, always sees them. NONSENIOR (tier 6) builds with the Tier 5 group. Top 5 (tier 5) builds with the Tier 5 group, so its legs enter the thousand_odds composite rest pool like every other Tier 5 slip.",
+  "build_order_note": "Strategy slips 17 Dec 2026: small slips first (Banker Treble, Value Picks, Steady bands), then strategy pools, then Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips is applied after the build, smallest slips keep their legs first.",
+  "combined_odds_cap": {
+   "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10); band slips, Lottery and shadow/early slips exempt",
+   "cap": 1000.0,
+   "exempt": [
+    "lottery_ticket",
+    "steady_2",
+    "steady_5",
+    "bold_10",
+    "bold_20",
+    "long_50",
+    "long_100",
+    "nonsenior",
+    "overnight"
+   ],
+   "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery stays 40-leg wild and labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382 \u2014 not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name.",
+   "rule": "drop lowest-ranked legs until combined odds <= cap; never drop below 1 leg; counted in slip notes"
+  },
   "dashboard": {
    "note": "Dashboard table only (not a slip): the regen driver writes the four pool lists (strongest_5, top_3, best_value_5, top_10_singles) into the regen verdicts file after the verifier step, so this key resolves. If the key is absent, build_report.py falls back to the top 5 SELECTION verdicts by combined score (NE14 fail-safe).",
    "strongest_table_board_key": "strongest_5"
@@ -350,6 +419,19 @@
    ]
   },
   "families": {
+   "clean_sheet": {
+    "clauses": [
+     {
+      "market_contains": "Clean Sheet",
+      "outcome_exact": "Yes"
+     },
+     {
+      "market_contains": "Win to Nil",
+      "outcome_exact": "Yes"
+     }
+    ],
+    "note": "Clean sheet and win to nil, Yes side only. GG-No stays banned."
+   },
    "corners": {
     "clauses": [
      {
@@ -401,7 +483,7 @@
       "market_contains": "& Over"
      }
     ],
-    "note": "The Goals family — totals Over, BTTS, team totals, goal bounds, both-halves goals, result-and-totals goals legs."
+    "note": "The Goals family \u2014 totals Over, BTTS, team totals, goal bounds, both-halves goals, result-and-totals goals legs."
    },
    "halves": {
     "clauses": [
@@ -422,6 +504,31 @@
     ],
     "note": "Halves family, including win either half. Half totals count as halves (they are half-level markets) as well as goals."
    },
+   "halves_goals": {
+    "clauses": [
+     {
+      "market_exact": [
+       "1st Half - Over/Under",
+       "2nd Half - Total"
+      ],
+      "outcome_startswith": "Over"
+     },
+     {
+      "market_exact": [
+       "1st Half - Home O/U",
+       "1st Half - Away O/U",
+       "2nd Half - Home Team Total",
+       "2nd Half - Away Team Total"
+      ],
+      "outcome_startswith": "Over"
+     },
+     {
+      "market_contains": "Both Halves Over",
+      "outcome_exact": "Yes"
+     }
+    ],
+    "note": "First and second half goals, Over side only."
+   },
    "match_result": {
     "clauses": [
      {
@@ -439,7 +546,32 @@
    },
    "note": "Families are VIEWS, not a partition: a leg may belong to more than one family (e.g. '1st Half - Over/Under' is both goals and halves; 'Both Halves Under X.5' outcome No is both goals and halves). Family membership is judged on the FINAL (post-swap) market + outcome. Each clause is AND within itself; clauses are OR. Judgement calls are documented in README.md."
   },
-  "max_legs_note": "40 is a ceiling, never a quota — except the Tier 4 lottery ticket, whose 40 is a QUOTA (fill to exactly 40 from the eligible pool; book short, never pad, when the pool is smaller).",
+  "family_cap": 0.35,
+  "family_cap_note": "15 Dec 2026 audit slice 3: post-backfill gate caps any market family at 35% of a general slip (definition slips exempt) and handicap families combined at 35% of every slip; band ceilings and shortfall notes enforced on the final booked composition.",
+  "goals_rich": {
+   "enabled": true,
+   "kill_switch": false,
+   "max_per_league": 2,
+   "note": "17 Dec 2026: goals-rich priority on Goal Rush only (goals markets, 8 legs). Registry measured from settled history sample>=100. Kill switch restores prior ranking.",
+   "promoted_categories": [
+    "goal_rush"
+   ],
+   "promotion": {
+    "backtest_required": true,
+    "peter_decision_required": true,
+    "shadow_scored_days": 14
+   },
+   "registry": "league_goals_registry.json",
+   "shadow": false,
+   "weights": {
+    "goal_rush": {
+     "A": 1.5,
+     "B": 0.75
+    }
+   }
+  },
+  "handicap_cap": 0.35,
+  "max_legs_note": "40 is a ceiling, never a quota \u2014 except the Tier 4 lottery ticket, whose 40 is a QUOTA (fill to exactly 40 from the eligible pool; book short, never pad, when the pool is smaller).",
   "max_legs_per_slip": 50,
   "over_1_5": {
    "market_exact": [
@@ -447,6 +579,10 @@
    ],
    "note": "Tier 1 'Over 1.5 goals only': the match Over/Under market, outcome Over 1.5. 'Over/Under - Early Goals' is excluded (early-goals market, not match goals) and half totals are excluded (not match Over 1.5). Judgement call, documented in README.md.",
    "outcome_exact": "Over 1.5"
+  },
+  "overlap_cap": {
+   "cap": 3,
+   "note": "Same exact leg in at most 3 clean slips (17 Dec 2026). Lottery and the carried Overnight record are exempt and do not count. Smallest slips keep legs first; larger slips ship short with the reason, never padded."
   },
   "pools": {
    "best_value_5": {
@@ -472,52 +608,7 @@
    }
   },
   "site_max_legs": 50,
-  "site_max_note": "Bookie cannot load more than 50 legs on a slip (load-time cap, not creation-time). Any slip over 50 legs is split into sequential parts of <=50 legs at booking time. No approved slip exceeds 40 legs, so the site cap never bites; split_for_site_cap() is kept for safety.",
-  "combined_odds_cap": {
-   "cap": 1000.0,
-   "applies_to": "top_n 10-leg/5-leg categories without quota and without an explicit odds band (defensible_10, match_result_10, halves_10, corners_10, xg_10, top_5); 40-leg accumulator slips (lottery, nonsenior, overnight) and band slips exempt",
-   "exempt": [
-    "lottery_ticket",
-    "three_odds",
-    "hundred_odds",
-    "thousand_odds",
-    "twenty_thousand_odds",
-    "nonsenior",
-    "overnight"
-   ],
-   "rule": "drop lowest-ranked legs until combined odds <= cap; never drop below 1 leg; counted in slip notes",
-   "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery stays 40-leg wild and labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382 — not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name."
-  },
-  "goals_rich": {
-   "enabled": true,
-   "shadow": false,
-   "kill_switch": false,
-   "note": "Peter 13 Dec 2026 active on three_odds/goal_rush, top_5 shadow; Peter 15 Dec 2026 priority-first: Tier A, Tier B/measured-rich, measured-ok/strong, unmeasured fill, measured-low excluded unless strong or pool <3. Registry measured from settled history sample>=100. Kill switch restores prior ranking.",
-   "weights": {
-    "three_odds": {
-     "A": 1.5,
-     "B": 0.75
-    },
-    "top_5": {
-     "A": 1.0,
-     "B": 0.5
-    }
-   },
-   "max_per_league": 2,
-   "registry": "league_goals_registry.json",
-   "promotion": {
-    "backtest_required": true,
-    "shadow_scored_days": 14,
-    "peter_decision_required": true
-   },
-   "promoted_categories": [
-    "three_odds",
-    "goal_rush"
-   ]
-  },
-  "family_cap": 0.35,
-  "handicap_cap": 0.35,
-  "family_cap_note": "15 Dec 2026 audit slice 3: post-backfill gate caps any market family at 35% of a general slip (definition slips exempt) and handicap families combined at 35% of every slip; band ceilings and shortfall notes enforced on the final booked composition."
+  "site_max_note": "Bookie cannot load more than 50 legs on a slip (load-time cap, not creation-time). Any slip over 50 legs is split into sequential parts of <=50 legs at booking time. No approved slip exceeds 40 legs, so the site cap never bites; split_for_site_cap() is kept for safety."
  },
  "retired": [
   "strongest_5",
@@ -539,8 +630,15 @@
   "morning",
   "afternoon",
   "night",
-  "high_odds_acca"
+  "high_odds_acca",
+  "three_odds",
+  "top_5",
+  "hundred_odds",
+  "thousand_odds",
+  "twenty_thousand_odds",
+  "defensible_10",
+  "match_result_10"
  ],
- "source": "GOAT Neural Engine 14-slip structure: 10 slips approved by Peter 2 Dec 2026 ~08:47 WAT ('Yes, build it as defined'); the 11th, xg_10, Peter-ordered 5 Dec 2026 (issue #12); the 12th, nonsenior, D-17 Peter-approved 10 Dec 2026 (non-senior fixtures get their own slip instead of mixing into the senior slips); the 13th, top_5, Phase 4 adopted slip list 10 Dec 2026 (Peter, 19:50 WAT: calibrated edge for top-N slips, story conviction for odds-target slips); the 14th, goal_rush, Peter 13 Dec 2026 21:43 WAT (the three_odds duplicate: same Tier 1 calibrated Over 1.5 pool and ranking, max 50 legs, no [3,4) band stop; not phase4_only, so the Phase 4 flag OFF builds 13 slips with only top_5 dropped). Replaces the 13-slip structure (slips_config 2.5). Replaces plan section 14's 22 categories (superseded 2 Dec 2026). This file is the ONLY place slip construction parameters live: tiers, caps, bands, the Tier 4 quota rule, family definitions, eligibility thresholds, pools, build order and board order. slip_builder.py reads this file and nothing else for slip definitions — no category lists, market lists, caps or bands are hardcoded in the builder.",
- "version": "slips_config 2.6 (C-plus F-350)"
+ "source": "Strategy slips Option B approved for build 17 Dec 2026: 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. Retired: three_odds, top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe.",
+ "version": "slips_config 3.0 (strategy slips, 17 Dec 2026)"
 }

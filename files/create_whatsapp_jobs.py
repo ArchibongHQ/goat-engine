@@ -225,16 +225,11 @@ def counts(run_dir):
         raise ValueError("verdicts.json has no verdicts list")
     n_sel = sum(1 for v in verdicts
                 if isinstance(v, dict) and v.get("verdict") == "SELECTION")
-    n_fixtures = len(verdicts)
-    fixtures_path = os.path.join(run_dir, "fixtures.json")
-    if os.path.exists(fixtures_path):
-        try:
-            fx = load_json(fixtures_path)
-            if isinstance(fx, list):
-                n_fixtures = len(fx)
-        except ValueError:
-            pass
-    return n_fixtures, n_sel, len(verdicts) - n_sel
+    # Fixtures = analysed fixtures (verdicts). fixtures.json is the
+    # wider inventory and includes fixtures never analysed (17 Dec
+    # 2026: inventory 87, analysed 83); using it printed a count
+    # that did not add up with selections plus no-bets.
+    return len(verdicts), n_sel, len(verdicts) - n_sel
 
 
 def day_label(date_str):

@@ -144,8 +144,8 @@
       "id": "slip-build",
       "rule": "Plan \u00a714",
       "stage": "C. Slips & booking",
-      "title": "Slip construction: 14 categories, max 50 legs each (Goal Rush; others per config), one leg per match, ranked by combined score (3 odds by c_hat); no Agree/Modify slips, no All-selections slip",
-      "verify": "slips.json: leg counts <=50, unique eventIds per slip, categories match the approved 14 (3 odds, Goal Rush, Top 5, 100 odds, 1000 odds, Lottery ticket, 20,000 odds, Defensible 10, Match result 10, Halves 10, Corners 10, xG 10, NONSENIOR, Overnight), legs ranked by combined score (3 odds by c_hat \u2014 carried as the leg's confidence field), no banned category names."
+      "title": "Slip construction: 16 categories (12 strategy slips plus Lottery, xG 10 and NONSENIOR shadow, Overnight), max 50 legs each, one leg per match, clean floor -21.8 percent, thin excluded from clean slips, overlap cap 3; no Agree/Modify slips, no All-selections slip",
+      "verify": "slips.json: leg counts <=50, unique eventIds per slip, categories match the approved 16 (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+, Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet, Lottery ticket, xG 10, NONSENIOR, Overnight), legs ranked by the category rank key in slips_config.json, short slips renamed to achieved odds or leg count, no banned category names."
     },
     {
       "blocking": false,

@@ -100,6 +100,11 @@ BOOKING_KEYS = {
     "Corners 10": "corners_10",
     "xG 10": "xg_10",
     "Overnight": "overnight",
+    "Steady 2": "steady_2", "Steady 5": "steady_5",
+    "Bold 10": "bold_10", "Bold 20": "bold_20",
+    "Long 50": "long_50", "Long 100+": "long_100",
+    "Value Picks": "value_picks", "Banker Treble": "banker_treble",
+    "Clean Sheet": "clean_sheet",
 }
 
 
