@@ -92,9 +92,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <div class="card"><h3>Register or sign in</h3>
 <input id="email" type="email" placeholder="Email">
 <input id="password" type="password" placeholder="Password, 8+ characters">
-<label><input id="age18" type="checkbox" style="width:auto"> I am 18 or older</label><br>
-<label><input id="termsAccept" type="checkbox" style="width:auto"> I accept the draft Terms, including beta chat logging, no refunds credit only, worldwide except blocked list</label><br>
-<label><input id="privacyAccept" type="checkbox" style="width:auto"> I accept the draft Privacy Notice, 2 year retention</label><br>
+<label><input id="legalAccept" type="checkbox" style="width:auto"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention. Social login is enforced in production; no KYC at all.</label><br>
 <button onclick="register()">Register</button> <button onclick="login()">Sign in</button> <button onclick="me()">My entitlement</button>
 <pre id="accountOut"></pre></div>
 <div class="card"><h3>Subscribe (Paystack test mode when keys are wired)</h3>
@@ -131,7 +129,7 @@ async function earn(){const r=await api('/api/rewards/earn',{method:'POST',heade
 $('earnOut').textContent=JSON.stringify(r.body,null,2)}
 let token=localStorage.getItem('goatToken')||'';
 const authHeaders=()=>({'content-type':'application/json',authorization:'Bearer '+token});
-async function register(){const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('age18').checked,legalVersion:($('termsAccept').checked&&$('privacyAccept').checked)?'2026-12-draft':undefined})});
+async function register(){const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('legalAccept').checked,legalVersion:$('legalAccept').checked?'2026-12-draft':undefined})});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
 async function login(){const r=await api('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}

@@ -152,10 +152,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
+        if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = auth.register(body); if (r.ok) { try { await vendors.email.send({ to: r.user.email, subject: 'Welcome to GOAT AI', text: 'Your local beta account is ready.' }); } catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); } } return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
+        if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = auth.login(body); return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
       }
