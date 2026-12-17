@@ -150,6 +150,13 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   bookmaker call. Code and odds are as supplied and labelled not
   verified on the card. The home page form shares the file where
   the browser supports it and downloads it where it does not.
+- Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
+  `GET /api/bookmakers/coverage` list every route with convert,
+  book, view and track flags that match the wiring today, plus
+  the markets that carry over per route, read from the same
+  mapping table conversion uses. Only 1x2 carries today. No
+  route is live proven, Betway is by link, and the proven
+  wording stays 8 bookies plus Betway by link.
 - Free Trial conversion preview (Q19): double opt-in
   (`/api/trial/preview/opt-in`, `/confirm`), then one preview at
   `POST /api/trial/conversion-preview`. Per-leg report, no code

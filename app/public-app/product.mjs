@@ -50,6 +50,61 @@ export function cancelPage() {
     + '<p><a href="/api/billing/cancel-info">Cancellation details</a></p>');
 }
 
+// CP-15 and CP-16: what each listed route can really do today.
+// Flags follow the wiring, not the wish. Adapter targets run the
+// local conversion shape only, so book, view and track stay false
+// and no code is minted. Betway is by link. A market carries only
+// when the mapping table holds a row for it; every other market
+// family stays behind until a row and a pair fixture prove it.
+export const MARKETS_STAY = Object.freeze(['over-under', 'btts',
+  'double-chance', 'draw-no-bet', 'asian-handicap', 'corners',
+  'cards', 'team-goals', 'half-goals']);
+
+export function bookmakerCoverage(mappingTable) {
+  const carryFor = (name) => [...mappingTable.index.values()]
+    .filter((e) => e.targetBookmaker === name && e.equivalence !== 'none')
+    .map((e) => e.sourceMarket);
+  const bookmakers = FANOUT_TARGETS.map((name) => {
+    if (name === 'SportyBet') {
+      return { name, role: 'source', codeMinted: false,
+        flags: { convert: 'source', book: true, view: true, track: false },
+        marketsCarry: [], marketsStay: [],
+        note: 'Source bookmaker. Daily board slips book and view here.' };
+    }
+    if (name === 'Betway') {
+      return { name, role: 'link-only', codeMinted: false,
+        flags: { convert: 'link-only', book: false, view: false, track: false },
+        marketsCarry: [], marketsStay: [...MARKETS_STAY],
+        note: 'Betway is by link. No conversion runs to Betway here.' };
+    }
+    const marketsCarry = carryFor(name);
+    return { name, role: 'conversion-target', codeMinted: false,
+      flags: { convert: 'local-shape', book: false, view: false, track: false },
+      marketsCarry,
+      marketsStay: MARKETS_STAY.filter((m) => !marketsCarry.includes(m)),
+      note: 'Local conversion shape only. No live bookmaker call, no code minted.' };
+  });
+  return { ok: true, sourceBookmaker: 'SportyBet', bookmakers,
+    counts: { listed: bookmakers.length, liveProvenRoutes: 0 },
+    label: `Proven wording: ${PROVEN_WORDING}. The list shows what works today. `
+      + 'No route is live proven yet, so no count above the proven wording is claimed. '
+      + 'Betway is by link.' };
+}
+
+export function bookmakersPage(mappingTable) {
+  const c = bookmakerCoverage(mappingTable);
+  const rows = c.bookmakers.map((b) => '<li><strong>' + esc(b.name) + '</strong>: '
+    + esc(b.flags.convert)
+    + (b.marketsCarry.length ? '. Markets that carry: ' + esc(b.marketsCarry.join(', ')) : '')
+    + '. ' + esc(b.note) + '</li>').join('');
+  return page('Supported bookmakers', '<h1>Supported bookmakers</h1>'
+    + '<p>' + esc(c.label) + '</p><ul>' + rows + '</ul>'
+    + '<p>Markets not named as carrying stay behind. A market joins the carry list '
+    + 'only when its mapping and pair test prove it.</p>'
+    + '<p><a href="/api/bookmakers/coverage">Coverage data</a></p>'
+    + '<p>18+ only. Analysis only, no profit promise.</p>');
+}
+
 export function liveScoresPage() {
   return page('Live scores', '<h1>Live scores</h1>'
     + '<p>Live scores come from AI search on day one. That is not a licensed live feed, '
@@ -298,6 +353,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     },
     // Promise 24: wall health from canary records only. None run
     // locally, so every direction reads unknown, never healthy.
+    bookmakerCoverage() { return bookmakerCoverage(mappingTable); },
+    bookmakersPage() { return bookmakersPage(mappingTable); },
     bookmakerWall() {
       const wall = wallHealth(wallService, [], { now: now() });
       return { ok: true, ...wall,

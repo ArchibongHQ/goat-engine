@@ -735,6 +735,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return res.end(png);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
+      // CP-15 and CP-16: supported list with per route flags and
+      // market carry over, read from the same mapping table the
+      // conversion service uses. Public, read only, no user data.
+      if (path === '/api/bookmakers/coverage' && req.method === 'GET') return json(res, 200, product.bookmakerCoverage());
+      if (path === '/bookmakers' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(product.bookmakersPage());
+      }
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'
