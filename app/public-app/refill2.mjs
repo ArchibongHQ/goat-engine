@@ -1,0 +1,155 @@
+// Refill slice 2, 17 Dec 2026. Wires seven BUILT items into the
+// localhost app (8788). Localhost proof only, stays BUILT under the
+// strict DONE rule: refs 76, 77, 97, 124, 134, 163, 184.
+// No spend, no secrets, no vendor call, no invented proof.
+
+// Q56 ref 134. Inline handlers in index.html still need
+// 'unsafe-inline' for script and style. Everything else is locked
+// to this origin: no external script, image, frame, object or form
+// target can be injected. Removing unsafe-inline needs the inline
+// handlers moved to addEventListener, named as the gate left.
+export const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+].join('; ');
+
+// Q17 ref 97. Same words as docs/never-list.md. Status stays
+// unsigned draft until the owner signs; the page says so plainly.
+export const NEVER_LIST = Object.freeze({
+  status: 'draft-unsigned',
+  note: 'Ready to land, unsigned. Signing this wording is the owner step that closes Q17.',
+  revenue: 'Revenue comes from subscriptions and passes only.',
+  never: [
+    'Bookmaker affiliate or referral income, in any form, including commission, revenue share, cost per acquisition, or paid placement.',
+    'Bet placement on behalf of a user.',
+    'Holding user funds, stakes, or bookmaker balances.',
+    'Odds comparison as the primary feature.',
+    'A tipster marketplace, or selling another person picks.',
+    'Custody of bookmaker credentials. Users load their own codes with their own accounts.',
+    'Guaranteed-win, profit, or risk-free claims. Public numbers follow the claims policy.',
+    'Selling personal data.',
+    'Auto-renewing a pass without the user choosing to pay again.',
+    'Padded slips, invented users, or unlabelled example testimonials.',
+  ],
+  merchantDescription: 'A subscription service that analyses football fixtures and converts slip codes between bookmakers. It does not place bets, hold user funds, or earn bookmaker affiliate income.',
+});
+
+// Promise 20 ref 77. Read-only announcements first. No posting, no
+// replies, no invented winners or user counts. Items are service
+// facts a reader can check, dated, newest first.
+export const ANNOUNCEMENTS = Object.freeze([
+  { id: 'ann-2026-12-17-local-beta', date: '2026-12-17', title: 'Local beta build',
+    body: 'The subscriber app is being built and tested on localhost first. Nothing here is a live launch, and no payment is taken on this build.' },
+  { id: 'ann-2026-12-17-honest-board', date: '2026-12-17', title: 'Empty slips stay empty',
+    body: 'Thin slips ship short and are never padded to a quota. A withheld board is fixed at its cause, never shipped by weakening a gate.' },
+  { id: 'ann-2026-12-17-responsible', date: '2026-12-17', title: 'Pause and self-exclude any time',
+    body: 'Pause and self-exclude live in account settings and sign you out everywhere at once. 18+ only. Stake only money you can afford to lose.' },
+]);
+
+// Promise 19 ref 76. Priority queue view for a chat job: lane from
+// the tier delay, position among queued jobs in that lane, ETA from
+// the release time, and a starvation cap. The cap is the promise
+// that no queued job waits past its tier delay plus five minutes
+// without the status saying so; processDue releases on time, so a
+// breach here means paused, cancelled or a defect, named in status.
+export const STARVATION_CAP_MS = 5 * 60 * 1000;
+export function queueView(job, jobs, nowMs) {
+  const lane = job.tier === 'odogwu' ? 'instant' : job.tier === 'obong-owo' ? 'fast' : 'standard';
+  const queued = jobs.filter((j) => j.status === 'queued')
+    .sort((a, b) => a.releaseAt - b.releaseAt || a.enqueuedAt - b.enqueuedAt);
+  const position = job.status === 'queued' ? queued.findIndex((j) => j.id === job.id) + 1 : 0;
+  const etaMs = Math.max(0, job.releaseAt - nowMs);
+  return {
+    lane, position, queuedTotal: queued.length, etaMs,
+    starvationCapMs: STARVATION_CAP_MS,
+    starved: job.status === 'queued' && nowMs > job.releaseAt + STARVATION_CAP_MS,
+  };
+}
+
+// Q86 ref 163. Installable PWA shell. The service worker caches
+// only the shell and public pages. API, auth, payment, chat and
+// dashboard traffic is network only, so no private or money data
+// is ever stored by the worker. Offline last report stays the
+// saved shell with an honest offline note; device proof is gated.
+export const MANIFEST = Object.freeze({
+  name: 'Defter', short_name: 'Defter', start_url: '/', scope: '/',
+  display: 'standalone', background_color: '#060a07', theme_color: '#060a07',
+  description: 'Football analysis, honest slips, 18+ only.',
+  icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+});
+export const ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#060a07"/><text x="50" y="68" font-size="58" text-anchor="middle" fill="#ffffff" font-family="system-ui">D</text><circle cx="74" cy="26" r="8" fill="#2E96FF"/></svg>';
+export const SERVICE_WORKER = `
+const CACHE = 'defter-shell-v1';
+const SHELL = ['/', '/pricing', '/community', '/never', '/manifest.webmanifest', '/icon.svg'];
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.pathname.startsWith('/api/')) return; // network only: private and money data never cached
+  e.respondWith(fetch(e.request).then((r) => {
+    if (r.ok && SHELL.includes(url.pathname)) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(url.pathname, copy)); }
+    return r;
+  }).catch(() => caches.match(url.pathname).then((hit) => hit || caches.match('/'))));
+});
+`.trim();
+
+// Q109 ref 184. OpenAPI 3.1 generated from one route table, served
+// behind auth. The test pins every listed path to a route string in
+// server.mjs, so the catalogue cannot drift into fiction.
+export const ROUTES = Object.freeze([
+  ['GET', '/health', 'public', 'Localhost health'],
+  ['GET', '/api/tiers', 'public', 'Tiers and prices, one source'],
+  ['GET', '/api/help', 'public', 'Help articles and tags'],
+  ['GET', '/api/community/announcements', 'public', 'Read-only announcements'],
+  ['GET', '/api/never-list', 'public', 'Never list, unsigned draft'],
+  ['GET', '/api/openapi.json', 'user', 'This catalogue, auth required'],
+  ['POST', '/api/auth/register', 'public', 'Local register, social login in production'],
+  ['POST', '/api/auth/login', 'public', 'Local login, social login in production'],
+  ['GET', '/api/auth/me', 'user', 'Account, entitlement, trial, founding, referral'],
+  ['GET', '/api/board', 'optional', 'Daily board, tier fenced'],
+  ['POST', '/api/chat', 'user', 'Chat, billing and quota before AI'],
+  ['GET', '/api/chat/status', 'user', 'Chat job status with queue lane, position and ETA'],
+  ['POST', '/api/payments/checkout', 'user', 'Start checkout, legal gate first'],
+  ['GET', '/api/billing/how-it-works', 'public', 'How billing works, no auto-renew'],
+  ['GET', '/api/dashboard/export', 'user', 'Export account data'],
+  ['DELETE', '/api/dashboard/account', 'user', 'Delete account'],
+  ['POST', '/api/support/report-problem', 'user', 'Report a problem with a tag'],
+]);
+export function openApi() {
+  const paths = {};
+  for (const [method, path, auth, summary] of ROUTES) {
+    paths[path] = paths[path] || {};
+    paths[path][method.toLowerCase()] = {
+      summary, 'x-auth': auth,
+      responses: { 200: { description: 'OK' }, 401: { description: 'Auth required where x-auth is user' } },
+    };
+  }
+  return {
+    openapi: '3.1.0',
+    info: { title: 'Defter subscriber app, localhost', version: '0.1.0',
+      description: 'Generated from the route table in app/public-app/refill2.mjs. Localhost proof only.' },
+    paths,
+  };
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export function communityPage() {
+  const items = ANNOUNCEMENTS.map((a) =>
+    `<article><h2>${esc(a.title)}</h2><p><small>${esc(a.date)}</small></p><p>${esc(a.body)}</p></article>`).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Community announcements</title></head><body><main><h1>Announcements</h1><p>Read only. There is no posting here yet, by design: announcements first, discussion later if it earns its place.</p>${items}<p><a href="/">Back to the app</a></p></main></body></html>`;
+}
+export function neverPage() {
+  const items = NEVER_LIST.never.map((n) => `<li>${esc(n)}</li>`).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Never list</title></head><body><main><h1>Never list</h1><p>${esc(NEVER_LIST.note)}</p><p>${esc(NEVER_LIST.revenue)}</p><ol>${items}</ol><p>${esc(NEVER_LIST.merchantDescription)}</p><p><a href="/">Back to the app</a></p></main></body></html>`;
+}

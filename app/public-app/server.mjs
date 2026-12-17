@@ -24,6 +24,7 @@ import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
+import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, openApi, communityPage, neverPage } from './refill2.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -153,16 +154,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     // Security headers on every response. HSTS only in production,
     // where TLS is terminated at the edge; sending it from a plain
     // HTTP localhost would pin a broken scheme in the browser.
+    res.setHeader('content-security-policy', CSP);
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('x-frame-options', 'DENY');
     res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
     res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('cross-origin-opener-policy', 'same-origin');
-    // Q56 CSP on every response. shortcut: 'unsafe-inline' for script
-    // and style while the page is one inline file with onclick
-    // handlers; extract to nonce or hashed assets before deploy, then
-    // drop it. External, object, frame and form targets stay locked.
-    res.setHeader('content-security-policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     if (production) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
@@ -170,6 +167,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/' || path === '/challenge' || path === '/code-hub' || path === '/rewards' || path === '/dashboard' || path === '/board') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
+      }
+      // Refill2: PWA shell (Q86), community read-only (Promise 20),
+      // never list (Q17), OpenAPI behind auth (Q109).
+      if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
+      if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
+      if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
+      if (path === '/community' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(communityPage()); }
+      if (path === '/never' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(neverPage()); }
+      if (path === '/api/community/announcements') {
+        if (req.method !== 'GET') return json(res, 405, { error: 'read_only', note: 'Announcements are read only. No posting here yet.' });
+        return json(res, 200, { announcements: ANNOUNCEMENTS, readOnly: true });
+      }
+      if (path === '/api/never-list' && req.method === 'GET') return json(res, 200, NEVER_LIST);
+      if (path === '/api/openapi.json' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, openApi());
       }
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       // Q31: help articles published from the one support source.
