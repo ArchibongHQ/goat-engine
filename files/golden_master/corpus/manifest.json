@@ -33,8 +33,8 @@
    "sha256": "4b2a4b7b182fb7db4de2db656a0e3265339ed5515809aee3683525e006b98e0a"
   },
   "outputs_frozen/validate_v6_corrected.stdout.txt": {
-   "bytes": 91444,
-   "sha256": "b42061786db1f56fdb60fc96349fbe78053e47e12a19e96826c5b87fef8fc4ac"
+   "bytes": 102651,
+   "sha256": "357ee20c33650695be506679390f5cbc8adb2dc059f5327be437eecb5f5654a0"
   },
   "outputs_frozen/verifier_swaps_2026-12-01.json": {
    "bytes": 685,
@@ -65,20 +65,20 @@
  },
  "gate_code_as_run": {
   "board_gate.py": {
-   "bytes": 92303,
-   "sha256": "947151261aea079760d90a569d874acc1ef532316f9315fc5fc158628fa3fa7a"
+   "bytes": 105147,
+   "sha256": "99424bcef38eec24a3453e39bd0ab88ee74fae1cbb3e50c0fc72c16c5c8de8f2"
   },
   "goat_scoring.py": {
-   "bytes": 104610,
-   "sha256": "caf06ee6a0e45cb6511f28295a30b2996d5564155dfc52aca9d8a37ae4e093b5"
+   "bytes": 105649,
+   "sha256": "de6e79f5ac4b39c753e5cbae7b867537c4b13f10dd0ec2ec0d519fe8e1ab87af"
   },
   "validate_board.py": {
-   "bytes": 74375,
-   "sha256": "f665610dd7debb1065a849e843cdbbb943bc04c4457e7ac66f46b35ba37526a4"
+   "bytes": 82057,
+   "sha256": "1d0aa40a6325f480b034296ebe58412d16bb0b85bd68f449d87da486c1e1972e"
   },
   "verify_board.py": {
-   "bytes": 87218,
-   "sha256": "96482490f648d8859dd087d7e26c06e61c07915474f06d80ee7d872e81ca4f68"
+   "bytes": 88006,
+   "sha256": "7934528f6611884aef9682afb3c613c45a961d33111a467962e08b55b8b6574c"
   }
  },
  "gate_invocation": {
@@ -109,7 +109,7 @@
  },
  "governing_objective": "Accuracy first (Peter, 1 Dec 2026 ~19:39 WAT, Option 1): the most accurate possible assessment of every SportyBet Nigeria fixture; success measured first by hit rate against claimed confidence (calibration), second by closing-line value; EV is a ranking input, never a filter. This master locks behaviour so future changes cannot silently move calibration.",
  "master": "E7 golden master",
- "master_version": "v10",
+ "master_version": "v11",
  "not_pinned": {
   "codes_v6_corrected.json / slips booking codes": "booking artefacts, not gate outputs; the gate never sees them.",
   "football_data/": "excluded from the frozen invocation by design (gismo-only run).",

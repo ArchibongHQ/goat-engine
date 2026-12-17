@@ -185,6 +185,14 @@ class GoneMarketReplacementTest(unittest.TestCase):
 
     def test_regate_rescues_legacy_odds_check_gate_no_bet(self):
         v = _gone_verdict()
+        # Test-change-reason: the gate now stamps kicked_off when
+        # kickoff has passed (17 Dec 2026), and this scenario is a
+        # pre-kickoff rescue. Pin kickoff ahead of the run date so
+        # the calendar cannot turn it into a kicked-off fixture;
+        # assertions unchanged.
+        from datetime import datetime, timedelta, timezone
+        v["kickoff_wat"] = (datetime.now(timezone.utc)
+                            + timedelta(days=1)).isoformat()
         refresh_mod.mark_gone(v)
         self.assertEqual(v["no_bet_reason_code"], "no_markets")
         v["no_bet_reason_code"] = "odds_check_gate"  # legacy record

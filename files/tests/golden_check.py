@@ -272,8 +272,13 @@ def _num(x):
 # A2 moved 2nd-half total Over lines into their own family
 # (second_half_goals), and Excluded lines into
 # excluded_number_of_goals. The old oracle mapped "2H " to halves and
-# had no Excluded branch — that stale copy was the early driver's 9
-# mismatches. Any disagreement with the driver fails the check.
+# had no Excluded branch: that stale copy was the early driver's 9
+# mismatches. Re-synced 16 Dec 2026: Phase 1 (asian_totals,
+# draw_or_btts) and D-27 (clean_sheet, half-scoped team totals and
+# half 1X2/DC) labels were missing here, so the oracle filed those
+# candidates under halves/second_half_goals or no family and the
+# exact-score check reported 12 false mismatches on the early board.
+# Any disagreement with the driver fails the check.
 def oracle_family_of_label(label):
     s = str(label or "")
     if s.startswith("1X2 "):
@@ -286,8 +291,21 @@ def oracle_family_of_label(label):
         return "asian_handicap"
     if s.startswith("BTTS"):
         return "btts"
+    if s.startswith("Asian Total Over "):
+        return "asian_totals"
+    if s.startswith("Draw or BTTS"):
+        return "draw_or_btts"
     if s.startswith("Excluded "):
         return "excluded_number_of_goals"
+    if s.startswith(("Clean Sheet ", "Win To Nil ", "Or Any Clean Sheet ",
+                    "1H Clean Sheet ", "1H Win To Nil ",
+                    "2H Clean Sheet ", "2H Win To Nil ")):
+        return "clean_sheet"
+    if s.startswith(("1H Home Team Total ", "1H Away Team Total ",
+                    "2H Home Team Total ", "2H Away Team Total ")):
+        return "team_totals"
+    if s.startswith(("1H 1X2 ", "2H 1X2 ", "1H DC ")):
+        return "halves"
     if s.startswith(("Home Team Total ", "Away Team Total ")):
         return "team_totals"
     if s.startswith("2H "):

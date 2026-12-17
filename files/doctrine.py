@@ -86,15 +86,24 @@ FAMILY_GROUPS = (
     frozenset({"totals", "asian_totals", "over_under"}),
     frozenset({"team_totals", "home_o_u", "away_o_u"}),
     frozenset({"btts", "both_teams_to_score", "gg_ng"}),
-    # Clean sheet / win to nil express the dominant-side story: the
-    # side that keeps a clean sheet is the side the result/handicap
-    # story backs. Same-side is enforced in story_aligned via the
-    # market name (the Yes outcome carries no side). Not aligned
-    # with goals/BTTS stories: a clean sheet is the opposite shape.
-    frozenset({"clean_sheet", "win_to_nil", "1x2", "double_chance",
-               "draw_no_bet", "ah", "asian_handicap", "handicap",
-               "handicap_3way", "result_handicap"}),
+    frozenset({"clean_sheet", "win_to_nil"}),
 )
+
+# Clean sheet / win to nil express the dominant-side story: the side
+# that keeps a clean sheet is the side the result/handicap story
+# backs, so those two families align with result/handicap families.
+# Same-side is enforced in story_aligned via the market name (the
+# Yes outcome carries no side). Not aligned with goals/BTTS stories:
+# a clean sheet is the opposite shape. This is a pair rule, not a
+# group: 1x2 / double_chance / draw_no_bet do NOT align with a
+# handicap story (or each other) through it -- the group form let a
+# 1X2 candidate pass as story-aligned for a handicap pick and broke
+# argmax story-only (17 Dec 2026 suite triage).
+CLEAN_SHEET_FAMILIES = frozenset({"clean_sheet", "win_to_nil"})
+RESULT_FAMILIES = frozenset({
+    "1x2", "double_chance", "draw_no_bet", "ah", "asian_handicap",
+    "handicap", "handicap_3way", "result_handicap",
+})
 
 LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
 
@@ -165,6 +174,9 @@ def families_aligned(fam_a, fam_b):
     if not fam_a or not fam_b:
         return False
     if fam_a == fam_b:
+        return True
+    if (fam_a in CLEAN_SHEET_FAMILIES and fam_b in RESULT_FAMILIES) or \
+            (fam_b in CLEAN_SHEET_FAMILIES and fam_a in RESULT_FAMILIES):
         return True
     return any(fam_a in g and fam_b in g for g in FAMILY_GROUPS)
 

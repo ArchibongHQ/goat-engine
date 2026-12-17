@@ -339,29 +339,25 @@ class TestSelectFixtureSliceC(unittest.TestCase):
         self.assertEqual(new["mu_total"], live["mu_total"])
         self.assertEqual(new["mu_corners"], live["mu_corners"])
         self.assertEqual(new["goal_diff"], live["goal_diff"])
-        # Kept families agree leg-for-leg (market/line/odds) — except
-        # the H1 Over 0.5 leg, which Amendment A2 cut (1st Half Total
-        # Over 0.5 only); it is excluded from the live side of the
-        # comparison and asserted absent below. H2 Over 0.5 is kept
-        # and must agree on both sides.
+        # Kept families agree leg-for-leg (market/line/odds).
+        # Test-change-reason: H1 Over 0.5 competes again (Peter,
+        # 16 Dec 2026 market breadth), so it is kept on both sides
+        # and must agree like H2 Over 0.5.
         _kept = {"GOALS", "RESULT_HANDICAP", "CORNERS", "HALVES"}
-        _removed = {"H1 Over 0.5"}
         _key = lambda leg: (leg["story"], leg["market"], leg["line"],
                             leg["odds"])
         self.assertEqual(
             [_key(leg) for leg in new["legs"]
              if leg["story"] in _kept],
             [_key(leg) for leg in live["legs"]
-             if leg["story"] in _kept
-             and leg["market"] not in _removed])
-        self.assertFalse(
+             if leg["story"] in _kept])
+        self.assertTrue(
             [leg for leg in new["legs"]
-             if leg["market"] in _removed])
+             if leg["market"] == "H1 Over 0.5"])
         # p_stats per kept leg agrees to 4dp except HALVES (D19 tilt).
         _new_kept = [l for l in new["legs"] if l["story"] in _kept]
         _live_kept = [l for l in live["legs"]
-                      if l["story"] in _kept
-                      and l["market"] not in _removed]
+                      if l["story"] in _kept]
         for nl, ll in zip(_new_kept, _live_kept):
             if nl["story"] == "HALVES":
                 continue
