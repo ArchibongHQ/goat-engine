@@ -41,8 +41,8 @@
 <p>Lower-variance slips come first. Lottery slips sit behind an explicit tap and label, because long accumulators lose often.</p>
 <div class="card"><h3>Country</h3>
 <label for="country">Your country</label>
-<select id="country"><option value="NG">Nigeria (open)</option><option value="GH">Ghana (waitlist)</option><option value="KE">Kenya (waitlist)</option><option value="ZA">South Africa (waitlist)</option><option value="GB">United Kingdom (waitlist)</option><option value="US">United States (waitlist)</option></select>
-<p id="country-msg" class="muted">Nigeria is open. Other regions open one by one after checks.</p>
+<select id="country"><option value="NG">Nigeria</option><option value="GH">Ghana</option><option value="KE">Kenya</option><option value="ZA">South Africa</option><option value="GB">United Kingdom</option><option value="US">United States</option></select>
+<p id="country-msg" class="muted">Worldwide except blocked list. The blocked list is empty today and lives in code.</p>
 </div>
 <div class="card"><h3>Claims policy</h3>
 <p>We publish a number only with its date range, minimum sample, coverage, hit rate against claimed confidence, and closing-line value where measured. Testimonials render only from a written permission log; empty slots do not render. There are no testimonials on this page.</p>
@@ -60,11 +60,8 @@
 <button type="button">Copy slip code</button>
 </div>
 <div class="card"><h3>Consent, no dark patterns</h3>
-<label for="consent-age"><input id="consent-age" type="checkbox"> I am 18 or older.</label>
-<label for="consent-terms"><input id="consent-terms" type="checkbox"> I agree to the terms draft and privacy draft.</label>
-<label for="consent-beta"><input id="consent-beta" type="checkbox"> I understand this is a beta and picks can lose.</label>
-<label for="consent-marketing"><input id="consent-marketing" type="checkbox"> Send me product news. Optional, off unless I tick it.</label>
-<p class="muted">Every box starts unticked. Age check comes before payment.</p>
+<label for="consent-legal"><input id="consent-legal" type="checkbox"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, and 2 year retention. Social login is enforced; no KYC at all.</label>
+<p class="muted">One tick box for all consent. It starts unticked and comes before payment.</p>
 </div>
 </section>
 
@@ -103,7 +100,7 @@
 <label for="pay-with">Pay with</label>
 <select id="pay-with"><option>Card or transfer (Nigeria)</option><option>Stablecoin (later phase)</option></select>
 <button type="button" id="pay-button" disabled>Pay exact price shown</button>
-<p id="pay-gate-msg" class="muted">Tick age, terms and beta consent above, with Nigeria selected, to enable payment. Product news stays optional.</p>
+<p id="pay-gate-msg" class="muted">Tick the one consent box above to enable payment.</p>
 <p class="muted">Local placeholder checkout. No money moves in this build.</p></div></section>
 
 <section id="settings"><h2>Settings</h2>
@@ -135,7 +132,7 @@
 </div></section>
 
 <section id="billing"><h2>How billing works</h2>
-<div class="card"><p>You buy a pass for a set number of days. It does not auto-renew. You pay again only if you choose to buy another pass. No card is charged in the background. Your pass turns on only after the payment provider confirms. If a board is withheld on a day your pass is active, you get a credit day. This is our billing policy page in short form; the moat is honest analysis and billing, not affiliate income.</p></div></section>
+<div class="card"><p>You buy a pass for a set number of days. It does not auto-renew. You pay again only if you choose to buy another pass. No card is charged in the background. Your pass turns on only after the payment provider confirms. No refunds, credit only, except where law requires otherwise. If a board is withheld on a day your pass is active, you get a credit day. This is our billing policy page in short form; the moat is honest analysis and billing, not affiliate income.</p></div></section>
 
 <section id="pending"><h2>Pending payment</h2>
 <div class="card"><p id="pending-msg">Confirming your payment. This usually takes under a minute. Do not pay again.</p>
@@ -143,10 +140,10 @@
 
 <section id="legal"><h2>Legal shell drafts</h2>
 <div class="grid">
-<article class="card"><h3>Privacy draft</h3><p>Draft for counsel. Final text is gated on counsel review.</p></article>
-<article class="card"><h3>Terms draft</h3><p>Draft for counsel. No guarantees, AI limits, conversion best-effort.</p></article>
-<article class="card"><h3>Refund draft</h3><p>Draft for counsel. Pass semantics and missed-board credit stated plainly.</p></article>
-<article class="card"><h3>Responsible betting draft</h3><p>Draft for counsel. 18+, pause, self-exclusion, limits.</p></article>
+<article class="card"><h3>Privacy draft</h3><p>Draft legal text, lawyer later. No lawyer opinion exists.</p></article>
+<article class="card"><h3>Terms draft</h3><p>Draft legal text, lawyer later. No guarantees, AI limits, conversion best-effort.</p></article>
+<article class="card"><h3>Refund draft</h3><p>Draft legal text, lawyer later. No refunds, credit only, stated plainly.</p></article>
+<article class="card"><h3>Responsible betting draft</h3><p>Draft legal text, lawyer later. 18+, pause, self-exclusion, limits.</p></article>
 </div>
 <p class="muted">Utility guides (local drafts): how accumulators work, reading probability and value, converting a slip code, variance explained. No tipster language, claims link to the scored ledger.</p>
 </section>
@@ -166,21 +163,20 @@ const ticker = document.getElementById('ticker-track');
 new IntersectionObserver((entries) => {
   for (const e of entries) ticker.style.animationPlayState = e.isIntersecting && document.body.dataset.motion !== 'paused' ? 'running' : 'paused';
 }).observe(ticker);
-document.getElementById('country').addEventListener('change', (e) => {
-  document.getElementById('country-msg').textContent = e.target.value === 'NG'
-    ? 'Nigeria is open.'
-    : 'GOAT is not open in your country yet. Join the waitlist and regions open one by one.';
+document.getElementById('country').addEventListener('change', () => {
+  document.getElementById('country-msg').textContent =
+    'Worldwide except blocked list. The blocked list is empty today and lives in code.';
 });
-// Checkout gate, mirrors canCheckout in ux-core.mjs: required consent
-// ticked (marketing optional) and an open country. Fails closed.
+// Checkout gate, mirrors canCheckout in ux-core.mjs: one tick box
+// for all consent and a country not on the blocked list. Fails closed.
 const payButton = document.getElementById('pay-button');
-const gateInputs = ['consent-age', 'consent-terms', 'consent-beta'].map(id => document.getElementById(id));
+const gateInputs = ['consent-legal'].map(id => document.getElementById(id));
 const refreshGate = () => {
-  const ok = gateInputs.every(el => el.checked) && document.getElementById('country').value === 'NG';
+  const ok = gateInputs.every(el => el.checked) && /^[A-Z]{2}$/.test(document.getElementById('country').value);
   payButton.disabled = !ok;
   document.getElementById('pay-gate-msg').textContent = ok
     ? 'Consent recorded for this checkout. Your pass turns on only after the payment provider confirms.'
-    : 'Tick age, terms and beta consent above, with Nigeria selected, to enable payment. Product news stays optional.';
+    : 'Tick the one consent box above to enable payment.';
 };
 for (const el of gateInputs) el.addEventListener('change', refreshGate);
 document.getElementById('country').addEventListener('change', refreshGate);

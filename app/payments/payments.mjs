@@ -2,8 +2,8 @@
 //
 // Localhost first, $0 spend, test mode or mock only. A live provider
 // key fails closed here: live money stays gated on the chosen name,
-// CAC registration, counsel sign-off on the refund policy and the
-// receipts and VAT treatment. Entitlement comes from a signature
+// CAC registration, and the receipts and VAT treatment. Refund policy
+// is decided: no refunds, credit only, except where law requires. Entitlement comes from a signature
 // verified provider webhook (or the reconciliation poller verifying
 // with the provider) and from nothing else. A client return, a
 // checkout start and a simulate click grant nothing on their own.
@@ -704,15 +704,20 @@ export function createPayments({
       audit(userId, 'admin.grant', { tier, days, actor });
       return { ok: true, entitlement };
     },
-    adminRefund({ userId, actor, confirmToken } = {}) {
+    // No refunds, credit only. The confirm card hash-binds the credit
+    // days, so the amount cannot grow after approval. Cash moves only
+    // where law requires a refund, outside this path.
+    adminRefund({ userId, actor, confirmToken, days = 1 } = {}) {
       if (!userId || !actor) return { ok: false, reason: 'actor_and_user_required' };
-      const payload = { action: 'admin.refund', userId, actor };
+      if (!Number.isInteger(days) || days < 1 || days > 366) return { ok: false, reason: 'credit_days_1_to_366' };
+      const payload = { action: 'admin.refund', userId, actor, days };
       const check = api.redeemConfirmCard(confirmToken, payload);
       if (!check.ok) return check;
-      const e = activeEntitlement(userId) || entitlements.get(userId);
-      if (e && !e.revoked) { e.revoked = true; promoteQueued(userId, e, now()); }
-      audit(userId, 'admin.refund', { actor, quotaReversed: Boolean(e) });
-      return { ok: true, refunded: Boolean(e), note: 'Local record only. Provider refund runs in test mode until live money gates open.' };
+      const e = activeEntitlement(userId);
+      if (e && !e.revoked) e.expiresAtMs += days * DAY_MS;
+      audit(userId, 'admin.credit', { actor, creditDays: days, applied: Boolean(e) });
+      return { ok: true, refunded: false, credited: Boolean(e), creditDays: days,
+        note: 'No refunds, credit only. Credit days added to the active pass; no money moved.' };
     },
 
     // Screens wiring data (checklist B). The public app renders
@@ -757,7 +762,7 @@ export function createPayments({
         ],
         jjcRule: 'JJC is local rails only, once per 7 days.',
         missedBoard: 'If a daily board is missed, active passes get one extra day automatically.',
-        refunds: 'Refund policy wording is with counsel. Duplicate payments and unused passes are refunded in full under the draft policy.',
+        refunds: 'No refunds, credit only, except where law requires otherwise. Duplicate payments and service failures are credited as pass time.',
         receipts: 'Receipts and VAT treatment land with live payments, gated on registration and accountant sign-off.',
       };
     },

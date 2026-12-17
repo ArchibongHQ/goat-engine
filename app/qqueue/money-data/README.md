@@ -2,7 +2,7 @@
 
 Local beta build for the GOAT AI Q-queue, slice 2 of 5. Everything here
 runs on this machine with no account, no secret, no hosting and no real
-money. Anything that needs Peter, counsel, an accountant, a vendor
+money. Anything that needs Peter, an accountant, a vendor
 account or money is a labelled placeholder that fails closed.
 
 Note on sources: the audit queue file and checklist section E were not
@@ -25,11 +25,11 @@ Node 22 or newer. No dependencies.
 |---|-------|---------------|
 | Q22 | Billing audit trail | Append-only, hash-chained, idempotent entries. Corrections are new entries. Card fields are refused. |
 | Q23 | Reconciliation poller | Diff engine for local against provider rows, plus a poller shell with backoff. Reports only, never adjusts. |
-| Q24 | Refund policy logic | Duplicate and unused passes refund in full, outage offers credit first, unknown cases go to a human. |
+| Q24 | Refund policy logic | No refunds, credit only, except where law requires a refund. Unknown cases go to a human. |
 | Q25 | Chargeback policy logic | Entitlement freezes at once, evidence checklist, second chargeback bars the account, no auto re-charge. |
 | Q26 | Second payment rail | Rail registry with fail-closed routing and fallback order. |
-| Q27 | Crypto placeholder | Registered but gated behind account plus written counsel and tax clearance. |
-| Q28 | KYC placeholder | Three spend tiers, vendor placeholder, no identity documents stored here. |
+| Q27 | Crypto placeholder | Registered but gated behind account plus written provider terms. |
+| Q28 | No KYC | No KYC at all at any amount. Social logins are enforced instead. |
 | Q29 | VAT placeholder | Kobo-exact VAT split once a rate is configured. Unset rate fails closed. |
 | Q30 | Email audit | Template register, suppression, hard bounce and complaint handling, consent gate, deliverability checklist. |
 | Q31 | Support audit | Category triage, SLA clocks, draft-only rule. The assistant drafts, Peter sends. |
@@ -50,13 +50,12 @@ Node 22 or newer. No dependencies.
 ## What stays gated
 
 - Live payment rails, provider accounts and real reconciliation runs (Q23, Q26).
-- Crypto enablement, pending Peter, counsel, tax and custody answers (Q27).
-- KYC vendor choice and final thresholds (Q28).
+- Crypto enablement, pending written provider terms (Q27).
 - VAT rate and treatment for digital subscriptions, pending an accountant (Q29).
 - Sending domain DNS for SPF, DKIM and DMARC, plus warm-up (Q30).
 - Refund windows and policy wording sign-off (Q24).
 - Backup store, PITR and restore drills on a real database (Q37).
-- Billing record retention period and erasure deadline, pending counsel (Q38, Q39).
+- Retention purge job on the live database (Q38, Q39). Keep everything 2 years is decided.
 
 ## Money rules used throughout
 

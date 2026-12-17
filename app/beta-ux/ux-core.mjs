@@ -1,5 +1,6 @@
 // GOAT beta UX core: pure copy and rules shared by screens and tests.
 // Local only. No money, no hosting, no live data in this slice.
+import { countryGate, oneTickBox } from '../legal/policy.mjs';
 
 export const TIERS = [
   { id: 'free-trial', name: 'Free Trial', prices: [{ days: 1, naira: 0 }], chatDelaySeconds: null, note: 'One day, one trial pick, no chat.' },
@@ -8,35 +9,35 @@ export const TIERS = [
   { id: 'odogwu', name: 'Òdógwú', prices: [{ days: 1, naira: 599 }, { days: 7, naira: 3499 }, { days: 30, naira: 9999 }], chatDelaySeconds: 0, note: 'Instant chat answers.' },
 ];
 
+// Examples only. The rule is worldwide except the blocked list in
+// app/legal/policy.mjs, so any well-formed country code not on that
+// list is open, listed here or not.
 export const COUNTRIES = [
   { code: 'NG', name: 'Nigeria', status: 'open' },
-  { code: 'GH', name: 'Ghana', status: 'waitlist' },
-  { code: 'KE', name: 'Kenya', status: 'waitlist' },
-  { code: 'ZA', name: 'South Africa', status: 'waitlist' },
-  { code: 'GB', name: 'United Kingdom', status: 'waitlist' },
-  { code: 'US', name: 'United States', status: 'waitlist' },
+  { code: 'GH', name: 'Ghana', status: 'open' },
+  { code: 'KE', name: 'Kenya', status: 'open' },
+  { code: 'ZA', name: 'South Africa', status: 'open' },
+  { code: 'GB', name: 'United Kingdom', status: 'open' },
+  { code: 'US', name: 'United States', status: 'open' },
 ];
 export const normalizeCountryCode = (code) => {
   if (typeof code !== 'string') return null;
   const c = code.trim().toUpperCase();
   return /^[A-Z]{2}$/.test(c) ? c : null;
 };
-export const isCountryAllowed = (code) => COUNTRIES.some(c => c.code === normalizeCountryCode(code) && c.status === 'open');
+export const isCountryAllowed = (code) => countryGate({ country: code }).allowed;
 
-// Checkout gate: required consent ticked by the user (marketing optional,
-// never required) and an open country. Anything missing fails closed.
-export const REQUIRED_CONSENT = ['age-18', 'terms', 'beta'];
+// Checkout gate: one tick box for all consent, ticked by the user,
+// and a country not on the blocked list. Anything missing fails closed.
+export const REQUIRED_CONSENT = ['legalAccept'];
 export const canCheckout = ({ consent, country } = {}) =>
-  Boolean(consent) && REQUIRED_CONSENT.every(id => consent[id] === true) && isCountryAllowed(country);
+  oneTickBox(consent) && isCountryAllowed(country);
 
 // A pass turns on only on provider confirmation. Pending grants nothing.
 export const paymentGrantsPass = (status) => status === 'confirmed';
 
 export const CONSENT = [
-  { id: 'age-18', label: 'I am 18 or older.', defaultChecked: false },
-  { id: 'terms', label: 'I agree to the terms draft and privacy draft.', defaultChecked: false },
-  { id: 'marketing', label: 'Send me product news. Optional, off unless I tick it.', defaultChecked: false },
-  { id: 'beta', label: 'I understand this is a beta and picks can lose.', defaultChecked: false },
+  { id: 'legalAccept', label: 'I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, and 2 year retention.', defaultChecked: false },
 ];
 
 export const STATES = {
@@ -48,7 +49,7 @@ export const STATES = {
   'pending-payment': { title: 'Confirming your payment', body: 'Your pass turns on when the payment provider confirms.', nextAction: 'Keep this screen open or check subscription in a few minutes.' },
   'quota-empty': { title: 'Queries used up', body: 'Your plan queries for today are finished. They reset at 00:00 WAT.', nextAction: 'Wait for reset or upgrade your pass.' },
   'season-break': { title: 'Season break', body: 'Fewer fixtures are scheduled in this period, so boards are shorter.', nextAction: 'See the score card for recent scored days.' },
-  'country-closed': { title: 'Not open here yet', body: 'GOAT is not open in your country yet. Regions open one by one after checks.', nextAction: 'Join the waitlist and we will tell you when it opens.' },
+  'country-closed': { title: 'Blocked region', body: 'This region is on the blocked list, so the service cannot be used there.', nextAction: 'Do not use the service from a blocked region.' },
   'self-excluded': { title: 'Self-exclusion active', body: 'Your account is paused by your own request. Support cannot reverse it early.', nextAction: 'See responsible betting help links.' },
 };
 
@@ -62,8 +63,9 @@ export const EVENTS = [
 export const billingTrustCopy = () =>
   'How billing works: you buy a pass for a set number of days. It does not auto-renew. ' +
   'You pay again only if you choose to buy another pass. No card is charged in the background. ' +
-  'Your pass turns on only after the payment provider confirms. If a board is withheld on a day ' +
-  'your pass is active, you get a credit day.';
+  'Your pass turns on only after the payment provider confirms. No refunds, credit only, ' +
+  'except where law requires otherwise. If a board is withheld on a day your pass is active, ' +
+  'you get a credit day.';
 
 export const pendingCopy = (secondsWaiting) => {
   if (Number.isFinite(secondsWaiting) && secondsWaiting >= 0 && secondsWaiting < 120) return 'Confirming your payment. This usually takes under a minute. Do not pay again.';

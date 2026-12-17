@@ -38,9 +38,10 @@ test('core-types: tiers and 18+ gate requirement recorded (P1-02/P1-03)', async 
   const core = await import('../packages/core-types/src/index.js');
   assert.deepEqual(core.TIERS, ['free-trial', 'jjc', 'obong-owo', 'odogwu']);
   assert.equal(core.AGE_GATE.minimumAge, 18);
-  assert.match(core.AGE_GATE.counselSlot, /\[COUNSEL:/);
-  assert.ok(core.COUNSEL_SLOTS.length >= 5);
-  for (const s of core.COUNSEL_SLOTS) assert.match(s, /\[COUNSEL:/);
+  assert.match(core.AGE_GATE.declaration, /one tick box/);
+  assert.equal(core.AGE_GATE.launchScope, 'worldwide_except_blocked_list');
+  assert.ok(core.DRAFT_LEGAL_SLOTS.length >= 3);
+  for (const s of core.DRAFT_LEGAL_SLOTS) assert.match(s, /lawyer later/);
 });
 
 test('no forbidden terms, no deploy workflow, CI manual-only local gate', () => {

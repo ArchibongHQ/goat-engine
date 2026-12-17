@@ -1,5 +1,9 @@
 # Q93 Consent without dark patterns
-Separate unticked analytics and marketing boxes, 18+ and responsible-use declaration before
-payment, Telegram link prompt after first value, one-tap unsubscribe. Beta consent states what
-is logged, retention and chat use for evaluation. Testimonials need written permission, date,
-tier and exact text, kept in a consent log with no edits. Logic in src/consent.mjs.
+One tick box for all consent, unticked by default, before payment. It
+covers 18 or older, the draft Terms and Privacy Notice, beta chat
+logging and evaluation, 2 year retention, no refunds credit only, and
+worldwide except blocked list. No KYC at all; social logins are
+enforced. One-tap unsubscribe on marketing mail. Testimonials need
+written permission, date, tier and exact text, kept in a consent log
+with no edits. Logic in src/consent.mjs. Draft legal text, lawyer
+later; no lawyer opinion exists.

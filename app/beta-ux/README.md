@@ -15,5 +15,5 @@ serious classes are checked directly in tests and scripts/evidence.mjs
 Evidence: evidence/mobile.png, evidence/desktop.png, evidence/a11y-dom-checks.json.
 Run: node --test test/beta-ux.test.mjs ; node scripts/evidence.mjs
 Docs: docs/ holds Q11, Q13, Q18, Q21, Q113, Q114.
-Gated next: rebrand and logo (owner), counsel final legal text, live data
+Gated next: rebrand and logo (owner), lawyer later for final legal text, live data
 wiring (slice 2 logic), domain and publish (owner), axe-core in CI at deploy.

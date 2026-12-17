@@ -51,7 +51,8 @@ test('diacritic tier names render, ASCII ids', () => {
   assert.match(html, /Òdógwú/);
 });
 
-test('consent boxes unticked, separate, no dark patterns', () => {
+test('one consent box unticked, no dark patterns', () => {
+  assert.equal(CONSENT.length, 1);
   for (const c of CONSENT) assert.equal(c.defaultChecked, false);
   assert.ok(!/type="checkbox"[^>]*\bchecked\b/.test(html), 'no pre-ticked checkbox in html');
   assert.match(html, /18 or older/);
@@ -71,11 +72,12 @@ test('motion pause control default playing, offscreen pause, content not gated',
   assert.match(html, /data-motion="playing"/);
 });
 
-test('country allowlist UI: Nigeria open, others waitlist', () => {
+test('country gate: worldwide except blocked list', () => {
   assert.equal(isCountryAllowed('NG'), true);
-  assert.equal(isCountryAllowed('XX'), false);
-  assert.ok(COUNTRIES.some(c => c.code === 'NG' && c.status === 'open'));
-  assert.match(html, /not open in your country yet/i);
+  assert.equal(isCountryAllowed('GH'), true);
+  assert.equal(isCountryAllowed('NGA'), false);
+  assert.ok(COUNTRIES.every(c => c.status === 'open'));
+  assert.match(html, /worldwide except blocked list/i);
 });
 
 test('claims policy and never list, no invented proof', () => {
@@ -109,9 +111,10 @@ test('accessibility basics: lang, labels, alt, heading order, focus', () => {
   assert.equal((html.match(/<h1/g) || []).length, 1);
 });
 
-test('legal shell drafts labelled draft, counsel gated', () => {
+test('legal shell drafts labelled draft, lawyer later', () => {
   for (const s of ['Privacy draft', 'Terms draft', 'Refund draft', 'Responsible betting draft']) assert.match(html, new RegExp(s));
-  assert.match(html, /counsel/i);
+  assert.match(html, /lawyer later/i);
+  assert.doesNotMatch(html, /counsel/i);
 });
 
 test('docs exist for Q11 Q18 Q114 Q21', () => {
@@ -139,7 +142,7 @@ test('reviewer: pending copy handles invalid wait times safely', () => {
 
 test('reviewer: country allowlist normalises case and space, still fails closed', () => {
   assert.equal(isCountryAllowed(' ng '), true);
-  assert.equal(isCountryAllowed('gh'), false);
+  assert.equal(isCountryAllowed('gh'), true);
   assert.equal(isCountryAllowed(null), false);
   assert.equal(isCountryAllowed('NGA'), false);
 });

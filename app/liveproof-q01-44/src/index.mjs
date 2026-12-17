@@ -1,7 +1,7 @@
 // GOAT AI live-proof harnesses, checklist Section E Q01 to Q44.
 // Local only: no vendor calls, no secrets, no money, no Neon call.
 // Each harness proves the logic with fake fixtures and names the exact
-// live gate (counsel, keys, users, spend) that still blocks live proof.
+// live gate (keys, users, spend, deploy) that still blocks live proof.
 // Reuses the qqueue primitives instead of duplicating them (Ponytail).
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -11,6 +11,7 @@ import {
   checkClaim, ResultsLedger, orderSlipsForDisplay, lotteryGate,
   selfExclude, sessionReminder, MissedBoardCredit, routeQuery, sha256 as stableSha256,
 } from "../../qqueue/direction/src/index.mjs";
+import { countryGate as legalCountryGate } from "../../legal/policy.mjs";
 import {
   BillingAuditTrail, ReconciliationPoller, QuotaLedger,
   PoolGuard, FixtureLookup,
@@ -19,17 +20,12 @@ import {
 export const sha256 = (v) =>
   createHash("sha256").update(typeof v === "string" ? v : JSON.stringify(v)).digest("hex");
 
-// Q01 country allowlist. Nigeria only until counsel signs off a region.
-// Fails closed: missing, unknown, or unapproved country is blocked at
-// both signup and checkout. Diaspora regions open one by one.
-export function countryGate({ country, counselApproved = [] } = {}) {
-  const code = String(country ?? "").trim().toUpperCase();
-  const allowed = new Set(["NG", ...counselApproved.map((c) => String(c).toUpperCase())]);
-  if (!/^[A-Z]{2}$/.test(code))
-    return { allowed: false, code: code || null, reason: "country missing or malformed, blocked" };
-  if (!allowed.has(code))
-    return { allowed: false, code, reason: `region ${code} not opened, counsel sign-off required first` };
-  return { allowed: true, code, reason: code === "NG" ? "launch region" : "counsel-approved region" };
+// Q01 regions. Decided 17 Dec 2026: worldwide except blocked list.
+// The list lives in app/legal/policy.mjs and is empty today, so any
+// well-formed country code passes signup and checkout. A malformed
+// or blocked code fails closed at both doors.
+export function countryGate({ country, blocked } = {}) {
+  return legalCountryGate({ country, blocked });
 }
 export const signupCountryCheck = (input) => ({ surface: "signup", ...countryGate(input) });
 export const checkoutCountryCheck = (input) => ({ surface: "checkout", ...countryGate(input) });
@@ -509,8 +505,8 @@ const R = (proof, gate) => ({ status: "ready", proof, liveGate: gate });
 const G = (blocker, proof = "logic or copy drafted locally, no live proof possible yet") =>
   ({ status: "gated", proof, liveGate: blocker });
 export const Q01_44 = Object.freeze({
-  Q01: R("countryGate fails closed, NG only, signup and checkout checks tested",
-    "counsel sign-off per new region before its code joins the allowlist"),
+  Q01: R("countryGate worldwide except blocked list, signup and checkout checks tested",
+    "real signup and checkout on the deployed surface"),
   Q02: G("Peter chooses the new name, then domain purchase and holding page go live"),
   Q03: G("Peter approves spend envelope and per-vendor virtual cards, $0 until launch gates"),
   Q04: G("spend approval for a paid no-training tier, plus Gemini terms verified in writing"),
@@ -543,10 +539,10 @@ export const Q01_44 = Object.freeze({
     "real payment_events from a live rail shown on the profile billing card"),
   Q23: R("pendingToPoll, webhookAmountCheck, pollFakeStatement on fake fixtures",
     "Paystack test-mode keys, then live keys after name and CAC steps, real webhook run"),
-  Q24: G("counsel and Peter sign refund, chargeback and dunning policy before live money"),
+  Q24: R("no refunds credit only decided, credit path and chargeback freeze tested locally", "live money on a real rail"),
   Q25: G("second rail pre-qualified in writing on gambling-adjacent stance, account opened"),
   Q26: G("name chosen, then Bachs written terms: webhook, minimums, coins, refund path"),
-  Q27: G("counsel confirms KYC and sanctions scope, vendor chosen if screening is required"),
+  Q27: R("no KYC at all decided, social logins enforced, checkout at any amount tested", "social login live on the deployed surface"),
   Q28: G("counsel and accountant verify TIN, VAT line and sequential receipt numbers"),
   Q29: G("domain from Q02, then SPF, DKIM and staged DMARC records on the sending subdomain"),
   Q30: G("domain from Q02, then real support, privacy and legal inboxes with SLA timers staffed"),
@@ -564,10 +560,10 @@ export const Q01_44 = Object.freeze({
   Q39: G("branch and staging database per migration, fake seed users loaded there"),
   Q40: R("restoreDrill covers the drill mechanics and age alert locally",
     "encrypted dumps to R2 from the real database, monthly dated restore drill"),
-  Q41: G("counsel confirms chat retention, vendor deletion calls wired, DSR queue staffed"),
+  Q41: R("keep everything 2 years decided, retention and erasure plan tested locally", "vendor deletion calls and DSR queue on live data"),
   Q42: G("versioned metric views over live billing and conversion data"),
   Q43: G("bundle signing keys and sequence checks enforced on the live publish path"),
-  Q44: G("counsel reviews upstream terms, redistribution rights, bookmaker name and logo use"),
+  Q44: R("any public data, operator carries risk, licence register records sources", "register kept current as sources change"),
 });
 export function sliceStatus() {
   const items = Object.entries(Q01_44).map(([q, v]) => ({ q, ...v }));

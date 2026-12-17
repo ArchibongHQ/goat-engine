@@ -14,13 +14,10 @@ test('review432: no checkbox is pre-ticked in any attribute order, marketing sta
     assert.ok(!/\bchecked\b/.test(m[0]), m[0]);
   }
   assert.equal(typeof core.canCheckout, 'function', 'checkout gate must exist in core, not copy only');
-  const ok = { 'age-18': true, terms: true, beta: true, marketing: false };
-  assert.equal(core.canCheckout({ consent: ok, country: 'NG' }), true);
-  assert.equal(core.canCheckout({ consent: { ...ok, marketing: true }, country: 'NG' }), true);
-  for (const id of ['age-18', 'terms', 'beta']) {
-    assert.equal(core.canCheckout({ consent: { ...ok, [id]: false }, country: 'NG' }), false, id);
-  }
-  assert.equal(core.canCheckout({ consent: ok, country: 'GH' }), false, 'waitlist country cannot check out');
+  assert.equal(core.canCheckout({ consent: true, country: 'NG' }), true);
+  assert.equal(core.canCheckout({ consent: true, country: 'GH' }), true, 'worldwide except blocked list');
+  assert.equal(core.canCheckout({ consent: false, country: 'NG' }), false);
+  assert.equal(core.canCheckout({ consent: { 'age-18': true, terms: true, beta: true }, country: 'NG' }), false, 'separate boxes are not the one tick box');
   assert.equal(core.canCheckout(), false);
   assert.equal(core.canCheckout({ consent: null, country: null }), false);
   assert.match(html, /id="pay-button"[^>]*\bdisabled\b/, 'pay starts disabled until consent and country pass');

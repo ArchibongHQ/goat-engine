@@ -1,29 +1,29 @@
 # GOAT AI - Refund Policy (shell)
 
-> **DRAFT - PENDING COUNSEL REVIEW. NOT PUBLISHED. NOT LEGAL ADVICE.**
-> Do not link publicly, do not rely on this text, and do not remove this banner until counsel has redlined and approved the final version and every [BRACKETED] placeholder is completed from verified records.
+> **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
+> Bracketed placeholders are completed from verified records before live money scale.
 > Provider: [COMPANY LEGAL NAME - CAC registration pending, proposed "Games Outcome AI Technologies"] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
 
-## 1. When we refund or credit
+## 1. No refunds, credit only
 
-Duplicate or wrong charge; paid but never activated; material service failure; closure by us without cause; and any refund required by law. [COUNSEL: claim window.]
+Duplicate or wrong charge, paid but never activated, material service failure, and closure by us without cause are credited as pass time. Cash refunds only where law requires one.
 
 ## 2. When we do not refund
 
-Betting losses; partial conversion as reported to you; quota exhaustion; pause or self-exclusion; closure for fraud/abuse; change of mind after the pass has started. [COUNSEL: cooling-off / digital-content position per market.]
+Betting losses; partial conversion as reported to you; quota exhaustion; pause or self-exclusion; closure for fraud/abuse; change of mind after the pass has started. [DRAFT, lawyer later: cooling-off / digital-content position per market.]
 
 ## 3. How to claim
 
-Contact [SUPPORT EMAIL] with your receipt. [COUNSEL: evidence and timeline wording.]
+Contact [SUPPORT EMAIL] with your receipt. [DRAFT, lawyer later: evidence and timeline wording.]
 
-## 4. Crypto refunds
+## 4. Crypto payments
 
-Refunds only to a customer-supplied address on the same coin and same network; wrong-network sends may be lost; network fees may be deducted; underpayment holds activation. [COUNSEL: valuation point confirmation.]
+Credit only applies on crypto rails too. Underpayment holds activation until topped up. Where law requires a cash refund, it goes only to a customer-supplied address on the same coin and same network.
 
 ## 5. Chargebacks
 
-Please contact us first so we can fix errors quickly. [COUNSEL: chargeback wording.]
+Please contact us first so we can fix errors quickly. [DRAFT, lawyer later: chargeback wording.]
 
 ## 6. Legal rights
 
