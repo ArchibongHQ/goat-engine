@@ -538,6 +538,11 @@ def lottery_fence(leg, odds=None):
     lb_pc = push_corrected_lb_ev(leg)
     if lb_pc is None or lb_pc < LOTTERY_LB_FLOOR:
         reasons.append("lottery_lb_ev_below_floor")
+    # Thin data excluded like every clean category (17 Dec 2026:
+    # Lottery build lacked exclude_thin_data, so thin legs entered
+    # by rank while better thin legs were cut elsewhere).
+    if (leg or {}).get("thin_data"):
+        reasons.append("lottery_thin_data")
     return (not reasons), reasons
 
 
