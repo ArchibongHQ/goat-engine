@@ -167,8 +167,17 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   unmatched legs named, return on 1,000 naira at both prices.
   Stateless, no account, nothing stored, no bookmaker call, legs
   and odds as supplied and labelled not verified, no code minted.
-  The home page card runs both tools. All four no-account slip
-  tools sit in the guest rate bucket.
+  The home page card runs both tools.
+- Slip photo input (CP-14): `POST /api/slip/photo-text` takes the
+  text a phone read from a slip screenshot and reads every
+  selection back for confirmation. A leg whose market was not read
+  comes back flagged and stays out of the ready legs. A line that
+  cannot be read whole is named with the reason, never guessed.
+  The booking code and total odds are read where the text carries
+  them, and a total that does not match the ready legs is flagged.
+  No image reaches the server, no OCR runs here, nothing is stored
+  and no code is minted. The home page card runs the tool. All
+  five no-account slip tools sit in the guest rate bucket.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus
