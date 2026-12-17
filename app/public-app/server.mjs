@@ -23,6 +23,7 @@ import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
+import { createTicketTools } from './ticket-tools.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -90,6 +91,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
   });
   // P0: write routes take identity from the verified session only.
+  const ticketTools = createTicketTools({ boardFor: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
   // Board-chat composition, flag default off. Flag on with missing
@@ -400,6 +402,35 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           // tier may not see.
           return json(res, 500, { error: 'server_error' });
         }
+      }
+      // Ticket verbs (promises 1, 2, 3, 6, 9, 10), Q38 lookup, Q43
+      // bundle honesty. Paid entitlement only, identity and tier from
+      // the session, never the body. Legs come from today's board.
+      if (path.startsWith('/api/ticket/')) {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
+        const entitlement = payments.entitlementFor(user.id);
+        if (!entitlement) return json(res, 403, { error: 'paid_plan_required',
+          label: 'Ticket tools need a paid plan. Free Trial sees the daily summary and strongest clean pick only.' });
+        if (path === '/api/ticket/fixtures' && req.method === 'GET')
+          return json(res, 200, ticketTools.fixtures(url.searchParams.get('q') || '', entitlement.tier));
+        if (path === '/api/ticket/bundle-contract' && req.method === 'GET')
+          return json(res, 200, ticketTools.bundleContract());
+        if (path === '/api/ticket/screenshot-import' && req.method === 'GET')
+          return json(res, 200, ticketTools.screenshotShape());
+        if (path === '/api/ticket/preview' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const r = ticketTools.preview(body.tool, body.args, user.id);
+          return json(res, r.http, r.body);
+        }
+        if (path === '/api/ticket/execute' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const r = ticketTools.execute(body.tool, body.args,
+            { card: body.card, idempotencyKey: body.idempotencyKey, userId: user.id, tier: entitlement.tier });
+          return json(res, r.http, r.body);
+        }
+        return json(res, 404, { error: 'not_found' });
       }
       if (path === '/api/challenge/categories') {
         return json(res, 200, { categories: CHALLENGE_CATEGORIES, prizeMultipliers: PRIZE_MULTIPLIERS, maxPerDay: 5 });
