@@ -148,3 +148,22 @@ export function intercomPrep({ appId = null, consent = false, spendApproved = fa
     },
   };
 }
+
+// Referral credit ledger: the grant above is pure, this makes it
+// once-only per pair so a replayed paid event cannot credit twice.
+// Days only, never cash. Persistence swaps the Set for a unique
+// database key on the same idempotency key at deploy.
+export function createReferralLedger() {
+  const credited = new Set();
+  return {
+    apply(input = {}) {
+      const grant = referralGrant(input);
+      if (!grant.ok) return grant;
+      if (credited.has(grant.idempotencyKey)) {
+        return { ok: false, reason: 'referral_already_credited', referrerDays: 0, refereeDays: 0, cash: 0 };
+      }
+      credited.add(grant.idempotencyKey);
+      return grant;
+    },
+  };
+}

@@ -373,7 +373,13 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
     },
     entitlementFor(userId) {
       const e = db.data.entitlements.find((x) => x.userId === userId);
-      return e && now() < e.expiresAt ? e : null;
+      if (!e) return null;
+      if (now() < e.expiresAt) return e;
+      // Grace: tier holds 7 days past expiry (the dunning window in
+      // money-data), flagged so callers can warn. Past grace the
+      // entitlement is gone and callers downgrade to free trial.
+      const graceEndsAt = e.expiresAt + 7 * 24 * 3600e3;
+      return now() < graceEndsAt ? { ...e, grace: true, graceEndsAt } : null;
     },
   };
 }

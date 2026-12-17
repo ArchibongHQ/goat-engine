@@ -47,3 +47,38 @@ stored credential was wrong when called live.
 ## Proof commands
 
 node --test app/public-app/test/vendor-proof.test.mjs app/public-app/test/vendors.test.mjs
+
+## Money slice addendum, 17 Dec 2026 late WAT
+
+Strict counts stand at DONE 34, BUILT 219, BLOCKED 20 of 273. Offline
+proof moves no count. Probing the adapters found real gaps, now fixed
+and tested in app/tests/vendor47-money-offline.test.mjs (9 tests):
+
+- Umami event data shipped personal data raw. Now scalar values only,
+  secret-shaped keys dropped, strings stripped, consent still required.
+- R2 keys had no scope. R2_KEY_PREFIX now fences put and get, zero
+  network outside the prefix.
+- Paystack, Bachs, Clerk session and Resend network failures threw,
+  with error text that can carry key-shaped values. Now vendor-error
+  shapes, no throw, no leak. Live Paystack keys stay gated.
+- Neon malformed connection string threw. Now malformed_configuration,
+  zero network, value never echoed.
+- Upstash had a rate limiter but no quota charge. chargeQuota is one
+  atomic pipeline, over-limit rolls back, a counter that cannot count
+  denies.
+- Resend had no receipt send. sendReceipt carries the VAT breakdown
+  and an idempotency key from the receipt number.
+- Clerk webhook upserted password-only users. Social login only now
+  refuses them; social users still apply.
+- Entitlement hard-expired. Tier now holds through a 7 day grace
+  window, flagged, then downgrades to free.
+- Referral grant was pure and could double-apply. The ledger credits
+  once per pair, days only, paid referee only.
+
+Exact reconnect blockers, unchanged: Clerk stored credential was wrong
+when called live, Peter reconnect, then social sign-in, admin MFA and
+expired session proof. Neon stored credential was wrong when called
+live, Peter reconnect with the direct connection string, then
+migration, RLS isolation, quota concurrency and branch preview proof
+on a branch first. Every other vendor needs its key or domain through
+Secure Vault, named in the table above. No buy, no spend, no deploy.

@@ -52,8 +52,14 @@ export function createWebhookHandler({ secret, store, now }) {
     let event; try { event = JSON.parse(payload); } catch { return { status: 400, error: 'bad_json' }; }
     seen.add(headers['svix-id']);
     const u = event.data ?? {};
-    if (event.type === 'user.created' || event.type === 'user.updated')
+    if (event.type === 'user.created' || event.type === 'user.updated') {
+      // Social login only, no KYC: a password-only Clerk user never
+      // becomes a local account. Explicit shape only; a payload with
+      // no auth fields is the Clerk dashboard config gate, not ours.
+      const social = Array.isArray(u.external_accounts) && u.external_accounts.length > 0;
+      if (u.password_enabled === true && !social) return { status: 200, ignored: 'social_login_required' };
       store.upsert({ id: u.id, tier: TIERS.includes(u.public_metadata?.tier) ? u.public_metadata.tier : null });
+    }
     else if (event.type === 'user.deleted') store.remove(u.id);
     else return { status: 200, ignored: event.type };
     return { status: 200, applied: event.type };
