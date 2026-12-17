@@ -12,19 +12,38 @@ restart. Without it the audit log stays in memory, as before.
 
 ## Run
 
+Peter sets his own password and restarts the admin with one command, typed
+in a real terminal on this machine:
+
 ```bash
-cd app/admin-ui
-ADMIN_UI_LOCAL_PASSWORD=<set-locally> node server.mjs
+node app/admin-ui/scripts/restart-local-admin.mjs
 ```
 
-Open http://127.0.0.1:8789. Set `PORT` to use another port.
+It asks for a password twice with the typing hidden, refuses piped input,
+and hands the restarted process only a scrypt hash
+(`ADMIN_UI_LOCAL_PASSWORD_HASH`). The plaintext is never printed, filed,
+put on a command line or sent anywhere, so it never passes through chat.
+The script proves the restart before it finishes: login page up, anonymous
+milestones refused with 401, the new password logs in as `admin`. A
+read-only status check needs no password:
+
+```bash
+node app/admin-ui/scripts/restart-local-admin.mjs --check
+```
+
+Open http://127.0.0.1:8789. Set `PORT` to use another port. The server
+binds loopback only and is never public. Remote access, when Peter approves
+it, goes through Cloudflare Tunnel plus Access; see
+`docs/cloudflare-tunnel-access.md` (prep only, nothing created or bought).
 
 Local placeholder accounts, one per role: `viewer`, `operator`, `admin`.
-Password for all three comes from `ADMIN_UI_LOCAL_PASSWORD`, which must be
-set in the local environment: boot fails closed without it, and the value is
-never printed. This login is a
-placeholder for local rehearsal only. At deploy it is replaced by the real
-auth provider with role claims, MFA step-up and a private network.
+One password serves all three locally, and it is also the step-up
+confirmation. Boot fails closed with no credential, with a malformed hash,
+or with both the hash and `ADMIN_UI_LOCAL_PASSWORD` set. The plaintext
+variable stays for local tests only; the hash form is the one to run.
+This login is a placeholder for local rehearsal only. At deploy it is
+replaced by the real auth provider with role claims, MFA step-up and a
+private network.
 
 ## Screens
 
