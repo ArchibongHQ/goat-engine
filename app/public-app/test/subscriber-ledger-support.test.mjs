@@ -36,17 +36,17 @@ test('bankroll: log, settle, summary maths, idempotent add and settle', async ()
   const token = await register();
   assert.equal((await call('/api/dashboard/bankroll')).status, 401);
   const add = await call('/api/dashboard/bankroll', { method: 'POST', token,
-    body: { code: 'ABC123', bookmaker: 'SportyBet', stakeNaira: 1000,
+    body: { code: 'TEST-ONE', bookmaker: 'SportyBet', stakeNaira: 1000,
       combinedOdds: 2.5, idempotencyKey: 'k1' } });
   assert.equal(add.status, 201, JSON.stringify(add.body));
   assert.equal(add.body.entry.status, 'open');
   assert.equal(add.body.entry.potentialReturnNaira, 2500);
   const replay = await call('/api/dashboard/bankroll', { method: 'POST', token,
-    body: { code: 'ABC123', bookmaker: 'SportyBet', stakeNaira: 1000,
+    body: { code: 'TEST-ONE', bookmaker: 'SportyBet', stakeNaira: 1000,
       combinedOdds: 2.5, idempotencyKey: 'k1' } });
   assert.equal(replay.body.entry.id, add.body.entry.id);
   const second = await call('/api/dashboard/bankroll', { method: 'POST', token,
-    body: { code: 'XYZ789', bookmaker: 'Bet9ja', stakeNaira: 500, combinedOdds: 3 } });
+    body: { code: 'TEST-TWO', bookmaker: 'Bet9ja', stakeNaira: 500, combinedOdds: 3 } });
   assert.equal(second.status, 201);
   const won = await call('/api/dashboard/bankroll/settle', { method: 'POST', token,
     body: { id: add.body.entry.id, result: 'won' } });
@@ -76,17 +76,17 @@ test('bankroll: bad input refused, other user cannot see or settle, void refunds
   const b = await register();
   for (const body of [
     { code: '', bookmaker: 'SportyBet', stakeNaira: 100, combinedOdds: 2 },
-    { code: 'ABC123', bookmaker: 'SportyBet', stakeNaira: 0, combinedOdds: 2 },
-    { code: 'ABC123', bookmaker: 'SportyBet', stakeNaira: -5, combinedOdds: 2 },
-    { code: 'ABC123', bookmaker: 'SportyBet', stakeNaira: 100, combinedOdds: 1 },
-    { code: 'ABC123', bookmaker: '', stakeNaira: 100, combinedOdds: 2 },
-    { code: 'ABC123', bookmaker: 'SportyBet', stakeNaira: 100, combinedOdds: 2, userId: 'x' },
+    { code: 'TEST-ONE', bookmaker: 'SportyBet', stakeNaira: 0, combinedOdds: 2 },
+    { code: 'TEST-ONE', bookmaker: 'SportyBet', stakeNaira: -5, combinedOdds: 2 },
+    { code: 'TEST-ONE', bookmaker: 'SportyBet', stakeNaira: 100, combinedOdds: 1 },
+    { code: 'TEST-ONE', bookmaker: '', stakeNaira: 100, combinedOdds: 2 },
+    { code: 'TEST-ONE', bookmaker: 'SportyBet', stakeNaira: 100, combinedOdds: 2, userId: 'x' },
   ]) {
     const r = await call('/api/dashboard/bankroll', { method: 'POST', token: a, body });
     assert.equal(r.status, 422, JSON.stringify(body));
   }
   const add = await call('/api/dashboard/bankroll', { method: 'POST', token: a,
-    body: { code: 'VOID42', bookmaker: 'Betway', stakeNaira: 200, combinedOdds: 4 } });
+    body: { code: 'TEST-VOID', bookmaker: 'Betway', stakeNaira: 200, combinedOdds: 4 } });
   assert.equal((await call('/api/dashboard/bankroll', { token: b })).body.entries.length, 0);
   const steal = await call('/api/dashboard/bankroll/settle', { method: 'POST', token: b,
     body: { id: add.body.entry.id, result: 'won' } });
