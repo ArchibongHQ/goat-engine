@@ -97,10 +97,19 @@ def reconcile_booking(run_dir, date=None):
     """
     date = _date(run_dir, date)
     mismatches = _codes_booking_mismatches(run_dir, date)
-    if not mismatches:
-        return []
     booking_path = os.path.join(run_dir, "booking_%s.json" % date)
-    booking = _load(booking_path)
+    if not mismatches:
+        # Codes agree but the drop summary may still be stale from
+        # an earlier partial merge; recompute it in place.
+        if not os.path.exists(booking_path):
+            return []
+        booking = _load(booking_path)
+        total = sum(len((e or {}).get("unmatched", []))
+                    for e in (booking.get("slips") or {}).values())
+        if (booking.get("drop_summary") or {}).get("instances") == total:
+            return []
+    else:
+        booking = _load(booking_path)
     problems = []
     for name, code, booked in mismatches:
         found = None
@@ -128,6 +137,28 @@ def reconcile_booking(run_dir, date=None):
         booking["slips"][name] = found
     if problems:
         return problems
+    # Drop summary follows the merged entries: book-live reconciles
+    # it against unmatched records, so a stale summary FAILs the
+    # evening rerun on drift again.
+    unmatched = []
+    for entry in booking["slips"].values():
+        unmatched += [u for u in (entry or {}).get("unmatched", [])
+                      if isinstance(u, dict)]
+    tuples = {(str(u.get("eventId") or ""),
+               str(u.get("market_id") or u.get("market") or ""),
+               str(u.get("specifier") or ""),
+               str(u.get("outcome") or "")) for u in unmatched}
+    by_reason = {}
+    for u in unmatched:
+        by_reason[u.get("reason")] = by_reason.get(u.get("reason"), 0) + 1
+    booking["drop_summary"] = {
+        "unique_tuples": len(tuples),
+        "instances": len(unmatched),
+        "fixtures": len({str(u["eventId"]) for u in unmatched
+                         if u.get("eventId")}),
+        "mint_instances": sum(1 for u in unmatched
+                              if u.get("stage") == "mint"),
+        "by_reason": by_reason}
     tmp = booking_path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(booking, f, indent=1)
