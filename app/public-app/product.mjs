@@ -4,7 +4,7 @@
 // lock, cancellation hard wall, live scores by AI search shape, and
 // conversion fan-out shape. Local beta only: no money moves, no live
 // bookmaker call, no score or code is ever invented here.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createMappingTable } from '../conversion/src/mapping.js';
 import { createAdapterRegistry, createLocalStubAdapter } from '../conversion/src/adapter.js';
 import { createConversionService, createQuotaLedger } from '../conversion/src/service.js';
@@ -16,6 +16,9 @@ export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
 export const REFERRAL_CAP = 10;
 export const FOUNDING_CAP = 50;
+// CP-02: a guest gets one free conversion a day, no sign up. One is
+// the whole offer, so the cap is visible before and after the run.
+export const GUEST_DAILY_CAP = 1;
 const DAY = 24 * 3600e3;
 // Proven wording: 8 bookies plus Betway by link. Betway never gets
 // an adapter here, it stays a link-only direction in the fan-out.
@@ -83,7 +86,7 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
 }
 
 export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null }) {
-  for (const key of ['trials', 'referrals', 'founding', 'supportThreads']) {
+  for (const key of ['trials', 'referrals', 'founding', 'supportThreads', 'guestConversions']) {
     db.data[key] = db.data[key] || [];
   }
   const audit = (action, detail) => db.audit(action, detail, now());
@@ -179,6 +182,27 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   };
   const wallService = createConversionService({ mappingTable, registry,
     quotaLedger: createQuotaLedger({}), sleeper: async () => {}, minDelayMs: 0 });
+
+
+  const lagosDay = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
+  const guestDayKey = (visitorKey) => {
+    const day = lagosDay(now());
+    const storedKey = createHash('sha256')
+      .update(`${day}|${String(visitorKey || 'unknown')}`).digest('hex');
+    return { day, storedKey };
+  };
+  const guestCap = (visitorKey) => {
+    const { day, storedKey } = guestDayKey(visitorKey);
+    const used = db.data.guestConversions
+      .filter((r) => r.day === day && r.visitorHash === storedKey).length;
+    return { dailyCap: GUEST_DAILY_CAP, used,
+      remaining: Math.max(0, GUEST_DAILY_CAP - used), day,
+      resetsAt: new Date(Date.parse(`${day}T00:00:00Z`) + 23 * 3600e3).toISOString(),
+      timezone: 'Africa/Lagos' };
+  };
+  const guestLabel = (cap) => 'Guest conversion done. No account was needed and no code is minted here, '
+    + `the local adapters make no live bookmaker call. ${cap.used} of ${cap.dailyCap} free guest conversions used today, ${cap.remaining} left. `
+    + `Proven wording: ${PROVEN_WORDING}. Betway is by link.`;
 
   return {
     trialStatus(userId) {
@@ -304,6 +328,84 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       });
       return { ok: true, job: { ...job, directions,
         label: `Local fan-out job. Stub adapters make no live bookmaker call and never mint a code. Betway is by link. Proven wording: ${PROVEN_WORDING}.` } };
+    },
+
+    // CP-02 guest conversion. The visitor key arrives hashed from
+    // the server and is hashed again with the Lagos day before it
+    // is stored, so no address or browser string is ever kept and
+    // yesterday rows cannot match today. Rows older than today are
+    // pruned on the next write. Bad input and the Betway link-only
+    // target are refused before any cap moves. A replay of the same
+    // key and slip returns the stored result and burns nothing.
+    guestStatus(visitorKey) {
+      const cap = guestCap(visitorKey);
+      return { ok: true, guest: true, accountRequired: false, cap,
+        sourceBookmaker: 'SportyBet',
+        targetBookmakers: FANOUT_TARGETS.filter((n) => n !== 'SportyBet' && n !== 'Betway'),
+        linkOnly: ['Betway'],
+        label: `1 free guest conversion a day, no sign up. ${cap.remaining} left today. Proven wording: ${PROVEN_WORDING}. Betway is by link.` };
+    },
+    async guestConvert(visitorKey, body = {}) {
+      const capNow = () => guestCap(visitorKey);
+      const refuse = (reason, extra = {}) => ({ ok: false, guest: true, reason, cap: capNow(), ...extra });
+      const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+      if (!key || key.length > 128) return refuse('idempotency_key_required');
+      const legs = Array.isArray(body.legs) ? body.legs : [];
+      const cleanLegs = legs.map((l) => ({
+        fixtureId: String(l?.fixtureId ?? '').slice(0, 120),
+        market: String(l?.market ?? '').slice(0, 120),
+        selection: String(l?.selection ?? '').slice(0, 120),
+      }));
+      if (!cleanLegs.length || cleanLegs.length > 50
+        || cleanLegs.some((l) => !l.fixtureId || !l.market || !l.selection)) {
+        return refuse('legs_required');
+      }
+      const target = body.targetBookmaker;
+      if (!FANOUT_TARGETS.includes(target)) return refuse('unknown_bookmaker');
+      if (target === 'SportyBet') return refuse('target_is_source');
+      if (target === 'Betway') return refuse('target_link_only', { linkOnly: ['Betway'] });
+      const { day, storedKey } = guestDayKey(visitorKey);
+      const fingerprint = createHash('sha256')
+        .update(JSON.stringify({ target, legs: cleanLegs })).digest('hex');
+      const prior = db.data.guestConversions.find((r) => r.day === day
+        && r.visitorHash === storedKey && r.idempotencyKey === key);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) return refuse('idempotency_key_reused');
+        if (prior.status === 'pending') return refuse('conversion_in_progress');
+        return { ok: true, guest: true, idempotentReplay: true, code: null,
+          status: prior.status, direction: prior.direction, cap: capNow(),
+          label: guestLabel(capNow()) };
+      }
+      if (capNow().remaining < 1) {
+        return refuse('guest_daily_cap_reached', {
+          label: 'You have used your 1 free guest conversion today. Sign up for more conversions, or come back tomorrow.' });
+      }
+      // Reserve the cap slot before the await, so two parallel
+      // calls from one guest cannot both pass the cap check.
+      db.data.guestConversions = db.data.guestConversions.filter((r) => r.day === day);
+      const row = { day, visitorHash: storedKey, idempotencyKey: key,
+        fingerprint, targetBookmaker: target, status: 'pending',
+        direction: null, createdAt: now() };
+      db.data.guestConversions.push(row);
+      db.save();
+      const guestId = `guest:${storedKey}`;
+      let result;
+      try {
+        result = await conversionFor(guestId, GUEST_DAILY_CAP).convert({
+          userId: guestId, idempotencyKey: key, sourceBookmaker: 'SportyBet',
+          targetBookmaker: target, authMode: 'logged-out', legs: cleanLegs });
+      } finally {
+        conversionByUser.delete(guestId);
+      }
+      const direction = { targetBookmaker: target, status: result.status,
+        code: null, flags: result.flags, legs: result.legs };
+      row.status = result.status;
+      row.direction = direction;
+      audit('conversion.guest', { day, target, status: result.status });
+      db.save();
+      const cap = capNow();
+      return { ok: true, guest: true, idempotentReplay: false, code: null,
+        status: result.status, direction, cap, label: guestLabel(cap) };
     },
     async convertFanOut(userId, tier, body = {}) {
       const policy = tierPolicy(tier);

@@ -108,6 +108,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/billing/cancel', 'user', 'Cancel request opens a support thread, no self-serve cancel'],
   ['POST', '/api/convert/fan-out', 'user', 'Convert a code across bookmakers'],
   ['GET', '/api/bookmakers/wall', 'public', 'Bookmaker wall with conversion routes'],
+  ['GET', '/api/convert/guest', 'public', 'Guest conversion cap for today, no sign up (CP-02)'],
+  ['POST', '/api/convert/guest', 'public', 'One free guest conversion a day, no sign up (CP-02)'],
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],

@@ -614,6 +614,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return res.end(liveScoresPage());
       }
       if (path === '/api/live-scores' && req.method === 'GET') return json(res, 200, product.liveScores());
+      // CP-02: free guest conversion, one a day, no sign up. The
+      // visitor key is a hash of address plus browser string. The
+      // raw values never reach the product layer or the store.
+      // Forwarded headers are not trusted here, so a caller cannot
+      // mint a fresh identity by setting one. Edge identity and
+      // rate limits replace this seam at deploy (CP-39).
+      if (path === '/api/convert/guest' && (req.method === 'GET' || req.method === 'POST')) {
+        const visitorKey = createHash('sha256')
+          .update(`${req.socket?.remoteAddress || 'unknown'}|${String(req.headers['user-agent'] || '').slice(0, 200)}`)
+          .digest('hex');
+        if (req.method === 'GET') return json(res, 200, product.guestStatus(visitorKey));
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['idempotencyKey', 'targetBookmaker', 'legs']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = await product.guestConvert(visitorKey, body);
+        return json(res, r.ok ? 200 : r.reason === 'guest_daily_cap_reached' ? 429 : r.reason === 'conversion_in_progress' ? 409 : 422, r);
+      }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
