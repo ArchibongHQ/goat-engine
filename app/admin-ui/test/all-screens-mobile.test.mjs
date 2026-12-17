@@ -44,7 +44,7 @@ test('all 17 admin screens plus login fit 390px and 360px with no horizontal scr
   if (!chromePath) return t.skip('no Chromium found (set CHROME_PATH); overflow not measured');
 
   const server = createApp({
-    env: {},
+    env: { ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder' },
     seed: {
       users: [{ id: LONG, tier: 'jjc', status: 'active', betaCohort: 'founding', foundingBadge: true }],
       entitlements: [{ id: LONG, userId: LONG, tier: 'obong-owo', status: 'active', expiresAt: '2027-01-15T00:00:00.000Z' }],

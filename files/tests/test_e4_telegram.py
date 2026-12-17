@@ -428,7 +428,8 @@ class TestCodesMessageBuilder(unittest.TestCase):
             for code in ("AAAAAA", "BBBBBB", "CCCCCC", "DDDDDD", "EEEEEE",
                          "FFFFFF"):
                 self.assertIn(code, text)
-            self.assertIn("Defensible 10 — no qualifying selections", text)
+            self.assertIn("Value Picks — no qualifying selections", text)
+            self.assertNotIn("Defensible 10 — no qualifying selections", text)
             # Lottery flag from hit_rate < 1%.
             self.assertIn(
                 "Best value 5 — SportyBet code: FFFFFF — Load: "

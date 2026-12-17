@@ -17,7 +17,7 @@ node server.mjs
 
 Open http://127.0.0.1:8790. Set `PORT` to use another port. Local placeholder
 accounts are `viewer`, `operator` and `admin`, password from
-`ADMIN_UI_LOCAL_PASSWORD` or the labelled local placeholder. No real keys are
+`ADMIN_UI_LOCAL_PASSWORD`, which must be set or boot fails closed. No real keys are
 read. No money moves. No subscriber data is seeded.
 
 ## Separate origin, never public

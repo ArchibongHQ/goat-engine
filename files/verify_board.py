@@ -194,8 +194,11 @@ GISMO_BASE = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/"
 # ("defensible10" and "overnight" carry over into the new 12, so they
 # are approved, not retired).
 APPROVED_SLIP_CATEGORIES = (
-    "3odds", "top5", "100odds", "1000odds", "lotteryticket", "20000odds",
-    "defensible10", "matchresult10", "halves10", "corners10", "xg10",
+    # Strategy slips, 17 Dec 2026: 12 categories plus Lottery,
+    # xG/NONSENIOR shadow, Overnight early-pass only.
+    "steady2", "steady5", "bold10", "bold20", "long50", "long100",
+    "goalrush", "corners10", "halves10", "valuepicks",
+    "bankertreble", "cleansheet", "lotteryticket", "xg10",
     "nonsenior", "overnight",
 )
 RETIRED_SLIP_CATEGORIES = (
@@ -212,8 +215,11 @@ RETIRED_SLIP_CATEGORIES = (
     "40best", "goals", "matchresult", "handicapdnb", "btts", "halves",
     "teamgoals", "corners", "cardsstats", "morning", "afternoon",
     "night", "highoddsacca",
+    # Retired 17 Dec 2026 by the strategy slips set.
+    "3odds", "top5", "100odds", "1000odds", "20000odds",
+    "defensible10", "matchresult10",
 )
-SLIP_LEG_CAP = 40           # plan rule: 40-leg ceiling per slip
+SLIP_LEG_CAP = 50           # plan rule: 50-leg ceiling per slip
 MEAN_TOL = 0.05             # mean recompute tolerance (2dp rounding)
 LOW_N_MIN = 5               # sample-size flag threshold (plan minima:
                             # H2H 5 meetings; cards/shots min sample 5)
@@ -534,7 +540,7 @@ def check_slip_arithmetic(slips_raw, wanted, by_id):
             findings.append("%s is a retired slip category — must not be built"
                             % name)
         elif norm not in APPROVED_SLIP_CATEGORIES:
-            findings.append("%s is not one of the approved 13 slip categories"
+            findings.append("%s is not one of the approved strategy slip categories"
                             % name)
         scores = []
         combined = []

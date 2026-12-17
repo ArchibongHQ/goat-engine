@@ -103,7 +103,7 @@ class HalvesGuardTest(unittest.TestCase):
         # replacements to carry lb_ev >= -0.218; fixture legs are
         # admitted legs, assertions unchanged.
         return {"eventId": "sr:match:%d" % i, "market_family": fam,
-                "value_edge": edge, "odds": 1.5, "lb_ev": -0.1,
+                "value_edge": edge, "odds": 1.5, "lb_ev": 0.05,
                 "ev_value": edge, "c_hat": 70.0}
 
     def test_top5_capped_with_swaps(self):

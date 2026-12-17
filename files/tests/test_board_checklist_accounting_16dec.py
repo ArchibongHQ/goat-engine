@@ -27,7 +27,7 @@ def leg(eid, market="Over/Under", outcome="Over 1.5", family="totals",
          "confidence": 70.0, "c_hat": 70.0, "lb_ev": -0.1,
          "ev_value": 5.0, "value_edge": 3.0, "ranking_penalty_pts": 0.0,
          "combined_score": 50.0, "combined_score_labelled": 50.0,
-         "kickoff_wat": "2026-12-16 20:00:00+01:00"}
+         "kickoff_wat": "2027-12-16 20:00:00+01:00"}
     d.update(kw)
     return d
 
@@ -62,7 +62,7 @@ class MintGateOverlap(unittest.TestCase):
                        outcome="Home or Draw", family=fams[i])
                   for i in range(8)]
         kept, drops, _rec = bk.gate_mint_pairs(
-            "Defensible 10", "defensible_10", list(shared), 10, None,
+            "Value Picks", "value_picks", list(shared), 10, None,
             {"lottery_ticket": list(shared)})
         self.assertLessEqual(len(kept), 7)
         self.assertTrue(all(d["reason"] == "overlap_cap"
@@ -162,7 +162,7 @@ class RankOrder(unittest.TestCase):
                      value_edge=9.0, combined_score_labelled=60.0)
         mid = leg("sr:match:3", ranking_penalty_pts=0.0,
                   value_edge=5.0, combined_score_labelled=40.0)
-        cfg = {"categories": [{"name": "top_5", "rank_key": "edge",
+        cfg = {"categories": [{"name": "value_picks", "rank_key": "edge",
                                "build": {"kind": "top_n"}}]}
         def binder(cand):
             return ({"odds": cand["odds"], "eventId": cand["eventId"],
@@ -177,7 +177,7 @@ class RankOrder(unittest.TestCase):
         out = bk.refill_slip(
             [(weak, {"odds": 1.5}), (mid, {"odds": 1.5})],
             [strong], binder, want_legs=3, max_legs=5,
-            category="top_5", cfg=cfg,
+            category="value_picks", cfg=cfg,
             now=datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc))
         ids = [l["eventId"] for l, _ in out["legs"]]
         self.assertEqual(ids[0], "sr:match:2")

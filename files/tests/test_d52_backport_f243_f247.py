@@ -106,9 +106,9 @@ class F243Tier1ExemptionPresentCase(unittest.TestCase):
         # (Behaviourally covered by test_run_checklist.py.)
         cfg = json.load(open(os.path.join(FILES, "slips_config.json")))
         three = [c for c in cfg["categories"]
-                 if c["name"] == "three_odds"]
+                 if c["name"] == "steady_2"]
         self.assertEqual(len(three), 1)
-        self.assertEqual(three[0]["rank_key"], "calibrated_p")
+        self.assertEqual(three[0]["rank_key"], "confidence")
         src = open(os.path.join(FILES, "run_checklist.py")).read()
         self.assertIn('"calibrated_p (c_hat)"', src)
 

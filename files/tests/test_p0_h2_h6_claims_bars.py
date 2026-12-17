@@ -76,10 +76,12 @@ class TestH6(unittest.TestCase):
 
 class TestClaims(unittest.TestCase):
     def test_hit_rate_bar(self):
+        # docs/claims-policy.md bar is 30 days, not 7 (17 Dec 2026 audit)
         ok = {"kind": "hit_rate", "text": "65% hit rate", "n_per_bin": 300,
-              "days": 7, "ci": [0.60, 0.70]}
+              "days": 30, "ci": [0.60, 0.70]}
         self.assertEqual(cp.check_claim(ok), [])
-        for patch in ({"n_per_bin": 299}, {"days": 6}, {"ci": None}):
+        for patch in ({"n_per_bin": 299}, {"days": 7}, {"days": 29},
+                      {"ci": None}):
             self.assertTrue(cp.check_claim({**ok, **patch}), patch)
 
     def test_clv_soft_and_coverage(self):
