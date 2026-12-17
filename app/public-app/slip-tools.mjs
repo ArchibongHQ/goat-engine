@@ -111,3 +111,141 @@ export function splitSlip(input = {}) {
   return { ok: true, code: null, sourceCode: slip.code, mode: input.mode,
     parts, partCount: parts.length, legCount: legs.length, label: LABEL };
 }
+
+// CP-03 view and CP-06 odds comparison, on the same supplied-leg
+// footing as merge and split. A code cannot be resolved here yet,
+// so the user supplies the legs and the result says so plainly.
+const STATUSES = ['scheduled', 'live', 'finished', 'postponed', 'cancelled'];
+const VIEW_LEG_FIELDS = ['game', 'market', 'selection', 'odds', 'kickoff', 'status'];
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// One supplied slip with optional kick off and status per leg. The
+// share card allowlist still cleans game, market, selection and
+// odds; kick off must parse as a date and status must be a known
+// word, so free text cannot ride in through either field. A leg
+// with no kick off or status says not supplied, never a guess.
+function cleanViewSlip(slip) {
+  if (!slip || typeof slip !== 'object' || Array.isArray(slip)) {
+    return { ok: false, reason: 'slip_required' };
+  }
+  if (Object.keys(slip).some((k) => !['code', 'bookmaker', 'legs'].includes(k))) {
+    return { ok: false, reason: 'unknown_slip_fields' };
+  }
+  const legsIn = Array.isArray(slip.legs) ? slip.legs : [];
+  const extras = [];
+  for (const leg of legsIn) {
+    if (!leg || typeof leg !== 'object' || Array.isArray(leg)) {
+      return { ok: false, reason: 'legs_required' };
+    }
+    if (Object.keys(leg).some((k) => !VIEW_LEG_FIELDS.includes(k))) {
+      return { ok: false, reason: 'unknown_leg_fields' };
+    }
+    let kickoff = null;
+    if (leg.kickoff !== undefined && leg.kickoff !== null && leg.kickoff !== '') {
+      const when = new Date(leg.kickoff);
+      if (typeof leg.kickoff !== 'string' || Number.isNaN(when.getTime())) {
+        return { ok: false, reason: 'kickoff_invalid' };
+      }
+      kickoff = when.toISOString();
+    }
+    let status = 'not supplied';
+    if (leg.status !== undefined && leg.status !== null && leg.status !== '') {
+      if (!STATUSES.includes(leg.status)) return { ok: false, reason: 'status_invalid' };
+      status = leg.status;
+    }
+    extras.push({ kickoff, status });
+  }
+  const r = normalizeShareCard({ code: slip.code, bookmaker: slip.bookmaker,
+    legs: legsIn.map(({ game, market, selection, odds }) =>
+      ({ game, market, selection, odds })) });
+  if (!r.ok) return r;
+  const legs = r.card.legs.map((leg, i) => ({ ...leg, ...extras[i] }));
+  return { ok: true, code: r.card.code, bookmaker: r.card.bookmaker, legs };
+}
+
+const kickoffLine = (leg) => {
+  if (!leg.kickoff) return `Kick off not supplied. Status: ${leg.status}.`;
+  const when = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos',
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(leg.kickoff));
+  // en-GB gives "18 Dec 2026, 19:00" already; name the zone so a
+  // reader outside Nigeria is not misled.
+  return `Kick off ${when} WAT. Status: ${leg.status}.`;
+};
+
+export function viewSlip(input = {}) {
+  const slip = cleanViewSlip(input);
+  if (!slip.ok) return slip;
+  const total = totalOdds(slip.legs);
+  const codeLine = slip.code
+    ? `${slip.bookmaker ? `${slip.bookmaker} code` : 'Booking code'} ${slip.code}`
+    : 'No booking code supplied';
+  const lines = [codeLine,
+    ...slip.legs.flatMap((l, i) => [`${i + 1}. ${l.game}`,
+      `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`, kickoffLine(l)]),
+    `Total odds ${total.toFixed(2)}`];
+  return { ok: true, code: slip.code, bookmaker: slip.bookmaker,
+    legs: slip.legs, legCount: slip.legs.length, totalOdds: total,
+    lines, label: LABEL };
+}
+
+// CP-06: source and target odds side by side. Legs match on game,
+// market and selection. Totals cover matched legs only, so a leg
+// missing on one side cannot bend the comparison; unmatched legs
+// are named on their own side instead of dropped in silence.
+export function compareOdds(input = {}) {
+  if (!input.source) return { ok: false, reason: 'source_required' };
+  if (!input.target) return { ok: false, reason: 'target_required' };
+  const source = cleanViewSlip(input.source);
+  if (!source.ok) return source;
+  const target = cleanViewSlip(input.target);
+  if (!target.ok) return target;
+  const index = (legs) => {
+    const map = new Map();
+    for (const leg of legs) {
+      if (map.has(key(leg))) return null;
+      map.set(key(leg), leg);
+    }
+    return map;
+  };
+  const sourceByKey = index(source.legs);
+  const targetByKey = index(target.legs);
+  if (!sourceByKey || !targetByKey) return { ok: false, reason: 'duplicate_leg' };
+  const rows = [];
+  const sourceOnly = [];
+  for (const leg of source.legs) {
+    const other = targetByKey.get(key(leg));
+    if (!other) { sourceOnly.push(leg); continue; }
+    const difference = round2(other.odds - leg.odds);
+    rows.push({ game: leg.game, market: leg.market, selection: leg.selection,
+      sourceOdds: leg.odds, targetOdds: other.odds, difference,
+      better: difference > 0 ? 'target' : difference < 0 ? 'source' : 'equal' });
+  }
+  const targetOnly = target.legs.filter((leg) => !sourceByKey.has(key(leg)));
+  if (!rows.length) return { ok: false, reason: 'no_matching_legs',
+    sourceOnly, targetOnly };
+  const sourceTotal = totalOdds(rows.map((r) => ({ odds: r.sourceOdds })));
+  const targetTotal = totalOdds(rows.map((r) => ({ odds: r.targetOdds })));
+  const totalDifference = round2(targetTotal - sourceTotal);
+  const signed = (n) => `${n > 0 ? '+' : ''}${n.toFixed(2)}`;
+  const lines = [
+    ...rows.map((r, i) => `${i + 1}. ${r.game} - ${r.market}: ${r.selection} `
+      + `source ${r.sourceOdds.toFixed(2)}, target ${r.targetOdds.toFixed(2)} `
+      + `(${signed(r.difference)}, better on the ${r.better === 'equal' ? 'same price both sides' : `${r.better} slip`})`),
+    `Total odds on matched legs: source ${sourceTotal.toFixed(2)}, `
+      + `target ${targetTotal.toFixed(2)} (${signed(totalDifference)}).`,
+    ...sourceOnly.map((l) => `Only on the source slip: ${l.game} - ${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`),
+    ...targetOnly.map((l) => `Only on the target slip: ${l.game} - ${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`),
+  ];
+  return { ok: true, code: null,
+    source: { code: source.code, bookmaker: source.bookmaker },
+    target: { code: target.code, bookmaker: target.bookmaker },
+    rows, matchedCount: rows.length, sourceOnly, targetOnly,
+    sourceTotalOdds: sourceTotal, targetTotalOdds: targetTotal,
+    totalDifference,
+    betterTotal: totalDifference > 0 ? 'target' : totalDifference < 0 ? 'source' : 'equal',
+    returnPer1000: { source: round2(sourceTotal * 1000),
+      target: round2(targetTotal * 1000),
+      difference: round2((targetTotal - sourceTotal) * 1000) },
+    lines, label: LABEL };
+}

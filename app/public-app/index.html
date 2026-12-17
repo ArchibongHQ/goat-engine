@@ -51,6 +51,15 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <input id="splitTarget" type="number" min="1.01" step="0.1" placeholder="Target odds, for target odds split">
 <button onclick="splitSlipTool()">Split slip</button>
 <pre id="slipToolOut"></pre></div>
+<div class="card"><h3>View a slip or compare odds</h3>
+<p><small>Read a slip back in plain text with kick off times in Nigerian time and each game status. Or put a source slip and a target slip side by side and see which price is better, leg by leg and in total. Legs and odds are as supplied by you and are not verified here. No booking code is minted here. 18+</small></p>
+<input id="viewCode" placeholder="Booking code (optional, never invented here)">
+<input id="viewBookmaker" placeholder="Bookmaker, for example SportyBet">
+<textarea id="viewLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1,"kickoff":"2026-12-18T18:00:00Z","status":"scheduled"}]'></textarea>
+<button onclick="viewSlipTool()">View slip</button>
+<textarea id="compareTargetLegs" rows="3" placeholder='Target slip legs as JSON, same games at the other bookmaker prices'></textarea>
+<button onclick="compareOddsTool()">Compare odds</button>
+<pre id="viewCompareOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -331,6 +340,14 @@ const r=await api('/api/slip/split',{method:'POST',headers:{'content-type':'appl
 const b=r.body;
 $('slipToolOut').textContent=b.ok?[...b.parts.flatMap((p,i)=>['Part '+(i+1)+': '+p.legCount+' legs at '+p.totalOdds+' total odds'+(p.targetOdds?' (target '+p.targetOdds+': '+(p.targetMet?'met':'not met')+')':''),
 ...p.legs.map((l,j)=>(j+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds)]),b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, parts and target odds.')}
+async function viewSlipTool(){let legs;try{legs=JSON.parse($('viewLegs').value)}catch(e){$('viewCompareOut').textContent='Legs must be valid JSON';return}
+const r=await api('/api/slip/view',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs})});
+const b=r.body;
+$('viewCompareOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, kick off times and status words.')}
+async function compareOddsTool(){let sourceLegs,targetLegs;try{sourceLegs=JSON.parse($('viewLegs').value);targetLegs=JSON.parse($('compareTargetLegs').value)}catch(e){$('viewCompareOut').textContent='Both slips must be valid JSON';return}
+const r=await api('/api/slip/compare-odds',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:{code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs:sourceLegs},target:{legs:targetLegs}})});
+const b=r.body;
+$('viewCompareOut').textContent=b.ok?[...b.lines,'Return on 1,000 naira at these prices: source '+b.returnPer1000.source+', target '+b.returnPer1000.target+'.',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. The two slips need at least one game, market and selection in common.')}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

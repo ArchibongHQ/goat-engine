@@ -28,13 +28,13 @@ const post = async (path, body) => {
 
 test('merge: 3 slips, duplicate appears once, conflict and skip listed', () => {
   const r = mergeSlips({ slips: [
-    { code: 'AAA111', legs: [A, B] },
-    { code: 'BBB222', legs: [A, leg('Arsenal v Chelsea', 'Away', 3.4), C] },
+    { code: 'TEST01', legs: [A, B] },
+    { code: 'TEST02', legs: [A, leg('Arsenal v Chelsea', 'Away', 3.4), C] },
     { legs: [D, leg('Liverpool v Everton', 'Home', 1.9)] },
   ] });
   assert.equal(r.ok, true);
   assert.equal(r.code, null);
-  assert.deepEqual(r.sourceCodes, ['AAA111', 'BBB222', null]);
+  assert.deepEqual(r.sourceCodes, ['TEST01', 'TEST02', null]);
   assert.deepEqual(r.legs.map((l) => l.game),
     ['Arsenal v Chelsea', 'Liverpool v Everton', 'Real Madrid v Girona', 'Inter v Roma']);
   assert.equal(r.legCount, 4);
@@ -57,11 +57,11 @@ test('merge: refuses one slip, too many, unknown fields and bad legs', () => {
 });
 
 test('split by count: balanced parts in order, no code minted', () => {
-  const r = splitSlip({ code: 'AAA111', legs: [A, B, C, D, leg('Porto v Braga', 'Home', 2)],
+  const r = splitSlip({ code: 'TEST01', legs: [A, B, C, D, leg('Porto v Braga', 'Home', 2)],
     mode: 'count', parts: 2 });
   assert.equal(r.ok, true);
   assert.equal(r.code, null);
-  assert.equal(r.sourceCode, 'AAA111');
+  assert.equal(r.sourceCode, 'TEST01');
   assert.deepEqual(r.parts.map((p) => p.legCount), [3, 2]);
   assert.deepEqual(r.parts.flatMap((p) => p.legs.map((l) => l.game)),
     ['Arsenal v Chelsea', 'Liverpool v Everton', 'Real Madrid v Girona', 'Inter v Roma', 'Porto v Braga']);

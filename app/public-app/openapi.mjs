@@ -115,6 +115,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/share-card', 'public', 'Shareable slip PNG, code and odds as supplied, not verified (CP-04)'],
   ['POST', '/api/slip/merge', 'public', 'Merge supplied slips, duplicates and conflicts listed, no code minted (CP-09)'],
   ['POST', '/api/slip/split', 'public', 'Split a supplied slip by count or target odds, no code minted (CP-10)'],
+  ['POST', '/api/slip/view', 'public', 'View a supplied slip as readable text with kick off and status (CP-03)'],
+  ['POST', '/api/slip/compare-odds', 'public', 'Source and target odds side by side, unmatched legs named (CP-06)'],
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],

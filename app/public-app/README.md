@@ -159,6 +159,16 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   Legs and odds are as supplied and labelled not verified, and no
   booking code is minted, so code stays null until a live route
   proves it. The home page card runs both tools.
+- View and compare (CP-03, CP-06): `POST /api/slip/view` reads a
+  supplied slip back in plain text, kick off in Nigerian time and
+  status per leg, not supplied where the user gave none.
+  `POST /api/slip/compare-odds` puts source and target odds side
+  by side per leg and in total, totals on matched legs only,
+  unmatched legs named, return on 1,000 naira at both prices.
+  Stateless, no account, nothing stored, no bookmaker call, legs
+  and odds as supplied and labelled not verified, no code minted.
+  The home page card runs both tools. All four no-account slip
+  tools sit in the guest rate bucket.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus
