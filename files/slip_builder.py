@@ -6102,6 +6102,10 @@ LEG_FIELDS = (
     # the fixture verdict.
     "implied_prob", "p_fair_live", "p_win_pct", "p_lose_pct",
     "p_push_pct", "gate_labels",
+    # Option A fence (17 Dec 2026): story proof rides on the leg,
+    # or the booker fence fails every projected leg closed.
+    "story_exact_match", "story_aligned_fallthrough",
+    "story_pick", "story_disagrees",
 )
 
 
