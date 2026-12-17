@@ -9,6 +9,7 @@ on the first 402 / 429 / auth error, and a fixture nobody searched
 records previews_found=None, preview_status not-attempted-credit and
 the note "Not publicly available". No network: injected fakes only.
 """
+import math
 import os
 import sys
 import unittest
@@ -183,6 +184,203 @@ class PreviewCreditsTop20Tests(unittest.TestCase):
         # 20 keyed searches at 2 credits, not 107 fixtures at 214.
         self.assertEqual(out["summary"]["estimated_credits"], 40)
         self.assertEqual(out["summary"]["keyed_used"], 20)
+
+
+class ReviewerDefectTests(unittest.TestCase):
+    def test_unknown_credits_never_burn_and_never_raise(self):
+        bad_credit_fns = [
+            None,  # credit_fn omitted entirely
+            lambda: None,
+            lambda: math.nan,
+            lambda: math.inf,
+            lambda: -math.inf,
+            lambda: "1000",
+            lambda: True,
+            lambda: object(),
+        ]
+        for credit_fn in bad_credit_fns:
+            with self.subTest(credit_fn=credit_fn):
+                keyed_calls = []
+                kwargs = {} if credit_fn is None else {
+                    "credit_fn": credit_fn}
+                out = ps.run_preview_pass(
+                    fixtures(30), free_search_fn=one_preview,
+                    keyed_search_fn=lambda q, limit:
+                    keyed_calls.append(q) or [],
+                    **kwargs)
+                self.assertEqual(keyed_calls, [])
+                self.assertEqual(out["summary"]["keyed_used"], 0)
+                self.assertEqual(out["summary"]["searched"], 30)
+                self.assertEqual(out["summary"]["preflight_reason"],
+                                 "preflight-credit-unknown")
+        # Keyed-only caller with no credit_fn: nothing searched, and
+        # absence is never claimed.
+        calls = []
+        out = ps.run_preview_pass(
+            fixtures(3),
+            search_fn=lambda q, limit: calls.append(q) or one_preview(
+                q, limit))
+        self.assertEqual(calls, [])
+        self.assertEqual(out["summary"]["searched"], 0)
+        self.assertTrue(all(r["previews_found"] is None
+                            for r in out["records"]))
+        # The missing-stat pass shares the rule.
+        plan = [{"stat": "xg", "query": "q", "eventIds": ["e1"]}]
+        for credit_fn in (lambda: math.inf, lambda: "1000",
+                          lambda: math.nan):
+            keyed_calls = []
+            out = ps.run_missing_stat_pass(
+                plan, lambda q, limit: [],
+                keyed_search_fn=lambda q, limit:
+                keyed_calls.append(q) or [],
+                credit_fn=credit_fn)
+            self.assertEqual(keyed_calls, [])
+            self.assertEqual(out["summary"]["keyed_used"], 0)
+
+    def test_auth_wording_and_status_attr_break_circuit(self):
+        for err in ("Invalid API key", "authentication failed",
+                    "api key expired", "invalid_api_key",
+                    "Authentication Failed: bad credentials",
+                    "expired api key"):
+            with self.subTest(err=err):
+                keyed_calls = []
+
+                def keyed(q, limit):
+                    keyed_calls.append(q)
+                    raise RuntimeError(err)
+
+                out = ps.run_preview_pass(
+                    fixtures(30), free_search_fn=one_preview,
+                    keyed_search_fn=keyed, credit_fn=lambda: 1000)
+                self.assertEqual(len(keyed_calls), 1)
+                self.assertTrue(out["summary"]["circuit_broken"])
+
+        class StatusError(RuntimeError):
+            pass
+
+        for attr, value in (("status", 401), ("status_code", 429),
+                            ("status", 403), ("status_code", 402)):
+            with self.subTest(attr=attr, value=value):
+                exc = StatusError("provider refused")
+                setattr(exc, attr, value)
+                self.assertTrue(ps.is_keyed_break_error(exc))
+        resp_exc = StatusError("provider refused")
+        resp_exc.response = type("R", (), {"status_code": 401})()
+        self.assertTrue(ps.is_keyed_break_error(resp_exc))
+        str_exc = StatusError("provider refused")
+        str_exc.status = "403"
+        self.assertTrue(ps.is_keyed_break_error(str_exc))
+
+        class HostileError(RuntimeError):
+            @property
+            def response(self):
+                raise RuntimeError("boom")
+
+        self.assertFalse(ps.is_keyed_break_error(
+            HostileError("provider refused")))
+
+    def test_status_code_substrings_do_not_false_break(self):
+        for err in ("upstream error 4030", "code 14290",
+                    "request 14020 failed", "id 4019"):
+            with self.subTest(err=err):
+                self.assertFalse(ps.is_keyed_break_error(RuntimeError(err)))
+                self.assertFalse(ps.is_credit_error(RuntimeError(err)))
+        for err in ("HTTP 403", "(429) slow down", "status:401",
+                    "FIRECRAWL_OUT_OF_CREDITS (402)"):
+            with self.subTest(err=err):
+                self.assertTrue(ps.is_keyed_break_error(RuntimeError(err)))
+
+    def _keyed_order(self, rows, top_n=1):
+        calls = []
+        ps.run_preview_pass(
+            rows, free_search_fn=one_preview,
+            keyed_search_fn=lambda q, limit: calls.append(q) or [],
+            credit_fn=lambda: 1000, keyed_top_n=top_n)
+        return calls
+
+    def test_ranking_tuple_combined_then_confidence_then_input(self):
+        rows = [
+            {"eventId": "a", "query": "A", "combined_score": 50,
+             "confidence": 10},
+            {"eventId": "b", "query": "B", "combined_score": 50,
+             "confidence": 90},
+            {"eventId": "c", "query": "C", "combined_score": 60,
+             "confidence": 1},
+        ]
+        # Combined first (C), confidence breaks the 50 tie (B before A,
+        # against input order).
+        self.assertEqual(self._keyed_order(rows, top_n=3),
+                         ["C", "B", "A"])
+        tied = [
+            {"eventId": "a", "query": "A", "combined_score": 50,
+             "confidence": 90},
+            {"eventId": "b", "query": "B", "combined_score": 50,
+             "confidence": 90},
+        ]
+        self.assertEqual(self._keyed_order(tied, top_n=2), ["A", "B"])
+
+    def test_ranking_mixed_scale_rule(self):
+        # Confidence is never compared against combined_score: any
+        # recorded combined_score, even a negative one, outranks a
+        # confidence-only fixture however high its confidence. Missing
+        # or non-finite values rank below every recorded value.
+        rows = [
+            {"eventId": "a", "query": "A", "confidence": 95},
+            {"eventId": "b", "query": "B", "combined_score": 5,
+             "confidence": 1},
+            {"eventId": "c", "query": "C", "combined_score": -1,
+             "confidence": 0},
+            {"eventId": "d", "query": "D", "combined_score": math.nan,
+             "confidence": 99},
+            {"eventId": "e", "query": "E", "combined_score": "80",
+             "confidence": 50},
+        ]
+        self.assertEqual(self._keyed_order(rows, top_n=5),
+                         ["B", "C", "D", "A", "E"])
+
+    def test_keyed_top_n_clamped_to_0_20(self):
+        for top_n, expected in ((100, 20), (21, 20), (20, 20),
+                                (0, 0), (-5, 0), (math.nan, 0),
+                                ("20", 0), (None, 0), (True, 0)):
+            with self.subTest(top_n=top_n):
+                out = ps.run_preview_pass(
+                    fixtures(30), free_search_fn=one_preview,
+                    keyed_search_fn=lambda q, limit: [],
+                    credit_fn=lambda: 1000, keyed_top_n=top_n)
+                self.assertEqual(out["summary"]["keyed_eligible"],
+                                 expected)
+                self.assertEqual(out["summary"]["keyed_used"], expected)
+
+    def test_estimated_credits_capped_at_40_regardless_of_limit(self):
+        for limit, expected_used in ((10, 20), (20, 10), (100, 2)):
+            with self.subTest(limit=limit):
+                out = ps.run_preview_pass(
+                    fixtures(30), free_search_fn=one_preview,
+                    keyed_search_fn=lambda q, limit: [],
+                    credit_fn=lambda: 1000, limit=limit)
+                self.assertEqual(out["summary"]["estimated_credits"], 40)
+                self.assertEqual(out["summary"]["keyed_used"],
+                                 expected_used)
+        for limit in (0, -1, "10", math.nan, None):
+            with self.subTest(limit=limit):
+                out = ps.run_preview_pass(
+                    fixtures(30), free_search_fn=one_preview,
+                    keyed_search_fn=lambda q, limit: [],
+                    credit_fn=lambda: 1000, limit=limit)
+                self.assertEqual(out["summary"]["limit"],
+                                 ps.DEFAULT_LIMIT)
+                self.assertEqual(out["summary"]["estimated_credits"], 40)
+                self.assertEqual(out["summary"]["keyed_used"], 20)
+
+    def test_cron_prose_pins_limit_10(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        path = os.path.join(
+            root, "crons", "daily",
+            "daily-oracle-pipeline__daily@01:00:00.md")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("limit=10", text)
 
 
 if __name__ == "__main__":

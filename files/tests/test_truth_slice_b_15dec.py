@@ -174,7 +174,7 @@ class TestPreviewTruth(unittest.TestCase):
         fixtures = [{"eventId": "a", "query": "a"},
                     {"eventId": "b", "query": "b"}]
         out = preview_search.run_preview_pass(
-            fixtures, lambda q, limit: [])
+            fixtures, lambda q, limit: [], credit_fn=lambda: 1000)
         self.assertEqual(out["summary"]["zero"], 2)
         self.assertEqual(out["summary"]["ge10"], 0)
         self.assertEqual(len(out["retry_queue"]), 2)
