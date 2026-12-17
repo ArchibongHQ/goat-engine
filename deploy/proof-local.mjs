@@ -3,7 +3,8 @@
 // app/public-app/server.mjs, HOST and PORT from env, state paths
 // from env) on a spare port with a temp database, then proves:
 // health, security headers, register, sign in, board feed, chat
-// billing gate, backup copy, restore into a second boot, sign in
+// billing gate, billing 403 without legal acceptance, backup copy,
+// restore into a second boot, sign in
 // again on restored state. Prints one JSON line per step and
 // exits non-zero on the first failure.
 // Usage: node deploy/proof-local.mjs
@@ -95,6 +96,18 @@ try {
   });
   step('chat billing gate answers signed-in user', [200, 422].includes(chat.status),
     `status=${chat.status} note=${String(chat.json.note || chat.json.reason || '').slice(0, 80)}`);
+
+  const noLegal = await call('/api/auth/register', {
+    method: 'POST',
+    body: { email: `proof-nolegal-${Date.now()}@example.com`, password, ageDeclared18: true },
+  });
+  const billing403 = await call('/api/billing/checkout', {
+    method: 'POST', token: noLegal.json.token,
+    body: { tier: 'odogwu', days: 1, provider: 'paystack' },
+  });
+  step('billing checkout refuses without legal acceptance', billing403.status === 403
+    && billing403.json.error === 'legal_acceptance_required',
+    `status=${billing403.status} error=${billing403.json.error}`);
 
   const before = await call('/health');
   copyFileSync(dbPath, backupPath);
