@@ -1,7 +1,3 @@
-# Q91 Brand kit (placeholder)
-Name and logo are gated on the rebrand decision. Placeholder kit: wordmark text only,
-colour and type from design tokens, voice plain and numeric, short tagline in src/brand.mjs
-for Telegram and social cards where the long line truncates. Never-say list enforced by
-scanCopy in copy review and in the output validator. Favicon and social image set, Telegram
-bot name, avatar, description and commands: produced after the name is chosen. Owner approves
-short tagline wording before public use.
+# Q91 Brand kit
+
+Built 17 Dec 2026. Full kit: `docs/brand/BRAND-KIT.md`. Name Defter, short tagline and never-say list in `src/brand.mjs`, favicon and social card in `app/web-home/favicon.svg` and `app/web-home/og.svg`, bot identity in the kit. Publishing waits on domain and deploy. Trademark filing stays gated.

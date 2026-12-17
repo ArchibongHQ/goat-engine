@@ -8,7 +8,7 @@ const checks = [
   ['secondary How it works', /href="#how"[^>]*>How it works/.test(html)],
   ['hash links present', (html.match(/href="#"/g) || []).length >= 4],
   ['hash no-jump handler', html.includes("a[href=\"#\"]") && html.includes('preventDefault')],
-  ['ticker lead', html.includes("Yesterday's hits 36") && html.includes('70.6%') && html.includes('15 Dec 2026')],
+  ['ticker lead', html.includes("Yesterday's hits 36") && html.includes('36 won, 15 lost') && html.includes('15 Dec 2026') && !html.includes('70.6%')], // ref214: single-day hit rate fails claims policy bars, dated counts stay
   ['ticker 36 hits twice', (html.match(/class="hit-item"/g) || []).length === 72],
   ['ticker pause toggle', html.includes('id="tickerPause"') && html.includes('aria-pressed')],
   ['phone pause toggle', html.includes('id="phonePause"')],
@@ -34,7 +34,7 @@ const checks = [
   ['example testimonials labelled eight', html.includes('Example testimonials for investors.') && html.includes('Illustrative examples only, not real subscriber quotes.') && html.includes('data-testimonial-slot="filled"') && html.includes('Pause testimonials') && html.includes('>Example testimonial</span>') && !html.includes('id="voicesRow" hidden')],
   ['example testimonial names eight', ['Adaeze O.','Tunde B.','Chiamaka N.','Funmi A.','Emeka I.','Halima S.','Segun O.','Ibrahim M.'].every(h => html.includes('","' + h + '","'))],
   ['betway tile visible name', html.includes('<b>Betway</b><small>Link only</small>')],
-  ['scored record beside example testimonials', html.includes('36 won, 15 lost, 1 push, 70.6% hit rate')],
+  ['scored record beside example testimonials', html.includes('36 won, 15 lost, 1 push') && html.includes('300 resolved picks per confidence bin') && !html.includes('71.3%') && !html.includes('-0.11%')], // ref214: aggregate and CLV figures withheld until policy bars pass
   ['scroll progress restored', html.includes('motionProgress')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
   ['challenge code hub loyalty', html.includes('Code Hub') && html.includes('Loyalty') && html.includes('Challenge')],

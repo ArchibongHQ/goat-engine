@@ -96,14 +96,7 @@ const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
 // source, published on the public app). Re-exported for admin callers.
 export { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
-export const SUPPORT_MACROS = Object.freeze([
-  { id: 'payment-confirming', tag: 'payment', text: 'Thanks. Your payment is still confirming with the provider. Access starts as soon as it confirms. Your reference is noted here.' },
-  { id: 'payment-reference-ask', tag: 'payment', text: 'Please send the payment reference from your receipt so we can trace it. Never send card details.' },
-  { id: 'conversion-failed-leg', tag: 'conversion', text: 'One leg could not be matched at the target bookmaker, so it was left out and named. The rest of the code is ready to load.' },
-  { id: 'board-withheld', tag: 'board', text: 'Today board was withheld because a safety check failed. No code was issued. Your pass day is credited.' },
-  { id: 'account-signin', tag: 'account', text: 'Use the sign-in link for your account. We will never ask for your password or a one-time code.' },
-  { id: 'harm-self-exclude', tag: 'account', text: 'Your self-exclusion is recorded. It cannot be reversed early, even by support. Help links are on the responsible betting page.' },
-].map((m) => Object.freeze(m)));
+export { SUPPORT_MACROS } from '../support/src/articles.mjs';
 export const SUPPORT_ROUTES = Object.freeze([
   { tier: 'odogwu', window: 'instantly', route: 'priority queue' },
   { tier: 'obong-owo', window: 'within 4 hours', route: 'standard queue' },

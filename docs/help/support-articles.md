@@ -82,3 +82,22 @@ optional payment reference for payment tags. The form must be
 reachable by signed-in users, not operators only. Every report gets
 an instant acknowledgement with a reference ID, enters the tier
 queue, and is triaged by tag with the response windows above.
+
+## Tags, satisfaction and the report flow (Q31, 17 Dec 2026)
+
+Every article and macro carries one tag: payment, conversion, board or
+account. The source of truth is `app/support/src/articles.mjs`
+(`SUPPORT_ARTICLES`, `SUPPORT_MACROS`, `SATISFACTION_QUESTION`,
+`REPORT_PROBLEM`). The public app and admin both read that module, so
+the words a user reads and the words support sends cannot drift apart.
+
+After a ticket is resolved, ask once: "Did this solve your problem?"
+Answers: yes, partly, no. No free text is required. The answer is
+stored with the ticket tag, so weak spots show up by tag.
+
+Report a problem, step by step: pick a tag, write a short summary, add
+the payment reference for payment tags, send. The reply is instant and
+carries a reference ID. It confirms receipt only. The ticket enters
+the tier queue: top tier instantly, next tier within 4 hours, entry
+tier within 24 hours, free trial help articles first. Staffing those
+windows is the beta step that remains. Real inboxes wait on the domain.
