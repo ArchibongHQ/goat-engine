@@ -337,6 +337,10 @@ def enrichment_for(enr_entry, as_of=None):
     return {"injuries": injuries,
             "previews": _pv if isinstance(_pv, list) else [],
             "previews_found": _pv_n,
+            "preview_status": (enr_entry.get("preview_status")
+                               or nested.get("preview_status")),
+            "preview_note": (enr_entry.get("preview_note")
+                             or nested.get("preview_note")),
             "half_timeline": None,
             "lineups": lineups, "enrichment": nested,
             "goal_timing_halves": enr_entry.get("goal_timing_halves"),
