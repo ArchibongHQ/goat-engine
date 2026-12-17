@@ -98,3 +98,15 @@ Test first for new logic, separate reviewer writes new tests, affected suite dur
 ## Risks named
 
 Bookmaker terms may block routes rivals appear to use. Rival counts and limits conflict on their own pages, so parity targets are functions, not claimed numbers. Coverage growth to 19 then 61 bookmakers is the longest pole and the easiest place to overclaim, so CP-48 guardrail applies at every release.
+
+## Operator architecture, approved 17 Dec 2026
+
+The app on the Hetzner VPS is the runtime. It serves users, board, payments and the Intercom widget around the clock, and it must keep working if the operator agent is offline. Muse for Business is the operator, not the runtime. It manages the VPS through Coolify and SSH: deploys, restarts, logs, health checks, rollback preparation and incident triage. Board generation and payments stay deterministic code.
+
+Approval gates: nothing publishes, sends or spends without Peter approval. Safe known fixes, such as restarting a crashed service, may be pre-approved as written rules. Code changes, refunds, cancellations, data deletion and spend stop for approval. Cancellation is support-chat only, per Decision 48.
+
+Intercom is the support desk, connected by API or custom connector, since it is not a listed Muse business connector. Flow: user chats, operator reads chat plus account, payment and board status, drafts reply and action, Peter approves or edits, only then the reply sends. Top tier gets an instant alert and draft. Other tiers reply within 4 working hours. Auto-send stays off at launch. After 30 days of clean drafts, narrow auto-replies for simple approved answers may be considered.
+
+Reporting channels, recommendation: Telegram first for instant operator alerts, because the bot and delivery proof already exist and it costs nothing. WhatsApp second for board delivery to Peter, already proven, but business API rules and template approval make it a poor general alert bus. Slack third, only if a team forms: good threads and search, but a new account, new habits and possible per-seat cost for one operator today. Email stays the record for receipts and daily summaries. Web push from the admin dashboard is a later addition, useful on Peter phone, but it needs HTTPS, service worker and permission handling, so it does not block launch.
+
+Admin heartbeat: server-sent events from the admin UI, one tick per second, session required. Each tick carries time, build id, counts and checks for server, board, payments mode and Intercom connection state. SSE beats WebSocket here because the stream is one-way, reconnects on its own and needs no new dependency. Polling stays the fallback. Instant notifications ride Telegram first, then WhatsApp, then email. Health checks: Coolify container health every 30 seconds, public /health, board bundle age, payment webhook success, Intercom API reachability once connected. A missed heartbeat for 5 seconds shows red in admin and alerts Telegram. Secrets live in Coolify secrets and Secure Vault only, never in code, chat or logs.
