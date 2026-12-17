@@ -54,14 +54,21 @@ export function flutterwaveSecondRail({ env = {}, fetchImpl = globalThis.fetch }
         }),
       });
       const link = body?.data?.link;
-      return link ? { ok: true, checkoutUrl: link, reference: checkout.reference } : { ok: false, reason: 'flutterwave_initialize_failed' };
+      // Payments module shape: hostedCheckoutUrl plus mode, the same
+      // fields Paystack and Bachs return. checkoutUrl stays as an alias.
+      return link ? { ok: true, mode: 'test', hostedCheckoutUrl: link, checkoutUrl: link, reference: checkout.reference }
+        : { ok: false, reason: 'flutterwave_initialize_failed' };
     },
-    async verify(transactionId) {
-      if (!configured) return { ok: false, reason: 'second_rail_not_configured' };
-      const { body } = await call(`/v3/transactions/${encodeURIComponent(transactionId)}/verify`);
+    // The payments poller verifies by our checkout reference, so look
+    // the transaction up by tx_ref, not by Flutterwave transaction id.
+    // Return the payments shape: status, amountMinor, currency.
+    async verify(reference) {
+      if (!configured) return { ok: false, status: 'unknown', reason: 'second_rail_not_configured' };
+      const { body } = await call(`/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`);
       const d = body?.data || {};
-      const ok = body?.status === 'success' && d.status === 'successful';
-      return { ok, reference: d.tx_ref || null, amountMinor: ok ? Math.round(Number(d.amount) * 100) : null, currency: d.currency || null };
+      const ok = body?.status === 'success' && d.status === 'successful' && d.tx_ref === reference;
+      return { ok, status: ok ? 'success' : 'failed', reference: d.tx_ref || null,
+        amountMinor: ok ? Math.round(Number(d.amount) * 100) : null, currency: d.currency || null };
     },
     verifyWebhookHash(headerValue) {
       if (!webhookHash || !headerValue) return false;

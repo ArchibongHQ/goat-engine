@@ -53,63 +53,115 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
   const sleep = sleeper ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   if (!Number.isFinite(minDelayMs) || minDelayMs < 0) throw new Error('minDelayMs must be >= 0');
 
+  const validate = (request) => {
+    const { userId, idempotencyKey, authMode, legs } = request ?? {};
+    if (authMode !== 'logged-out') throw new Error('conversion is logged-out only');
+    if ('credentials' in (request ?? {}) || 'password' in (request ?? {}) || 'session' in (request ?? {})) {
+      throw new Error('conversion requests must never carry credentials');
+    }
+    if (!userId || !idempotencyKey) throw new Error('userId and idempotencyKey required');
+    if (!Array.isArray(legs) || legs.length === 0) throw new Error('at least one leg required');
+  };
+
+  // One direction, no quota movement. Callers charge once per attempt,
+  // whether the attempt fans out to one bookmaker or many.
+  async function attempt({ sourceBookmaker, targetBookmaker, legs }) {
+    if (killSwitches.isOff(targetBookmaker)) {
+      return { targetBookmaker, status: 'adapter-killed', code: null,
+        legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-killed'] })),
+        flags: ['adapter-killed'], killSwitches: killSwitches.snapshot() };
+    }
+    const adapter = registry.get(targetBookmaker);
+    if (!adapter) {
+      return { targetBookmaker, status: 'failed', code: null,
+        legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-not-available'] })),
+        flags: ['adapter-not-available'] };
+    }
+    const results = [];
+    for (let i = 0; i < legs.length; i++) {
+      if (i > 0 && minDelayMs > 0) await sleep(minDelayMs); // human pace, sequential
+      const leg = legs[i];
+      const mapping = lookupMapping(mappingTable, sourceBookmaker, targetBookmaker, leg.market);
+      if (!mapping.ok) {
+        results.push({ ...leg, ok: false, targetMarket: null, flags: mapping.flags });
+        continue;
+      }
+      const converted = await adapter.convertLeg({ fixtureId: leg.fixtureId, targetMarket: mapping.targetMarket, selection: leg.selection });
+      results.push({ ...leg, ok: converted.ok, targetMarket: mapping.targetMarket,
+        flags: [...new Set([...mapping.flags, ...converted.flags])] });
+    }
+    const okCount = results.filter((l) => l.ok).length;
+    const status = okCount === results.length ? 'complete' : okCount > 0 ? 'partial' : 'failed';
+    return { targetBookmaker, status,
+      code: null, // local stub: a real code only comes from a live, gated adapter phase
+      legs: results,
+      flags: [...new Set(['odds-may-differ', ...(status !== 'complete' ? ['conversion-incomplete'] : [])])] };
+  }
+
   return {
     killSwitches,
+    // Promise 24 wall, read from the real mapping table, registry and
+    // kill switches. Health stays unknown until a canary actually runs;
+    // a registered local stub is never dressed up as live health.
+    bookmakerWall(canary = {}) {
+      const seen = new Map();
+      for (const e of mappingTable.index.values()) {
+        const direction = `${e.sourceBookmaker}->${e.targetBookmaker}`;
+        if (!seen.has(direction)) seen.set(direction, {
+          direction, sourceBookmaker: e.sourceBookmaker, targetBookmaker: e.targetBookmaker,
+          markets: 0, adapterRegistered: Boolean(registry.get(e.targetBookmaker)),
+          killSwitchOff: killSwitches.isOff(e.targetBookmaker),
+          health: canary[direction] ?? 'unknown, canary not run',
+        });
+        seen.get(direction).markets += 1;
+      }
+      const directions = [...seen.values()];
+      return { directionCount: directions.length, directions,
+        label: 'Local mapping and adapter state only. No live bookmaker call was made.' };
+    },
     async convert(request) {
-      const { userId, idempotencyKey, sourceBookmaker, targetBookmaker, authMode, legs } = request ?? {};
-      if (authMode !== 'logged-out') throw new Error('conversion is logged-out only');
-      if ('credentials' in (request ?? {}) || 'password' in (request ?? {}) || 'session' in (request ?? {})) {
-        throw new Error('conversion requests must never carry credentials');
-      }
-      if (!userId || !idempotencyKey) throw new Error('userId and idempotencyKey required');
-      if (!Array.isArray(legs) || legs.length === 0) throw new Error('at least one leg required');
+      validate(request);
+      const { userId, idempotencyKey, sourceBookmaker, targetBookmaker, legs } = request;
       if (killSwitches.isOff(targetBookmaker)) {
-        return { status: 'adapter-killed', quotaCharged: 0, code: null,
-          legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-killed'] })),
-          flags: ['adapter-killed'], killSwitches: killSwitches.snapshot() };
+        const killed = await attempt({ sourceBookmaker, targetBookmaker, legs });
+        return { ...killed, quotaCharged: 0 };
       }
-
       const charge = quotaLedger.chargeAttempt(userId, idempotencyKey);
       if (charge === 'exhausted') {
         return { status: 'quota-exhausted', quotaCharged: 0, code: null, legs: [], flags: ['quota-exhausted'] };
       }
-      const quotaCharged = charge === 'charged' ? 1 : 0;
-      const idempotentReplay = charge === 'replay';
-
-      const adapter = registry.get(targetBookmaker);
-      if (!adapter) {
-        return {
-          status: 'failed', quotaCharged, idempotentReplay, code: null,
-          legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-not-available'] })),
-          flags: ['adapter-not-available'],
-        };
+      const out = await attempt({ sourceBookmaker, targetBookmaker, legs });
+      return { ...out, quotaCharged: charge === 'charged' ? 1 : 0, idempotentReplay: charge === 'replay' };
+    },
+    // Promise 18: one request, many target bookmakers. Sequential fan-out
+    // at human pace, duplicates collapsed, one quota charge for the whole
+    // attempt. A direction that fails never hides the ones that worked.
+    async convertMulti(request) {
+      validate(request);
+      const { userId, idempotencyKey, sourceBookmaker, targetBookmakers, legs } = request;
+      if (!Array.isArray(targetBookmakers) || targetBookmakers.length === 0
+        || targetBookmakers.some((t) => typeof t !== 'string' || !t.trim())) {
+        throw new Error('targetBookmakers must be a non-empty array of bookmaker names');
       }
-
-      const results = [];
-      for (let i = 0; i < legs.length; i++) {
-        if (i > 0 && minDelayMs > 0) await sleep(minDelayMs); // human pace, sequential
-        const leg = legs[i];
-        const mapping = lookupMapping(mappingTable, sourceBookmaker, targetBookmaker, leg.market);
-        if (!mapping.ok) {
-          results.push({ ...leg, ok: false, targetMarket: null, flags: mapping.flags });
-          continue;
-        }
-        const converted = await adapter.convertLeg({ fixtureId: leg.fixtureId, targetMarket: mapping.targetMarket, selection: leg.selection });
-        results.push({
-          ...leg,
-          ok: converted.ok,
-          targetMarket: mapping.targetMarket,
-          flags: [...new Set([...mapping.flags, ...converted.flags])],
-        });
+      const targets = [...new Set(targetBookmakers)];
+      if (targets.every((t) => killSwitches.isOff(t))) {
+        const directions = [];
+        for (const targetBookmaker of targets) directions.push(await attempt({ sourceBookmaker, targetBookmaker, legs }));
+        return { status: 'adapter-killed', quotaCharged: 0, code: null, directions, flags: ['adapter-killed'] };
       }
-
-      const okCount = results.filter((l) => l.ok).length;
-      const status = okCount === results.length ? 'complete' : okCount > 0 ? 'partial' : 'failed';
+      const charge = quotaLedger.chargeAttempt(userId, idempotencyKey);
+      if (charge === 'exhausted') {
+        return { status: 'quota-exhausted', quotaCharged: 0, code: null, directions: [], flags: ['quota-exhausted'] };
+      }
+      const directions = [];
+      for (const targetBookmaker of targets) directions.push(await attempt({ sourceBookmaker, targetBookmaker, legs }));
+      const complete = directions.filter((d) => d.status === 'complete').length;
+      const anyOk = directions.some((d) => d.legs.some((l) => l.ok));
       return {
-        status, quotaCharged, idempotentReplay,
-        code: null, // local stub: a real code only comes from a live, gated adapter phase
-        legs: results,
-        flags: [...new Set(['odds-may-differ', ...(status !== 'complete' ? ['conversion-incomplete'] : [])])],
+        status: complete === directions.length ? 'complete' : anyOk ? 'partial' : 'failed',
+        quotaCharged: charge === 'charged' ? 1 : 0, idempotentReplay: charge === 'replay',
+        code: null, directions,
+        flags: [...new Set(directions.flatMap((d) => d.flags))],
       };
     },
   };

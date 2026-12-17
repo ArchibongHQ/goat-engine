@@ -90,9 +90,13 @@ test("P6 every reshape verb typed; remove-risky drops negative lbEv; empty stays
   assert.equal(empty.result.status, "empty"); assert.match(empty.result.label, /never padded/);
   assert.equal(run(runner(), "reshapeSlip", { legs: fx.legs, verb: "padToFifty" }).status, "failed");
 });
-test("P7 live scores deferred honestly, no charge, no date", () => {
-  const d = P.deferred(7);
-  assert.equal(d.available, false); assert.equal(d.quotaCharged, 0); assert.match(d.label, /licensed live feed/i);
+// Test-change-reason: 17 Dec 2026 decision moved live scores to AI
+// search from day one, so promise 7 is no longer deferred.
+test("P7 live scores run by AI search, not deferred, label honest", () => {
+  assert.notEqual(P.deferred(7).status, "deferred");
+  const p7 = P.PROMISES.find((p) => p.n === 7);
+  assert.equal(p7.status, "ready"); assert.match(p7.blocker, /AI search/i);
+  assert.match(p7.blocker, /not a licensed live feed/i);
 });
 test("P8 link token single account, same snapshot both doors", () => {
   const link = P.linkAccount("u1");
