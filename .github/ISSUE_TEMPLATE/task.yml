@@ -1,0 +1,22 @@
+name: Task
+description: Planned work. Ready means the outcome and acceptance check are written.
+labels: ["task"]
+body:
+  - type: input
+    id: outcome
+    attributes:
+      label: One-line outcome and the user it serves
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance checks
+      description: How we will know it works, written before the build.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Money, privacy and flag impact
+      description: Name each, or write none for each.
