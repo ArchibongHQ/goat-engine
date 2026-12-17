@@ -1777,6 +1777,60 @@ def propagate_odds_check(verdicts, story_by_eid):
     return counts
 
 
+def propagate_preview_record(verdicts, story_by_eid):
+    """Copy the story preview record onto every final verdict.
+
+    Rule 16: the count found is recorded per fixture. The story
+    verdict carries it (the selector read preview_search_<date>.json),
+    but the merge only carried previews_found onto non-early
+    SELECTIONs, and never carried preview_status, so NO_BET and
+    early verdicts kept the batch zero: on 17 Dec 2026 the search
+    file held 2 true zeros and the verdicts showed 6 (4 mismatches
+    named on the night board, PR #612). The record describes the
+    fixture, not the pick, so every verdict kind carries it. A
+    not-attempted record clears the count to None: zero would claim
+    a searched absence that never happened. Verdicts with no story
+    record are left alone and counted. Returns counts."""
+    counts = {"propagated": 0, "corrected": 0, "no_story": 0,
+              "no_record": 0}
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        sv = (story_by_eid or {}).get(v.get("eventId")) or {}
+        if not sv:
+            counts["no_story"] += 1
+            continue
+        status = sv.get("preview_status")
+        raw = sv.get("previews_found")
+        count = (int(raw) if isinstance(raw, (int, float))
+                 and not isinstance(raw, bool)
+                 and raw == raw and raw >= 0 else None)
+        if not status and count is None:
+            counts["no_record"] += 1
+            continue
+        if str(status or "").startswith("not-attempted") \
+                or status == "search-error":
+            new_count = None
+        elif count is not None:
+            new_count = count
+            status = status or ("searched" if count > 0 else None)
+        else:
+            # Status recorded, count not: keep the verdict count
+            # rather than invent one, stamp the status only.
+            new_count = v.get("previews_found")
+        if v.get("previews_found") != new_count:
+            counts["corrected"] += 1
+        v["previews_found"] = new_count
+        if status:
+            v["preview_status"] = status
+        if sv.get("preview_note") is not None:
+            v["preview_note"] = sv["preview_note"]
+        elif status == "searched":
+            v["preview_note"] = None
+        counts["propagated"] += 1
+    return counts
+
+
 def load_story_verdicts(path):
     """story_verdicts.json -> ({eventId: story_verdict dict}, status).
 
@@ -3308,6 +3362,7 @@ def _append_data_citations(v, story_verdict):
             v["rationale"] = (rat.rstrip() + " " if rat.strip()
                               else "") + " ".join(fresh)
     for key in ("elo_w", "elo_w_basis", "previews_found",
+                "preview_status", "preview_note",
                 "livescore_form_present"):
         if story_verdict.get(key) is not None:
             v[key] = story_verdict[key]
@@ -3365,10 +3420,14 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
         # on the story application running (D-63).
         counts["odds_check"] = propagate_odds_check(
             verdicts, story_by_eid)
+        counts["preview_record"] = propagate_preview_record(
+            verdicts, story_by_eid)
         return report
     if not story_by_eid:
         report["status"] = "no_story_verdicts"
         counts["odds_check"] = propagate_odds_check(
+            verdicts, story_by_eid)
+        counts["preview_record"] = propagate_preview_record(
             verdicts, story_by_eid)
         return report
     events_by_id = events_by_id or {}
@@ -3407,5 +3466,9 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
     # unverified story odds (D-63). Early verdicts appended later in
     # merge_main get the same call there.
     counts["odds_check"] = propagate_odds_check(verdicts, story_by_eid)
+    # Every verdict kind, not only the SELECTIONs the loop touched:
+    # NO_BET and early verdicts carry the same fixture record.
+    counts["preview_record"] = propagate_preview_record(
+        verdicts, story_by_eid)
     return report
 

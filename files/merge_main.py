@@ -47,12 +47,17 @@ try:
                             load_batch_candidates, load_story_verdicts,
                             propagate_odds_check,
                             propagate_story_data)
+    try:
+        from goat_merge import propagate_preview_record  # noqa: E402
+    except ImportError:
+        propagate_preview_record = None
 except ImportError:
     apply_story_at_merge = None
     load_batch_candidates = None
     load_story_verdicts = None
     propagate_odds_check = None
     propagate_story_data = None
+    propagate_preview_record = None
 # Story at merge time (Option A, 8 Dec 2026): decide_pick /
 # final_story_flags are injected into goat_merge.apply_story_at_merge
 # (goat_merge stays stdlib-only). Same NE13 path order as the batch
@@ -394,6 +399,14 @@ def main():
             locals().get('story_by_eid') or {})
         corrections.append(('odds_check_early', 'propagated',
                             _oc_counts))
+    # Same append point, same reason: early verdicts carry the
+    # fixture preview record too (rule 16), not the batch zero.
+    if propagate_preview_record is not None:
+        _pv_counts = propagate_preview_record(
+            [v for v in verdicts if v.get('early_pass_done')],
+            locals().get('story_by_eid') or {})
+        corrections.append(('preview_record_early', 'propagated',
+                            _pv_counts))
 
     # NE6: canonical merge normalisation (adjudication fixes 2/5/6/7/9/12/15).
     # Runs over the full board (main batches + early verdicts). Correctable
@@ -526,6 +539,11 @@ def main():
             _oc = propagate_odds_check(
                 verdicts, locals().get('story_by_eid') or {})
             corrections.append(('odds_check_all', 'propagated', _oc))
+        if propagate_preview_record is not None:
+            _pv = propagate_preview_record(
+                verdicts, locals().get('story_by_eid') or {})
+            corrections.append(('preview_record_all', 'propagated',
+                                _pv))
     except Exception as _sd_e:  # noqa: BLE001
         problems.append("story data propagation failed (%s) — "
                         "data-honesty gate cannot judge, do not book"
