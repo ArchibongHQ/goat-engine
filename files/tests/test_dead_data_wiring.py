@@ -186,7 +186,8 @@ class TestPreviewsWiring(unittest.TestCase):
                           f)
             out = ss.load_previews_file(path)
         self.assertEqual(out["sr:match:1"],
-                         {"rows": [], "count": 20})
+                         {"rows": [], "count": 20,
+                          "status": "searched"})
         self.assertEqual(out["sr:match:2"]["count"], 1)
         self.assertEqual(out["sr:match:2"]["rows"][0]["title"], "T")
         self.assertEqual(ss.load_previews_file("/nonexistent.json"),
