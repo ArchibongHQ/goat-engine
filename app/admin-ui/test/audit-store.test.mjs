@@ -110,7 +110,7 @@ test('Neon seam fails closed, never silently falls back to memory', () => {
 test('admin app with a file store keeps its audit log across restarts', async () => {
   const path = tmpFile();
   const boot = async () => {
-    const server = createApp({ auditStore: createFileAuditStore(path), env: {} });
+    const server = createApp({ auditStore: createFileAuditStore(path), env: { ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder' } });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     return { server, base: `http://127.0.0.1:${server.address().port}` };
   };

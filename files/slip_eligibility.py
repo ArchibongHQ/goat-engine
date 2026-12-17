@@ -68,7 +68,7 @@ except Exception:  # pragma: no cover
 HARD_CODES = ("D2", "D3", "D7", "D8")  # Phase 5 HARD_ARITHMETIC_CODES
 DATA_RICH_MIN = 80
 HIGH_CONF_MIN = 75.0
-ROUTE_CATEGORY = "defensible_10"
+ROUTE_CATEGORY = "banker_treble"
 
 
 def _num(value):
