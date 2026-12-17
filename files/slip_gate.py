@@ -53,7 +53,8 @@ FAMILY_CAP_EXEMPT = frozenset({
 
 
 def _cat_cfg(category, cfg):
-    for cat in (cfg or {}).get("categories") or []:
+    for cat in list((cfg or {}).get("categories") or []) + \
+            list((cfg or {}).get("retired_categories") or []):
         if isinstance(cat, dict) and cat.get("name") == category:
             return cat
     return {}
@@ -294,6 +295,16 @@ def validate_post_backfill(category, legs, requested, cfg=None):
     if band is not None and total is not None and pairs:
         if band[0] is not None and total < band[0]:
             renamed = f"{total:.2f} odds"
+            # Strategy bands rename with the target named, exactly
+            # as the builder names them.
+            try:
+                import slip_builder as _sb
+                disp, was_renamed, _note = _sb.achieved_display_name(
+                    category, total, cfg, n_legs=len(pairs))
+                if was_renamed:
+                    renamed = disp
+            except Exception:  # noqa: BLE001 - gate never crashes
+                pass
         if band[1] is not None and total > band[1]:
             violations.append(
                 f"band ceiling: combined odds {total:.2f} exceeds "

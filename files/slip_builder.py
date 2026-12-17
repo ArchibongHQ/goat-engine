@@ -650,8 +650,16 @@ def category_names(cfg):
     return [c["name"] for c in cfg["categories"]]
 
 
+def all_categories(cfg):
+    """Approved categories plus retired definitions. Retired
+    definitions stay in the config so historical boards still
+    resolve display names and odds bands; they are never built."""
+    return list((cfg or {}).get("categories") or []) + \
+        list((cfg or {}).get("retired_categories") or [])
+
+
 def display_map(cfg):
-    return {c["name"]: c["display"] for c in cfg["categories"]}
+    return {c["name"]: c["display"] for c in all_categories(cfg)}
 
 
 # ------------------------------------------- D-21 product identity (10 Dec 2026)
@@ -744,7 +752,7 @@ def achieved_display_name(internal_name, combined_odds, cfg,
     (the builder already records the overshoot in the shortfall
     text). ``note`` is the rename record for the slip notes, or None.
     """
-    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+    cats = {c["name"]: c for c in all_categories(cfg)}
     cat = cats.get(internal_name)
     display = (cat or {}).get("display") or internal_name
     build = (cat or {}).get("build") or {}
@@ -1084,7 +1092,7 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     gated/labelled leg is rescued past a clean leg; probability,
     EV, confidence and labels are untouched and printed as before."""
     g = _goals_rich_cfg(cfg)
-    if g is None or cat_name not in ("three_odds", "top_5",
+    if g is None or cat_name not in ("steady_2", "value_picks",
                                      "goal_rush"):
         return take(ranked)
     weights = g.get("weights") or None
@@ -5021,7 +5029,12 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
         dropped = 0
         for leg in legs:
             verdict = by_id.get(leg.get("eventId")) or leg
-            if _parity.shippable_proof_ok(leg) and \
+            if name == "overnight" and leg.get("early_pass_done"):
+                # Carried early-pass record: already booked, cannot
+                # be unbooked, ships labelled (same exception as
+                # the record gate).
+                kept.append(leg)
+            elif _parity.shippable_proof_ok(leg) and \
                     _parity.verdict_r25_ok(verdict):
                 kept.append(leg)
             else:
@@ -5186,6 +5199,10 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if not info.get("shortfall"):
                     info["shortfall"] = notes[-1]
             info.setdefault("notes", []).extend(notes)
+            if not kept:
+                info["empty_reason"] = (
+                    "overlap cap %d removed every leg; pool cannot "
+                    "refill under the guardrails" % cap)
             disp, renamed, rnote = achieved_display_name(
                 name, info["combined_odds"], cfg, n_legs=len(kept))
             info["display_name"] = disp

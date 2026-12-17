@@ -152,17 +152,17 @@ class TestHandoverPatches(unittest.TestCase):
         # NE19: "top_10" (alias top10singles) is retired 2 Dec 2026; the
         # clean-board case now uses an approved name, "Defensible 10".
         verdicts, slips, enrichment = totals_board(
-            4, mean=87.0, category="Defensible 10")  # mean of 90/88/86/84
+            4, mean=87.0, category="Value Picks")  # mean of 90/88/86/84
         with tempfile.TemporaryDirectory() as tmp:
             code, out, report = run_patched(
                 tmp, verdicts, slips, enrichment=enrichment,
-                extra_args=["--slips", "Defensible 10"])
+                extra_args=["--slips", "Value Picks"])
         self.assertEqual(code, 0, out)
         self.assertIsNotNone(report, out)
         d12 = report["slip_arithmetic"]
         self.assertTrue(d12["ok"], out)
         self.assertEqual(d12["findings"], [])
-        cat = d12["categories"]["Defensible 10"]
+        cat = d12["categories"]["Value Picks"]
         self.assertEqual(cat["legs"], 4)
         self.assertTrue(cat["leg_count_ok"])
         self.assertTrue(cat["category_ok"])
@@ -175,7 +175,7 @@ class TestHandoverPatches(unittest.TestCase):
     # (report-only in slice 1 — the board still exits 0 on AGREE legs).
     def test_p01_d12_leg_cap_mutation_is_report_only(self):
         verdicts, slips, enrichment = totals_board(
-            41, scores=[90.0 - 0.5 * i for i in range(41)])
+            51, scores=[90.0 - 0.5 * i for i in range(51)])
         with tempfile.TemporaryDirectory() as tmp:
             code, out, report = run_patched(
                 tmp, verdicts, slips, enrichment=enrichment,
@@ -184,7 +184,7 @@ class TestHandoverPatches(unittest.TestCase):
         d12 = report["slip_arithmetic"]
         self.assertFalse(d12["ok"])
         self.assertFalse(d12["categories"]["top_10"]["leg_count_ok"])
-        self.assertTrue(any("41 legs" in f and "> 40" in f
+        self.assertTrue(any("51 legs" in f and "> 50" in f
                             for f in d12["findings"]), out)
         self.assertIn("D12 slip arithmetic: FINDINGS", out)
 

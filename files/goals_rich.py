@@ -32,6 +32,8 @@ REGISTRY_PATH = os.path.join(_HERE, "league_goals_registry.json")
 
 WEIGHTS = {"three_odds": {"A": 1.50, "B": 0.75},
            "top_5": {"A": 1.00, "B": 0.50},
+           "steady_2": {"A": 1.50, "B": 0.75},
+           "value_picks": {"A": 1.00, "B": 0.50},
            "goal_rush": {"A": 1.50, "B": 0.75}}
 GLOBAL_MEAN_GOALS = 2.70
 SEASON_WEIGHTS = (0.5, 0.3, 0.2)
@@ -169,7 +171,7 @@ def bonus(category, leg, registry=None, weights=None):
         return 0.0
     if str(leg.get("level") or "").lower() not in ("", "senior"):
         return 0.0
-    if category == "top_5" and not goals_aligned(leg):
+    if category in ("top_5", "value_picks") and not goals_aligned(leg):
         return 0.0
     return float(table.get(entry["tier"], 0.0))
 
@@ -242,7 +244,7 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
     percentage points. Deterministic: kickoff, then eventId."""
     def key(v):
         pts = bonus(category, v, registry, weights)
-        if category == "three_odds":
+        if category in ("three_odds", "steady_2"):
             # Live c_hat is percent (e.g. 92.5); bonus points are
             # percentage points. Fraction-scale c_hat is normalised.
             c = v.get("c_hat") or 0
@@ -250,7 +252,7 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
         else:
             score = (edge_fn(v) if edge_fn else 0) + pts
         pclass = priority(v, registry)[0] if category in (
-            "three_odds", "goal_rush") else 0
+            "three_odds", "steady_2", "goal_rush") else 0
         return (penalty_fn(v), pclass, -score, v.get("kickoff_wat") or "",
                 str(v.get("eventId")))
     return sorted(legs, key=key)
