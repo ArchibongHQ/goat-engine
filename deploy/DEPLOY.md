@@ -48,6 +48,14 @@ waits for entity, counsel sign-off and Paystack compliance.
   rollback stop therefore drains instead of hard-killing a
   checkout or webhook mid-write.
 
+- Vendor calls are time bounded: 10 seconds default, 5 for the
+  rate limiter and error capture, 15 for R2 and payment provider
+  calls, 60 for model generation. A hung vendor fails closed in
+  the existing shapes, the limiter denies, a hung checkout
+  initialize commits nothing, and a hung verify leaves the
+  checkout pending for the next poll. A redeploy drain therefore
+  never waits on a vendor that will never answer.
+
 Not proven until buy day: Docker image build (this VM has no
 Docker), container on the Hetzner host, public TLS, real phone,
 webhooks from Paystack and Telegram, DNS.
