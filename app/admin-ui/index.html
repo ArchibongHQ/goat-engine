@@ -79,7 +79,7 @@
 <div id="login">
   <h2>Admin sign in</h2>
   <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>operator</code>, <code>admin</code>.
-  Password: <code>local-admin-placeholder</code> unless the local env override is set.
+  Password comes from the <code>ADMIN_UI_LOCAL_PASSWORD</code> environment variable.
   Real auth, roles and MFA plug in at deploy.</p>
   <form id="loginForm">
     <label>Username <input id="username" autocomplete="username" required value="admin"></label>

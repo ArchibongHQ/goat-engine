@@ -14,14 +14,15 @@ restart. Without it the audit log stays in memory, as before.
 
 ```bash
 cd app/admin-ui
-node server.mjs
+ADMIN_UI_LOCAL_PASSWORD=<set-locally> node server.mjs
 ```
 
 Open http://127.0.0.1:8789. Set `PORT` to use another port.
 
 Local placeholder accounts, one per role: `viewer`, `operator`, `admin`.
-Password for all three: `local-admin-placeholder`, unless
-`ADMIN_UI_LOCAL_PASSWORD` is set in the local environment. This login is a
+Password for all three comes from `ADMIN_UI_LOCAL_PASSWORD`, which must be
+set in the local environment: boot fails closed without it, and the value is
+never printed. This login is a
 placeholder for local rehearsal only. At deploy it is replaced by the real
 auth provider with role claims, MFA step-up and a private network.
 
