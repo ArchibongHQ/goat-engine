@@ -82,6 +82,30 @@ class RebookReconcileCase(unittest.TestCase):
         self.assertFalse(any("booking" in p and "NPTXR6" in p
                              for p in problems), problems)
 
+    def test_reconcile_recomputes_drop_summary(self):
+        self.stale()
+        # Rebook entry carries 2 unmatched drops; summary must follow.
+        path = os.path.join(self.run, "lottery-rebook2",
+                            "booking_%s.json" % DATE)
+        with open(path) as f:
+            doc = json.load(f)
+        doc["slips"]["Lottery ticket"]["unmatched"] = [
+            {"eventId": "sr:match:1", "market": "1X2",
+             "outcome": "Home", "reason": "kickoff_too_close"},
+            {"eventId": "sr:match:2", "market": "1X2",
+             "outcome": "Away", "reason": "kickoff_too_close"}]
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        self.assertEqual(
+            rebook_commit.reconcile_booking(self.run, DATE), [])
+        with open(os.path.join(self.run,
+                               "booking_%s.json" % DATE)) as f:
+            summary = json.load(f)["drop_summary"]
+        self.assertEqual(summary["instances"], 2)
+        self.assertEqual(summary["fixtures"], 2)
+        self.assertEqual(summary["by_reason"],
+                         {"kickoff_too_close": 2})
+
     def test_reconcile_without_rebook_record_fails_closed(self):
         self.stale()
         os.remove(os.path.join(self.run, "lottery-rebook2",
