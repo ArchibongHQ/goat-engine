@@ -29,7 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
-import { mergeSlips, splitSlip } from './slip-tools.mjs';
+import { mergeSlips, splitSlip, viewSlip, compareOdds } from './slip-tools.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
@@ -749,6 +749,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const extra = unknownFields(body, ['code', 'legs', 'mode', 'parts', 'targetOdds']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = splitSlip(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      // CP-03 and CP-06: view a supplied slip as readable text and
+      // compare source and target odds side by side. Stateless, no
+      // account, nothing stored, no bookmaker call, no code minted.
+      if (path === '/api/slip/view' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['code', 'bookmaker', 'legs']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = viewSlip(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/slip/compare-odds' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['source', 'target']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = compareOdds(body);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
