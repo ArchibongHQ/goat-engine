@@ -39,7 +39,7 @@ one. A lower tier bought during a higher pass queues after it.
 | Q24 refund, chargeback, dunning automation, local | Refund and dispute webhooks revoke pass and quota, terminal checkouts never resurrect, dunning reminders day 0, 1, 3, 5, 7 with no auto charge, underpaid crypto top-up record | Counsel final refund policy, then provider refund in test mode |
 | Q25 second rail interface | `second-ngn` provider, same initialize and verify shape, fails closed until configured | Pre-qualify a rail, check gambling-adjacent stance, owner |
 | Q26 Bachs staged shape | Staged off by default, `BACHS_STAGED_ENABLED=1` plus written terms to enable, sha256 webhook, underpaid handling | Written Bachs webhook, minimums, coins, refund path, exposure caps, owner |
-| Q27 KYC scope hooks | Crypto at or above NGN 5,000 requires KYC level 1 at checkout | Counsel confirms scope and vendor, owner |
+| Q27 no KYC | No KYC gate at any amount on any rail. Social logins are enforced instead, and production refuses password register and login | None local |
 | Q33 revenue ops reconciliation | `reconciliationReport`: paid totals, pending, underpaid, refunded, disputed, mismatch count, orphan payments and entitlements | Daily run against provider settlement, accountant at incorporation |
 | Q37 pass edge cases and reset clock | Stack, upgrade conversion, queue, half-open expiry, one snapshot endpoint, 00:00 WAT reset, time-travel tests | None local; live proof with real passes |
 | Q58 webhook hardening and replay | Raw-body HMAC, constant-time compare, 5 minute timestamp window, event-id replay guard, paid-reference dedupe, redacted audit | Replay simulation with real provider fixtures in test mode |

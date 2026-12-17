@@ -234,7 +234,7 @@ test('adv: underpaid crypto top-up of the balance grants once, poller never inve
   const clock = { t: T0 };
   const pay = boot(null, clock, { bachs: { enabled: true } });
   const c = await checkout(pay, {
-    tier: 'odogwu', days: 30, provider: 'bachs', fx: { rate: 1500, quotedAtMs: T0 }, kycLevel: 1,
+    tier: 'odogwu', days: 30, provider: 'bachs', fx: { rate: 1500, quotedAtMs: T0 },
   });
   const part = c.amountMinor - 100000;
   const under = evt('evt_b_under', c.reference, part);
