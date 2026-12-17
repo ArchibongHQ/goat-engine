@@ -70,8 +70,8 @@ Contact [SUPPORT EMAIL]. Support windows: Òdógwú instant, Ọbọñg Owo with
 Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
 
 - Regions: worldwide except blocked list. Blocked list is maintained in code and shown at signup and checkout. If your region is blocked, do not use the service.
-- Eligibility: 18 or older, declared before pay. No KYC in beta, account and payment limits apply instead.
+- Eligibility: 18 or older, declared before pay. No KYC at all. Social logins are enforced.
 - Refunds: no refunds, credit only, except where law requires otherwise. See Refund Policy draft.
 - Beta logging: beta chats are logged, retained and evaluated to improve the service. This notice lives in these Terms, accepted before pay. Acceptance date and version are recorded. No pay without acceptance.
 - Data sources: public data may be used. Source risk is carried by the operator until counsel confirms licences.
-- Consent: separate unticked boxes for age, Terms and Privacy. Nothing is pre-ticked.
+- Consent: one tick box for all consent, covering age, Terms and Privacy. Nothing is pre-ticked.
