@@ -8,6 +8,7 @@ import { getTierPolicy } from '../backend/chat-tiers/index.js';
 import { LEGAL_VERSION } from './local-services.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
+import { bankrollSummary } from './subscriber-ledger.mjs';
 
 export const DEFAULT_SETTINGS = Object.freeze({ notifications: true, dailySpendLimitNaira: null,
   country: null, defaultBookmaker: null, language: 'en', thinkingDepth: 'standard', mode: 'standard' });
@@ -93,6 +94,10 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
+        bankroll: { summary: bankrollSummary((db.data.bankrollEntries || []).filter((e) => e.userId === userId)),
+          note: 'Your own record of placed codes. The ledger never holds money.' },
+        supportThreads: (db.data.supportThreads || []).filter((t) => t.userId === userId && t.reference)
+          .map((t) => ({ reference: t.reference, tag: t.tag, status: t.status, updatedAt: t.updatedAt || null })),
         strategyBuilder: strategyBuilder.catalogue(userId),
         feelingLucky: { status: 'whatsapp_only', available: false, code: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
         history: {
@@ -209,6 +214,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         telegramLinkCodes: (db.data.telegramLinkCodes || []).filter((c) => c.userId === userId)
           .map((c) => ({ userId: c.userId, expiresAt: new Date(c.expiresAt).toISOString(), attempts: c.attempts || 0 })),
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
+        bankrollEntries: (db.data.bankrollEntries || []).filter((x) => x.userId === userId),
+        supportThreads: (db.data.supportThreads || []).filter((x) => x.userId === userId),
         dsrRequests: (db.data.dsrRequests || []).filter((x) => x.userId === userId),
         audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
       };
@@ -256,6 +263,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.researchLedger = (db.data.researchLedger || []).filter((x) => x.userId !== userId);
       db.data.telegramLinkTokens = db.data.telegramLinkTokens.filter((x) => x.userId !== userId);
       db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
+      db.data.bankrollEntries = (db.data.bankrollEntries || []).filter((e) => e.userId !== userId);
+      db.data.supportThreads = (db.data.supportThreads || []).filter((t) => t.userId !== userId);
       db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
       db.data.telegramLinkCodes = (db.data.telegramLinkCodes || []).filter((c) => c.userId !== userId);
       db.data.telegramLinkAttempts = (db.data.telegramLinkAttempts || [])

@@ -52,6 +52,15 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <label>Target total odds (optional) <input id="sbTarget" type="number" min="1.01" step="0.1" placeholder="For example 5"></label>
 <button onclick="buildStrategy()">Build my slip</button>
 <div id="sbExplainer"></div><pre id="sbOut">Sign in, load your dashboard to see your research balance, then build.</pre></div>
+<div class="card" id="bankroll"><h3>Bankroll ledger</h3>
+<p><small>Log a code you placed, then record how it settled. You get profit, loss, ROI and win rate from your own entries. This ledger never holds money and never places a bet. 18+ only.</small></p>
+<input id="bankCode" placeholder="Booking code you placed">
+<input id="bankBookmaker" placeholder="Bookmaker, for example SportyBet">
+<input id="bankStake" type="number" min="1" placeholder="Stake in naira">
+<input id="bankOdds" type="number" min="1.01" step="0.01" placeholder="Combined odds">
+<button onclick="addBankroll()">Log placed code</button>
+<button onclick="loadBankroll()">Load my ledger</button>
+<pre id="bankOut">Sign in, then load your ledger.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
 <label><input id="dashNotify" type="checkbox" checked style="width:auto"> Notifications on</label>
@@ -126,7 +135,9 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <label>Topic <select id="helpTag"></select></label>
 <textarea id="helpSummary" rows="3" placeholder="What happened? Quote your payment reference for payment issues."></textarea>
 <button onclick="reportProblem()">Send report</button>
-<pre id="helpOut">Sign in under Account first, then send.</pre></div></section>
+<pre id="helpOut">Sign in under Account first, then send.</pre>
+<button onclick="loadSupportThreads()">Load my support threads</button>
+<pre id="supportOut">Your reports stay here under one reference each. Support replies land in the same thread.</pre></div></section>
 
 <section id="chat"><h2>Chat</h2>
 <p><small>Free Trial no chat. JJC 60 second delay. Ọbọñg Owo 10 seconds. Òdógwú instant. Billing is checked before any AI call.</small></p>
@@ -254,7 +265,21 @@ async function loadHelp(){const r=await api('/api/help');const b=r.body;
 $('helpArticles').innerHTML=b.articles.map(a=>`<div class="card"><h3>${a.title}</h3><p>${a.body}</p></div>`).join('');
 $('helpTag').innerHTML=b.tags.map(t=>`<option>${t}</option>`).join('')}
 async function reportProblem(){const r=await api('/api/support/report-problem',{method:'POST',headers:authHeaders(),body:JSON.stringify({tag:$('helpTag').value,summary:$('helpSummary').value})});
-$('helpOut').textContent=r.status===201?('Sent. Reference '+r.body.item.id+'. '+r.body.item.satisfactionQuestion):JSON.stringify(r.body,null,2)}
+$('helpOut').textContent=r.status===201?('Sent. Reference '+r.body.item.reference+'. Keep it. Support replies in this thread.'):JSON.stringify(r.body,null,2);if(r.status===201)loadSupportThreads()}
+
+async function loadBankroll(){const r=await api('/api/dashboard/bankroll',{headers:authHeaders()});
+if(r.status!==200){$('bankOut').textContent='Sign in under Account first.';return}
+const b=r.body,m=b.summary;
+$('bankOut').textContent=['Settled '+m.settled+' (won '+m.won+', lost '+m.lost+', void '+m.void+'), open '+m.open,
+'Staked NGN '+m.stakedNaira+', returned NGN '+m.returnedNaira+', profit NGN '+m.profitNaira,
+'ROI '+(m.roiPct==null?'not yet':m.roiPct+'%')+', win rate '+(m.winRatePct==null?'not yet':m.winRatePct+'%'),
+...b.entries.map(e=>e.code+' at '+e.bookmaker+': NGN '+e.stakeNaira+' @ '+e.combinedOdds+', '+e.status+(e.profitNaira==null?'':' (profit NGN '+e.profitNaira+')')),
+b.note].join('\n')}
+async function addBankroll(){const r=await api('/api/dashboard/bankroll',{method:'POST',headers:authHeaders(),body:JSON.stringify({code:$('bankCode').value,bookmaker:$('bankBookmaker').value,stakeNaira:Number($('bankStake').value),combinedOdds:Number($('bankOdds').value),idempotencyKey:'ui-'+Date.now()})});
+$('bankOut').textContent=r.status===201?('Logged '+r.body.entry.code+'. Potential return NGN '+r.body.entry.potentialReturnNaira+'. Record the result here after the games settle.'):('Refused: '+(r.body.reason||r.status)+'. Check the code, stake and odds.');if(r.status===201)loadBankroll()}
+async function loadSupportThreads(){const r=await api('/api/support/threads',{headers:authHeaders()});
+if(r.status!==200){$('supportOut').textContent='Sign in under Account first.';return}
+$('supportOut').textContent=r.body.threads.length?r.body.threads.map(t=>t.reference+' ['+t.tag+', '+t.status+'] '+t.summary+' ('+t.messages.length+' message(s))').join('\n'):'No support threads yet. Send a report above and it will stay here under its reference.'}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

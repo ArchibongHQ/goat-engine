@@ -30,13 +30,13 @@ Proven wording rule: conversion is 8 bookies plus Betway by link until more rout
 | CP-09 | P0 | Merge codes with duplicates removed | AT-CP-09: merge 3 codes, duplicate game appears once, skipped games listed. | missing as user tool. |
 | CP-10 | P0 | Split a code into smaller codes | AT-CP-10: split by equal count and by target odds, each part loads. | missing as user tool. |
 | CP-11 | P0 | Live tracking with alerts | AT-CP-11: track a code, get kick off, goal, cut and full time alerts on Telegram and WhatsApp. | livescore exists in engine, user tracking alerts missing. |
-| CP-12 | P0 | Bankroll and results ledger | AT-CP-12: log a placed code and stake, see settled result, profit and loss, ROI and win rate. Ledger never holds money. | loyalty ledger exists, bankroll ledger missing. |
+| CP-12 | P0 | Bankroll and results ledger | AT-CP-12: log a placed code and stake, see settled result, profit and loss, ROI and win rate. Ledger never holds money. | bankroll ledger built locally 17 Dec 2026, live proof owed. See docs/SUBSCRIBER-LEDGER-SUPPORT-2026-12-17.md. |
 | CP-13 | P0 | Plain words slip editing | AT-CP-13: say remove the risky games or switch wins to double chance, get a new verified code with changes listed. | chat exists, verified edit and rebook flow missing. |
 | CP-14 | P0 | Slip photo input | AT-CP-14: send a screenshot, get the selections read back and a converted code. | screenshot import claimed in product copy, needs proof. |
 | CP-15 | P0 | Bookmaker coverage roadmap to 19, then 61 | AT-CP-15: supported list page shows per bookmaker convert, book, view and track flags, count matches proven routes only. | 8 plus Betway link, gap is the biggest parity item. |
 | CP-16 | P0 | Market coverage list per route | AT-CP-16: each route page lists markets that carry over and markets that stay behind. | market breadth in engine, route level list missing. |
 | CP-17 | P0 | Responsible play and trust pages | AT-CP-17: 18+ gate, help line, self exclusion signpost, terms, privacy, refund and cancel rules, all reachable in two taps. | partial, needs public pages. |
-| CP-18 | P0 | Support that answers in thread | AT-CP-18: user reports a wrong conversion in app, support replies in same thread with a reference number. | support model drafted, in app thread missing. |
+| CP-18 | P0 | Support that answers in thread | AT-CP-18: user reports a wrong conversion in app, support replies in same thread with a reference number. | in app thread built locally 17 Dec 2026 with reference, staff reply wiring and live proof owed. See docs/SUBSCRIBER-LEDGER-SUPPORT-2026-12-17.md. |
 
 ## Must beat, 12
 

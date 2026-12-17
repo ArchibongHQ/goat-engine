@@ -27,6 +27,7 @@ import { createTicketTools } from './ticket-tools.mjs';
 import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
 import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
 import { buildOpenApi } from './openapi.mjs';
+import { createSubscriberLedger } from './subscriber-ledger.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -94,6 +95,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
   });
   // P0: write routes take identity from the verified session only.
+  const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
   const ticketTools = createTicketTools({ boardFor: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   // Q84/Q86/Q19 first-run wiring: onboarding map, push shape, one
   // Free Trial conversion preview. In-memory until Neon
@@ -269,10 +271,34 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (!SUPPORT_TAGS.includes(body.tag)) return json(res, 422, { error: 'unknown_tag', tags: SUPPORT_TAGS });
         if (!String(body.summary ?? '').trim()) return json(res, 422, { error: 'summary_required' });
-        const item = { id: `support-user-${Date.now()}`, userId: user.id, tag: body.tag,
-          summary: String(body.summary).trim().slice(0, 500), status: 'pending',
-          satisfactionQuestion: 'Did this solve your problem? Reply yes or no.' };
+        const item = ledger.openSupportThread(user.id, { tag: body.tag,
+          summary: String(body.summary).trim().slice(0, 500) });
         return json(res, 201, { ok: true, item });
+      }
+      // CP-18: the support thread stays in the app under one
+      // reference. Identity comes from the session only.
+      if (path === '/api/support/threads' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, ledger.supportThreads(user.id));
+      }
+      if (path === '/api/support/threads/reply' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['reference', 'message']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = ledger.replySupportThread(user.id, body);
+        return json(res, r.ok ? 201 : r.reason === 'thread_not_found' ? 404 : 422, r);
+      }
+      if (path === '/api/support/threads/satisfaction' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['reference', 'satisfied']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = ledger.satisfySupportThread(user.id, body);
+        return json(res, r.ok ? 200 : r.reason === 'thread_not_found' ? 404 : 422, r);
       }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
@@ -632,6 +658,29 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!legalOpen && !user.legalAccepted)
           return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         if (path === '/api/dashboard' && req.method === 'GET') return json(res, 200, dashboard.get(user.id));
+        // CP-12: bankroll ledger. User-reported codes, stakes and
+        // results only. The ledger never holds money.
+        if (path === '/api/dashboard/bankroll' && req.method === 'GET')
+          return json(res, 200, ledger.bankroll(user.id));
+        if (path === '/api/dashboard/bankroll' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const extra = unknownFields(body, ['code', 'bookmaker', 'stakeNaira', 'combinedOdds', 'idempotencyKey']);
+          if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
+          const r = ledger.addBankroll(user.id, body);
+          return json(res, r.ok ? 201 : 422, r);
+        }
+        if (path === '/api/dashboard/bankroll/settle' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const extra = unknownFields(body, ['id', 'result', 'returnedNaira']);
+          if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
+          const r = ledger.settleBankroll(user.id, body);
+          return json(res, r.ok ? 200 : r.reason === 'entry_not_found' ? 404 : 422, r);
+        }
+        if (path === '/api/dashboard/bankroll/delete' && req.method === 'POST') {
+          const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+          const r = ledger.deleteBankroll(user.id, body);
+          return json(res, r.ok ? 200 : 404, r);
+        }
         if (path === '/api/dashboard/strategy-builder' && req.method === 'POST') {
           // Charged research: identity and tier come from the session
           // entitlement only. Insufficient balance refuses at 402 and
@@ -686,7 +735,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       return json(res, 500, { error: 'server_error' });
     }
   });
-  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram, product };
+  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram, product, ledger };
   return server;
 }
 
