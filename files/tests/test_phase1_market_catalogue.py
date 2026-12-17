@@ -287,8 +287,14 @@ class TestBatch5Phase1Pricing(unittest.TestCase):
             driver = os.path.join(tmp, "run_phase1_pricing.py")
             with open(driver, "w") as f:
                 f.write(self.DRIVER % FILES)
+            # Pin the run folder: build_batch5 loads its batch at
+            # import from GOAT_RUN_DIR, and a leaked value from an
+            # earlier test in the same worker pointed it at a temp
+            # run with no batch_5.json (suite failure 17 Dec 2026).
+            env = dict(os.environ)
+            env["GOAT_RUN_DIR"] = "/home/hatch/workspace/daily-runs/2026-12-02"
             proc = subprocess.run(
-                [sys.executable, driver],
+                [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)
             self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
             self.assertIn("PHASE1-PRICING-OK", proc.stdout)

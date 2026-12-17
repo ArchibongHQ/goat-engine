@@ -47,6 +47,13 @@ test('register requires 18+, sign in and out with session invalidation', async (
   const reg = await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' } });
   assert.equal(reg.status, 201); token = reg.body.token;
   assert.equal((await call('/api/auth/me', { auth: token })).body.entitlement, null);
+  // Legal gate first: chat and checkout refuse until Terms are accepted.
+  const chatLegal = await call('/api/chat', { method: 'POST', auth: token, body: { message: 'hi' } });
+  assert.equal(chatLegal.status, 403);
+  assert.equal(chatLegal.body.error, 'legal_acceptance_required');
+  const accept = await call('/api/auth/legal-accept', { method: 'POST', auth: token, body: { legalVersion: chatLegal.body.legalVersion } });
+  assert.equal(accept.status, 200);
+  assert.equal(accept.body.user.legalAccepted, true);
   // Chat before entitlement: billing gate keeps AI uncalled.
   const chatBefore = await call('/api/chat', { method: 'POST', auth: token, body: { message: 'hi' } });
   assert.equal(chatBefore.body.entitled, false); assert.equal(chatBefore.body.aiMode, 'not-called');

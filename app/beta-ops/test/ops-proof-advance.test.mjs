@@ -6,21 +6,29 @@ import { secretScan } from '../src/ops-security.mjs';
 
 const FIXTURE = [
   '- DONE: first',
-  '- ONGOING: second',
-  '- PENDING: third',
-  '- ONGOING: fourth',
+  '- BUILT: second',
+  '- DROPPED: dropped item, not counted',
+  '- BLOCKED: third',
+  '- BUILT: fourth',
 ].join('\n');
 
-test('checklist reconcile maps ongoing ordinal to overall number', () => {
-  const r = reconcileChecklist(FIXTURE, { DONE: 1, ONGOING: 2, PENDING: 1 });
+test('checklist reconcile maps built ordinal to overall number', () => {
+  const r = reconcileChecklist(FIXTURE, { DONE: 1, BUILT: 2, BLOCKED: 1, DROPPED: 1 });
   assert.equal(r.ok, true);
   assert.equal(r.total, 4);
   assert.deepEqual(mapOngoingNumbers(r.items, [1, 2]).map((x) => x.overall), [2, 4]);
-  assert.throws(() => mapOngoingNumbers(r.items, [3]), /no ONGOING item/);
+  assert.throws(() => mapOngoingNumbers(r.items, [3]), /no BUILT item/);
+});
+
+test('checklist reconcile still parses old ONGOING and PENDING labels', () => {
+  const old = ['- DONE: a', '- ONGOING: b', '- PENDING: c'].join('\n');
+  const r = reconcileChecklist(old, { DONE: 1, ONGOING: 1, PENDING: 1 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.counts, { DONE: 1, BUILT: 1, BLOCKED: 1, DROPPED: 0 });
 });
 
 test('checklist reconcile refuses count drift', () => {
-  const r = reconcileChecklist(FIXTURE, { DONE: 30, ONGOING: 215, PENDING: 29 });
+  const r = reconcileChecklist(FIXTURE);
   assert.equal(r.ok, false);
   assert.ok(r.problems.length >= 3);
 });
