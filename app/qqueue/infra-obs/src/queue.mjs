@@ -16,9 +16,19 @@ export const QUEUE_DECISION = {
 // No external service; swap the store later, keep the contract and tests.
 
 export class JobQueue {
-  constructor({ maxAttempts = 3, baseBackoffMs = 1000, now = () => Date.now() } = {}) {
+  constructor({ maxAttempts = 3, baseBackoffMs = 1000, visibilityTimeoutMs = 30_000, now = () => Date.now() } = {}) {
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) {
+      throw new Error("maxAttempts must be an integer from 1 to 20");
+    }
+    if (!Number.isFinite(baseBackoffMs) || baseBackoffMs < 0) {
+      throw new Error("baseBackoffMs must be a finite number, 0 or more");
+    }
+    if (!Number.isFinite(visibilityTimeoutMs) || visibilityTimeoutMs <= 0) {
+      throw new Error("visibilityTimeoutMs must be a finite number above 0");
+    }
     this.maxAttempts = maxAttempts;
     this.baseBackoffMs = baseBackoffMs;
+    this.visibilityTimeoutMs = visibilityTimeoutMs;
     this.now = now;
     this.jobs = new Map(); // id -> job
     this.byKey = new Map(); // idempotencyKey -> id
@@ -27,13 +37,18 @@ export class JobQueue {
 
   enqueue(type, payload, { idempotencyKey = null, runAt = null } = {}) {
     if (!type) throw new Error("job type required");
+    if (runAt !== null && !Number.isFinite(runAt)) throw new Error("runAt must be a finite time");
     if (idempotencyKey && this.byKey.has(idempotencyKey)) {
-      return { job: this.jobs.get(this.byKey.get(idempotencyKey)), duplicate: true };
+      const existing = this.jobs.get(this.byKey.get(idempotencyKey));
+      // A reused key for other work is a caller bug. Returning the first
+      // job would silently drop the second piece of work.
+      if (existing.type !== type) throw new Error("idempotency key already used for another job type");
+      return { job: existing, duplicate: true };
     }
     const id = `job-${++this.seq}`;
     const job = {
       id, type, payload, idempotencyKey,
-      state: "pending", attempts: 0,
+      state: "pending", attempts: 0, claimedAt: null,
       runAt: runAt ?? this.now(), lastError: null, createdAt: this.now(),
     };
     this.jobs.set(id, job);
@@ -42,25 +57,44 @@ export class JobQueue {
   }
 
   // Claim the oldest due job. Returns null when nothing is due.
+  // A running job past its visibility timeout means the worker died or
+  // hung: the attempt it used still counts, and the job comes back for
+  // another worker, or dead-letters when that was the last attempt.
   claim() {
+    const now = this.now();
+    for (const job of this.jobs.values()) {
+      if (job.state !== "running" || job.claimedAt === null) continue;
+      if (now - job.claimedAt < this.visibilityTimeoutMs) continue;
+      job.claimedAt = null;
+      job.lastError = "visibility timeout: worker did not finish";
+      if (job.attempts >= this.maxAttempts) {
+        job.state = "dead"; // dead-letter: needs a human, never silent drop
+      } else {
+        job.state = "pending";
+        job.runAt = now;
+      }
+    }
     const due = [...this.jobs.values()]
-      .filter((j) => j.state === "pending" && j.runAt <= this.now())
+      .filter((j) => j.state === "pending" && j.runAt <= now)
       .sort((a, b) => a.runAt - b.runAt || a.createdAt - b.createdAt)[0];
     if (!due) return null;
     due.state = "running";
     due.attempts += 1;
+    due.claimedAt = now;
     return due;
   }
 
   complete(id) {
-    const job = this.#get(id);
+    const job = this.#getRunning(id);
     job.state = "done";
+    job.claimedAt = null;
     job.lastError = null;
     return job;
   }
 
   fail(id, error) {
-    const job = this.#get(id);
+    const job = this.#getRunning(id);
+    job.claimedAt = null;
     job.lastError = String(error?.message ?? error);
     if (job.attempts >= this.maxAttempts) {
       job.state = "dead"; // dead-letter: needs a human, never silent drop
@@ -81,15 +115,19 @@ export class JobQueue {
     return [...this.jobs.values()].filter((j) => j.state === "dead");
   }
 
-  #get(id) {
+  #getRunning(id) {
     const job = this.jobs.get(id);
     if (!job) throw new Error(`unknown job ${id}`);
+    // Only the worker holding the claim may settle it. Settling a
+    // pending, done or dead job would fake or resurrect work.
+    if (job.state !== "running") throw new Error(`job ${id} is ${job.state}, not running`);
     return job;
   }
 }
 
 // Drain due jobs through a handler map. Unknown types dead-letter via fail.
 export async function drain(queue, handlers, { maxJobs = 100 } = {}) {
+  if (!Number.isInteger(maxJobs) || maxJobs < 1) throw new Error("maxJobs must be a positive integer");
   let processed = 0;
   while (processed < maxJobs) {
     const job = queue.claim();

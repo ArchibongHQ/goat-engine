@@ -83,3 +83,53 @@ test("Q69 per-tier read models fence by delay, trial closed", () => {
   assert.equal(rows.length, 4);
   assert.equal(rows.find((r) => r.tier === "jjc").releaseAt, "2026-12-16T06:01:00.000Z");
 });
+
+test("Q68 queue: a claimed job whose worker dies is reclaimed after the visibility timeout", () => {
+  let now = 1000;
+  const q = new JobQueue({ maxAttempts: 2, baseBackoffMs: 100, visibilityTimeoutMs: 500, now: () => now });
+  q.enqueue("send", { n: 1 });
+  const first = q.claim();
+  assert.equal(first.attempts, 1);
+  now += 499;
+  assert.equal(q.claim(), null, "still invisible inside the timeout");
+  now += 1;
+  const second = q.claim();
+  assert.equal(second.id, first.id, "same job, not lost with the dead worker");
+  assert.equal(second.attempts, 2);
+  q.complete(second.id);
+  assert.equal(q.stats().done, 1);
+});
+
+test("Q68 queue: visibility expiry on the last attempt dead-letters, never loops", () => {
+  let now = 1000;
+  const q = new JobQueue({ maxAttempts: 1, visibilityTimeoutMs: 500, now: () => now });
+  q.enqueue("send", {});
+  q.claim();
+  now += 500;
+  assert.equal(q.claim(), null);
+  assert.equal(q.stats().dead, 1);
+  assert.match(q.deadLetters()[0].lastError, /visibility timeout/);
+});
+
+test("Q68 queue: only a running job can complete or fail", () => {
+  const q = new JobQueue({ maxAttempts: 2, now: () => 1000 });
+  const { job } = q.enqueue("send", {});
+  assert.throws(() => q.complete(job.id), /not running/);
+  assert.throws(() => q.fail(job.id, new Error("x")), /not running/);
+  const claimed = q.claim();
+  q.complete(claimed.id);
+  assert.throws(() => q.fail(job.id, new Error("late")), /not running/, "done cannot be resurrected");
+  assert.equal(q.stats().done, 1);
+});
+
+test("Q68 queue: bad limits and a reused key for another type are refused", () => {
+  assert.throws(() => new JobQueue({ maxAttempts: 0 }), /maxAttempts/);
+  assert.throws(() => new JobQueue({ maxAttempts: 1.5 }), /maxAttempts/);
+  assert.throws(() => new JobQueue({ baseBackoffMs: -1 }), /baseBackoffMs/);
+  assert.throws(() => new JobQueue({ visibilityTimeoutMs: 0 }), /visibilityTimeoutMs/);
+  const q = new JobQueue({ now: () => 1000 });
+  q.enqueue("send", {}, { idempotencyKey: "k1" });
+  assert.throws(() => q.enqueue("charge", {}, { idempotencyKey: "k1" }), /idempotency key/);
+  assert.throws(() => q.enqueue("send", {}, { runAt: Number.NaN }), /runAt/);
+  return assert.rejects(() => drain(q, {}, { maxJobs: Number.NaN }), /maxJobs/);
+});
