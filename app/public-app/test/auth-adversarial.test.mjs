@@ -69,7 +69,7 @@ test('expired and forged sessions rejected everywhere', async () => {
 test('legal gate cannot be bypassed through settings or profile routes', async () => {
   await withServer(async (call) => {
     const r = await call('/api/auth/register', { method: 'POST',
-      body: { email: 'gate@example.com', password: 'password123', ageDeclared18: true } });
+      body: { email: 'gate@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' } });
     const token = r.body.token;
     assert.equal((await call('/api/dashboard/settings', { method: 'POST', token, body: { notifications: false } })).status, 403);
     assert.equal((await call('/api/dashboard', { token })).status, 403);

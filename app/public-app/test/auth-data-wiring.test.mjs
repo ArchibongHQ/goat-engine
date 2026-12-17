@@ -41,7 +41,7 @@ test('session idle 30m and absolute 12h expiry, activity does not extend absolut
   let now = 1_800_000_000_000;
   const db = createLocalDb({});
   const auth = createLocalAuth({ db, now: () => now });
-  const reg = auth.register({ email: 'idle@example.com', password: 'password123', ageDeclared18: true });
+  const reg = auth.register({ email: 'idle@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   now += 29 * 60_000; assert.ok(auth.verify(reg.token));
   now += 31 * 60_000; assert.equal(auth.verify(reg.token), null);
   const login = auth.login({ email: 'idle@example.com', password: 'password123' });
@@ -132,13 +132,13 @@ test('excluded email cannot re-register after delete, hash kept not address', ()
   const db = createLocalDb({});
   const auth = createLocalAuth({ db, now: () => 1_800_000_000_000 });
   const dashboard = createDashboard({ db, payments: { entitlementFor: () => null }, now: () => 1_800_000_000_000 });
-  const reg = auth.register({ email: 'gone@example.com', password: 'password123', ageDeclared18: true });
+  const reg = auth.register({ email: 'gone@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   db.data.users[0].excluded = true;
   assert.equal(dashboard.deleteAccount(reg.user.id).deleted, true);
   assert.equal(db.data.users.length, 0);
   assert.equal(db.data.exclusionHashes.length, 1);
   assert.ok(!JSON.stringify(db.data.exclusionHashes).includes('gone@example.com'));
-  assert.equal(auth.register({ email: 'gone@example.com', password: 'password123', ageDeclared18: true }).reason, 'account_excluded');
+  assert.equal(auth.register({ email: 'gone@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' }).reason, 'account_excluded');
 });
 
 test('vendor adapters: Clerk JWT unconfigured, database placeholder, zero network', async () => {

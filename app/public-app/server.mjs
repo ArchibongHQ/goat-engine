@@ -205,6 +205,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
         if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
           const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });

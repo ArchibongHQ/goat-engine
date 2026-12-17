@@ -30,9 +30,9 @@ test('vendor status reports slots, never values, placeholder when unconfigured',
 test('auth register requires 18+, login works, wrong password fails, me gated', async () => {
   const noAge = await post('/api/auth/register', { email: 'a@b.co', password: 'password123' });
   assert.equal(noAge.status, 422);
-  const reg = await post('/api/auth/register', { email: 'Beta@Example.com', password: 'password123', ageDeclared18: true });
+  const reg = await post('/api/auth/register', { email: 'Beta@Example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   assert.equal(reg.status, 201); token = reg.body.token; assert.ok(token);
-  const dup = await post('/api/auth/register', { email: 'beta@example.com', password: 'password123', ageDeclared18: true });
+  const dup = await post('/api/auth/register', { email: 'beta@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   assert.equal(dup.status, 422);
   const bad = await post('/api/auth/login', { email: 'beta@example.com', password: 'wrong-password' });
   assert.equal(bad.status, 401);
@@ -64,7 +64,7 @@ test('checkout needs auth, exact plan, webhook-only entitlement end to end', asy
 
 test('jjc local rails only and once per 7 days', async () => {
   const db = createLocalDb(); const auth = createLocalAuth({ db });
-  const reg = auth.register({ email: 'j@example.com', password: 'password123', ageDeclared18: true });
+  const reg = auth.register({ email: 'j@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   const pay = createLocalPayments({ db, prices: PRICES });
   assert.equal(pay.startCheckout({ userId: reg.user.id, tier: 'jjc', days: 1, provider: 'bachs' }).reason, 'jjc_local_rails_only');
   assert.equal(pay.startCheckout({ userId: reg.user.id, tier: 'jjc', days: 1, provider: 'paystack' }).ok, true);
@@ -76,7 +76,7 @@ test('local database persists users and entitlements to file, passwords hashed',
   const path = join(mkdtempSync(join(tmpdir(), 'goat-db-')), 'db.json');
   const db = createLocalDb({ path });
   const auth = createLocalAuth({ db });
-  const reg = auth.register({ email: 'p@example.com', password: 'password123', ageDeclared18: true });
+  const reg = auth.register({ email: 'p@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   const pay = createLocalPayments({ db, prices: PRICES });
   const co = pay.startCheckout({ userId: reg.user.id, tier: 'obong-owo', days: 7, provider: 'paystack' });
   assert.equal(pay.simulateProviderSuccess(co.checkout.reference).entitlementGranted, true);
