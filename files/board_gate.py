@@ -611,6 +611,34 @@ def reconcile_reasons(v):
     if not isinstance(fams, dict):
         return
     shipped = v.get("verdict") == "SELECTION"
+    if shipped and not v.get("market_family"):
+        # 17 Dec 2026 early board: the driver shipped
+        # market_family=None with the selected flag only in
+        # evaluated_families. Keying on market_family alone cleared
+        # every flag, then a later derivation stamped
+        # asian_handicap with no candidate line recorded and
+        # an-checklist FAILed. The single selected family IS the
+        # shipped family record: stamp it, never clear it.
+        flagged = [fam for fam, rec in fams.items()
+                   if isinstance(rec, dict) and rec.get("selected")]
+        if len(flagged) == 1:
+            v["market_family"] = flagged[0]
+    if shipped and v.get("market_family") in fams:
+        # Record the shipped line as the family's candidate line
+        # when none was recorded (copied from the shipped fields
+        # only, never invented), so candidate coverage can prove
+        # the selected family carries a concrete line.
+        rec = fams[v["market_family"]]
+        if isinstance(rec, dict) and not rec.get("best_line"):
+            rec["best_line"] = {
+                "market": v.get("market"),
+                "outcome": v.get("outcome"),
+                "specifier": v.get("specifier") or "",
+                "odds": v.get("odds"),
+                "confidence": v.get("confidence"),
+                "raw_prob": v.get("raw_prob"),
+                "combined_score": v.get("combined_score"),
+            }
     for fam, rec in fams.items():
         if not isinstance(rec, dict):
             continue
