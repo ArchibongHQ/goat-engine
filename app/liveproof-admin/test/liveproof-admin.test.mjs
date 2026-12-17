@@ -46,6 +46,9 @@ const seed = {
   selfExclusions: [
     { id: 'ex1', userId: 'u2', status: 'active', endsAt: '2026-12-15T00:00:00.000Z' },
   ],
+  milestones: [
+    { id: 'ms1', title: 'Liveproof rehearsal milestone', phase: 'beta-phase-1', status: 'planned', notes: '', owner: 'unassigned-local' },
+  ],
 };
 
 before(async () => {
@@ -111,6 +114,8 @@ const CALLS = {
   'harm.self-exclusion-start': ['/api/harm/self-exclusions', { userId: 'u2', endsAt: '2027-01-16T00:00:00.000Z' }],
   'harm.self-exclusion-reverse': ['/api/harm/self-exclusions/ex1/reverse', {}],
   'announcement.publish': ['/api/announcements', { title: 'Beta note', text: 'Local rehearsal announcement.' }],
+  'milestone.create': ['/api/milestones', { title: 'Added in live proof', phase: 'later', status: 'planned' }],
+  'milestone.update': ['/api/milestones/ms1', { status: 'in-progress', notes: 'Started in live proof.' }],
   'costs.feed': ['/api/costs/feed', { lines: [{ vendor: 'Clerk', spent: 10, cap: 100, currency: 'USD' }] }],
 };
 
@@ -300,6 +305,10 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
   const support = await call('/api/support', { token: admin });
   assert.equal(support.body.queue.find((s) => s.id === 's1').status, 'draft_approved');
   assert.equal(support.body.queue.find((s) => s.id === 's2').status, 'draft_rejected');
+  const milestones = await call('/api/milestones', { token: admin });
+  assert.equal(milestones.body.milestones.find((m) => m.id === 'ms1').status, 'in-progress');
+  assert.ok(milestones.body.milestones.some((m) => m.title === 'Added in live proof' && m.phase === 'later'),
+    'created milestone is stored');
 });
 
 test('audit filter by actor, reference and action; no delete route', async () => {

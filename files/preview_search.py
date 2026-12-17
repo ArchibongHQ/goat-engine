@@ -514,18 +514,40 @@ def retry_queue(verdicts, top_n=20):
 def apply_preview_records(verdicts, records):
     """Stamp preview-search records onto verdicts by eventId.
 
-    A not-attempted record clears previews_found to None: zero would
-    claim a searched absence that never happened. Returns the
-    coverage summary of the stamped verdicts."""
+    Every verdict leaves stamped, matched or not (17 Dec 2026: 83/83
+    verdicts shipped with no preview_status, so a zero could not be
+    told from a searched absence). A not-attempted record clears
+    previews_found to None: zero would claim a searched absence that
+    never happened. A verdict the pass never covered is stamped
+    not-attempted the same way, unless a recorded count above zero
+    already proves a search happened. Returns the coverage summary
+    of the stamped verdicts."""
     by_id = {r.get("eventId"): r for r in records or []
              if isinstance(r, dict)}
     for v in verdicts or []:
-        rec = by_id.get(v.get("eventId")) if isinstance(v, dict) else None
-        if not rec:
+        if not isinstance(v, dict):
+            continue
+        rec = by_id.get(v.get("eventId"))
+        # A matched record with no preview_status is malformed: treat
+        # it as unmatched so it cannot stamp None over the verdict.
+        if not rec or not rec.get("preview_status"):
+            if (_count(v) or 0) > 0 or v.get("preview_titles"):
+                v["preview_status"] = "searched"
+                v.setdefault("preview_note", None)
+            else:
+                v["preview_status"] = "not-attempted"
+                v["previews_found"] = None
+                v["vetted_preview_count"] = None
+                v["preview_note"] = NOT_PUBLICLY_AVAILABLE
             continue
         v["preview_status"] = rec.get("preview_status")
-        v["previews_found"] = rec.get("previews_found")
-        v["vetted_preview_count"] = rec.get("vetted_preview_count")
+        if str(v["preview_status"]).startswith("not-attempted") \
+                or v["preview_status"] == "search-error":
+            v["previews_found"] = None
+            v["vetted_preview_count"] = None
+        else:
+            v["previews_found"] = rec.get("previews_found")
+            v["vetted_preview_count"] = rec.get("vetted_preview_count")
         v["preview_note"] = rec.get("preview_note")
         if rec.get("fallback_reason"):
             v["preview_fallback_reason"] = rec["fallback_reason"]

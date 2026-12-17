@@ -29,7 +29,9 @@ def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier="",
             "raw_prob": raw_prob, "combined_score": 60.0,
             "confidence": 92.0,
             "value_edge": edge, "raw_edge": edge,
-            "implied_prob": 100.0 / odds,
+            # De-vigged implied near confidence: coherent leg
+            # (Option A coherence quarantine, 17 Dec 2026).
+            "implied_prob": 84.0,
             "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                                 "data": 70, "lowvar": 85, "news": 70,
                                 "total": 60.0}}
@@ -49,7 +51,9 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
         "specifier": "total=2.5", "odds": odds, "raw_prob": 70.0,
         "combined_score": 60.0, "confidence": 92, "c_hat": 92.0,
         "ev_value": round(92.0 * odds - 100.0, 1), "lb_ev": 0.05, # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
-        "implied_prob": 100.0 / odds, "value_edge": edge,
+        "implied_prob": 84.0, "value_edge": edge,
+        "story_pick": {"market": market, "outcome": outcome},
+        "story_disagrees": False,
         "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                             "data": 70, "lowvar": 85, "news": 70,
                             "total": 60.0},
