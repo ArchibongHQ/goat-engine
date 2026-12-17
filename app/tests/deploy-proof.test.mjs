@@ -67,7 +67,7 @@ test('admin source, page and README carry no placeholder password', () => {
 });
 
 test('admin boot log never prints the password value', async () => {
-  const secret = 'boot-log-secret-value';
+  const secret = 'fake_fake_fake';
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('../admin-ui/', import.meta.url),
     env: { ...process.env, PORT: '0', ADMIN_UI_LOCAL_PASSWORD: secret },

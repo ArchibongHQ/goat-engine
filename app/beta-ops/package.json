@@ -7,7 +7,9 @@
     "test": "node --test test/*.test.mjs",
     "scan": "node scripts/security-scan.mjs",
     "drill": "node scripts/backup-drill.mjs",
-    "setup": "node scripts/setup-local.mjs"
+    "setup": "node scripts/setup-local.mjs",
+    "reconcile": "node scripts/checklist-reconcile.mjs",
+    "watchdog-drill": "node scripts/watchdog-drill.mjs"
   },
   "type": "module",
   "version": "0.1.0"
