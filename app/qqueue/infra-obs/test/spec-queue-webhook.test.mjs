@@ -175,3 +175,29 @@ test("Q67 fan-out plan refuses bounds that would burst or never send", () => {
   assert.ok(plan.every((p) => Number.isFinite(p.sendAtMs) && p.sendAtMs >= 0));
   assert.ok(Math.max(...plan.map((p) => p.sendAtMs)) < 3250, "60 at 25/s plus jitter stays inside 3.25s");
 });
+
+test("Q64/Q65/Q70-Q72 spec gates fail closed on bad inputs", async () => {
+  const { validateRelease, EDGE_CHECKLIST, SUPPLY_CHAIN_GATES } = await import("../src/spec.mjs");
+  // Q72: an empty or trimmed checklist must not read as done.
+  assert.equal(checkEdgeChecklist([]).ok, false);
+  assert.equal(checkEdgeChecklist([{ id: "x", owner: "a", state: "done" }]).ok, false);
+  const edgeDone = EDGE_CHECKLIST.map((i) => ({ ...i, owner: "ops", state: "done" }));
+  assert.equal(checkEdgeChecklist(edgeDone).ok, true);
+  // Q71: only a true boolean counts as gate evidence.
+  const falseStrings = Object.fromEntries(
+    SUPPLY_CHAIN_GATES.filter((g) => g.required).map((g) => [g.id, "false"]));
+  assert.equal(checkSupplyChain(falseStrings).ok, false);
+  assert.equal(checkSupplyChain(null).ok, false);
+  // Q70: a bad TTL must not keep a preview alive forever.
+  assert.throws(() => previewExpired("2026-12-15T00:00:00Z", "2027-01-15T00:00:00Z", Number.NaN), /ttlHours/);
+  assert.throws(() => previewExpired("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z", 0), /ttlHours/);
+  // Q65: no images, a nameless image and a garbage rollback all fail.
+  assert.equal(validateCiImages([]).ok, false);
+  assert.equal(validateCiImages([{ name: "x", digest: `sha256:${"a".repeat(64)}` }]).ok, false);
+  assert.equal(validateRelease({ digest: `sha256:${"a".repeat(64)}`, previousDigest: "x", builtOn: "ci" }).ok, false);
+  assert.equal(validateRelease({ digest: `sha256:${"0".repeat(64)}`, previousDigest: `sha256:${"b".repeat(64)}`, builtOn: "ci" }).ok, false);
+  // Q64: missing ports and string sizes are errors, not a crash or a pass.
+  assert.equal(validateHostSpec({ ...HOST_SPEC, inboundPorts: undefined }).ok, false);
+  assert.equal(validateHostSpec({ ...HOST_SPEC, vcpu: "99" }).ok, false);
+  assert.equal(validateHostSpec(null).ok, false);
+});

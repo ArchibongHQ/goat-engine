@@ -160,5 +160,8 @@ paths = [
   # Telegram converter proof (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/TELEGRAM-CONVERT-CP05-2026-12-18.md",
+  # Spec fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/SPEC-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []
