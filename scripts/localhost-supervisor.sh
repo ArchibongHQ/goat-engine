@@ -3,7 +3,8 @@
 # Each restarts on its own; killing one never takes the other down.
 # VM restart still needs one manual start:
 #   nohup scripts/localhost-supervisor.sh > /tmp/goat-localhost.log 2>&1 &
-# Admin needs ADMIN_UI_LOCAL_PASSWORD in the environment. Without it
+# Admin needs ADMIN_UI_LOCAL_PASSWORD_HASH in the environment (or
+# ADMIN_UI_LOCAL_PASSWORD for local tests only). Without either,
 # admin fails closed and this supervisor keeps retrying with a clear
 # log line, while the public app stays up.
 set -u
@@ -25,8 +26,8 @@ run_app() {
 
 run_admin() {
   while true; do
-    if [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ]; then
-      echo "[supervisor] admin held: ADMIN_UI_LOCAL_PASSWORD not set, retry in 30s"
+    if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ]; then
+      echo "[supervisor] admin held: ADMIN_UI_LOCAL_PASSWORD_HASH not set, retry in 30s"
       sleep 30
       continue
     fi

@@ -14,7 +14,7 @@ waits for entity, counsel sign-off and Paystack compliance.
 
 - Localhost app on 8788 answers HTTP 200, health returns ok true,
   supervisor restarts the app after a crash. Admin on 8789 is not
-  supervised and fails closed without ADMIN_UI_LOCAL_PASSWORD, so it
+  supervised and fails closed without ADMIN_UI_LOCAL_PASSWORD_HASH, so it
   answers only after Peter starts it with his own password. Down is
   the safe state, never a reason to invent one.
 - Production mode fails closed: with GOAT_ENV or NODE_ENV set to
@@ -135,8 +135,11 @@ GOAT_LOCAL_CONFIRM_SECRET, GOAT_TEST_EMAIL, PAYSTACK_HELPER_PATH,
 CHROME, CHROME_PATH, LEDGER_KEY, PROMISES_CONFIRM_SECRET.
 
 Admin, loopback only, never in the public compose file:
-ADMIN_UI_LOCAL_PASSWORD is required, boot fails closed without it,
-and the value is Peter-held, never in repo, image, chat or logs.
+ADMIN_UI_LOCAL_PASSWORD_HASH (scrypt) is the normal credential, so
+the running process never holds the plaintext. ADMIN_UI_LOCAL_PASSWORD
+is accepted for local tests only. Set exactly one of the two: boot
+fails closed with neither, and refuses both at once. The value is
+Peter-held, never in repo, image, chat or logs.
 ADMIN_AUDIT_LOG_PATH is optional: set it to a private file path for
 the durable hash-chained audit log, leave it unset for in-memory
 only. A corrupt audit file also fails closed at boot.
