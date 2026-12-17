@@ -29,7 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
-import { mergeSlips, splitSlip, viewSlip, compareOdds } from './slip-tools.mjs';
+import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
@@ -802,6 +802,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const extra = unknownFields(body, ['source', 'target']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = compareOdds(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      // CP-14: slip photo input. The user pastes the text their
+      // phone read from the screenshot; selections come back for
+      // confirmation, unread lines are named, nothing is stored,
+      // no OCR runs here and no code is minted.
+      if (path === '/api/slip/photo-text' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['text', 'bookmaker']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = parseSlipPhotoText(body);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());

@@ -60,6 +60,12 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <textarea id="compareTargetLegs" rows="3" placeholder='Target slip legs as JSON, same games at the other bookmaker prices'></textarea>
 <button onclick="compareOddsTool()">Compare odds</button>
 <pre id="viewCompareOut"></pre></div>
+<div class="card"><h3>Read a slip photo</h3>
+<p><small>Paste the text your phone read from a slip screenshot. Every selection comes back for you to confirm, and any line that could not be read whole is named, never guessed. No image is sent here, nothing is stored and no booking code is minted. 18+</small></p>
+<input id="photoBookmaker" placeholder="Bookmaker, for example SportyBet">
+<textarea id="photoText" rows="4" placeholder="One leg per line, for example: Arsenal v Chelsea - 1x2: Home @ 2.10"></textarea>
+<button onclick="photoTextTool()">Read my slip</button>
+<pre id="photoOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -348,6 +354,9 @@ async function compareOddsTool(){let sourceLegs,targetLegs;try{sourceLegs=JSON.p
 const r=await api('/api/slip/compare-odds',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:{code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs:sourceLegs},target:{legs:targetLegs}})});
 const b=r.body;
 $('viewCompareOut').textContent=b.ok?[...b.lines,'Return on 1,000 naira at these prices: source '+b.returnPer1000.source+', target '+b.returnPer1000.target+'.',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. The two slips need at least one game, market and selection in common.')}
+async function photoTextTool(){const r=await api('/api/slip/photo-text',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:$('photoText').value,bookmaker:$('photoBookmaker').value})});
+const b=r.body;
+$('photoOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Paste one leg per line with the price after @, for example Arsenal v Chelsea - 1x2: Home @ 2.10.')}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

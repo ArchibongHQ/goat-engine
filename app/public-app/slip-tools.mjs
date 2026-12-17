@@ -249,3 +249,129 @@ export function compareOdds(input = {}) {
       difference: round2((targetTotal - sourceTotal) * 1000) },
     lines, label: LABEL };
 }
+
+// CP-14 slip photo input, on the same supplied footing as the tools
+// above. No image reaches this server and no OCR runs here: the user
+// pastes the text their phone read from the screenshot (or types it),
+// and every selection is read back for confirmation before anything
+// can convert. A line that cannot be read whole is named with the
+// reason, never guessed. Nothing is stored, no bookmaker is called
+// and no code is minted.
+export const PHOTO_TEXT_MAX_CHARS = 8000;
+export const PHOTO_TEXT_MAX_LINES = 60;
+const PHOTO_LABEL = 'Read from photo text as supplied, not verified '
+  + 'here. Confirm every leg against your screenshot before you '
+  + 'convert or place. No booking code is minted here. '
+  + 'Analysis only. Picks can lose. 18+';
+// Header and footer lines a screenshot carries around the legs.
+const PHOTO_NOISE = /^(bet slip|betslip|my bets?|selections?|stake|potential (win|return|payout)|total stake|bonus|placed|status|date|time|sport|football|accumulator|acca|singles?|system bet)\b/i;
+
+export function parseSlipPhotoText(input = {}) {
+  if (Object.keys(input).some((k) => !['text', 'bookmaker'].includes(k))) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  const text = typeof input.text === 'string' ? input.text : '';
+  if (!text.trim()) return { ok: false, reason: 'photo_text_required' };
+  if (text.length > PHOTO_TEXT_MAX_CHARS) {
+    return { ok: false, reason: 'photo_text_too_long' };
+  }
+  const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (rawLines.length > PHOTO_TEXT_MAX_LINES) {
+    return { ok: false, reason: 'too_many_lines' };
+  }
+  let code = null;
+  let totalOddsRead = null;
+  const legs = [];
+  const unresolved = [];
+  const seen = new Set();
+  for (const line of rawLines) {
+    const codeMatch = line.match(/^(?:booking code|bet code|code)\s*[:#]?\s*([A-Za-z0-9-]{3,32})$/i);
+    if (codeMatch) { code = codeMatch[1]; continue; }
+    const totalMatch = line.match(/^total odds\s*[:#]?\s*(\d+(?:\.\d+)?)$/i);
+    if (totalMatch) { totalOddsRead = Number(totalMatch[1]); continue; }
+    if (PHOTO_NOISE.test(line)) continue;
+    // Game, then market and selection, then the price after @.
+    // The market part is optional in the read, never invented: a leg
+    // without it comes back flagged and stays out of readyLegs.
+    const m = line.match(/^(.+?)\s*[-|]\s*(?:([^:@]+?)\s*:\s*)?([^@]+?)\s*@\s*(\d+(?:\.\d+)?)$/);
+    if (!m) {
+      unresolved.push({ line, reason: /@\s*\d/.test(line)
+        ? 'selection_not_read' : 'odds_not_read',
+        note: 'This line could not be read whole. Check it against '
+          + 'the screenshot and add the leg by hand.' });
+      continue;
+    }
+    const game = m[1].trim();
+    const market = m[2] ? m[2].trim() : null;
+    const selection = m[3].trim();
+    const odds = Number(m[4]);
+    if (!/\bv(s\.?|ersus)?\b/i.test(game)) {
+      unresolved.push({ line, reason: 'game_not_read',
+        note: 'No two teams could be read on this line. Check it '
+          + 'against the screenshot and add the leg by hand.' });
+      continue;
+    }
+    if (!(odds > 1) || odds > 1000) {
+      unresolved.push({ line, reason: 'odds_not_read',
+        note: 'The price on this line does not read as odds. Check '
+          + 'it against the screenshot.' });
+      continue;
+    }
+    const leg = { game, market, selection, odds,
+      confidence: market ? 'high' : 'low',
+      needsConfirmation: !market,
+      ...(market ? {} : { note: 'Market was not read from the photo. '
+        + 'Add the market before this leg can convert.' }) };
+    const dupKey = key({ game, market: market || '', selection });
+    if (seen.has(dupKey)) {
+      unresolved.push({ line, reason: 'duplicate',
+        note: 'Same game, market and selection already read above. '
+          + 'The first read is kept.' });
+      continue;
+    }
+    seen.add(dupKey);
+    legs.push(leg);
+  }
+  if (!legs.length) {
+    return { ok: false, reason: 'no_selections_read', code,
+      totalOddsRead, unresolved, label: PHOTO_LABEL };
+  }
+  // Ready legs pass the share card allowlist, so account data in the
+  // pasted text is stripped the same way as every other slip tool.
+  const readyIn = legs.filter((l) => !l.needsConfirmation)
+    .map(({ game, market, selection, odds }) =>
+      ({ game, market, selection, odds }));
+  let readyLegs = [];
+  if (readyIn.length) {
+    const r = normalizeShareCard({ code, bookmaker: input.bookmaker,
+      legs: readyIn });
+    if (!r.ok) return { ok: false, reason: r.reason, unresolved,
+      label: PHOTO_LABEL };
+    readyLegs = r.card.legs;
+  }
+  const computedTotalOdds = readyLegs.length
+    ? totalOdds(readyLegs) : null;
+  const totalOddsMismatch = totalOddsRead !== null
+    && computedTotalOdds !== null
+    && Math.abs(totalOddsRead - computedTotalOdds) > 0.02;
+  const lines = [
+    code ? `Booking code read: ${code}` : 'No booking code read',
+    ...legs.map((l, i) => `${i + 1}. ${l.game} - `
+      + `${l.market ? `${l.market}: ` : 'market not read, '}`
+      + `${l.selection} @ ${l.odds.toFixed(2)}`
+      + `${l.needsConfirmation ? ' (check this leg)' : ''}`),
+    ...(computedTotalOdds !== null
+      ? [`Total odds on ready legs ${computedTotalOdds.toFixed(2)}`] : []),
+    ...(totalOddsMismatch
+      ? [`Total odds read from the photo was ${totalOddsRead.toFixed(2)}, `
+        + 'which does not match the ready legs. A leg may be missing '
+        + 'or misread.'] : []),
+    ...unresolved.map((u) => `Not read: ${u.line} (${u.reason}). ${u.note}`),
+  ];
+  return { ok: true, code, bookmaker: input.bookmaker || null,
+    legs, readyLegs, legCount: legs.length,
+    readyCount: readyLegs.length,
+    needsConfirmationCount: legs.length - readyLegs.length,
+    unresolved, totalOddsRead, computedTotalOdds, totalOddsMismatch,
+    lines, label: PHOTO_LABEL };
+}
