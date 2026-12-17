@@ -359,6 +359,59 @@ def self_record_instruction(date_str, job_id, artifact, source_file=None):
         "after the message; never resend because of it.\n")
 
 
+def ledger_fields(date_str, job_id, artifact, source_file=None):
+    """Structured ledger data for the specs file (17 Dec 2026).
+
+    The specs file is pure data: delivery text, attachment path and
+    these ledger fields. Imperative instructions live only in the
+    cron body, never mixed into the data file a reader must open."""
+    digest = ""
+    if source_file and os.path.isfile(source_file):
+        with open(source_file, "rb") as f:
+            digest = ("; artifact sha256:"
+                      + hashlib.sha256(f.read()).hexdigest())
+    return {"run_date": date_str,
+            "channel": f"whatsapp:{WHATSAPP_CHAT_ID}",
+            "artifact": artifact,
+            "evidence": (f"whatsapp job {job_id} fired; final reply "
+                         f"is the delivery{digest}"),
+            "source_file": source_file}
+
+
+def payload_body(run_dir, job_id, payload):
+    """Cron body referencing the structured payload by field name.
+
+    The delivery text itself stays in whatsapp_job_specs.json as
+    data; this body names the fields and the ledger step only."""
+    specs_path = os.path.join(run_dir, "whatsapp_job_specs.json")
+    attach = (" with the file in its attachment_path field attached"
+              if payload.get("attachment_path") else "")
+    source = (" When delivery_text is null, the text is the exact "
+              "contents of the file in delivery_text_source."
+              if payload.get("delivery_text_source") else "")
+    return (
+        f"Deliver the structured WhatsApp payload for job {job_id} "
+        f"in {specs_path}: send its delivery_text field exactly as "
+        f"your final reply to this WhatsApp chat{attach}.{source} "
+        "Add nothing else. Before the final reply, record the "
+        "delivery in the ledger from its ledger fields: run "
+        f"`python3 {LEDGER_CLI} record-delivery --run-date "
+        f"{payload['ledger']['run_date']} --channel "
+        f"{payload['ledger']['channel']} --artifact "
+        f"{payload['ledger']['artifact']} --evidence "
+        f"\"{payload['ledger']['evidence']}\""
+        + (f" --source-file {payload['ledger']['source_file']}"
+           if payload['ledger'].get('source_file') else "")
+        + "`. Then verify with "
+        f"`python3 {LEDGER_CLI} completeness --run-date "
+        f"{payload['ledger']['run_date']} --expect-channel whatsapp` "
+        "and check the artifact is no longer named missing. If the "
+        "record or completeness check fails, retry the record once, "
+        "then say so in one line after the message; never resend "
+        "because of it. Do not include the Feeling Lucky code in "
+        "any other job. Do nothing else.")
+
+
 def revised_note(run_dir, date_str, old_code_specs):
     """REVISED note or None (old_code_specs None = not revised).
     Lazy import: normal/corrected boards never need revised_board.py;
@@ -388,7 +441,7 @@ def revised_note(run_dir, date_str, old_code_specs):
     return revised_board.revised_note(label, pairs)
 
 
-def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
+def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
@@ -408,21 +461,21 @@ def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
     text = (head + "\n\nSlips (SportyBet code and load link for each "
             "slip — the codes are verified):\n"
             + "\n".join(lines))
-    kind = "REVISED / FRESH " if note else ("corrected " if corrected else "")
-    return (
-        f"Send the {kind}GOAT AI board for "
-        f"{label} to this WhatsApp chat as your final reply, with the file "
-        f"{report_path} attached. Send exactly this text and nothing else:\n\n"
-        f"{text}\n\n"
-        + self_record_instruction(
-            date_str, f"goat-board-whatsapp-{date_str}", "whatsapp_board",
-            report_path)
-        + "Do not include the Feeling Lucky code. Do nothing else."
-    )
+    return {"delivery_text": text, "attachment_path": report_path,
+            "ledger": ledger_fields(
+                date_str, f"goat-board-whatsapp-{date_str}",
+                "whatsapp_board", report_path)}
 
 
-def build_fixtures_body(run_dir, date_str, withheld_reason=None,
-                        revised=False):
+def build_board_body(run_dir, date_str, corrected, old_code_specs=None):
+    return payload_body(
+        run_dir, f"goat-board-whatsapp-{date_str}",
+        build_board_payload(run_dir, date_str, corrected,
+                            old_code_specs))
+
+
+def build_fixtures_payload(run_dir, date_str, withheld_reason=None,
+                           revised=False):
     if withheld_reason is not None:
         # F-336 withheld variant: the fixtures file exists but is
         # withheld (e.g. determinism unverified, 12 Dec) or missing.
@@ -439,43 +492,42 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
             # the notice must exist on disk to be that file.
             with open(notice, "w", encoding="utf-8") as f:
                 f.write(text + "\n")
-        return (
-            "Send this all-fixtures withheld notice to this WhatsApp "
-            "chat as your final reply. Send exactly this text and "
-            f"nothing else:\n\n{text}\n\n"
-            + self_record_instruction(
-                date_str, f"goat-all-fixtures-whatsapp-{date_str}",
-                "all_fixtures_withheld",
-                notice)
-            + "Do nothing else."
-        )
+        return {"delivery_text": text, "attachment_path": None,
+                "ledger": ledger_fields(
+                    date_str, f"goat-all-fixtures-whatsapp-{date_str}",
+                    "all_fixtures_withheld", notice)}
     path = display_copy(run_dir, date_str, f"all_fixtures_{date_str}.html", "All Fixtures")
-    return (
-        "Send today's all-fixtures file to this WhatsApp chat as your final "
-        f"reply, with the file {path} attached. Send exactly this text and "
-        "nothing else:\n\n"
-        + ("REVISED / FRESH BOARD — this all-fixtures file supersedes "
-           "this morning's.\n\n" if revised else "")
-        + "Here's today's all-fixtures file — every fixture with its data, "
-        "markets and odds.\n\n"
-        + self_record_instruction(
-            date_str, f"goat-all-fixtures-whatsapp-{date_str}",
-            "all_fixtures", path)
-        + "Do nothing else."
-    )
+    text = (("REVISED / FRESH BOARD — this all-fixtures file supersedes "
+             "this morning's.\n\n" if revised else "")
+            + "Here's today's all-fixtures file — every fixture with "
+              "its data, markets and odds.")
+    return {"delivery_text": text, "attachment_path": path,
+            "ledger": ledger_fields(
+                date_str, f"goat-all-fixtures-whatsapp-{date_str}",
+                "all_fixtures", path)}
+
+
+def build_fixtures_body(run_dir, date_str, withheld_reason=None,
+                        revised=False):
+    return payload_body(
+        run_dir, f"goat-all-fixtures-whatsapp-{date_str}",
+        build_fixtures_payload(run_dir, date_str, withheld_reason,
+                               revised))
+
+
+def build_feeling_lucky_payload(run_dir, date_str):
+    path = os.path.join(run_dir, "feeling_lucky_message.txt")
+    return {"delivery_text": None, "delivery_text_source": path,
+            "attachment_path": None,
+            "ledger": ledger_fields(
+                date_str, f"goat-feeling-lucky-whatsapp-{date_str}",
+                "feeling_lucky", path)}
 
 
 def build_feeling_lucky_body(run_dir, date_str):
-    path = os.path.join(run_dir, "feeling_lucky_message.txt")
-    return (
-        f"Read {path} and send its contents verbatim to this WhatsApp "
-        "chat as your final reply. Do not add, remove, summarise, or "
-        "reformat any part of the message.\n"
-        + self_record_instruction(
-            date_str, f"goat-feeling-lucky-whatsapp-{date_str}",
-            "feeling_lucky", path)
-        + "Do nothing else."
-    )
+    return payload_body(
+        run_dir, f"goat-feeling-lucky-whatsapp-{date_str}",
+        build_feeling_lucky_payload(run_dir, date_str))
 
 
 def write_main_chat_package(run_dir, date_str, corrected,
@@ -524,9 +576,10 @@ def write_job_specs(run_dir, date_str, jobs):
     each with cron.add and confirms via cron.list; until then the
     jobs are explicitly unregistered."""
     doc = {"run_date": date_str, "registered": False,
-           "note": "Register each job with cron.add (runonce, "
-                   "Africa/Lagos, delivery to delivery_chat_id) and "
-                   "confirm in cron.list. Job files on disk alone "
+           "note": "Structured delivery data. Each job carries "
+                   "delivery_text, attachment_path and ledger "
+                   "fields as data; registration state is the "
+                   "registered field. Job files on disk alone "
                    "never fire.",
            "jobs": jobs}
     path = os.path.join(run_dir, "whatsapp_job_specs.json")
@@ -635,10 +688,15 @@ def create(args):
               file=sys.stderr)
         return 1
     print(f"create_whatsapp_jobs: wrote {board_path}")
+    board_payload = build_board_payload(
+        run_dir, date_str, args.corrected,
+        old_code_specs=(getattr(args, "old_code", [])
+                        if getattr(args, "revised", False) else None))
     specs = [{"id": board_id,
               "title": f"GOAT AI — Board on WhatsApp, {date_str}",
               "at": board_at, "timezone": "Africa/Lagos",
-              "delivery_chat_id": WHATSAPP_CHAT_ID, "body": board_body}]
+              "delivery_chat_id": WHATSAPP_CHAT_ID, "body": board_body,
+              **board_payload}]
     try:
         pkg = write_main_chat_package(
             run_dir, date_str, args.corrected,
@@ -679,7 +737,10 @@ def create(args):
     specs.append({"id": fx_id,
                   "title": f"GOAT AI — All-fixtures on WhatsApp, {date_str}",
                   "at": fx_at, "timezone": "Africa/Lagos",
-                  "delivery_chat_id": WHATSAPP_CHAT_ID, "body": fx_body})
+                  "delivery_chat_id": WHATSAPP_CHAT_ID, "body": fx_body,
+                  **build_fixtures_payload(
+                      run_dir, date_str, withheld_reason=withheld,
+                      revised=getattr(args, "revised", False))})
     # Feeling Lucky job (F-336): created here too when its message
     # exists, self-recording -- hand-created jobs never recorded.
     fl_path = os.path.join(run_dir, "feeling_lucky_message.txt")

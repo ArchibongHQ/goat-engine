@@ -78,21 +78,29 @@ class JobsCase(unittest.TestCase):
         text = open(board, encoding="utf-8").read()
         self.assertIn(f"id: goat-board-whatsapp-{DATE}", text)
         self.assertIn("chat_id: 63900d8c-9e95-41f7-9cae-791f1141a763", text)
+        # 17 Dec 2026: delivery text is structured data in specs.
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        text = specs["jobs"][0]["delivery_text"]
         self.assertIn("Board for Thursday 10 Dec — 3 fixtures, 2 selections, 1 no-bets.", text)
         self.assertIn("- 3 odds: SportyBet code: J01G9U — Load: https://www.sportybet.com/ng/?shareCode=J01G9U — 5 legs @2.42", text)
         self.assertIn("- 100 odds: SportyBet code: TH43UT — Load: https://www.sportybet.com/ng/?shareCode=TH43UT — 11 legs @56.99", text)
         self.assertIn("- xG 10: unbooked — no code (booking failed, not retried)", text)
-        self.assertIn("Do not include the Feeling Lucky code.", text)
-        fx_text = open(fx, encoding="utf-8").read()
-        self.assertIn("G.O.A.T. All Fixtures - Thursday - 10-12-2026.html", fx_text)
-        self.assertIn("G.O.A.T. Punter Report - Thursday - 10-12-2026.html", text)
+        self.assertIn("Do not include the Feeling Lucky code",
+                      specs["jobs"][0]["body"])
+        self.assertIn("G.O.A.T. All Fixtures - Thursday - 10-12-2026.html",
+                      specs["jobs"][1]["attachment_path"])
+        self.assertIn("G.O.A.T. Punter Report - Thursday - 10-12-2026.html",
+                      specs["jobs"][0]["attachment_path"])
         self.assertNotIn("/report.html", text)
 
     def test_corrected_board_text_supersedes_withheld(self):
         self.assertEqual(cw.main(self.args("--corrected")), 0)
         board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
                              "__runonce@2026-12-10T06:10:00.md")
-        text = open(board, encoding="utf-8").read()
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        text = specs["jobs"][0]["delivery_text"]
         self.assertIn("Corrected board for Thursday 10 Dec", text)
         self.assertIn("supersedes the WITHHELD page", text)
 
@@ -109,7 +117,9 @@ class JobsCase(unittest.TestCase):
         self.assertEqual(cw.main(self.args("--force", "--corrected")), 0)
         board = os.path.join(self.crons, f"goat-board-whatsapp-{DATE}"
                              "__runonce@2026-12-10T06:10:00.md")
-        self.assertIn("Corrected board", open(board, encoding="utf-8").read())
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        self.assertIn("Corrected board", specs["jobs"][0]["delivery_text"])
 
     def test_missing_fixtures_file_partial_exit_2(self):
         os.unlink(os.path.join(self.run, f"all_fixtures_{DATE}.html"))
@@ -186,3 +196,26 @@ class F354DeliveryRegistration(JobsCase):
                              "63900d8c-9e95-41f7-9cae-791f1141a763")
             self.assertIn("body", s)
         self.assertFalse(specs["registered"])
+
+    def test_specs_delivery_text_is_structured_data_not_instructions(self):
+        # 17 Dec 2026: specs mixed imperative instructions with the
+        # delivery text, so reading the file tripped a safety check
+        # and delayed delivery. Delivery text, attachment and ledger
+        # fields are pure data; the cron body only references them.
+        self.assertEqual(cw.main(self.args()), 0)
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        board, fx = specs["jobs"]
+        self.assertIn("J01G9U", board["delivery_text"])
+        self.assertTrue(board["attachment_path"].endswith(
+            "G.O.A.T. Punter Report - Thursday - 10-12-2026.html"))
+        self.assertEqual(board["ledger"]["artifact"], "whatsapp_board")
+        self.assertEqual(board["ledger"]["run_date"], DATE)
+        self.assertIn("all-fixtures file", fx["delivery_text"])
+        self.assertEqual(fx["ledger"]["artifact"], "all_fixtures")
+        for s in specs["jobs"]:
+            self.assertNotIn("Send exactly this text", s["body"])
+            self.assertNotIn("J01G9U", s["body"])
+            self.assertIn("delivery_text", s["body"])
+            self.assertIn("record-delivery", s["body"])
+        self.assertNotIn("Register each job", specs["note"])
