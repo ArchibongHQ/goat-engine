@@ -12,8 +12,11 @@ Parallelism (14 Dec 2026 suite-gate triage): the suite grew to
 ~4,200 tests / 289 modules; run sequentially it no longer fits the
 pipeline's 1,200s gate budget (14 Dec main run: killed at exit 124
 having reached only modules a-g, 2,197 ok). Modules are therefore
-sharded round-robin across worker subprocesses (default
-min(4, cpu_count); GOAT_SUITE_JOBS=1 restores the sequential run).
+sharded round-robin across worker subprocesses, capped at 2 workers
+(owner cap, 17 Dec 2026; GOAT_SUITE_JOBS=1 restores the sequential
+run, values above 2 clamp to 2). One full suite at a time: suite_lock
+queues later runs behind the running one, so parallel agents cannot
+stack suites on the box or race the worker logs.
 Every module still runs exactly once, the MIN_TESTS_RUN /
 MAX_SKIPPED guards apply to the aggregate, and the final
 "Ran N tests in Xs" + OK/FAILED lines keep the shape
@@ -161,11 +164,50 @@ def _worker(modules, result_path):
     return 0 if result.wasSuccessful() else 1
 
 
+MAX_JOBS = 2  # owner cap, 17 Dec 2026: suites at most 2 workers
+
+
 def _jobs():
     try:
-        return max(1, int(os.environ.get("GOAT_SUITE_JOBS", "")))
+        return min(MAX_JOBS,
+                   max(1, int(os.environ.get("GOAT_SUITE_JOBS", ""))))
     except ValueError:
-        return min(4, os.cpu_count() or 1)
+        return min(MAX_JOBS, os.cpu_count() or 1)
+
+
+@contextlib.contextmanager
+def suite_lock(path=None, blocking=True):
+    """One full suite at a time on this box; later suites queue.
+
+    Yields True when the lock is held. With blocking=False it yields
+    False at once instead of queueing. Worker subprocesses never take
+    it, and GOAT_SUITE_LOCK_HELD=1 (set while held) stops a nested
+    suite run deadlocking on its parent.
+    """
+    try:
+        import fcntl
+    except ImportError:  # non-POSIX: no lock, cap still applies
+        yield True
+        return
+    if path is None:
+        path = os.path.join(HERE, "tmp", "suite.lock")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    handle = open(path, "a+")
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX
+                        if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        os.environ["GOAT_SUITE_LOCK_HELD"] = "1"
+        try:
+            yield True
+        finally:
+            os.environ.pop("GOAT_SUITE_LOCK_HELD", None)
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    finally:
+        handle.close()
 
 
 def main():
@@ -244,5 +286,8 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--worker":
         sys.exit(_worker(sys.argv[3:], sys.argv[2]))
-    with scratch_tmp():
+    if os.environ.get("GOAT_SUITE_LOCK_HELD") == "1":
+        with scratch_tmp():
+            sys.exit(main())
+    with scratch_tmp(), suite_lock():
         sys.exit(main())
