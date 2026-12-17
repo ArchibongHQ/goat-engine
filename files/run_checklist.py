@@ -166,15 +166,18 @@ def _family_register():
 CANONICAL = _family_register()
 BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
          "PENDING": "#57606a", "N/A": "#57606a"}
-# The approved 13 slip categories (plan §14, 2 Dec 2026 slip structure
+# Strategy slips (17 Dec 2026): 12 categories plus Lottery,
+# xG 10 and NONSENIOR shadow, Overnight early-pass only.
+# Earlier structure (plan §14, 2 Dec 2026 slip structure
 # as approved by Peter ~08:47 WAT, plus xg_10, Peter-ordered 5 Dec 2026,
 # plus nonsenior, D-17, Peter, 10 Dec 2026, plus Top 5, Phase 4 adopted
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "3 odds", "Goal Rush", "Top 5", "100 odds", "1000 odds", "Lottery ticket",
-    "20,000 odds", "Defensible 10", "Match result 10", "Halves 10",
-    "Corners 10", "xG 10", "NONSENIOR", "Overnight",
+    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
+    "Value Picks", "Banker Treble", "Clean Sheet",
+    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
@@ -200,6 +203,11 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "xG 10": "xg_10",
     "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
+    "Steady 2": "steady_2", "Steady 5": "steady_5",
+    "Bold 10": "bold_10", "Bold 20": "bold_20",
+    "Long 50": "long_50", "Long 100+": "long_100",
+    "Value Picks": "value_picks", "Banker Treble": "banker_treble",
+    "Clean Sheet": "clean_sheet",
 }
 SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items()}
 # D-21 (10 Dec 2026): the internal (normalized) names are approved
@@ -2530,7 +2538,7 @@ def main():
             # Definition recomputed from the booked legs themselves:
             # Tier 1 slips are Over 1.5 only, whatever the gate said.
             _cat0 = b.get("category") or slip_canonical(name)
-            if _cat0 in ("three_odds", "goal_rush"):
+            if _cat0 == "three_odds":
                 for _bl in b.get("booked_legs", []):
                     if (_bl.get("bound_market") != "Over/Under"
                             or _bl.get("bound_outcome") != "Over 1.5"):
@@ -2600,7 +2608,7 @@ def main():
         for _n, _b in (booking.get("slips", {}) or {}).items():
             _c = _b.get("category") or slip_canonical(_n)
             _by_cat[_c] = _b
-        _def = _by_cat.get("defensible_10")
+        _def = _by_cat.get("value_picks") or _by_cat.get("defensible_10")
         if _def and _def.get("booked_legs"):
             def _exact(_l):
                 return (_l.get("eventId"),
@@ -2610,13 +2618,13 @@ def main():
             _def_keys = {_exact(_l) for _l in _def["booked_legs"]}
             _denom = _def.get("requested") or len(_def_keys)
             for _c, _b in sorted(_by_cat.items()):
-                if _c == "defensible_10" or not _b.get("booked_legs"):
+                if _c in ("value_picks", "defensible_10") or not _b.get("booked_legs"):
                     continue
                 _shared = len(_def_keys & {
                     _exact(_l) for _l in _b["booked_legs"]})
                 if _denom and _shared / _denom > 0.70:
                     problems.append(
-                        f"defensible_10 shares {_shared} exact "
+                        f"value_picks shares {_shared} exact "
                         f"selection(s) with {_c} "
                         f"({_shared / _denom:.0%} of requested, "
                         f"cap 70%)")
@@ -2721,8 +2729,13 @@ def main():
         fx_path = os.path.join(run, fx_name)
         fx_lines, fx_exit, fx_stderr = [], None, ""
         try:
-            r = subprocess.run([sys.executable, VERIFY_FIXTURES, "--run-dir", run,
-                                "--html", fx_path],
+            # Early board: verify against the early_* inputs the
+            # file was built from (17 Dec 2026), same 9 checks.
+            _fx_cmd = [sys.executable, VERIFY_FIXTURES, "--run-dir", run,
+                       "--html", fx_path]
+            if os.path.basename(opt["verdicts"]).startswith("early_"):
+                _fx_cmd.append("--early")
+            r = subprocess.run(_fx_cmd,
                                capture_output=True, text=True, timeout=300)
             fx_lines = r.stdout.splitlines()
             fx_stderr = r.stderr

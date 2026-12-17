@@ -201,18 +201,17 @@ class TestOddsTargetBand(unittest.TestCase):
 
     def test_bands_come_from_the_config(self):
         cfg = _cfg()
-        cats = {c["name"]: c for c in cfg["categories"]}
-        # Leading-digit bands (Peter 11 Dec 13:45 WAT).
+        cats = {c["name"]: c
+                for c in slip_builder.all_categories(cfg)}
+        # Strategy bands (17 Dec 2026); retired bands still resolve.
+        self.assertEqual(slip_builder.odds_target_band(
+            cats["steady_2"]), (2.0, 3.0))
+        self.assertEqual(slip_builder.odds_target_band(
+            cats["long_100"]), (100.0, None))
         self.assertEqual(slip_builder.odds_target_band(
             cats["hundred_odds"]), (100.0, 200.0))
-        self.assertEqual(slip_builder.odds_target_band(
-            cats["thousand_odds"]), (1000.0, 2000.0))
-        self.assertEqual(slip_builder.odds_target_band(
-            cats["three_odds"]), (3.0, 4.0))
-        self.assertEqual(slip_builder.odds_target_band(
-            cats["twenty_thousand_odds"]), (20000.0, 30000.0))
         self.assertIsNone(slip_builder.odds_target_band(
-            cats["defensible_10"]))
+            cats["value_picks"]))
         self.assertIsNone(slip_builder.odds_target_band(
             cats["lottery_ticket"]))
         self.assertIsNone(slip_builder.odds_target_band(
@@ -512,14 +511,15 @@ class TestReportBuildSlips(unittest.TestCase):
         built = {}
         for cat in cfg["categories"]:
             name = cat["name"]
-            if name == "hundred_odds":
+            if name == "long_100":
                 legs = [_leg("sr:match:1", odds=9.5),
                         _leg("sr:match:2", odds=10.48)]
-                entry = _built_entry(legs, "99.59 odds", name)
+                entry = _built_entry(
+                    legs, "Long 100+ (achieved 99.59 odds)", name)
                 entry["renamed"] = True
-            elif name == "defensible_10":
+            elif name == "value_picks":
                 legs = [_leg("sr:match:3")]
-                entry = _built_entry(legs, "Defensible 10", name)
+                entry = _built_entry(legs, "Value Picks", name)
             else:
                 entry = _built_entry([], cat["display"], name)
             built[name] = entry
@@ -531,9 +531,10 @@ class TestReportBuildSlips(unittest.TestCase):
                     [], {"verdicts": [], "date": "2026-12-02"},
                     run_dir=tmp)
         by_cat = {s["category"]: s for s in slips}
-        self.assertEqual(by_cat["hundred_odds"]["name"], "99.59 odds")
-        self.assertEqual(by_cat["defensible_10"]["name"], "Defensible 10")
-        self.assertNotIn("100 odds", {s["name"] for s in slips})
+        self.assertEqual(by_cat["long_100"]["name"],
+                         "Long 100+ (achieved 99.59 odds)")
+        self.assertEqual(by_cat["value_picks"]["name"], "Value Picks")
+        self.assertNotIn("Long 100+", {s["name"] for s in slips})
 
 
 class TestSlipTableCodeResolution(unittest.TestCase):
@@ -630,10 +631,11 @@ class TestTelegramCodesMessage(unittest.TestCase):
         # missed the booking file and printed the analysis odds.
         self.assertIn("99.59 odds — SportyBet code: ABC123 — Load: https://www.sportybet.com/ng/?shareCode=ABC123 — 2 legs @56.99", text)
         self.assertIn("Defensible 10 — SportyBet code: DEF456 — Load: https://www.sportybet.com/ng/?shareCode=DEF456 — 1 legs @1.90", text)
-        # The target name appears only as a no-selection line, never
-        # as a product carrying a code.
+        # The retired target name never appears as a product carrying
+        # a code, and the strategy categories are named when empty.
         self.assertNotIn("100 odds — ABC123", text)
-        self.assertIn("100 odds — no qualifying selections", text)
+        self.assertNotIn("100 odds — no qualifying selections", text)
+        self.assertIn("Long 100+ — no qualifying selections", text)
 
 
 class TestChecklistSlipLegsByName(unittest.TestCase):

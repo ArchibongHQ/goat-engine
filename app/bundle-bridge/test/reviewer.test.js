@@ -32,7 +32,7 @@ const good = () => ({
   validForDate: '2026-12-13',
   fixtures: [{ id: 'sr:match:1', home: 'A', away: 'B', league: 'L', kickoff: '2026-12-13T15:00:00.000Z' }],
   selections: [{ fixtureId: 'sr:match:1', market: 'Double Chance', pick: '1X', odds: 1.5, confidence: 0.7, rationale: 'data', labels: [] }],
-  slips: [{ name: '3 odds', code: 'ABC123', totalOdds: 3.2, legs: [{ fixtureId: 'sr:match:1', pick: '1X' }] }],
+  slips: [{ name: 'Steady 2', code: 'ABC123', totalOdds: 3.2, legs: [{ fixtureId: 'sr:match:1', pick: '1X' }] }],
   reports: [{ title: 'Board', body: 'text' }],
   scorecard: { settled: 14, hits: 9 },
 });

@@ -50,7 +50,7 @@ test('synthetic codes are labelled not bookable in chat, telegram and read model
   const { bc } = setup();
   const r = await bc.handle(msg('show me today code'));
   assert.match(r.reply, /Lottery ticket: TEST40 \(40 legs\)/);
-  assert.match(r.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.ok(!r.reply.includes('NONSENIOR') && !r.reply.includes('TEST01'), 'shadow slip must not reach chat');
   assert.match(r.reply, /synthetic/i);
   assert.match(r.reply, /not bookable/i);
   const tg = bc.telegram.webhook({

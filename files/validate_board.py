@@ -776,6 +776,12 @@ def main():
                 "Match result 10": "match_result_10",
                 "Halves 10": "halves_10", "Corners 10": "corners_10",
                 "xG 10": "xg_10", "NONSENIOR": "nonsenior",
+                "Steady 2": "steady_2", "Steady 5": "steady_5",
+                "Bold 10": "bold_10", "Bold 20": "bold_20",
+                "Long 50": "long_50", "Long 100+": "long_100",
+                "Value Picks": "value_picks",
+                "Banker Treble": "banker_treble",
+                "Clean Sheet": "clean_sheet",
                 "Overnight": "overnight"}
             _slips = []
             if isinstance(sl, dict) and isinstance(

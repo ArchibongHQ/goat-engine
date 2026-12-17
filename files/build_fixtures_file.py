@@ -116,7 +116,26 @@ class MissingInputError(Exception):
     """A required run-folder input file is absent or unreadable."""
 
 
-def required_inputs(run_dir, date):
+# Early pass (17 Dec 2026): the same document from the early_*
+# inputs. There is no early fixtures.json or consensus file; the
+# fixture list is derived from early_events.json and the optional
+# enrichments render as not publicly available when absent.
+EARLY_INPUT_MAP = {
+    "events.json": "early_events.json",
+    "enrichment_v2.json": "early_enrichment_v2.json",
+    "verdicts.json": "early_verdicts.json",
+    "msport_comparison.json": "early_msport_comparison.json",
+    "football_data.json": "early_football_data.json",
+}
+EARLY_OPTIONAL_INPUTS = frozenset([
+    "early_enrichment_v2.json",
+    "early_msport_comparison.json",
+    "early_football_data.json",
+    os.path.join("football_data", "derived.json"),
+])
+
+
+def required_inputs(run_dir, date, early=False):
     """(relative path, absolute path) pairs for every input.
 
     The two midday inputs (OPTIONAL_INPUTS) only exist after the 12:00
@@ -134,6 +153,10 @@ def required_inputs(run_dir, date):
         os.path.join("midday", "odds", "midday_odds.json"),
         "consensus_%s.json" % date,
     ]
+    if early:
+        rels = [EARLY_INPUT_MAP.get(r, r) for r in rels
+                if r != "fixtures.json"
+                and not r.startswith("consensus_")]
     return [(r, os.path.join(run_dir, r)) for r in rels]
 
 
@@ -162,7 +185,7 @@ OPTIONAL_INPUTS = frozenset([
 ])
 
 
-def load_inputs(run_dir, date):
+def load_inputs(run_dir, date, early=False):
     """Load every input. Fails loudly on the first missing REQUIRED one.
 
     consensus_<date>.json and midday/odds/midday_odds.json are verified
@@ -179,9 +202,11 @@ def load_inputs(run_dir, date):
     every fixture, and midday_odds is never rendered anyway. A midday
     file that exists but is unreadable still fails loudly.
     """
+    optional = OPTIONAL_INPUTS | (EARLY_OPTIONAL_INPUTS if early
+                                  else frozenset())
     data = {}
-    for rel, path in required_inputs(run_dir, date):
-        if rel in OPTIONAL_INPUTS and not os.path.isfile(path):
+    for rel, path in required_inputs(run_dir, date, early=early):
+        if rel in optional and not os.path.isfile(path):
             data[rel] = {}
         else:
             data[rel] = load_json(path, rel)
@@ -876,7 +901,7 @@ def _sha256_file(path):
 
 
 def write_determinism_manifest(run_dir, date, generated_at, written,
-                               stats):
+                               stats, early=False):
     """F-336 determinism proof manifest, written beside the output.
 
     Check 9 used to demand a second full build and byte-compare; on
@@ -888,7 +913,7 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
     each output proves a rebuild would be byte-identical, with no
     rebuild. verify_fixtures_file check 9 re-hashes and compares."""
     inputs = {}
-    for rel, path in required_inputs(run_dir, date):
+    for rel, path in required_inputs(run_dir, date, early=early):
         inputs[rel] = (_sha256_file(path) if os.path.isfile(path)
                        else None)
     outputs = {os.path.basename(p): {"sha256": _sha256_file(p),
@@ -929,6 +954,9 @@ def main(argv=None):
     ap.add_argument("--out", default=None,
                     help="Output HTML path. Default: "
                          "all_fixtures_<date>.html in the run dir.")
+    ap.add_argument("--early", action="store_true",
+                    help="build from the early_* inputs (early pass); "
+                         "fixture list derived from early_events.json")
     ap.add_argument("--date", default=None,
                     help="Run date (YYYY-MM-DD). Default: date of the "
                          "first fixture's kickoff.")
@@ -950,9 +978,28 @@ def main(argv=None):
         return 2
 
     # Date first (needed for the consensus_<date>.json required input).
-    fixtures_raw = load_json(os.path.join(run_dir, "fixtures.json"),
-                             "fixtures.json") \
-        if os.path.isfile(os.path.join(run_dir, "fixtures.json")) else None
+    if args.early:
+        # No early fixtures.json exists; derive the fixture list
+        # from the acquired early events (same fields render reads).
+        try:
+            _early_events = load_json(
+                os.path.join(run_dir, "early_events.json"),
+                "early_events.json")
+        except MissingInputError as exc:
+            print("ERROR: %s" % exc, file=sys.stderr)
+            return 2
+        if isinstance(_early_events, dict):
+            _early_events = (_early_events.get("events")
+                             or _early_events.get("fixtures") or [])
+        fixtures_raw = [{
+            "eventId": e.get("eventId"), "home": e.get("home"),
+            "away": e.get("away"), "league": e.get("league"),
+            "ko": e.get("kickoff_wat") or e.get("ko") or "",
+        } for e in _early_events if isinstance(e, dict)]
+    else:
+        fixtures_raw = load_json(os.path.join(run_dir, "fixtures.json"),
+                                 "fixtures.json") \
+            if os.path.isfile(os.path.join(run_dir, "fixtures.json")) else None
     if fixtures_raw is None:
         print("ERROR: Required input missing: fixtures.json (looked for %s)"
               % os.path.join(run_dir, "fixtures.json"), file=sys.stderr)
@@ -968,27 +1015,27 @@ def main(argv=None):
         return 2
 
     try:
-        data = load_inputs(run_dir, date)
+        data = load_inputs(run_dir, date, early=args.early)
     except MissingInputError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
 
     fixtures = sorted(fixtures_raw, key=_ko_sort_key)
-    events = data["events.json"]
+    events = data[EARLY_INPUT_MAP["events.json"] if args.early else "events.json"]
     events_by_id = {e["eventId"]: e for e in events
                     if isinstance(e, dict) and e.get("eventId")}
-    verdicts_raw = data["verdicts.json"]
+    verdicts_raw = data[EARLY_INPUT_MAP["verdicts.json"] if args.early else "verdicts.json"]
     verdicts_list = verdicts_raw.get("verdicts") \
         if isinstance(verdicts_raw, dict) else verdicts_raw
     verdicts_by_id = {v["eventId"]: v for v in (verdicts_list or [])
                       if isinstance(v, dict) and v.get("eventId")}
-    enrich = data["enrichment_v2.json"]
+    enrich = data[EARLY_INPUT_MAP["enrichment_v2.json"] if args.early else "enrichment_v2.json"]
     if not isinstance(enrich, dict):
         enrich = {}
-    msport = data["msport_comparison.json"]
+    msport = data[EARLY_INPUT_MAP["msport_comparison.json"] if args.early else "msport_comparison.json"]
     if not isinstance(msport, dict):
         msport = {}
-    fd = data["football_data.json"]
+    fd = data[EARLY_INPUT_MAP["football_data.json"] if args.early else "football_data.json"]
     fd_blocks = (fd or {}).get("blocks") or {}
     derived = data[os.path.join("football_data", "derived.json")]
     team_news_raw = data[os.path.join("midday", "news", "team_news.json")]
@@ -1045,7 +1092,7 @@ def main(argv=None):
         written.append(out)
         print("Wrote %s: %.2f MB" % (out, size_mb))
     manifest_path = write_determinism_manifest(
-        run_dir, date, generated_at, written, stats)
+        run_dir, date, generated_at, written, stats, early=args.early)
     print("Determinism manifest: %s" % manifest_path)
     print("Fixtures rendered: %d (with verdict %d, without %d)"
           % (stats["fixtures"], stats["with_verdict"],

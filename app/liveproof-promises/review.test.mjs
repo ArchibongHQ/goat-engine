@@ -1,7 +1,7 @@
 // Adversarial review tests: confirm replay and tamper resistance, quota
 // double-charge resistance, credential smuggling resistance, deferred
-// promises charging nothing, and corners staying shadow-only while the
-// promotion flag is OFF. Fixtures only, no source changes.
+// promises charging nothing, and Corners 10 staying a kept specialist
+// category while shadow rows are stripped. Fixtures only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -211,38 +211,51 @@ test("review: attempting a deferred capability through the runner charges nothin
   assert.equal(ledger.balance("u1"), 10);
 });
 
-// --- Corners leak while flag OFF ----------------------------------------------
+// --- Corners 10 kept, shadow stripped --------------------------------------
+// Test-change-reason: Corners 10 is an approved specialist category now,
+// so the old shadow fence expectations are replaced, not weakened: the
+// negative cases now target shadow and retired rows.
 
-test("review: corners field stays empty by default, populated bundle or not", () => {
+test("review: Corners 10 field is kept, empty stays empty and unpadded", () => {
   const s = P.specialistSlips({ specialist: fx.legs.slice(0, 1), corners: [cornerLeg] });
-  assert.deepEqual(s.corners.legs, []);
-  assert.ok(!JSON.stringify(s.corners).includes("fx-corner"));
-  assert.match(s.corners.label, /flag OFF/);
+  assert.equal(s.corners.legs.length, 1);
+  assert.match(s.corners.label, /specialist category/);
+  const empty = P.specialistSlips({ corners: [] });
+  assert.deepEqual(empty.corners.legs, []);
+  assert.match(empty.corners.label, /empty.*never padded/i);
 });
 
-test("review: only boolean true promotes corners; truthy strings do not", () => {
+test("review: no promotion flag is needed for Corners 10", () => {
   for (const flag of ["false", "true", 1, {}, []])
-    assert.deepEqual(P.specialistSlips({ corners: [cornerLeg] }, { cornersPromoted: flag }).corners.legs, [], String(flag));
-  assert.equal(P.specialistSlips({ corners: [cornerLeg] }, { cornersPromoted: true }).corners.length, 1);
+    assert.equal(P.specialistSlips({ corners: [cornerLeg] }, { cornersPromoted: flag }).corners.legs.length, 1, String(flag));
 });
 
-test("review: corners legs hidden inside the specialist slip do not leak", () => {
+test("review: corners legs inside the specialist slip are kept", () => {
   const s = P.specialistSlips({ specialist: [fx.legs[0], cornerLeg], corners: [cornerLeg] });
-  assert.ok(!/corner/i.test(JSON.stringify(s)), JSON.stringify(s));
+  assert.ok(/corner/i.test(JSON.stringify(s)), JSON.stringify(s));
 });
 
-test("review: corners category copy text and daily report do not leak corners", () => {
-  const cats = P.slipCategories({ categories: [{ name: "corners", legs: [cornerLeg], copyText: "Corners Over 8.5 @1.9" }] });
-  assert.ok(!/corner/i.test(JSON.stringify(cats.categories)), JSON.stringify(cats));
-  const free = P.dailyReport({ signed: true, strongestCleanPick: cornerLeg, categories: [{ name: "corners", legs: [cornerLeg] }] }, "free_trial");
-  assert.ok(!/corner/i.test(JSON.stringify(free)), JSON.stringify(free));
-  const paid = P.dailyReport({ signed: true, categories: [{ name: "corners", legs: [cornerLeg] }] }, "jjc");
-  assert.ok(!/corner/i.test(JSON.stringify(paid)), JSON.stringify(paid));
+test("review: Corners 10 category kept, shadow stripped, free trial has no slips", () => {
+  const cats = P.slipCategories({ categories: [
+    { category: "corners_10", name: "Corners 10", legs: [cornerLeg], copyText: "Corners Over 8.5 @1.9" },
+    { category: "nonsenior", name: "NONSENIOR", legs: [cornerLeg] }] });
+  assert.deepEqual(cats.categories.map((c) => c.name), ["Corners 10"]);
+  assert.deepEqual(cats.shadowStripped.map((c) => c.name), ["NONSENIOR"]);
+  assert.equal(cats.count, 1);
+  const free = P.dailyReport({ signed: true, strongestCleanPick: cornerLeg,
+    categories: [{ name: "Corners 10", legs: [cornerLeg] }] }, "free_trial");
+  assert.deepEqual(free.categories, []);
+  assert.deepEqual(free.slips, []);
+  const paid = P.dailyReport({ signed: true, categories: [
+    { name: "Corners 10", legs: [cornerLeg] },
+    { name: "xG 10", legs: [cornerLeg] }] }, "jjc");
+  assert.deepEqual(paid.categories.map((c) => c.name), ["Corners 10"]);
+  assert.deepEqual(paid.shadowStripped.map((c) => c.name), ["xG 10"]);
 });
 
-test("review: ticket builder never returns a corners leg while flag OFF", () => {
+test("review: ticket builder may return a corners leg from the bundle", () => {
   const { r } = mk(10, { bundleLegs: [cornerLeg, ...fx.legs] });
   const out = exec(r, "buildTicket", { request: "give me 1 leg" }, "c1");
   assert.equal(out.status, "ok");
-  assert.ok(out.result.legs.every((l) => !/corner/i.test(l.market)), JSON.stringify(out.result.legs));
+  assert.equal(out.result.legs.length, 1);
 });

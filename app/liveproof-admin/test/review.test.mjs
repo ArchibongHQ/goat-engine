@@ -28,7 +28,7 @@ const seed = () => ({
 
 async function fresh(t, options = {}) {
   let clock = new Date(T0);
-  const app = await startLiveproofAdmin({ seed: seed(), now: () => clock, ...options });
+  const app = await startLiveproofAdmin({ seed: seed(), now: () => clock, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...options });
   t.after(() => app.close());
   return { app, setClock: (d) => { clock = d; }, advanceMs: (ms) => { clock = new Date(clock.getTime() + ms); } };
 }

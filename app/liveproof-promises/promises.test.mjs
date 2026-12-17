@@ -132,10 +132,12 @@ test("P14 13 categories counted, missing reported not invented", () => {
   const short = P.slipCategories({ categories: fx.categories.slice(0, 3) });
   assert.equal(short.complete, false); assert.match(short.label, /3 of 13/);
 });
-test("P15 corners shadow flag OFF label until promoted", () => {
+// Test-change-reason: Corners 10 is an approved specialist category.
+test("P15 Corners 10 specialist slip is kept, empty stays empty", () => {
   const s = P.specialistSlips({ specialist: fx.legs.slice(0, 1), corners: fx.legs.slice(1, 2) });
-  assert.deepEqual(s.corners.legs, []); assert.match(s.corners.label, /flag OFF/);
-  assert.equal(P.specialistSlips({ corners: fx.legs }, { cornersPromoted: true }).corners.length, 4);
+  assert.equal(s.corners.legs.length, 1); assert.match(s.corners.label, /specialist category/);
+  assert.equal(P.specialistSlips({ corners: fx.legs }).corners.legs.length, 4);
+  assert.deepEqual(P.specialistSlips({ corners: [] }).corners.legs, []);
 });
 test("P16 early report carries stale label and tier fence", () => {
   const r = P.earlyReport({ signed: true, categories: fx.categories, strongestCleanPick: fx.legs[0] }, "jjc");
@@ -202,4 +204,34 @@ test("P28 support routes real paths, no placeholder links, staffing gated", () =
   const s = P.supportRoutes();
   assert.equal(s.placeholderLinks, false); assert.ok(s.routes.every((r) => r.startsWith("/")));
   assert.equal(s.status, "gated");
+});
+
+// Test-change-reason: Corners 10 is an approved specialist category now.
+// It must not be stripped, and shadow rows are reported, never counted.
+test("approved 13 exact names, Corners kept empty, shadow stripped not counted", () => {
+  const approved = ["Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50", "Long 100+",
+    "Goal Rush", "Corners 10", "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
+    "Lottery ticket"];
+  assert.deepEqual(fx.categories, approved);
+  const cats = P.slipCategories({ categories: [
+    ...approved.map((name) => ({ name, legs: name === "Corners 10" ? [] : fx.legs.slice(0, 1) })),
+    { category: "xg_10", name: "xG 10", legs: fx.legs },
+    { category: "nonsenior", name: "NONSENIOR", legs: fx.legs },
+    { category: "three_odds", name: "3 odds", legs: fx.legs },
+  ] });
+  assert.deepEqual(cats.categories.map((c) => c.name), approved);
+  assert.equal(cats.count, 13);
+  assert.equal(cats.complete, true);
+  assert.equal(cats.categories.find((c) => c.name === "Corners 10").legCount, 0);
+  assert.deepEqual(cats.shadowStripped.map((s) => s.name), ["xG 10", "NONSENIOR"]);
+  assert.deepEqual(cats.retiredStripped.map((s) => s.name), ["3 odds"]);
+  const cornerLeg = { fixtureId: "fx-c", fixture: "A vs B", market: "Corners Over 8.5", odds: 1.9, lbEv: 0.05, storyAligned: true };
+  const spec = P.specialistSlips({ specialist: [cornerLeg], corners: [cornerLeg] });
+  assert.equal(spec.corners.legs.length, 1);
+  assert.doesNotMatch(spec.corners.label, /flag OFF|shadow/i);
+  const paid = P.dailyReport({ signed: true, categories: [
+    ...approved.map((name) => ({ name, legs: [] })),
+    { name: "NONSENIOR", legs: [cornerLeg] }] }, "jjc");
+  assert.deepEqual(paid.categories.map((c) => c.name), approved);
+  assert.deepEqual(paid.shadowStripped.map((s) => s.name), ["NONSENIOR"]);
 });

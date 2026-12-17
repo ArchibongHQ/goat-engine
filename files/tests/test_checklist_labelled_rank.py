@@ -66,8 +66,8 @@ class TestLabelledRankChecklist(unittest.TestCase):
         return run_checklist.slip_rank_keys(cat, key, legs, {})
 
     def test_builder_order_passes_for_legacy_categories(self):
-        for category in ("lottery_ticket", "defensible_10",
-                         "match_result_10", "halves_10"):
+        for category in ("lottery_ticket", "corners_10",
+                         "xg_10", "halves_10"):
             with self.subTest(category=category):
                 keys = self.keys(category, BUILDER_ORDER)
                 self.assertEqual(keys, sorted(keys))
@@ -92,7 +92,7 @@ class TestLabelledRankChecklist(unittest.TestCase):
                     sourced_from="family_best_line:double_chance"),
                 leg("sr:match:6", 50.81, 50,
                     sourced_from="family_best_line:draw_no_bet")]
-        keys = self.keys("match_result_10", legs)
+        keys = self.keys("corners_10", legs)
         self.assertEqual(keys, sorted(keys))
 
     def test_checklist_keys_match_builder_final_sort(self):

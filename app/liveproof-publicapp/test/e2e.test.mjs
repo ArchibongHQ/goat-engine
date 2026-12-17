@@ -15,7 +15,7 @@ let fake, app, base, token, boardDir;
 before(async () => {
   fake = await startFakeVendors();
   boardDir = mkdtempSync(join(tmpdir(), 'goat-e2e-board-'));
-  writeFileSync(join(boardDir, 'codes.json'), JSON.stringify({ date: '2026-12-16', slips: [{ category: 'clean', display_name: 'Clean', code: 'XYZ789', legs: 2, combined_odds: 2.4 }] }));
+  writeFileSync(join(boardDir, 'codes.json'), JSON.stringify({ date: '2026-12-16', slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'XYZ789', legs: 2, combined_odds: 2.4 }] }));
   writeFileSync(join(boardDir, 'verdicts.json'), JSON.stringify({ date: '2026-12-16', verdicts: [{ eventId: 'e1', home: 'A', away: 'B', verdict: 'SELECTION', market: 'Home win', odds: 1.8, c_hat: 70, lb_ev: 0.1, rationale: 'form' }] }));
   app = createApp({ env: {}, boardDir });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
@@ -107,10 +107,11 @@ test('challenge, code hub, rewards core flows', async () => {
 test('board feed wiring: paid entitlement sees codes, anonymous does not', async () => {
   const anon = await call('/api/board');
   assert.equal(anon.body.access, 'summary');
-  assert.equal(anon.body.slips[0].code, null);
+  assert.deepEqual(anon.body.slips, []); // Free Trial has no slips
   assert.equal(anon.body.freeTrialPick.eventId, 'e1');
   const paid = await call('/api/board', { auth: token });
   assert.equal(paid.body.access, 'full');
+  assert.equal(paid.body.slips[0].name, 'Steady 2');
   assert.equal(paid.body.slips[0].code, 'XYZ789');
   assert.ok(paid.body.slips[0].loadUrl.includes('XYZ789'));
 });

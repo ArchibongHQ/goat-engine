@@ -13,9 +13,13 @@ NEVER imports analyse_batch4.py / analyze_batch6.py (no __main__ guard).
 Live files and run folders are READ-ONLY for this script (it only reads them).
 
 Engine: SQLite stdlib only. DB: ../goat_history.db (staging root).
-Re-running the loader deletes + reloads each (table, run_date/source) slice,
-so a second run produces identical row counts (ingest_log is append-only by
-design — it is the audit trail, not the data).
+Re-running the loader deletes + reloads each changed (table,
+run_date/source) slice, so a second run produces identical row counts
+(ingest_log is append-only by design: it is the audit trail, not the
+data). Since 17 Dec 2026 sections whose inputs are unchanged are
+skipped via loader_state fingerprints (see run_section), so a killed
+run resumes instead of starting over; GOAT_LOADER_FULL=1 forces the
+old full reload.
 
 Price-basis rule (enforced in SQL by trigger + views, see schema.sql):
   football-data -> closing_avg | adamgbor -> avg_non_closing (NEVER a close)
@@ -493,6 +497,161 @@ def log_ingest(cur, source, run_date, table, loaded, dropped, reasons, path=None
         (now_iso(), source, run_date, table, loaded, dropped,
          jdump(reasons) if reasons else None, path, sha, note),
     )
+
+
+# ---------------------------------------------------------------- incremental sections
+# 17 Dec 2026: three full reloads were killed at 104, 60 and 92 minutes
+# (runtime restarts and box load). Every run redid every scored day, 364
+# livescore backfill dates and the external lakes, so a kill near the end
+# lost the whole run. Each section now commits with a fingerprint of its
+# inputs (path, size, mtime_ns; stat only, never a content hash of
+# gigabyte files) and is skipped while unchanged. A kill therefore costs
+# at most the section in flight. GOAT_LOADER_FULL=1 forces a full reload.
+# A failed section records nothing and rolls back, so data guards (the
+# verdicts shrink refusal above all) still fire on every retry.
+# Files up to this size are content-hashed, so a same-size edit with a
+# preserved mtime (rsync -a, cp -p, archive restore) still reruns its
+# section. Bigger files (events.json runs to hundreds of MB per day)
+# fingerprint by size and mtime_ns only: hashing them every refresh
+# would cost much of the time the skip saves. Accepted risk, named:
+# a preserved-stat edit to a big file skips until another input or the
+# code changes; GOAT_LOADER_FULL=1 is the remedy.
+_HASH_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _fingerprint_paths(paths, extra=""):
+    h = hashlib.sha256()
+    # Loader code or schema change invalidates every section once.
+    # Content hash, not stat: a repo-to-live sync rewrites mtimes
+    # without changing content and must not force a full reload.
+    for path in [os.path.abspath(__file__), SCHEMA_PATH]:
+        try:
+            h.update(sha256_file(path).encode())
+        except OSError:
+            h.update(("%s\0missing\0" % path).encode())
+    h.update(extra.encode())
+    for path in paths:
+        if os.path.isdir(path):
+            entries = _walk_files(path)
+            if not entries:
+                h.update(("%s\0empty-dir\0" % path).encode())
+            for entry in entries:
+                _fingerprint_one(h, entry)
+        else:
+            _fingerprint_one(h, path)
+    return h.hexdigest()
+
+
+def _walk_files(root):
+    """All files under root, following symlinked dirs once each.
+
+    The external loaders read through symlinked season dirs via
+    listdir, so the fingerprint must see those files too. Realpaths
+    already visited are not descended again, so a symlink cycle
+    cannot loop the walk.
+    """
+    entries = []
+    seen_dirs = set()
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        real = os.path.realpath(current)
+        if real in seen_dirs:
+            continue
+        seen_dirs.add(real)
+        try:
+            names = sorted(os.listdir(current))
+        except OSError:
+            continue
+        for name in names:
+            entry = os.path.join(current, name)
+            if os.path.isdir(entry):
+                stack.append(entry)
+            else:
+                entries.append(entry)
+    return sorted(entries)
+
+
+def _fingerprint_one(h, path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        h.update(("%s\0missing\0" % path).encode())
+        return
+    h.update(("%s\0%d\0%d\0" % (path, st.st_size, st.st_mtime_ns)).encode())
+    if st.st_size <= _HASH_MAX_BYTES:
+        try:
+            h.update(sha256_file(path).encode())
+        except OSError:
+            h.update(b"unreadable\0")
+
+
+def run_section(con, cur, name, paths, work, extra=""):
+    """Run work() unless section `name` already loaded these inputs.
+
+    Returns True if work ran. The fingerprint row is written in the same
+    transaction as the section's data and committed with it, so the
+    state can never claim a load that was rolled back. On exception the
+    section rolls back and the error propagates to the caller's guard.
+    """
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS loader_state ("
+        " section TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,"
+        " completed_at TEXT NOT NULL)")
+    fingerprint = _fingerprint_paths(paths, extra)
+    if os.environ.get("GOAT_LOADER_FULL") != "1":
+        row = cur.execute(
+            "SELECT fingerprint FROM loader_state WHERE section=?",
+            (name,)).fetchone()
+        if row and row[0] == fingerprint:
+            print("  %s: unchanged, skipped" % name, flush=True)
+            return False
+    try:
+        work()
+        cur.execute(
+            "INSERT OR REPLACE INTO loader_state"
+            " (section, fingerprint, completed_at) VALUES (?,?,?)",
+            (name, fingerprint, now_iso()))
+    except Exception:
+        con.rollback()
+        raise
+    con.commit()
+    return True
+
+
+def _day_input_paths(day):
+    run = os.path.join(RUNS, day)
+    names = ["fixtures.json", "events.json", "verdicts.json",
+             "verdicts_v6_corrected.json", "early_verdicts.json",
+             "slips.json", "codes.json", "early_slips.json",
+             "early_codes.json", "results.json", "scores.json",
+             "outcome_rows.json", "closing_prices.json",
+             "sharp_closing.json", "enrichment_v2.json"]
+    paths = []
+    for name in names:
+        paths.append(os.path.join(run, name))
+        paths.append(os.path.join(run, name + ".gz"))
+    paths.append(os.path.join(run, "closing_odds", "%s.jsonl" % day))
+    paths.append(os.path.join(run, "closing_odds", "%s.jsonl.gz" % day))
+    paths.append(os.path.join(BACKFILL_PACKET_DIR, "%s.json" % day))
+    paths.append(GRADE_CORRECTIONS_PATH)
+    return paths
+
+
+def _backfill_input_paths():
+    """Backfill inbox plus the daily rows it reconciles against.
+
+    load_backfill fills missing HT scores into daily results rows and
+    inserts fixtures the day load did not have. A day reload deletes
+    and rewrites those rows, so the day fixtures/results files are
+    backfill inputs too: without them a changed day would wipe the
+    HT fill and the unchanged inbox would skip the reapply.
+    """
+    paths = [BACKFILL_RAW]
+    for day in RUN_DAYS:
+        paths.append(os.path.join(RUNS, day, "results.json"))
+        paths.append(os.path.join(RUNS, day, "fixtures.json"))
+    return paths
 
 
 def fnum(v):
@@ -2218,6 +2377,12 @@ def load_backfill(cur):
 
 # ---------------------------------------------------------------- main
 def main():
+    # Progress must reach the log while the run is alive: redirected
+    # stdout is block-buffered, which hid three killed runs entirely.
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     fresh = not os.path.exists(DB_PATH)
     con = sqlite3.connect(DB_PATH)
@@ -2227,6 +2392,12 @@ def main():
     con.execute("PRAGMA journal_size_limit=67108864")
     con.execute("PRAGMA busy_timeout=5000")
     con.execute("PRAGMA foreign_keys=ON")
+    # WAL + NORMAL: a commit survives a process kill or runtime restart
+    # (only an OS crash can lose the last commits, and the fingerprint
+    # rolls back with them, so the section simply re-runs). FULL paid an
+    # fsync per section for no extra safety here.
+    con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA temp_store=MEMORY")
     cur = con.cursor()
     with open(SCHEMA_PATH, encoding="utf-8") as f:
         cur.executescript(f.read())
@@ -2242,11 +2413,15 @@ def main():
         # log the failure in ingest_log and continue with the next date.
         # Roll back first so a half-written date never leaves the DB
         # mid-delete.
-        try:
-            print("== %s ==" % day)
+        def load_day(day=day):
+            print("== %s ==" % day, flush=True)
             print("  fixtures:", load_day_fixtures(cur, day))
-            print("  offered_odds:", load_day_offered_odds(cur, day))
+            # Verdicts before offered_odds: the shrink guard lives in
+            # load_day_verdicts, and a refused day (6 Dec) must fail
+            # fast instead of re-parsing the whole events file first
+            # on every refresh. The day is one transaction either way.
             print("  verdicts:", load_day_verdicts(cur, day))
+            print("  offered_odds:", load_day_offered_odds(cur, day))
             print("  slips:", load_day_slips(cur, day))
             print("  results:", load_day_results(cur, day))
             print("  scores:", load_day_scores(cur, day))
@@ -2254,6 +2429,11 @@ def main():
             print("  outcome_rows:", load_day_outcome_rows(cur, day))
             print("  closing:", load_day_closing(cur, day))
             print("  enrichment:", load_day_enrichment(cur, day))
+        try:
+            run_section(
+                con, cur, "day:%s" % day, _day_input_paths(day), load_day,
+                extra="shrink_override=%s" % os.environ.get(
+                    "GOAT_ALLOW_VERDICTS_SHRINK", ""))
         except Exception as exc:  # noqa: BLE001 — per-date guard, see above
             con.rollback()
             try:
@@ -2283,7 +2463,14 @@ def main():
         # sections below still run). Roll back first so a half-written
         # date never leaves the DB mid-delete.
         try:
-            print("  enrichment(livescore-only):", day, load_day_enrichment(cur, day))
+            run_section(
+                con, cur, "backfill-enrichment:%s" % day,
+                [os.path.join(BACKFILL_PACKET_DIR, "%s.json" % day),
+                 os.path.join(RUNS, day, "enrichment_v2.json"),
+                 os.path.join(RUNS, day, "enrichment_v2.json.gz")],
+                lambda day=day: print(
+                    "  enrichment(livescore-only):", day,
+                    load_day_enrichment(cur, day)))
         except Exception as exc:  # noqa: BLE001 — per-date guard, see above
             con.rollback()
             try:
@@ -2297,24 +2484,47 @@ def main():
             continue
         con.commit()
     print("== external ==")
-    print("  football-data:", load_football_data(cur))
-    print("  adamgbor:", load_adamgbor(cur))
-    print("  football-charts:", load_football_charts(cur))
-    print("  archangel:", load_archangel_placeholder(cur))
-    print("  football-data prices:", load_football_data_prices(cur))
-    con.commit()
+    fd_raw = os.path.join(RUNS, "2026-12-01/football_data/raw")
+    run_section(con, cur, "external:football-data", [fd_raw],
+                lambda: print("  football-data:", load_football_data(cur)))
+    run_section(con, cur, "external:adamgbor",
+                [os.path.join(DATABASES, "adamgbor/lake")],
+                lambda: print("  adamgbor:", load_adamgbor(cur)))
+    run_section(
+        con, cur, "external:football-charts",
+        [os.path.join(DATABASES,
+                      "football_charts/raw/football_charts_matches_2026.10.csv")],
+        lambda: print("  football-charts:", load_football_charts(cur)))
+    def load_prices():
+        print("  archangel:", load_archangel_placeholder(cur))
+        print("  football-data prices:", load_football_data_prices(cur))
+    run_section(
+        con, cur, "external:prices",
+        [fd_raw, os.path.join(DATABASES, "archangel/LICENCE_VERDICT.json")],
+        load_prices)
     print("== calibration/gate/golden ==")
-    print("  calibration:", load_calibration(cur))
-    print("  gate:", load_gate(cur))
-    print("  golden_master:", load_golden_master(cur))
-    con.commit()
+    def load_cal_gate_golden():
+        print("  calibration:", load_calibration(cur))
+        print("  gate:", load_gate(cur))
+        print("  golden_master:", load_golden_master(cur))
+    run_section(
+        con, cur, "calibration-gate-golden",
+        [CAL_TRACKER, os.path.join(RUNS, "2026-12-01/gate_2026-12-02.json"),
+         GM_MANIFEST],
+        load_cal_gate_golden)
     print("== quota ==")
-    used, remaining = load_quota(cur)
-    print("  oddspapi used=%d remaining=%d" % (used, remaining))
-    con.commit()
+    def load_quota_section():
+        used, remaining = load_quota(cur)
+        print("  oddspapi used=%d remaining=%d" % (used, remaining))
+    run_section(
+        con, cur, "quota",
+        [COST_LEDGER, QUOTA_LEDGER] + [
+            os.path.join(RUNS, day, "call_log_%s.json" % day)
+            for day in RUN_DAYS],
+        load_quota_section)
     print("== backfill ==")
-    print("  backfill files seen:", load_backfill(cur))
-    con.commit()
+    run_section(con, cur, "backfill-inbox", _backfill_input_paths(),
+                lambda: print("  backfill files seen:", load_backfill(cur)))
     print("== counts ==")
     tables = [r[0] for r in cur.execute(
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]

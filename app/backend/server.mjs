@@ -10,9 +10,15 @@ const json = (res, code, body) => {
   res.end(JSON.stringify(body, null, 2));
 };
 
-export const server = createServer((req, res) => {
+export function createApp({ env = process.env } = {}) {
+  // Data routes have no sign-in yet, so a production start would expose
+  // them unauthenticated. Fail closed until real auth is wired; local
+  // development is unchanged.
+  if (env.NODE_ENV === 'production') throw new Error('backend: auth is not wired, refusing to start in production');
+  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  return createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false });
+  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId });
   if (url.pathname === '/api/tiers') return json(res, 200, { tiers: Object.keys(TIERS).map((t) => getTierPolicy(t)) });
   if (url.pathname === '/api/chat-delay') {
     const tier = url.searchParams.get('tier') || 'jjc';
@@ -38,7 +44,10 @@ export const server = createServer((req, res) => {
 </body>`);
   }
   return json(res, 404, { error: 'not_found' });
-});
+  });
+}
+
+export const server = createApp();
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT || 8787);

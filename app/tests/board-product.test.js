@@ -28,7 +28,10 @@ test('13 categories, empty clean honest, synthetic codes only', () => {
   assert.equal(CATEGORIES_13.length, 13);
   assert.equal(board.categories.length, 13);
   const booked = board.categories.filter(c => c.code);
-  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]), [['Lottery ticket', 'TEST40', 40], ['NONSENIOR', 'TEST01', 1]]);
+  assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]), [['Lottery ticket', 'TEST40', 40]]);
+  assert.deepEqual(board.categories.map(c => c.name), ['Steady 2', 'Steady 5', 'Bold 10', 'Bold 20', 'Long 50', 'Long 100+', 'Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet', 'Lottery ticket']);
+  assert.deepEqual(board.shadowStripped.map(c => c.name), ['xG 10', 'NONSENIOR']);
+  assert.ok(!JSON.stringify(board).includes('TEST01'));
   for (const c of board.categories.filter(c => !c.code)) {
     assert.equal(c.status, 'empty');
     assert.match(c.label, /empty.*never padded/i);
@@ -41,7 +44,7 @@ test('fixture codes are synthetic and labelled, no real booking codes in board-p
   assert.match(fixture.source, /synthetic/i);
   const booked = board.categories.filter(c => c.code);
   assert.deepEqual(booked.map(c => [c.name, c.code, c.legs]),
-    [['Lottery ticket', 'TEST40', 40], ['NONSENIOR', 'TEST01', 1]]);
+    [['Lottery ticket', 'TEST40', 40]]);
   // Split so this guard never re-commits the real codes it bans.
   const banned = ['KA5' + 'KXH', 'HVU' + '50T'];
   const root = fileURLToPath(new URL('../board-product/', import.meta.url));
@@ -86,7 +89,8 @@ test('tier fencing: Free Trial one pick, no codes; paid tiers fenced by report',
   assert.equal(jjc.feelingLucky, undefined);
   assert.equal(jjc.earlyReport, undefined);
   const od = tierReadModel(board, 'odogwu', { now: '2026-12-16T08:00:00Z' });
-  assert.ok(od.earlyReport); assert.ok(od.specialist); assert.match(od.corners.label, /shadow/i);
+  assert.ok(od.earlyReport); assert.ok(od.specialist);
+  assert.deepEqual(od.specialist.categories.map(c => c.name), ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet']);
   assert.ok(od.bookmakerWall.length >= 8);
   assert.ok(od.bookmakerWall.every(x => x.liveCalls === 'gated-mock-only'));
   assert.throws(() => tierReadModel(board, 'nope'), /tier/);
@@ -103,7 +107,7 @@ test('honest surfaces: xG, calibration, shadow, harm, models, registry, ledger, 
   });
   assert.match(s.xg.label, /Not publicly available|0 of 600/);
   assert.match(s.calibration.label, /interim/i); assert.equal(s.calibration.bins[0].hitRate, 36 / 51);
-  assert.match(s.corners.label, /shadow.*gated/i); assert.match(s.goalsRich.label, /INSUFFICIENT/);
+  assert.match(s.corners.label, /Corners 10 is a specialist category/); assert.equal(s.corners.shadow, false); assert.match(s.goalsRich.label, /INSUFFICIENT/);
   assert.ok(s.models.every(m => m.shadow)); assert.equal(s.hypotheses[0].verifier, false);
   assert.equal(s.ledger.scoredShare, 1); assert.equal(s.review.open, 0);
   assert.equal(s.karpathy.verifier, false);
