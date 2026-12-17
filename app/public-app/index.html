@@ -60,7 +60,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 
 <section id="board"><h2>Daily Board</h2>
 <div class="card"><button onclick="loadDailyBoard()">Load today board</button>
-<div id="boardExplainer"></div><pre id="dailyBoardOut">Not loaded yet. Free Trial sees summary plus strongest clean pick. Paid tiers see codes and all fixtures.</pre></div></section>
+<div id="boardExplainer"></div><div id="boardSlips"></div><div id="boardPick"></div><pre id="dailyBoardOut">Not loaded yet. Free Trial sees summary plus strongest clean pick. Paid tiers see codes and all fixtures.</pre></div></section>
 <section id="challenge"><h2>Weekly Challenge</h2>
 <p>Make your own picks from the Daily All Fixtures Report, submit them from your personal dashboard, and climb the daily, weekly and monthly leaderboards for amazing gifts. Open to JJC, Ọbọñg Owo and Òdógwú subscribers.</p>
 <div class="card"><h3>Submit a slip</h3>
@@ -120,7 +120,6 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
 document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy);const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report)});
 const api=async(p,o)=>{const r=await fetch(p,o);return{status:r.status,body:await r.json()}};
@@ -154,6 +153,16 @@ async function checkout(){const r=await api('/api/payments/checkout',{method:'PO
 $('payOut').textContent=JSON.stringify(r.body,null,2);
 if(r.body.ok){const s=await api('/api/payments/simulate-success',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:r.body.checkout.reference})});
 $('payOut').textContent+='\nProvider webhook (local placeholder): '+JSON.stringify(s.body,null,2);me()}}
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function slipCards(slips){if(!slips||!slips.length)return '<p><small>No slip categories for your tier yet. Empty slips stay empty, never padded.</small></p>';
+return slips.map(s=>'<div class="card"><b>'+esc(s.name||s.category||'Slip')+'</b> '+(s.code?'<span class="badge">'+esc(s.code)+'</span> <button data-copy="'+esc(s.code)+'">Copy code</button> <small>'+esc(s.legs||0)+' legs'+(s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small>':'<small>No code. Empty today, never padded.</small>')+(s.lottery?' <small>[Lottery, labelled]</small>':'')+explainerLink(s)+'</div>').join('')}
+function bindCopy(root){(root||document).querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{b.textContent='Copy failed'}setTimeout(()=>b.textContent='Copy code',1600)})}
+function pickCard(f,label){if(!f)return '';const e=f.explanation||{};
+return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away)+' - '+esc(f.pick||'No bet')+(f.odds?' @ '+esc(f.odds):'')+'</p><small>'
++(e.probabilityPct!=null?'Chance '+esc(e.probabilityPct)+'% (bundle confidence). ':'Chance: not publicly available. ')
++(e.lowerBoundEv!=null?'Value (lower-bound EV) '+esc(e.lowerBoundEv)+'. ':'Value: not publicly available. ')
++(e.story?'Story: '+esc(e.story):'Story: not publicly available.')
++(e.alternative?' Alternative: '+esc(e.alternative):'')+'</small></div>'}
 async function loadDashboard(){const r=await api('/api/dashboard',{headers:authHeaders()});
 if(r.status!==200){$('dashOut').textContent='Sign in under Account first.';return}
 const d=r.body,m=d.subscription.meters;
@@ -166,8 +175,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'Telegram: '+(d.telegram&&d.telegram.linked?('linked'+(d.telegram.handle?' as '+d.telegram.handle:'')):'not linked'),
 'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
-const slips=(d.slips||[]).filter(s=>s.code);
-$('dashSlips').innerHTML=slips.length?slips.map(s=>`<div class="card"><b>${esc(s.name||s.category||'Slip')}</b> <span class="badge">${esc(s.code)}</span> <button data-copy="${esc(s.code)}">Copy code</button>${explainerLink(s)}</div>`).join(''):'<p><small>No slip codes for your tier yet. Empty slips stay empty, never padded.</small></p>'}
+$('dashSlips').innerHTML=slipCards(d.slips)+pickCard(d.reports&&d.reports.freeTrialPick,'Free Trial pick');bindCopy($('dashSlips'))}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
@@ -213,5 +221,5 @@ async function buildTicket(){ticketRun('buildTicket',{request:$('ticketReq').val
 async function importPaste(){ticketRun('importSlip',{text:$('ticketPaste').value,source:'x-paste'})}
 async function findFixture(){const r=await api('/api/ticket/fixtures?q='+encodeURIComponent($('ticketFixture').value),{headers:authHeaders()});
 $('ticketOut').textContent=r.body.results&&r.body.results.length?r.body.results.map(f=>f.home+' v '+f.away+' ('+(f.league||'league not listed')+')').join('\n'):(r.body.label||'No match in today board.')}
-async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
+async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;$('boardSlips').innerHTML=slipCards(b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=pickCard(b.freeTrialPick,'Free Trial pick')+((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
 </script></body></html>
