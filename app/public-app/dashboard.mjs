@@ -212,6 +212,25 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
       };
     },
+    // Q51 settings surface: conversation export and delete, separate
+    // from deleting the whole account. Delete reports honestly:
+    // deleted is true only when stored conversations were removed.
+    exportConversations(userId) {
+      if (!findUser(userId)) return null;
+      return {
+        exportedAt: new Date(now()).toISOString(),
+        disclosure: 'You are chatting with an AI assistant. This export is your stored chat history on this service.',
+        conversations: (db.data.chatJobs || []).filter((j) => j.userId === userId),
+      };
+    },
+    deleteConversations(userId) {
+      if (!findUser(userId)) return { ok: false, reason: 'user_not_found', deleted: false, count: 0 };
+      const before = (db.data.chatJobs || []).length;
+      db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
+      const count = before - db.data.chatJobs.length;
+      if (count > 0) { db.audit('dashboard.conversations_deleted', { userId, count }, now()); db.save(); }
+      return { ok: true, deleted: count > 0, count };
+    },
     deleteAccount(userId) {
       const user = findUser(userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
