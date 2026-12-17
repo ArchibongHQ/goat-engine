@@ -186,6 +186,35 @@ class DataLineTest(unittest.TestCase):
                                         "source": "footystats"}))
         self.assertEqual(none["xg_basis"], "none")
 
+    def test_apwin_block_only_is_xg_none(self):
+        # APWin xG is shadow only, never an engine input, so the honesty
+        # label must read none even though values are present.
+        v = verdict(xg={"home": 1.69, "away": 0.91,
+                        "source": "APWin (method unknown)"})
+        line = bh.data_line(v)
+        self.assertEqual(line["xg_basis"], "none")
+        self.assertIn("xG none", line["text"])
+        self.assertIn("xg-none", line["labels"])
+        counts = bh.data_line_completeness([v])["xg_basis_counts"]
+        self.assertEqual(counts, {"none": 1})
+
+    def test_apwin_shadow_basis_text_is_xg_none(self):
+        # Exact basis text data_honesty writes for an APWin shadow source.
+        v = verdict(
+            xg_basis=("engine xG: Not publicly available; APWin "
+                      "xG is shadow only, not an engine input, "
+                      "affects selections: no"),
+            xg={"home": 1.69, "away": 0.91,
+                "source": "APWin (method unknown)"})
+        self.assertEqual(bh.data_line(v)["xg_basis"], "none")
+
+    def test_apwin_block_with_real_fotmob_block_stays_real(self):
+        v = verdict(
+            xg={"home": 1.69, "away": 0.91,
+                "source": "APWin (method unknown)"},
+            xg_fotmob={"home": 1.8, "away": 0.9, "source": "fotmob"})
+        self.assertEqual(bh.data_line(v)["xg_basis"], "real")
+
     def test_thin_data_labelled_and_excluded_from_slips_by_default(self):
         line = bh.data_line(verdict(thin_data=True,
                                     score_breakdown={"data": 5},
