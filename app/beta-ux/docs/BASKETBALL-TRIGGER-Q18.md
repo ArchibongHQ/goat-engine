@@ -1,5 +1,7 @@
-# Q18 basketball trigger
-Football only at launch. Basketball is a later phase with a written trigger,
-no date promised. Proposed trigger: football closing-line value positive over
+# Q18 basketball trigger (approved 17 Dec 2026)
+Football only at launch. Basketball is a later phase, no date promised.
+Trigger, all four required: football closing-line value positive over
 30 scored days, calibration fitted, and a licensed basketball fixture source
-proven. Owner confirms trigger before any build.
+proven. Checked in code by basketballTrigger in
+app/beta-ops/src/decisions.mjs. No build starts before the trigger is met.
+Next blocker: live data/board (the 30 scored days).
