@@ -84,5 +84,11 @@ const collectManifests = (d) => {
 };
 collectManifests(appRoot);
 const sbom = buildSbom(manifests);
+// Q71: --sbom-out <path> writes the CycloneDX SBOM for CI artifact upload.
+const sbomOut = process.argv.indexOf('--sbom-out');
+if (sbomOut > -1 && process.argv[sbomOut + 1]) {
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(process.argv[sbomOut + 1], JSON.stringify(sbom, null, 2) + '\n');
+}
 console.log(`security-scan: files=${scanned} allowlisted=${allowlisted} boundary=${boundaryFiles} headers ok=${headers.ok} openapi paths=${openapi.pathCount} sbom manifests=${manifests.length} components=${sbom.components.length}`);
 process.exit(fail);

@@ -3,20 +3,28 @@
 export function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
-export function sanitizeUrl(url) {
+// Q46 policy, one rule everywhere: model output never mints a live link
+// to an arbitrary host. External links keep their label only, unless the
+// host is on the caller allowlist (own domains). Relative own-site links
+// stay live. This matches chat-agent renderSafe and the liveproof
+// sanitizer; the three renderers no longer diverge.
+export function sanitizeUrl(url, allowedHosts = []) {
   try {
     const u = new URL(String(url));
-    return u.protocol === "https:" ? u.toString() : null;
+    if (u.protocol !== "https:") return null;
+    return allowedHosts.includes(u.hostname) ? u.toString() : null;
   } catch { return null; }
 }
-export function renderSafeMarkdown(text) {
+export function renderSafeMarkdown(text, { allowedHosts = [] } = {}) {
   let html = escapeHtml(text);
-  // Links: [label](url) only when the url is https. Escaping already ran,
-  // so quotes in the url cannot break out of the attribute.
+  // Links: [label](url) live only for allowlisted https hosts or own-site
+  // relative paths. Escaping already ran, so quotes cannot break out.
   html = html.replace(/\[([^\]]{1,120})\]\((https:\/\/[^\s)]+)\)/g, (m, label, url) => {
-    const safe = sanitizeUrl(url.replace(/&amp;/g, "&"));
+    const safe = sanitizeUrl(url.replace(/&amp;/g, "&"), allowedHosts);
     return safe ? `<a href="${escapeHtml(safe)}" rel="noopener noreferrer nofollow" target="_blank">${label}</a>` : label;
   });
+  html = html.replace(/\[([^\]]{1,120})\]\((\/[^\s)]*)\)/g, (m, label, url) =>
+    url.startsWith("//") ? label : `<a href="${url}">${label}</a>`);
   // Any remaining markdown link is non-https: keep the label, drop the target.
   html = html.replace(/\[([^\]]{1,120})\]\([^\s)]+\)/g, "$1");
   html = html.replace(/\*\*([^*]{1,200})\*\*/g, "<strong>$1</strong>");

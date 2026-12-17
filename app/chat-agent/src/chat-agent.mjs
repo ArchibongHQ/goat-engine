@@ -126,18 +126,27 @@ export function parsePasteImport(text) {
   });
   return { legs, note: 'Paste or screenshot import only. No direct X integration is claimed.' };
 }
+// Q49 strict schema: unknown fields anywhere reject the extraction, so
+// nothing rides through untouched. Empty or blank fixture and market
+// reject. Only the three known fields survive, trimmed and capped.
 export function validateScreenshotExtraction(extraction) {
-  if (!extraction || !Array.isArray(extraction.legs) || extraction.legs.length === 0 || extraction.legs.length > 50)
-    return { ok: false, reason: 'invalid_extraction' };
+  const bad = { ok: false, reason: 'invalid_extraction' };
+  if (!extraction || typeof extraction !== 'object' || Array.isArray(extraction)) return bad;
+  if (Object.keys(extraction).some((k) => k !== 'legs')) return bad;
+  if (!Array.isArray(extraction.legs) || extraction.legs.length === 0 || extraction.legs.length > 50) return bad;
+  const legs = [];
   for (const leg of extraction.legs) {
+    if (!leg || typeof leg !== 'object' || Array.isArray(leg)) return bad;
+    if (Object.keys(leg).some((k) => !['fixture', 'market', 'confidence'].includes(k))) return bad;
     if (typeof leg.fixture !== 'string' || typeof leg.market !== 'string'
-      || typeof leg.confidence !== 'number' || leg.confidence < 0 || leg.confidence > 1)
-      return { ok: false, reason: 'invalid_extraction' };
+      || typeof leg.confidence !== 'number' || !Number.isFinite(leg.confidence)
+      || leg.confidence < 0 || leg.confidence > 1) return bad;
+    const fixture = leg.fixture.trim().slice(0, 200);
+    const market = leg.market.trim().slice(0, 120);
+    if (!fixture || !market) return bad;
+    legs.push({ fixture, market, confidence: leg.confidence, needsReview: leg.confidence < 0.8 });
   }
-  return {
-    ok: true,
-    legs: extraction.legs.map((l) => ({ ...l, needsReview: l.confidence < 0.8 })),
-  };
+  return { ok: true, legs };
 }
 
 // ---------- safe rendering (Q46) ----------
@@ -517,7 +526,9 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       return { streamId, events: row.events.filter((e) => e.seq >= from).map((e) => structuredClone(e)) };
     },
     exportConversation: (userId) => ({ userId, messages: [...(conversations.get(userId) || [])], disclosure: DISCLOSURE }),
-    deleteConversation: (userId) => ({ deleted: conversations.delete(userId) || true }),
+    // Q51 honest result: deleted is true only when a stored conversation
+    // actually existed and was removed. A repeat delete reports false.
+    deleteConversation: (userId) => ({ deleted: conversations.delete(userId) }),
     modelCard: MODEL_CARD,
   };
 }

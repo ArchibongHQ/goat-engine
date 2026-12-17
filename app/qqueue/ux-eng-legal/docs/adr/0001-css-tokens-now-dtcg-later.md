@@ -1,5 +1,4 @@
-# ADR 0001 Tokens
-Status: accepted locally. Context: token drift risk, no designer workflow yet.
-Decision: CSS variables now, DTCG JSON canonical for a later one-way pipeline.
-Consequences: cheap today, pipeline cost paid only when Figma is active.
-Revisit trigger: a designer joins or Figma variables are requested.
+# Moved
+
+This record moved to `docs/adr/0003-css-tokens-now-dtcg-later.md` (ADR 0003) on 17 Dec 2026.
+One home for decisions: `docs/adr/README.md`. Pointer kept one release.

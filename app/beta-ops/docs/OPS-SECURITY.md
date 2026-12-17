@@ -129,7 +129,7 @@ items name their owner at the end.
   this check; the scan summary reports `boundary=` with the file count
   it actually judged. One shared policy implementation, enforced by
   tooling inside that named scope, no wider claim.
-- Q99 ADRs: `docs/adr/` in this package, starting with the tunnel
+- Q99 ADRs: repo `docs/adr/` is the one home, tunnel record is ADR 0002
   decision. Format: status, context, decision, consequences, revisit
   trigger.
 - Q100 definition of done: PR template now carries the DoD checklist.

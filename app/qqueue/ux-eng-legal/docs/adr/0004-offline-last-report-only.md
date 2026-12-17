@@ -1,5 +1,4 @@
-# ADR 0004 Offline scope
-Status: accepted locally. Context: Nigerian mobile networks drop.
-Decision: cache shell and last report with staleness label; money and quota calls network-only.
-Consequences: offline reading works, offline spending is impossible by design.
-Revisit trigger: push and sync metrics justify more.
+# Moved
+
+This record moved to `docs/adr/0006-offline-last-report-only.md` (ADR 0006) on 17 Dec 2026.
+One home for decisions: `docs/adr/README.md`. Pointer kept one release.

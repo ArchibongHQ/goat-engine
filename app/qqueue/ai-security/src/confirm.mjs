@@ -2,13 +2,31 @@
 // one payload hash, one actor, a short expiry and a single use. The key is
 // injected by the caller from the vault at runtime; never stored here.
 import { createHmac, createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { appendFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 export const payloadHash = (payload) => createHash("sha256").update(JSON.stringify(payload ?? null)).digest("hex");
 
 export class ConfirmationStore {
-  constructor({ key, ttlMs = 5 * 60_000 } = {}) {
+  // usedStorePath makes single-use survive a restart: redeemed ids are
+  // appended and fsynced before success returns, and reloaded on start.
+  constructor({ key, ttlMs = 5 * 60_000, usedStorePath = null } = {}) {
     if (!key) throw new Error("confirmation key must be injected");
     this.key = key; this.ttlMs = ttlMs; this.used = new Set();
+    this.usedStorePath = usedStorePath;
+    if (usedStorePath) {
+      mkdirSync(dirname(usedStorePath), { recursive: true });
+      if (existsSync(usedStorePath))
+        for (const line of readFileSync(usedStorePath, "utf8").split("\n"))
+          if (line.trim()) this.used.add(line.trim());
+    }
+  }
+  markUsed(id) {
+    this.used.add(id);
+    if (this.usedStorePath) {
+      appendFileSync(this.usedStorePath, id + "\n");
+      fsyncSync(openSync(this.usedStorePath, "r"));
+    }
   }
   issue({ action, payload, actor, now = Date.now() }) {
     const body = { id: randomUUID(), action, actor, hash: payloadHash(payload), exp: now + this.ttlMs };
@@ -28,7 +46,7 @@ export class ConfirmationStore {
     if (body.action !== action) return { ok: false, reason: "action-mismatch" };
     if (body.actor !== actor) return { ok: false, reason: "actor-mismatch" };
     if (body.hash !== payloadHash(payload)) return { ok: false, reason: "payload-mismatch" };
-    this.used.add(body.id);
+    this.markUsed(body.id);
     return { ok: true, id: body.id };
   }
 }

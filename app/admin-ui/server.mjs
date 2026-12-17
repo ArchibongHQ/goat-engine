@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
+import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -83,29 +84,18 @@ const FLAG_COHORTS = ['founding-first', 'beta', 'all', 'dark'];
 
 // Q61 abuse rules: threshold, action and owner per rule, visible in admin.
 export const ABUSE_RULES = Object.freeze([
-  { id: 'trial-farming', label: 'Trial farming', threshold: 3, unit: 'trials per device in 7 days', action: 'throttle', owner: 'unassigned-local' },
-  { id: 'jjc-repeat', label: 'JJC repeat inside 7 days', threshold: 2, unit: 'JJC passes in 7 days', action: 'warn', owner: 'unassigned-local' },
-  { id: 'card-testing', label: 'Card testing', threshold: 5, unit: 'failed payments in 1 hour', action: 'suspend', owner: 'unassigned-local' },
-  { id: 'scrapers', label: 'Scrapers', threshold: 100, unit: 'board reads in 1 hour', action: 'throttle', owner: 'unassigned-local' },
-  { id: 'hammering', label: 'Hammering', threshold: 300, unit: 'requests in 10 minutes', action: 'throttle', owner: 'unassigned-local' },
+  { id: 'trial-farming', label: 'Trial farming', threshold: 3, unit: 'trials per device in 7 days', action: 'throttle', owner: 'Peter Archibong (ArchibongHQ)' },
+  { id: 'jjc-repeat', label: 'JJC repeat inside 7 days', threshold: 2, unit: 'JJC passes in 7 days', action: 'warn', owner: 'Peter Archibong (ArchibongHQ)' },
+  { id: 'card-testing', label: 'Card testing', threshold: 5, unit: 'failed payments in 1 hour', action: 'suspend', owner: 'Peter Archibong (ArchibongHQ)' },
+  { id: 'scrapers', label: 'Scrapers', threshold: 100, unit: 'board reads in 1 hour', action: 'throttle', owner: 'Peter Archibong (ArchibongHQ)' },
+  { id: 'hammering', label: 'Hammering', threshold: 300, unit: 'requests in 10 minutes', action: 'throttle', owner: 'Peter Archibong (ArchibongHQ)' },
 ].map((r) => Object.freeze(r)));
 const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
 
-// Q31 support operating system and D28 tier routes. Articles and macros are
-// local drafts for beta rehearsal. Real inboxes stay gated on the domain.
-export const SUPPORT_TAGS = Object.freeze(['payment', 'conversion', 'board', 'account']);
-export const SUPPORT_ARTICLES = Object.freeze([
-  ['How billing works', 'You pay for a pass. There is no auto-renew. When the pass ends, access ends until you pay again.'],
-  ['Paid but no access yet', 'Access starts when the payment provider confirms your payment. If it takes over 2 minutes, send your payment reference.'],
-  ['Convert a code between bookmakers', 'Paste the code, pick the bookmaker it came from and the one you want. Bookmaker choice is compulsory.'],
-  ['Why a board was withheld', 'A withheld board means a safety check failed. We would rather send nothing than send a board we cannot stand behind.'],
-  ['Reading a pick rationale', 'Every pick shows the market, the odds, the confidence and the reasons from the match data.'],
-  ['Challenge rules', 'Five categories a day. Winners are verified before any prize is fulfilled.'],
-  ['Code Hub rules', 'Shared codes must name the bookmaker. Posts that break the rules are removed with a reason recorded.'],
-  ['Pause, limits and self-exclusion', 'You can pause or self-exclude at any time. A self-exclusion cannot be reversed early, by anyone.'],
-  ['Refunds and duplicate charges', 'Send the payment reference. A duplicate charge is refunded to the payment method used.'],
-  ['Account and sign-in help', 'Use the sign-in route for your account. Support will never ask for your password or a one-time code.'],
-].map(([title, body]) => Object.freeze({ title, body, status: 'local-draft' })));
+// Q31 articles and tags live in app/support/src/articles.mjs (one
+// source, published on the public app). Re-exported for admin callers.
+export { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
+import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 export const SUPPORT_MACROS = Object.freeze([
   { id: 'payment-confirming', tag: 'payment', text: 'Thanks. Your payment is still confirming with the provider. Access starts as soon as it confirms. Your reference is noted here.' },
   { id: 'payment-reference-ask', tag: 'payment', text: 'Please send the payment reference from your receipt so we can trace it. Never send card details.' },
@@ -140,6 +130,7 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
   { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
   { method: 'GET', path: '/api/support', minRole: 'viewer' },
+  { method: 'GET', path: '/api/openapi', minRole: 'admin' },
   { method: 'GET', path: '/api/costs', minRole: 'viewer' },
   { method: 'GET', path: '/api/kill-switches', minRole: 'operator' },
   { method: 'GET', path: '/api/audit', minRole: 'admin' },
@@ -556,6 +547,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           reportProblem: { fields: ['tag', 'summary'], tags: SUPPORT_TAGS },
           satisfactionQuestion: 'Did this solve your problem? Reply yes or no.',
         });
+      }
+      if (path === '/api/openapi' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
+        return json(res, 200, buildCatalogue());
       }
       if (path === '/api/costs' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;

@@ -1,0 +1,18 @@
+# Q71: weekly dependency and action updates. Action pins are SHAs, so
+# Dependabot is how a pin moves: it opens the pull request, a human
+# merges it. Critical patches land inside 24 hours per the patch SLA
+# in app/beta-ops/docs/OPS-SECURITY.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: weekly
