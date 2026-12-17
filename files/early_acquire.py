@@ -158,6 +158,16 @@ def atomic_write(path, data):
 
 atomic_write(os.path.join(WORK, "early_events.json"), events)
 log(f"early_events.json: {len(events)} events; S4 failures: {len(failures)}")
+# Stamp fixtures.json (prep sweep may predate this pass, 17 Dec 2026):
+# without it early_pass_done stays False and main preflight fails.
+# Loud on failure: preflight is the backstop, silence is not an option.
+try:
+    from merge_early_pass import stamp_fixtures_early_flags
+    _stamped = stamp_fixtures_early_flags(WORK)
+    log(f"early flags stamped on fixtures.json: {_stamped} done")
+except Exception as _e:
+    log(f"WARNING: early flag stamp failed: {_e} -- main preflight "
+        "check (c) will refuse until fixtures are re-swept")
 # D-16: per-run sidecar snapshot of this run's early-pass capture
 # (gzipped + hash, in <run folder>/sidecar/). Archiving must never
 # break the run: failures are logged, not raised.
