@@ -38,10 +38,11 @@ export async function trackSlip(legs, { provider = null } = {}) {
     const hit = usable.find((s) => norm(s.home) === norm(leg.home)
       && norm(s.away) === norm(leg.away));
     if (hit) {
-      leg.state = hit.stale ? 'stale' : 'live';
+      leg.state = hit.finished ? 'finished' : hit.stale ? 'stale' : 'live';
       leg.score = { homeGoals: hit.homeGoals, awayGoals: hit.awayGoals,
         minute: hit.minute ?? null, sourceUrl: hit.sourceUrl,
-        observedAt: hit.observedAt, stale: Boolean(hit.stale) };
+        observedAt: hit.observedAt, stale: Boolean(hit.stale),
+        finished: hit.finished === true };
     }
   }
   return { ...base, status: 'ai_search', scores: usable,

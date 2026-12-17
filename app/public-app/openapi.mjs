@@ -128,6 +128,10 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],
+  ['POST', '/api/live-scores/watch', 'user', 'Watch supplied legs for tracking alerts (CP-11)'],
+  ['GET', '/api/live-scores/watches', 'user', 'List own tracking watches and alerts (CP-11)'],
+  ['POST', '/api/live-scores/unwatch', 'user', 'Stop a tracking watch (CP-11)'],
+  ['POST', '/api/live-scores/poll', 'user', 'Poll watches and raise new tracking alerts (CP-11)'],
 ].map(([method, path, auth, summary]) => Object.freeze({ method, path, auth, summary })));
 
 export function buildOpenApi() {
