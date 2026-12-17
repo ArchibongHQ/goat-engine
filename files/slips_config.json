@@ -265,12 +265,13 @@
     "kind": "top_n",
     "n": 40,
     "pool": "eligible",
-    "quota": true
+    "exclude_thin_data": true,
+    "shortfall_when_short": true
    },
    "display": "Lottery ticket",
    "max_legs": 40,
    "name": "lottery_ticket",
-   "note": "Lottery sanity fence, Option A (Peter, 17 Dec 2026 09:49 WAT): admits only odds 1.10 to 2.50, confidence at least 50 percent, story aligned or aligned fall-through, and push-corrected lb_ev at least -0.35, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), any market family, pooled from all analysed fixtures. 40 is a quota ceiling: fill toward 40 from fence-passing legs only. If fewer pass, the ticket books short and reports it, never pads. The Lottery label stays on kept legs below the clean floor. Bind drift over 25 percent either way drops with backfill unless the bound-price edge passes the slip gate; confidence versus de-vigged implied over 25 points quarantines a leg from every slip that day.",
+   "note": "Lottery sanity fence, Option A (Peter, 17 Dec 2026 09:49 WAT): admits only odds 1.10 to 2.50, confidence at least 50 percent, story aligned or aligned fall-through, and push-corrected lb_ev at least -0.35, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), any market family, pooled from all analysed fixtures. Thin data excluded. 40 is a ceiling, not a quota: fill toward 40 from fence-passing legs only. If fewer pass, the ticket books short and reports it, never pads. The Lottery label stays on kept legs below the clean floor. Bind drift over 25 percent either way drops with backfill unless the bound-price edge passes the slip gate; confidence versus de-vigged implied over 25 points quarantines a leg from every slip that day.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",

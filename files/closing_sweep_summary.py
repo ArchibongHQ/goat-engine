@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Per-run closing-sweep coverage record (D-14).
 
-The T-20 sweep (closing_odds.py) and the T-30 snapshot driver
-(closing_snapshot_driver.py) capture the last pre-kickoff price for
-every scored candidate. Each tick appends one record to
+The T-20 sweep (closing_odds.py), the T-30 snapshot driver
+(closing_snapshot_driver.py) and the T-10 retry queue (the same
+driver with --retry-missed, fixtures missed at T-20 only) capture
+the last pre-kickoff price for every scored candidate. Each tick appends one record to
 <run-dir>/closing_sweep_ticks.jsonl; once the day's kickoffs have all
 passed, finalize() writes <run-dir>/closing_sweep_summary.json with
 explicit counts -- including a missing count of zero, which is a real
@@ -162,6 +163,43 @@ def _prices_close_events(prices, kickoffs):
     return found
 
 
+def captured_close_events(run_dir, kickoffs, prices=None):
+    """{eventId} with a close already in either artifact.
+
+    The T-10 retry queue dedup: a fixture with a strictly
+    pre-kickoff entry in closing_prices.json or a strictly
+    pre-kickoff row in the T-20 jsonl is done and is never
+    refetched. Undated and at/after-kickoff stamps never count, so
+    a bad stamp cannot block the retry. Events kicking off before
+    01:00 WAT also consult the previous day's artifacts, where
+    their earlier capture windows landed. prices, when given, is
+    the caller's already-loaded (and checkpoint-absorbed) prices
+    dict, so the retry tick does not reread a ~90 MB doc.
+    """
+    run_dir = os.path.normpath(run_dir)
+    date = os.path.basename(run_dir)
+    if prices is None:
+        prices = _load_prices_doc(os.path.join(run_dir, "closing_prices.json"))
+    found = _prices_close_events(prices, kickoffs)
+    found |= _jsonl_close_events(
+        os.path.join(run_dir, "closing_odds", date + ".jsonl"), kickoffs)
+    run_date = _parse_date(date)
+    if run_date is not None:
+        early_ids = {eid for eid, ko in kickoffs.items()
+                     if ko is not None and ko.tzinfo is not None
+                     and ko.astimezone(WAT).hour < EARLY_KICKOFF_HOUR}
+        if early_ids:
+            prev_date = (run_date - timedelta(days=1)).isoformat()
+            prev_dir = os.path.join(os.path.dirname(run_dir), prev_date)
+            found |= _jsonl_close_events(
+                os.path.join(prev_dir, "closing_odds", prev_date + ".jsonl"),
+                kickoffs) & early_ids
+            found |= _prices_close_events(
+                _load_prices_doc(os.path.join(prev_dir, "closing_prices.json")),
+                kickoffs) & early_ids
+    return found
+
+
 def next_day_early_paths(run_dir):
     """(early_events.json path, early_verdicts.json path) in the next
     day's run folder, or (None, None) when the run folder is not a
@@ -247,7 +285,8 @@ def _fingerprint(run_dir, date):
     fp = {}
     for label, path in (
             ("jsonl", os.path.join(run_dir, "closing_odds", date + ".jsonl")),
-            ("prices", os.path.join(run_dir, "closing_prices.json"))):
+            ("prices", os.path.join(run_dir, "closing_prices.json")),
+            ("ticks", os.path.join(run_dir, TICKS_FILENAME))):
         try:
             st = os.stat(path)
             fp[label] = {"size": st.st_size, "mtime": st.st_mtime}
@@ -357,6 +396,36 @@ def compute_summary(run_dir, now=None):
     no_verdict = sorted(set(acquired) - set(scored))
     no_verdict_with_close = sorted(eid for eid in no_verdict if eid in with_close)
 
+    # T-10 retry aggregate from the tick records: how many fixtures
+    # the queue recovered, and which it still missed. Recovered ids
+    # are the union across ticks (dedup means a recovered fixture is
+    # never recaptured, so the union is the recovered set); still
+    # missed is every id a retry tick named missed that no retry
+    # tick later captured and that still has no close.
+    tick_records = load_tick_records(run_dir)
+    t10_ticks = [r for r in tick_records if r.get("driver") == "t10"]
+    t10_recovered = sorted({eid for r in t10_ticks
+                            for eid in (r.get("captured_event_ids") or [])})
+    t10_still_missed = sorted(
+        {eid for r in t10_ticks for eid in (r.get("missed_event_ids") or [])}
+        - set(t10_recovered) - with_close)
+    t10_retry = {
+        "ticks": len(t10_ticks),
+        "due_events": sum(r.get("due_events") or 0 for r in t10_ticks),
+        "queued_events": sum(r.get("queued_events") or 0 for r in t10_ticks),
+        "attempted_events": sum(r.get("attempted_events") or 0
+                                for r in t10_ticks),
+        "captured_events": len(t10_recovered),
+        "recovered_event_ids": t10_recovered,
+        "skipped_captured_events": len(
+            {eid for r in t10_ticks
+             for eid in (r.get("skipped_captured_event_ids") or [])}),
+        "still_missed_event_ids": t10_still_missed,
+        "breaker_skipped": sum(r.get("breaker_skipped") or 0
+                               for r in t10_ticks),
+        "deadline_ticks": sum(1 for r in t10_ticks if r.get("deadline_hit")),
+    }
+
     all_kos = [ko for ko in kickoffs.values()]
     final = bool(all_kos) and now >= max(all_kos)
     fp = _fingerprint(run_dir, date)
@@ -381,7 +450,8 @@ def compute_summary(run_dir, now=None):
         "acquired_no_verdict": len(no_verdict),
         "acquired_no_verdict_events": no_verdict,
         "acquired_no_verdict_with_close": len(no_verdict_with_close),
-        "tick_records": len(load_tick_records(run_dir)),
+        "tick_records": len(tick_records),
+        "t10_retry": t10_retry,
         "prev_day_artifacts_consulted": prev_consulted,
         "sources": ["closing_odds/<date>.jsonl", "closing_prices.json"]
                    + (["closing_odds/<prev-date>.jsonl", "closing_prices.json (prev day)"]
@@ -506,6 +576,14 @@ def format_summary_lines(summary):
                 f"outcome={m.get('outcome')}")
     else:
         lines.append("missed closing fixtures: none")
+    t10 = summary.get("t10_retry") or {}
+    if t10.get("ticks"):
+        lines.append(
+            f"T-10 retry: {t10.get('captured_events', 0)} recovered in "
+            f"{t10['ticks']} tick(s), "
+            f"{t10.get('skipped_captured_events', 0)} already captured, "
+            f"still missed: "
+            f"{', '.join(t10.get('still_missed_event_ids') or []) or 'none'}")
     return lines
 
 
