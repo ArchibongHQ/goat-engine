@@ -445,7 +445,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/billing/pending') return json(res, 200, billing.pendingPaymentScreen(url.searchParams.get('reference')));
         if (path === '/api/billing/checkout' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx, kycLevel: body.kycLevel });
+          const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx });
           return json(res, r.ok ? 201 : 422, r);
         }
         return json(res, 404, { error: 'not_found' });

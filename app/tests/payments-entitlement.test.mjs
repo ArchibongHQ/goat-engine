@@ -139,7 +139,7 @@ test('pending over 10 minutes is polled and reconciled; fresh pending is left al
 
 test('underpaid crypto grants nothing and records top-up; exact Bachs payment grants', async () => {
   const { pay } = setup({ bachs: { enabled: true } });
-  const co = await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 }, kycLevel: 1 });
+  const co = await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 } });
   assert.equal(co.ok, true, JSON.stringify(co));
   const sign256 = (raw) => createHmac('sha256', 'fake_not_a_real_test_secret').update(raw).digest('hex');
   const under = JSON.stringify({ id: 'evt_b1', event: 'charge.success', data: { reference: co.checkout.reference, amount: co.checkout.amountMinor - 100000, currency: 'NGN', status: 'success' } });
@@ -214,11 +214,11 @@ test('live keys fail closed; test-mode adapter uses injected fetch only', async 
   assert.equal(JSON.parse(calls[0].opts.body).amount, 20000);
 });
 
-test('second rail interface fails closed until configured; KYC hook gates crypto', async () => {
+test('second rail interface fails closed until configured; no KYC gate on crypto at any amount', async () => {
   const { pay } = setup({ bachs: { enabled: true } });
   assert.equal((await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 1, provider: 'second-ngn', email: 'a@example.invalid' })).reason, 'second_rail_not_configured');
-  assert.equal((await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 }, kycLevel: 0 })).reason, 'kyc_required');
-  assert.equal((await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 }, kycLevel: 1 })).ok, true);
+  assert.equal((await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 } })).ok, true);
+  assert.equal((await pay.startCheckout({ userId: 'u1', tier: 'odogwu', days: 30, provider: 'bachs', email: 'a@example.invalid', fx: { rate: 1500, quotedAtMs: T0 } })).ok, true);
 });
 
 test('reconciliation report ties payments to entitlements; billing screens state no auto-renew', async () => {

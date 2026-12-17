@@ -58,7 +58,6 @@ export function createPayments({
   bachs = {},               // Q26 staged: { enabled, apiUrl } only after written terms
   secondRail = {},          // Q25: { configured, initialize, verify } when pre-qualified
   fxReferenceRate = null,   // Q20 reference NGN per unit for the FX guard
-  kycThresholdMinor = 500000, // Q27 hook: crypto at or above NGN 5,000 needs KYC level 1
   pendingPollAfterMs = 10 * 60e3,
   webhookWindowMs = 5 * 60e3,
   store = null, // persistence adapter (store.mjs); null keeps the
@@ -463,7 +462,7 @@ export function createPayments({
   const api = {
     PLANS, snapshot,
 
-    async startCheckout({ userId, tier, days, provider = 'paystack', email, fx = null, kycLevel = 0 } = {}) {
+    async startCheckout({ userId, tier, days, provider = 'paystack', email, fx = null } = {}) {
       if (!userId) return { ok: false, reason: 'auth_required' };
       const plan = planFor(tier, days);
       if (!plan) return { ok: false, reason: 'plan_not_found' };
@@ -480,7 +479,6 @@ export function createPayments({
         if (fxReferenceRate && fxGuard({ rate: fx.rate, referenceRate: fxReferenceRate }).priceReviewDue) {
           return { ok: false, reason: 'fx_moved_reprice' };
         }
-        if (plan.naira * 100 >= kycThresholdMinor && kycLevel < 1) return { ok: false, reason: 'kyc_required' };
       }
       const checkout = {
         reference: `goat_${provider}_${randomBytes(10).toString('hex')}`,
