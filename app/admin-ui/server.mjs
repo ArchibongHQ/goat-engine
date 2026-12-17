@@ -452,6 +452,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, { ok: true, steppedUp: true, windowMinutes: 5, note: 'Placeholder step-up. Real MFA plugs in at deploy.' });
       }
 
+      if (path === '/api/heartbeat' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
+        const tick = () => res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: state.boardRuns.length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
+        tick();
+        const timer = setInterval(tick, 1000);
+        req.on('close', () => clearInterval(timer));
+        return;
+      }
       if (path === '/api/overview' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
