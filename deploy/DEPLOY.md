@@ -12,8 +12,11 @@ waits for entity, counsel sign-off and Paystack compliance.
 
 ## What is already proven without buying
 
-- Localhost app on 8788 and admin on 8789 answer HTTP 200, health
-  returns ok true, supervisor restarts the app after a crash.
+- Localhost app on 8788 answers HTTP 200, health returns ok true,
+  supervisor restarts the app after a crash. Admin on 8789 is not
+  supervised and fails closed without ADMIN_UI_LOCAL_PASSWORD, so it
+  answers only after Peter starts it with his own password. Down is
+  the safe state, never a reason to invent one.
 - Production mode fails closed: with GOAT_ENV or NODE_ENV set to
   production and any required slot missing or placeholder shaped,
   the app refuses to start. Tested in
@@ -34,7 +37,7 @@ webhooks from Paystack and Telegram, DNS.
 
 ## Buy day, in order, one sitting
 
-Pause points are Peter steps. Jarvis drives, Peter enters codes and
+Pause points are Peter steps. The agent drives, Peter enters codes and
 payment himself. No secret ever goes in chat.
 
 1. Cloudflare domain. Sign in to Cloudflare, pause on OTP. Register
@@ -48,7 +51,7 @@ payment himself. No secret ever goes in chat.
    payment method, pause on bank OTP. Identity check may appear:
    government ID or advance payment, Peter only, prefer ID route.
 3. Hetzner server. Project defter-prod. Add SSH public key first
-   (Jarvis supplies public key text only). Create CPX22 Helsinki
+   (the agent supplies public key text only). Create CPX22 Helsinki
    HEL1, Ubuntu 24.04 LTS, backups on, IPv4 on, name defter-app-1.
    Pause at monthly total: expect EUR 20.39 before VAT. If Helsinki
    creation is blocked, try Nuremberg once at EUR 23.99 with
@@ -72,7 +75,7 @@ payment himself. No secret ever goes in chat.
 7. Deploy. New Coolify resource from deploy/docker-compose.coolify.yml,
    domain usedefter.app, port 8788. Set env values in Coolify
    secrets only, names in the contract below, values pasted by Peter
-   from Secure Vault or typed by Jarvis from the vault route, never
+   from Secure Vault or typed by the agent from the vault route, never
    in repo, image or chat. GOAT_ENV stays staging for test mode.
    Deploy, watch build logs, health check on /health must pass.
 8. Board sync. Engine stays on this VM. After the morning gate
@@ -130,6 +133,13 @@ R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
 Local and test only, never set on the VPS: GOAT_LOCAL_WEBHOOK_SECRET,
 GOAT_LOCAL_CONFIRM_SECRET, GOAT_TEST_EMAIL, PAYSTACK_HELPER_PATH,
 CHROME, CHROME_PATH, LEDGER_KEY, PROMISES_CONFIRM_SECRET.
+
+Admin, loopback only, never in the public compose file:
+ADMIN_UI_LOCAL_PASSWORD is required, boot fails closed without it,
+and the value is Peter-held, never in repo, image, chat or logs.
+ADMIN_AUDIT_LOG_PATH is optional: set it to a private file path for
+the durable hash-chained audit log, leave it unset for in-memory
+only. A corrupt audit file also fails closed at boot.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
