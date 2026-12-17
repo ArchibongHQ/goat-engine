@@ -506,15 +506,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return res.end(liveScoresPage());
       }
       if (path === '/api/live-scores' && req.method === 'GET') return json(res, 200, product.liveScores());
+      if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'
-        || path === '/api/convert/fan-out') {
+        || path === '/api/convert/fan-out' || path === '/api/convert/fan-out/job'
+        || path === '/api/live-scores/track') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         if (path === '/api/trial' && req.method === 'GET') return json(res, 200, product.trialStatus(user.id));
         if (path === '/api/referral' && req.method === 'GET') return json(res, 200, product.referral(user.id));
         if (path === '/api/founding' && req.method === 'GET') return json(res, 200, product.foundingFor(user.id));
+        if (path === '/api/convert/fan-out/job' && req.method === 'GET') {
+          const r = product.fanOutJob(user.id, url.searchParams.get('id') || '');
+          return json(res, r.ok ? 200 : 404, r);
+        }
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (path === '/api/trial/start' && req.method === 'POST') {
           const r = product.startTrial(user.id);
@@ -528,6 +534,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           // Decision 48 hard wall: no self-serve cancel exists. The
           // request opens a support thread, entitlement is untouched.
           return json(res, 403, product.requestCancel(user.id));
+        }
+        if (path === '/api/live-scores/track' && req.method === 'POST') {
+          const r = await product.liveScoresTracked(body.legs);
+          return json(res, 200, r);
+        }
+        if (path === '/api/convert/fan-out/job' && req.method === 'POST') {
+          const entitlement = payments.entitlementFor(user.id);
+          const r = product.startFanOutJob(user.id,
+            entitlement ? entitlement.tier : 'free-trial', body);
+          return json(res, r.ok ? 202 : 422, r);
         }
         if (path === '/api/convert/fan-out' && req.method === 'POST') {
           const entitlement = payments.entitlementFor(user.id);

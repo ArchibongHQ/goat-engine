@@ -218,3 +218,22 @@ test("registry covers Q01 to Q44 with an exact gate per item", () => {
   assert.match(q27.liveGate, /sanctions/);
   assert.doesNotMatch(q27.liveGate, /vendor chosen|KYC and sanctions scope/);
 });
+
+test("Q09 claims ledger: verdicts recorded, publish bound to exact copy", () => {
+  const ledger = new lp.ClaimsLedger();
+  const bad = ledger.record({ headline: "Guaranteed profit", surface: "home" });
+  assert.equal(bad.allowed, false);
+  assert.equal(ledger.mayPublish(bad.seq, { headline: "Guaranteed profit" }).ok, false);
+  const copy = { headline: "Scored record", body: "Every pick is scored after full time.",
+    claim: { kind: "performance", sampleSize: 120, hitRate: 0.55,
+      statedConfidence: 0.56, clv: 0.01, coveragePct: 90, flatStakeRoi: -0.02,
+      asOfDate: "2026-12-17", reproducible: true }, surface: "record" };
+  const good = ledger.record(copy);
+  assert.equal(good.allowed, true, JSON.stringify(good.reasons));
+  assert.equal(ledger.mayPublish(good.seq, copy).ok, true);
+  assert.equal(ledger.mayPublish(good.seq,
+    { ...copy, body: "Edited after the check." }).ok, false);
+  assert.equal(ledger.mayPublish(999, copy).ok, false);
+  assert.equal(ledger.verify().ok, true);
+  assert.deepEqual(ledger.summary(), { checks: 2, allowed: 1, refused: 1 });
+});

@@ -100,6 +100,10 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
 
   return {
     killSwitches,
+    // For the fan-out job: caller charges once for the whole attempt,
+    // then attempts each direction. No quota moves inside attempt().
+    attemptDirection: attempt,
+    chargeAttempt: (userId, idempotencyKey) => quotaLedger.chargeAttempt(userId, idempotencyKey),
     // Promise 24 wall, read from the real mapping table, registry and
     // kill switches. Health stays unknown until a canary actually runs;
     // a registered local stub is never dressed up as live health.

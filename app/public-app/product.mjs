@@ -9,6 +9,8 @@ import { createMappingTable } from '../conversion/src/mapping.js';
 import { createAdapterRegistry, createLocalStubAdapter } from '../conversion/src/adapter.js';
 import { createConversionService, createQuotaLedger } from '../conversion/src/service.js';
 import { BOOKMAKER_WALL } from '../board-product/src/index.js';
+import { createFanOutJobs, wallHealth, PROVEN_WORDING } from '../conversion/src/spike.js';
+import { trackSlip } from './live-tracking.mjs';
 
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
@@ -80,7 +82,7 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
   return { scores, dropped };
 }
 
-export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy }) {
+export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null }) {
   for (const key of ['trials', 'referrals', 'founding', 'supportThreads']) {
     db.data[key] = db.data[key] || [];
   }
@@ -169,6 +171,14 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     }
     return conversionByUser.get(userId);
   };
+  const jobsByUser = new Map();
+  const jobMeta = new Map();
+  const jobsFor = (userId, allowance) => {
+    if (!jobsByUser.has(userId)) jobsByUser.set(userId, createFanOutJobs(conversionFor(userId, allowance)));
+    return jobsByUser.get(userId);
+  };
+  const wallService = createConversionService({ mappingTable, registry,
+    quotaLedger: createQuotaLedger({}), sleeper: async () => {}, minDelayMs: 0 });
 
   return {
     trialStatus(userId) {
@@ -242,6 +252,58 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       return { ok: true, status: 'ai_search_day_one', source: 'ai_search',
         licensedFeed: false, scores: [], fetchedAt: null, staleAfterSeconds: 180,
         label: 'Live scores come from AI search, not a licensed feed. No scores are shown until a search result carries a source and a seen-at time. Stale scores are labelled stale.' };
+    },
+    // Promise 24: wall health from canary records only. None run
+    // locally, so every direction reads unknown, never healthy.
+    bookmakerWall() {
+      const wall = wallHealth(wallService, [], { now: now() });
+      return { ok: true, ...wall,
+        bookmakers: [...FANOUT_TARGETS],
+        linkOnly: ['Betway'], source: 'SportyBet',
+        label: `Proven wording: ${PROVEN_WORDING}. Health is unknown until a canary runs against a live route. Betway is by link.` };
+    },
+    // Promise 7 tracking: no provider wired means unavailable, legs
+    // unknown, nothing invented.
+    async liveScoresTracked(legs) {
+      const r = await trackSlip(legs, { provider: liveScoreProvider });
+      return { ok: true, ...r };
+    },
+    // Promise 18 as a pollable job. One quota charge, partial
+    // directions visible while it runs, Betway stays link only.
+    startFanOutJob(userId, tier, body = {}) {
+      const policy = tierPolicy(tier);
+      if (!policy?.capabilities?.convert) return { ok: false, reason: 'tier_cannot_convert' };
+      const legs = Array.isArray(body.legs) ? body.legs.slice(0, 50) : [];
+      if (!legs.length || legs.some((l) => !l?.fixtureId || !l?.market || !l?.selection)) {
+        return { ok: false, reason: 'legs_required' };
+      }
+      const targets = Array.isArray(body.targetBookmakers) && body.targetBookmakers.length
+        ? [...new Set(body.targetBookmakers)] : [...FANOUT_TARGETS];
+      const unknown = targets.filter((t) => !FANOUT_TARGETS.includes(t));
+      if (unknown.length) return { ok: false, reason: 'unknown_bookmaker', unknown };
+      const adapterTargets = targets.filter((t) => t !== 'SportyBet' && t !== 'Betway');
+      if (!adapterTargets.length) return { ok: false, reason: 'no_adapter_targets' };
+      const job = jobsFor(userId, policy.quotas.conversionsPerDay || 0).start({
+        userId, idempotencyKey: String(body.idempotencyKey || randomBytes(8).toString('hex')),
+        sourceBookmaker: 'SportyBet', targetBookmakers: adapterTargets,
+        authMode: 'logged-out', legs });
+      jobMeta.set(job.id, { userId, targets });
+      audit('conversion.fan_out_job', { userId, tier, targets, jobId: job.id });
+      return { ok: true, job: this.fanOutJob(userId, job.id).job };
+    },
+    fanOutJob(userId, jobId) {
+      const meta = jobMeta.get(jobId);
+      if (!meta || meta.userId !== userId) return { ok: false, reason: 'job_not_found' };
+      const job = jobsByUser.get(userId)?.get(jobId, userId);
+      if (!job) return { ok: false, reason: 'job_not_found' };
+      const directions = meta.targets.map((name) => {
+        if (name === 'Betway') return { targetBookmaker: name, status: 'link-only', code: null, flags: ['betway-by-link'], legs: [] };
+        if (name === 'SportyBet') return { targetBookmaker: name, status: 'source', code: null, flags: [], legs: [] };
+        return job.directions.find((d) => d.targetBookmaker === name)
+          || { targetBookmaker: name, status: 'pending', code: null, flags: [], legs: [] };
+      });
+      return { ok: true, job: { ...job, directions,
+        label: `Local fan-out job. Stub adapters make no live bookmaker call and never mint a code. Betway is by link. Proven wording: ${PROVEN_WORDING}.` } };
     },
     async convertFanOut(userId, tier, body = {}) {
       const policy = tierPolicy(tier);

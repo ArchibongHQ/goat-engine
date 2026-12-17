@@ -20,4 +20,11 @@ What is here:
   (`equivalent-market`, `odds-may-differ`, `market-unavailable`,
   `not-equivalent`, …) and `code` is always `null` in this phase.
 
+- `src/spike.js` — offline conversion spike (Promise 5, 18, 24):
+  synthetic pair fixtures with converted and skipped assertions,
+  a pollable multi-book fan-out job with one quota charge and a
+  per-target time budget, and bookmaker wall health derived only
+  from canary records. Synthetic fixtures prove mapping logic, not
+  a live route. Proven wording stays 8 bookies plus Betway by link.
+
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
