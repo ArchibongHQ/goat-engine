@@ -22,6 +22,7 @@ import re
 
 MIN_N_PER_BIN = 300
 MIN_DAYS = 7
+MIN_HIT_RATE_DAYS = 30  # docs/claims-policy.md hit-rate bar, 17 Dec 2026 audit
 MIN_CLV_COVERAGE = 0.80
 MIN_PAIRED_PICKS = 3000
 _PROFIT = re.compile(r"\bprofit(s|able|ability)?\b", re.IGNORECASE)
@@ -60,8 +61,8 @@ def check_claim(claim):
     if kind == "hit_rate":
         if not _count(claim.get("n_per_bin"), MIN_N_PER_BIN):
             v.append(f"hit-rate claim needs >={MIN_N_PER_BIN} resolved per bin")
-        if not _count(claim.get("days"), MIN_DAYS):
-            v.append(f"hit-rate claim needs >={MIN_DAYS} days")
+        if not _count(claim.get("days"), MIN_HIT_RATE_DAYS):
+            v.append(f"hit-rate claim needs >={MIN_HIT_RATE_DAYS} days")
         if not _ci_ok(claim.get("ci")):
             v.append("hit-rate claim needs a finite ordered confidence interval")
     elif kind == "clv":
