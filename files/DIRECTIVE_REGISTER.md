@@ -208,3 +208,30 @@ book_slips_api (drop reason `gg_no_banned`).
 - GG-No banned like Under, only GG-Yes whitelisted (section above).
 - Dated record: `docs/audit-reconciliation-2026-12-16.md`. The
   daily-runs rules copy syncs from it after merge, with the code.
+
+## Lottery sanity fence, Option A (Peter, 17 Dec 2026 09:49 WAT)
+
+- The Lottery admits only odds 1.10 to 2.50, confidence at
+  least 50 percent, story aligned or aligned fall-through (the
+  one story_gate definition), and push-corrected lb_ev at
+  least -0.35. The 40-leg quota is a ceiling: the ticket ships
+  short, never pads, and the face label stays. This supersedes
+  every "fill to exactly 40 from the eligible pool" and
+  "Lottery-only below the clean floor, unconditionally" reading.
+- Bind drift fence, every slip: bound versus analysed odds
+  differing by more than 25 percent either way drops the leg
+  with backfill, unless the edge re-evaluated at the bound
+  price passes the slip gate. The reason is recorded in the
+  drop record and drop_summary (bind_drift, with analysed and
+  bound odds and drift percent).
+- Coherence quarantine at slip admission: confidence versus
+  the recorded de-vigged implied probability differing by more
+  than 25 points quarantines the leg; it never books that day
+  on any slip, recorded as coherence_quarantine. The
+  already-booked Overnight record is the one exception, as
+  with the clean gate.
+- Boundaries admit exactly: 1.10, 2.50, 50 percent, -0.35,
+  25 percent drift, 25-point coherence. One seam:
+  leg_parity.slip_admission_ok and bound_admission_reason,
+  enforced at pool admission, backfill, the post-backfill
+  gate, both bookers and the shipped audit.
