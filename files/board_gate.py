@@ -54,6 +54,7 @@ as an error, not value. See the PR description for sources.
 import copy
 import json
 import os
+from datetime import datetime, timedelta, timezone
 try:
     import story_gate
 except ImportError:
@@ -611,6 +612,34 @@ def reconcile_reasons(v):
     if not isinstance(fams, dict):
         return
     shipped = v.get("verdict") == "SELECTION"
+    if shipped and not v.get("market_family"):
+        # 17 Dec 2026 early board: the driver shipped
+        # market_family=None with the selected flag only in
+        # evaluated_families. Keying on market_family alone cleared
+        # every flag, then a later derivation stamped
+        # asian_handicap with no candidate line recorded and
+        # an-checklist FAILed. The single selected family IS the
+        # shipped family record: stamp it, never clear it.
+        flagged = [fam for fam, rec in fams.items()
+                   if isinstance(rec, dict) and rec.get("selected")]
+        if len(flagged) == 1:
+            v["market_family"] = flagged[0]
+    if shipped and v.get("market_family") in fams:
+        # Record the shipped line as the family's candidate line
+        # when none was recorded (copied from the shipped fields
+        # only, never invented), so candidate coverage can prove
+        # the selected family carries a concrete line.
+        rec = fams[v["market_family"]]
+        if isinstance(rec, dict) and not rec.get("best_line"):
+            rec["best_line"] = {
+                "market": v.get("market"),
+                "outcome": v.get("outcome"),
+                "specifier": v.get("specifier") or "",
+                "odds": v.get("odds"),
+                "confidence": v.get("confidence"),
+                "raw_prob": v.get("raw_prob"),
+                "combined_score": v.get("combined_score"),
+            }
     for fam, rec in fams.items():
         if not isinstance(rec, dict):
             continue
@@ -891,6 +920,21 @@ def _is_srl(v):
         or (v.get("away") or "").endswith("Srl")
 
 
+def _kickoff_passed(v, now=None):
+    """True when kickoff_wat parses and is not in the future."""
+    raw = v.get("kickoff_wat")
+    if not raw:
+        return False
+    try:
+        kickoff = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return False
+    if kickoff.tzinfo is None:
+        kickoff = kickoff.replace(
+            tzinfo=timezone(timedelta(hours=1)))  # WAT
+    return kickoff <= (now or datetime.now(timezone.utc))
+
+
 def _no_market_or_data(v, cand_record=None):
     """F-348 exceptions: only no markets / no data / kicked / SRL
     may remain NO_BET. Thin data is data (labelled, slip-ineligible);
@@ -899,11 +943,18 @@ def _no_market_or_data(v, cand_record=None):
         return "srl"
     if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
         return "kicked_off"
-    if v.get("no_bet_reason_code") == "no_markets":
+    if v.get("no_bet_reason_code") == "no_markets" and (
+            (isinstance(v.get("no_markets_proof"), dict)
+             and v["no_markets_proof"].get("checked_at"))
+            or markets_offered(v) == 0):
         # A fresh odds check proved the shipped market and every
-        # replacement gone (refresh mark_gone). Resurrecting from
+        # replacement gone (refresh mark_gone, proof stamped), or
+        # the packet offers no markets at all. Resurrecting from
         # stale best_lines loops refresh/regate forever with
         # needs_odds_refresh pending (15 Dec Barrow/Salisbury).
+        # An unproved no_markets on a fixture that offers markets
+        # is not truthful (17 Dec Palmeiras: 10 markets offered,
+        # R21 FAIL) and falls through to the checks below.
         return "no_markets"
     # D-42 hard gate (15 Dec): a thin non-senior fixture stays
     # NO_BET. F-348 every-fixture assignment must not resurrect it
@@ -915,11 +966,26 @@ def _no_market_or_data(v, cand_record=None):
     if _code.startswith("d42") or (
             (v.get("level") or "Senior") != "Senior" and _thin):
         return "nonsenior_thin"
+    if _kickoff_passed(v):
+        # Kickoff already passed at gate time: kicked_off is the
+        # truthful exception (17 Dec Palmeiras kicked off 00:30
+        # WAT, main gate ran after; early nonsenior_thin no longer
+        # applied once published Data rose 35 -> 65).
+        return "kicked_off"
     if not v.get("market") and not (
             isinstance(cand_record, dict)
             and (cand_record.get("cands") or cand_record.get("candidates"))) \
             and not _best_line_candidates(v):
-        return "no_markets"
+        # No assignable candidate recorded. That is no_markets
+        # only when the packet offers none; markets offered with
+        # no candidate is a loud assignment gap (None), never a
+        # false no_markets the validator cross-check refutes.
+        if markets_offered(v) == 0:
+            return "no_markets"
+        if data_score(v) is None and \
+                _num(v.get("story_data_100")) is None:
+            return "no_data"
+        return None
     if data_score(v) is None and _num(v.get("story_data_100")) is None:
         return "no_data"
     return None
@@ -941,7 +1007,10 @@ def _cplus_no_bet_code(v, cand_record, gate_code):
     (markets + data present: the fixture must carry a labelled
     selection, so an invalid code stays loud for the validator
     instead of being papered over with a false exception)."""
-    if gate_code in CPLUS_NO_BET_CODES:
+    if gate_code in CPLUS_NO_BET_CODES and not (
+            gate_code == "no_markets" and markets_offered(v) > 0
+            and not (isinstance(v.get("no_markets_proof"), dict)
+                     and v["no_markets_proof"].get("checked_at"))):
         return gate_code
     exc = _no_market_or_data(v, cand_record)
     if exc is None:
@@ -1932,6 +2001,20 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 if _gate_code:
                     v["gated_reason_code"] = _gate_code
                 v["no_bet_reason_code"] = _exc_code
+                # Bucket and reason text name the shipped code,
+                # never the superseded gate cause (17 Dec: bucket
+                # and text said nonsenior_thin, code said
+                # no_markets, neither matched the other).
+                if _exc_code in BUCKETS:
+                    v["no_bet_bucket"] = _exc_code
+                _reason = v.get("no_bet_reason") or ""
+                for _old in (_gate_code, "nonsenior_thin"):
+                    if _old and _reason.startswith(
+                            "No bet (%s):" % _old):
+                        v["no_bet_reason"] = (
+                            "No bet (%s):" % _exc_code
+                            + _reason[len("No bet (%s):" % _old):])
+                        break
             if v.get("market") is not None \
                     or v.get("confidence") is not None:
                 _strip_pick(v)
