@@ -171,7 +171,7 @@ const milestoneSeed = () => [
   ['core-beta', 'Core beta: board, chat, conversion, payments', 'beta-phase-1', 'in-progress', 'Ship core first. Beta phase 1 runs one month.'],
   ['audio', 'Audio features', 'beta-phase-2', 'deferred', 'Deferred by beta cut list, Decision 51.'],
   ['community', 'Community', 'beta-phase-2', 'deferred', 'Deferred by beta cut list, Decision 51.'],
-  ['live-scores', 'Live scores and ticket tracking', 'beta-phase-2', 'deferred', 'Deferred by beta cut list. Feed licence check first.'],
+  ['live-scores', 'Live scores and ticket tracking', 'beta-phase-1', 'in-progress', 'Day one by AI search, decided 17 Dec 2026. Honest label on every result: AI search, not a licensed live feed.'],
   ['direct-x', 'Direct X posting', 'beta-phase-2', 'deferred', 'Deferred by beta cut list, Decision 51.'],
   ['strategy-search', 'Heavy strategy search', 'beta-phase-2', 'deferred', 'Deferred by beta cut list. Charged from research balance when live.'],
   ['hetzner-launch', 'Hetzner launch via Coolify', 'launch', 'planned', 'Muse operator manages VPS. Domain and server purchase pending.'],
