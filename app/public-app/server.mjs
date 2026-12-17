@@ -29,6 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
+import { mergeSlips, splitSlip } from './slip-tools.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
@@ -733,6 +734,22 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           'content-disposition': 'attachment; filename="defter-share-card.png"',
           'cache-control': 'no-store', 'content-length': png.length });
         return res.end(png);
+      }
+      // CP-09 and CP-10: merge and split supplied legs. Stateless,
+      // no account, nothing stored, no bookmaker call, no code minted.
+      if (path === '/api/slip/merge' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['slips']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = mergeSlips(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/slip/split' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['code', 'legs', 'mode', 'parts', 'targetOdds']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = splitSlip(body);
+        return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
       // CP-15 and CP-16: supported list with per route flags and

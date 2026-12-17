@@ -113,6 +113,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/convert/guest', 'public', 'Guest conversion cap for today, no sign up (CP-02)'],
   ['POST', '/api/convert/guest', 'public', 'One free guest conversion a day, no sign up (CP-02)'],
   ['POST', '/api/share-card', 'public', 'Shareable slip PNG, code and odds as supplied, not verified (CP-04)'],
+  ['POST', '/api/slip/merge', 'public', 'Merge supplied slips, duplicates and conflicts listed, no code minted (CP-09)'],
+  ['POST', '/api/slip/split', 'public', 'Split a supplied slip by count or target odds, no code minted (CP-10)'],
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],

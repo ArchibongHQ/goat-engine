@@ -41,6 +41,16 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <textarea id="shareLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"Over/Under","selection":"Over 2.5","odds":1.85}]'></textarea>
 <button onclick="makeShareCard()">Make share card</button>
 <pre id="shareOut"></pre><img id="shareImg" alt="Your share card preview" style="max-width:100%;display:none"></div>
+<div class="card"><h3>Merge or split a slip</h3>
+<p><small>Merge 2 to 5 slips and duplicates come out, with conflicts named. Or split one slip into balanced parts, or parts that each reach a target odds. Legs and odds are as supplied by you and are not verified here. No booking code is minted here. 18+</small></p>
+<textarea id="mergeSlips" rows="3" placeholder='Slips as JSON: [{"code":"ABC123","legs":[{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]}]'></textarea>
+<button onclick="mergeSlipTool()">Merge slips</button>
+<textarea id="splitLegs" rows="3" placeholder='One slip legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]'></textarea>
+<label>Split by <select id="splitMode"><option value="count">Equal count</option><option value="target-odds">Target odds</option></select></label>
+<input id="splitParts" type="number" min="2" max="20" value="2" placeholder="Parts, for equal count">
+<input id="splitTarget" type="number" min="1.01" step="0.1" placeholder="Target odds, for target odds split">
+<button onclick="splitSlipTool()">Split slip</button>
+<pre id="slipToolOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -307,6 +317,20 @@ const img=$('shareImg');img.src=URL.createObjectURL(blob);img.style.display='blo
 if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Shared slip'});$('shareOut').textContent='Share card sent. Code and odds as supplied, not verified here.';return}catch(e){if(e.name==='AbortError'){$('shareOut').textContent='Sharing cancelled. Your card is below.';return}}}
 const a=document.createElement('a');a.href=img.src;a.download='defter-share-card.png';a.click();
 $('shareOut').textContent='Share card downloaded. Send it on WhatsApp. Code and odds as supplied, not verified here.'}
+async function mergeSlipTool(){let slips;try{slips=JSON.parse($('mergeSlips').value)}catch(e){$('slipToolOut').textContent='Slips must be valid JSON';return}
+const r=await api('/api/slip/merge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({slips})});
+const b=r.body;
+$('slipToolOut').textContent=b.ok?['Merged '+b.legCount+' legs at '+b.totalOdds+' total odds. Duplicates removed: '+b.duplicatesRemoved+'.',
+...b.legs.map((l,i)=>(i+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds),
+...b.skipped.map(s=>'Skipped from slip '+(s.fromSlip+1)+': '+s.leg.game+' '+s.leg.selection+' ('+s.reason+'). '+s.note),
+b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the slips, games and odds.')}
+async function splitSlipTool(){let legs;try{legs=JSON.parse($('splitLegs').value)}catch(e){$('slipToolOut').textContent='Legs must be valid JSON';return}
+const mode=$('splitMode').value;
+const payload=mode==='count'?{legs,mode,parts:Number($('splitParts').value)}:{legs,mode,targetOdds:Number($('splitTarget').value)};
+const r=await api('/api/slip/split',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+const b=r.body;
+$('slipToolOut').textContent=b.ok?[...b.parts.flatMap((p,i)=>['Part '+(i+1)+': '+p.legCount+' legs at '+p.totalOdds+' total odds'+(p.targetOdds?' (target '+p.targetOdds+': '+(p.targetMet?'met':'not met')+')':''),
+...p.legs.map((l,j)=>(j+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds)]),b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, parts and target odds.')}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

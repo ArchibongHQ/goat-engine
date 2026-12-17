@@ -150,6 +150,15 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   bookmaker call. Code and odds are as supplied and labelled not
   verified on the card. The home page form shares the file where
   the browser supports it and downloads it where it does not.
+- Merge and split (CP-09, CP-10): `POST /api/slip/merge` merges
+  2 to 5 supplied slips, removes duplicates, lists conflicts and
+  anything skipped with a reason, and caps the result at 50 legs.
+  `POST /api/slip/split` splits one supplied slip into balanced
+  parts by count, or by target odds with each part marked met or
+  not. Stateless, no account, nothing stored, no bookmaker call.
+  Legs and odds are as supplied and labelled not verified, and no
+  booking code is minted, so code stays null until a live route
+  proves it. The home page card runs both tools.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus
