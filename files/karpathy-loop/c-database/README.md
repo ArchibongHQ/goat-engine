@@ -9,12 +9,17 @@ SQLite (stdlib, zero dependencies). DuckDB is NOT installed on this machine
 installed, per the brief.
 
 ## Files
-- `schema.sql` — versioned schema (v1, `schema_migrations`), 18 tables +
+- `schema.sql` — versioned schema (v1, `schema_migrations`), 19 tables (incl. `loader_state`) +
   price_basis trigger + `v_replayable_matches` / `v_price_replay_blocked` /
   `v_pick_clv_coverage` views.
 - `load_goat_history.py` — THE loader. One idempotent script, canonical
-  paths only. Re-run any time (re-runs delete + reload each slice; counts
-  identical except append-only `ingest_log`).
+  paths only. Since 17 Dec 2026 it is incremental: each section (run
+  day, backfill date, external source) commits with an input
+  fingerprint in `loader_state` and skips while unchanged, so a killed
+  run resumes where it stopped. Counts stay identical except the
+  append-only `ingest_log`. `GOAT_LOADER_FULL=1` forces a full reload,
+  which is also the remedy if rows are damaged while `loader_state`
+  survives, or a big input was edited with size and mtime preserved.
 - `test_loader.py` — own small tests (stdlib unittest). Run: `python3 test_loader.py`.
   NOTE: the idempotency test re-runs the full loader (~minutes). Do NOT run
   the 2,503-test suite — that is Slice D's serialized job.
@@ -26,7 +31,7 @@ installed, per the brief.
 
 ## How to re-run
 ```
-python3 load_goat_history.py          # full reload, idempotent
+python3 -u load_goat_history.py       # incremental, idempotent, resumable
 python3 test_loader.py                # own tests (incl. a full re-run)
 ```
 
