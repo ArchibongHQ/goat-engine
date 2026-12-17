@@ -123,6 +123,7 @@ const SCREENS = [
   ['abuse', 'Abuse rules', '/api/abuse-rules'],
   ['harm', 'Harm controls', '/api/harm'],
   ['announcements', 'Announcements', '/api/announcements'],
+  ['milestones', 'Milestone releases', '/api/milestones'],
   ['stepup', 'Step-up MFA', '/api/auth/me'],
 ];
 const SUBS = {
@@ -142,6 +143,7 @@ const SUBS = {
   abuse: 'Threshold, action and owner per rule. Applying a rule needs the threshold met, a reason and an audit entry.',
   harm: 'Lower-variance first, Lottery tap gate, cooling-off. A self-exclusion cannot be reversed early by anyone.',
   announcements: 'Community announcements are read-only. Only admin publishes, with step-up and a reason. Replies are disabled.',
+  milestones: '360 view of every planned release. Deferred beta items stay listed so nothing is forgotten. Add new feature plans here. Every edit needs a reason and writes audit.',
   stepup: 'Privileged actions need a step-up confirmation inside 5 minutes. Local placeholder now, real MFA at deploy.',
 };
 let token = sessionStorage.getItem('adminToken') || '';
@@ -275,6 +277,18 @@ const RENDER = {
       '<button class="act" data-ann-publish="1">Publish read-only</button></div>' +
       table(['Title', 'Text', 'Published', 'Replies'], d.announcements.map((a) => [esc(a.title), esc(a.text), esc(a.publishedAt), a.repliesEnabled ? 'enabled' : badge('disabled, read-only', 'ok')]));
   },
+  milestones(d) {
+    const phases = d.phases.map((ph) => '<option value="' + esc(ph) + '">' + esc(ph) + '</option>').join('');
+    return '<p class="sub">' + esc(d.note) + '</p>' +
+      '<div class="bar" style="border:1px solid var(--line);border-radius:12px;margin-bottom:18px">' +
+      '<input id="msTitle" placeholder="New feature plan" style="flex:2;min-width:220px">' +
+      '<select id="msPhase">' + phases + '</select>' +
+      '<input id="msNotes" placeholder="Notes" style="flex:2;min-width:200px">' +
+      '<button class="act" data-ms-add="1">Add milestone</button></div>' +
+      d.phases.map((ph) => '<h3>' + esc(ph) + '</h3>' + table(['Milestone', 'Status', 'Owner', 'Notes', 'Actions'],
+        d.milestones.filter((m) => m.phase === ph).map((m) => [esc(m.title), badge(m.status, m.status === 'done' ? 'ok' : m.status === 'blocked' ? 'bad' : ''), esc(m.owner), esc(m.notes),
+          '<button class="act ghost" data-ms-edit="' + esc(m.id) + '" data-ms-status="' + esc(m.status) + '">Advance status</button>']))).join('');
+  },
   stepup(d) {
     return table(['Account', 'Role', 'Stepped up', 'Window'], [[esc(d.account.id), esc(d.account.role),
       d.steppedUp ? badge('yes', 'ok') : badge('no', 'bad'), '5 minutes from step-up']]) +
@@ -319,6 +333,8 @@ document.addEventListener('click', (ev) => {
   else if (b.dataset.entExtend) act(() => post('/api/entitlements/' + encodeURIComponent(b.dataset.entExtend) + '/extend', { days: 1 }), 'Entitlement extended by 1 day.', 'entitlements');
   else if (b.dataset.payRefund) act(() => post('/api/payments/' + encodeURIComponent(b.dataset.payRefund) + '/refund', {}), 'Refund recorded locally. No money moved.', 'payments');
   else if (b.dataset.exclReverse) act(() => post('/api/harm/self-exclusions/' + encodeURIComponent(b.dataset.exclReverse) + '/reverse', {}), 'Self-exclusion reversed.', 'harm');
+  else if (b.dataset.msAdd) act(() => post('/api/milestones', { title: $('#msTitle').value, phase: $('#msPhase').value, notes: $('#msNotes').value }), 'Milestone added.', 'milestones');
+  else if (b.dataset.msEdit) { const order = ['planned', 'in-progress', 'done']; const next = order[Math.min(order.indexOf(b.dataset.msStatus) + 1, 2)] || 'planned'; act(() => post('/api/milestones/' + encodeURIComponent(b.dataset.msEdit), { status: next }), 'Milestone updated.', 'milestones'); }
   else if (b.dataset.annPublish) act(() => post('/api/announcements', { title: $('#annTitle').value, text: $('#annText').value }), 'Announcement published read-only.', 'announcements');
   else if (b.dataset.userSuspend) act(() => post('/api/users/' + encodeURIComponent(b.dataset.userSuspend) + '/suspend', { suspended: true }), 'User suspended.', 'users');
 });

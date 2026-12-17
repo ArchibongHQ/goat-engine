@@ -126,6 +126,9 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/abuse-rules', minRole: 'viewer' },
   { method: 'GET', path: '/api/harm', minRole: 'viewer' },
   { method: 'GET', path: '/api/announcements', minRole: 'viewer' },
+  { method: 'GET', path: '/api/milestones', minRole: 'viewer' },
+  { method: 'POST', path: '/api/milestones', minRole: 'operator' },
+  { method: 'POST', path: '/api/milestones/:id', minRole: 'operator' },
   { method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator' },
   { method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', stepUp: true },
@@ -157,6 +160,26 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true },
 ].map((r) => Object.freeze(r)));
+
+
+// Decision 51 edit, 17 Dec 2026: milestone releases give a 360 view of
+// every planned release so deferred work is never forgotten. Editable in
+// admin. Seeded from the beta cut list and roadmap phases.
+export const MILESTONE_PHASES = Object.freeze(['beta-phase-1', 'beta-phase-2', 'launch', 'later']);
+export const MILESTONE_STATUSES = Object.freeze(['planned', 'in-progress', 'blocked', 'done', 'deferred']);
+const milestoneSeed = () => [
+  ['core-beta', 'Core beta: board, chat, conversion, payments', 'beta-phase-1', 'in-progress', 'Ship core first. Beta phase 1 runs one month.'],
+  ['audio', 'Audio features', 'beta-phase-2', 'deferred', 'Deferred by beta cut list, Decision 51.'],
+  ['community', 'Community', 'beta-phase-2', 'deferred', 'Deferred by beta cut list, Decision 51.'],
+  ['live-scores', 'Live scores and ticket tracking', 'beta-phase-2', 'deferred', 'Deferred by beta cut list. Feed licence check first.'],
+  ['direct-x', 'Direct X posting', 'beta-phase-2', 'deferred', 'Deferred by beta cut list, Decision 51.'],
+  ['strategy-search', 'Heavy strategy search', 'beta-phase-2', 'deferred', 'Deferred by beta cut list. Charged from research balance when live.'],
+  ['hetzner-launch', 'Hetzner launch via Coolify', 'launch', 'planned', 'Muse operator manages VPS. Domain and server purchase pending.'],
+  ['intercom', 'Intercom support with human in loop', 'launch', 'planned', 'Operator drafts, owner sends. Top tier instant.'],
+  ['conversion-expansion', 'Conversion expansion toward 19 then 61 bookmakers', 'later', 'planned', 'Proven wording stays 8 plus Betway by link until routes tested.'],
+  ['crypto', 'Crypto payments Phase 2b', 'later', 'planned', 'After NGN rail proves. Written vendor terms first.'],
+  ['basketball', 'Basketball', 'later', 'planned', 'Only after football closing-line value positive 30 scored days.'],
+].map(([id, title, phase, status, notes]) => ({ id, title, phase, status, notes, owner: 'unassigned-local', seededLocal: true }));
 
 const VENDORS = [
   ['Clerk', 'Admin and user auth, roles', 'CLERK_SECRET_KEY'],
@@ -208,6 +231,7 @@ export function createState(seed = {}) {
     codeHubQueue: list('codeHubQueue'),
     supportQueue: list('supportQueue'),
     announcements: list('announcements'),
+    milestones: Array.isArray(seed.milestones) ? structuredClone(seed.milestones) : milestoneSeed(),
     consentRecords: list('consentRecords'),
     selfExclusions: list('selfExclusions'),
     costFeed: Array.isArray(seed.costFeed) ? structuredClone(seed.costFeed) : [],
@@ -321,6 +345,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     killSwitchesEngaged: [...state.killSwitches.values()].filter(Boolean).length,
     auditEntries: auditLog.entries().length,
     announcements: state.announcements.length,
+    milestones: state.milestones.length,
     consentRecords: state.consentRecords.length,
     selfExclusionsActive: state.selfExclusions.filter((x) => x.status === 'active').length,
     abuseRules: state.abuseRules.length,
@@ -568,6 +593,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         });
       }
 
+      if (path === '/api/milestones' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        return json(res, 200, {
+          ok: true, milestones: state.milestones, phases: MILESTONE_PHASES, statuses: MILESTONE_STATUSES,
+          note: '360 view of planned releases. Deferred beta items stay here so nothing is forgotten. Operators can add and edit plans; every change needs a reason and writes audit.',
+        });
+      }
       // Local placeholder queue items, so moderation flows can be exercised
       // before real records exist. Clearly labelled, never a real user,
       // win or payment.
@@ -600,6 +632,35 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const reason = writtenReason(body.reason);
 
+        if (seg[1] === 'milestones' && !seg[2]) {
+          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          const title = String(body.title ?? '').trim().slice(0, 160);
+          if (!title) return fail(res, 422, 'title_required');
+          if (!MILESTONE_PHASES.includes(body.phase)) return fail(res, 422, 'unknown_phase', { phases: MILESTONE_PHASES });
+          const status = body.status ?? 'planned';
+          if (!MILESTONE_STATUSES.includes(status)) return fail(res, 422, 'unknown_status', { statuses: MILESTONE_STATUSES });
+          const milestone = { id: `milestone-${++state.seq}`, title, phase: body.phase, status,
+            notes: String(body.notes ?? '').trim().slice(0, 500), owner: String(body.owner ?? 'unassigned-local').trim().slice(0, 80) || 'unassigned-local',
+            createdAt: now().toISOString(), updatedAt: now().toISOString() };
+          state.milestones.push(milestone);
+          const entry = audit(session, 'milestone.create', milestone.id, reason, { title, phase: milestone.phase, status });
+          return json(res, 201, { ok: true, milestone, auditId: entry.id });
+        }
+        if (seg[1] === 'milestones' && seg[2]) {
+          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          const milestone = find('milestones', seg[2]); if (!milestone) return fail(res, 404, 'milestone_not_found');
+          if (body.phase !== undefined && !MILESTONE_PHASES.includes(body.phase)) return fail(res, 422, 'unknown_phase', { phases: MILESTONE_PHASES });
+          if (body.status !== undefined && !MILESTONE_STATUSES.includes(body.status)) return fail(res, 422, 'unknown_status', { statuses: MILESTONE_STATUSES });
+          const before = { ...milestone };
+          if (body.title !== undefined) milestone.title = String(body.title).trim().slice(0, 160) || milestone.title;
+          if (body.phase !== undefined) milestone.phase = body.phase;
+          if (body.status !== undefined) milestone.status = body.status;
+          if (body.notes !== undefined) milestone.notes = String(body.notes).trim().slice(0, 500);
+          if (body.owner !== undefined) milestone.owner = String(body.owner).trim().slice(0, 80) || milestone.owner;
+          milestone.updatedAt = now().toISOString();
+          const entry = audit(session, 'milestone.update', milestone.id, reason, { before: { phase: before.phase, status: before.status }, after: { phase: milestone.phase, status: milestone.status } });
+          return json(res, 200, { ok: true, milestone, auditId: entry.id });
+        }
         if (seg[1] === 'kill-switches' && seg[2]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           if (!state.killSwitches.has(seg[2])) return fail(res, 404, 'unknown_switch');
