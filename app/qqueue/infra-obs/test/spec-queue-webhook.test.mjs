@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateHostSpec, validateCiImages, previewName, previewExpired, checkSupplyChain, checkEdgeChecklist, betaBlockers, HOST_SPEC } from "../src/spec.mjs";
 import { JobQueue, drain } from "../src/queue.mjs";
-import { makeWebhookHandler } from "../src/telegram-webhook.mjs";
+import { makeWebhookHandler, fanOutPlan } from "../src/telegram-webhook.mjs";
 import { tierView, buildReadModelRows } from "../src/read-models.mjs";
 
 test("Q64 host spec valid and WAT, inbound ports closed", () => {
@@ -132,4 +132,46 @@ test("Q68 queue: bad limits and a reused key for another type are refused", () =
   assert.throws(() => q.enqueue("charge", {}, { idempotencyKey: "k1" }), /idempotency key/);
   assert.throws(() => q.enqueue("send", {}, { runAt: Number.NaN }), /runAt/);
   return assert.rejects(() => drain(q, {}, { maxJobs: Number.NaN }), /maxJobs/);
+});
+
+test("Q67 webhook: a failed enqueue does not burn the update_id", () => {
+  const q = new JobQueue();
+  let failOnce = true;
+  const flaky = {
+    enqueue(...args) {
+      if (failOnce) { failOnce = false; throw new Error("queue unavailable"); }
+      return q.enqueue(...args);
+    },
+  };
+  const handle = makeWebhookHandler({ queue: flaky, expectedSecret: "test-secret" });
+  const headers = { "x-telegram-bot-api-secret-token": "test-secret" };
+  assert.throws(() => handle({ headers, body: { update_id: 9 } }), /queue unavailable/);
+  // Telegram retries the same update. It must land, not read as a duplicate.
+  assert.equal(handle({ headers, body: { update_id: 9 } }).action, "enqueued");
+  assert.equal(handle({ headers, body: { update_id: 9 } }).action, "duplicate-ignored");
+  assert.equal(q.stats().pending, 1);
+});
+
+test("Q67 webhook: secret header name is case-insensitive, bad config refused", () => {
+  const q = new JobQueue();
+  const handle = makeWebhookHandler({ queue: q, expectedSecret: "test-secret" });
+  const mixed = { "X-Telegram-Bot-Api-Secret-Token": "test-secret" };
+  assert.equal(handle({ headers: mixed, body: { update_id: 3 } }).action, "enqueued");
+  assert.equal(handle({ headers: mixed, body: { update_id: 0 } }).status, 400);
+  assert.equal(handle({ headers: mixed, body: { update_id: -4 } }).status, 400);
+  assert.throws(() => makeWebhookHandler({ queue: q, expectedSecret: 42 }), /secret/);
+  assert.throws(() => makeWebhookHandler({ queue: q, expectedSecret: "test-secret", maxSeen: 0 }), /maxSeen/);
+  assert.throws(() => makeWebhookHandler({ queue: q, expectedSecret: "test-secret", maxSeen: Number.NaN }), /maxSeen/);
+});
+
+test("Q67 fan-out plan refuses bounds that would burst or never send", () => {
+  assert.throws(() => fanOutPlan(-1), /recipientCount/);
+  assert.throws(() => fanOutPlan(2.5), /recipientCount/);
+  assert.throws(() => fanOutPlan(10, { perSecond: 0 }), /perSecond/);
+  assert.throws(() => fanOutPlan(10, { perSecond: Number.NaN }), /perSecond/);
+  assert.throws(() => fanOutPlan(10, { jitterMs: -1 }), /jitterMs/);
+  const plan = fanOutPlan(60, { perSecond: 25, jitterMs: 250, seed: 7 });
+  assert.equal(plan.length, 60);
+  assert.ok(plan.every((p) => Number.isFinite(p.sendAtMs) && p.sendAtMs >= 0));
+  assert.ok(Math.max(...plan.map((p) => p.sendAtMs)) < 3250, "60 at 25/s plus jitter stays inside 3.25s");
 });

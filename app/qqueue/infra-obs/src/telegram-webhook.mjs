@@ -24,6 +24,16 @@ export function botGate({ killSwitchOn, webHealthy }) {
 
 // Fan-out plan with jitter so a broadcast spreads instead of bursting.
 export function fanOutPlan(recipientCount, { perSecond = 25, jitterMs = 250, seed = 1 } = {}) {
+  if (!Number.isInteger(recipientCount) || recipientCount < 0) {
+    throw new Error("recipientCount must be an integer, 0 or more");
+  }
+  if (!Number.isFinite(perSecond) || perSecond <= 0) {
+    throw new Error("perSecond must be a finite number above 0");
+  }
+  if (!Number.isFinite(jitterMs) || jitterMs < 0) {
+    throw new Error("jitterMs must be a finite number, 0 or more");
+  }
+  if (!Number.isFinite(seed)) throw new Error("seed must be a finite number");
   let s = seed;
   const rand = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
   return Array.from({ length: recipientCount }, (_, i) => ({
@@ -34,22 +44,35 @@ export function fanOutPlan(recipientCount, { perSecond = 25, jitterMs = 250, see
 
 export function makeWebhookHandler({ queue, expectedSecret, seen = new Set(), maxSeen = 10000 }) {
   if (!queue) throw new Error("queue required");
-  if (!expectedSecret || expectedSecret === "PLACEHOLDER") {
+  if (typeof expectedSecret !== "string" || !expectedSecret || expectedSecret === "PLACEHOLDER") {
     throw new Error("webhook secret is a placeholder; set it via Secure Vault before enabling");
   }
+  if (!Number.isInteger(maxSeen) || maxSeen < 1) {
+    throw new Error("maxSeen must be a positive integer");
+  }
   return function handleWebhook({ headers = {}, body }) {
-    const given = headers[WEBHOOK_PLACEHOLDER.secretHeader];
+    // Header names are case-insensitive; not every framework lowercases them.
+    const givenKey = Object.keys(headers ?? {}).find(
+      (k) => k.toLowerCase() === WEBHOOK_PLACEHOLDER.secretHeader,
+    );
+    const given = givenKey ? headers[givenKey] : undefined;
     if (!given || !timingSafeEqual(String(given), expectedSecret)) {
       return { status: 401, action: "rejected-bad-secret" };
     }
     const updateId = body?.update_id;
-    if (!Number.isInteger(updateId)) return { status: 400, action: "rejected-no-update-id" };
+    if (!Number.isInteger(updateId) || updateId < 1) {
+      return { status: 400, action: "rejected-no-update-id" };
+    }
     if (seen.has(updateId)) return { status: 200, action: "duplicate-ignored", updateId };
-    seen.add(updateId);
-    if (seen.size > maxSeen) seen.delete(seen.values().next().value); // bounded memory
+    // Enqueue first, mark seen after. Marking first would burn the
+    // update_id when the queue throws, and the Telegram retry of the
+    // same update would then read as a duplicate and be lost. The
+    // queue idempotency key still dedupes if seen was evicted.
     const { job, duplicate } = queue.enqueue("telegram-update", body, {
       idempotencyKey: `telegram-update-${updateId}`,
     });
+    seen.add(updateId);
+    while (seen.size > maxSeen) seen.delete(seen.values().next().value); // bounded memory
     return { status: 200, action: duplicate ? "duplicate-ignored" : "enqueued", updateId, jobId: job.id };
   };
 }
