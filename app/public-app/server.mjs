@@ -35,10 +35,22 @@ export const PRICES = Object.freeze({
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
+// One tier source for /api/tiers and /pricing, so the page can never
+// drift from the API prices.
+const tiersPayload = () => Object.keys(TIERS).map((t) => ({ ...getTierPolicy(t), prices: PRICES[t] }));
+const pricingPage = () => {
+  const sections = tiersPayload().map((tier) => {
+    const items = tier.prices.map((p) => `<li>NGN ${p.naira} for ${p.days} day${p.days === 1 ? '' : 's'}</li>`).join('');
+    return `<section><h2>${tier.displayName}</h2><ul>${items}</ul></section>`;
+  }).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
+};
+
 export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const production = validateEnv(env).mode === 'production';
+  const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime() });
@@ -127,7 +139,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
       }
-      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', database: db.mode, counts: db.counts() });
+      if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
@@ -236,8 +248,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (path === '/api/board/fixtures') return json(res, 200, { status: board.status, date: board.date, access: board.access, counts: board.counts, fixtures: board.fixtures });
         return json(res, 200, board);
       }
+      if (path === '/pricing') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(pricingPage());
+      }
       if (path === '/api/tiers') {
-        return json(res, 200, { tiers: Object.keys(TIERS).map((t) => ({ ...getTierPolicy(t), prices: PRICES[t] })) });
+        return json(res, 200, { tiers: tiersPayload() });
       }
       if (path === '/api/chat' && req.method === 'POST') {
         const body = await readBody(req);

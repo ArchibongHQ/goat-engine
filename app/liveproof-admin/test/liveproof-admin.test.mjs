@@ -49,7 +49,7 @@ const seed = {
 };
 
 before(async () => {
-  app = await startLiveproofAdmin({ seed, now: () => NOW });
+  app = await startLiveproofAdmin({ seed, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   base = app.base;
 });
 after(() => app.close());
@@ -206,7 +206,7 @@ test('prize fulfilment stays budget gated until the budget is approved', async (
   // Fresh instance: the shared seed has budgetApproved true so the ready
   // matrix can fulfil. Here the gate is closed and must refuse cleanly.
   const gated = await startLiveproofAdmin({
-    seed: { prizes: [{ id: 'pr-gated', status: 'pending' }] }, now: () => NOW,
+    seed: { prizes: [{ id: 'pr-gated', status: 'pending' }] }, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
   });
   try {
     const adminPlain = await login('admin', gated.base);
@@ -324,7 +324,7 @@ test('audit filter by actor, reference and action; no delete route', async () =>
 
 test('honest empty states and step-up expiry on a fresh empty instance', async () => {
   let clock = new Date('2026-12-16T01:00:00.000Z');
-  const empty = await startLiveproofAdmin({ seed: {}, now: () => clock });
+  const empty = await startLiveproofAdmin({ seed: {}, now: () => clock, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   try {
     const viewer = await login('viewer', empty.base);
     const overview = await call('/api/overview', { token: viewer, baseUrl: empty.base });
