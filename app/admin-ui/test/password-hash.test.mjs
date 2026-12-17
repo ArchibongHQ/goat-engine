@@ -70,3 +70,15 @@ test('hash and plaintext together fail closed at boot', () => {
 test('no credential at all fails closed at boot', () => {
   assert.throws(() => createApp({ env: {} }), /required/);
 });
+
+test('absurd scrypt parameters fail closed at boot, not at first login', () => {
+  const salt = Buffer.alloc(16, 1).toString('base64');
+  const hash = Buffer.alloc(32, 2).toString('base64');
+  for (const params of ['1099511627776$8$1', '16383$8$1', '16384$999$1', '16384$8$999']) {
+    assert.throws(
+      () => createApp({ env: { ADMIN_UI_LOCAL_PASSWORD_HASH: `scrypt$${params}$${salt}$${hash}` } }),
+      /malformed/,
+      params,
+    );
+  }
+});

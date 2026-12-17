@@ -43,7 +43,12 @@ function parsePasswordHash(value) {
   const [N, r, p] = parts.slice(1, 4).map(Number);
   const salt = Buffer.from(parts[4], 'base64');
   const hash = Buffer.from(parts[5], 'base64');
-  if (![N, r, p].every((n) => Number.isInteger(n) && n > 0) || salt.length < 8 || hash.length < 16) return null;
+  // Bounds keep a tampered hash from turning first login into a memory or
+  // CPU denial of service. hashLocalPassword writes N=16384, r=8, p=1.
+  const paramsOk = Number.isInteger(N) && N >= 1024 && N <= 1048576 && (N & (N - 1)) === 0
+    && Number.isInteger(r) && r >= 1 && r <= 32
+    && Number.isInteger(p) && p >= 1 && p <= 16;
+  if (!paramsOk || salt.length < 8 || salt.length > 64 || hash.length < 16 || hash.length > 64) return null;
   return { N, r, p, salt, hash };
 }
 

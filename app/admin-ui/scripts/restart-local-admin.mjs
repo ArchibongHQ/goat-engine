@@ -11,7 +11,7 @@
 //   node app/admin-ui/scripts/restart-local-admin.mjs           restart
 //   node app/admin-ui/scripts/restart-local-admin.mjs --check   report only
 import { spawn, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,10 @@ function listenerPids() {
 function isAdminProcess(pid) {
   try {
     const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
-    return cmd.includes('server.mjs');
+    if (!cmd.includes('server.mjs')) return false;
+    // Spawned with cwd adminDir and a bare server.mjs, so the working
+    // directory is the identity check, not the command line alone.
+    return readlinkSync(`/proc/${pid}/cwd`) === adminDir || cmd.includes(join(adminDir, 'server.mjs'));
   } catch { return false; }
 }
 
@@ -100,7 +103,7 @@ async function restart() {
   say(`the admin on ${BASE} (this machine only, never public).`);
   say('Use a long passphrase you keep in your password manager. Minimum 12 characters.');
   let password = await askHidden('New admin password (typing hidden): ');
-  const again = await askHidden('Type it again: ');
+  let again = await askHidden('Type it again: ');
   if (password !== again) throw new Error('The two entries did not match. Nothing was changed. Run it again.');
   if (password.length < 12) throw new Error('Too short. Use at least 12 characters. Nothing was changed.');
 
@@ -153,7 +156,7 @@ async function restart() {
       method: 'POST', headers: { authorization: `Bearer ${body.token}` },
     }).catch(() => {});
   }
-  password = '';
+  password = ''; again = '';
   say(`Proof: login page HTTP ${page}, anonymous milestones HTTP ${anon} (401 is correct),`);
   say(`your new password logs in as admin: HTTP ${login.status}, milestones with session: HTTP ${milestones}.`);
   if (page !== 200 || anon !== 401 || login.status !== 200 || milestones !== 200) {
