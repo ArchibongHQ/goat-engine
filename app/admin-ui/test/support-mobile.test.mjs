@@ -25,7 +25,7 @@ test('support queue fits 390px and 360px with no horizontal scroll or clipped st
   if (!chromePath) return t.skip('no Chromium found (set CHROME_PATH); overflow not measured');
 
   const server = createApp({
-    env: {},
+    env: { ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder' },
     seed: {
       supportQueue: [
         { id: 'seed-support-1', title: 'Seeded support thread with a deliberately long title about payment confirming', tag: 'payments', status: 'draft_prepared', draft: 'Seeded draft reply that is long enough to need wrapping on a phone screen instead of pushing the table sideways.', approvedByRole: null },
