@@ -600,6 +600,17 @@ def checklist_delivery_decision(run_dir):
     """
     if _withheld_page is None:
         return None, "withheld_page module absent; delivery refused"
+    # Rebook proof (17 Dec 2026): a rebook after the checklist ran
+    # leaves a stale fingerprint and a stale bundle commitment.
+    # Refresh both before delivery; still stale withholds.
+    try:
+        import rebook_commit
+        stale = rebook_commit.ensure_current(run_dir)
+    except Exception as e:  # noqa: BLE001 - fail closed, never send stale
+        return None, f"rebook proof refresh failed ({e}); delivery refused"
+    if stale:
+        return None, ("stale board proof after rebook: "
+                      + "; ".join(stale) + "; delivery refused")
     path = os.path.join(run_dir, "checklist.json")
     if not os.path.exists(path):
         return None, ("checklist.json absent in run folder; delivery "

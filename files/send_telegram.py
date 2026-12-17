@@ -907,6 +907,21 @@ def main(argv):
                       "module absent; delivery refused",
                       file=sys.stderr)
                 return 3
+            # Rebook proof (17 Dec 2026): refresh a stale checklist
+            # fingerprint and bundle commitment before delivery.
+            try:
+                import rebook_commit
+                stale = rebook_commit.ensure_current(run_dir)
+            except Exception as e:  # noqa: BLE001 - fail closed
+                print(f"send_telegram: WITHHELD -- rebook proof "
+                      f"refresh failed ({e}); delivery refused",
+                      file=sys.stderr)
+                return 3
+            if stale:
+                print("send_telegram: WITHHELD -- stale board proof "
+                      "after rebook: " + "; ".join(stale)
+                      + "; board not delivered", file=sys.stderr)
+                return 3
             if not os.path.exists(checklist):
                 print("send_telegram: WITHHELD -- checklist.json "
                       "absent in run folder; delivery refused until "

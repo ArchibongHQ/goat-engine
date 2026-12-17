@@ -711,13 +711,18 @@ def claims_table():
              "publishable": not claims_policy.check_claim(c)} for c in claims]
 
 
+def board_bundle(verdicts, date):
+    """The canonical bundle the ledger commits for a board date."""
+    return {"date": date, "selector": "p0_live_global_argmax_constrained_non_under",
+            "picks": [{"eventId": v.get("eventId"), "market": v.get("market"),
+                       "outcome": v.get("outcome"), "odds": v.get("odds")}
+                      for v in verdicts if v.get("verdict") == "SELECTION"]}
+
+
 def bundle_commit(verdicts, date, run_dir):
     """Commit the board bundle to the hash-chained ledger (live)."""
     import daily_bundle_ledger as ledger
-    bundle = {"date": date, "selector": "p0_live_global_argmax_constrained_non_under",
-              "picks": [{"eventId": v.get("eventId"), "market": v.get("market"),
-                         "outcome": v.get("outcome"), "odds": v.get("odds")}
-                        for v in verdicts if v.get("verdict") == "SELECTION"]}
+    bundle = board_bundle(verdicts, date)
     path = os.path.join(run_dir, "bundle_ledger.jsonl")
     env = dict(os.environ)
     env.setdefault("GOAT_BUNDLE_LEDGER", "on")
