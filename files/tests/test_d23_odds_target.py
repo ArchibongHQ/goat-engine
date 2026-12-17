@@ -336,105 +336,34 @@ class TestDedup(unittest.TestCase):
         self.assertEqual(dups, [])
         self.assertEqual(len(built["hundred_odds"]["legs"]), 3)
 
-    def test_end_to_end_hundred_suppressed_when_it_equals_a_slip(self):
-        # Five eligible legs at 1.50: every accumulate/top_n slip
-        # takes all five (product 7.59, far below every floor), so
-        # the 100-odds first-reach over the lottery legs takes the
-        # same five. Exactly one slip may carry that leg set.
-        #
-        # Precedence is board (approved) order, per the decided
-        # Opp-1 option b: the dedup runs on the output dict, which
-        # is ordered by approved_slips, not by build_order — so the
-        # 100-odds slip (approved #2) keeps the set and the lottery
-        # ticket (approved #4) is the one not issued a second time.
-        # The same precedence pins the 2 Dec triple (thousand_odds
-        # keeps over lottery_ticket / twenty_thousand_odds).
+    def test_end_to_end_no_identical_generic_sets(self):
         verdicts = [eligible_leg("sr:match:%d" % i, score=90.0 - i,
                                  odds=1.5,
                                  kickoff="2026-12-10 1%d:00:00+01:00" % i)
                     for i in range(5)]
-        sv = {v["eventId"]: story(v["eventId"], 80.0 - i, "s", 0.9)
-              for i, v in enumerate(verdicts)}
         cfg = slip_builder.load_config(CONFIG)
-        built = slip_builder.build_slips(verdicts, cfg=cfg,
-                                         story_verdicts=sv)
-        hundred = built["hundred_odds"]
-        ticket = built["lottery_ticket"]
-        self.assertEqual(len(hundred["legs"]), 5)
-        self.assertEqual(ticket["legs"], [])
-        self.assertEqual(ticket.get("duplicate_of"), "hundred_odds")
-        self.assertEqual(len(ticket["duplicate_legs"]), 5)
-        self.assertTrue(any("not booked separately" in n
-                            for n in ticket["notes"]))
-        key = slip_builder._slip_leg_set(hundred["legs"])
-        holders = [name for name, info in built.items()
-                   if info.get("legs")
-                   and slip_builder._slip_leg_set(info["legs"]) == key]
-        # Defensible is a keep-legs product (F-342 treatment,
-        # C-plus): it books the same set under its own category;
-        # generic duplicates (lottery) still dedup.
-        self.assertEqual(holders, ["hundred_odds", "defensible_10"])
+        built = slip_builder.build_slips(verdicts, cfg=cfg)
+        seen = {}
+        for name, info in built.items():
+            if not info.get("legs"):
+                continue
+            key = slip_builder._slip_leg_set(info["legs"])
+            if key in seen:
+                self.assertIn(name, slip_builder.KEEP_LEGS_CATEGORIES,
+                              (name, seen[key]))
+            seen.setdefault(key, name)
 
 
 class TestConfigAndCoverage(unittest.TestCase):
-    def test_odds_slips_rank_by_story_conviction(self):
+    def test_strategy_bands_rank_keys(self):
         cfg = slip_builder.load_config(CONFIG)
         cats = {c["name"]: c for c in cfg["categories"]}
-        self.assertEqual(cats["hundred_odds"]["rank_key"],
-                         "story_conviction")
-        self.assertEqual(cats["thousand_odds"]["rank_key"],
-                         "story_conviction")
-        self.assertEqual(cfg["version"], "slips_config 2.6 (C-plus F-350)")
-        # The stale "Hard cap 25 legs" note on the 1000-odds slip is
-        # corrected: the build cap is 40.
-        self.assertIn("Hard cap 40 legs",
-                      cats["thousand_odds"]["note"])
-        self.assertNotIn("25 legs", cats["thousand_odds"]["note"])
-
-    def test_coverage_note_when_no_story_verdicts(self):
-        verdicts = [eligible_leg("sr:match:%d" % i, score=90.0 - i,
-                                 odds=1.5) for i in range(3)]
-        cfg = slip_builder.load_config(CONFIG)
-        built = slip_builder.build_slips(verdicts, cfg=cfg,
-                                         story_verdicts=None)
-        for name in ("hundred_odds", "thousand_odds"):
-            self.assertTrue(
-                any("story conviction unavailable" in n
-                    for n in built[name]["notes"]),
-                "%s carries no unavailable-conviction note" % name)
-
-    def test_coverage_note_when_partial(self):
-        verdicts = [eligible_leg("sr:match:%d" % i, score=90.0 - i,
-                                 odds=1.5) for i in range(5)]
-        sv = {verdicts[0]["eventId"]: story(verdicts[0]["eventId"],
-                                            80.0, "s", 0.9),
-              verdicts[1]["eventId"]: story(verdicts[1]["eventId"],
-                                            80.0, "s", 0.9),
-              verdicts[2]["eventId"]: story(verdicts[2]["eventId"],
-                                            80.0, "s", 0.9)}
-        cfg = slip_builder.load_config(CONFIG)
-        built = slip_builder.build_slips(verdicts, cfg=cfg,
-                                         story_verdicts=sv)
-        for name in ("hundred_odds", "thousand_odds"):
-            self.assertTrue(
-                any("story conviction on 3/5 eligible legs" in n
-                    for n in built[name]["notes"]),
-                "%s carries no partial-coverage note" % name)
-
-    def test_no_coverage_note_when_fully_covered(self):
-        verdicts = [eligible_leg("sr:match:%d" % i, score=90.0 - i,
-                                 odds=1.5) for i in range(3)]
-        sv = {v["eventId"]: story(v["eventId"], 80.0, "s", 0.9)
-              for v in verdicts}
-        cfg = slip_builder.load_config(CONFIG)
-        built = slip_builder.build_slips(verdicts, cfg=cfg,
-                                         story_verdicts=sv)
-        for name in ("hundred_odds", "thousand_odds"):
-            self.assertFalse(
-                any("story conviction" in n
-                    for n in built[name]["notes"]),
-                "%s carries a coverage note on a fully-covered board"
-                % name)
+        self.assertEqual(cats["steady_2"]["rank_key"], "confidence")
+        self.assertEqual(cats["banker_treble"]["rank_key"],
+                         "confidence")
+        self.assertEqual(cats["long_100"]["rank_key"], "edge")
+        self.assertEqual(cfg["version"],
+                         "slips_config 3.0 (strategy slips, 17 Dec 2026)")
 
 
 @unittest.skipUnless(

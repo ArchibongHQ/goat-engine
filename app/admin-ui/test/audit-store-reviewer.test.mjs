@@ -37,17 +37,17 @@ test('reviewer: four processes appending at once still make one chain', async ()
 
 test('reviewer: ADMIN_AUDIT_LOG_PATH wires the file store; corrupt log refuses boot', async () => {
   const path = tmpFile();
-  const server = createApp({ env: { ADMIN_AUDIT_LOG_PATH: path } });
+  const server = createApp({ env: { ADMIN_AUDIT_LOG_PATH: path, ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   assert.equal(server.auditStore.kind, 'file');
   server.close();
   writeFileSync(path, '{"id":"audit-1","hash":"x","prevHash":"genesis"}\n');
-  assert.throws(() => createApp({ env: { ADMIN_AUDIT_LOG_PATH: path } }),
+  assert.throws(() => createApp({ env: { ADMIN_AUDIT_LOG_PATH: path, ADMIN_UI_LOCAL_PASSWORD: PASSWORD } }),
     /audit log corrupt/, 'boot fails closed instead of starting a fresh chain');
 });
 
 test('reviewer: tamper under a running server blocks mutations, state unchanged', async () => {
   const path = tmpFile();
-  const server = createApp({ auditStore: createFileAuditStore(path), env: {} });
+  const server = createApp({ auditStore: createFileAuditStore(path), env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (p, { method = 'GET', token, body } = {}) => {

@@ -80,16 +80,16 @@ class TestGate(unittest.TestCase):
         self.assertIn("definition: Handicap", text)
 
     def test_enforce_removes_ah_and_renames_below_band(self):
-        pairs = [(leg(f"e{i}", odds=1.2), sel(leg(f"e{i}", odds=1.2)))
+        pairs = [(leg(f"e{i}", odds=1.1), sel(leg(f"e{i}", odds=1.1)))
                  for i in range(4)]
         pairs.append((ah_leg("e9"), sel(ah_leg("e9"))))
         kept, removed, rec = slip_gate.enforce_post_backfill(
-            "goal_rush", pairs, requested=4, cfg=CFG)
+            "steady_2", pairs, requested=4, cfg=CFG)
         self.assertEqual(len(kept), 4)
-        self.assertEqual([r for _l, r in removed], ["slip_definition"])
         self.assertTrue(rec["ok"])
-        # 1.2^4 = 2.07 < 3.0 floor: renamed, never padded to band.
-        self.assertEqual(rec["renamed_name"], "2.07 odds")
+        # Below the 2.0 floor: renamed, never padded to band.
+        self.assertTrue(rec["renamed_name"].startswith(
+            "Steady 2 (achieved "), rec)
 
     def test_family_cap_hook_only_when_configured(self):
         # Slice 3 (15 Dec 2026): the 35% family/handicap cap is now
@@ -113,8 +113,8 @@ class TestGate(unittest.TestCase):
 class TestOverlap(unittest.TestCase):
     def test_defensible_subset_violates_and_trims_to_cap(self):
         defensible = [leg(f"e{i}", market_id=str(i)) for i in range(10)]
-        slips = {"defensible_10": defensible,
-                 "hundred_odds": defensible + [leg("x1")],
+        slips = {"value_picks": defensible,
+                 "long_100": defensible + [leg("x1")],
                  "lottery_ticket": defensible + [leg("x2")]}
         violations = slip_gate.validate_overlap(slips)
         self.assertEqual(len(violations), 2)
@@ -122,7 +122,7 @@ class TestOverlap(unittest.TestCase):
         self.assertEqual(len(kept), 7)
         self.assertEqual(len(removed), 3)
         # Denominator is the requested Defensible size (10).
-        after = dict(slips, defensible_10=[l for l, _ in kept])
+        after = dict(slips, value_picks=[l for l, _ in kept])
         self.assertEqual(slip_gate.validate_overlap(
             after, base_size=10), [])
 

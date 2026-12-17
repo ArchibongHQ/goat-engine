@@ -68,7 +68,9 @@ THEMED_FAMILY_EXEMPT = {
     "corners_10": {"corners", "corner_totals", "team_corners"},
     "xg_10": set(),  # xG is a data slice, not a family: no exemption
     "three_odds": {"totals", "asian_totals", "over_under"},
-    "goal_rush": {"totals", "asian_totals", "over_under"},
+    "goal_rush": {"totals", "asian_totals", "over_under",
+                  "team_totals", "btts", "goal_bounds"},
+    "clean_sheet": {"clean_sheet"},
 }
 
 _IMPLIED_RE = re.compile(
