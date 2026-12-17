@@ -436,7 +436,7 @@ class TestReplay(unittest.TestCase):
         # books empty with its shortfall named, never padded.
         # The dedup invariant is pinned on every legged slip.
         self.assertEqual(built["lottery_ticket"]["legs"], [])
-        self.assertIn("only 0 eligible leg(s)",
+        self.assertIn("empty: no eligible leg in the pool",
                       built["lottery_ticket"]["shortfall"])
         seen = {}
         for name, info in built.items():
@@ -503,7 +503,7 @@ class TestReplay(unittest.TestCase):
         # the 2 Dec replay: recorded verdicts carry no story
         # proof, so the Lottery books empty, never padded.
         self.assertEqual(built["lottery_ticket"]["legs"], [])
-        self.assertIn("only 0 eligible leg(s)",
+        self.assertIn("empty: no eligible leg in the pool",
                       built["lottery_ticket"]["shortfall"])
         # Long 100+ also books empty on this recorded board under
         # the fence-era admission rules; the dedup invariant is

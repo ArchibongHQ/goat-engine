@@ -152,11 +152,11 @@ class GoneMarketReplacementTest(unittest.TestCase):
     def test_refresh_gone_assigns_replacement_never_under(self):
         v = _gone_verdict()
         payload = {"bizCode": 10000, "data": {"markets": [
-            {"id": "10", "specifier": "", "outcomes": [
+            {"id": "10", "name": "Double Chance", "specifier": "", "outcomes": [
                 {"desc": "Home or Draw", "odds": 1.30},
                 {"desc": "Home or Away", "odds": 1.21},
                 {"desc": "Draw or Away", "odds": 1.90}]},
-            {"id": "166", "specifier": "total=6.5", "outcomes": [
+            {"id": "166", "name": "Corners Over/Under", "specifier": "total=6.5", "outcomes": [
                 {"desc": "Over 6.5", "odds": 1.90},
                 {"desc": "Under 6.5", "odds": 1.90}]},
         ]}}

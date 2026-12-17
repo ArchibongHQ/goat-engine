@@ -89,7 +89,7 @@ class SnapshotBuilderTest(unittest.TestCase):
         self.assertEqual(
             markets[("18", "total=1.5")]["outcomes"]["Over 1.5"], 2.10)
         self.assertEqual(markets[("1", "")]["outcomes"]["Home"], 2.0)
-        self.assertIn("18|total=1.5", event["snapshot_fresh_markets"])
+        self.assertIn("18|Over/Under|total=1.5", event["snapshot_fresh_markets"])
 
     def test_unfetched_fixture_keeps_base_timestamp(self):
         snapshot = refresh_mod.build_fresh_snapshot(

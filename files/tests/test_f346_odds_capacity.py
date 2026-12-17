@@ -4,7 +4,7 @@ import refresh_selection_odds as r
 def sel(**kw):
  v=dict(eventId='sr:match:1',verdict='SELECTION',market='Over/Under',outcome='Over 2.5',odds=2.0,confidence=60,raw_prob=60,implied_prob=50,value_edge=10,raw_edge=10,odds_age_hours=10,kickoff_wat='2026-12-12 18:00:00+01:00',odds_check={'book_odds':2.0},bookAs={'market_id':'18','market_name':'Over/Under','selection_desc':'Over 2.5','specifier':'total=2.5'})
  v.update(kw);return v
-PAY={'bizCode':10000,'data':{'markets':[{'id':'18','specifier':'total=2.5','outcomes':[{'desc':'Over 2.5','odds':1.9},{'desc':'Under 2.5','odds':1.9}]}]}}
+PAY={'bizCode':10000,'data':{'markets':[{'id':'18','name':'Over/Under','specifier':'total=2.5','outcomes':[{'desc':'Over 2.5','odds':1.9},{'desc':'Under 2.5','odds':1.9}]}]}}
 class T(unittest.TestCase):
  def test_batch_resolves_queue_one_sweep(self):
   vs=[sel(eventId='sr:match:%d'%i,needs_odds_refresh=True) for i in range(50)]
