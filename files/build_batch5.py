@@ -1377,6 +1377,12 @@ def build_cands(eid, M):
                 line = float(_mm.group(1))
                 other = f"Under {_mm.group(1)}"
                 if other not in sm: continue
+                # Dead-odds guard (same _is_live rule as above): a
+                # suspended SoT line at 0.0/1.0 is not a price and
+                # must not enter the de-vig, or ti() raises and the
+                # whole batch dies on one dead leg.
+                if not _is_live(sm[oc_key]) or not _is_live(sm[other]):
+                    continue
                 po, pp = p_over(lam, line)
                 imp = ti([float(sm[oc_key]), float(sm[other])])[0][0]
                 if pp > 0:

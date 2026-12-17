@@ -104,6 +104,11 @@ class TestRegenDriverWiring(unittest.TestCase):
             os.makedirs(live)
             shutil.copy(os.path.join(STAGE, "slip_builder.py"),
                         os.path.join(live, "slip_builder.py"))
+            # slip_builder imports market_register (GG-No ban) beside
+            # itself; the fake live dir must stage it too or the
+            # run-folder import dies on ModuleNotFoundError.
+            shutil.copy(os.path.join(STAGE, "market_register.py"),
+                        os.path.join(live, "market_register.py"))
             # NE25: slip_builder imports goal_verifier_story, which
             # imports goat_verifier_rederive -> goat_verifier_market_model
             # (stdlib only beyond that) — the fake live dir needs the

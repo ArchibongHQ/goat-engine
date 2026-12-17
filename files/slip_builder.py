@@ -4918,6 +4918,13 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
     push split unknown, R31) or a leg whose verdict is
     R25-unstructured, whatever path assembled it. Drops are noted;
     the slip ships short, never padded here.
+
+    One exemption, the same as the record gate: the carried
+    Overnight record (early_pass_done legs) is already booked by
+    the early pass and cannot be unbooked, so it ships verbatim
+    as the labelled record (F-260). Fencing it emptied the slip
+    whenever an early DNB leg carried no p_win/p_draw. Fresh
+    Overnight pool legs carry no early_pass_done and stay fenced.
     """
     if _parity is None:
         return out
@@ -4930,6 +4937,9 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
         kept = []
         dropped = 0
         for leg in legs:
+            if name == "overnight" and leg.get("early_pass_done"):
+                kept.append(leg)
+                continue
             verdict = by_id.get(leg.get("eventId")) or leg
             if _parity.shippable_proof_ok(leg) and \
                     _parity.verdict_r25_ok(verdict):

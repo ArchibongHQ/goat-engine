@@ -27,6 +27,7 @@ Run from this staging dir:
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -252,7 +253,9 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("415 FAIL", out)  # 15 Dec Phase0/1 re-baseline (clean 409)
+        self.assertIn("497 FAIL", out)  # 16 Dec 2026 re-pin, slice 5g/5h evidence (clean 491)
+        self.assertEqual(
+            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 491, 6)
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
@@ -272,7 +275,9 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("411 FAIL", out)  # 15 Dec Phase0/1 re-baseline (clean 409)
+        self.assertIn("493 FAIL", out)  # 16 Dec 2026 re-pin, slice 5g/5h evidence (clean 491)
+        self.assertEqual(
+            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 491, 2)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is
