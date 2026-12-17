@@ -104,7 +104,8 @@ class HalvesGuardTest(unittest.TestCase):
         # admitted legs, assertions unchanged.
         return {"eventId": "sr:match:%d" % i, "market_family": fam,
                 "value_edge": edge, "odds": 1.5, "lb_ev": 0.05,
-                "ev_value": edge, "c_hat": 70.0}
+                "ev_value": edge, "c_hat": 70.0, "confidence": 70.0,
+                "implied_prob": 62.0}
 
     def test_top5_capped_with_swaps(self):
         legs = [self._leg(i, "halves", 10 - i) for i in range(5)]

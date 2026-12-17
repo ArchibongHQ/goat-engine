@@ -39,7 +39,11 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
         "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
         "ev_value": round(92.0 * odds - 100.0, 1),
-        "implied_prob": (100.0 / odds if odds else None),
+        # Option A fence (17 Dec 2026): de-vigged implied near
+        # confidence and story proof on the synthetic selection.
+        "implied_prob": 84.0,
+        "story_pick": {"market": market, "outcome": outcome},
+        "story_disagrees": False,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": thin, "early_pass_done": early,

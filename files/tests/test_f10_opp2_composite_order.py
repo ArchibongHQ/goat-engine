@@ -44,7 +44,9 @@ def leg(eid, score, odds, market="Over/Under", outcome="Over 1.5"):
     return {"eventId": eid, "market": market, "outcome": outcome,
             "odds": odds, "combined_score": score, "raw_prob": 80.0,
             "lb_ev": 0.05, "ev_value": 5.0, "c_hat": 80.0,
-            "confidence": 80.0,
+            "confidence": 80.0, "implied_prob": 72.0,
+            "story_pick": {"market": market, "outcome": outcome},
+            "story_disagrees": False,
             "kickoff_wat": "2026-12-05 16:00:00+01:00"}
 
 
