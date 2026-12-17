@@ -136,6 +136,14 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   `POST /api/push/subscribe` stores only the endpoint and public
   keys for a signed-in user. Permission is asked after first
   value, never on first load. Nothing is sent yet.
+- Free guest conversion (CP-02): `GET /api/convert/guest` shows
+  the cap with no account, 1 free conversion a day on the Lagos
+  day. `POST /api/convert/guest` converts one SportyBet slip, as
+  legs, to one target bookmaker through the real conversion
+  service. No code is minted locally, Betway is link only and
+  refused before the cap moves, replays are free, and a second
+  run the same day is refused with a sign-up prompt. The visitor
+  key is stored only as a day-scoped hash.
 - Free Trial conversion preview (Q19): double opt-in
   (`/api/trial/preview/opt-in`, `/confirm`), then one preview at
   `POST /api/trial/conversion-preview`. Per-leg report, no code

@@ -20,7 +20,7 @@ Proven wording rule: conversion is 8 bookies plus Betway by link until more rout
 | ID | Priority | Requirement | Acceptance test | Status at fold-in |
 |---|---|---|---|---|
 | CP-01 | P0 | Convert one code between core Nigerian bookmakers with skipped reasons | AT-CP-01: paste a SportyBet code, get a Bet9ja code, every missing game named with a reason, odds both sides shown. | partial, 8 bookies plus Betway link, needs parity proof per pair. |
-| CP-02 | P0 | Free guest conversion with a daily cap and no sign up | AT-CP-02: a new visitor converts one code with no account and sees the cap. | not yet, tiers exist, guest tool missing. |
+| CP-02 | P0 | Free guest conversion with a daily cap and no sign up | AT-CP-02: a new visitor converts one code with no account and sees the cap. | guest tool built locally 17 Dec 2026, 1 a day, cap shown before and after, live proof and code-to-legs resolution owed. See docs/GUEST-CONVERSION-CP02-2026-12-17.md. |
 | CP-03 | P0 | View any code as a readable slip | AT-CP-03: paste a code, see games, markets, odds, kick off and status in text. | partial through board and Code Hub, standalone viewer missing. |
 | CP-04 | P0 | Shareable slip image | AT-CP-04: one tap makes a clean PNG with code, games and odds, fit for WhatsApp. | missing as a user tool. |
 | CP-05 | P0 | Telegram converter bot | AT-CP-05: send a code in chat or group, get converted code back in the same chat. | bot exists for board, converter commands missing. |

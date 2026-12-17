@@ -27,6 +27,12 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <button onclick="loadOnboarding()">Refresh my steps</button>
 <button onclick="enablePush()">Turn on board notifications</button>
 <pre id="pushOut"></pre></div>
+<div class="card"><h3>Free guest conversion, no sign up</h3>
+<p><small id="guestCap">1 free guest conversion a day. Convert one SportyBet slip to one bookmaker. No account needed. Betway is by link.</small></p>
+<label>Convert to <select id="guestTarget"><option>Bet9ja</option><option>1xBet</option><option>BetKing</option><option>MSport</option><option>Betano</option><option>Premier Bet</option></select></label>
+<textarea id="guestLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"1x2","selection":"home"}]'></textarea>
+<button onclick="guestConvert()">Convert as guest</button>
+<pre id="guestOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -280,6 +286,11 @@ $('bankOut').textContent=r.status===201?('Logged '+r.body.entry.code+'. Potentia
 async function loadSupportThreads(){const r=await api('/api/support/threads',{headers:authHeaders()});
 if(r.status!==200){$('supportOut').textContent='Sign in under Account first.';return}
 $('supportOut').textContent=r.body.threads.length?r.body.threads.map(t=>t.reference+' ['+t.tag+', '+t.status+'] '+t.summary+' ('+t.messages.length+' message(s))').join('\n'):'No support threads yet. Send a report above and it will stay here under its reference.'}
+async function guestConvert(){let legs;try{legs=JSON.parse($('guestLegs').value)}catch(e){$('guestOut').textContent='Legs must be valid JSON';return}
+const r=await api('/api/convert/guest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({legs,targetBookmaker:$('guestTarget').value,idempotencyKey:'ui-guest-'+Date.now()})});
+const b=r.body;
+if(b.cap)$('guestCap').textContent=b.cap.used+' of '+b.cap.dailyCap+' free guest conversions used today, '+b.cap.remaining+' left. No sign up needed.';
+$('guestOut').textContent=b.ok?b.direction.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'does not carry over')+' ['+l.flags.join(', ')+']').join('\n')+'\n'+b.label:(b.label||b.reason||JSON.stringify(b,null,2))}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}
