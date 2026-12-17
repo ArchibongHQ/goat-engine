@@ -325,8 +325,10 @@ class TestXgSlipProof(unittest.TestCase):
                 + (v.get("p_push") or v.get("p_draw") or 0),
                 -0.218)
         if len(xg_slip["legs"]) < 9:
+            # Test-change-reason: builder note wording is now
+            # "clean-slip lb_ev gate: N below-floor leg(s) excluded".
             self.assertTrue(any(
-                "clean-slip gate" in n
+                "clean-slip lb_ev gate" in n
                 for n in xg_slip["notes"]), xg_slip["notes"])
 
     def test_board_has_13_slips_in_board_order_flag_off(self):
