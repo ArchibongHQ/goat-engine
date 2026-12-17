@@ -54,6 +54,9 @@ export function createPayments({
   env = {},
   fetchImpl = globalThis.fetch,
   webhookSecret = env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret',
+  // Explicit null (deployed, unset) stays null. Only a caller that
+  // passes nothing falls back to the shared local test secret.
+  bachsWebhookSecret = env.BACHS_WEBHOOK_SECRET || webhookSecret,
   confirmSecret = env.GOAT_LOCAL_CONFIRM_SECRET || 'local-placeholder-confirm-secret',
   bachs = {},               // Q26 staged: { enabled, apiUrl } only after written terms
   secondRail = {},          // Q25: { configured, initialize, verify } when pre-qualified
@@ -509,9 +512,16 @@ export function createPayments({
     // event-id replay guard, redacted audit (no card or secret data
     // is ever stored from a webhook body).
     handleWebhook(rawBody, signature, { provider = 'paystack' } = {}) {
+      if (!['paystack', 'bachs'].includes(provider)) {
+        return { ok: false, reason: 'unknown_provider', entitlementGranted: false };
+      }
+      // Each rail verifies with its own secret. A Paystack signature
+      // must never satisfy the Bachs route, or the other way round.
+      const secret = provider === 'bachs' ? bachsWebhookSecret : webhookSecret;
+      if (!secret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
       const raw = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
       const algo = provider === 'bachs' ? 'sha256' : 'sha512';
-      const expected = createHmac(algo, webhookSecret).update(raw).digest('hex');
+      const expected = createHmac(algo, secret).update(raw).digest('hex');
       if (!constantTimeEqual(signature, expected)) {
         audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(raw) });
         return { ok: false, reason: 'bad_signature', entitlementGranted: false };
@@ -666,6 +676,7 @@ export function createPayments({
     // the exact payload, single-use, short expiry. Admin UI is a
     // separate slice; this is the route contract it calls.
     issueConfirmCard(payload = {}) {
+      if (!confirmSecret) return { ok: false, reason: 'confirm_not_configured' };
       const cardId = randomBytes(10).toString('hex');
       const payloadHash = sha256(canonical(payload));
       const token = `${cardId}.${createHmac('sha256', confirmSecret).update(`${cardId}.${payloadHash}`).digest('hex')}`;
@@ -673,6 +684,7 @@ export function createPayments({
       return { ok: true, token, expiresAtMs: now() + 10 * 60e3 };
     },
     redeemConfirmCard(token, payload) {
+      if (!confirmSecret) return { ok: false, reason: 'confirm_not_configured' };
       if (!token) return { ok: false, reason: 'confirm_required' };
       const parts = String(token).split('.');
       if (parts.length !== 2) return { ok: false, reason: 'confirm_mismatch' };

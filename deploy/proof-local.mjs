@@ -33,7 +33,11 @@ async function boot(db) {
   const child = spawn('node', ['app/public-app/server.mjs'], {
     cwd: root,
     env: {
-      ...process.env, HOST: '127.0.0.1', PORT: String(port),
+      // Staging refuses local-only names, so the proof boots with a
+      // clean staging shape instead of inheriting the caller shell.
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+        !/^(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_|PAYSTACK_HELPER_PATH|CHROME|CHROME_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET|GOAT_ALLOW_SIMULATE)$/.test(k))),
+      HOST: '127.0.0.1', PORT: String(port),
       GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
       GOAT_PAYMENTS_STORE_PATH: join(dir, 'payments.json'),
     },

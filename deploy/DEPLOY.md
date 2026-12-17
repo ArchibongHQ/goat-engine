@@ -172,6 +172,18 @@ Telegram webhook without its secret is refused in production.
 Unknown chat tier is refused. Chat checks billing before any AI
 call, tier comes from entitlement, never from the request.
 
+Staging is a public deploy, not a local mode. In staging the boot
+refuses the simulate flag, every local and test only name above, a
+live-shaped Paystack, Clerk or Flutterwave key, and a placeholder
+webhook secret. Vendor slots stay optional at boot, but a route
+whose secret is unset refuses: the simulate-success grant does not
+exist in staging, and the repo-known placeholder webhook secrets
+never answer there. The Telegram webhook reads
+TELEGRAM_WEBHOOK_SECRET first, GOAT_TELEGRAM_WEBHOOK_SECRET as the
+alias. Billing webhooks verify each rail with its own secret, so a
+Paystack signature never satisfies the Bachs route. Health reports
+envMode so staging, production and local are never confused.
+
 ## Edge checklist (Q72), prove item by item after domain
 
 DNSSEC on, CAA to letsencrypt.org, TLS 1.2 minimum, HSTS staged

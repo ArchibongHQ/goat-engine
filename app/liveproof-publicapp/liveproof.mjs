@@ -44,6 +44,16 @@ const flagOn = (v) => {
 };
 const isProduction = (env) => ['NODE_ENV', 'GOAT_ENV', 'APP_ENV', 'ENVIRONMENT']
   .some((slot) => ['production', 'prod'].includes(normFlag(env[slot])));
+// Staging is the first public deploy (test payments only), not a
+// local mode. Placeholder secrets and simulate grants that are fine
+// on localhost must never answer on a public staging URL.
+const isStaging = (env) => ['NODE_ENV', 'GOAT_ENV', 'APP_ENV', 'ENVIRONMENT']
+  .some((slot) => ['staging', 'stage', 'preview'].includes(normFlag(env[slot])));
+export const LOCAL_ONLY_SLOTS = Object.freeze([
+  'GOAT_LOCAL_WEBHOOK_SECRET', 'GOAT_LOCAL_CONFIRM_SECRET',
+  'GOAT_TEST_EMAIL', 'GOAT_TEST_CLERK_SESSION_ID', 'PAYSTACK_HELPER_PATH',
+  'CHROME', 'CHROME_PATH', 'LEDGER_KEY', 'PROMISES_CONFIRM_SECRET',
+]);
 
 // Hostname from a parsed URL: lowercase, no IPv6 brackets, no root dot.
 const hostOf = (u) => u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
@@ -100,7 +110,33 @@ const LIVE_KEY_SHAPES = Object.freeze({
 // Returns slot names and reasons only. Values never leave this function.
 export function validateEnv(env = {}) {
   const problems = [];
-  if (!isProduction(env)) return { ok: true, mode: 'local', problems };
+  if (!isProduction(env)) {
+    if (!isStaging(env)) return { ok: true, mode: 'local', problems };
+    // Staging contract: test mode only, no local stand-ins. Vendor
+    // slots stay optional at boot, but a slot that is set must not
+    // be a live key or a placeholder, and local-only names refuse
+    // the boot instead of silently arming a public placeholder.
+    if (flagOn(env.GOAT_ALLOW_SIMULATE)) problems.push('GOAT_ALLOW_SIMULATE:simulate_enabled_in_staging');
+    for (const slot of LOCAL_ONLY_SLOTS) {
+      if (typeof env[slot] === 'string' && env[slot].trim() !== '') problems.push(`${slot}:local_only_in_staging`);
+    }
+    for (const [slot, live] of [
+      ['PAYSTACK_SECRET_KEY', /^sk_live_/], ['NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY', /^pk_live_/],
+      ['CLERK_SECRET_KEY', /^sk_live_/], ['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', /^pk_live_/],
+      ['FLUTTERWAVE_SECRET_KEY', /^FLWSECK-(?!TEST-)/],
+    ]) {
+      if (typeof env[slot] === 'string' && live.test(env[slot])) problems.push(`${slot}:live_key_in_staging`);
+    }
+    for (const slot of ['CLERK_WEBHOOK_SECRET', 'BACHS_WEBHOOK_SECRET',
+      'TELEGRAM_WEBHOOK_SECRET', 'GOAT_TELEGRAM_WEBHOOK_SECRET',
+      'GOAT_TELEGRAM_PARITY_SECRET', 'FLUTTERWAVE_WEBHOOK_HASH']) {
+      const v = env[slot];
+      if (typeof v === 'string' && v.trim() !== '' && FAKE_MARKERS.test(v)) {
+        problems.push(`${slot}:placeholder_value`);
+      }
+    }
+    return { ok: problems.length === 0, mode: 'staging', problems };
+  }
   for (const slot of REQUIRED_PROD_SLOTS) {
     const v = env[slot];
     if (typeof v !== 'string' || v.trim() === '') { problems.push(`${slot}:missing`); continue; }
