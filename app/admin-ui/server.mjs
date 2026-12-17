@@ -6,7 +6,7 @@
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
@@ -23,11 +23,29 @@ const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
 // Local placeholder accounts. One per role so every gate can be exercised.
-// The password comes from ADMIN_UI_LOCAL_PASSWORD only: no fallback value
-// exists in code, page, docs or logs, and boot fails closed without it.
+// The password comes from the environment only: no fallback value exists in
+// code, page, docs or logs, and boot fails closed without it. Preferred form
+// is ADMIN_UI_LOCAL_PASSWORD_HASH (scrypt), so the running process never
+// holds the plaintext. ADMIN_UI_LOCAL_PASSWORD stays for local tests only.
 // Deploy replaces this with the real auth provider plus role claims and a
 // private network.
 const ACCOUNTS = Object.fromEntries(ROLES.map((role) => [role, { id: `local-${role}`, username: role, role }]));
+
+// scrypt hash format: scrypt$N$r$p$saltBase64$hashBase64
+export function hashLocalPassword(password) {
+  const salt = randomBytes(16);
+  const hash = scryptSync(String(password), salt, 32, { N: 16384, r: 8, p: 1 });
+  return ['scrypt', 16384, 8, 1, salt.toString('base64'), hash.toString('base64')].join('$');
+}
+function parsePasswordHash(value) {
+  const parts = String(value || '').split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return null;
+  const [N, r, p] = parts.slice(1, 4).map(Number);
+  const salt = Buffer.from(parts[4], 'base64');
+  const hash = Buffer.from(parts[5], 'base64');
+  if (![N, r, p].every((n) => Number.isInteger(n) && n > 0) || salt.length < 8 || hash.length < 16) return null;
+  return { N, r, p, salt, hash };
+}
 
 // Tier catalogue as decided for the beta. Counts start at zero because the
 // local store is empty. No users are invented.
@@ -261,7 +279,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const sessions = new Map();
   const loginFailures = new Map(); // ip -> count, local lockout shape
   const password = env.ADMIN_UI_LOCAL_PASSWORD;
-  if (!password) throw new Error('ADMIN_UI_LOCAL_PASSWORD is required: set it in the local environment before starting the admin UI');
+  const passwordHash = env.ADMIN_UI_LOCAL_PASSWORD_HASH
+    ? parsePasswordHash(env.ADMIN_UI_LOCAL_PASSWORD_HASH) : null;
+  if (env.ADMIN_UI_LOCAL_PASSWORD_HASH && !passwordHash) {
+    throw new Error('ADMIN_UI_LOCAL_PASSWORD_HASH is malformed: boot refused, fix the hash and restart');
+  }
+  if (password && passwordHash) {
+    throw new Error('Set only one of ADMIN_UI_LOCAL_PASSWORD_HASH or ADMIN_UI_LOCAL_PASSWORD, not both');
+  }
+  if (!password && !passwordHash) throw new Error('ADMIN_UI_LOCAL_PASSWORD_HASH is required: set it in the local environment before starting the admin UI');
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {
@@ -285,6 +311,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     return s;
   };
   const sameSecret = (given) => {
+    if (passwordHash) {
+      const derived = scryptSync(String(given || ''), passwordHash.salt,
+        passwordHash.hash.length, { N: passwordHash.N, r: passwordHash.r, p: passwordHash.p });
+      return timingSafeEqual(derived, passwordHash.hash);
+    }
     const a = Buffer.from(String(given || ''));
     const b = Buffer.from(password);
     return a.length === b.length && timingSafeEqual(a, b);
@@ -1023,6 +1054,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8789);
   createApp().listen(port, '127.0.0.1', () => {
     console.log(`GOAT AI admin UI (local placeholder) at http://127.0.0.1:${port}`);
-    console.log('Local placeholder accounts: viewer, operator, admin. Password comes from ADMIN_UI_LOCAL_PASSWORD.');
+    console.log('Local placeholder accounts: viewer, operator, admin. Password hash comes from ADMIN_UI_LOCAL_PASSWORD_HASH.');
   });
 }
