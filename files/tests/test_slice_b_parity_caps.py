@@ -40,7 +40,10 @@ def leg(eid, odds=1.25, family="totals", market="Over/Under",
          "market_id": "18", "specifier": "total=1.5",
          "outcome": outcome, "odds": odds,
          "kickoff_wat": "2099-01-01T00:00:00Z",
-         "c_hat": 95.0, "confidence": 95.0, "implied_prob": 50.0,
+         "c_hat": 95.0, "confidence": 95.0,
+         "confidence_calibrated": 95.0, "implied_prob": 88.0,
+         "story_pick": {"market": market, "outcome": outcome},
+         "story_disagrees": False,
          # ev_value positive (16 Dec soften, Peter option 2):
          # clean eligibility requires point EV positive as well
          # as push-corrected lb_ev >= -0.10.
