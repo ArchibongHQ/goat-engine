@@ -209,5 +209,52 @@ class TestWithheldCodeFree(unittest.TestCase):
             assert_code_free("slip code QV2EF0 is on this page")
 
 
+class TestEmitWithheldPreflightOnly(unittest.TestCase):
+    """18 Dec 2026 early pass: preflight refuse failed before any
+    checklist existed, so emit_withheld exited 1 and the WITHHELD
+    page could not be produced. A preflight log naming FAIL checks
+    is itself a gate failure and must emit."""
+
+    def _main(self, d):
+        return emit_withheld.main(
+            [d, "--run-date", "2026-12-18", "--ledger",
+             os.path.join(d, "ledger.json")])
+
+    def test_preflight_fail_log_without_checklist_emits(self):
+        d = tempfile.mkdtemp(prefix="emit_withheld_preflight_")
+        with open(os.path.join(
+                d, "early_preflight_2026-12-18.log"), "w") as f:
+            f.write(
+                "PREFLIGHT: FAIL - 2 check(s) failed\n"
+                "[FAIL] (b) live/repo drift (manifest set)\n"
+                "    - drifted: run_checklist.py differs\n"
+                "[PASS] (d) gate-module imports\n"
+                "    - imports fine\n"
+                "[FAIL] (h) immutable-release SHA gate\n"
+                "    - immutable-release drift: live digest differs\n")
+        self.assertEqual(self._main(d), 0)
+        ev = json.load(open(os.path.join(d, "withheld_2026-12-18.json")))
+        self.assertEqual(ev["status"], "withheld")
+        self.assertEqual(ev["verdict_file"],
+                         "early_preflight_2026-12-18.log")
+        self.assertEqual([c["id"] for c in ev["failing_checks"]],
+                         ["preflight-b", "preflight-h"])
+        page = open(os.path.join(d, "withheld.html")).read()
+        self.assertIn("live/repo drift", page)
+        self.assertIn("immutable-release SHA gate", page)
+        self.assertIn("run_checklist.py differs", page)
+        self.assertNotIn("gate-module imports", page)
+
+    def test_preflight_pass_log_without_checklist_exits_2(self):
+        d = tempfile.mkdtemp(prefix="emit_withheld_preflight_pass_")
+        with open(os.path.join(
+                d, "early_preflight_2026-12-18.log"), "w") as f:
+            f.write("[PASS] (b) live/repo drift (manifest set)\n"
+                    "PREFLIGHT: PASS (10 checks)\n")
+        self.assertEqual(self._main(d), 2)
+        self.assertFalse(os.path.exists(
+            os.path.join(d, "withheld_2026-12-18.json")))
+
+
 if __name__ == "__main__":
     unittest.main()

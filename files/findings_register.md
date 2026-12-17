@@ -4537,3 +4537,13 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: Free search is the default for every fixture. Keyed search supplements only the top 20 fixtures ranked by combined score, then confidence, then input order, and only where free search found fewer than 10 vetted previews. Credit pre-flight is sized to the top-20 cap; unknown or zero credits means no keyed call and the free records stand. The first 402, 429 or auth error breaks the keyed circuit. A fixture nobody searched records previews_found None, preview_status not-attempted-credit and the note Not publicly available. Cron steps 5a and 6 wire the provider rule; the keyed supplement runs in step 6 once confidence ranking exists. Missing-stat caps (2 per fixture, 40 per board, two-source rule) are untouched; that pass now shares the same break helper.
 - Verifier: files/tests/test_preview_credits_top20.py (9 tests, red first: 2 failures, 10 errors; green after) plus test_preview_search_credit_guard.py and the missing-stat suites.
+
+### F-369: Preflight-only failure could not emit WITHHELD (17 Dec 2026)
+- Date: 2026-12-17
+- Severity: HIGH
+- Source: 18 Dec 2026 early pass, 22:00 WAT. Preflight refuse failed checks (a), (b) and (h) on live/repo drift before acquisition, so no checklist.json existed in the run folder.
+- Claim: emit_withheld.py required checklist.json and exited 1 with no event and no page, so a preflight-only gate failure could not follow the WITHHELD policy (never silent, page naming the failing checks).
+- Evidence: early_preflight_2026-12-18.log in the 2026-12-18 run folder records PREFLIGHT FAIL with 3 checks; the early-pass worker recorded emit_withheld exit 1, no checklist.json.
+- Status: fixed
+- Fix: emit_withheld.py falls back to a preflight log in the run folder (early_preflight_<date>.log first) when checklist.json is absent, parses its FAIL checks with evidence, and emits the same event and code-free page naming them. A preflight PASS log exits 2, nothing withheld. No checklist and no log still exits 1. The gate itself is unchanged.
+- Verifier: files/tests/test_emit_withheld.py TestEmitWithheldPreflightOnly (2 tests, red first: exit 1 where 0 and 2 were required; green after), full test_emit_withheld module 18 tests OK.

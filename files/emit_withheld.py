@@ -17,7 +17,10 @@ i.e. the checks that stop a --final run):
   - prints a chat-ready summary for the run agent to deliver
 Exit 0 when an event was emitted; exit 2 when there is no gate failure
 (nothing withheld); exit 1 on a real error (missing/corrupt
-checklist.json, missing event file for --resolve/--record-attempt).
+checklist.json with no preflight log to fall back on, missing event
+file for --resolve/--record-attempt). When checklist.json is absent
+but a preflight log in the run folder records FAIL checks, the event
+and page are emitted from that log (preflight-only failure).
 
 --resolve marks the event fixed (watcher use, after the gate clears and
 the corrected board is delivered with a correction note superseding the
@@ -41,6 +44,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -79,6 +83,7 @@ if _withheld_page is None:  # sibling gate module absent: fail loud
     raise ImportError("withheld_page.py absent beside emit_withheld.py")
 WithheldPageUnsafeError = _withheld_page.WithheldPageUnsafeError
 build_withheld_page = _withheld_page.build_withheld_page
+build_withheld_html = _withheld_page.build_withheld_html
 gate_failure_items = _withheld_page.gate_failure_items
 
 
@@ -177,27 +182,82 @@ def _fingerprint_failure(run_dir, checklist):
     return None
 
 
+def _preflight_failure_items(run_dir, run_date):
+    """Gate failures from a preflight log, for a run that stopped
+    before any checklist existed (18 Dec 2026 early pass: preflight
+    refuse failed on drift, emit_withheld exited 1, no WITHHELD page
+    could be produced). Returns (failing_items, log_basename), or
+    None when no preflight log is present. A log with no FAIL check
+    returns an empty list: no gate failure, nothing withheld."""
+    for name in ("early_preflight_%s.log" % run_date,
+                 "preflight_%s.log" % run_date,
+                 "early_preflight.log", "preflight.log"):
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        failing, current = [], None
+        for line in text.splitlines():
+            m = re.match(r"\[(FAIL|PASS|WARN|SKIP)\]\s*"
+                         r"(?:\(([a-z])\)\s*)?(.*)$", line)
+            if m:
+                current = None
+                if m.group(1) == "FAIL":
+                    current = {
+                        "id": "preflight-" + (m.group(2) or
+                                              str(len(failing) + 1)),
+                        "title": m.group(3).strip() or "preflight check",
+                        "rule": "blocking: preflight refuse stops the "
+                                "run before acquisition",
+                        "blocking": True, "status": "FAIL",
+                        "evidence": ""}
+                    failing.append(current)
+                continue
+            ev = re.match(r"\s+-\s+(.*)$", line)
+            if ev and current is not None:
+                current["evidence"] = (
+                    current["evidence"] + "; " if current["evidence"]
+                    else "") + ev.group(1).strip()
+        if not failing and "PREFLIGHT: FAIL" in text:
+            failing = [{"id": "preflight", "title": "preflight gate",
+                        "rule": "blocking: preflight refuse stops the "
+                                "run before acquisition",
+                        "blocking": True, "status": "FAIL",
+                        "evidence": "preflight log records FAIL with "
+                                    "no per-check sections"}]
+        return failing, name
+    return None
+
+
 def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              chat_id="chat"):
+    verdict_file = "checklist.json"
+    checklist_summary = None
     try:
         checklist = _load_checklist(run_dir)
     except FileNotFoundError:
-        print("ERROR: no checklist.json in %s; cannot tell what failed"
-              % run_dir, file=sys.stderr)
-        return 1
+        preflight = _preflight_failure_items(run_dir, run_date)
+        if preflight is None:
+            print("ERROR: no checklist.json in %s; cannot tell what failed"
+                  % run_dir, file=sys.stderr)
+            return 1
+        failing, verdict_file = preflight
     except ValueError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 1
-    failing = gate_failure_items(checklist.get("items", []),
-                                 checklist=checklist)
-    fp_problem = _fingerprint_failure(run_dir, checklist)
-    if fp_problem:
-        failing = [{"id": "checklist-fingerprint",
-                    "title": "Checklist fingerprint matches this board",
-                    "rule": "blocking: a stale or unfingerprinted "
-                            "checklist withholds, never passes",
-                    "blocking": True, "status": "FAIL",
-                    "evidence": fp_problem}] + failing
+    else:
+        checklist_summary = checklist.get("summary")
+        failing = gate_failure_items(checklist.get("items", []),
+                                     checklist=checklist)
+        fp_problem = _fingerprint_failure(run_dir, checklist)
+        if fp_problem:
+            failing = [{"id": "checklist-fingerprint",
+                        "title": "Checklist fingerprint matches this board",
+                        "rule": "blocking: a stale or unfingerprinted "
+                                "checklist withholds, never passes",
+                        "blocking": True, "status": "FAIL",
+                        "evidence": fp_problem}] + failing
     if not failing:
         print("no gate failure in %s; nothing withheld" % run_dir)
         return 2
@@ -224,14 +284,14 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         # C1 §8.2 step 1: the event carries the verdict file path. Today
         # the gate's verdict file is the run checklist (checklist.json);
         # after the C1 merge this becomes engine_selfcheck_result_<date>.json.
-        "verdict_file": "checklist.json",
+        "verdict_file": verdict_file,
         "artifact": artifact,
         "failing_checks": [
             {"id": it.get("id"), "title": it.get("title"),
              "rule": it.get("rule"), "blocking": bool(it.get("blocking")),
              "status": it.get("status"), "evidence": it.get("evidence")}
             for it in failing],
-        "checklist_summary": checklist.get("summary"),
+        "checklist_summary": checklist_summary,
         "fix_attempts": attempts,
         "fixed": False,
         "fixed_at_utc": None,
@@ -240,9 +300,20 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     }
     _atomic_write_json(event_file, event)
     try:
-        page_path, n_named = build_withheld_page(
-            run_dir, run_date=run_date, artifact=artifact,
-            fix_note=fix_note)
+        if verdict_file == "checklist.json":
+            page_path, n_named = build_withheld_page(
+                run_dir, run_date=run_date, artifact=artifact,
+                fix_note=fix_note)
+        else:
+            page_path = os.path.join(run_dir, "withheld.html")
+            with open(page_path, "w", encoding="utf-8") as f:
+                f.write(build_withheld_html(
+                    run_date=run_date,
+                    run_dir_name=os.path.basename(
+                        os.path.abspath(run_dir)),
+                    artifact=artifact, failing=failing,
+                    checklist_path=verdict_file, fix_note=fix_note))
+            n_named = len(failing)
     except WithheldPageUnsafeError as exc:
         # Plan §A1 / C1 §8.1: the page is NOT sent; the failure escalates
         # as a withheld-event of type WITHHELD_PAGE_UNSAFE. The event
