@@ -84,6 +84,19 @@ async function bootRefused(db, payments) {
   return { code, err };
 }
 
+// A redeploy stop is SIGTERM. The app must drain and exit 0 well
+// inside the compose grace, never hang to a hard kill.
+async function stopGracefully(child) {
+  const exited = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })));
+  const started = Date.now();
+  child.kill('SIGTERM');
+  const result = await Promise.race([
+    exited,
+    new Promise((r) => setTimeout(() => { child.kill('SIGKILL'); r({ code: 'timeout', signal: null }); }, 10000)),
+  ]);
+  return { ...result, ms: Date.now() - started };
+}
+
 const call = async (path, { method = 'GET', body, token } = {}) => {
   const r = await fetch(base + path, {
     method,
@@ -158,8 +171,9 @@ try {
     && sums.db === sha256(dbPath) && sums.payments === sha256(paymentsPath),
     `users=${before.json.counts.users} db=${sums.db.slice(0, 12)} payments=${sums.payments.slice(0, 12)}`);
 
-  child.kill();
-  await new Promise((r) => setTimeout(r, 500));
+  const stop1 = await stopGracefully(child);
+  step('graceful stop before restore', stop1.code === 0 && stop1.signal === null,
+    `exit=${stop1.code} ms=${stop1.ms}`);
 
   // Restore onto fresh paths. Reusing the live payments path would
   // prove nothing about the payments half of the backup.
@@ -178,8 +192,9 @@ try {
   const relogin = await call('/api/auth/login', { method: 'POST', body: { email, password } });
   step('sign in on restored state', relogin.status === 200, `status=${relogin.status}`);
 
-  child.kill();
-  await new Promise((r) => setTimeout(r, 500));
+  const stop2 = await stopGracefully(child);
+  step('graceful stop before rollback drill', stop2.code === 0 && stop2.signal === null,
+    `exit=${stop2.code} ms=${stop2.ms}`);
 
   // Rollback drill: a torn copy is refused at boot and left as
   // evidence, then the previous good copy serves again.
@@ -195,6 +210,10 @@ try {
   step('rollback to previous good copy', third.health.ok === true
     && third.health.counts.users === before.json.counts.users,
     `users=${third.health.counts.users}`);
+  const stop3 = await stopGracefully(child);
+  step('graceful stop after rollback', stop3.code === 0 && stop3.signal === null,
+    `exit=${stop3.code} ms=${stop3.ms}`);
+  child = null;
 } finally {
   if (child) child.kill();
   rmSync(dir, { recursive: true, force: true });

@@ -36,7 +36,17 @@ waits for entity, counsel sign-off and Paystack compliance.
   (local-db.json and payments.json) with checksums, restores them
   onto fresh paths into a second boot, signs in on restored state,
   proves a torn copy is refused at boot, then rolls back to the
-  previous good copy.
+  previous good copy. Every stop in the proof is SIGTERM and must
+  exit 0.
+- Graceful stop: node is PID 1 in the image, so the app installs
+  its own SIGTERM and SIGINT handler. First signal closes the
+  listener, answers new work 503 draining, lets in-flight requests
+  finish, force-closes stragglers at 8 seconds and exits 0. A
+  second signal exits at once. Compose stop_grace_period is 15s
+  and the config validator refuses a grace under 10s or a
+  shell-form CMD, which would swallow the signal. A redeploy or
+  rollback stop therefore drains instead of hard-killing a
+  checkout or webhook mid-write.
 
 Not proven until buy day: Docker image build (this VM has no
 Docker), container on the Hetzner host, public TLS, real phone,
@@ -101,7 +111,9 @@ payment himself. No secret ever goes in chat.
     register, board loads, chat answers, Paystack test checkout and
     verify, admin refused without Access. Screenshot each step.
 12. Rollback drill same day. Redeploy previous image digest in
-    Coolify, health passes, board still today, then roll forward.
+    Coolify, watch the old container log the drain and exit 0
+    inside the grace period, health passes, board still today,
+    then roll forward.
     Backup check: Hetzner backup exists, app volume snapshot taken,
     restore into a spare resource once.
 

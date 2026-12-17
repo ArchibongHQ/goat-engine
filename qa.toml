@@ -142,5 +142,8 @@ paths = [
   # Restore fail-closed proof (17 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-RESTORE-FAILCLOSED-PROOF-2026-12-17.md",
+  # Graceful shutdown proof (17 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/DEPLOY-GRACEFUL-SHUTDOWN-PROOF-2026-12-17.md",
 ]
 exclude = []
