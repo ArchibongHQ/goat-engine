@@ -75,7 +75,7 @@ class PreflightCase(unittest.TestCase):
         # carries it and validates it; a SKIP here means the fixture
         # (or the repo) lost the registry, not a clean tree.
         self.assertEqual([c.status for c in checks],
-                         ["PASS"] * 5 + ["SKIP", "PASS", "PASS", "PASS"],  # +(j) slice 3
+                         ["PASS"] * 5 + ["SKIP", "PASS", "PASS", "PASS", "PASS"],  # +(j) slice 3, +(k) slice D
                          self._faults(checks))
 
     def test_corrupt_registry_fails_naming_it(self):

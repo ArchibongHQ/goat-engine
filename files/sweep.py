@@ -263,6 +263,13 @@ log(f"early-window fixtures among kept (00:00-06:00 WAT): {sum(1 for k in kept i
 # The SRL hard-stop below runs after this, so it covers re-added
 # fixtures too. A missing merge module (run folder never synced)
 # degrades to the old behaviour with a loud log line, never a crash.
+if readd_early_fixtures is None and os.path.exists(
+        os.path.join(WORK, "early_events.json")):
+    # Safety fault (17 Dec 2026 class): early fixtures would stay
+    # missing or unflagged. Refuse; sync the run folder first.
+    log("GUARD FAILURE: early_events.json present but merge_early_pass "
+        "not importable -- re-run sync_run_folder.py, then sweep")
+    sys.exit(2)
 if readd_early_fixtures is None:
     log("WARNING: merge_early_pass not importable -- no early "
         "re-add; fixtures the live listing missed stay missing")

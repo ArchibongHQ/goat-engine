@@ -568,6 +568,12 @@ try:
                   "after": {k: v for k, v in
                             _iw.coverage_report(today).items()
                             if k != "rows"}})
+except ModuleNotFoundError as _e:
+    # Deployment fault, not a data fault (17 Dec 2026: module absent
+    # from the manifest, widening silently skipped). Fail closed.
+    raise SystemExit(
+        f"inventory widening module missing ({_e}) -- run folder is "
+        "not synced; re-run sync_run_folder.py and preflight")
 except Exception as _e:
     note("inventory_widening", f"widening pass failed (fail-open): {_e}")
     print(f"  inventory widening skipped (fail-open): {_e}", flush=True)
