@@ -44,7 +44,11 @@ test('home and prices: decided tiers, delays, quotas served', async () => {
 
 test('register requires 18+, sign in and out with session invalidation', async () => {
   assert.equal((await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123' } })).status, 422);
-  const reg = await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' } });
+  // Test-change-reason: register without legalVersion so the legal
+  // gate below is real. Accepting at register (f8aad41) made the
+  // gate assertions unreachable and the suite red on main; the
+  // accept step in this test is the path under test.
+  const reg = await call('/api/auth/register', { method: 'POST', body: { email: 'e2e@example.com', password: 'password123', ageDeclared18: true } });
   assert.equal(reg.status, 201); token = reg.body.token;
   assert.equal((await call('/api/auth/me', { auth: token })).body.entitlement, null);
   // Legal gate first: chat and checkout refuse until Terms are accepted.
