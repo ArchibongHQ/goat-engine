@@ -50,7 +50,7 @@ test('verified bundle feeds chat: template answer carries picks and tier slips, 
   assert.equal(r.route, 'template');
   assert.match(r.reply, /Arsenal vs Chelsea/);
   assert.match(r.reply, /Lottery ticket: TEST40 \(40 legs\)/);
-  assert.match(r.reply, /NONSENIOR: TEST01 \(1 legs\)/);
+  assert.ok(!r.reply.includes('NONSENIOR') && !r.reply.includes('TEST01'), 'shadow slip must not reach chat');
   assert.match(r.reply, /TEST99/);
   assert.equal(calls.gemini.length, 0);
 });

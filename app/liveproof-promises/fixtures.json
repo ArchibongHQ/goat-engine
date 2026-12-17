@@ -1,18 +1,18 @@
 {
  "categories": [
-  "2-odds",
-  "3-odds",
-  "5-odds",
-  "10-odds",
-  "goal-rush",
-  "btts",
-  "over-25",
-  "home-wins",
-  "away-wins",
-  "draws",
-  "asian-handicap",
-  "specialist",
-  "all-fixtures"
+  "Steady 2",
+  "Steady 5",
+  "Bold 10",
+  "Bold 20",
+  "Long 50",
+  "Long 100+",
+  "Goal Rush",
+  "Corners 10",
+  "Halves 10",
+  "Value Picks",
+  "Banker Treble",
+  "Clean Sheet",
+  "Lottery ticket"
  ],
  "cohort": [
   "user-founding-1"
@@ -42,14 +42,14 @@
  ],
  "ledger": [
   {
-   "category": "3-odds",
+   "category": "steady_2",
    "claimedConfidence": 0.6,
    "date": "2026-12-10",
    "legs": 3,
    "won": 2
   },
   {
-   "category": "3-odds",
+   "category": "steady_2",
    "claimedConfidence": 0.62,
    "date": "2026-12-11",
    "legs": 3,

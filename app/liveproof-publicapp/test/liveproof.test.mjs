@@ -147,13 +147,13 @@ test('telegram parity: link single use, webhook secret, same snapshot both doors
 
 test('board feed tier fence: free trial gets no codes, paid gets slips, missing is honest', () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-board-'));
-  writeFileSync(join(dir, 'codes.json'), JSON.stringify({ date: '2026-12-16', slips: [{ category: 'clean', display_name: 'Clean', code: 'ABC123', legs: 3, combined_odds: 3.2 }] }));
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify({ date: '2026-12-16', slips: [{ category: 'steady_2', display_name: 'Steady 2', code: 'ABC123', legs: 3, combined_odds: 3.2 }] }));
   writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-16', verdicts: [{ eventId: 'e1', home: 'A', away: 'B', verdict: 'SELECTION', market: 'Over 1.5', odds: 1.4, c_hat: 80, lb_ev: 0.12, rationale: 'goals rich' }] }));
   const board = loadBoard({ dir });
   const free = boardForTier(board, 'free-trial');
-  assert.equal(free.access, 'summary'); assert.equal(free.slips[0].code, null); assert.equal(free.freeTrialPick.eventId, 'e1');
+  assert.equal(free.access, 'summary'); assert.deepEqual(free.slips, []); assert.equal(free.freeTrialPick.eventId, 'e1');
   const paid = boardForTier(board, 'jjc');
-  assert.equal(paid.access, 'full'); assert.equal(paid.slips[0].code, 'ABC123'); assert.ok(paid.slips[0].loadUrl.includes('ABC123'));
+  assert.equal(paid.access, 'full'); assert.equal(paid.slips[0].name, 'Steady 2'); assert.equal(paid.slips[0].code, 'ABC123'); assert.ok(paid.slips[0].loadUrl.includes('ABC123'));
   const missing = boardForTier(loadBoard({ dir: join(dir, 'nope') }), 'jjc');
   assert.equal(missing.status, 'empty'); assert.equal(missing.access, 'none'); assert.equal(missing.slips.length, 0);
 });
