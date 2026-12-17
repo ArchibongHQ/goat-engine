@@ -1313,7 +1313,7 @@ class TestPhase4SlipRanking(ChecklistCase):
                           combined_score_labelled=80.0),
                 self._leg("sr:match:402", ranking_penalty_pts=0,
                           combined_score_labelled=60.0)]
-        self.slips = {"thousand_odds": {"legs": legs}}
+        self.slips = {"long_100": {"legs": legs}}
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
@@ -1334,7 +1334,7 @@ class TestPhase4SlipRanking(ChecklistCase):
                           score_breakdown={"edge": 1.0}),
                 self._leg("sr:match:402", combined_score=50,
                           score_breakdown={"edge": 9.0})]
-        self.slips = {"defensible_10": {"legs": legs}}
+        self.slips = {"corners_10": {"legs": legs}}  # legacy rank_key
         _code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
