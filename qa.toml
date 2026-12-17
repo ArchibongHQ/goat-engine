@@ -154,5 +154,8 @@ paths = [
   # Webhook retry proof (17 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/WEBHOOK-RETRY-PROOF-2026-12-17.md",
+  # Watchdog fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/WATCHDOG-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []

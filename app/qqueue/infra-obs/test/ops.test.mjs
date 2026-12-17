@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { auditR2, watchdogState, checkRecovery, checkPerfBudget, checkVendorExit, RECOVERY_TARGETS } from "../src/ops.mjs";
+import { auditR2, watchdogState, semanticBoardCheck, checkRecovery, checkPerfBudget, checkVendorExit, RECOVERY_TARGETS } from "../src/ops.mjs";
 
 test("Q73 R2 audit finds orphans, expired and bad prefixes", () => {
   const objects = [
@@ -26,6 +26,35 @@ test("Q74 watchdog states: pending, late, missing, withheld, delivered", () => {
   assert.equal(watchdogState({ slotWat: "07:00", nowWat: "07:05", withheld: true }).state, "withheld");
   assert.equal(watchdogState({ slotWat: "07:00", nowWat: "07:30", deliveredAtWat: "07:12" }).state, "delivered");
   assert.equal(watchdogState({ slotWat: "07:00", nowWat: "07:30", deliveredAtWat: "07:25" }).state, "delivered-late");
+});
+
+test("Q74 watchdog refuses unreadable times instead of reading pending", () => {
+  // A garbage clock used to give waitedMinutes NaN, state pending,
+  // escalate false: a missing board that never pages anyone.
+  assert.throws(() => watchdogState({ slotWat: "07:00", nowWat: "garbage" }), /nowWat must be HH:MM/);
+  assert.throws(() => watchdogState({ slotWat: "25:99", nowWat: "07:10" }), /slotWat must be HH:MM/);
+  assert.throws(() => watchdogState({ slotWat: "07:00", nowWat: "07:30", deliveredAtWat: "7am" }), /deliveredAtWat must be HH:MM/);
+  assert.throws(() => watchdogState({ slotWat: "07:00", nowWat: null, withheld: true }), /nowWat must be HH:MM/);
+});
+
+test("Q74 semantic check refuses a bad clock and fractional counts", () => {
+  assert.throws(
+    () => semanticBoardCheck({ fixturesAcquired: 10, selectionsAssigned: 5, bundlePublished: false, nowWat: "garbage" }),
+    /nowWat must be HH:MM/,
+  );
+  const frac = semanticBoardCheck({ fixturesAcquired: 0.5, selectionsAssigned: Number.NaN, bundlePublished: true, nowWat: "06:00" });
+  assert.equal(frac.ok, false);
+  assert.equal(frac.escalate, true);
+  assert.match(frac.problems.join(), /positive integer/);
+});
+
+test("Q75 recovery refuses unreadable, future and NaN inputs", () => {
+  const drilled = { ...RECOVERY_TARGETS, lastRestoreDrillIso: "2026-12-10T00:00:00Z" };
+  assert.match(checkRecovery({ ...drilled, lastRestoreDrillIso: "garbage" }, "2026-12-16T00:00:00Z").problems.join(), /unreadable/);
+  assert.match(checkRecovery({ ...drilled, lastRestoreDrillIso: "2027-01-01T00:00:00Z" }, "2026-12-16T00:00:00Z").problems.join(), /future/);
+  assert.equal(checkRecovery(drilled, "garbage").ok, false);
+  assert.equal(checkRecovery({ ...drilled, backupCadenceHours: Number.NaN }, "2026-12-16T00:00:00Z").ok, false);
+  assert.equal(checkRecovery({ ...drilled, restoreDrillEveryDays: 0 }, "2026-12-16T00:00:00Z").ok, false);
 });
 
 test("Q75 recovery needs a fresh restore drill and cadence inside RPO", () => {
