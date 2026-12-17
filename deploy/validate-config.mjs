@@ -18,7 +18,16 @@ export function validateDeployConfig({ dockerfile = "", compose = "", dockerigno
   if (!/app-data:\/data/.test(compose)) problems.push("compose must mount app-data at /data");
   if (/admin/i.test(compose.replace(/#.*$/gm, ""))) problems.push("admin must never be a public compose service");
   if (/(SECRET|TOKEN|PASSWORD|_KEY)\s*:\s*["']?[A-Za-z0-9_\-]{8,}/.test(compose)) problems.push("compose must not carry a secret value");
-  for (const need of [".git", ".env", "files", "worktrees"]) {
+  // A default inside interpolation is a hardcoded value wearing a
+  // variable costume. Plain pass-through with no default is fine.
+  if (/\$\{[A-Z][A-Z0-9_]*:?-/.test(compose)) problems.push("compose must not carry a secret value as an interpolation default");
+  if (/[a-z][a-z0-9+.-]*:\/\/[^/\s:@"']+:[^/\s:@"']+@/.test(compose)) problems.push("compose must not carry a credential inside a URL");
+  if (!/read_only:\s*true/.test(compose)) problems.push("compose root filesystem must be read_only; state lives on /data");
+  if (!/tmpfs:[\s\S]*?-\s*\/tmp\b/.test(compose)) problems.push("compose must give the read-only container a tmpfs /tmp");
+  if (!/cap_drop:[\s\S]*?-\s*ALL\b/.test(compose)) problems.push("compose must drop all Linux capabilities");
+  if (!/no-new-privileges:true/.test(compose)) problems.push("compose must set no-new-privileges");
+  if (!/max-size:\s*["']?[1-9][0-9]*[kmg]["']?/i.test(compose) || !/max-file:\s*["']?[1-9]/.test(compose)) problems.push("compose logs must rotate with max-size and max-file");
+  for (const need of [".git", ".env", "**/.env", "**/.env.*", "files", "worktrees"]) {
     if (!dockerignore.split(/\r?\n/).includes(need)) problems.push(`.dockerignore must exclude ${need}`);
   }
   if (manifest !== null) {

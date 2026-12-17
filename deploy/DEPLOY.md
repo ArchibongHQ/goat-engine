@@ -109,9 +109,9 @@ launch gates.
 
 ## Env contract
 
-Names only. Values live in Secure Vault and Coolify secrets. The
-deploy-proof test scans the code for env reads and fails if a name
-is missing from this list.
+Names only. Values live in Secure Vault and Coolify secrets. The deploy proof tests scan all shipped app source recursively for
+env reads, test folders excluded, and fail if a name is missing
+from this list. The image copies all of app, so the scan must too.
 
 Required before GOAT_ENV flips to production (app refuses to start
 without live-shaped values): CLERK_SECRET_KEY,
@@ -126,7 +126,8 @@ GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED.
 
 State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR.
 
-Vendors, optional until their gate: CLERK_API_URL, PAYSTACK_API_URL,
+Vendors, optional until their gate: CLERK_API_URL, CLERK_ISSUER_URL,
+CLERK_AUTHORIZED_PARTIES, PAYSTACK_API_URL,
 NEON_SQL_URL, GEMINI_API_URL, GEMINI_MODEL, GEMINI_HELPER_PATH,
 GEMINI_HELPER_TIMEOUT_MS, DEEPSEEK_API_KEY, DEEPSEEK_API_URL,
 DEEPSEEK_MODEL, TELEGRAM_API_URL, RESEND_API_KEY, RESEND_FROM,
@@ -152,6 +153,13 @@ only. A corrupt audit file also fails closed at boot.
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
 Bachs staging: BACHS_STAGED_ENABLED.
+Second naira rail, test keys only, live keys refused in code:
+FLUTTERWAVE_SECRET_KEY, FLUTTERWAVE_WEBHOOK_HASH. Alert routes,
+optional until the paging gate, values are secret URLs:
+GOAT_ALERT_TELEGRAM_WEBHOOK, GOAT_ALERT_PHONE_WEBHOOK,
+GOAT_ALERT_DIGEST_WEBHOOK. Analytics, consent gated, optional:
+NEXT_PUBLIC_POSTHOG_KEY. Admin local state path, loopback only:
+GOAT_ADMIN_STATE_DIR.
 Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
 is the public half only and is served to browsers. The private half
 never enters the public app process; sending stays gated on an
