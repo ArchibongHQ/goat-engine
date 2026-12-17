@@ -122,8 +122,8 @@ test('policy boundary, licence register, rotation, vendor exit, rollback, canary
   assert.ok(ops.LICENCE_REGISTER.every(r => r.source && r.terms && r.risk));
   assert.equal(ops.rotationDue({ name:'RESEND_API_KEY', lastRotated:'2026-01-01', now:'2026-12-16', maxAgeDays:90 }).due, true);
   assert.ok(ops.VENDOR_EXIT.every(v => v.exportPath && v.swap));
-  assert.equal(ops.rollbackPlan({ currentDigest:'sha256:a', previousDigest:'sha256:b', flag:'new-ui' }).ok, true);
-  assert.equal(ops.rollbackPlan({ currentDigest:'sha256:a' }).ok, false);
+  assert.equal(ops.rollbackPlan({ currentDigest:'sha256:'+'a'.repeat(64), previousDigest:'sha256:'+'b'.repeat(64), flag:'new-ui' }).ok, true);
+  assert.equal(ops.rollbackPlan({ currentDigest:'sha256:'+'a'.repeat(64) }).ok, false);
   assert.equal(ops.alertRoute('sev1'), 'page'); assert.equal(ops.alertRoute('sev3'), 'digest');
   assert.equal(ops.canaryCheck({ goldenSlipOk:true, testPaymentOk:false }).ok, false);
 });
