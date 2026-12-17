@@ -4519,3 +4519,12 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: board_gate._label_selection and goat_merge._refresh_score_edge stamp the weights used into the breakdown (F-354 stamp completed); slip_builder.build_flags is stamped into slips.json by slips_document and the build_report envelope; run_checklist.apply_board_flags applies the stamp over shell env before the validator subprocess and rank checks. No stamp, no change, so flag-OFF rollback keeps shell behaviour. Gate not weakened: totals still recompute and fail on mismatch under stamped weights. Today board repaired metadata only: 96 breakdowns stamped after total proof, slips build_flags stamped, legs hash and codes and journal hashes unchanged, no re-booking. All-fixtures rebuilt with manifest after the stamp.
 - Verifier: files/tests/test_checklist_board_flags_16dec.py (6 tests, red first, green after); affected 220 tests OK, test_run_checklist 96 OK; bare-shell validator exit 0; verify_fixtures checks 1-9 PASS; bare-shell checklist --final 21 PASS / 0 FAIL / 9 WARN / 2 N/A / 1 PENDING (rep-deliver), validator exit 0.
+
+### F-367: Missing stats recorded unavailable with no targeted search attempted (17 Dec 2026)
+- Date: 2026-12-17
+- Severity: MEDIUM
+- Source: Peter approved 17 Dec 2026 09:06 WAT "Proceed with all recommendations" after asking whether preview search covers missing stats.
+- Claim: Preview search looked for match previews only. A stat the story needed (xG, corners, half goals, clean sheet, BTTS form, H2H) that enrichment missed was recorded "Not publicly available" with no search for that stat by name. On the 17 Dec board xg_source was none on 83/83 verdicts.
+- Status: fixed
+- Fix: preview_search.plan_missing_stat_searches (cap 2 per fixture, 40 per board, top-confidence/near-gate/thin-data first, deduped by team+stat) plus run_missing_stat_pass (free search first, keyed only behind credit pre-flight and circuit-break, two independent vetted sources required, attempt recorded, unavailable stays "Not publicly available"). Cron step 6 wires it before finalising verdicts and persists missing_stat_search_<date>.json. Checklist an-previews line reports attempted/found/unavailable.
+- Verifier: files/tests/test_missing_stat_search.py (8 tests, red first: 8 errors; green after) plus test_preview_search_credit_guard.py; dry run on 17 Dec verdicts planned 40 searches (xg 24, h2h 9, half_goals 5, btts 2).
