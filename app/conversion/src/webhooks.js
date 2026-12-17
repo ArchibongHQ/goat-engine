@@ -8,11 +8,14 @@
 // dedupe; the timestamp and signature are fresh per attempt so a late
 // retry still lands inside the receiver freshness window.
 //
-// No network call lives here. The caller injects the send transport,
-// which keeps this offline and puts the live egress guard (SSRF,
-// timeouts, TLS) with the deploy wiring that owns the socket. The
-// secret is held in memory only and never appears in a result.
+// No network call lives here. The caller injects the send transport;
+// createGuardedWebhookTransport in webhook-transport.js is the guarded
+// one (SSRF, redirect and timeout checks, offline). The URL text is
+// checked here too, so a private target is refused before any send
+// attempt or quota-shaped retry. The secret is held in memory only
+// and never appears in a result.
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { assertPublicHttpsUrl } from './webhook-transport.js';
 
 export const WEBHOOK_EVENT_TYPES = Object.freeze([
   'track.updated',
@@ -91,20 +94,6 @@ export function verifyWebhookEvent({
   return { ok: true, id };
 }
 
-function validateUrl(url) {
-  let parsed;
-  try { parsed = new URL(url); } catch {
-    throw new Error('webhook url must be a valid https url');
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error('webhook url must be https');
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error('webhook url must not carry credentials');
-  }
-  return parsed.toString();
-}
-
 const retryable = (status) =>
   status === 408 || status === 429 || (status >= 500 && status <= 599);
 
@@ -129,7 +118,7 @@ export function createWebhookDispatcher({
 
   return {
     async deliver({ url, type, data, id = `evt_${randomUUID()}` } = {}) {
-      const target = validateUrl(url);
+      const target = assertPublicHttpsUrl(url);
       if (!WEBHOOK_EVENT_TYPES.includes(type)) {
         throw new Error(`unknown webhook event type: ${type}`);
       }

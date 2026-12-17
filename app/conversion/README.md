@@ -56,9 +56,19 @@ What is here:
   so a receiver can dedupe, and each attempt gets a fresh timestamp
   and signature. Retries back off with jitter, honour a capped
   `Retry-After`, and stop at once on a plain 4xx. The receiver check
-  refuses tampered, stale and replayed deliveries by name. No network
-  call lives in the module. The caller injects the send transport, so
-  the live egress guard sits with the deploy wiring. Results carry no
-  secret, no url and no transport error detail.
+  refuses tampered, stale and replayed deliveries by name. Results
+  carry no secret, no url and no transport error detail.
+
+- `src/webhook-transport.js` - guarded send transport for the
+  dispatcher (CP-40 egress). Https on port 443 only, no credentials
+  or fragment, and no private, loopback, link-local, metadata or
+  reserved destination, in the URL text or in any DNS answer.
+  Redirects are never followed, one deadline covers lookup and send,
+  only the four webhook headers may ride, and the reply comes back
+  as status plus a numeric `Retry-After` with the body unread.
+  Errors are fixed strings with no url or upstream detail. Offline
+  proof only: the checked DNS answers are not pinned into the
+  socket yet, so live wiring still owes a pinning fetch and a
+  rebinding fixture before live delivery is claimed.
 
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
