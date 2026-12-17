@@ -64,13 +64,26 @@ test('Q47 wrong methods and unknown routes fail closed, extra fields grant nothi
   const unknown = await fetch(base + '/api/admin/users');
   assert.equal(unknown.status, 404);
   assert.deepEqual(await unknown.json(), { error: 'not_found' });
-  // Extra privileged fields in a register body grant no tier or role.
-  const reg = await post('/api/auth/register', {
+  // Extra privileged fields are rejected outright, no account made.
+  const bad = await post('/api/auth/register', {
     email: 'refill3@example.com', password: 'password123', ageDeclared18: true,
     legalVersion: '2026-12-draft', tier: 'odogwu', role: 'admin', entitled: true,
   });
+  assert.equal(bad.status, 422);
+  assert.equal((await bad.json()).error, 'unknown_fields');
+  const reg = await post('/api/auth/register', {
+    email: 'refill3@example.com', password: 'password123', ageDeclared18: true,
+    legalVersion: '2026-12-draft',
+  });
   const body = await reg.json();
   assert.equal(reg.status, 201, JSON.stringify(body));
+  // Same fence on checkout: a smuggled amount or entitlement field
+  // is rejected before any checkout exists.
+  const co = await post('/api/payments/checkout',
+    { tier: 'jjc', days: 1, amountMinor: 1, entitled: true },
+    { authorization: `Bearer ${body.token}` });
+  assert.equal(co.status, 422);
+  assert.equal((await co.json()).error, 'unknown_fields');
   const me = await (await fetch(base + '/api/auth/me', {
     headers: { authorization: `Bearer ${body.token}` },
   })).json();

@@ -22,10 +22,12 @@ BLOCKED 20, total 273. Localhost proof is BUILT, never DONE.
   interpolating it into an onclick handler. Both now escape first
   and use data attributes with one delegated click handler. Tier,
   category and reward names escape too.
-- Q47: tests now pin the fail-closed shape. Write routes do not
-  answer reads, unknown API paths return a plain 404, and extra
-  tier, role or entitlement fields in a register body grant
-  nothing. This part already held. The test stops it regressing.
+- Q47: auth and money routes now reject unknown fields outright
+  with 422 unknown_fields: register, login, payments checkout and
+  billing checkout. A smuggled tier, role, amount or entitlement
+  field makes no account and no checkout. Tests also pin that
+  write routes do not answer reads and unknown API paths return a
+  plain 404. The method part already held; the field fence is new.
 - Q56 client scan: the shipped page carries no secret-shaped
   strings. The test checks the common shapes on every run.
 
