@@ -178,6 +178,23 @@ def verify(run_dir, date=None):
             "booking file stale for %s: codes.json %s != booking %s "
             "(rebook updated codes only); reconcile the booking "
             "record before delivery" % (name, code, booked))
+    if date:
+        _bp = os.path.join(run_dir, "booking_%s.json" % date)
+        if os.path.exists(_bp):
+            try:
+                _booking = _load(_bp)
+                _total = sum(len((e or {}).get("unmatched", []))
+                             for e in (_booking.get("slips")
+                                       or {}).values())
+                _inst = (_booking.get("drop_summary")
+                         or {}).get("instances")
+                if _inst is not None and _inst != _total:
+                    problems.append(
+                        "booking drop_summary stale: summary says %s "
+                        "instance(s), unmatched records %s; "
+                        "reconcile before delivery" % (_inst, _total))
+            except (OSError, ValueError, AttributeError):
+                pass
     # A full board (verdicts + slips) must carry both proofs; a
     # partial folder is an early or notice send and the existing
     # checklist gate owns that refusal.
