@@ -1,4 +1,4 @@
-// Local proof drills for Q68 Q69 Q88 Q89 Q90 Q92 Q94 Q97 (17 Dec 2026).
+// Local proof drills for Q68, Q69, Q88, Q89, Q90, Q92, Q94, Q97 (17 Dec 2026).
 // Each test exercises the shipped code property end to end on this
 // machine. Nothing here proves a hosted deploy, a real phone, or a
 // durable Postgres queue. Those stay gated on buy day.

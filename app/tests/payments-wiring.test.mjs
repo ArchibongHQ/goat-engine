@@ -13,7 +13,7 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   const r = await fetch(`${base}/api/auth/register`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'billing@example.invalid', password: 'password123', ageDeclared18: true }),
+    body: JSON.stringify({ email: 'billing@example.invalid', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' }),
   });
   token = (await r.json()).token;
 });
