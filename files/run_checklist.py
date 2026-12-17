@@ -181,7 +181,8 @@ APPROVED_CATEGORIES = {
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
-# Display name -> normalized (config) name for the approved 13 slips.
+# Display name -> normalized (config) name. The map covers the
+# approved 16 slips plus retired names, so old boards still resolve.
 # slips_config.json is the source of truth (categories[].display /
 # categories[].name); this map mirrors it so the book items can resolve
 # DISPLAY names (slips.json slip names, codes.json "codes" dict) against
@@ -214,12 +215,11 @@ SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items(
 # too — slips.json now keys slips by "category", so a renamed slip
 # ("99.59 odds") arrives at the slip-build check under its internal
 # name, not its display name.
-APPROVED_INTERNAL = {
-    "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
-    "long_100", "goal_rush", "corners_10", "halves_10",
-    "value_picks", "banker_treble", "clean_sheet",
-    "lottery_ticket", "xg_10", "nonsenior", "overnight",
-}
+# Derived from APPROVED_CATEGORIES, never from the whole display map:
+# the map keeps retired names for resolving old boards, and deriving
+# from it would silently re-approve them. One list, no drift.
+APPROVED_INTERNAL = {SLIP_DISPLAY_TO_NORMALIZED[d]
+                     for d in APPROVED_CATEGORIES}
 
 
 def slip_canonical(name):
