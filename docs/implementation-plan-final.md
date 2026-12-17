@@ -1,0 +1,100 @@
+# GOAT final implementation plan
+
+Date: 17 December 2026, WAT. Owner: Peter Archibong (ArchibongHQ).
+Companion: docs/goat-prd-final.md. This plan folds in all 48 competitor parity milestones: Must match 18, Must beat 12, Technical 10, Skip 8. IDs CP-01 to CP-48 and acceptance tests AT-CP-01 to AT-CP-48 match the PRD exactly.
+
+## Sequence
+
+Phase 0 launch, P0: CP-01 to CP-20, CP-31, CP-32, CP-33, CP-34, CP-39. Longest pole is bookmaker coverage CP-15: terms check first per bookmaker, then adapter CP-31, identity proof CP-32 and pair fixtures CP-33 before any route is claimed. Public scored record CP-07 and calibration CP-20 ship with the board, not after it.
+
+Phase 1 first release after launch, P1: CP-21 to CP-29, CP-35, CP-36, CP-37, CP-38, CP-40. Order inside the phase: best price and convert to all (CP-21, CP-22) on the Phase 0 adapter contract, then fan out, X and WhatsApp surfaces (CP-23, CP-24, CP-29), then public API, queue, cache, observability and webhooks (CP-35 to CP-38, CP-40) once internal routes are stable.
+
+Phase 2 expansion, P2: CP-30 API, SDKs and MCP for developers and agents, after CP-35 public API design is proven in Phase 1.
+
+Skip guardrails, never: CP-41 to CP-48. Each release checklist confirms absence. Copy scans block dollar pricing for Nigerian users, unsourced ratings, safe bet naming, multi sport claims before football parity, affiliate only revenue, watermark led upgrades, copied rival names or copy, and unproven bookmaker counts.
+
+## Technical milestones, 10
+
+| ID | Priority | Requirement | Acceptance test | Status at fold-in |
+|---|---|---|---|---|
+| CP-31 | P0 | Adapter architecture per bookmaker | AT-CP-31: each bookmaker sits behind one adapter with load code, read slip, search events, book code and status methods, plus a capability flag table. Adding a bookmaker touches no core code. | conversion adapters exist in part, formal contract missing. |
+| CP-32 | P0 | Identity matching with exact market, specifier and outcome | AT-CP-32: ambiguous match drops with reason, never guesses, every drop logged with source and target names. | has the rule, needs test proof per pair. |
+| CP-33 | P0 | Test fixtures per bookmaker pair | AT-CP-33: saved real codes per pair replay in CI, converted counts and skipped reasons asserted, suite runs before merge. | partial, pair fixture pack missing. |
+| CP-34 | P0 | Credit metering with reserve and refund | AT-CP-34: failed target costs nothing, balance and charge shown on every result, charge order documented. | tier quotas exist, credit ledger for tools missing. |
+| CP-35 | P1 | Public API design | AT-CP-35: versioned REST, key auth on backend only, idempotency keys, error envelope with request id, OpenAPI, capabilities and bookmakers catalogs, rate limit headers. | missing. |
+| CP-36 | P1 | Queueing for bulk work | AT-CP-36: convert to all and bulk jobs return a job id, progress polls, partial results stream, per target time budget enforced. | missing. |
+| CP-37 | P1 | Caching with short life | AT-CP-37: same code converted twice inside 30 minutes books once, cache key includes code, source, target and market set, odds age shown. | missing. |
+| CP-38 | P1 | Observability | AT-CP-38: every conversion logs request id, pair, counts, skipped reasons, latency and failure class, dashboard shows success rate per pair, alert fires when a bookmaker route breaks. | partial telemetry, pair level board missing. |
+| CP-39 | P0 | Security and abuse control | AT-CP-39: rate limits per IP, account and key, bot challenge on signup, keys hashed at rest, webhook signatures verified, no bookmaker passwords ever asked or stored. | partial, needs written proof. |
+| CP-40 | P1 | Webhooks and signed events | AT-CP-40: track and settlement events delivered with signature, retry with backoff, replay protection. | missing. |
+
+## Full mapping, 48
+
+| ID | Group | Priority | Phase | PRD home | Acceptance |
+|---|---|---|---|---|---|
+| CP-01 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-01 |
+| CP-02 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-02 |
+| CP-03 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-03 |
+| CP-04 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-04 |
+| CP-05 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-05 |
+| CP-06 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-06 |
+| CP-07 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-07 |
+| CP-08 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-08 |
+| CP-09 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-09 |
+| CP-10 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-10 |
+| CP-11 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-11 |
+| CP-12 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-12 |
+| CP-13 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-13 |
+| CP-14 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-14 |
+| CP-15 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-15 |
+| CP-16 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-16 |
+| CP-17 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-17 |
+| CP-18 | Must match | P0 | Phase 0 launch | PRD Must match | AT-CP-18 |
+| CP-19 | Must beat | P0 | Phase 0 launch | PRD Must beat | AT-CP-19 |
+| CP-20 | Must beat | P0 | Phase 0 launch | PRD Must beat | AT-CP-20 |
+| CP-21 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-21 |
+| CP-22 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-22 |
+| CP-23 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-23 |
+| CP-24 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-24 |
+| CP-25 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-25 |
+| CP-26 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-26 |
+| CP-27 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-27 |
+| CP-28 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-28 |
+| CP-29 | Must beat | P1 | Phase 1 first release after launch | PRD Must beat | AT-CP-29 |
+| CP-30 | Must beat | P2 | Phase 2 expansion | PRD Must beat | AT-CP-30 |
+| CP-31 | Technical | P0 | Phase 0 launch | Plan Technical, PRD Technical requirements | AT-CP-31 |
+| CP-32 | Technical | P0 | Phase 0 launch | Plan Technical, PRD Technical requirements | AT-CP-32 |
+| CP-33 | Technical | P0 | Phase 0 launch | Plan Technical, PRD Technical requirements | AT-CP-33 |
+| CP-34 | Technical | P0 | Phase 0 launch | Plan Technical, PRD Technical requirements | AT-CP-34 |
+| CP-35 | Technical | P1 | Phase 1 first release after launch | Plan Technical, PRD Technical requirements | AT-CP-35 |
+| CP-36 | Technical | P1 | Phase 1 first release after launch | Plan Technical, PRD Technical requirements | AT-CP-36 |
+| CP-37 | Technical | P1 | Phase 1 first release after launch | Plan Technical, PRD Technical requirements | AT-CP-37 |
+| CP-38 | Technical | P1 | Phase 1 first release after launch | Plan Technical, PRD Technical requirements | AT-CP-38 |
+| CP-39 | Technical | P0 | Phase 0 launch | Plan Technical, PRD Technical requirements | AT-CP-39 |
+| CP-40 | Technical | P1 | Phase 1 first release after launch | Plan Technical, PRD Technical requirements | AT-CP-40 |
+| CP-41 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-41 |
+| CP-42 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-42 |
+| CP-43 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-43 |
+| CP-44 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-44 |
+| CP-45 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-45 |
+| CP-46 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-46 |
+| CP-47 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-47 |
+| CP-48 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-48 |
+
+## Build rules per milestone
+
+1. Terms and licence check before adapter work on any new bookmaker route. Record the check with date and source.
+2. Deterministic code books and verifies. A model may parse plain words into edit operations. It never mints, prices or settles on its own.
+3. Identity is exact market name plus specifier plus outcome, never market id. Ambiguous matches drop with a named reason. No guessing.
+4. Every conversion result shows converted count, skipped selections with reasons, changed markets, source and target odds and a partial flag. Failed targets are not charged.
+5. Pair fixtures replay in CI before merge. A route joins the supported list only after its fixtures pass.
+6. No bookmaker passwords are asked for or stored. Keys are hashed at rest, webhook signatures verified, rate limits per IP, account and key.
+7. Claims follow proof: proven count wording only, calibration with sample and period, empty proof slots do not render.
+
+## QA gates
+
+Test first for new logic, separate reviewer writes new tests, affected suite during work, full suite flags off and on before merge, weaken scan and writing scan on the diff, merge only on exact head green, then live sync and proof on the surface the user opens. A milestone moves to proven only with dated acceptance evidence for its AT-CP test. Known suite failures are triaged with owner and date, never hidden and never used to weaken a gate.
+
+## Risks named
+
+Bookmaker terms may block routes rivals appear to use. Rival counts and limits conflict on their own pages, so parity targets are functions, not claimed numbers. Coverage growth to 19 then 61 bookmakers is the longest pole and the easiest place to overclaim, so CP-48 guardrail applies at every release.
