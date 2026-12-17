@@ -36,6 +36,28 @@ const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
   label: 'Stripped and reported here. Never counted, never shown with a code.' });
 
 const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') : v;
+
+// Promise 4: pick explanation from bundle fields only. Probability is the
+// bundle confidence, value is the bundle lower-bound EV, story is the
+// bundle rationale. Absent fields stay null and are named, never filled.
+export function explainPick(f) {
+  const probabilityPct = num(f?.confidencePct);
+  const lowerBoundEv = num(f?.lbEv);
+  const story = clean(f?.rationale || null);
+  const alternative = clean(f?.runnerUp || null);
+  const missing = [
+    ...(probabilityPct === null ? ['probability'] : []),
+    ...(lowerBoundEv === null ? ['lowerBoundEv'] : []),
+    ...(story ? [] : ['story']),
+  ];
+  return {
+    probabilityPct, lowerBoundEv, story, alternative,
+    odds: num(f?.odds), missing,
+    note: missing.length
+      ? `Not publicly available in today's bundle: ${missing.join(', ')}. Nothing is estimated to fill the gap.`
+      : 'Probability, value and story come from today bundle fields only.',
+  };
+}
 const num = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
 
 export function findBoardDir(env = process.env) {
@@ -121,7 +143,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     labels: Array.isArray(v.gate_labels) ? v.gate_labels : [],
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
-  }));
+  })).map((f) => ({ ...f, explanation: explainPick(f) }));
   const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');
   return {
@@ -136,11 +158,40 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
   };
 }
 
+// Promise 13: tiered daily report shape. Sections name what the tier
+// gets; codes only ride in slips for paid tiers, never in a preview.
+const REPORT_SECTIONS = {
+  'free-trial': ['free-trial-pick', 'report-preview'],
+  jjc: ['daily-board', 'slip-categories'],
+  'obong-owo': ['daily-board', 'all-fixtures', 'slip-categories', 'specialist'],
+  odogwu: ['early-report', 'daily-board', 'all-fixtures', 'slip-categories', 'specialist'],
+};
+function dailyReport(board, tier, slips) {
+  const preview = tier === 'free-trial';
+  return {
+    tier, date: board.date, access: preview ? 'preview' : 'full',
+    sections: REPORT_SECTIONS[tier] ?? REPORT_SECTIONS['free-trial'],
+    counts: board.counts,
+    // Promise 14: all 13 categories listed. Preview rows are locked
+    // names only, with no code, legs or odds to leak.
+    categories: preview
+      ? CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))
+      : slips.filter((x) => resolveDef(x)?.[2] === 'user')
+          .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
+            combinedOdds: x.combinedOdds, status: x.status, locked: false })),
+    note: preview
+      ? 'Report preview: counts, category names and one pick. Codes and full fixtures need a paid plan.'
+      : 'Daily report for your plan. Empty categories ship empty, never padded.',
+  };
+}
+
 // Tiered delivery: free trial sees summary plus one strongest clean pick;
 // paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial') {
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
-  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky };
+  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky,
+    dailyReport: { tier, date: board.date ?? null, access: 'none', sections: [], categories: [],
+      counts: board.counts, note: 'No board published yet. Empty is honest, never padded.' } };
   // Fence even a hand built board: approved rows only, Overnight Odogwu only.
   const userSlips = (board.slips || []).filter((slip) => resolveDef(slip)?.[2] === 'user');
   const overnight = board.earlyOvernight
@@ -148,6 +199,7 @@ export function boardForTier(board, tier = 'free-trial') {
   if (tier && tier !== 'free-trial') {
     const slips = tier === 'odogwu' && overnight ? [...userSlips, overnight] : userSlips;
     return { ...board, tier, access: 'full', slips,
+      dailyReport: dailyReport(board, tier, slips),
       earlyOvernight: tier === 'odogwu' ? overnight : null, feelingLucky };
   }
   const cleanPicks = board.fixtures.filter((f) => f.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
@@ -159,6 +211,7 @@ export function boardForTier(board, tier = 'free-trial') {
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
     freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
+    dailyReport: dailyReport(board, 'free-trial', []),
     feelingLucky,
   };
 }

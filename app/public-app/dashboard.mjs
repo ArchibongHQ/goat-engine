@@ -89,7 +89,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         },
         reports: board ? { status: board.status, date: board.date, access: board.access, counts: board.counts,
           fixtures: board.fixtures || [], freeTrialPick: board.freeTrialPick || null,
-          freeTrialNote: board.freeTrialNote || null, note: board.note }
+          freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
+          note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
         slips: board?.slips || [],
         strategyBuilder: strategyBuilder.catalogue(userId),
