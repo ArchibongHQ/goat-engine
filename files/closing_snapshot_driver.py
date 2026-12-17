@@ -43,6 +43,26 @@ pre-kickoff); scoring.py prefers closing_prices.json, then the jsonl.
 A future unification could take the latest pre-kickoff price across
 both artifacts -- not needed for correctness of either.
 
+T-10 RETRY QUEUE (gap fix slice 4, 17 Dec 2026): --retry-missed runs
+the same driver as one last-chance queue in a 5-15 min window. The
+window sits after the T-20 sweep's first-due band (15-20 min), so a
+fixture in it has already had a T-20 chance and a miss is known; the
+5 min floor leaves fetch plus write margin before kickoff; 10 min
+wide at the 5 min cadence gives two ticks per fixture. Only fixtures
+with NO close in either artifact (closing_prices.json or the T-20
+jsonl, strictly pre-kickoff stamps only) are fetched, so the queue
+never burns the shared SportyBet rate budget refetching a captured
+close. Shipped selections fetch first, paced, under the same 19411
+breaker and tick deadline, and a booking yield defers everything
+except a shipped selection inside 6 min (the T-20 urgent rule).
+Entries stamp the honest fetch time, not tick start, so a fetch
+landing after kickoff writes nothing: a close is never invented or
+backdated. Entries carry source bookie:close:t10_retry, snapshot
+window T-5..15 and closing_source_tier sportybet -- the same book,
+so the same headline tier as the T-30/T-20 captures, with the
+provenance recorded per pick so the windows can be split later.
+16 Dec coverage was 140/143 (97.9%); this queue exists for the 3.
+
 Early-pass verdicts (00:00-06:00 fixtures) live in early_verdicts.json,
 not verdicts.json: pass --extra-verdicts early_verdicts.json (repeatable)
 so they are snapshotted too.
@@ -91,7 +111,7 @@ import os
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -103,6 +123,16 @@ DEFAULT_WINDOW_MIN = 25.0
 DEFAULT_WINDOW_MAX = 35.0
 DEFAULT_RUN_DIR = "/home/hatch/workspace/daily-runs/2026-12-01"
 SNAPSHOT_WINDOW_LABEL = "T-25..35"
+# T-10 retry queue window (see module docstring): 5-15 min.
+RETRY_WINDOW_MIN = 5.0
+RETRY_WINDOW_MAX = 15.0
+RETRY_WINDOW_LABEL = "T-5..15"
+RETRY_SOURCE = "bookie:close:t10_retry"
+# The retry queue is small (missed fixtures only) and shares the
+# .t30m.lock with the T-30 driver, so its fetch budget is shorter
+# than the T-30 tick's 240s: 180s leaves the write margin and frees
+# the lock sooner. A fetch landing after kickoff is dropped anyway.
+RETRY_TICK_DEADLINE_S = 180.0
 # Shared with t30m_snapshot_driver.py: every writer of
 # closing_prices.json in a run folder holds this lock for the whole
 # read-modify-write tick (M2, security review 2 Dec 2026 — the plain
@@ -144,7 +174,9 @@ def due_picks(verdicts, now, window_min=DEFAULT_WINDOW_MIN,
     return due
 
 
-def snapshot_event(event_id, picks, now, fetch=None, ko=None):
+def snapshot_event(event_id, picks, now, fetch=None, ko=None,
+                   window_label=SNAPSHOT_WINDOW_LABEL,
+                   source="bookie:close"):
     """Closing entries for one due event. Returns list of entry dicts.
 
     ko (D-14): the fixture's kickoff. When given it stamps the
@@ -159,6 +191,9 @@ def snapshot_event(event_id, picks, now, fetch=None, ko=None):
     market name alongside market_id so a later match can tell markets
     apart (the old pick-only entries carried no market name).
 
+    now may be a callable, resolved AFTER the fetch: the T-10 retry
+    stamps the honest fetch-completion time, so a fetch landing after
+    kickoff produces no entry instead of a backdated close.
     fetch: injectable event fetcher (default closing_odds.fetch_event).
     An entry is written only with a retrieved_at strictly before the
     pick's kickoff; picks whose outcome is off the book get no entry
@@ -172,6 +207,8 @@ def snapshot_event(event_id, picks, now, fetch=None, ko=None):
     payload = fetch(event_id)
     if payload is None:
         return []  # retried next tick while still in the window
+    if callable(now):
+        now = now()
     prices = co_mod.book_prices(payload)
     seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     entries = []
@@ -192,11 +229,12 @@ def snapshot_event(event_id, picks, now, fetch=None, ko=None):
             "odds": odds,
             "retrieved_at": seen_at,
             "kickoff_utc": ko.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "source": "bookie:close",
+            "source": source,
             "reference": "bookie_close",
+            "closing_source_tier": "sportybet",
             "usable": usable,
             "usable_why": why,
-            "snapshot_window": SNAPSHOT_WINDOW_LABEL,
+            "snapshot_window": window_label,
         })
     return entries
 
@@ -400,7 +438,8 @@ def _load_fixtures_file(path):
 def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         fetch=None, deadline=None, checkpoint_every=CHECKPOINT_EVERY_N,
         breaker=None, out_path=None, fixtures_paths=None, tick_summary=None,
-        pace_seconds=0.0, sleep=None, booking_check=None):
+        pace_seconds=0.0, sleep=None, booking_check=None,
+        retry_only=False, monotonic=None):
     """One snapshot tick. Returns (prices_doc, n_events, n_entries,
     n_absorbed).
 
@@ -449,6 +488,13 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     checkpoint or by main()'s final write, so a kill in between
     loses nothing). checkpoint_every <= 0 disables the periodic
     checkpoint (the deadline-break checkpoint still applies).
+    retry_only (T-10 queue): fixtures already captured in either
+    artifact are skipped before fetching (named in tick_summary as
+    skipped_captured_event_ids), entries carry the retry source and
+    window label, the stamp is the fetch-completion time, and a
+    booking yield defers all but a shipped selection inside
+    BOOKING_YIELD_URGENT_MIN of kickoff. monotonic is injectable for
+    tests; it only measures elapsed tick time for the retry stamp.
     breaker is the shared per-tick C1 RateLimitBreaker; None creates
     a fresh one per run() call. out_path overrides the default
     <run-dir>/closing_prices.json (main() passes its --out so the
@@ -540,6 +586,18 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     # superseded by the first new checkpoint write or by main()'s
     # final write (F1 fix shape (b)).
     prices, n_absorbed = _absorb_checkpoint(checkpoint_path, prices)
+    skipped_captured = []
+    if retry_only:
+        # Dedup against BOTH artifacts: a close captured by the T-20
+        # jsonl or an earlier T-30/T-10 tick means this fixture is
+        # done. Only strictly pre-kickoff stamps count, so an undated
+        # or post-kickoff entry never blocks the retry.
+        kickoffs = {eid: ko for eid, (ko, _mins, _p) in by_event.items()}
+        captured = sweep_summary.captured_close_events(
+            run_dir, kickoffs, prices=prices)
+        skipped_captured = sorted(set(by_event) & captured)
+        ordered = [(eid, v) for eid, v in ordered
+                   if eid not in captured]
     n_entries = 0
     n_attempted = 0
     last_checkpoint_n = 0
@@ -562,19 +620,33 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
               f"write took {took:.1f}s) -> {checkpoint_path}")
 
     deadline_hit = False
+    mono = monotonic or time.monotonic
+    run_start_mono = mono()
     captured_events = set()
     deferred_booking = []
     if sleep is None:
         sleep = time.sleep
     for idx, (event_id, (ko, mins, picks)) in enumerate(ordered):
+        elapsed = mono() - run_start_mono if retry_only else 0.0
+        effective_mins = mins - elapsed / 60.0
+        if retry_only and effective_mins <= 0:
+            # Kickoff passed while the queue worked: fetching now
+            # could only produce an in-play price. Named missed.
+            continue
         if booking_check is not None and booking_check():
             # Yield to the booking run (see closing_odds.booking_active).
-            # No urgency override here: this window is 25-35 min out, a
-            # later T-30 tick or the T-20 sweep still captures the close.
-            deferred_booking.append(event_id)
-            print(f"snapshot driver {event_id}: deferred, booking active",
-                  file=sys.stderr)
-            continue
+            # T-30 window: no urgency override, a later tick or the
+            # T-20 sweep still captures the close. T-10 retry: a
+            # shipped selection inside the urgent band fetches anyway
+            # (the T-20 rule); its close is unrecoverable after
+            # kickoff and there may be no later tick.
+            urgent_shipped = (retry_only and picks and effective_mins
+                              <= co_mod.BOOKING_YIELD_URGENT_MIN)
+            if not urgent_shipped:
+                deferred_booking.append(event_id)
+                print(f"snapshot driver {event_id}: deferred, booking active",
+                      file=sys.stderr)
+                continue
         if deadline is not None and time.monotonic() >= deadline:
             deadline_hit = True
             # H3: deadline break -- checkpoint anything captured since
@@ -596,7 +668,14 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                                         % n_attempted)
                 break
         n_attempted += 1
-        entries = snapshot_event(event_id, picks, now, fetch=fetch, ko=ko)
+        if retry_only:
+            entries = snapshot_event(
+                event_id, picks,
+                lambda: now + timedelta(seconds=mono() - run_start_mono),
+                fetch=fetch, ko=ko, window_label=RETRY_WINDOW_LABEL,
+                source=RETRY_SOURCE)
+        else:
+            entries = snapshot_event(event_id, picks, now, fetch=fetch, ko=ko)
         if entries:
             captured_events.add(event_id)
             prices = merge_closing_prices(prices, event_id, entries)
@@ -618,10 +697,14 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         # whether the fetch failed, the book carried no usable quote,
         # or the deadline broke the loop.
         tick_summary.update({
-            "due_events": len(ordered),
+            "due_events": len(by_event),
+            "queued_events": len(ordered),
             "attempted_events": n_attempted,
             "captured_events": len(captured_events),
-            "missed_event_ids": sorted(set(by_event) - captured_events),
+            "captured_event_ids": sorted(captured_events),
+            "skipped_captured_event_ids": skipped_captured,
+            "missed_event_ids": sorted(
+                {eid for eid, _v in ordered} - captured_events),
             "breaker_skipped": breaker.skipped,
             "deadline_hit": deadline_hit,
             "deferred_booking_event_ids": sorted(deferred_booking),
@@ -635,8 +718,11 @@ def main(argv=None):
     ap.add_argument("--verdicts", default=None)
     ap.add_argument("--extra-verdicts", action="append", default=[],
                     help="additional verdicts file(s), e.g. early_verdicts.json (repeatable)")
-    ap.add_argument("--window-min", type=float, default=DEFAULT_WINDOW_MIN)
-    ap.add_argument("--window-max", type=float, default=DEFAULT_WINDOW_MAX)
+    ap.add_argument("--window-min", type=float, default=None)
+    ap.add_argument("--window-max", type=float, default=None)
+    ap.add_argument("--retry-missed", action="store_true",
+                    help="T-10 retry queue: window 5-15 min, fetch only "
+                         "fixtures with no close in either artifact")
     ap.add_argument("--now", default=None, help="ISO UTC now (default: real now)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--out", default=None, help="closing_prices.json path (default <run-dir>/closing_prices.json)")
@@ -644,6 +730,10 @@ def main(argv=None):
                     help="stagger fetches by this many seconds (E3 client-side "
                          "pacing; 0 = unpaced, the old behaviour)")
     args = ap.parse_args(argv)
+    if args.window_min is None:
+        args.window_min = RETRY_WINDOW_MIN if args.retry_missed else DEFAULT_WINDOW_MIN
+    if args.window_max is None:
+        args.window_max = RETRY_WINDOW_MAX if args.retry_missed else DEFAULT_WINDOW_MAX
     # F1: the tick clock starts here; the fetch loop shares one deadline
     # (start + 240s, closing_odds.TICK_DEADLINE_S) so a sustained 19411
     # cannot eat the 300s cron window.
@@ -686,13 +776,16 @@ def main(argv=None):
         doc, n_events, n_entries, n_absorbed = run(
             args.run_dir, verdicts_path, extra_paths,
             now, args.window_min, args.window_max,
-            deadline=tick_start + co_mod.TICK_DEADLINE_S,
+            deadline=tick_start + (RETRY_TICK_DEADLINE_S if args.retry_missed
+                                   else co_mod.TICK_DEADLINE_S),
             breaker=breaker, out_path=out_path,
             fixtures_paths=fixtures_paths if fixtures_paths else None,
             tick_summary=tick_summary,
             booking_check=lambda: co_mod.booking_active(args.run_dir),
+            retry_only=args.retry_missed,
             **({"pace_seconds": args.pace_seconds} if args.pace_seconds else {}))
-        summary = (f"snapshot driver: {n_entries} entries for {n_events} events "
+        summary = (f"{'retry driver' if args.retry_missed else 'snapshot driver'}: "
+                   f"{n_entries} entries for {n_events} events "
                    f"(window T-{args.window_min:.0f}..{args.window_max:.0f}m, now {now.isoformat()})")
         if n_absorbed:
             # F1: the tick persisted absorbed entries too -- say so,
@@ -710,7 +803,7 @@ def main(argv=None):
             # captured nothing still records its misses, so a missing
             # close is a counted fact, never a silent absence.
             sweep_summary.append_tick_record(args.run_dir, {
-                "driver": "t30",
+                "driver": "t10" if args.retry_missed else "t30",
                 "window_min": args.window_min,
                 "window_max": args.window_max,
                 **tick_summary,
