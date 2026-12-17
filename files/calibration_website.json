@@ -1,0 +1,14 @@
+{
+  "updated_at": "2026-12-17T01:39:55Z",
+  "latest_scored_date": "2026-12-16",
+  "scored_days": 16,
+  "target_days": 30,
+  "status": "interim",
+  "claim": "No proven edge yet. Confidence is interim judgement, checked against results daily. Fitted calibration after about 30 scored days.",
+  "decisive_picks": 2577,
+  "hit_rate_pct": 71.3,
+  "claimed_confidence_pct": 66.3,
+  "clv_coverage_pct": 17.5,
+  "mean_clv_pct": -0.11,
+  "source": "daily-runs scores.json, headline selections only"
+}
