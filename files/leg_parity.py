@@ -50,6 +50,27 @@ early-pass record: its legs cannot be unbooked, so they ship
 labelled, never as clean. A face label on any other slip does
 not make an excluded leg acceptable.
 
+Lottery sanity fence (Option A, Peter, 17 Dec 2026 09:49 WAT):
+the Lottery admits only odds 1.10 to 2.50, confidence at least
+50 percent, story aligned or aligned fall-through (the one
+story_gate definition), and push-corrected lb_ev at least
+-0.35. Its quota is a ceiling: it ships short, never pads, and
+the face label stays. Two fences ride every slip: bind drift
+(bound versus analysed odds differing by more than 25 percent
+either way drops with backfill, unless the edge re-evaluated at
+the bound price passes the slip gate) and coherence quarantine
+(confidence versus the recorded de-vigged implied probability
+differing by more than 25 points never books that day). The
+already-booked Overnight record is the one exception, as with
+the clean gate: its legs cannot be unbooked. Admission scopes
+that exception to legs carrying early_pass_done, so a fresh
+Overnight leg gets no exemption. A missing implied_prob leaves
+coherence unproven and admission fails closed; a missing
+analysed or bound price leaves drift unjudgeable and bound
+admission fails closed. Boundaries are
+exact and admit: 1.10, 2.50, 50 percent, -0.35, 25 percent
+drift, 25-point coherence.
+
 Pure module, no I/O: slip_builder, book_slips_api, slip_gate and
 validate_board all judge the same legs by the same rules.
 """
@@ -96,6 +117,19 @@ def _cat(category):
     c=category.strip().lower().replace(" ","_").replace("-","_")
     c=re.sub(r"_part_?\d+$","",c); c=re.sub(r"_part\d+$","",c)
     return {"lottery":"lottery_ticket"}.get(c,c)
+
+
+# One category normalisation for every judge (slip_gate, refill,
+# bookers): split parts and display names judge as the base slip.
+normalize_category = _cat
+
+
+def overnight_record_exempt(category, leg):
+    """True only for the already-booked early-pass record: the
+    Overnight category AND a leg carrying early_pass_done. A
+    fresh Overnight leg, or a lookalike name, is not exempt."""
+    return _cat(category) == "overnight" and isinstance(leg, dict) \
+        and leg.get("early_pass_done") is True
 
 
 def _pct(x):
@@ -447,6 +481,186 @@ def clean_lb_ok(category, leg):
     return lb_pc is not None and lb_pc >= CLEAN_LB_FLOOR
 
 
+LOTTERY_ODDS_MIN = 1.10
+LOTTERY_ODDS_MAX = 2.50
+LOTTERY_CONF_MIN = 50.0
+LOTTERY_LB_FLOOR = -0.35
+BIND_DRIFT_MAX = 0.25
+COHERENCE_MAX_PTS = 25.0
+
+
+def _conf_pct(leg):
+    chance = _pct((leg or {}).get("confidence"))
+    if chance is None:
+        chance = _pct((leg or {}).get("c_hat"))
+    return None if chance is None else chance * 100.0
+
+
+def story_aligned(leg):
+    """Story aligned or aligned fall-through, the one definition
+    (story_gate.is_aligned). A missing story module fails closed
+    to the recorded flags, never to aligned-by-default."""
+    if not isinstance(leg, dict):
+        return False
+    try:
+        import story_gate
+        return bool(story_gate.is_aligned(leg))
+    except Exception:  # noqa: BLE001 - recorded flags stand
+        if leg.get("story_aligned_fallthrough") is True:
+            return True
+        sp = leg.get("story_pick") or {}
+        return bool(sp.get("market")) and \
+            leg.get("story_disagrees") is False and \
+            str(leg.get("market") or "").strip().lower() == \
+            str(sp.get("market") or "").strip().lower() and \
+            str(leg.get("outcome") or "").strip().lower() == \
+            str(sp.get("outcome") or "").strip().lower()
+
+
+def lottery_fence(leg, odds=None):
+    """(ok, reasons) for the Lottery sanity fence at one price.
+
+    odds defaults to the leg's analysed odds; at booking the
+    bound price is judged, with lb_ev already repriced at that
+    price by the caller. Missing odds, confidence, story or
+    lb_ev fails closed: the fence admits only proven legs."""
+    reasons = []
+    price = _num(odds) if odds is not None else _num(
+        (leg or {}).get("odds"))
+    if price is None or not (LOTTERY_ODDS_MIN <= price
+                             <= LOTTERY_ODDS_MAX):
+        reasons.append("lottery_odds_out_of_band")
+    conf = _conf_pct(leg)
+    if conf is None or conf < LOTTERY_CONF_MIN:
+        reasons.append("lottery_confidence_below_50")
+    if not story_aligned(leg):
+        reasons.append("lottery_story_unaligned")
+    lb_pc = push_corrected_lb_ev(leg)
+    if lb_pc is None or lb_pc < LOTTERY_LB_FLOOR:
+        reasons.append("lottery_lb_ev_below_floor")
+    return (not reasons), reasons
+
+
+def coherence_gap_pts(leg):
+    """Confidence minus recorded de-vigged implied, in points,
+    or None when either number is unrecorded (unjudged here;
+    missing proof is owned by the proof gates, not invented)."""
+    conf = _conf_pct(leg)
+    implied = _pct((leg or {}).get("implied_prob"))
+    if conf is None or implied is None:
+        return None
+    return conf - implied * 100.0
+
+
+def coherence_quarantined(leg):
+    """True when confidence and de-vigged implied differ by more
+    than 25 points either way: the leg never books that day."""
+    gap = coherence_gap_pts(leg)
+    return gap is not None and abs(gap) > COHERENCE_MAX_PTS + 1e-9
+
+
+def coherence_unproven(leg):
+    """True when no de-vigged implied probability is recorded, so
+    coherence cannot be judged. Admission fails closed on it:
+    deleting the field must not evade the quarantine."""
+    return _pct((leg or {}).get("implied_prob")) is None
+
+
+def _coherence_blocks(leg):
+    return coherence_quarantined(leg) or coherence_unproven(leg)
+
+
+def slip_admission_ok(category, leg, odds=None):
+    """True when a leg may sit on this slip at this price: the
+    clean lb_ev gate, the coherence quarantine on every slip,
+    and the Lottery fence on the Lottery. The already-booked
+    Overnight record keeps its label-only exception."""
+    if overnight_record_exempt(category, leg):
+        return True
+    if _coherence_blocks(leg):
+        return False
+    if _cat(category) in LOTTERY_CATEGORIES:
+        return lottery_fence(leg, odds=odds)[0]
+    if _cat(category) == "overnight":
+        # Fresh Overnight leg: no label-only exception, so the
+        # clean floor judges it like any other slip.
+        lb_pc = push_corrected_lb_ev(leg)
+        return lb_pc is not None and lb_pc >= CLEAN_LB_FLOOR
+    return clean_lb_ok(category, leg)
+
+
+def admission_reasons(category, leg, odds=None):
+    """Named admission failures for reports and drop records."""
+    if overnight_record_exempt(category, leg):
+        return []
+    reasons = []
+    if _coherence_blocks(leg):
+        reasons.append("coherence_quarantine")
+    if _cat(category) in LOTTERY_CATEGORIES:
+        reasons.extend(lottery_fence(leg, odds=odds)[1])
+    elif _cat(category) == "overnight":
+        lb_pc = push_corrected_lb_ev(leg)
+        if lb_pc is None or lb_pc < CLEAN_LB_FLOOR:
+            reasons.append("negative_lb_ev")
+    elif not clean_lb_ok(category, leg):
+        reasons.append("negative_lb_ev")
+    return reasons
+
+
+def bind_drift(leg, bound_odds):
+    """(drift fraction, analysed odds, bound odds). Drift is
+    |bound - analysed| / analysed; None when unpriceable."""
+    analysed = _num((leg or {}).get("odds"))
+    if analysed is None:
+        analysed = _num(((leg or {}).get("parity") or {})
+                        .get("analysed_odds"))
+    bound = _num(bound_odds)
+    if not analysed or analysed <= 0 or bound is None:
+        return None, analysed, bound
+    return abs(bound - analysed) / analysed, analysed, bound
+
+
+def drift_admission_ok(category, leg, bound_odds):
+    """Bind drift fence: drift over 25 percent either way drops
+    unless the edge re-evaluated at the bound price passes the
+    slip gate (lb_ev repriced at the bound price on a copy, so
+    the caller's leg is never mutated by the check). Drift at
+    or under 25 percent stands on the admission already made."""
+    drift, _analysed, bound = bind_drift(leg, bound_odds)
+    if drift is None:
+        # Missing analysed or bound price: drift is unjudgeable,
+        # so admission fails closed instead of booking blind.
+        return False
+    if drift <= BIND_DRIFT_MAX + 1e-9:
+        return True
+    probe = dict(leg or {})
+    ensure_lb_fields(probe, odds=bound)
+    return slip_admission_ok(category, probe, odds=bound)
+
+
+def bound_admission_reason(category, leg, bound_odds):
+    """Drop reason for a bound leg, or None when it may book.
+
+    One judgement for the original bind and backfill binds:
+    coherence quarantine, Lottery fence at the bound price,
+    bind drift whose bound-price re-evaluation fails, then the
+    clean gate at the bound price. lb_ev is repriced at the
+    bound price on a copy; the caller's leg is not mutated."""
+    if overnight_record_exempt(category, leg):
+        return None
+    if _coherence_blocks(leg):
+        return "coherence_quarantine"
+    if not drift_admission_ok(category, leg, bound_odds):
+        return "bind_drift"
+    probe = dict(leg or {})
+    ensure_lb_fields(probe, odds=_num(bound_odds))
+    if slip_admission_ok(category, probe, odds=_num(bound_odds)):
+        return None
+    if _cat(category) in LOTTERY_CATEGORIES:
+        return "lottery_fence"
+    return "negative_lb_ev_bound"
+
+
 def lottery_label(category, legs):
     """Face label when a Lottery/record slip carries legs failing
     the clean gate. Counts only those legs: a leg inside the
@@ -466,16 +680,20 @@ def lottery_label(category, legs):
 
 
 def apply_clean_lb_filter(category, legs):
-    """(kept, removed, label): clean slips drop legs failing the
-    clean gate (push-corrected lb_ev below -0.218, or lb_ev
-    missing); Lottery and already-booked record slips keep them
-    under a face label."""
+    """(kept, removed, label): legs failing slip admission drop
+    (clean gate on clean slips; Lottery fence on the Lottery;
+    coherence quarantine on every slip). Kept Lottery legs below
+    the clean floor stay under the face label. The already-booked
+    Overnight record is untouched."""
     legs = list(legs or [])
-    if _cat(category) in LABEL_ONLY_CATEGORIES:
+    if _cat(category) == "overnight":
         return legs, [], lottery_label(category, legs)
-    kept = [l for l in legs if clean_lb_ok(category, l)]
-    removed = [l for l in legs if not clean_lb_ok(category, l)]
-    return kept, removed, None
+    kept = [l for l in legs if slip_admission_ok(category, l)]
+    removed = [l for l in legs
+               if not slip_admission_ok(category, l)]
+    label = lottery_label(category, kept) \
+        if _cat(category) in LOTTERY_CATEGORIES else None
+    return kept, removed, label
 
 
 def leg_probability_truth_violations(leg):
@@ -598,11 +816,35 @@ def audit_shipped_legs(slips, verdicts):
                 violations.append(
                     "%s: shipped leg %s probability truth: %s"
                     % (name, match, _viol))
-            if not clean_lb_ok(category, leg):
+            # Judge the price that shipped: reprice lb_ev at the
+            # bound odds on a copy, so an analysed-price stamp
+            # cannot pass a bound price that breaks the gate.
+            _bound = _num(leg.get("bound_odds"))
+            if _bound is None:
+                _bound = _num((leg.get("parity") or {})
+                              .get("bound_odds"))
+            _probe = dict(leg)
+            if _bound is not None:
+                ensure_lb_fields(_probe, odds=_bound)
+            if not clean_lb_ok(category, _probe):
                 violations.append(
                     "%s: clean slip ships leg failing the clean "
                     "gate (negative lb_ev below -0.218, or lb_ev "
                     "missing) %s (lb_ev=%s, ev_value=%s)"
-                    % (name, match, leg.get("lb_ev"),
-                       leg.get("ev_value")))
+                    % (name, match, _probe.get("lb_ev"),
+                       _probe.get("ev_value")))
+            if _cat(category) != "overnight" and \
+                    _coherence_blocks(leg):
+                violations.append(
+                    "%s: coherence quarantine leg shipped %s "
+                    "(confidence %s, implied %s, gap %.1f pts)"
+                    % (name, match, leg.get("confidence"),
+                       leg.get("implied_prob"),
+                       coherence_gap_pts(leg) or 0.0))
+            if _cat(category) in LOTTERY_CATEGORIES:
+                _ok, _reasons = lottery_fence(_probe, odds=_bound)
+                if not _ok:
+                    violations.append(
+                        "%s: lottery fence leg shipped %s (%s)"
+                        % (name, match, ", ".join(_reasons)))
     return violations

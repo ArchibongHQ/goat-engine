@@ -422,12 +422,14 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
                 "would pad negative value" % v["value_edge"])
             continue
         leg = elig_by_id.get(v.get("eventId"), v)
-        if not leg_parity.clean_lb_ok(ROUTE_CATEGORY, leg):
+        if not leg_parity.slip_admission_ok(ROUTE_CATEGORY, leg):
             entry["exclusion_reason"] = (
-                "clean-slip lb_ev gate: lb_ev %s fails the clean "
-                "test for %s: route-in would reintroduce a leg "
-                "the builder excluded"
-                % (leg.get("lb_ev"), ROUTE_CATEGORY))
+                "slip admission gate (%s): lb_ev %s fails "
+                "admission for %s: route-in would reintroduce a "
+                "leg the builder excluded"
+                % (", ".join(leg_parity.admission_reasons(
+                    ROUTE_CATEGORY, leg)) or "inadmissible",
+                   leg.get("lb_ev"), ROUTE_CATEGORY))
             continue
         if not slip_builder.senior_eligible(leg)[0]:
             entry["exclusion_reason"] = (

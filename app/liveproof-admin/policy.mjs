@@ -26,6 +26,7 @@ export const SCREENS = [
   { id: 'vendors', label: 'Vendor status', route: '/liveproof/vendors', minRole: 'viewer', source: 'liveproof-admin' },
   { id: 'feature-flags', label: 'Feature flags', route: '/liveproof/flags', minRole: 'viewer', source: 'liveproof-admin' },
   { id: 'abuse-rules', label: 'Abuse rules', route: '/liveproof/abuse-rules', minRole: 'viewer', source: 'liveproof-admin' },
+  { id: 'milestones', label: 'Milestone releases', route: '/api/milestones', minRole: 'viewer', source: 'admin-ui' },
   { id: 'step-up', label: 'Privileged action step-up MFA', route: '/api/auth/step-up', minRole: 'operator', source: 'admin-ui' },
 ];
 
@@ -82,6 +83,8 @@ export const MUTATIONS = [
   // refused upstream and audited as harm.reverse_denied.
   { id: 'harm.self-exclusion-reverse', method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', auditAction: 'harm.self_exclusion_reverse', status: 'ready' },
   { id: 'announcement.publish', method: 'POST', path: '/api/announcements', minRole: 'admin', auditAction: 'announcement.publish', status: 'ready' },
+  { id: 'milestone.create', method: 'POST', path: '/api/milestones', minRole: 'operator', auditAction: 'milestone.create', status: 'ready' },
+  { id: 'milestone.update', method: 'POST', path: '/api/milestones/:id', minRole: 'operator', auditAction: 'milestone.update', status: 'ready' },
   { id: 'costs.feed', method: 'POST', path: '/api/costs/feed', minRole: 'admin', auditAction: 'costs.feed_ingest', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,

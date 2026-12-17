@@ -231,7 +231,12 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # booker uses), so the same slip is skipped by either booker.
         journal = json.load(open(self.journal))
         self.assertNotIn("Overnight", journal["slips"])
-        self.assertIn("Lottery ticket", journal["slips"])
+        # Option A Lottery fence: the 2 Dec verdicts carry no
+        # story_pick, so no leg is story aligned and the Lottery
+        # ships empty with no code and no journal entry. Booked
+        # slips still journal under display names.
+        self.assertNotIn("Lottery ticket", journal["slips"])
+        self.assertIn("Steady 2", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))
@@ -260,7 +265,9 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             "market_id": "5", "specifier": "",
             "outcome": pick_outcome, "odds": pick_odds,
             "raw_prob": 70.0, "combined_score": combined,
-            "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 50.0, "value_edge": 5.0,
+            "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 85.0, "value_edge": 5.0,
+            "story_pick": {"market": pick_market, "outcome": pick_outcome},
+            "story_disagrees": False,
             "ev_value": round(92.0 * pick_odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
             "thin_data": False, "early_pass_done": False,
             "pivoted": False,
@@ -280,6 +287,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                         "market": "Over/Under", "market_id": "18",
                         "specifier": "total=1.5", "outcome": "Over 1.5",
                         "odds": line_odds, "raw_prob": 72.0,
+                        "implied_prob": 66.7,
                         "combined_score": line_combined, "confidence": 70,
                         "value_edge": 5.0,
                         "score_breakdown": {"edge": 25, "confidence": 70,
