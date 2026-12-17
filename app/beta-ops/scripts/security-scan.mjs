@@ -22,7 +22,6 @@ const repoRoot = new URL('../../..', import.meta.url).pathname;
 const ALLOWLIST_META = { owner: '@ArchibongHQ', expires: '2027-01-15' };
 const FIXTURE_ALLOWLIST = new Map(Object.entries({
   'liveproof-publicapp/fake-vendors.mjs': '852d8a2a7db5e7dfeed7bdc5954e6e400a2755b6cfdaa63e07578cc9d5c37021',
-  'liveproof-publicapp/test/liveproof.test.mjs': '763e74c0d955ff1d079fa46d6491bdaf21415834e5c17bf27c21c87b55d05282',
   'liveproof-q45plus/test/liveproof.test.mjs': '605cafd9b100b46a487bfe7a4649d9871acbe267565d57c2f424f35fe7f0a497',
   'qqueue/money-data/test/money-data.test.mjs': '38bd7ea98e32aa4fc50f5ff18be5e6137a59e16e6250fa1761322d7bb6cbf379',
   'liveproof-userdash/test/review.test.mjs': '68214a86c90756f976b5297d983358b8a43bdcbd23f47f2a2a51a92944bdaf4c',

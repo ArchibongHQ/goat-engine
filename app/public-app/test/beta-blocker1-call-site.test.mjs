@@ -48,7 +48,7 @@ async function post(base, path, body, token) {
   return { status: r.status, body: await r.json() };
 }
 async function paidToken(base, tier, email) {
-  const reg = await post(base, '/api/auth/register', { email, password: 'password123', ageDeclared18: true });
+  const reg = await post(base, '/api/auth/register', { email, password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   assert.equal(reg.status, 201);
   const checkout = await post(base, '/api/payments/checkout',
     { tier, days: tier === 'obong-owo' ? 7 : 1 }, reg.body.token);

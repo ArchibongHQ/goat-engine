@@ -134,7 +134,7 @@ test('review: telegram reissue kills old token, replay after redeem refused', ()
 test('review: local telegram reissue kills old token at route layer store', () => {
   const db = createLocalDb({});
   const auth = createLocalAuth({ db, now: () => NOW });
-  const reg = auth.register({ email: 'tg@example.com', password: 'password123', ageDeclared18: true });
+  const reg = auth.register({ email: 'tg@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   const first = auth.issueTelegramLink(reg.user.id);
   const second = auth.issueTelegramLink(reg.user.id);
   assert.equal(auth.redeemTelegramLink(second.token, '111').ok, true);
@@ -145,7 +145,7 @@ test('review: local telegram reissue kills old token at route layer store', () =
 test('review: lockout key is canonical across case and surrounding space', () => {
   const db = createLocalDb({});
   const auth = createLocalAuth({ db, now: () => NOW });
-  auth.register({ email: 'lock2@example.com', password: 'password123', ageDeclared18: true });
+  auth.register({ email: 'lock2@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   for (let i = 0; i < 5; i++) {
     auth.login({ email: ' LOCK2@example.com ', password: 'wrong-password' });
   }
@@ -190,8 +190,8 @@ test('review: dashboard delete removes own rows only, export has no secrets', ()
   const db = createLocalDb({});
   const auth = createLocalAuth({ db, now: () => NOW });
   const dashboard = createDashboard({ db, payments: { entitlementFor: () => null }, now: () => NOW });
-  const a = auth.register({ email: 'da@example.com', password: 'password123', ageDeclared18: true });
-  const b = auth.register({ email: 'db@example.com', password: 'password123', ageDeclared18: true });
+  const a = auth.register({ email: 'da@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
+  const b = auth.register({ email: 'db@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   const exp = dashboard.exportData(a.user.id);
   assert.ok(!JSON.stringify(exp).includes('db@example.com'));
   assert.ok(!JSON.stringify(exp).includes(b.user.id));

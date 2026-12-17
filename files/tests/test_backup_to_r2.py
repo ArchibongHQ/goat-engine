@@ -199,6 +199,21 @@ class EngineSnapshot(unittest.TestCase):
             self.assertIn(head[:12], man["key"])
 
 
+class RepoBundle(unittest.TestCase):
+    def test_secret_and_junk_paths_excluded(self):
+        for p in [".env", "files/.env.local", "x/credentials.json",
+                  "id_rsa", "a.pem", "worktrees/w/f.py", "~/f",
+                  "node_modules/x.js"]:
+            self.assertTrue(r2._backup_excluded(p), p)
+        for p in ["files/engine.py", "notes.md", "data/ledger.json"]:
+            self.assertFalse(r2._backup_excluded(p), p)
+
+    def test_bundle_key_dated_with_head(self):
+        key = r2.repo_bundle_key("2026-12-17", "08dfd2e1234567")
+        self.assertEqual(
+            key, "goat-backup/repo/2026-12-17-08dfd2e12345.tar.xz")
+
+
 class Policy(unittest.TestCase):
     def test_warn_below_free_tier(self):
         self.assertLess(r2.WARN_BYTES, r2.FREE_TIER_BYTES)

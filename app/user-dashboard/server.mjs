@@ -62,7 +62,7 @@ export function createApp({ now = () => Date.now(), env = process.env } = {}) {
           queue: s.queue,
           boardFeed: { status: 'not-wired-locally', items: [], note: 'Daily bundle wiring is a later slice. Empty here means no board received, never a hidden board.' },
           feelingLucky: { available: false, code: null, note: 'Once daily. No code until a real board issues one. Nothing is invented.' },
-          liveScores: { status: 'provider-not-connected', matches: [] },
+          liveScores: { status: 'unavailable', label: 'AI search result, not a licensed live feed.', matches: [] },
           community: { status: 'placeholder', members: null, note: 'Community opens with the founding cohort. No member count is invented.' },
         });
       }
@@ -80,7 +80,7 @@ export function createApp({ now = () => Date.now(), env = process.env } = {}) {
         return json(res, 200, { ok: true, available: false, code: null, reason: 'board_not_wired_locally', note: 'Feeling Lucky runs once daily from the real board. No code is invented in the dashboard.' });
       }
       if (path === '/api/live-scores') {
-        return json(res, 200, { ok: true, status: 'provider-not-connected', matches: [], note: 'Live scores and ticket tracking plug in with the scores provider. No scores are invented.' });
+        return json(res, 200, { ok: true, status: 'unavailable', label: 'AI search result, not a licensed live feed. Open the source and check the time before you act.', matches: [], note: 'Live scores run by AI search from day one. Search provider not connected on localhost yet. No scores are invented.' });
       }
       if (path === '/api/community') {
         return json(res, 200, { ok: true, status: 'placeholder', members: null, posts: [], note: 'Opens with the founding cohort. No members or posts are invented.' });

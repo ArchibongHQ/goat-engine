@@ -60,7 +60,7 @@ test('free trial gets summary and clean pick, codes gated', async () => {
 });
 
 test('entitled paid tier gets full board with SportyBet load link', async () => {
-  const reg = await post('/api/auth/register', { email: 'board@example.com', password: 'password123', ageDeclared18: true });
+  const reg = await post('/api/auth/register', { email: 'board@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' });
   token = reg.body.token;
   const co = await post('/api/payments/checkout', { tier: 'odogwu', days: 1, provider: 'paystack' }, { authorization: `Bearer ${token}` });
   await post('/api/payments/simulate-success', { reference: co.body.checkout.reference });

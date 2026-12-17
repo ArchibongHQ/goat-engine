@@ -13,7 +13,7 @@ after(() => server.close());
 let token;
 const post = async (path, body, auth = true) => {
   if (auth && !token) {
-    const r = await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'p0@example.com', password: 'password123', ageDeclared18: true }) });
+    const r = await fetch(base + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'p0@example.com', password: 'password123', ageDeclared18: true, legalVersion: '2026-12-draft' }) });
     token = (await r.json()).token;
   }
   const headers = { 'content-type': 'application/json', ...(auth && token ? { authorization: `Bearer ${token}` } : {}) };

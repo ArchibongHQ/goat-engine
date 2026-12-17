@@ -142,6 +142,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   });
 
   const server = createServer(async (req, res) => {
+    // Security headers on every response. HSTS only in production,
+    // where TLS is terminated at the edge; sending it from a plain
+    // HTTP localhost would pin a broken scheme in the browser.
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
+    res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('cross-origin-opener-policy', 'same-origin');
+    if (production) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     try {
@@ -152,10 +161,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), note: 'Vendor accounts exist; keys plug in through env at deploy. Local placeholders run the same flows until then.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
+        if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = auth.register(body); if (r.ok) { try { await vendors.email.send({ to: r.user.email, subject: 'Welcome to GOAT AI', text: 'Your local beta account is ready.' }); } catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); } } return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
+        if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = auth.login(body); return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
       }
@@ -205,6 +216,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
         if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
           const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });

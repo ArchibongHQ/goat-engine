@@ -25,7 +25,11 @@ What it does: archives each settled run day (strictly older than today
 in Africa/Lagos time, unmodified for 6+ hours) once as
 goat-backup/runs/<date>.tar.xz, plus a fresh compressed snapshot of
 goat_history.db split into parts under goat-backup/goat_history.db.xz
-with a manifest of sizes and sha256 hashes. Every upload is verified
+with a manifest of sizes and sha256 hashes, plus a daily repo bundle
+archive goat-backup/repo/<date>-<head>.tar.xz holding a git bundle of
+all refs, the dirty tracked patch, untracked files minus secrets, and
+small live pipeline state JSONs. Restore: download, untar, git clone
+the bundle, checkout any past commit. Every upload is verified
 against the R2 object list by size and etag. Nothing is pruned; at
 8 GB of the 10 GB free tier the script logs a WARN line and the
 retention call is Peter's.
