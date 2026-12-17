@@ -126,7 +126,8 @@ test('cancellation hard wall: no self-serve cancel, thread opened, pass untouche
   assert.equal(r.status, 403);
   assert.equal(r.body.hardWall, true);
   assert.equal(r.body.entitlementChanged, false);
-  assert.equal(r.body.thread.status, 'pending_support');
+  assert.equal(r.body.thread.status, 'pending');
+  assert.match(r.body.thread.reference, /^SUP-[0-9A-F]{6}$/);
   const ent = await call('/api/payments/entitlement', { token });
   assert.equal(ent.body.entitlement.tier, 'odogwu');
   const page = await (await fetch(base + '/cancel')).text();

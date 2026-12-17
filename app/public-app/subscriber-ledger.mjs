@@ -38,6 +38,7 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
   const threadsFor = (userId) => db.data.supportThreads.filter((t) => t.userId === userId);
   const view = (e) => ({ ...e });
   const threadView = (t) => ({ id: t.id, reference: t.reference, tag: t.tag,
+    kind: t.kind || null,
     summary: t.summary, status: t.status, createdAt: t.createdAt,
     updatedAt: t.updatedAt, messages: t.messages || [],
     satisfactionQuestion: 'Did this solve your problem? Reply yes or no.' });
