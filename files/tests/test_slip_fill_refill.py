@@ -3,7 +3,9 @@
 from the best admitted picks. The clean lb_ev gate applies BEFORE
 the take, so a below-floor leg ranked in the top N never leaves the
 slip short while admitted legs sit below it in the pool. Lottery
-keeps below-floor legs labelled. Goal Rush fills past the 3-odds
+keeps below-floor legs labelled inside its sanity fence
+(Option A, 17 Dec 2026: odds 1.10-2.50, confidence at least
+50%, story aligned, lb_ev at least -0.35). Goal Rush fills past the 3-odds
 band (no ceiling, no 5th-leg gate) up to its cap / pool."""
 import os
 import sys
@@ -31,6 +33,9 @@ def verdict(i, lb_ev, edge):
         "value_edge": edge, "thin_data": False,
         "early_pass_done": False, "pivoted": False,
         "gate_labels": [], "ranking_penalty_pts": 0.0,
+        "story_pick": {"market": "Over/Under",
+                       "outcome": "Over 1.5"},
+        "story_disagrees": False,
         "goal_verifier": {
             "action": "KEEP",
             "agreement": {"agree": True},
@@ -41,8 +46,9 @@ def verdict(i, lb_ev, edge):
 
 class TestFillToName(unittest.TestCase):
     def board(self):
-        # Best-ranked 5 are below the clean floor; 15 admitted below.
-        vs = [verdict(i, -0.50, 30.0 - i) for i in range(5)]
+        # Best-ranked 5 are below the clean floor but inside the
+        # Lottery fence; 15 admitted below.
+        vs = [verdict(i, -0.30, 30.0 - i) for i in range(5)]
         vs += [verdict(10 + i, 0.05, 20.0 - i) for i in range(15)]
         return sb.build_slips(vs, cfg=sb.load_config())
 

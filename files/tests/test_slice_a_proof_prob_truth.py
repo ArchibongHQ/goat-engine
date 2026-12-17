@@ -36,6 +36,9 @@ def leg(**kw):
          "market": "1X2", "market_id": "1", "specifier": "",
          "outcome": "Home", "odds": 2.0, "c_hat": 55.0,
          "confidence": 55.0, "confidence_calibrated": 55.0,
+         "implied_prob": 48.0,
+         "story_pick": {"market": "1X2", "outcome": "Home"},
+         "story_disagrees": False,
          "ev_value": 10.0, "p_push": 0.0,
          "lb_chance": 0.52, "lb_ev": 0.04}
     l.update(kw)

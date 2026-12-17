@@ -97,13 +97,19 @@ class TestParityStamp(unittest.TestCase):
 class TestCleanLbEv(unittest.TestCase):
     def _legs(self):
         # Leg a is inside the -0.218 clean floor (Peter, 16 Dec
-        # 09:15 WAT), leg b is below it, leg c has no lb_ev.
-        return [{"eventId": "a", "market": "1X2", "outcome": "Home",
-                 "odds": 1.5, "lb_ev": 0.05, "ev_value": 5.0},
-                {"eventId": "b", "market": "1X2", "outcome": "Home",
-                 "odds": 1.5, "lb_ev": -0.30, "ev_value": -5.0},
-                {"eventId": "c", "market": "1X2", "outcome": "Home",
-                 "odds": 1.5, "ev_value": 5.0}]  # missing lb: not clean
+        # 09:15 WAT), leg b is below it but inside the Lottery
+        # fence (Option A, 17 Dec 2026), leg c has no lb_ev.
+        base = {"market": "1X2", "outcome": "Home", "odds": 1.5,
+                "confidence": 62.0, "c_hat": 62.0,
+                "implied_prob": 60.0,
+                "story_pick": {"market": "1X2",
+                               "outcome": "Home"},
+                "story_disagrees": False}
+        return [dict(base, eventId="a", lb_ev=0.05, ev_value=5.0),
+                dict(base, eventId="b", lb_ev=-0.30,
+                     ev_value=-5.0),
+                dict(base, eventId="c",
+                     ev_value=5.0)]  # missing lb: not clean
 
     def test_clean_excludes_negative_and_missing(self):
         kept, removed, label = lp.apply_clean_lb_filter(
@@ -113,10 +119,12 @@ class TestCleanLbEv(unittest.TestCase):
         self.assertIsNone(label)
 
     def test_lottery_keeps_labelled(self):
+        # Option A fence: below-clean-floor leg b stays labelled;
+        # leg c has no lb_ev, so the fence removes it.
         kept, removed, label = lp.apply_clean_lb_filter(
             "lottery_ticket", self._legs())
-        self.assertEqual(len(kept), 3)
-        self.assertEqual(removed, [])
+        self.assertEqual([l["eventId"] for l in kept], ["a", "b"])
+        self.assertEqual([l["eventId"] for l in removed], ["c"])
         self.assertIn("negative lb_ev", label)
         self.assertIn("Lottery", label)
 
@@ -207,7 +215,9 @@ class TestCleanLbEv(unittest.TestCase):
                             for _l, r in removed))
         kept, removed, rec = slip_gate.enforce_post_backfill(
             "lottery_ticket", self._legs(), 3, {})
-        self.assertEqual(len(kept), 3)
+        self.assertEqual(len(kept), 2)
+        self.assertEqual([r for _l, r in removed],
+                         ["lottery_fence"])
         self.assertIn("negative lb_ev", rec.get("lottery_label") or "")
 
 
@@ -279,6 +289,9 @@ class TestBackfillRefill(unittest.TestCase):
                 # Test-change-reason: proof-missing legs ship nowhere
                 # (R31), so the fixture carries ev_value proof.
                 "lb_ev": -0.30, "ev_value": 20.0,
+                "story_pick": {"market": "1X2",
+                               "outcome": "Home"},
+                "story_disagrees": False,
                 "kickoff_wat": "2099-01-01T00:00:00Z"}
         binder = lambda c: ({"odds": 2.0}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
@@ -321,9 +334,11 @@ class TestBackfillRefill(unittest.TestCase):
         binder = lambda c: ({"odds": 1.40}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
                                max_legs=40, category="top_5")
-        # bound 1.40 reprices lb_ev negative: clean slip drops it
+        # Bound 1.40 from analysed 2.25 is 38% drift and the
+        # bound-price re-evaluation fails the clean gate: the
+        # bind drift fence drops it (Option A, 17 Dec 2026).
         self.assertEqual(out["legs"], [])
-        self.assertTrue(any(d["reason"] == "negative_lb_ev_bound"
+        self.assertTrue(any(d["reason"] == "bind_drift"
                             for d in out["drops"]), out["drops"])
 
 
@@ -398,12 +413,21 @@ class TestCleanLbFloor(unittest.TestCase):
         self.assertTrue(lp.clean_lb_ok(
             "lottery_ticket", below_floor))
         self.assertTrue(lp.clean_lb_ok("overnight", below_floor))
+        base = {"market": "1X2", "outcome": "Home", "odds": 1.5,
+                "confidence": 62.0, "c_hat": 62.0,
+                "implied_prob": 60.0,
+                "story_pick": {"market": "1X2",
+                               "outcome": "Home"},
+                "story_disagrees": False}
         kept, removed, label = lp.apply_clean_lb_filter(
             "lottery_ticket",
-            [dict(below_floor, eventId="x"),
-             {"eventId": "y", "ev_value": -5.0, "lb_ev": -0.10}])
-        self.assertEqual(len(kept), 2)
-        self.assertEqual(removed, [])
+            [dict(base, eventId="x", ev_value=-5.0, lb_ev=-0.30),
+             dict(base, eventId="y", ev_value=-5.0, lb_ev=-0.10),
+             dict(base, eventId="z", ev_value=-5.0, lb_ev=-0.40)])
+        # Inside the fence the below-clean-floor leg stays
+        # labelled; below the fence floor (-0.35) it drops.
+        self.assertEqual([l["eventId"] for l in kept], ["x", "y"])
+        self.assertEqual([l["eventId"] for l in removed], ["z"])
         # Label counts only legs below the floor; the leg inside
         # the floor is not counted, whatever its point EV.
         self.assertIn("1 of 2", label)

@@ -67,6 +67,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
         : s.includes('prizes') ? 'seed-prize'
         : s.includes('code-hub') ? 'seed-code'
         : s.includes('self-exclusions') ? 'seed-excl'
+        : s.includes('milestones') ? 'audio'
         : 'seed-user');
     const body = {
       reason: 'manifest probe', engaged: true, enabled: false, decision: 'approve',
@@ -75,7 +76,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       observed: 999, threshold: 5, action: 'warn', owner: 'local-owner',
       coolingOffHours: 24, endsAt: '2027-01-01T00:00:00.000Z',
       boxes: { logging: true, retention: true, chatEvaluation: true }, age18: true, version: 'beta-consent-v1',
-      tag: 'payment', summary: 'Probe report', password: PASSWORD, lines: [],
+      tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {

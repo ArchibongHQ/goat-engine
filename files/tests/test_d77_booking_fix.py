@@ -251,6 +251,9 @@ def _leg_for(eid, cat=None):
             "market_id": mid, "specifier": spec,
             "outcome": outcome, "odds": odds, "confidence": 92.0,
             "c_hat": 92.0, "confidence_calibrated": 92.0,
+            "implied_prob": 85.0,
+            "story_pick": {"market": market, "outcome": outcome},
+            "story_disagrees": False,
             "ev_value": round(92.0 * odds - 100, 4),
             "lb_chance": round(1.05 / odds, 6), "lb_ev": 0.05}
 
