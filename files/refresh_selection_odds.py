@@ -163,14 +163,17 @@ def _find_market(payload, book_as):
     # Clean Sheet Yes at Draw Or Any Clean Sheet's 1.24 on
     # 17 Dec 2026. Name-exact when a name is on record.
     want_name = str(book_as.get("market_name") or "")
-    for m in markets:
-        if str(m.get("id")) == str(book_as.get("market_id")) \
-                and (not want_name
-                     or str(m.get("name") or "") == want_name) \
-                and _specifier_matches(book_as.get("specifier"),
-                                       m.get("specifier")) \
-                and has_outcome(m):
-            return m
+    tier1 = [m for m in markets
+             if str(m.get("id")) == str(book_as.get("market_id"))
+             and (not want_name
+                  or str(m.get("name") or "") == want_name)
+             and _specifier_matches(book_as.get("specifier"),
+                                    m.get("specifier"))
+             and has_outcome(m)]
+    if len(tier1) == 1:
+        return tier1[0]
+    if len(tier1) > 1:
+        return None  # ambiguous identity fails closed, never first
     if _canonical_specifier(book_as.get("specifier"))[0] != "hcp":
         return None
     exact = [m for m in markets

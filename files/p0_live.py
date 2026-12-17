@@ -68,18 +68,27 @@ def _market_odds(event, verdict):
     same_id = [m for m in markets if isinstance(m, dict)
                and str(m.get("id")) == mid
                and (m.get("specifier") or "") == spec]
-    if len(same_id) > 1 and not any(
-            str(m.get("name") or "") == str(verdict.get("market") or "")
-            for m in same_id):
-        return None  # ambiguous group id, no name proof: fail closed
+    named = [m for m in same_id
+             if verdict.get("market")
+             and str(m.get("name") or "")
+             == str(verdict.get("market"))]
+    if len(named) > 1 or (len(same_id) > 1 and not named):
+        return None  # ambiguous group id, no unique name proof
     for mk in markets:
+        if not isinstance(mk, dict):
+            continue
         if str(mk.get("id")) != mid:
             continue
         # Group ids (864/92) hold many named markets: name is
         # identity, first-match devigged the wrong partition
         # (17 Dec 2026 clean-sheet 1.24 for a 2.30 pick).
+        # Unnamed row only when it is the sole candidate for the
+        # id+specifier; in a group, exact name or nothing.
         if verdict.get("market") and mk.get("name") and \
                 str(mk.get("name")) != str(verdict.get("market")):
+            continue
+        if verdict.get("market") and not mk.get("name") \
+                and len(same_id) > 1:
             continue
         if (mk.get("specifier") or "") != spec:
             continue

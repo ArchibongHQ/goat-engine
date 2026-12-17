@@ -541,7 +541,7 @@ def lottery_fence(leg, odds=None):
     # Thin data excluded like every clean category (17 Dec 2026:
     # Lottery build lacked exclude_thin_data, so thin legs entered
     # by rank while better thin legs were cut elsewhere).
-    if (leg or {}).get("thin_data"):
+    if (leg or {}).get("thin_data") is not False:
         reasons.append("lottery_thin_data")
     return (not reasons), reasons
 
