@@ -95,33 +95,119 @@ export async function replayPairFixtures(service = createSpikeService()) {
 // visible while later ones still run, and one quota charge covers the
 // whole attempt. A direction that times out or fails is listed with
 // its failure class; it never hides the directions that worked.
-export function createFanOutJobs(service, { perTargetBudgetMs = 5000 } = {}) {
-  const jobs = new Map();
-  const byKey = new Map();
+//
+// Queue hardening (CP-36): the backlog is bounded, so bulk work can
+// never pile up without limit or hammer adapters in parallel. At most
+// maxConcurrentJobs run at once, in FIFO order; at most maxQueuedJobs
+// wait, and one user holds at most maxActivePerUser places. A full
+// queue refuses before any quota moves and does not record the
+// idempotency key, so the caller retries the same key after the drain.
+// Quota charges when a job leaves the queue and the attempt starts,
+// never while it waits, so cancelling a queued job costs nothing.
+// Finished jobs expire after jobTtlMs and retention is capped; that
+// window is also the idempotency window for a repeated key.
+export function createFanOutJobs(service, {
+  perTargetBudgetMs = 5000,
+  maxConcurrentJobs = 2,
+  maxQueuedJobs = 20,
+  maxActivePerUser = 5,
+  maxTargets = 20,
+  maxLegs = 50,
+  jobTtlMs = 30 * 60_000,
+  maxRetainedJobs = 200,
+  now = Date.now,
+} = {}) {
+  const limits = { maxConcurrentJobs, maxQueuedJobs, maxActivePerUser,
+    maxTargets, maxLegs, maxRetainedJobs };
+  for (const [name, value] of Object.entries(limits)) {
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`${name} must be a positive integer`);
+    }
+  }
+  if (!Number.isFinite(perTargetBudgetMs) || perTargetBudgetMs < 0) {
+    throw new Error('perTargetBudgetMs must be >= 0');
+  }
+  if (!Number.isFinite(jobTtlMs) || jobTtlMs < 1) {
+    throw new Error('jobTtlMs must be positive');
+  }
+  const jobs = new Map(); // id -> job, insertion ordered
+  const byKey = new Map(); // userId:idempotencyKey -> id
+  const queue = []; // job ids waiting, FIFO
+  let running = 0;
 
-  async function run(job, request) {
+  const iso = (ms) => new Date(ms).toISOString();
+  const finished = (job) => job.finishedAtMs !== null;
+
+  function prune() {
+    const t = now();
+    for (const job of jobs.values()) {
+      if (finished(job) && t - job.finishedAtMs > jobTtlMs) {
+        jobs.delete(job.id);
+        byKey.delete(job.key);
+      }
+    }
+    // Retention cap evicts the oldest finished jobs first. Queued and
+    // running jobs are never evicted from under their owner.
+    for (const job of jobs.values()) {
+      if (jobs.size <= maxRetainedJobs) break;
+      if (!finished(job)) continue;
+      jobs.delete(job.id);
+      byKey.delete(job.key);
+    }
+  }
+
+  function view(job, sinceDirection = 0) {
+    const { request, key, finishedAtMs, ...rest } = job;
+    const from = Math.min(Math.max(0, sinceDirection), job.directions.length);
+    return structuredClone({
+      ...rest,
+      directions: job.directions.slice(from),
+      nextDirection: job.directions.length,
+      queuePosition: job.status === 'queued' ? queue.indexOf(job.id) + 1 : 0,
+    });
+  }
+
+  async function run(job) {
+    const { request } = job;
+    // Kill switches and quota are read when the attempt starts, not
+    // when it queued, so a switch flipped while waiting still holds.
+    const allKilled = job.targets.every((t) => service.killSwitches.isOff(t));
+    const charge = allKilled
+      ? 'killed' : service.chargeAttempt(job.userId, request.idempotencyKey);
+    job.quotaCharged = charge === 'charged' ? 1 : 0;
+    if (charge === 'exhausted') {
+      job.status = 'quota-exhausted';
+      job.finishedAtMs = now();
+      job.finishedAt = iso(job.finishedAtMs);
+      return;
+    }
     job.status = 'running';
+    job.startedAt = iso(now());
     for (const targetBookmaker of job.targets) {
-      const started = Date.now();
+      const started = now();
+      let timer = null;
       try {
         const attempt = service.attemptDirection({
           sourceBookmaker: request.sourceBookmaker, targetBookmaker,
           legs: request.legs });
         const direction = perTargetBudgetMs > 0
           ? await Promise.race([attempt, new Promise((resolve) => {
-            const t = setTimeout(() => resolve({
+            timer = setTimeout(() => resolve({
               targetBookmaker, status: 'failed', code: null,
               legs: request.legs.map((l) => ({ ...l, ok: false, flags: ['target-timeout'] })),
               flags: ['target-timeout'] }), perTargetBudgetMs);
-            t.unref?.();
+            timer.unref?.();
           })])
           : await attempt;
-        job.directions.push({ ...direction, latencyMs: Date.now() - started });
-      } catch (e) {
+        job.directions.push({ ...direction, latencyMs: Math.max(0, now() - started) });
+      } catch {
+        // Failure class only. Raw adapter error text can carry upstream
+        // detail the caller has no need to see.
         job.directions.push({ targetBookmaker, status: 'failed', code: null,
           legs: request.legs.map((l) => ({ ...l, ok: false, flags: ['adapter-error'] })),
-          flags: ['adapter-error'], error: String(e?.message ?? e).slice(0, 200),
-          latencyMs: Date.now() - started });
+          flags: ['adapter-error'], latencyMs: Math.max(0, now() - started) });
+      } finally {
+        if (timer) clearTimeout(timer);
       }
       job.progress = { done: job.directions.length, total: job.targets.length };
     }
@@ -129,45 +215,107 @@ export function createFanOutJobs(service, { perTargetBudgetMs = 5000 } = {}) {
     const anyOk = job.directions.some((d) => d.legs.some((l) => l.ok));
     job.status = complete === job.directions.length ? 'complete'
       : anyOk ? 'partial' : 'failed';
-    job.finishedAt = new Date().toISOString();
+    job.finishedAtMs = now();
+    job.finishedAt = iso(job.finishedAtMs);
+  }
+
+  function pump() {
+    while (running < maxConcurrentJobs && queue.length) {
+      const job = jobs.get(queue.shift());
+      if (!job || job.status !== 'queued') continue;
+      running += 1;
+      run(job)
+        .catch(() => { // run() handles direction faults; this is the last fence
+          job.status = 'failed';
+          job.finishedAtMs = now();
+          job.finishedAt = iso(job.finishedAtMs);
+        })
+        .finally(() => { running -= 1; prune(); pump(); });
+    }
   }
 
   return {
-    // Returns the job at once. The same user and idempotency key
-    // return the same job, so a retry never charges or runs twice.
+    // Returns the job at once: running, queued with its position, or a
+    // queue-full refusal with no id and no charge. The same user and
+    // idempotency key return the same job inside the retention window,
+    // so a retry never charges or runs twice.
     start(request) {
-      const { userId, idempotencyKey, targetBookmakers, legs } = request ?? {};
-      if (!userId || !idempotencyKey) throw new Error('userId and idempotencyKey required');
+      const { userId, idempotencyKey, sourceBookmaker, targetBookmakers, legs } = request ?? {};
+      if ('credentials' in (request ?? {}) || 'password' in (request ?? {})
+        || 'session' in (request ?? {})) {
+        throw new Error('conversion requests must never carry credentials');
+      }
+      if (typeof userId !== 'string' || !userId.trim() || userId.length > 128) {
+        throw new Error('userId must be a string of 1-128 characters');
+      }
+      if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()
+        || idempotencyKey.length > 128) {
+        throw new Error('idempotencyKey must be a string of 1-128 characters');
+      }
+      if (typeof sourceBookmaker !== 'string' || !sourceBookmaker.trim()) {
+        throw new Error('sourceBookmaker required');
+      }
       if (!Array.isArray(targetBookmakers) || !targetBookmakers.length
         || targetBookmakers.some((t) => typeof t !== 'string' || !t.trim())) {
         throw new Error('targetBookmakers must be a non-empty array of bookmaker names');
       }
       if (!Array.isArray(legs) || !legs.length) throw new Error('at least one leg required');
-      const key = `${userId}:${idempotencyKey}`;
-      if (byKey.has(key)) return { ...jobs.get(byKey.get(key)), duplicate: true };
       const targets = [...new Set(targetBookmakers)];
-      const allKilled = targets.every((t) => service.killSwitches.isOff(t));
-      const charge = allKilled ? 'killed' : service.chargeAttempt(userId, idempotencyKey);
+      if (targets.length > maxTargets) {
+        throw new Error(`at most ${maxTargets} target bookmakers per job`);
+      }
+      if (legs.length > maxLegs) throw new Error(`at most ${maxLegs} legs per job`);
+      prune();
+      const key = `${userId}:${idempotencyKey}`;
+      if (byKey.has(key)) return { ...view(jobs.get(byKey.get(key))), duplicate: true };
+      const activeForUser = [...jobs.values()].filter(
+        (j) => j.userId === userId && !finished(j)).length;
+      const refusal = activeForUser >= maxActivePerUser ? 'per-user-limit'
+        : running >= maxConcurrentJobs && queue.length >= maxQueuedJobs ? 'queue-full'
+        : null;
+      if (refusal) {
+        return { id: null, userId, status: 'queue-full', targets, directions: [],
+          progress: { done: 0, total: targets.length }, quotaCharged: 0, code: null,
+          flags: ['queue-full', refusal], queuePosition: 0,
+          createdAt: iso(now()), startedAt: null, finishedAt: null };
+      }
       const job = { id: randomUUID(), userId, status: 'queued',
         targets, directions: [], progress: { done: 0, total: targets.length },
-        quotaCharged: charge === 'charged' ? 1 : 0, code: null,
-        createdAt: new Date().toISOString(), finishedAt: null };
+        quotaCharged: 0, code: null, createdAt: iso(now()), startedAt: null,
+        finishedAt: null, finishedAtMs: null, key,
+        request: { sourceBookmaker, idempotencyKey, legs: structuredClone(legs) } };
       jobs.set(job.id, job);
       byKey.set(key, job.id);
-      if (charge === 'exhausted') {
-        job.status = 'quota-exhausted';
-        job.finishedAt = job.createdAt;
-        return { ...job };
-      }
-      job.done = run(job, request).then(() => ({ ...job }));
-      return { ...job };
+      queue.push(job.id);
+      pump(); // a free slot starts (and charges) at once, as before
+      return view(job);
     },
-    // Owner only: another user polling this id learns nothing.
-    get(jobId, userId) {
+    // Owner only: another user polling this id learns nothing. Pass
+    // sinceDirection from the last poll to stream only new directions.
+    get(jobId, userId, { sinceDirection = 0 } = {}) {
+      prune();
       const job = jobs.get(jobId);
       if (!job || job.userId !== userId) return null;
-      const { done, ...view } = job;
-      return structuredClone(view);
+      return view(job, Number.isInteger(sinceDirection) ? sinceDirection : 0);
+    },
+    // Owner only. A queued job cancels free, since quota charges at
+    // attempt start. A running job is in flight and refuses honestly.
+    cancel(jobId, userId) {
+      prune();
+      const job = jobs.get(jobId);
+      if (!job || job.userId !== userId) return null;
+      if (job.status === 'queued') {
+        queue.splice(queue.indexOf(job.id), 1);
+        job.status = 'cancelled';
+        job.finishedAtMs = now();
+        job.finishedAt = iso(job.finishedAtMs);
+      }
+      return view(job);
+    },
+    // Counts and limits only, no user ids, for the ops dashboard.
+    stats() {
+      prune();
+      return { queued: queue.length, running, retained: jobs.size, limits: { ...limits } };
     },
   };
 }
