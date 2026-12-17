@@ -71,7 +71,7 @@ test('render is a deterministic WhatsApp-sized PNG', () => {
   assert.ok(height >= 600 && height <= 2400, `height ${height}`);
   assert.ok(png.length < 300000, `png bytes ${png.length}`);
   assert.ok(renderShareCardPng(card).equals(png), 'same card, same bytes');
-  const other = normalizeShareCard({ bookmaker: 'SportyBet', code: 'XYZ789', legs }).card;
+  const other = normalizeShareCard({ bookmaker: 'SportyBet', code: 'TEST99', legs }).card;
   assert.ok(!renderShareCardPng(other).equals(png), 'code reaches the image');
 });
 
