@@ -24,6 +24,12 @@ Inputs (all read-only, all optional except the guard below):
     coverage.json          acquisition shares + payload_coverage usable shares
     scored_share.json      D-20 census: share of offered markets scored,
                               95 percent floor, logged-only residue
+    closing_sweep_summary.json  D-14 closing capture counts: due scored
+                              candidates with a pre-kickoff close, the
+                              missed fixtures named, T-10 retry totals
+    preview_search_<date>.json  rule-16 preview search record:
+                              searched_ok counts per fixture, checked
+                              against the verdict rows' previews_found
     feeling_lucky_code.json   the Feeling Lucky code (authoritative; see below)
     feeling_lucky.json        built legs (code field is null pre-booking: NOT used)
     early_codes.json          fallback source for the Feeling Lucky code
@@ -767,6 +773,22 @@ def gather(run_dir, flavour):
     # never as meeting the floor.
     census = load_json(os.path.join(run_dir, "scored_share.json"))
     out["scored_share"] = census if isinstance(census, dict) and census else None
+    # Closing-sweep summary (D-14): written once the day's kickoffs
+    # have passed. Missing or corrupt stays None and renders as not
+    # available, never as full closing coverage.
+    sweep = load_json(os.path.join(run_dir, "closing_sweep_summary.json"))
+    out["closing_sweep"] = sweep if isinstance(sweep, dict) and sweep else None
+    # Preview-search record (rule 16): every fixture is owed a
+    # search and the count found is recorded per fixture. Missing
+    # or corrupt stays None and renders as not available, never
+    # as every fixture searched.
+    preview, preview_name = load_json_any(
+        run_dir, (f"preview_search_{date_iso}.json",
+                  "preview_search.json"))
+    out["preview_search"] = (preview if isinstance(preview, dict)
+                             and preview else None)
+    out["preview_search_source"] = (preview_name
+                                    if out["preview_search"] else None)
 
     return out
 
@@ -1888,6 +1910,188 @@ def section_scored_share(data):
     return "\n".join(out) + "\n"
 
 
+def section_closing_sweep(data):
+    """D-14 closing-sweep summary, from closing_sweep_summary.json.
+    Record only: coverage is derived from the due counts, never
+    trusted from the file, and missed fixtures are named. Low
+    coverage means closing-line value is measured on a biased
+    subset, so the gap is printed, not hidden."""
+    out = ['<h2 id="closing-sweep">Closing sweep</h2>']
+    sweep = data.get("closing_sweep")
+    if not sweep:
+        out.append(
+            '<p class="warn"><b>Closing sweep: not available.</b> '
+            "closing_sweep_summary.json was not in this run folder, "
+            "so no closing capture share is quoted and this must "
+            "never read as full closing coverage.</p>")
+        return "\n".join(out) + "\n"
+    due = sweep.get("scored_due")
+    with_close = sweep.get("scored_due_with_close")
+    counts_ok = (isinstance(due, (int, float))
+                 and not isinstance(due, bool)
+                 and isinstance(with_close, (int, float))
+                 and not isinstance(with_close, bool)
+                 and 0 <= with_close <= due)
+    if counts_ok and due:
+        pct = "%.1f%%" % (100.0 * with_close / due)
+        cls = "note" if with_close == due else "warn"
+    elif counts_ok:
+        pct = "none due yet"
+        cls = "note"
+    else:
+        pct = "not recorded"
+        cls = "warn"
+    final = sweep.get("final")
+    final_txt = ("final" if final is True else
+                 "not final, some kickoffs are still ahead"
+                 if final is False else "final standing not recorded")
+    out.append(
+        f'<p class="{cls}"><b>Closing coverage: {esc(pct)}</b> '
+        f"({_count(with_close)} of {_count(due)} due scored "
+        f"candidates had a closing price captured before kickoff; "
+        f"{_count(sweep.get('scored_with_close'))} of "
+        f"{_count(sweep.get('scored_candidates'))} scored candidates "
+        f"overall). The record is {esc(final_txt)}. "
+        f"{_count(sweep.get('scored_missing'))} due scored "
+        "candidates missed a close. A fixture still to kick off is "
+        "not counted as missing.</p>")
+    missed = [r for r in sweep.get("scored_missing_events") or []
+              if isinstance(r, dict)]
+    if missed:
+        rows = "".join(
+            f"<tr><td>{esc(r.get('home'))} v {esc(r.get('away'))}"
+            f"<br><span class=\"meta\">{esc(r.get('eventId'))}</span></td>"
+            f"<td>{esc(r.get('kickoff_utc'))}</td>"
+            f"<td>{esc(r.get('market'))} {esc(r.get('outcome'))}</td></tr>"
+            for r in missed[:20])
+        more = (f" Showing 20 of {len(missed)}; the rest are in "
+                "closing_sweep_summary.json."
+                if len(missed) > 20 else "")
+        out.append(
+            '<p class="meta">Missed closing fixtures are named, '
+            "never just counted." + more + "</p>"
+            '<div class="scroll"><table><tr><th>Fixture</th>'
+            "<th>Kickoff (UTC)</th><th>Market</th></tr>"
+            + rows + "</table></div>")
+    elif counts_ok and sweep.get("scored_missing") == 0:
+        out.append('<p class="note">missed closing fixtures: none.</p>')
+    t10 = sweep.get("t10_retry")
+    if isinstance(t10, dict) and t10.get("ticks"):
+        still = t10.get("still_missed_event_ids")
+        still_txt = (", ".join(esc(x) for x in still)
+                     if isinstance(still, list) and still else "none")
+        out.append(
+            f"<p><b>T-10 retry:</b> "
+            f"{_count(t10.get('captured_events'))} recovered in "
+            f"{_count(t10.get('ticks'))} tick(s), "
+            f"{_count(t10.get('skipped_captured_events'))} already "
+            f"captured, still missed: {still_txt}.</p>")
+    return "\n".join(out) + "\n"
+
+
+def _preview_counts(record):
+    """{eventId: count} from a preview-search record, plus how many
+    entries carried no usable count. searched_ok is the searched
+    set; previews rows are the fallback when it is absent. A count
+    that is not a plain non-negative number is not recorded, never
+    read as a searched zero."""
+    raw = record.get("searched_ok")
+    if not isinstance(raw, dict) or not raw:
+        raw = record.get("previews")
+    counts, invalid = {}, 0
+    if not isinstance(raw, dict):
+        return counts, invalid
+    for eid, value in raw.items():
+        if isinstance(value, list):
+            counts[str(eid)] = len(value)
+        elif (isinstance(value, (int, float))
+              and not isinstance(value, bool) and value >= 0):
+            counts[str(eid)] = int(value)
+        else:
+            invalid += 1
+    return counts, invalid
+
+
+def section_preview_search(data):
+    """Rule-16 preview-search record, from preview_search_<date>.json
+    checked against the verdict rows. Record only: coverage is
+    derived from the per-fixture counts, never trusted from a
+    summary field, fixtures a search found nothing for are named,
+    verdict fixtures with no search record are named, and a verdict
+    count that disagrees with the search file is flagged, not
+    smoothed over."""
+    out = ['<h2 id="preview-search">Preview search</h2>']
+    record = data.get("preview_search")
+    if not record:
+        out.append(
+            '<p class="warn"><b>Preview search: not available.</b> '
+            "No preview_search file was in this run folder, so no "
+            "searched share is quoted and this must never read as "
+            "every fixture searched.</p>")
+        return "\n".join(out) + "\n"
+    counts, invalid = _preview_counts(record)
+    verdicts = [r for r in data.get("verdict_rows") or []
+                if isinstance(r, dict) and r.get("eventId")]
+    searched = [r for r in verdicts if r["eventId"] in counts]
+    unsearched = [r for r in verdicts if r["eventId"] not in counts]
+    found_none = [r for r in searched if counts[r["eventId"]] == 0]
+    with_preview = [r for r in searched if counts[r["eventId"]] > 0]
+    total_found = sum(counts[r["eventId"]] for r in searched)
+    mismatch = []
+    for row in searched:
+        carried = row.get("previews_found")
+        if (isinstance(carried, (int, float))
+                and not isinstance(carried, bool)
+                and int(carried) != counts[row["eventId"]]):
+            mismatch.append(row)
+    clean = (not unsearched and not found_none and not mismatch
+             and not invalid)
+    cls = "note" if clean else "warn"
+    extra = len([e for e in counts
+                 if e not in {r["eventId"] for r in verdicts}])
+    out.append(
+        f'<p class="{cls}"><b>Preview search: '
+        f"{len(searched)} of {len(verdicts)}</b> verdict fixtures "
+        f"were searched; {len(with_preview)} found at least one "
+        f"preview ({total_found} previews in total) and "
+        f"{len(found_none)} searched fixtures found none. "
+        f"{len(unsearched)} verdict fixtures have no search record. "
+        "Every fixture is owed a search, so a searched zero and a "
+        "missing record are printed, not hidden."
+        + (f" {extra} searched fixtures are not on the verdict "
+           "list." if extra else "")
+        + (f" {invalid} search entries carried no usable count "
+           "(not recorded)." if invalid else "")
+        + "</p>")
+
+    def named(rows, label, detail):
+        if not rows:
+            out.append(f'<p class="note">{label}: none.</p>')
+            return
+        body = "".join(
+            f"<tr><td>{esc(r.get('home'))} v {esc(r.get('away'))}"
+            f"<br><span class=\"meta\">{esc(r.get('eventId'))}"
+            f"</span></td><td>{detail(r)}</td></tr>"
+            for r in rows[:20])
+        more = (f" Showing 20 of {len(rows)}; the rest are in "
+                "the preview_search file."
+                if len(rows) > 20 else "")
+        out.append(
+            f'<p class="meta">{label}, named, never just counted.'
+            + more + "</p>"
+            '<div class="scroll"><table><tr><th>Fixture</th>'
+            "<th>Record</th></tr>" + body + "</table></div>")
+
+    named(found_none, "Searched and found none",
+          lambda r: "0 previews found")
+    named(unsearched, "No search record",
+          lambda r: "not in the preview_search file")
+    named(mismatch, "Verdict count disagrees with the search file",
+          lambda r: (f"search file {_count(counts[r['eventId']])}, "
+                     f"verdict {_count(r.get('previews_found'))}"))
+    return "\n".join(out) + "\n"
+
+
 def section_s10(data):
     html_out = ["<h2 id=\"pending\">Pending and what's next</h2>"]
     picks = data.get("picks") or []
@@ -1966,6 +2170,8 @@ def build(data):
 <a href="#families">Families</a><a href="#leagues">Leagues</a><a href="#age">Senior vs junior</a>
 <a href="#confidence">Confidence</a><a href="#clv">Closing value</a><a href="#lessons">Lessons</a>
 <a href="#harm">Harm and coverage</a><a href="#scored-share">Scored share</a>
+<a href="#closing-sweep">Closing sweep</a>
+<a href="#preview-search">Preview search</a>
 <a href="#pending">Pending</a></nav>
 
 <h1>GOAT AI Nightly Scorecard</h1>
@@ -1993,6 +2199,8 @@ decided legs only; pending legs are never counted as losses.</div>
 {section_s9(data, clv)}
 {section_harm_coverage(data)}
 {section_scored_share(data)}
+{section_closing_sweep(data)}
+{section_preview_search(data)}
 {section_s10(data)}
 <footer>
 <p><b>Profit is notional.</b> 1 unit staked per slip, for measuring only — no

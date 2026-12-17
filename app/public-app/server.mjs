@@ -47,6 +47,55 @@ export const PRICES = Object.freeze({
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
+// Graceful stop for redeploy and rollback. Node is PID 1 in the
+// image, and PID 1 only receives signals it has a handler for, so
+// without this a Coolify stop hangs to the grace deadline and then
+// hard-kills mid-request: a webhook grant can land with its answer
+// lost, a checkout can die half written. First signal stops new
+// work (503 draining, listener closed), lets in-flight requests
+// finish, and exits 0. The 8s deadline force-closes stragglers;
+// compose stop_grace_period 15s covers it with margin, and the
+// config validator refuses a shorter grace. A second signal exits
+// at once, for an operator who means it.
+export function installGracefulShutdown(server, {
+  timeoutMs = 8000,
+  signals = process,
+  exit = (code) => process.exit(code),
+  log = (line) => console.log(line),
+} = {}) {
+  let closing = false;
+  const onSignal = (signal) => {
+    if (closing) {
+      server.closeAllConnections?.();
+      return exit(0);
+    }
+    closing = true;
+    server.draining = true;
+    log(`[shutdown] ${signal} received, draining in-flight requests`);
+    const force = setTimeout(() => {
+      log('[shutdown] drain deadline hit, force-closing connections');
+      server.closeAllConnections?.();
+      exit(0);
+    }, timeoutMs);
+    force.unref?.();
+    // Idle keep-alive sockets must not hold the drain open, and a
+    // socket that finishes mid-drain turns idle after the first
+    // sweep, so sweep until the listener reports closed.
+    const sweep = setInterval(() => server.closeIdleConnections?.(), 250);
+    sweep.unref?.();
+    server.close(() => {
+      clearTimeout(force);
+      clearInterval(sweep);
+      log('[shutdown] drained, exiting');
+      exit(0);
+    });
+    server.closeIdleConnections?.();
+  };
+  signals.on('SIGTERM', onSignal);
+  signals.on('SIGINT', onSignal);
+  return onSignal;
+}
+
 // Constant-time secret compare: hash both sides first so neither
 // length nor prefix leaks through timing.
 const secretMatches = (given, expected) => Boolean(expected)
@@ -201,6 +250,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     try {
+      // Draining for a redeploy stop: no new work starts, health
+      // included, so the edge stops routing here. Requests already
+      // in flight passed this line before the signal and finish.
+      if (server.draining) return json(res, 503, { error: 'draining' });
       // CP-39 gate, before any handler or body read. Identity is
       // the socket address (forwarded headers are not trusted), the
       // signed-in account when a session is presented, and the API
@@ -817,6 +870,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       return json(res, 500, { error: 'server_error' });
     }
   });
+  server.draining = false;
   server.goat = { db, auth, payments, vendors, dashboard, chatTelegram, product, ledger };
   return server;
 }
@@ -824,5 +878,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT || 8788);
   const host = process.env.HOST || '127.0.0.1';
-  createApp().listen(port, host, () => console.log(`GOAT AI public app http://${host}:${port}`));
+  const server = createApp();
+  installGracefulShutdown(server);
+  server.listen(port, host, () => console.log(`GOAT AI public app http://${host}:${port}`));
 }

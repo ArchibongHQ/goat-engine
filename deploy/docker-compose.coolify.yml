@@ -9,6 +9,9 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     restart: unless-stopped
+    # App drains in-flight requests for up to 8s on SIGTERM;
+    # grace must cover that or Docker hard-kills mid-request.
+    stop_grace_period: 15s
     read_only: true
     tmpfs:
       - /tmp
