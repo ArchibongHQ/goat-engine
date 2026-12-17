@@ -264,10 +264,29 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         page: '/cancel' };
     },
     requestCancel(userId) {
-      const thread = { id: `cancel-${randomBytes(6).toString('hex')}`, userId,
-        kind: 'cancellation', status: 'pending_support', createdAt: now() };
+      // Decision 48 hard wall, but the request is a real support
+      // thread: reference, message and pending status, so the admin
+      // queue can answer it and the user can quote it back. The pass
+      // itself is never touched here. A repeat tap while one request
+      // is open reuses it instead of flooding the queue.
+      db.reloadCollection?.('supportThreads');
+      const open = db.data.supportThreads.find((t) => t.userId === userId
+        && t.kind === 'cancellation' && t.reference
+        && ['pending', 'answered'].includes(t.status));
+      if (open) {
+        return { ok: false, reason: 'cancellation_support_chat_only', hardWall: true,
+          entitlementChanged: false, thread: open, ...this.cancelInfo() };
+      }
+      const at = new Date(now()).toISOString();
+      const summary = 'Cancellation request. Please cancel my plan and confirm here.';
+      const thread = { id: `cancel-${randomBytes(6).toString('hex')}`,
+        reference: `SUP-${randomBytes(3).toString('hex').toUpperCase()}`,
+        userId, kind: 'cancellation', tag: 'account', summary,
+        status: 'pending', createdAt: at, updatedAt: at,
+        messages: [{ from: 'user', text: summary, at }] };
       db.data.supportThreads.push(thread);
-      audit('billing.cancel_requested', { userId, threadId: thread.id });
+      audit('billing.cancel_requested',
+        { userId, threadId: thread.id, reference: thread.reference });
       db.save();
       return { ok: false, reason: 'cancellation_support_chat_only', hardWall: true,
         entitlementChanged: false, thread, ...this.cancelInfo() };

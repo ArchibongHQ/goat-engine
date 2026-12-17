@@ -382,17 +382,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     writeFileSync(tmp, JSON.stringify(data, null, 2));
     renameSync(tmp, supportStorePath);
   };
-  // Only referenced user threads join the queue. Cancellation
-  // records share the collection but carry no reference or message.
+  // Referenced user threads join the queue, and so do cancellation
+  // records. New cancellations open as referenced threads in the
+  // public app. Bare ones written before that carry no reference or
+  // message: they show as pending cancellation requests here and
+  // gain a thread shape on the first staff action (persist below),
+  // so a reply can land where the user can read it. Unreferenced
+  // records of any other kind stay out.
+  const isQueueThread = (t) => Boolean(t?.id && (t.reference || t.kind === 'cancellation'));
   const threadItem = (t) => ({
-    id: t.id, reference: t.reference, title: t.summary, tag: t.tag,
-    status: t.queueStatus || t.status, draft: t.staffDraft || null,
+    id: t.id, reference: t.reference || null,
+    title: t.summary || (t.kind === 'cancellation' ? 'Cancellation request' : null),
+    tag: t.tag || (t.kind === 'cancellation' ? 'account' : null),
+    kind: t.kind || null,
+    status: t.queueStatus || (t.status === 'pending_support' ? 'pending' : t.status),
+    draft: t.staffDraft || null,
     approvedByRole: t.approvedByRole || null, source: 'user_thread',
     userId: t.userId, messages: t.messages || [],
     createdAt: t.createdAt, updatedAt: t.updatedAt,
   });
   const realSupportItems = () => (supportStorePath
-    ? readSupportStore().threads.filter((t) => t.reference).map(threadItem).reverse()
+    ? readSupportStore().threads.filter(isQueueThread).map(threadItem).reverse()
     : []);
   // Resolve a queue id to a mutable item plus a persist step.
   // Placeholder items live in memory; real threads persist to the
@@ -404,10 +414,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     let store;
     try { store = readSupportStore(); }
     catch { fail(res, 503, 'support_store_corrupt'); return null; }
-    const thread = store.threads.find((t) => t.id === id && t.reference);
+    const thread = store.threads.find((t) => t.id === id && isQueueThread(t));
     if (!thread) { fail(res, 404, 'item_not_found'); return null; }
     const item = threadItem(thread);
     const persist = () => {
+      // Backfill a bare cancellation record into a thread the user
+      // can read and quote, once, on the first staff action.
+      if (!thread.reference) {
+        const at = Number.isFinite(thread.createdAt)
+          ? new Date(thread.createdAt).toISOString() : now().toISOString();
+        thread.reference = `SUP-${randomBytes(3).toString('hex').toUpperCase()}`;
+        thread.tag = thread.tag || 'account';
+        thread.summary = thread.summary
+          || 'Cancellation request. Please cancel my plan and confirm here.';
+        thread.messages = thread.messages?.length ? thread.messages
+          : [{ from: 'user', text: thread.summary, at }];
+        if (thread.status === 'pending_support') thread.status = 'pending';
+        item.reference = thread.reference;
+        item.title = thread.summary;
+        item.tag = thread.tag;
+        item.messages = thread.messages;
+      }
       thread.queueStatus = ['draft_prepared', 'draft_approved', 'draft_rejected']
         .includes(item.status) ? item.status : null;
       thread.staffDraft = item.draft || null;

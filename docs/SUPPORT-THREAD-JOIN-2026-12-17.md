@@ -46,9 +46,9 @@ the user.
   purchase or a phone check.
 - Email support stays behind the Resend and domain gates. The
   in-app thread is the delivery that works now.
-- Cancellation records share the thread collection but carry no
-  reference or message, so they stay out of this queue until
-  they get a thread shape of their own.
+- Cancellation records now join this queue as referenced threads,
+  bare older records included. See
+  docs/CANCELLATION-SUPPORT-QUEUE-2026-12-17.md.
 
 ## Proof commands
 
