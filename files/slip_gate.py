@@ -28,7 +28,16 @@ the same final legs by the same rules:
   combined odds miss its band floor is renamed to the achieved
   odds, and any short ship carries an explicit shortfall note;
 - overlap: Defensible 10 shares at most 70% of its exact selections
-  with any other single slip.
+  with any other single slip;
+- sanity fences (Option A, Peter, 17 Dec 2026): the Lottery
+  fence (odds 1.10-2.50 at the bound price, confidence at least
+  50%, story aligned or aligned fall-through, lb_ev at least
+  -0.35), coherence quarantine (confidence versus de-vigged
+  implied over 25 points, every slip), and bind drift (bound
+  versus analysed odds over 25% either way drops unless the edge
+  re-evaluated at the bound price passes the slip gate). All
+  three live in leg_parity; this gate enforces them on the final
+  booked composition and records each removal by reason.
 """
 import math
 from collections import Counter
@@ -271,6 +280,47 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                     f"{_leg_outcome(leg)!r} on clean slip {category} "
                     f"(lb_ev={(leg or {}).get('lb_ev')}, "
                     f"ev_value={(leg or {}).get('ev_value')})")
+            _bound = None
+            if isinstance(_sel, dict):
+                _bound = _sel.get("odds", _sel.get("bound_odds"))
+            if _bound is None:
+                _bound = (leg or {}).get("bound_odds") or \
+                    ((leg or {}).get("parity") or {}).get(
+                        "bound_odds")
+            if category != "overnight" and \
+                    _parity.coherence_quarantined(leg or {}):
+                violations.append(
+                    f"coherence quarantine: {_leg_market(leg)} "
+                    f"{_leg_outcome(leg)!r} on {category} "
+                    f"(confidence={(leg or {}).get('confidence')}, "
+                    f"implied={(leg or {}).get('implied_prob')}) "
+                    f"({(leg or {}).get('home')} v "
+                    f"{(leg or {}).get('away')})")
+            if category == "lottery_ticket":
+                _probe = dict(leg or {})
+                if _bound:
+                    _parity.ensure_lb_fields(
+                        _probe, odds=float(_bound))
+                _ok, _reasons = _parity.lottery_fence(
+                    _probe, odds=_bound)
+                if not _ok:
+                    violations.append(
+                        f"lottery fence: {_leg_market(leg)} "
+                        f"{_leg_outcome(leg)!r} ({', '.join(_reasons)}) "
+                        f"({(leg or {}).get('home')} v "
+                        f"{(leg or {}).get('away')})")
+            if _bound and category != "overnight" and \
+                    not _parity.drift_admission_ok(
+                        category, leg or {}, float(_bound)):
+                _drift, _an, _bo = _parity.bind_drift(
+                    leg or {}, float(_bound))
+                violations.append(
+                    f"bind drift: {_leg_market(leg)} "
+                    f"{_leg_outcome(leg)!r} analysed {_an} bound "
+                    f"{_bo} drift {_drift:.1%} and bound-price "
+                    f"re-evaluation fails the {category} gate "
+                    f"({(leg or {}).get('home')} v "
+                    f"{(leg or {}).get('away')})")
     shares = {}
     if pairs:
         counts = Counter(_family_name(leg) for leg, _ in pairs)
@@ -338,6 +388,7 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     excess, always from the end of the slip (lowest-ranked last).
     Returns (kept_pairs, removed, gate_record) where removed is a
     list of (leg, reason) with reason in slip_definition /
+    coherence_quarantine / lottery_fence / bind_drift /
     handicap_cap / family_cap / band_ceiling / overfill_cap, and
     gate_record judges the KEPT legs (with the removals and any
     shortfall named). The slip ships short and renamed rather than
@@ -370,6 +421,21 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
         elif _parity is not None and not _parity.shippable_proof_ok(
                 leg or {}):
             removed.append((leg, "parity_fail"))
+        elif _parity is not None and category != "overnight" \
+                and _parity.coherence_quarantined(leg or {}):
+            removed.append((leg, "coherence_quarantine"))
+        elif _parity is not None and category == "lottery_ticket" \
+                and not _parity.lottery_fence(
+                    leg or {},
+                    odds=(float(sel["odds"])
+                          if isinstance(sel, dict)
+                          and sel.get("odds") else None))[0]:
+            removed.append((leg, "lottery_fence"))
+        elif _parity is not None and category != "overnight" \
+                and isinstance(sel, dict) and sel.get("odds") \
+                and not _parity.drift_admission_ok(
+                    category, leg or {}, float(sel["odds"])):
+            removed.append((leg, "bind_drift"))
         elif _parity is not None and not _parity.clean_lb_ok(
                 category, leg or {}):
             removed.append((leg, "negative_lb_ev"))
