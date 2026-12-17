@@ -1,0 +1,178 @@
+// Product PRD gaps, 17 Dec 2026 decisions 41 to 48: trial Steady 2
+// and Banker once, referral give 3 get 3, founding badge and price
+// lock, cancellation hard wall, live scores AI search shape,
+// conversion fan-out shape. Localhost proof only, stays BUILT.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../server.mjs';
+import { normalizeAiSearchScores } from '../product.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'goat-product-'));
+writeFileSync(join(dir, 'codes.json'), JSON.stringify({
+  date: '2026-12-17',
+  codes: { 'Steady 2': 'STEADY2', 'Banker Treble': 'BANKER3' },
+  slips: [
+    { category: 'steady_2', display_name: 'Steady 2', code: 'STEADY2', legs: 2, combined_odds: 2.4 },
+    { category: 'banker_treble', display_name: 'Banker Treble', code: 'BANKER3', legs: 3, combined_odds: 3.1 },
+  ],
+}));
+writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', verdicts: [] }));
+
+let server, base;
+before(async () => {
+  server = createApp({ env: {}, boardDir: dir });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+const call = async (path, { method = 'GET', token, body } = {}) => {
+  const r = await fetch(base + path, { method,
+    headers: { 'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+};
+let seq = 0;
+const register = async () => {
+  seq += 1;
+  const r = await call('/api/auth/register', { method: 'POST',
+    body: { email: `p${seq}@example.com`, password: 'password123',
+      ageDeclared18: true, legalVersion: '2026-12-draft' } });
+  assert.equal(r.status, 201);
+  return r.body.token;
+};
+const pay = async (token) => {
+  const co = await call('/api/payments/checkout', { method: 'POST', token,
+    body: { tier: 'odogwu', days: 30, provider: 'paystack' } });
+  assert.equal(co.status, 201, JSON.stringify(co.body));
+  const sim = await call('/api/payments/simulate-success', { method: 'POST',
+    body: { reference: co.body.checkout.reference } });
+  assert.equal(sim.status, 200, JSON.stringify(sim.body));
+};
+
+test('trial: once, 1 day, no card, no chat, Steady 2 and Banker once, full board', async () => {
+  const token = await register();
+  const anon = await call('/api/board');
+  assert.equal(anon.body.access, 'summary');
+  const start = await call('/api/trial/start', { method: 'POST', token, body: {} });
+  assert.equal(start.status, 201);
+  assert.equal(start.body.trial.cardRequired, false);
+  assert.equal(start.body.trial.chat, false);
+  assert.equal(start.body.trial.expiresAt - start.body.trial.startedAt, 24 * 3600e3);
+  assert.deepEqual(start.body.trial.oneTimeSlips.map((s) => s.code), ['STEADY2', 'BANKER3']);
+  const again = await call('/api/trial/start', { method: 'POST', token, body: {} });
+  assert.equal(again.status, 422);
+  assert.equal(again.body.reason, 'trial_already_used');
+  const board = await call('/api/board', { token });
+  assert.equal(board.body.access, 'full');
+  assert.equal(board.body.tier, 'free-trial');
+  const chat = await call('/api/chat', { method: 'POST', token, body: { message: 'hi' } });
+  assert.notEqual(chat.body.reply?.includes('STEADY2'), true);
+});
+
+test('referral: give 3 get 3, self and repeat claims refused, page sells benefits', async () => {
+  const a = await register();
+  const b = await register();
+  const mine = await call('/api/referral', { token: a });
+  assert.equal(mine.body.giveDays, 3);
+  assert.equal(mine.body.getDays, 3);
+  assert.match(mine.body.link, /^\/referral\?ref=REF-/);
+  const self = await call('/api/referral/claim', { method: 'POST', token: a,
+    body: { code: mine.body.code } });
+  assert.equal(self.body.reason, 'referral_self_claim');
+  const claim = await call('/api/referral/claim', { method: 'POST', token: b,
+    body: { code: mine.body.code } });
+  assert.equal(claim.status, 200);
+  assert.equal(claim.body.friend.tier, 'jjc');
+  const entB = await call('/api/payments/entitlement', { token: b });
+  assert.equal(entB.body.entitlement.source, 'referral');
+  const repeat = await call('/api/referral/claim', { method: 'POST', token: b,
+    body: { code: mine.body.code } });
+  assert.equal(repeat.body.reason, 'referral_already_claimed');
+  const after1 = await call('/api/referral', { token: a });
+  assert.equal(after1.body.joined, 1);
+  assert.equal(after1.body.daysEarned, 3);
+  const page = await (await fetch(base + '/referral')).text();
+  assert.match(page, /Give 3, get 3/);
+  assert.ok(!page.includes('\u2014'));
+});
+
+test('founding: first paid members get badge and locked price snapshot, idempotent', async () => {
+  const token = await register();
+  const before1 = await call('/api/founding', { token });
+  assert.equal(before1.body.founding, false);
+  await pay(token);
+  const f = await call('/api/founding', { token });
+  assert.equal(f.body.founding, true);
+  assert.equal(f.body.badge, 'Founding member');
+  assert.equal(f.body.priceLock.odogwu[2].naira, 9999);
+  const again = await call('/api/founding', { token });
+  assert.equal(again.body.seq, f.body.seq);
+  const me = await call('/api/auth/me', { token });
+  assert.equal(me.body.founding.founding, true);
+});
+
+test('cancellation hard wall: no self-serve cancel, thread opened, pass untouched', async () => {
+  const token = await register();
+  await pay(token);
+  const info = await call('/api/billing/cancel-info');
+  assert.equal(info.body.selfServeCancel, false);
+  assert.match(info.body.faq, /How to cancel/);
+  const r = await call('/api/billing/cancel', { method: 'POST', token, body: {} });
+  assert.equal(r.status, 403);
+  assert.equal(r.body.hardWall, true);
+  assert.equal(r.body.entitlementChanged, false);
+  assert.equal(r.body.thread.status, 'pending_support');
+  const ent = await call('/api/payments/entitlement', { token });
+  assert.equal(ent.body.entitlement.tier, 'odogwu');
+  const page = await (await fetch(base + '/cancel')).text();
+  assert.match(page, /How to cancel/);
+});
+
+test('live scores: honest AI search shape, unverifiable rows drop, stale labelled', async () => {
+  const r = await call('/api/live-scores');
+  assert.equal(r.body.source, 'ai_search');
+  assert.equal(r.body.licensedFeed, false);
+  assert.deepEqual(r.body.scores, []);
+  const now = Date.parse('2026-12-17T20:00:00Z');
+  const out = normalizeAiSearchScores([
+    { home: 'A', away: 'B', homeGoals: 1, awayGoals: 0, minute: 55,
+      sourceUrl: 'https://example.com/match', observedAt: '2026-12-17T19:59:00Z' },
+    { home: 'C', away: 'D', homeGoals: 2, awayGoals: 2,
+      sourceUrl: 'https://example.com/old', observedAt: '2026-12-17T19:00:00Z' },
+    { home: 'E', away: 'F', homeGoals: 1, awayGoals: 0, observedAt: '2026-12-17T19:59:00Z' },
+    { home: 'G', away: 'H', homeGoals: '1', awayGoals: 0,
+      sourceUrl: 'https://example.com/x', observedAt: '2026-12-17T19:59:00Z' },
+  ], now);
+  assert.equal(out.scores.length, 2);
+  assert.equal(out.dropped, 2);
+  assert.equal(out.scores[0].stale, false);
+  assert.equal(out.scores[1].stale, true);
+});
+
+test('conversion fan-out: per-direction outcomes, Betway link only, code never minted', async () => {
+  const free = await register();
+  const denied = await call('/api/convert/fan-out', { method: 'POST', token: free,
+    body: { legs: [{ fixtureId: 'f1', market: '1x2', selection: 'home' }] } });
+  assert.equal(denied.body.reason, 'tier_cannot_convert');
+  const token = await register();
+  await pay(token);
+  const r = await call('/api/convert/fan-out', { method: 'POST', token,
+    body: { idempotencyKey: 'fan-1',
+      legs: [{ fixtureId: 'f1', market: '1x2', selection: 'home' }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.code, null);
+  assert.equal(r.body.quotaCharged, 1);
+  assert.equal(r.body.directions.length, 8);
+  assert.equal(r.body.directions.find((d) => d.targetBookmaker === 'Betway').status, 'link-only');
+  assert.ok(r.body.directions.every((d) => d.code === null));
+  assert.match(r.body.label, /8 bookies plus Betway by link/);
+  const unknown = await call('/api/convert/fan-out', { method: 'POST', token,
+    body: { targetBookmakers: ['NopeBet'],
+      legs: [{ fixtureId: 'f1', market: '1x2', selection: 'home' }] } });
+  assert.equal(unknown.body.reason, 'unknown_bookmaker');
+});

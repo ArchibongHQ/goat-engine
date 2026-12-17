@@ -1,0 +1,283 @@
+// Product surfaces decided 17 Dec 2026 (Decisions 41 to 48), wired
+// into the subscriber app: 1 day trial with one-time Steady 2 and
+// Banker slips, referral give 3 get 3, founding badge and price
+// lock, cancellation hard wall, live scores by AI search shape, and
+// conversion fan-out shape. Local beta only: no money moves, no live
+// bookmaker call, no score or code is ever invented here.
+import { randomBytes } from 'node:crypto';
+import { createMappingTable } from '../conversion/src/mapping.js';
+import { createAdapterRegistry, createLocalStubAdapter } from '../conversion/src/adapter.js';
+import { createConversionService, createQuotaLedger } from '../conversion/src/service.js';
+import { BOOKMAKER_WALL } from '../board-product/src/index.js';
+
+export const TRIAL_DAYS = 1;
+export const REFERRAL_DAYS = 3;
+export const REFERRAL_CAP = 10;
+export const FOUNDING_CAP = 50;
+const DAY = 24 * 3600e3;
+// Proven wording: 8 bookies plus Betway by link. Betway never gets
+// an adapter here, it stays a link-only direction in the fan-out.
+export const FANOUT_TARGETS = Object.freeze(BOOKMAKER_WALL.map((b) => b.name));
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const page = (title, body) => '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+  + `<meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title></head>`
+  + `<body><main>${body}</main></body></html>`;
+
+export function referralPage() {
+  return page('Refer a friend, get 3 days', '<h1>Refer a friend. You both get 3 days.</h1>'
+    + '<p><strong>Give 3, get 3.</strong> Your friend gets 3 extra days when they join with your code. '
+    + 'You get 3 extra days for every friend who joins, up to 10 friends.</p>'
+    + '<ul><li>Extra days add to the pass you already have.</li>'
+    + '<li>No cash, no points trick. Days only.</li>'
+    + '<li>One claim per person. You cannot claim your own code.</li></ul>'
+    + '<p>Sign in to see your code and link on <a href="/api/referral">your referral page data</a>.</p>'
+    + '<p>18+ only. Analysis only, no profit promise.</p>');
+}
+
+export function cancelPage() {
+  return page('How to cancel', '<h1>How to cancel</h1>'
+    + '<p>Cancellation is done in support chat, not with a button. '
+    + 'Open support chat, say you want to cancel, and support confirms it in the same thread with a reference.</p>'
+    + '<p>Your pass keeps working until the days you paid for run out. '
+    + 'There are no refunds. Unused value becomes credit where the terms allow it.</p>'
+    + '<p><a href="/api/billing/cancel-info">Cancellation details</a></p>');
+}
+
+export function liveScoresPage() {
+  return page('Live scores', '<h1>Live scores</h1>'
+    + '<p>Live scores come from AI search on day one. That is not a licensed live feed, '
+    + 'so every score shows its source and the time it was seen, and stale scores are labelled stale.</p>'
+    + '<p><a href="/api/live-scores">Live scores data</a></p>');
+}
+
+// AI search rows are untrusted input. A row ships only with teams,
+// whole-number goals, an https source and a seen-at time. Anything
+// else drops with a count, never a guess.
+export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
+  const scores = [];
+  let dropped = 0;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const goals = (v) => Number.isInteger(v) && v >= 0 && v <= 30;
+    const seen = Date.parse(r?.observedAt || '');
+    let source = null;
+    try { source = new URL(r?.sourceUrl || ''); } catch { source = null; }
+    if (!r?.home || !r?.away || !goals(r.homeGoals) || !goals(r.awayGoals)
+      || !Number.isFinite(seen) || seen > nowMs + 60e3 || source?.protocol !== 'https:') {
+      dropped += 1;
+      continue;
+    }
+    const ageSeconds = Math.max(0, Math.round((nowMs - seen) / 1000));
+    scores.push({
+      home: String(r.home).slice(0, 80), away: String(r.away).slice(0, 80),
+      homeGoals: r.homeGoals, awayGoals: r.awayGoals,
+      minute: Number.isInteger(r.minute) && r.minute >= 0 && r.minute <= 130 ? r.minute : null,
+      sourceUrl: source.href, observedAt: new Date(seen).toISOString(),
+      ageSeconds, stale: ageSeconds > 180,
+    });
+  }
+  return { scores, dropped };
+}
+
+export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy }) {
+  for (const key of ['trials', 'referrals', 'founding', 'supportThreads']) {
+    db.data[key] = db.data[key] || [];
+  }
+  const audit = (action, detail) => db.audit(action, detail, now());
+
+  // Referral and trial days extend a live pass in place. With no live
+  // pass they start a JJC pass, named by source so founding and paid
+  // checks can tell free days from paid days.
+  function grantDays(userId, days, source) {
+    const t = now();
+    const live = db.data.entitlements.find((e) => e.userId === userId && t < e.expiresAt);
+    if (live) {
+      live.expiresAt += days * DAY;
+      db.save();
+      return { tier: live.tier, expiresAt: live.expiresAt, extended: true };
+    }
+    const entitlement = { userId, tier: 'jjc', reference: `${source}_${randomBytes(6).toString('hex')}`,
+      provider: 'local', grantedAt: t, expiresAt: t + days * DAY, source };
+    db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
+    db.data.entitlements.push(entitlement);
+    db.save();
+    return { tier: 'jjc', expiresAt: entitlement.expiresAt, extended: false };
+  }
+
+  const trialRow = (userId) => db.data.trials.find((x) => x.userId === userId) || null;
+  const trialView = (row) => row && {
+    startedAt: row.startedAt, expiresAt: row.expiresAt,
+    active: now() < row.expiresAt, days: TRIAL_DAYS, cardRequired: false,
+    chat: false, fullBoard: true,
+    oneTimeSlips: row.oneTimeSlips,
+    note: 'One day, no card, full board, no chat. Steady 2 and Banker are given once, at trial start.',
+  };
+
+  function referralRow(userId) {
+    let row = db.data.referrals.find((x) => x.userId === userId);
+    if (!row) {
+      row = { userId, code: `REF-${randomBytes(5).toString('hex').toUpperCase()}`,
+        claimedBy: [], claimedCode: null, createdAt: now() };
+      db.data.referrals.push(row);
+      db.save();
+    }
+    return row;
+  }
+
+  // Founding: first 50 paid users. Assignment is idempotent and the
+  // price lock is a snapshot of the decided prices at assignment, so
+  // a later price rise cannot move a founding member.
+  function foundingFor(userId) {
+    const existing = db.data.founding.find((x) => x.userId === userId);
+    if (existing) return { founding: true, ...existing };
+    const paid = db.data.entitlements.find((e) => e.userId === userId
+      && ['webhook', 'paystack_webhook_verified'].includes(e.source));
+    if (!paid || db.data.founding.length >= FOUNDING_CAP) {
+      return { founding: false, cap: FOUNDING_CAP, taken: db.data.founding.length,
+        note: 'Founding badge and locked prices go to the first 50 paid members.' };
+    }
+    const row = { userId, seq: db.data.founding.length + 1, badge: 'Founding member',
+      priceLock: structuredClone(prices), lockedAt: now() };
+    db.data.founding.push(row);
+    audit('founding.assigned', { userId, seq: row.seq });
+    db.save();
+    return { founding: true, ...row };
+  }
+
+  // Fan-out shape on the real conversion service with local stub
+  // adapters: per-direction outcomes, one quota charge per attempt,
+  // code always null until a live gated adapter exists.
+  const mappingTable = createMappingTable({ version: 1, entries: FANOUT_TARGETS
+    .filter((name) => name !== 'SportyBet' && name !== 'Betway')
+    .map((name) => ({ sourceBookmaker: 'SportyBet', targetBookmaker: name,
+      sourceMarket: '1x2', targetMarket: '1x2', equivalence: 'exact', flags: [] })) });
+  const registry = createAdapterRegistry();
+  for (const name of FANOUT_TARGETS) {
+    if (name !== 'SportyBet' && name !== 'Betway') {
+      registry.register(createLocalStubAdapter({ bookmaker: name, availableMarkets: [] }));
+    }
+  }
+  // One ledger per user, seeded once at the tier daily allowance.
+  // Restart resets it, which is fine for the local beta shape.
+  const conversionByUser = new Map();
+  const conversionFor = (userId, allowance) => {
+    if (!conversionByUser.has(userId)) {
+      conversionByUser.set(userId, createConversionService({ mappingTable, registry,
+        quotaLedger: createQuotaLedger({ [userId]: allowance }),
+        sleeper: async () => {}, minDelayMs: 0 }));
+    }
+    return conversionByUser.get(userId);
+  };
+
+  return {
+    trialStatus(userId) {
+      const row = trialRow(userId);
+      return row ? { ok: true, trial: trialView(row) }
+        : { ok: true, trial: null, note: 'Trial not started. One day, no card, full board, no chat, plus one-time Steady 2 and Banker slips.' };
+    },
+    startTrial(userId) {
+      if (trialRow(userId)) return { ok: false, reason: 'trial_already_used' };
+      const board = getBoard();
+      const pick = (category) => {
+        const slip = (board.slips || []).find((s) => s.category === category);
+        return slip
+          ? { category, name: slip.name, code: slip.code, loadUrl: slip.loadUrl,
+            status: slip.status, combinedOdds: slip.combinedOdds }
+          : { category, name: category, code: null, loadUrl: null,
+            status: 'empty', combinedOdds: null };
+      };
+      const t = now();
+      const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
+        boardDate: board.date || null,
+        oneTimeSlips: [pick('steady_2'), pick('banker_treble')] };
+      db.data.trials.push(row);
+      audit('trial.started', { userId, boardDate: row.boardDate });
+      db.save();
+      return { ok: true, trial: trialView(row) };
+    },
+    trialActive(userId) {
+      const row = userId && trialRow(userId);
+      return Boolean(row && now() < row.expiresAt);
+    },
+    referral(userId) {
+      const row = referralRow(userId);
+      return { ok: true, code: row.code, link: `/referral?ref=${row.code}`,
+        giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cap: REFERRAL_CAP,
+        joined: row.claimedBy.length, daysEarned: row.claimedBy.length * REFERRAL_DAYS,
+        claimed: Boolean(row.claimedCode),
+        note: 'Give 3 days, get 3 days per friend, up to 10 friends. Days only, never cash.' };
+    },
+    claimReferral(userId, code) {
+      const mine = referralRow(userId);
+      if (mine.claimedCode) return { ok: false, reason: 'referral_already_claimed' };
+      const owner = db.data.referrals.find((x) => x.code === String(code || '').trim().toUpperCase());
+      if (!owner) return { ok: false, reason: 'referral_code_unknown' };
+      if (owner.userId === userId) return { ok: false, reason: 'referral_self_claim' };
+      if (owner.claimedBy.length >= REFERRAL_CAP) return { ok: false, reason: 'referral_cap_reached' };
+      owner.claimedBy.push(userId);
+      mine.claimedCode = owner.code;
+      const friend = grantDays(userId, REFERRAL_DAYS, 'referral');
+      const referrer = grantDays(owner.userId, REFERRAL_DAYS, 'referral');
+      audit('referral.claimed', { userId, referrerId: owner.userId });
+      db.save();
+      return { ok: true, giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, friend, referrer };
+    },
+    foundingFor,
+    cancelInfo() {
+      return { ok: true, selfServeCancel: false, route: 'support-chat',
+        faq: 'How to cancel: open support chat, say you want to cancel, support confirms in the same thread with a reference. Your pass runs to the end of the days you paid for. No refunds, credit only where the terms allow.',
+        page: '/cancel' };
+    },
+    requestCancel(userId) {
+      const thread = { id: `cancel-${randomBytes(6).toString('hex')}`, userId,
+        kind: 'cancellation', status: 'pending_support', createdAt: now() };
+      db.data.supportThreads.push(thread);
+      audit('billing.cancel_requested', { userId, threadId: thread.id });
+      db.save();
+      return { ok: false, reason: 'cancellation_support_chat_only', hardWall: true,
+        entitlementChanged: false, thread, ...this.cancelInfo() };
+    },
+    liveScores() {
+      return { ok: true, status: 'ai_search_day_one', source: 'ai_search',
+        licensedFeed: false, scores: [], fetchedAt: null, staleAfterSeconds: 180,
+        label: 'Live scores come from AI search, not a licensed feed. No scores are shown until a search result carries a source and a seen-at time. Stale scores are labelled stale.' };
+    },
+    async convertFanOut(userId, tier, body = {}) {
+      const policy = tierPolicy(tier);
+      if (!policy?.capabilities?.convert) return { ok: false, reason: 'tier_cannot_convert' };
+      const legs = Array.isArray(body.legs) ? body.legs.slice(0, 50) : [];
+      if (!legs.length || legs.some((l) => !l?.fixtureId || !l?.market || !l?.selection)) {
+        return { ok: false, reason: 'legs_required' };
+      }
+      const targets = Array.isArray(body.targetBookmakers) && body.targetBookmakers.length
+        ? [...new Set(body.targetBookmakers)] : [...FANOUT_TARGETS];
+      const unknown = targets.filter((t) => !FANOUT_TARGETS.includes(t));
+      if (unknown.length) return { ok: false, reason: 'unknown_bookmaker', unknown };
+      const adapterTargets = targets.filter((t) => t !== 'SportyBet' && t !== 'Betway');
+      let result = { status: 'failed', quotaCharged: 0, directions: [], flags: [] };
+      if (adapterTargets.length) {
+        result = await conversionFor(userId, policy.quotas.conversionsPerDay || 0)
+          .convertMulti({ userId,
+          idempotencyKey: String(body.idempotencyKey || randomBytes(8).toString('hex')),
+          sourceBookmaker: 'SportyBet', targetBookmakers: adapterTargets,
+          authMode: 'logged-out', legs });
+      }
+      const directions = targets.map((name) => {
+        if (name === 'Betway') {
+          return { targetBookmaker: name, status: 'link-only', code: null,
+            flags: ['betway-by-link'], legs: [] };
+        }
+        if (name === 'SportyBet') {
+          return { targetBookmaker: name, status: 'source', code: null, flags: [], legs: [] };
+        }
+        return result.directions.find((d) => d.targetBookmaker === name)
+          || { targetBookmaker: name, status: 'failed', code: null, flags: ['no-result'], legs: [] };
+      });
+      audit('conversion.fan_out', { userId, tier, targets, status: result.status });
+      return { ok: true, status: result.status, quotaCharged: result.quotaCharged,
+        code: null, directions,
+        label: 'Local fan-out shape. Stub adapters make no live bookmaker call and never mint a code. Betway is by link. Proven wording: 8 bookies plus Betway by link.' };
+    },
+  };
+}
