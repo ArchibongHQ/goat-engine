@@ -98,6 +98,13 @@ class WhatsAppSelfRecordTest(unittest.TestCase):
                    "items": [{"id": "book-verify", "status": "PASS",
                               "blocking": True}]},
                   open(os.path.join(self.run, "checklist.json"), "w"))
+        # Rebook proof (17 Dec 2026): delivery also requires the
+        # bundle ledger commitment to describe the current board,
+        # else the gate refreshes proof and withholds on failure.
+        import p0_live
+        p0_live.bundle_commit(
+            [{"eventId": "sr:match:1", "verdict": "SELECTION"}],
+            DATE, self.run)
 
     def _job(self, prefix):
         names = [n for n in os.listdir(self.crons)

@@ -25,11 +25,30 @@ class ShardModulesTest(unittest.TestCase):
             self.assertEqual(run_tests._jobs(), 1)
             os.environ["GOAT_SUITE_JOBS"] = "bogus"
             self.assertGreaterEqual(run_tests._jobs(), 1)
+            # Owner cap (17 Dec 2026): never more than 2 suite workers,
+            # whatever the env or the cpu count says.
+            os.environ["GOAT_SUITE_JOBS"] = "8"
+            self.assertEqual(run_tests._jobs(), 2)
+            os.environ.pop("GOAT_SUITE_JOBS", None)
+            self.assertLessEqual(run_tests._jobs(), 2)
         finally:
             if old is None:
                 os.environ.pop("GOAT_SUITE_JOBS", None)
             else:
                 os.environ["GOAT_SUITE_JOBS"] = old
+
+
+class SuiteLockTest(unittest.TestCase):
+    def test_second_suite_queues_behind_first(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "suite.lock")
+            with run_tests.suite_lock(path) as first:
+                self.assertTrue(first)
+                with run_tests.suite_lock(path, blocking=False) as second:
+                    self.assertFalse(second)
+            with run_tests.suite_lock(path, blocking=False) as third:
+                self.assertTrue(third)
 
 
 if __name__ == "__main__":
