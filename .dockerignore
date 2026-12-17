@@ -13,3 +13,23 @@ docs
 **/node_modules
 **/*.log
 **/*.enc
+# Local runtime state and key material. Git ignores these shapes,
+# but an untracked copy under app/ would still be copied into the
+# public image without the same exclusion here.
+**/local-db.json
+**/payments.json
+**/audit.jsonl
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.ppk
+**/*.keystore
+**/*.jks
+**/id_*
+**/*.env
+**/credentials*.json
+**/service-account*.json
