@@ -129,6 +129,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
   };
   const invalid = (vendor, detail = {}) =>
     ({ ok: false, mode: 'vendor-error', vendor, reason: 'invalid_input', ...detail });
+  // A vendor network failure is a vendor-error shape, never a throw:
+  // callers branch on ok, and error text can carry key-shaped values.
+  const attempt = async (vendor, detail, fn) => {
+    try { return await fn(); }
+    catch { return { ok: false, mode: 'vendor-error', vendor, reason: 'vendor_unavailable', ...detail }; }
+  };
   // One verifier for the client lifetime, so its JWKS cache holds.
   // A fresh verifier per call fetched JWKS on every verification.
   const clerkVerifier = createClerkSessionVerifier({ env, fetchImpl });
@@ -150,10 +156,12 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (production && !env.CLERK_SECRET_KEY)
           return { ok: false, mode: 'vendor-error', vendor: 'auth', reason: 'vendor_not_configured', verified: false };
         if (!env.CLERK_SECRET_KEY) return { ok: false, mode: 'local-placeholder', kind: 'clerk', sessionId, verified: false, reason: 'vendor_not_configured' };
-        const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
-          method: 'GET', headers: { authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
+        return attempt('auth', { verified: false }, async () => {
+          const data = await call(`https://api.clerk.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
+            method: 'GET', headers: { authorization: `Bearer ${env.CLERK_SECRET_KEY}` },
+          });
+          return { ok: true, mode: 'vendor', session: data };
         });
-        return { ok: true, mode: 'vendor', session: data };
       },
     },
 
@@ -177,11 +185,13 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, authorizationUrl: `/pay/placeholder?reference=${reference}` });
         if (env.PAYSTACK_SECRET_KEY.startsWith('sk_live_')) return { ok: false, mode: 'vendor', reason: 'live_money_gated', reference };
-        const data = await call('https://api.paystack.co/transaction/initialize', {
-          headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
-          body: { email, amount: amountMinor, reference, callback_url: callbackUrl, currency: 'NGN' },
+        return attempt('payments', { reference }, async () => {
+          const data = await call('https://api.paystack.co/transaction/initialize', {
+            headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+            body: { email, amount: amountMinor, reference, callback_url: callbackUrl, currency: 'NGN' },
+          });
+          return { ok: true, mode: 'vendor', authorizationUrl: data.data?.authorization_url, reference };
         });
-        return { ok: true, mode: 'vendor', authorizationUrl: data.data?.authorization_url, reference };
       },
       async paystackVerify(reference) {
         const gated = gate('payments', { reference, verified: false }); if (gated) return gated;
@@ -191,11 +201,13 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return { ok: data.status === 200 && data.data_status === 'success', mode: 'vendor-test', status: data.data_status, amountMinor: data.amount, currency: data.currency, reference: data.reference };
         }
         if (!env.PAYSTACK_SECRET_KEY) return placeholder('paystack', { reference, verified: false });
-        const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-          method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+        return attempt('payments', { reference, verified: false }, async () => {
+          const data = await call(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+            method: 'GET', headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+          });
+          return { ok: data.data?.status === 'success', mode: 'vendor', status: data.data?.status,
+            amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference };
         });
-        return { ok: data.data?.status === 'success', mode: 'vendor', status: data.data?.status,
-          amountMinor: data.data?.amount, currency: data.data?.currency, reference: data.data?.reference };
       },
       // Bachs hosted checkout shape; live endpoint confirmed at deploy
       // with the account docs, placeholder until then even if key set
@@ -209,26 +221,49 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !reference)
           return invalid('bachs', { reference });
         if (!env.BACHS_API_KEY || !env.BACHS_API_URL) return placeholder('bachs', { reference, reason: 'bachs_terms_and_test_key_pending', checkoutUrl: `/pay/placeholder?reference=${reference}` });
-        const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
-          headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
-          body: { email, amount_minor: amountMinor, reference },
+        return attempt('bachs', { reference }, async () => {
+          const data = await call(`${env.BACHS_API_URL.replace(/\/$/, '')}/checkouts`, {
+            headers: { authorization: `Bearer ${env.BACHS_API_KEY}` },
+            body: { email, amount_minor: amountMinor, reference },
+          });
+          return { ok: true, mode: 'vendor', checkoutUrl: data.checkout_url || data.url, reference };
         });
-        return { ok: true, mode: 'vendor', checkoutUrl: data.checkout_url || data.url, reference };
       },
     },
 
     email: {
-      async send({ to, subject, text, from = env.RESEND_FROM } = {}) {
+      async send({ to, subject, text, from = env.RESEND_FROM, idempotencyKey } = {}) {
         const gated = gate('email', { queued: false }); if (gated) return gated;
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to || '') || !subject || !text)
           return invalid('email', { queued: false });
         if (!env.RESEND_API_KEY) { outbox.emails.push({ to, subject, text }); return placeholder('resend', { queued: true }); }
         if (!from || /example\.invalid/i.test(from))
           return { ok: false, mode: 'vendor-error', vendor: 'email', reason: 'partial_configuration', missing: ['RESEND_FROM'], queued: false };
-        const data = await call('https://api.resend.com/emails', {
-          headers: { authorization: `Bearer ${env.RESEND_API_KEY}` }, body: { from, to, subject, text },
+        return attempt('email', { queued: false }, async () => {
+          const data = await call('https://api.resend.com/emails', {
+            headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
+              ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
+            body: { from, to, subject, text },
+          });
+          return { ok: true, mode: 'vendor', id: data.id };
         });
-        return { ok: true, mode: 'vendor', id: data.id };
+      },
+      // Receipt email: VAT breakdown on its face, idempotency key from
+      // the receipt number so a retry never sends a second copy.
+      async sendReceipt({ to, receipt } = {}) {
+        if (!receipt?.ok || !receipt.number) return invalid('email', { queued: false });
+        const naira = (minor) => `NGN ${(minor / 100).toFixed(2)}`;
+        const text = [
+          receipt.label,
+          `Receipt ${receipt.number}`,
+          `Plan: ${receipt.tier || '-'} (${receipt.days || '-'} days)`,
+          `Reference: ${receipt.reference || '-'}`,
+          `Net: ${naira(receipt.netMinor)}`,
+          `VAT (${receipt.vatRatePercent}%): ${naira(receipt.vatMinor)}`,
+          `Total: ${naira(receipt.grossMinor)}`,
+        ].join('\n');
+        return this.send({ to, subject: `Your Defter receipt ${receipt.number}`, text,
+          idempotencyKey: `receipt:${receipt.number}` });
       },
     },
 
@@ -248,6 +283,33 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
           return { ok: true, mode: 'vendor', allowed: count <= limit, remaining: Math.max(0, limit - count) };
         } catch {
           // A rate limiter that cannot count must not wave traffic through.
+          return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
+        }
+      },
+      // Tier quota charge: one atomic pipeline, over-limit rolls back,
+      // a counter that cannot count denies. Same fail-closed rule as
+      // rateLimit, for query and conversion quotas.
+      async chargeQuota({ key, amount = 1, limit, windowSec = 86400 } = {}) {
+        const gated = gate('cache', { allowed: false, remaining: 0 }); if (gated) return gated;
+        if (!key || !Number.isSafeInteger(amount) || amount <= 0
+          || !Number.isSafeInteger(limit) || limit <= 0
+          || !Number.isSafeInteger(windowSec) || windowSec <= 0)
+          return invalid('cache', { allowed: false, remaining: 0 });
+        if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN)
+          return placeholder('upstash', { allowed: true, remaining: limit - amount });
+        const base = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
+        const headers = { authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` };
+        try {
+          const data = await call(`${base}/pipeline`, { headers,
+            body: [['INCRBY', key, String(amount)], ['EXPIRE', key, String(windowSec), 'NX']] });
+          const count = Number(data[0]?.result);
+          if (!Number.isFinite(count) || count < amount) throw new Error('upstash_bad_reply');
+          if (count > limit) {
+            await call(`${base}/pipeline`, { headers, body: [['DECRBY', key, String(amount)]] });
+            return { ok: true, mode: 'vendor', allowed: false, remaining: Math.max(0, limit - (count - amount)) };
+          }
+          return { ok: true, mode: 'vendor', allowed: true, remaining: limit - count };
+        } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'cache', reason: 'vendor_unavailable', allowed: false, remaining: 0 };
         }
       },
@@ -309,9 +371,16 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         return typeof key === 'string' && key.length > 0 && !key.startsWith('/')
           && !key.split('/').includes('..') && !key.includes('\\');
       },
+      // Scoped token, scoped keys: when R2_KEY_PREFIX is set the
+      // adapter refuses keys outside it, zero network.
+      _keyInScope(key) {
+        const prefix = env.R2_KEY_PREFIX || '';
+        return !prefix || (typeof key === 'string' && key.startsWith(prefix));
+      },
       async putObject({ key, body = '', contentType = 'application/octet-stream', bytes } = {}) {
         const gated = gate('storage', { key, stored: null }); if (gated) return gated;
         if (!this._keyOk(key)) return invalid('storage', { key, stored: null });
+        if (!this._keyInScope(key)) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'key_outside_scope', key, stored: null };
         const size = bytes ?? Buffer.byteLength(String(body));
         if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT) {
           outbox.objects.push({ key, contentType, bytes: size });
@@ -328,6 +397,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
       async getObject({ key } = {}) {
         const gated = gate('storage', { key, body: null }); if (gated) return gated;
         if (!this._keyOk(key)) return invalid('storage', { key, body: null });
+        if (!this._keyInScope(key)) return { ok: false, mode: 'vendor-error', vendor: 'storage', reason: 'key_outside_scope', key, body: null };
         if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_BUCKET || !env.R2_ENDPOINT)
           return { ok: false, mode: 'local-placeholder', kind: 'r2', key, body: null, reason: 'vendor_not_configured' };
         try {
@@ -347,10 +417,16 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         if (consent !== true) return placeholder('umami', { tracked: false, reason: 'consent_required' });
         const gated = gate('analytics', { tracked: false }); if (gated) return gated;
         if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name || '')) return invalid('analytics', { tracked: false });
-        if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data }); return placeholder('umami', { tracked: true }); }
+        // Consent is not a licence to ship personal data: scalar
+        // values only, secret-shaped keys dropped, strings stripped.
+        const cleanData = Object.fromEntries(Object.entries(data || {})
+          .filter(([k, v]) => !/(pass|secret|token|key|auth|cookie|card|cvv|email|phone|name|address)/i.test(k)
+            && ['string', 'number', 'boolean'].includes(typeof v))
+          .map(([k, v]) => [k, typeof v === 'string' ? stripPersonalData(v) : v]));
+        if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data: cleanData }); return placeholder('umami', { tracked: true }); }
         try {
           await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
-            body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data } },
+            body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data: cleanData } },
           });
         } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'analytics', reason: 'vendor_unavailable', tracked: false };
