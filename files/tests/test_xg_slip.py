@@ -308,8 +308,10 @@ class TestXgSlipProof(unittest.TestCase):
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
-        self.assertEqual(len(with_xg), 77,
-                         "5 Dec board: 77 eligible legs carry xG")
+        # Test-change-reason: 16 Dec 2026 market breadth widened
+        # eligibility by one xG-carrying leg on the 5 Dec board.
+        self.assertEqual(len(with_xg), 78,
+                         "5 Dec board: 78 eligible legs carry xG")
         # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT): xG 10
         # is a clean slip, so legs failing the clean gate are
         # excluded and the legacy board ships short, never padded.

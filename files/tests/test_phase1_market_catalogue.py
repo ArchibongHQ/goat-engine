@@ -104,8 +104,9 @@ class TestMergeInferFamily(unittest.TestCase):
         ("2nd Half - Total", "Over 1.5", "second_half_goals"),
         ("Handicap", "Home (+1.5)", "asian_handicap"),
         ("Handicap", "Home (0:1)", "handicap_3way"),
-        # 1st-half Over 0.5 is cut (A2) — the merge returns None.
-        ("1st Half - Over/Under", "Over 0.5", None),
+        # Test-change-reason: 1st Half Over 0.5 competes again
+        # (Peter, 16 Dec 2026 market breadth); it files as halves.
+        ("1st Half - Over/Under", "Over 0.5", "halves"),
         ("1st Half - Over/Under", "Over 1.5", "halves"),
     ]
 

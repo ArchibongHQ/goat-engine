@@ -82,6 +82,9 @@ def make_verdict(i, market="1X2", outcome="Home", odds=2.44,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
         "value_edge": edge, "thin_data": False, "early_pass_done": False,
+        # Test-change-reason: R25 proof fence drops DC/DNB verdicts
+        # without structured p_win/p_draw; fixture carries them.
+        "p_win": 0.5, "p_draw": 0.25,
         "market_family": family, "specifier": specifier,
         "pivoted": False, "goal_verifier": gv,
     }

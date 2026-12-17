@@ -170,10 +170,15 @@ class RankOrder(unittest.TestCase):
                      "_outcome": cand["outcome"],
                      "_market_id": "18", "specifier": "total=1.5"},
                     None, {})
+        # Test-change-reason: pin now before the fixture kickoff;
+        # the unpinned run dropped the candidate as kickoff_too_close
+        # once the calendar passed 16 Dec, assertions unchanged.
+        from datetime import datetime, timezone
         out = bk.refill_slip(
             [(weak, {"odds": 1.5}), (mid, {"odds": 1.5})],
             [strong], binder, want_legs=3, max_legs=5,
-            category="top_5", cfg=cfg)
+            category="top_5", cfg=cfg,
+            now=datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc))
         ids = [l["eventId"] for l, _ in out["legs"]]
         self.assertEqual(ids[0], "sr:match:2")
         self.assertEqual(ids[-1], "sr:match:1")

@@ -38,8 +38,12 @@ import slip_builder  # noqa: E402
 
 
 def leg(eid, score, odds, market="Over/Under", outcome="Over 1.5"):
+    # Test-change-reason: 16 Dec clean gate admits only legs with
+    # lb_ev >= -0.218 and complete proof; fixture legs are admitted
+    # legs, assertions unchanged.
     return {"eventId": eid, "market": market, "outcome": outcome,
             "odds": odds, "combined_score": score, "raw_prob": 80.0,
+            "lb_ev": -0.1, "ev_value": 5.0, "c_hat": 80.0,
             "kickoff_wat": "2026-12-05 16:00:00+01:00"}
 
 
