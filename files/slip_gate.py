@@ -40,6 +40,7 @@ the same final legs by the same rules:
   booked composition and records each removal by reason.
 """
 import math
+import re
 from collections import Counter
 
 try:
@@ -61,10 +62,31 @@ FAMILY_CAP_EXEMPT = frozenset({
     "corners_10", "clean_sheet"})
 
 
+def _norm(category):
+    """The leg_parity category rule, one definition: split parts
+    and display names judge as the base slip, so a Lottery part
+    is fenced and an Overnight part keeps the record exception
+    exactly as admission judges them."""
+    if _parity is not None:
+        return _parity.normalize_category(category)
+    if not isinstance(category, str):
+        return "?"
+    c = category.strip().lower().replace(" ", "_").replace("-", "_")
+    c = re.sub(r"_part_?\d+$", "", c)
+    return {"lottery": "lottery_ticket"}.get(c, c)
+
+
+def _coherence_blocks(leg):
+    return _parity.coherence_quarantined(leg or {}) or \
+        _parity.coherence_unproven(leg or {})
+
+
 def _cat_cfg(category, cfg):
+    want = _norm(category)
     for cat in list((cfg or {}).get("categories") or []) + \
             list((cfg or {}).get("retired_categories") or []):
-        if isinstance(cat, dict) and cat.get("name") == category:
+        if isinstance(cat, dict) and \
+                _norm(cat.get("name")) == want:
             return cat
     return {}
 
@@ -101,6 +123,7 @@ def leg_definition_ok(category, leg, cfg=None):
         return False
     if outcome == "No" and "Win Either Half" in _leg_market(leg):
         return False
+    category = _norm(category)
     cat = _cat_cfg(category, cfg)
     build = cat.get("build") or {}
     family = str(leg.get("market_family") or "")
@@ -127,7 +150,7 @@ def exact_key(leg):
 
 
 def _family_cap_exempt(category, cfg):
-    if category in FAMILY_CAP_EXEMPT:
+    if _norm(category) in FAMILY_CAP_EXEMPT:
         return True
     build = (_cat_cfg(category, cfg).get("build") or {})
     return bool(build.get("best_line_families")
@@ -201,7 +224,8 @@ def _band(category, cfg):
         combined = ((cfg or {}).get("global") or {}).get(
             "combined_odds_cap") or {}
         cap = combined.get("cap")
-        if category not in (combined.get("exempt") or []) \
+        if _norm(category) not in \
+                [_norm(x) for x in combined.get("exempt") or []] \
                 and isinstance(cap, (int, float)) \
                 and not isinstance(cap, bool):
             return None, float(cap)
@@ -248,6 +272,7 @@ def validate_post_backfill(category, legs, requested, cfg=None):
     A rename is honest labelling, not a violation.
     """
     pairs = _as_pairs(legs)
+    category = _norm(category)
     violations = []
     if requested is not None and len(pairs) > requested:
         violations.append(
@@ -273,13 +298,6 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                         f"{_leg_outcome(leg)!r} lacks a passing parity "
                         f"record ({', '.join(record.get('reasons') or []) or 'parity absent'}) "
                         f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
-            if not _parity.clean_lb_ok(category, leg or {}):
-                violations.append(
-                    f"negative lb_ev / clean gate: "
-                    f"{_leg_market(leg)} "
-                    f"{_leg_outcome(leg)!r} on clean slip {category} "
-                    f"(lb_ev={(leg or {}).get('lb_ev')}, "
-                    f"ev_value={(leg or {}).get('ev_value')})")
             _bound = None
             if isinstance(_sel, dict):
                 _bound = _sel.get("odds", _sel.get("bound_odds"))
@@ -287,8 +305,22 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                 _bound = (leg or {}).get("bound_odds") or \
                     ((leg or {}).get("parity") or {}).get(
                         "bound_odds")
+            # Clean check at the bound price: reprice lb_ev on a
+            # copy first, so a leg shortened past the floor is
+            # flagged here exactly as enforce removes it.
+            _probe = dict(leg or {})
+            if _bound:
+                _parity.ensure_lb_fields(
+                    _probe, odds=float(_bound))
+            if not _parity.clean_lb_ok(category, _probe):
+                violations.append(
+                    f"negative lb_ev / clean gate: "
+                    f"{_leg_market(leg)} "
+                    f"{_leg_outcome(leg)!r} on clean slip {category} "
+                    f"(lb_ev={_probe.get('lb_ev')}, "
+                    f"ev_value={_probe.get('ev_value')})")
             if category != "overnight" and \
-                    _parity.coherence_quarantined(leg or {}):
+                    _coherence_blocks(leg or {}):
                 violations.append(
                     f"coherence quarantine: {_leg_market(leg)} "
                     f"{_leg_outcome(leg)!r} on {category} "
@@ -297,10 +329,6 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                     f"({(leg or {}).get('home')} v "
                     f"{(leg or {}).get('away')})")
             if category == "lottery_ticket":
-                _probe = dict(leg or {})
-                if _bound:
-                    _parity.ensure_lb_fields(
-                        _probe, odds=float(_bound))
                 _ok, _reasons = _parity.lottery_fence(
                     _probe, odds=_bound)
                 if not _ok:
@@ -317,7 +345,9 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                 violations.append(
                     f"bind drift: {_leg_market(leg)} "
                     f"{_leg_outcome(leg)!r} analysed {_an} bound "
-                    f"{_bo} drift {_drift:.1%} and bound-price "
+                    f"{_bo} drift "
+                    f"{'unjudgeable' if _drift is None else format(_drift, '.1%')} "
+                    f"and bound-price "
                     f"re-evaluation fails the {category} gate "
                     f"({(leg or {}).get('home')} v "
                     f"{(leg or {}).get('away')})")
@@ -395,6 +425,7 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     padded, definition-broken, over a cap, or over its band ceiling.
     """
     pairs = _as_pairs(legs)
+    category = _norm(category)
     removed = []
     kept = []
     seen_events = set()
@@ -422,7 +453,7 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                 leg or {}):
             removed.append((leg, "parity_fail"))
         elif _parity is not None and category != "overnight" \
-                and _parity.coherence_quarantined(leg or {}):
+                and _coherence_blocks(leg or {}):
             removed.append((leg, "coherence_quarantine"))
         elif _parity is not None and category == "lottery_ticket" \
                 and not _parity.lottery_fence(

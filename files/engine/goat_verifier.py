@@ -1249,7 +1249,12 @@ def _restore_slip_leg(slips_out, slips_raw, event_id):
 # ---------------------------------------------------------------------------
 
 DROP_REASONS_OK = ("kickoff_too_close", "kickoff_unknown",
-                   "BOOK_AS_NOT_OFFERED")
+                   "BOOK_AS_NOT_OFFERED",
+                   # Option A sanity fences (17 Dec 2026): recorded
+                   # fence drops are explained, never withheld as
+                   # unexplained.
+                   "bind_drift", "coherence_quarantine",
+                   "lottery_fence")
 
 
 def _drop_reason_allowed(reason):
