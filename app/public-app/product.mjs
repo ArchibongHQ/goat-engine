@@ -200,7 +200,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       resetsAt: new Date(Date.parse(`${day}T00:00:00Z`) + 23 * 3600e3).toISOString(),
       timezone: 'Africa/Lagos' };
   };
-  const guestLabel = (cap) => 'Guest conversion done. No account was needed and no code is minted here, '
+  const guestLabel = (cap, status) => `Guest conversion finished with status ${status}. No account was needed and no code is minted here, `
     + `the local adapters make no live bookmaker call. ${cap.used} of ${cap.dailyCap} free guest conversions used today, ${cap.remaining} left. `
     + `Proven wording: ${PROVEN_WORDING}. Betway is by link.`;
 
@@ -374,7 +374,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         if (prior.status === 'pending') return refuse('conversion_in_progress');
         return { ok: true, guest: true, idempotentReplay: true, code: null,
           status: prior.status, direction: prior.direction, cap: capNow(),
-          label: guestLabel(capNow()) };
+          label: guestLabel(capNow(), prior.status) };
       }
       if (capNow().remaining < 1) {
         return refuse('guest_daily_cap_reached', {
@@ -405,7 +405,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       db.save();
       const cap = capNow();
       return { ok: true, guest: true, idempotentReplay: false, code: null,
-        status: result.status, direction, cap, label: guestLabel(cap) };
+        status: result.status, direction, cap, label: guestLabel(cap, result.status) };
     },
     async convertFanOut(userId, tier, body = {}) {
       const policy = tierPolicy(tier);

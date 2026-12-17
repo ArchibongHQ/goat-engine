@@ -72,6 +72,7 @@ test('one conversion, replay free, second refused, other guest unaffected', asyn
   assert.equal(first.body.direction.code, null);
   assert.equal(first.body.cap.used, 1);
   assert.equal(first.body.cap.remaining, 0);
+  assert.match(first.body.label, new RegExp(`status ${first.body.status}`));
 
   const replay = await call('/api/convert/guest', { method: 'POST',
     body: { idempotencyKey: 'a1', targetBookmaker: 'Bet9ja', legs } });
