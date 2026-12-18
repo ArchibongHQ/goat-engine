@@ -3005,6 +3005,35 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         ranked = _one_leg_per_fixture(pool)
         n = _effective_top_n(cat)
         legs = ranked[:n]
+        if cat["name"] == "goal_rush" and ranked:
+            # Peter 18 Dec 2026: enhanced A-D ordering on Goal Rush
+            # pool, shape unchanged. Previous-method legs recorded
+            # paired beside enhanced legs for scoring.
+            try:
+                import three_odds_shadow as _tos_g
+                _prev = list(legs)
+                ranked = _tos_g.rank_eligible(ranked)
+                legs = ranked[:n]
+                _run_dir = os.environ.get("GOAT_RUN_DIR")
+                if _run_dir:
+                    import json as _json_g
+                    from datetime import datetime as _dt_g
+                    from zoneinfo import ZoneInfo as _ZI_g
+                    _date_g = _dt_g.now(_ZI_g("Africa/Lagos")).strftime(
+                        "%Y-%m-%d")
+                    with open(os.path.join(
+                            _run_dir,
+                            "goal_rush_enhanced_paired.jsonl"),
+                            "a", encoding="utf-8") as _f:
+                        _f.write(_json_g.dumps({
+                            "date": _date_g, "category": "goal_rush",
+                            "previous_legs": [l.get("eventId")
+                                              for l in _prev],
+                            "enhanced_legs": [l.get("eventId")
+                                              for l in legs],
+                            "shape": "unchanged top_n %d" % n}) + "\n")
+            except Exception:
+                pass
         shortfall = None
         if len(legs) < n:
             shortfall = (
@@ -3018,6 +3047,12 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         notes = ["family pool: %s candidate(s) from evaluated "
                  "best lines + final selections, ranked by calibrated "
                  "edge" % len(pool)]
+        if cat["name"] == "goal_rush":
+            notes.append(
+                "Goal Rush enhanced ordering (18 Dec 2026): blend "
+                "65% market 35% c_hat, BTTS/FH boosts when carried, "
+                "disagreement demotion; shape unchanged, previous "
+                "method paired in goal_rush_enhanced_paired.jsonl")
         legs = _apply_combined_odds_cap(cat, legs, cfg, notes)
         return legs, len(pool), shortfall, notes
     pool = _filtered_pool(cat, eligible, cfg)

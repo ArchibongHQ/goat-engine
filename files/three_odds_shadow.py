@@ -266,3 +266,30 @@ if __name__ == "__main__":
     ap.add_argument("--date", default=None)
     args = ap.parse_args()
     print(json.dumps(write_report(args.run_dir)))
+
+
+def rank_eligible(legs):
+    """Enhanced ordering for eligible-pool slips (Goal Rush).
+
+    Blend 65% market implied, 35% c_hat, BTTS/FH boosts when the
+    leg carries them, disagreement over 5 points demoted. Legs
+    without market or c_hat keep relative order at the back.
+    """
+    scored, unscored = [], []
+    for leg in legs or []:
+        pm = leg.get("p_market_pct")
+        if pm is None:
+            imp = leg.get("implied_prob")
+            if isinstance(imp, (int, float)):
+                pm = imp * 100.0 if imp <= 1 else imp
+        probe = dict(leg, p_market_pct=pm,
+                     p_model_pct=leg.get("p_model_pct")
+                     or leg.get("raw_prob"))
+        s = shadow_score(probe)
+        if s is None:
+            unscored.append(leg)
+        else:
+            scored.append(dict(leg, **s))
+    scored.sort(key=lambda x: (1 if x["demoted"] else 0,
+                               -x["shadow_score"]))
+    return scored + unscored
