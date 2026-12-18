@@ -176,5 +176,8 @@ paths = [
   # R2, perf and vendor fail-closed proof (18 Dec 2026): new doc,
   # zero banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/R2-PERF-VENDOR-FAILCLOSED-PROOF-2026-12-18.md",
+  # Queue and webhook fail-closed proof (18 Dec 2026): new doc,
+  # zero banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/QUEUE-WEBHOOK-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []
