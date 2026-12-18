@@ -789,6 +789,43 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         try { return json(res, 201, loyalty.earn(a.body)); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
+      // CP-28: own balance, streak and catalogue in one read.
+      // Identity comes from the verified session only, so a caller
+      // can never read another account by naming it.
+      if (path === '/api/rewards/account' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, { ...loyalty.getAccount(user.id), redeem: REDEEM_CATALOGUE,
+          label: 'Points for participation only. No cash, betting credit or odds boost can be redeemed.' });
+      }
+      // CP-28: redeem by the published catalogue rules. The cost is
+      // fixed by the catalogue, never caller-set, and the ledger
+      // refuses cash items, spent windows and thin balances. A
+      // replayed idempotency key returns the first entry and
+      // debits nothing twice.
+      if (path === '/api/rewards/redeem' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body) return json(res, 400, { error: 'invalid_json' });
+        const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        const extra = unknownFields(a.body, ['userId', 'itemId', 'idempotencyKey']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        if (typeof a.body.itemId !== 'string' || !a.body.itemId
+          || typeof a.body.idempotencyKey !== 'string' || !a.body.idempotencyKey) {
+          return json(res, 422, { error: 'invalid_request',
+            message: 'itemId and idempotencyKey are required' });
+        }
+        try {
+          const r = loyalty.redeem({ userId: a.userId, itemId: a.body.itemId,
+            idempotencyKey: a.body.idempotencyKey });
+          return json(res, r.duplicate ? 200 : 201, { ok: true, duplicate: r.duplicate,
+            item: r.item, entry: r.entry, balanceAfter: r.entry.balanceAfter,
+            fulfilmentCode: r.fulfilmentCode
+              || `LOY-${r.entry.hash.slice(0, 12).toUpperCase()}` });
+        } catch (e) {
+          return json(res, e.code === 'INSUFFICIENT_POINTS' ? 402 : 422,
+            { error: e.code || 'invalid', message: e.message });
+        }
+      }
       if (path === '/referral' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(referralPage());

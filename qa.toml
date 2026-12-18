@@ -206,6 +206,9 @@ paths = [
   # Deploy release-notes fail-closed proof (18 Dec 2026): new doc,
   # zero banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-RELEASE-NOTES-FAILCLOSED-PROOF-2026-12-18.md",
+  # Deploy lint fail-closed proof (18 Dec 2026): new doc,
+  # zero banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/DEPLOY-LINT-FAILCLOSED-PROOF-2026-12-18.md",
   # Deploy bundle-scan fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-BUNDLE-SCAN-FAILCLOSED-PROOF-2026-12-18.md",
@@ -218,5 +221,8 @@ paths = [
   # Backup drill fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/BACKUP-DRILL-FAILCLOSED-PROOF-2026-12-18.md",
+  # Rewards redeem CP-28 (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/REWARDS-REDEEM-CP28-2026-12-18.md",
 ]
 exclude = []

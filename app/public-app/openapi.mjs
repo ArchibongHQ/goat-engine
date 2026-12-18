@@ -60,6 +60,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/code-hub/report', 'user', 'Report a shared code'],
   ['GET', '/api/rewards', 'public', 'Streak ladder, redeem catalogue, earn rules'],
   ['POST', '/api/rewards/earn', 'user', 'Earn loyalty points'],
+  ['GET', '/api/rewards/account', 'user', 'Own points balance, streak and redeem catalogue (CP-28)'],
+  ['POST', '/api/rewards/redeem', 'user', 'Redeem points by catalogue rules, replay debits nothing twice (CP-28)'],
   ['GET', '/api/dashboard', 'user', 'Dashboard: profile, meters, reports, slips, history'],
   ['GET', '/api/dashboard/bankroll', 'user', 'Bankroll ledger entries and summary, never holds money (CP-12)'],
   ['POST', '/api/dashboard/bankroll', 'user', 'Log a placed code, stake and odds (CP-12)'],

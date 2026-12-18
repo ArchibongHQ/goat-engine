@@ -39,6 +39,13 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Code Hub: compulsory bookmaker, today-only Africa/Lagos, newest
   first, search, report.
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
+  Own balance and streak at `GET /api/rewards/account`, redeem by
+  catalogue rules at `POST /api/rewards/redeem` (CP-28): cost fixed
+  by the catalogue, window limits, thin balance refused, replayed
+  key debits nothing twice, session identity only. The Rewards page
+  shows the balance and a redeem button per item. Fulfilment grants
+  and durable ledger storage land at deploy. See
+  docs/REWARDS-REDEEM-CP28-2026-12-18.md.
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
   board feed (real bundle, tier-gated, codes withheld on Free Trial),
