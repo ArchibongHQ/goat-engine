@@ -29,7 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
-import { mergeSlips, splitSlip, viewSlip, compareOdds } from './slip-tools.mjs';
+import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
@@ -804,6 +804,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = compareOdds(body);
         return json(res, r.ok ? 200 : 422, r);
       }
+      // CP-14: slip photo input. The user pastes the text their
+      // phone read from the screenshot; selections come back for
+      // confirmation, unread lines are named, nothing is stored,
+      // no OCR runs here and no code is minted.
+      if (path === '/api/slip/photo-text' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['text', 'bookmaker']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = parseSlipPhotoText(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
       // CP-15 and CP-16: supported list with per route flags and
       // market carry over, read from the same mapping table the
@@ -817,7 +828,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'
         || path === '/api/convert/fan-out' || path === '/api/convert/fan-out/job'
-        || path === '/api/live-scores/track') {
+        || path === '/api/live-scores/track'
+        || path.startsWith('/api/live-scores/watch')
+        || path === '/api/live-scores/unwatch' || path === '/api/live-scores/poll') {
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         if (path === '/api/trial' && req.method === 'GET') return json(res, 200, product.trialStatus(user.id));
@@ -827,6 +840,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const r = product.fanOutJob(user.id, url.searchParams.get('id') || '');
           return json(res, r.ok ? 200 : 404, r);
         }
+        if (path === '/api/live-scores/watches' && req.method === 'GET')
+          return json(res, 200, product.trackingWatches(user.id));
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (path === '/api/trial/start' && req.method === 'POST') {
           const r = product.startTrial(user.id);
@@ -843,6 +858,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/live-scores/track' && req.method === 'POST') {
           const r = await product.liveScoresTracked(body.legs);
+          return json(res, 200, r);
+        }
+        // CP-11: tracking alerts on supplied legs, own watches only.
+        if (path === '/api/live-scores/watch' && req.method === 'POST') {
+          const extra = unknownFields(body, ['legs', 'channels', 'code']);
+          if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
+          const r = product.trackingWatch(user.id, body);
+          return json(res, r.ok ? 201 : 422, r);
+        }
+        if (path === '/api/live-scores/unwatch' && req.method === 'POST') {
+          const r = product.trackingUnwatch(user.id, String(body.id || ''));
+          return json(res, r.ok ? 200 : 404, r);
+        }
+        if (path === '/api/live-scores/poll' && req.method === 'POST') {
+          const r = await product.trackingPoll(user.id);
           return json(res, 200, r);
         }
         if (path === '/api/convert/fan-out/job' && req.method === 'POST') {
