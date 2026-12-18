@@ -46,7 +46,15 @@
    "note": "Restored 18 Dec 2026 after Peter noticed removal. Tier 1 3 odds slip, Over 1.5 goals only. Removed 17 Dec 2026 when strategy slips replaced the 14-slip list; Goal Rush no longer duplicates this pool. Band 3.00 to below 4.00, cap 5 legs, Tier 1 calibrated Over 1.5 pool, rank calibrated_p, thin excluded, NOT_SUPPORTED blocked, clean floor applies, ships short honest, never padded. Tier 1 3-odds slip (Over 1.5 goals only), plan 4 Dec 2026, Peter-approved; full spec in ~/workspace/daily-runs/AGENTS.md, which governs. Pool: all main-run fixtures; FT Over 1.5 offered (market 18) and priced; not thin-data; no youth/reserve/U21/U23/friendlies/no-data competitions; no leagues with a multi-season Over 1.5 base rate below 70% (>= 200 matches); no relegation six-pointers (both teams in the danger band, rounds remaining <= 8); dead rubbers eligible with confirmed line-ups. Supported = Over 2.5 price Tier A (< 1.50), Tier B (1.50-1.69) or Tier C (1.70-2.10) AND combined expected goals >= 2.5 (strong >= 3.0; npxG preferred, goals/match fallback) AND the league prior passes. Rank by calibrated_p (the band-discounted calibrated P(Over 1.5) from the Dixon-Coles attack x defence lambda); shape test underdog lambda >= 0.50 or favourite lambda >= 2.00; market/model disagreement > 10pts demotes the leg. Accumulate to target 2.50, hard ceiling 3.50 (try later legs that fit before stopping); 4 legs preferred, 5th only to reach 2.50 and only if p_model >= 75%; never 6. Book if legs >= 3, product >= 2.00 and joint hit rate (prod p_model) >= 25%. Tier 1 builds first. pool_source tier1_calibrated_pool is implemented by B7 (replaces over25_edge_pool) \u2014 the B7 staging compiler in compiler/slip_builder.py; do not land this config before the B7 compiler lands with it. C2/C5 decision 4 Dec 2026 ~11:28 WAT (Peter): target 3.00 -> 2.50, joint floor 40% -> 25% on prod(p_model) (not prod(c_hat)), band widened to Tier C <= 2.10, 5th-leg gate p_model >= 75%. Supersedes the 3 Dec 2026 W-pool rule (rank by Over 2.5 edge) and the 2 Dec 2.80 product rule. Provisional on evidence: the first scored outcome is the test. The verdict comes at the weekly review. BAND (Peter 11 Dec 2026): accumulate into [3,4) \u2014 floor 3, ceiling 4 exclusive; try later legs that fit; never exceed; closest below floor ships with reason. Supersedes target 2.50/ceiling 3.50.",
    "rank_key": "calibrated_p",
    "source": "accumulate",
-   "tier": 1
+   "tier": 1,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
