@@ -2927,7 +2927,7 @@ def main():
                     # old code is in the report, this is disclosed
                     # drift, WARN, not a broken report. No record
                     # still FAILs.
-                    if _superseded.get(_name) in html_text:
+                    if _superseded.get(_name) and _superseded[_name] in html_text:
                         rep_warns.append(
                             f"revised code {_code} ({_name}) absent "
                             f"from report; report carries superseded "
