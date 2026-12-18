@@ -10,7 +10,10 @@ and mail to it goes nowhere. The same placeholder sits in
 
 Before public deploy, the owner replaces both with a real
 monitored mailbox on the real domain and refreshes the Expires
-date. Until then, anyone with repository access should report
+date. The deploy validator enforces that order: it defaults to a
+public target and refuses while the placeholder contact remains,
+while `--local-beta` passes locally and says it is not a public
+deploy. Until then, anyone with repository access should report
 through the owner directly and never open a public issue with
 exploit detail.
 
