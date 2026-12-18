@@ -164,9 +164,22 @@ paths = [
   # patterns at landing, joins the scan per expansion rule.
   "docs/LIVE-TRACKING-ALERTS-CP11-2026-12-18.md",
   "docs/SLIP-PHOTO-CP14-2026-12-18.md",
+  # Tipster fan out proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/TIPSTER-FANOUT-CP23-2026-12-18.md",
   # Spec fail-closed proof (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/SPEC-FAILCLOSED-PROOF-2026-12-18.md",
   "docs/BEST-PRICE-CONVERT-ALL-CP21-CP22-2026-12-18.md",
+  # Alert fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/ALERT-FAILCLOSED-PROOF-2026-12-18.md",
+  # R2, perf and vendor fail-closed proof (18 Dec 2026): new doc,
+  # zero banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/R2-PERF-VENDOR-FAILCLOSED-PROOF-2026-12-18.md",
+  # Queue and webhook fail-closed proof (18 Dec 2026): new doc,
+  "docs/ops/QUEUE-WEBHOOK-FAILCLOSED-PROOF-2026-12-18.md",
+  # Tunnel fail-closed proof (18 Dec 2026): new doc, zero banned
+  "docs/ops/TUNNEL-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []

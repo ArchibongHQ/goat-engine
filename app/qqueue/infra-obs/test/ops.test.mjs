@@ -78,3 +78,69 @@ test("Q77 vendor exit complete but honestly untested", () => {
   assert.equal(r.untested.length, 5);
   assert.equal(checkVendorExit([{ vendor: "x", exportFormat: "", exitSteps: [], exportTested: true }]).ok, false);
 });
+
+// A15 ops refill, Q73/Q76/Q77 remainder: these three evaluators still
+// read bad input as healthy. An unreadable audit clock made nothing
+// expire, NaN perf numbers breached nothing, and an empty vendor list
+// read as a complete exit plan.
+test("Q73 R2 audit fails closed on bad clock, dates, sizes and breaches", () => {
+  const now = "2026-12-16T00:00:00Z";
+  const good = [{ key: "boards/a.json", sizeBytes: 10, lastModifiedIso: now }];
+  assert.equal(auditR2(good, new Set(["boards/a.json"]), now).ok, true);
+  // Orphan or expired alone is a breach, not ok.
+  assert.equal(auditR2(good, new Set(), now).ok, false);
+  const old = [{ key: "screenshots/a.png", sizeBytes: 1, lastModifiedIso: "2026-12-01T00:00:00Z" }];
+  assert.equal(auditR2(old, new Set(["screenshots/a.png"]), now).ok, false);
+  assert.throws(() => auditR2(good, new Set(), "garbage"), /now/);
+  assert.throws(() => auditR2("boards/a.json", new Set(), now), /objects/);
+  assert.throws(() => auditR2(good, ["boards/a.json"], now), /referenced/);
+  for (const bad of [
+    { key: "boards/a.json", sizeBytes: Number.NaN, lastModifiedIso: now },
+    { key: "boards/a.json", sizeBytes: -5, lastModifiedIso: now },
+    { key: "boards/a.json", sizeBytes: 10, lastModifiedIso: "garbage" },
+    { key: "boards/a.json", sizeBytes: 10, lastModifiedIso: "2027-01-01T00:00:00Z" },
+    { key: 42, sizeBytes: 10, lastModifiedIso: now },
+  ]) {
+    const r = auditR2([bad], new Set(["boards/a.json"]), now);
+    assert.equal(r.ok, false);
+    assert.equal(r.invalid.length, 1);
+  }
+  const dup = auditR2([...good, ...good], new Set(["boards/a.json"]), now);
+  assert.equal(dup.ok, false);
+  assert.deepEqual(dup.invalid, ["boards/a.json"]);
+});
+
+test("Q76 perf budget fails closed on NaN, negative and empty measures", () => {
+  for (const measured of [
+    { lcpMs: Number.NaN },
+    { lcpMs: -1 },
+    { lcpMs: "fast" },
+    { loadErrorRate: 2 },
+    { loadErrorRate: Number.NaN },
+    {},
+    { lcpMS: 100 },
+    null,
+  ]) {
+    assert.throws(() => checkPerfBudget(measured), /measured|lcpMs|loadErrorRate/);
+  }
+  assert.equal(checkPerfBudget({ cls: 0 }).ok, true);
+});
+
+test("Q77 vendor exit fails closed on empty and mistyped entries", () => {
+  assert.throws(() => checkVendorExit([]), /vendors/);
+  assert.throws(() => checkVendorExit("host"), /vendors/);
+  for (const v of [
+    { vendor: "x", exportFormat: { dump: true }, exitSteps: ["go"], exportTested: true },
+    { vendor: "x", exportFormat: "dump", exitSteps: [42], exportTested: true },
+    { vendor: "x", exportFormat: "dump", exitSteps: ["  "], exportTested: true },
+    { vendor: "x", exportFormat: "dump", exitSteps: ["go"], exportTested: "false" },
+    { vendor: "", exportFormat: "dump", exitSteps: ["go"], exportTested: true },
+  ]) {
+    assert.equal(checkVendorExit([v]).ok, false);
+  }
+  const dup = checkVendorExit([
+    { vendor: "x", exportFormat: "dump", exitSteps: ["go"], exportTested: true },
+    { vendor: "x", exportFormat: "dump", exitSteps: ["go"], exportTested: true },
+  ]);
+  assert.equal(dup.ok, false);
+});
