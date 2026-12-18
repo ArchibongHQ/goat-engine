@@ -117,8 +117,24 @@ export function splitSlip(input = {}) {
 // footing as merge and split. A code cannot be resolved here yet,
 // so the user supplies the legs and the result says so plainly.
 const STATUSES = ['scheduled', 'live', 'finished', 'postponed', 'cancelled'];
-const VIEW_LEG_FIELDS = ['game', 'market', 'selection', 'odds', 'kickoff', 'status'];
+const VIEW_LEG_FIELDS = ['game', 'market', 'selection', 'odds', 'kickoff',
+  'status', 'confidencePct'];
 const round2 = (n) => Math.round(n * 100) / 100;
+
+// BG-02 slip trimmer. The full slip win chance is the product of
+// the confidence values already on the legs, the same confidencePct
+// field the board and strategy builder carry. A leg with no
+// confidence means no number is shown. Nothing is guessed from the
+// odds. The label stays interim until calibration is fitted on
+// scored days. A trim is suggested only on a long slip whose full
+// chance is low, and the trimmed version keeps the strongest half.
+export const TRIM_MIN_LEGS = 5;
+export const TRIM_MAX_CHANCE_PCT = 25;
+const CHANCE_LABEL = 'Interim chance from leg confidence, not fitted '
+  + 'calibration yet. Every leg must land for the slip to win.';
+const chancePct = (legs) => Math.round(
+  legs.reduce((p, l) => p * (l.confidencePct / 100), 1) * 100 * 10000) / 10000;
+const fmtPct = (n) => (n < 0.01 ? '<0.01' : String(round2(n)));
 
 // One supplied slip with optional kick off and status per leg. The
 // share card allowlist still cleans game, market, selection and
@@ -154,7 +170,16 @@ function cleanViewSlip(slip) {
       if (!STATUSES.includes(leg.status)) return { ok: false, reason: 'status_invalid' };
       status = leg.status;
     }
-    extras.push({ kickoff, status });
+    let confidencePct = null;
+    if (leg.confidencePct !== undefined && leg.confidencePct !== null) {
+      if (typeof leg.confidencePct !== 'number'
+        || !Number.isFinite(leg.confidencePct)
+        || leg.confidencePct <= 0 || leg.confidencePct > 100) {
+        return { ok: false, reason: 'confidence_invalid' };
+      }
+      confidencePct = leg.confidencePct;
+    }
+    extras.push({ kickoff, status, confidencePct });
   }
   const r = normalizeShareCard({ code: slip.code, bookmaker: slip.bookmaker,
     legs: legsIn.map(({ game, market, selection, odds }) =>
@@ -181,12 +206,57 @@ export function viewSlip(input = {}) {
   const codeLine = slip.code
     ? `${slip.bookmaker ? `${slip.bookmaker} code` : 'Booking code'} ${slip.code}`
     : 'No booking code supplied';
+  // BG-02: chance only when every leg carries confidence.
+  const hasChance = slip.legs.every((l) => l.confidencePct !== null);
+  const fullSlipWinChancePct = hasChance ? chancePct(slip.legs) : null;
+  const weakestLegs = hasChance
+    ? [...slip.legs].sort((a, b) => a.confidencePct - b.confidencePct)
+      .slice(0, 3)
+      .map((l) => ({ game: l.game, market: l.market,
+        selection: l.selection, odds: l.odds,
+        confidencePct: l.confidencePct }))
+    : [];
+  const suggested = hasChance && slip.legs.length >= TRIM_MIN_LEGS
+    && fullSlipWinChancePct < TRIM_MAX_CHANCE_PCT;
+  let trimmed = null;
+  if (suggested) {
+    const keep = Math.ceil(slip.legs.length / 2);
+    const strongest = new Set([...slip.legs]
+      .sort((a, b) => b.confidencePct - a.confidencePct).slice(0, keep));
+    const legs = slip.legs.filter((l) => strongest.has(l));
+    trimmed = { legs, legCount: legs.length, totalOdds: totalOdds(legs),
+      fullSlipWinChancePct: chancePct(legs) };
+  }
+  const trimmer = { suggested, weakestLegs, trimmed,
+    note: suggested
+      ? 'Trimmed version keeps the strongest half of the legs. '
+        + 'It is a shorter slip, not a safe slip. No code is minted here.'
+      : 'No trim suggested for this slip.' };
   const lines = [codeLine,
     ...slip.legs.flatMap((l, i) => [`${i + 1}. ${l.game}`,
-      `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`, kickoffLine(l)]),
-    `Total odds ${total.toFixed(2)}`];
+      `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`
+        + (l.confidencePct !== null
+          ? ` (${fmtPct(l.confidencePct)}% confidence)` : ''),
+      kickoffLine(l)]),
+    `Total odds ${total.toFixed(2)}`,
+    hasChance
+      ? `Full slip win chance: ${fmtPct(fullSlipWinChancePct)}%. ${CHANCE_LABEL}`
+      : 'Full slip win chance: not shown. A leg has no confidence, '
+        + 'and no chance is guessed here.',
+    ...(suggested ? [
+      `Warning: this slip is long and fragile. ${slip.legs.length} legs `
+        + `at ${fmtPct(fullSlipWinChancePct)}% full slip win chance means `
+        + 'one miss cuts the whole slip.',
+      'Weakest legs: ' + weakestLegs.map((l) =>
+        `${l.game} (${fmtPct(l.confidencePct)}% confidence)`).join(', ') + '.',
+      `Trimmed slip: ${trimmed.legCount} legs, full slip win chance `
+        + `${fmtPct(trimmed.fullSlipWinChancePct)}% beside the original `
+        + `${fmtPct(fullSlipWinChancePct)}%, total odds `
+        + `${trimmed.totalOdds.toFixed(2)}. ${trimmer.note}`,
+    ] : [])];
   return { ok: true, code: slip.code, bookmaker: slip.bookmaker,
     legs: slip.legs, legCount: slip.legs.length, totalOdds: total,
+    fullSlipWinChancePct, chanceLabel: CHANCE_LABEL, trimmer,
     lines, label: LABEL };
 }
 
