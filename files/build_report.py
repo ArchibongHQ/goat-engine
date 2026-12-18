@@ -2365,10 +2365,21 @@ def _accepted_audit(v):
 
 
 def _audit_verdict(v):
+    # A3 closeout: NOT_SUPPORTED can sit in the direct stamp or in
+    # engine_selfcheck, not only goal_verifier. Any location wins,
+    # fail closed, so a headline never crowns it.
+    labels = [str(v.get("evidence_verdict") or "").upper(),
+              str(v.get("evidence_audit_verdict") or "").upper()]
+    esc = v.get("engine_selfcheck") or {}
+    if isinstance(esc, dict):
+        labels.append(str((esc.get("evidence_audit") or {})
+                          .get("verdict") or "").upper())
+    if "NOT_SUPPORTED" in labels:
+        return "NOT_SUPPORTED"
     _audit, accepted, _stale = _accepted_audit(v)
     if accepted:
         return accepted
-    return str(v.get("evidence_audit_verdict") or "").upper() or None
+    return next((label for label in labels if label), None)
 
 
 def verifier_headline(result, swap_records=None,
@@ -2536,6 +2547,10 @@ def dashboard_honesty_html(verdicts):
         f"{ex['not_supported']} audit NOT_SUPPORTED, "
         f"{ex['slip_ineligible']} slip-ineligible). Thin picks are "
         f"speculative, not suitable for slips.</p>",
+        "<p class='meta'>Headline pool: "
+        + esc(", ".join("%s v %s" % (v.get("home"), v.get("away"))
+                        for v in h["pool"]) or "none")
+        + ".</p>",
     ]
     bv = h["best_value"]
     if bv is not None:
