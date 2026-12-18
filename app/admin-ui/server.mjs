@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
@@ -101,6 +101,20 @@ export function hashLocalPassword(password) {
 }
 function parsePasswordHash(value) {
   const parts = String(value || '').split('$');
+  // PBKDF2 form, for the browser hash-import route: the operator hashes
+  // the password on their own device with WebCrypto (600k iterations,
+  // SHA-256) and only the hash ever travels. Format:
+  // pbkdf2$iterations$saltBase64$hashBase64
+  if (parts.length === 4 && parts[0] === 'pbkdf2') {
+    const iterations = Number(parts[1]);
+    const salt = Buffer.from(parts[2], 'base64');
+    const hash = Buffer.from(parts[3], 'base64');
+    const paramsOk = Number.isInteger(iterations)
+      && iterations >= 100000 && iterations <= 5000000;
+    if (!paramsOk || salt.length < 16 || salt.length > 64
+      || hash.length < 16 || hash.length > 64) return null;
+    return { kind: 'pbkdf2', iterations, salt, hash };
+  }
   if (parts.length !== 6 || parts[0] !== 'scrypt') return null;
   const [N, r, p] = parts.slice(1, 4).map(Number);
   const salt = Buffer.from(parts[4], 'base64');
@@ -111,7 +125,7 @@ function parsePasswordHash(value) {
     && Number.isInteger(r) && r >= 1 && r <= 32
     && Number.isInteger(p) && p >= 1 && p <= 16;
   if (!paramsOk || salt.length < 8 || salt.length > 64 || hash.length < 16 || hash.length > 64) return null;
-  return { N, r, p, salt, hash };
+  return { kind: 'scrypt', N, r, p, salt, hash };
 }
 
 // Tier catalogue as decided for the beta. Counts start at zero because the
@@ -387,8 +401,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const sameSecret = (given) => {
     if (setupRequired) return false;
     if (passwordHash) {
-      const derived = scryptSync(String(given || ''), passwordHash.salt,
-        passwordHash.hash.length, { N: passwordHash.N, r: passwordHash.r, p: passwordHash.p });
+      const derived = passwordHash.kind === 'pbkdf2'
+        ? pbkdf2Sync(String(given || ''), passwordHash.salt,
+          passwordHash.iterations, passwordHash.hash.length, 'sha256')
+        : scryptSync(String(given || ''), passwordHash.salt,
+          passwordHash.hash.length, { N: passwordHash.N, r: passwordHash.r, p: passwordHash.p });
       return timingSafeEqual(derived, passwordHash.hash);
     }
     const a = Buffer.from(String(given || ''));
