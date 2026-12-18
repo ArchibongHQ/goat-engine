@@ -1053,13 +1053,36 @@ STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
 
 def audit_verdict(v):
     """Evidence-audit verdict judging the shipped leg. A SWAP leg is
-    judged on its target audit, never the original pick."""
-    gv = (v or {}).get("goal_verifier") or {}
-    if not isinstance(gv, dict):
+    judged on its target audit, never the original pick.
+
+    B3 closeout 18 Dec 2026: one NOT_SUPPORTED leg booked on the
+    Lottery because the label sat where this reader never looked.
+    The label can live in the direct evidence_verdict stamp or in
+    engine_selfcheck.evidence_audit, not only goal_verifier.
+    NOT_SUPPORTED in any of them wins, fail closed."""
+    if not isinstance(v, dict):
         return None
-    if gv.get("action") == "SWAP":
-        return ((gv.get("swap_target_audit") or {}).get("verdict"))
-    return ((gv.get("evidence_audit") or {}).get("verdict"))
+    labels = []
+    if v.get("evidence_verdict"):
+        labels.append(str(v["evidence_verdict"]))
+    esc = v.get("engine_selfcheck") or {}
+    if isinstance(esc, dict):
+        labels.append(
+            (esc.get("evidence_audit") or {}).get("verdict"))
+    gv = v.get("goal_verifier") or {}
+    if isinstance(gv, dict):
+        if gv.get("action") == "SWAP":
+            labels.append(
+                (gv.get("swap_target_audit") or {}).get("verdict"))
+        else:
+            labels.append(
+                (gv.get("evidence_audit") or {}).get("verdict"))
+    if "NOT_SUPPORTED" in labels:
+        return "NOT_SUPPORTED"
+    for label in labels:
+        if label:
+            return label
+    return None
 
 
 def is_m1(v):
@@ -1129,7 +1152,10 @@ def slip_admission(leg, cfg, category, verdict=None):
     the verdict. category None means clean-slip rules."""
     v = verdict if isinstance(verdict, dict) else leg
     reasons = []
-    if audit_verdict(v) == "NOT_SUPPORTED":
+    # Judge the leg itself too: a family alternative can carry its
+    # own NOT_SUPPORTED label against a SUPPORTED fixture verdict.
+    if audit_verdict(v) == "NOT_SUPPORTED" or \
+            audit_verdict(leg) == "NOT_SUPPORTED":
         reasons.append("audit_not_supported")
     if v.get("thin_data") or leg.get("thin_data"):
         reasons.append("thin_data")
