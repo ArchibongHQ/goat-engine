@@ -136,6 +136,28 @@ class TestFixtureCard(unittest.TestCase):
         self.assertIn("Slip leg in Steady 5: Corners", html)
         self.assertIn("different from the board pick", html)
 
+    def test_slip_card_prints_board_pick_beside_alt_leg(self):
+        # B2: disclosure on the fixture card is not enough. The slip
+        # card itself must name the board pick beside every leg that
+        # differs from it, and stay silent on legs that match.
+        slip = {"name": "Goal Rush", "category": "goal_rush",
+                "note": "", "combined_odds": 2.7, "hit_rate": 0.4,
+                "legs": [
+                    {"eventId": "sr:match:CleanA",
+                     "market": "Over/Under", "outcome": "Over 1.5",
+                     "specifier": "total=1.5", "odds": 1.5},
+                    {"eventId": "sr:match:CleanB",
+                     "market": "Corners", "outcome": "Over 8.5",
+                     "specifier": "total=8.5", "odds": 1.8}],
+                "leg_summaries": [
+                    "CleanA v Away, Over/Under Over 1.5 @ 1.50 (80%)",
+                    "CleanB v Away, Corners Over 8.5 @ 1.80 (75%)"]}
+        html = br.slip_table([slip], {}, display={}, verdicts=BOARD)
+        self.assertEqual(html.count("Board pick:"), 1)
+        self.assertIn("Board pick: Over/Under Over 1.5 (total=1.5)",
+                      html)
+        self.assertIn("different from this slip leg", html)
+
     def test_thin_speculative_and_real_xg_no_goals_only(self):
         self.assertIn("speculative, not suitable for slips",
                       self.card(BOARD[0]))

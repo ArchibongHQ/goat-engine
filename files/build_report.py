@@ -2202,7 +2202,8 @@ def _slip_code(codes, slip, display=None):
     return ""
 
 
-def slip_table(slips, codes, display=None, booked_names=None):
+def slip_table(slips, codes, display=None, booked_names=None,
+               verdicts=None):
     # D-21: when the caller does not pass the config display map
     # (e.g. a direct call), load it here so the achieved-name ->
     # config-display -> internal resolution still works. Fail open:
@@ -2214,6 +2215,8 @@ def slip_table(slips, codes, display=None, booked_names=None):
             display = {}
     rows = []
     codes_missing = codes is None
+    byid = {v.get("eventId"): v for v in verdicts or []
+            if isinstance(v, dict)}
     for i, s in enumerate(slips, 1):
         code = ""
         if codes:
@@ -2270,7 +2273,32 @@ def slip_table(slips, codes, display=None, booked_names=None):
             note += f"<br><span class='meta'>{esc(s['note'])}</span>"
         leg_list = ""
         if s["leg_summaries"]:
-            items = "".join(f"<li>{esc(x)}</li>" for x in s["leg_summaries"])
+            # B2: a family slip leg that differs from the board pick
+            # prints the board pick beside it on the slip card itself,
+            # not only on the fixture card.
+            items = ""
+            for leg, summary in zip(s.get("legs") or [],
+                                    s["leg_summaries"]):
+                v = byid.get((leg or {}).get("eventId")) \
+                    if isinstance(leg, dict) else None
+                suffix = ""
+                if v and v.get("verdict") == "SELECTION" and (
+                        leg.get("market"), leg.get("outcome"),
+                        leg.get("specifier")) != (
+                        v.get("market"), v.get("outcome"),
+                        v.get("specifier")):
+                    suffix = (
+                        f" Board pick: {v.get('market')} "
+                        f"{v.get('outcome')}"
+                        + (f" ({v.get('specifier')})"
+                           if v.get("specifier") else "")
+                        + f" @ {fmt_odds(v.get('odds'))}, different "
+                          "from this slip leg.")
+                items += f"<li>{esc(summary + suffix)}</li>"
+            if len(s["leg_summaries"]) > len(s.get("legs") or []):
+                items += "".join(
+                    f"<li>{esc(x)}</li>"
+                    for x in s["leg_summaries"][len(s.get("legs") or []):])
             leg_list = (f"<details><summary>Legs ({len(s['legs'])})</summary>"
                         f"<ol>{items}</ol></details>")
         # F-351: heading is the BOOKED (achieved-odds) name when
@@ -4640,7 +4668,7 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 {_ss_note}
 
 <h2 id="codes">Slip codes — SportyBet</h2>
-{slip_table(slips, codes, display, booked_names=booked_names)}
+{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted)}
 {ad_html}
 
 {market_diversity_section(verdicts, events)}
