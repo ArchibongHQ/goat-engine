@@ -1058,8 +1058,8 @@ def main():
                                  f"{x.get('level')!r} with Data "
                                  f"{_data} (D-42 needs non-senior "
                                  f"and Data < 40)")
-                    elif code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void"}:
-                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/D-42 nonsenior-thin only)")
+                    elif code not in {"kicked_off","buffer","no_markets","srl","no_data","data_void","odds_refresh_failed"}:
+                        fail(f"R21 {tag}: no_bet_reason_code {code!r} not a C-plus exception (kicked-off/no-markets/no-data/SRL/D-42 nonsenior-thin/odds-refresh-failed only)")
                     else:
                         if code == "data_void":
                             data_voids.append(tag)
