@@ -31,10 +31,27 @@ it missing instead of the board looking complete. Built locally in
 files/merge_main.py, covered by
 files/tests/test_merge_main_universe_cp19.py.
 
+## Daily run supply (B30, 18 December 2026)
+
+The shipped 18 December board read universe-not-supplied with 158
+fixtures accounted: verdicts.json had been rewritten without the
+universe key, while the run folder still held the batch
+assignments. Two supply paths now close that gap. The booker
+(files/book_slips_api.py) copies the universe into codes.json,
+deriving it from the batch assignments plus the early verdicts
+when verdicts.json no longer carries it. And loadBoard falls back
+to the run folder assignments themselves, in the same shape, when
+neither verdicts.json nor codes.json carries the key. Absent
+assignments stay universe-not-supplied. A partial assignment set
+fails as incomplete, never as a partial complete, and an empty
+universe never claims complete.
+
 ## Still owed
 
-- Live proof on a real board day. This proves the write and the
-  check, not the day.
+- Live proof on the next shipped board day. The localhost board
+  proof is recorded in the B30 report; the next daily run must
+  ship codes.json carrying the universe and read complete at its
+  floor count, or name the missing fixtures honestly.
 
 ## Tests
 
