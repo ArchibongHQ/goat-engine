@@ -4,6 +4,7 @@
 // called. Leg cleaning and validation reuse the share card
 // allowlist, so account data cannot ride inside free text.
 import { normalizeShareCard } from './share-card.mjs';
+import { BOOKMAKER_WALL } from '../board-product/src/index.js';
 
 export const MERGE_MAX_SLIPS = 5;
 export const MERGE_MAX_LEGS = 50;
@@ -374,4 +375,116 @@ export function parseSlipPhotoText(input = {}) {
     needsConfirmationCount: legs.length - readyLegs.length,
     unresolved, totalOddsRead, computedTotalOdds, totalOddsMismatch,
     lines, label: PHOTO_LABEL };
+}
+
+// CP-23 bulk and tipster fan out, on the same supplied-leg footing.
+// One slip in, a pack out: one share card payload per listed
+// bookmaker, plus ready to paste Telegram, WhatsApp and X text.
+// No code is minted for any target, so the only code in the pack
+// is the source code the tipster supplied, carried on the source
+// bookmaker alone. Betway stays by link. Nothing is stored and no
+// bookmaker is called. The bookmaker list is the same wall the
+// coverage page reads, so the pack can never name a route the
+// product does not list.
+export const FANOUT_BOOKMAKERS = Object.freeze(
+  BOOKMAKER_WALL.map((b) => b.name));
+const FANOUT_LABEL = 'Legs and odds as supplied, not verified '
+  + 'here. No booking code is minted here: only the source code '
+  + 'you supplied is carried, on its own bookmaker. Every other '
+  + 'bookmaker entry is a share card and text to build from, not '
+  + 'a loadable code. Betway is by link. Check every leg and '
+  + 'price on the bookmaker before you place or post. '
+  + 'Analysis only. Picks can lose. 18+';
+
+export function tipsterFanOut(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, reason: 'slip_required' };
+  }
+  if (Object.keys(input).some((k) => !['code', 'bookmaker', 'title',
+    'legs', 'targets'].includes(k))) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  let targets = [...FANOUT_BOOKMAKERS];
+  if (input.targets !== undefined) {
+    if (!Array.isArray(input.targets) || !input.targets.length
+      || input.targets.length > FANOUT_BOOKMAKERS.length) {
+      return { ok: false, reason: 'targets_invalid' };
+    }
+    targets = [];
+    for (const t of input.targets) {
+      const hit = typeof t === 'string' && FANOUT_BOOKMAKERS.find(
+        (name) => name.toLowerCase() === t.trim().toLowerCase());
+      if (!hit) {
+        return { ok: false, reason: 'unknown_bookmaker',
+          bookmaker: typeof t === 'string' ? t.trim().slice(0, 40) : null,
+          listed: [...FANOUT_BOOKMAKERS] };
+      }
+      if (!targets.includes(hit)) targets.push(hit);
+    }
+  }
+  const r = normalizeShareCard({ title: input.title,
+    bookmaker: input.bookmaker, code: input.code, legs: input.legs });
+  if (!r.ok) return r;
+  const { title, bookmaker: sourceBookmaker, code, legs, totalOdds: total } = r.card;
+  const seen = new Set();
+  for (const leg of legs) {
+    if (seen.has(key(leg))) return { ok: false, reason: 'duplicate_leg' };
+    seen.add(key(leg));
+  }
+  const isSource = (name) => Boolean(sourceBookmaker)
+    && name.toLowerCase() === sourceBookmaker.toLowerCase();
+  const entries = targets.map((name) => {
+    const source = isSource(name);
+    const linkOnly = name === 'Betway' && !source;
+    const entryCode = source ? code : null;
+    const card = normalizeShareCard({ title, bookmaker: name,
+      code: entryCode || undefined, legs });
+    return { bookmaker: name,
+      role: source ? 'source' : linkOnly ? 'link-only' : 'conversion-target',
+      code: entryCode, codeMinted: false,
+      status: source && code ? 'source-code-as-supplied'
+        : linkOnly ? 'link-only' : 'code-not-minted',
+      note: source && code
+        ? 'Your supplied code, as supplied. Not verified here.'
+        : linkOnly
+          ? 'Betway is by link. No conversion runs to Betway here.'
+          : 'No code is minted here yet. Build this slip from the legs, or convert it when the route is proven.',
+      shareCard: { title, bookmaker: name, code: entryCode, legs },
+      shareCardLines: card.ok ? card.card.lines : [] };
+  });
+  const legLines = legs.map((l, i) => `${i + 1}. ${l.game} - `
+    + `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`);
+  const entryLine = (e) => e.status === 'source-code-as-supplied'
+    ? `${e.bookmaker}: code ${e.code} (as supplied, not verified)`
+    : e.status === 'link-only'
+      ? `${e.bookmaker}: by link, no conversion here`
+      : `${e.bookmaker}: code not minted yet, build from the legs above`;
+  const body = [title, ...legLines, `Total odds ${total.toFixed(2)}`,
+    ...entries.map(entryLine),
+    'Odds as supplied. Check the price before you place. Picks can lose. 18+'];
+  const telegramText = body.join('\n');
+  const whatsappText = [`*${title}*`, ...body.slice(1)].join('\n');
+  // X text stays inside one post: legs drop from the end with a
+  // count named, the total and the warning never drop.
+  const xTail = [`Total odds ${total.toFixed(2)}`,
+    ...(code && sourceBookmaker
+      ? [`${sourceBookmaker} code ${code} (as supplied)`] : []),
+    'Odds as supplied, check before you place. Picks can lose. 18+'];
+  let xLegs = [...legLines];
+  let xText = [title, ...xLegs, ...xTail].join('\n');
+  while (xText.length > 280 && xLegs.length > 1) {
+    xLegs = xLegs.slice(0, -1);
+    xText = [title, ...xLegs,
+      `+${legLines.length - xLegs.length} more legs`, ...xTail].join('\n');
+  }
+  if (xText.length > 280) {
+    xText = [title.slice(0, 60),
+      `${legs.length} legs, total odds ${total.toFixed(2)}`,
+      ...xTail.slice(1)].join('\n').slice(0, 280);
+  }
+  return { ok: true, title, sourceBookmaker: sourceBookmaker || null,
+    sourceCode: code, legs, legCount: legs.length, totalOdds: total,
+    entries, entryCount: entries.length, failures: [],
+    texts: { telegram: telegramText, whatsapp: whatsappText, x: xText },
+    label: FANOUT_LABEL };
 }
