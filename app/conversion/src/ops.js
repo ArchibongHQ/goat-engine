@@ -3,34 +3,58 @@
 // failed result, so a broken route is retried, not replayed. Telemetry
 // holds counts and reason flags only, never user ids, codes or legs.
 
-// Key carries code, source, target and the market set (CP-37). When no
-// code is given the leg fingerprint stands in for it, so two different
-// slips never share an entry.
-export function cacheKeyFor({ code, sourceBookmaker, targetBookmaker, legs }) {
-  const markets = [...new Set(legs.map((l) => l.market))].sort().join(',');
-  const slip = code ?? legs.map((l) => `${l.fixtureId}:${l.market}:${l.selection}`).sort().join('|');
-  return [slip, sourceBookmaker, targetBookmaker, markets].join('::');
+// Key carries code, source, target, the market set and every leg
+// identity (CP-37): fixture, market, specifier and selection or
+// outcome. A reused code with different legs is a different slip, so
+// it must never replay the first result. JSON encoding keeps field
+// boundaries exact, so delimiter text in a field cannot collide.
+export function cacheKeyFor({ code, sourceBookmaker, targetBookmaker, legs } = {}) {
+  if (!Array.isArray(legs)) throw new Error('cache key needs a legs array');
+  const legIds = legs.map((l) => JSON.stringify([
+    l?.fixtureId ?? null, l?.market ?? null, l?.specifier ?? null,
+    l?.selection ?? null, l?.outcome ?? null,
+  ])).sort();
+  const markets = [...new Set(legs.map((l) => l?.market ?? null))]
+    .sort((a, b) => String(a).localeCompare(String(b)));
+  return JSON.stringify([
+    code ?? null, sourceBookmaker ?? null, targetBookmaker ?? null,
+    markets, legIds,
+  ]);
 }
 
 export function createConversionCache({ ttlMs = 30 * 60 * 1000, now = Date.now, maxEntries = 1000 } = {}) {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+    throw new Error('cache ttlMs must be a positive number');
+  }
+  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+    throw new Error('cache maxEntries must be a positive integer');
+  }
+  if (typeof now !== 'function') throw new Error('cache now must be a function');
   const entries = new Map();
   let hits = 0;
   let misses = 0;
   return {
     get(key) {
       const entry = entries.get(key);
-      if (!entry || now() - entry.storedAt > ttlMs) {
+      const ageMs = entry ? now() - entry.storedAt : null;
+      if (!entry || !Number.isFinite(ageMs) || ageMs < 0 || ageMs > ttlMs) {
         if (entry) entries.delete(key);
         misses += 1;
         return null;
       }
       hits += 1;
-      return { value: entry.value, oddsAgeMs: now() - entry.storedAt };
+      return { value: entry.value, oddsAgeMs: ageMs };
     },
     set(key, value) {
+      // Only a complete result may be replayed. A failed or partial
+      // result is retried for real, never served from cache.
+      const storedAt = now();
+      if (!value || value.status !== 'complete'
+        || !Number.isFinite(storedAt)) return false;
       entries.delete(key);
-      entries.set(key, { value, storedAt: now() });
+      entries.set(key, { value, storedAt });
       while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+      return true;
     },
     stats() { return { hits, misses, size: entries.size }; },
   };
