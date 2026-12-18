@@ -580,9 +580,19 @@ def _xg_found_rate_evidence(cov):
         both = shadow.get("fixtures_both_teams")
         fixtures = shadow.get("fixtures")
         if _valid_count(both, fixtures):
-            parts.append(f"APWin shadow {both}/{fixtures} fixtures "
-                         f"({both / fixtures:.1%}, shadow only, "
-                         "not pooled into real xG)")
+            parts.append(f"APWin shadow {both}/{fixtures} prep "
+                         f"fixtures ({both / fixtures:.1%}, shadow "
+                         "only, not pooled into real xG)")
+            rec = shadow.get("reconciliation")
+            if isinstance(rec, dict):
+                vb = rec.get("verdict_both_teams")
+                vf = rec.get("verdict_fixtures")
+                if _valid_count(vb, vf):
+                    parts.append(
+                        f"APWin shadow on verdict population "
+                        f"{vb}/{vf} fixtures (unique eventIds; "
+                        f"{rec.get('both_not_in_verdicts')} both-teams "
+                        f"prep fixture(s) not in verdicts)")
     return ("; " + "; ".join(parts)) if parts else ""
 
 
@@ -1914,6 +1924,14 @@ def main():
         # Numeric fields go through _num (finding 2b): a combined_score,
         # raw_edge or previews_found recorded as None/str must not crash
         # the sort or the comparisons.
+        _seen_pv, _uniq_vs = set(), []
+        for _i, _x in enumerate(vs):
+            _k = _x.get("eventId") or ("row", _i)
+            if _k not in _seen_pv:
+                _seen_pv.add(_k)
+                _uniq_vs.append(_x)
+        _dup_pv = len(vs) - len(_uniq_vs)
+        _raw_vs, vs = vs, _uniq_vs
         missing_prev = [x for x in vs if x.get("previews_found") is None]
         top = sorted([x for x in vs if x.get("verdict") == "SELECTION"],
                      key=lambda x: _num(x.get("combined_score")), reverse=True)[:20]
@@ -1954,7 +1972,9 @@ def main():
                      f"{len(status_unknown)}/{len(vs)} (a zero there "
                      f"is not a proven searched absence); preview "
                      f"retry owed on {retry_owed} fixture(s), no "
-                     f"preview invented; ")
+                     f"preview invented; denominator unique "
+                     f"eventIds ({_dup_pv} duplicate verdict "
+                     f"row(s) excluded); ")
         # Status unknown blocks PASS only where it hides whether a
         # search happened at all (zero/missing count). A recorded
         # count at/above the treatment bar is itself evidence.
@@ -1971,6 +1991,7 @@ def main():
             set_("an-previews", "PASS", zero_note +
                  f"preview count recorded on {len(vs) - len(missing_prev)}/{len(vs)} verdicts; "
                  f"top 20, near-gate and thin-data selections all >=10")
+        vs = _raw_vs
 
         # D-20 (10 Dec 2026): 95% scored-share floor. Non-blocking by
         # design: at landing the share is ~10%, so a blocking gate would

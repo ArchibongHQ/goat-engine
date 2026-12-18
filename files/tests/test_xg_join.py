@@ -233,7 +233,11 @@ class TestJoinSemantics(JoinTestBase):
         self.assertEqual(vs[0]["xg"]["home"], 1.8)
 
     def test_no_bet_verdicts_join_but_do_not_count_as_selections(self):
-        vs = [verdict(selection=True), verdict(selection=False)]
+        # Distinct fixtures (B23: coverage denominator is unique
+        # eventIds, so two rows for one fixture count once).
+        vs = [verdict(selection=True),
+              dict(verdict(selection=False),
+                   eventId="sr:match:2")]
         self._ok_setup(vs, rows_for())
         code, report = xg_join.run(self.run, RUN_DATE)
         self.assertEqual(code, 0)
