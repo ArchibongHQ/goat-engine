@@ -22,6 +22,18 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Account: register (18+ declaration required), sign in, sign out,
   session tokens stored hashed, passwords scrypt-hashed. Local
   placeholder for Clerk (`/api/auth/*`).
+- Clerk session route: `POST /api/auth/clerk-session` takes the Clerk
+  session JWT as Bearer after Google, Apple, Facebook, X, phone or
+  username sign-in. Password and email code sign-in stay off. The JWT
+  is verified against Clerk JWKS, first sight needs the 18+ declaration
+  and current legal version, provisions the app user as viewer and
+  starts the 1 day Free Trial once (full board, no chat), and the reply
+  carries the app session token. Claim tier never grants a paid
+  entitlement here; paid tiers come from checkout and the signed
+  payment webhook only. Needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (or
+  `CLERK_ISSUER_URL`) plus `CLERK_AUTHORIZED_PARTIES` naming the exact
+  web origin in local env. The publishable key value is a dashboard
+  copy step; it never goes in code, chat or a report.
 - Payments: hosted-checkout shape for Paystack and Bachs, exact plan
   prices, JJC local rails only and once per 7 days, entitlement granted
   only by an HMAC-signed webhook, never by a client return. Local

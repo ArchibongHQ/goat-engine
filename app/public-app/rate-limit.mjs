@@ -40,7 +40,7 @@ export function policyFor(method, path) {
   if (!WRITE_METHODS.has(method) || !path.startsWith('/api/')) return null;
   if (path.includes('/webhook')) return null;
   let name = 'write';
-  if (['/api/auth/login', '/api/auth/register', '/api/auth/telegram/redeem'].includes(path)) name = 'auth';
+  if (['/api/auth/login', '/api/auth/register', '/api/auth/telegram/redeem', '/api/auth/clerk-session'].includes(path)) name = 'auth';
   else if (['/api/convert/guest', '/api/share-card', '/api/slip/view',
     '/api/slip/compare-odds', '/api/slip/best-price', '/api/slip/merge', '/api/slip/split',
     '/api/slip/photo-text', '/api/slip/fan-out', '/api/research/margin',

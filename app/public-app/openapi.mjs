@@ -30,6 +30,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/vendors', 'public', 'Vendor slot status, names only, never values'],
   ['POST', '/api/auth/register', 'public', 'Register local beta account, 18+ declaration required'],
   ['POST', '/api/auth/login', 'public', 'Sign in'],
+  ['POST', '/api/auth/clerk-session', 'public', 'Exchange verified Clerk session JWT for app session, Free Trial provisioned once, no chat'],
   ['POST', '/api/auth/logout', 'user', 'Sign out'],
   ['POST', '/api/auth/legal-accept', 'user', 'Accept current legal version'],
   ['POST', '/api/auth/telegram/link-token', 'user', 'Mint Telegram link token'],

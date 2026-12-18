@@ -336,7 +336,8 @@ function passwordMatches(password, stored) {
   const expected = Buffer.from(stored.hash);
   return candidate.length === expected.length && timingSafeEqual(candidate, expected);
 }
-const publicUser = (u) => ({ id: u.id, email: u.email, createdAt: u.createdAt, ageDeclared18: true,
+const publicUser = (u) => ({ id: u.id, email: u.email ?? null, createdAt: u.createdAt, ageDeclared18: true,
+  authProvider: u.authProvider || 'local', roles: u.roles?.length ? u.roles : ['viewer'],
   displayName: u.displayName || '', emailConfirmed: Boolean(u.emailConfirmedAt),
   telegramLinked: Boolean(u.telegramId), legalAccepted: u.legalVersion === LEGAL_VERSION,
   legalVersion: u.legalVersion || null });
@@ -390,6 +391,42 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       failures.delete(key);
       db.audit('auth.login', { userId: user.id }, now());
       return { ok: true, user: publicUser(user), token: issue(user) };
+    },
+    // Clerk session route provisioning. The principal comes only from
+    // a verified Clerk JWT (app/auth). First sight needs the same 18+
+    // declaration and legal version as local register, then creates
+    // the app user with viewer role by default. Admin arrives only
+    // from a server-set claim, which the verifier already gates on a
+    // fresh second factor. Claim tier is recorded for audit shape
+    // only: it never grants an entitlement here. Paid tiers come
+    // from the signed payment webhook, Free Trial from the trial
+    // start the server runs after this returns. No password is ever
+    // stored for a Clerk user, and no email is trusted from claims.
+    provisionClerk(principal, { ageDeclared18, legalVersion } = {}) {
+      if (!principal?.id || typeof principal.id !== 'string')
+        return { ok: false, reason: 'missing_subject' };
+      let user = db.data.users.find((u) => u.clerkId === principal.id);
+      const roles = principal.roles?.length ? principal.roles : ['viewer'];
+      if (!user) {
+        if (ageDeclared18 !== true) return { ok: false, reason: 'age_declaration_required' };
+        if (legalVersion !== undefined && legalVersion !== LEGAL_VERSION)
+          return { ok: false, reason: 'legal_version_outdated', legalVersion: LEGAL_VERSION };
+        user = { id: `usr_${randomBytes(8).toString('hex')}`, clerkId: principal.id,
+          authProvider: 'clerk', email: null, password: null, roles,
+          clerkTier: principal.tier || null,
+          createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
+          telegramId: null, emailConfirmedAt: null,
+          legalVersion: legalVersion || null,
+          legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
+        db.data.users.push(user);
+        db.audit('auth.clerk_provisioned', { userId: user.id }, now());
+        return { ok: true, provisioned: true, user: publicUser(user), token: issue(user) };
+      }
+      if (user.paused || user.excluded) return { ok: false, reason: 'account_paused_or_excluded' };
+      user.roles = roles;
+      user.clerkTier = principal.tier || null;
+      db.audit('auth.clerk_login', { userId: user.id }, now());
+      return { ok: true, provisioned: false, user: publicUser(user), token: issue(user) };
     },
     acceptLegal(userId, legalVersion) {
       const user = db.data.users.find((u) => u.id === userId);
