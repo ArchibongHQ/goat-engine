@@ -73,7 +73,7 @@ class ProseRules(unittest.TestCase):
                 self.assertIn("Win Either Half No", text)
                 self.assertIn("Under-direction", text)
                 self.assertIn("never select, book or ship it", text)
-                self.assertIn("Asian Handicap for the dominant team", text)
+                self.assertIn("Asian Handicap preferred when it is that market", text)
 
     def test_all_three_carry_goals_rich_goal_rush_rule(self):
         for name in (EARLY, MAIN, MIDDAY):

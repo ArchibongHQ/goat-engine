@@ -202,7 +202,7 @@ class TestXgTruth(unittest.TestCase):
         self.assertIn("engine xG 0/1", line)
         self.assertIn("APWin shadow only", line)
         self.assertIn("40.2% of teams", line)
-        self.assertIn("32.7% of fixtures", line)
+        self.assertIn("32.7% of prep fixtures with both teams (35/107 prep fixtures", line)
         self.assertIn("affects selections: no", line)
 
 
