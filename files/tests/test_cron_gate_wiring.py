@@ -89,5 +89,25 @@ class ProseRules(unittest.TestCase):
                 self.assertIn("max 50 legs", text)
 
 
+class MainTailParagraphs(unittest.TestCase):
+    # 18 Dec 2026 drift audit: the 3.0 Odds Enhanced paragraph lived
+    # only in the goal-folder copy, in neither the repo copy nor the
+    # saved job, so a whole-body sync from the repo would have deleted
+    # it. Pin it, and the Report Access paragraph beside it, in the
+    # repo copy so the repo stays the safe sync source.
+    def test_main_carries_3_odds_enhanced_paragraph(self):
+        text = body(MAIN)
+        self.assertIn("3.0 ODDS ENHANCED (Peter, 18 Dec 2026)", text)
+        self.assertIn('"3.0 Odds Enhanced"', text)
+        self.assertIn("three_odds_shadow.py", text)
+        self.assertIn("three_odds_shadow_pending.jsonl", text)
+        self.assertIn("Live three_odds parameters unchanged.", text)
+
+    def test_main_carries_report_access_paragraph(self):
+        text = body(MAIN)
+        self.assertIn("REPORT ACCESS (Peter, 18 Dec 2026", text)
+        self.assertIn("never published to a public link", text)
+
+
 if __name__ == "__main__":
     unittest.main()
