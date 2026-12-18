@@ -283,17 +283,24 @@ def ensure_lb_fields(leg, odds=None):
 
 
 def evidence_verdict_of(leg, verdict=None):
+    # B3 closeout 18 Dec 2026: read every label location, direct
+    # stamp, engine_selfcheck and goal_verifier, on leg and
+    # verdict. NOT_SUPPORTED anywhere wins, fail closed, so the
+    # booking backfill gate cannot miss the label the builder saw.
+    labels = []
     for src in (leg, verdict):
         if not isinstance(src, dict):
             continue
-        direct = src.get("evidence_verdict")
-        if direct:
-            return str(direct)
-        audit = ((src.get("goal_verifier") or {})
-                 .get("evidence_audit") or {})
-        if audit.get("verdict"):
-            return str(audit["verdict"])
-    return None
+        if src.get("evidence_verdict"):
+            labels.append(str(src["evidence_verdict"]))
+        for block in ("engine_selfcheck", "goal_verifier"):
+            audit = ((src.get(block) or {})
+                     .get("evidence_audit") or {})
+            if audit.get("verdict"):
+                labels.append(str(audit["verdict"]))
+    if "NOT_SUPPORTED" in labels:
+        return "NOT_SUPPORTED"
+    return labels[0] if labels else None
 
 
 def parity_required(leg):
@@ -585,6 +592,13 @@ def slip_admission_ok(category, leg, odds=None):
     Overnight record keeps its label-only exception."""
     if overnight_record_exempt(category, leg):
         return True
+    # B3: NOT_SUPPORTED and thin block every slip at booking too,
+    # Lottery included, no exception. The carried Overnight record
+    # above is already booked and cannot be unbooked.
+    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
+        return False
+    if (leg or {}).get("thin_data"):
+        return False
     if _coherence_blocks(leg):
         return False
     if _cat(category) in LOTTERY_CATEGORIES:
@@ -602,6 +616,10 @@ def admission_reasons(category, leg, odds=None):
     if overnight_record_exempt(category, leg):
         return []
     reasons = []
+    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
+        reasons.append("audit_not_supported")
+    if (leg or {}).get("thin_data"):
+        reasons.append("thin_data")
     if _coherence_blocks(leg):
         reasons.append("coherence_quarantine")
     if _cat(category) in LOTTERY_CATEGORIES:
