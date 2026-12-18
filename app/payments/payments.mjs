@@ -479,6 +479,19 @@ export function createPayments({
   const api = {
     PLANS, snapshot,
 
+    // Active pass in the local payments shape, so every gate reads
+    // one entitlement whichever checkout route granted it. Null when
+    // no pass is active: expired, revoked or not yet started.
+    entitlementFor(userId) {
+      const e = activeEntitlement(userId);
+      if (!e) return null;
+      return {
+        userId: e.userId, tier: e.tier, reference: e.reference,
+        grantedAt: e.grantedAtMs, expiresAt: e.expiresAtMs,
+        source: e.source,
+      };
+    },
+
     async startCheckout({ userId, tier, days, provider = 'paystack', email, fx = null } = {}) {
       if (!userId) return { ok: false, reason: 'auth_required' };
       const plan = planFor(tier, days);
