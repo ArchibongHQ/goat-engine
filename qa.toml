@@ -218,6 +218,9 @@ paths = [
   # OpenAPI check fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/OPENAPI-CHECK-FAILCLOSED-PROOF-2026-12-18.md",
+  # Backup drill fail-closed proof (18 Dec 2026): new doc, zero
+  # banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/BACKUP-DRILL-FAILCLOSED-PROOF-2026-12-18.md",
   # Rewards redeem CP-28 (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/REWARDS-REDEEM-CP28-2026-12-18.md",
