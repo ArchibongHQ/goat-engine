@@ -134,7 +134,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
   const challenge = createChallengeStore({ now });
-  const codeHub = createCodeHub({ now: () => now().getTime() });
+  // Code Hub entries live in the shared local store, so they survive
+  // a restart and admin moderation decisions land here. Each use
+  // reloads the collection first, the same join the support queue
+  // uses. Without a store path this stays in memory, as before.
+  const codeHub = () => {
+    db.reloadCollection('codeHubEntries');
+    return createCodeHub({ now: () => now().getTime(),
+      initial: db.data.codeHubEntries || [],
+      onChange: (entries) => { db.data.codeHubEntries = entries; db.save(); } });
+  };
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
@@ -763,20 +772,22 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/code-hub/categories') return json(res, 200, { categories: CODE_CATEGORIES });
       if (path === '/api/code-hub' && req.method === 'GET') {
-        return json(res, 200, { entries: codeHub.list({ search: url.searchParams.get('search') || undefined, sort: url.searchParams.get('sort') || 'newest' }) });
+        const entries = codeHub().list({ search: url.searchParams.get('search') || undefined, sort: url.searchParams.get('sort') || 'newest' })
+          .map(({ submitterId, reports, moderationHistory, moderatedBy, ...rest }) => rest);
+        return json(res, 200, { entries });
       }
       if (path === '/api/code-hub' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
-        try { return json(res, 201, { entry: codeHub.submit(a.body) }); }
+        try { return json(res, 201, { entry: codeHub().submit(a.body) }); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path === '/api/code-hub/report' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
-        try { return json(res, 200, codeHub.report(a.body.id, { reporterId: a.body.reporterId, reason: a.body.reason })); }
+        try { return json(res, 200, codeHub().report(a.body.id, { reporterId: a.body.reporterId, reason: a.body.reason })); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path === '/api/rewards') {

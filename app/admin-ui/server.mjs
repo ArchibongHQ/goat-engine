@@ -404,6 +404,34 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const realSupportItems = () => (supportStorePath
     ? readSupportStore().threads.filter(isQueueThread).map(threadItem).reverse()
     : []);
+  // B24 join: real Code Hub entries from the same shared store, with
+  // report and decision history as detail. Reporter ids stay out of
+  // the queue view; reasons and times are what moderation needs.
+  const codeHubItem = (e) => ({
+    id: e.id, title: `${e.code} at ${e.bookmaker}`, bookmaker: e.bookmaker,
+    status: e.moderation === 'approved' ? 'approved'
+      : e.moderation === 'rejected' ? 'rejected' : 'pending',
+    source: 'code_hub_entry', createdAt: e.createdAt,
+    detail: {
+      code: e.code, bookmaker: e.bookmaker, category: e.category,
+      legs: e.legs ?? null, totalOdds: e.totalOdds ?? null,
+      submitterId: e.submitterId, entryStatus: e.status,
+      reportCount: e.reportCount || 0,
+      reports: (e.reports || []).map((r) => ({
+        reason: r.reason, reportedAt: r.reportedAt, active: Boolean(r.active) })),
+      moderationHistory: (e.moderationHistory || []).map((h) => ({ ...h })),
+    },
+  });
+  const readCodeHubEntries = () => {
+    if (!supportStorePath) return { data: null, entries: [] };
+    const { data } = readSupportStore();
+    if (data.codeHubEntries !== undefined && !Array.isArray(data.codeHubEntries))
+      throw new SupportStoreCorrupt('code hub store shape is wrong');
+    data.codeHubEntries = data.codeHubEntries || [];
+    return { data, entries: data.codeHubEntries };
+  };
+  const realCodeHubItems = () => readCodeHubEntries().entries
+    .filter((e) => e?.id && e?.code).map(codeHubItem).reverse();
   // Resolve a queue id to a mutable item plus a persist step.
   // Placeholder items live in memory; real threads persist to the
   // shared store. Returns null after sending 404 or 503.
@@ -452,7 +480,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     openIncidents: state.incidents.filter((x) => x.status === 'open').length,
     challengePending: state.challengeQueue.filter((x) => x.status === 'pending').length,
     prizesPending: state.prizes.filter((x) => x.status === 'pending').length,
-    codeHubPending: state.codeHubQueue.filter((x) => x.status === 'pending').length,
+    codeHubPending: (() => { try {
+      return [...state.codeHubQueue, ...realCodeHubItems()]
+        .filter((x) => x.status === 'pending').length;
+    } catch { return null; } })(),
     supportPending: (() => { try {
       return [...state.supportQueue, ...realSupportItems()]
         .filter((x) => ['pending', 'draft_prepared'].includes(x.status)).length;
@@ -623,7 +654,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/code-hub' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: emptyNote, queue: state.codeHubQueue });
+        let real;
+        try { real = realCodeHubItems(); }
+        catch { return fail(res, 503, 'code_hub_store_corrupt'); }
+        return json(res, 200, {
+          ok: true, joined: Boolean(supportStorePath),
+          note: supportStorePath
+            ? 'Real shared codes from the public app store, with report and decision history, plus any local placeholder items.'
+            : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real shared codes are not in this queue.',
+          queue: [...real, ...state.codeHubQueue],
+        });
       }
       if (path === '/api/support' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -957,6 +997,29 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (seg[1] === area && seg[2] === verb && seg[3]) {
             const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
             if (!['approve', 'reject'].includes(body.decision)) return fail(res, 422, 'decision_must_be_approve_or_reject');
+            if (area === 'code-hub' && !find(listName, seg[3]) && supportStorePath) {
+              let store;
+              try { store = readCodeHubEntries(); }
+              catch { return fail(res, 503, 'code_hub_store_corrupt'); }
+              const entry = store.entries.find((e) => e.id === seg[3]);
+              if (!entry) return fail(res, 404, 'item_not_found');
+              const item = codeHubItem(entry);
+              if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });
+              const at = now().toISOString();
+              if (body.decision === 'approve') {
+                entry.status = 'visible'; entry.moderation = 'approved';
+                for (const r of entry.reports || []) r.active = false;
+                entry.activeReportCount = 0;
+              } else {
+                entry.status = 'hidden'; entry.moderation = 'rejected';
+              }
+              entry.moderatedBy = session.account.id; entry.moderatedAt = at;
+              entry.moderationHistory = [...(entry.moderationHistory || []),
+                { decision: body.decision, by: session.account.id, at, reason }];
+              writeSupportStore(store.data);
+              const auditEntry = audit(session, action, entry.id, reason, { decision: body.decision });
+              return json(res, 200, { ok: true, item: codeHubItem(entry), auditId: auditEntry.id });
+            }
             const item = find(listName, seg[3]); if (!item) return fail(res, 404, 'item_not_found');
             if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });
             item.status = body.decision === 'approve' ? 'approved' : 'rejected';

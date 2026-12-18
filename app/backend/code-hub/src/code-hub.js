@@ -111,14 +111,29 @@ function optionalText(value, field, maxLength) {
 function copyEntry(entry) {
   return {
     ...entry,
-    reports: entry.reports.map((report) => ({ ...report })),
+    reports: (entry.reports || []).map((report) => ({ ...report })),
+    moderationHistory: (entry.moderationHistory || []).map((h) => ({ ...h })),
   };
 }
 
-export function createCodeHub({ now = () => Date.now() } = {}) {
+export function createCodeHub({ now = () => Date.now(), initial = [], onChange = null } = {}) {
   if (typeof now !== 'function') fail('CLOCK_INVALID', 'now must be a function');
   const entries = new Map();
   let sequence = 0;
+  // Durable store seam: the caller restores today's entries from its
+  // store and receives the full list back after every change, so a
+  // restart or a moderation decision in another process survives.
+  // Malformed restored rows are dropped, never trusted blindly.
+  for (const raw of Array.isArray(initial) ? initial : []) {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string'
+      || typeof raw.code !== 'string' || typeof raw.bookmaker !== 'string'
+      || !STATUSES.includes(raw.status) || typeof raw.lagosDate !== 'string') continue;
+    const entry = { reports: [], moderationHistory: [], reportCount: 0,
+      activeReportCount: 0, moderation: 'unreviewed', ...structuredClone(raw) };
+    entries.set(entry.id, entry);
+    if (Number.isInteger(entry.sequence)) sequence = Math.max(sequence, entry.sequence);
+  }
+  const persist = () => { if (onChange) onChange([...entries.values()].map(copyEntry)); };
 
   function nowMs() {
     const value = now();
@@ -137,6 +152,7 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
         removedIds.push(entry.id);
       }
     }
+    if (removedIds.length) persist();
     return { removedCount: removedIds.length, removedIds, lagosDate: today };
   }
 
@@ -206,12 +222,14 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
       reportCount: 0,
       activeReportCount: 0,
       reports: [],
+      moderationHistory: [],
       createdAt: new Date(createdMs).toISOString(),
       createdAtMs: createdMs,
       lagosDate: lagosDateKey(createdMs),
       sequence,
     };
     entries.set(entry.id, entry);
+    persist();
     return copyEntry(entry);
   }
 
@@ -264,6 +282,7 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
     entry.activeReportCount += 1;
     entry.status = 'reported';
     entry.moderation = 'unreviewed';
+    persist();
     return { entry: copyEntry(entry), alreadyReported: false };
   }
 
@@ -299,6 +318,9 @@ export function createCodeHub({ now = () => Date.now() } = {}) {
     }
     entry.moderatedBy = moderatorId.trim();
     entry.moderatedAt = new Date(nowMs()).toISOString();
+    entry.moderationHistory = [...(entry.moderationHistory || []),
+      { action, by: entry.moderatedBy, at: entry.moderatedAt }];
+    persist();
     return copyEntry(entry);
   }
 
