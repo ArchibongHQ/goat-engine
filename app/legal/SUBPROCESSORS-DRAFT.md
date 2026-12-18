@@ -6,6 +6,8 @@ verifies every line before live money or live personal data at scale.
 Entity name, registration number and privacy contact are bracketed
 until incorporation and counsel settle them.
 
+Operating entity: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft].
+
 This is the draft text for the public page. It publishes only when the
 rows are true at contract time. Purpose, data and region per vendor.
 
