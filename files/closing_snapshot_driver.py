@@ -183,7 +183,7 @@ def due_picks(verdicts, now, window_min=DEFAULT_WINDOW_MIN,
 
 def snapshot_event(event_id, picks, now, fetch=None, ko=None,
                    window_label=SNAPSHOT_WINDOW_LABEL,
-                   source="bookie:close"):
+                   source="bookie:close", failures_out=None):
     """Closing entries for one due event. Returns list of entry dicts.
 
     ko (D-14): the fixture's kickoff. When given it stamps the
@@ -213,13 +213,17 @@ def snapshot_event(event_id, picks, now, fetch=None, ko=None,
         ko = picks[0][1]
     payload = fetch(event_id)
     if payload is None:
+        if failures_out is not None:
+            failures_out.setdefault(event_id, "fetch_failed")
         return []  # retried next tick while still in the window
     if callable(now):
         now = now()
     prices = co_mod.book_prices(payload)
     seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     entries = []
+    n_outcomes = 0
     for market_id, market_name, spec, outcome, _book_odds in co_mod.iter_book_outcomes(payload):
+        n_outcomes += 1
         pick = {"market": market_name, "market_id": market_id,
                 "market_family": co_mod.family_for_market(market_name, market_id),
                 "specifier": spec, "outcome": outcome}
@@ -243,6 +247,13 @@ def snapshot_event(event_id, picks, now, fetch=None, ko=None,
             "usable_why": why,
             "snapshot_window": window_label,
         })
+    if not entries and failures_out is not None:
+        if not n_outcomes:
+            failures_out[event_id] = "empty_book"
+        elif now >= ko:
+            failures_out[event_id] = "kickoff_passed"
+        else:
+            failures_out[event_id] = "no_usable_quote"
     return entries
 
 
@@ -565,10 +576,14 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         # C1: per-tick state -- a fresh breaker per run() call, so a
         # new tick starts fresh.
         breaker = co_mod.RateLimitBreaker()
+    # Per-event failure reasons for the tick record (18 Dec 2026
+    # audit: missed ids alone could not prove why a close was lost).
+    failures = {}
     if fetch is None:
         # Bind the deadline AND the breaker into the real fetch.
-        fetch = partial(co_mod.fetch_event, deadline=deadline,
-                        breaker=breaker)
+        fetch = co_mod.bind_reason_out(
+            partial(co_mod.fetch_event, deadline=deadline,
+                    breaker=breaker), failures)
     elif deadline is not None or breaker_passed:
         # The deadline (and the breaker) are never bound into an
         # explicitly passed fetch: say so loudly instead of letting
@@ -649,6 +664,7 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
         if retry_only and effective_mins <= 0:
             # Kickoff passed while the queue worked: fetching now
             # could only produce an in-play price. Named missed.
+            failures[event_id] = "kickoff_passed"
             continue
         if booking_check is not None and booking_check():
             # Yield to the booking run (see closing_odds.booking_active).
@@ -661,11 +677,14 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                               <= co_mod.BOOKING_YIELD_URGENT_MIN)
             if not urgent_shipped:
                 deferred_booking.append(event_id)
+                failures[event_id] = "deferred_booking"
                 print(f"snapshot driver {event_id}: deferred, booking active",
                       file=sys.stderr)
                 continue
         if deadline is not None and time.monotonic() >= deadline:
             deadline_hit = True
+            for rest_id, _rest in ordered[idx:]:
+                failures.setdefault(rest_id, "deadline_not_attempted")
             # H3: deadline break -- checkpoint anything captured since
             # the last checkpoint so the tick is not lost whole.
             if n_entries > last_checkpoint_n:
@@ -680,6 +699,9 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                 sleep(wait)
             if deadline is not None and time.monotonic() >= deadline:
                 deadline_hit = True
+                for rest_id, _rest in ordered[idx:]:
+                    failures.setdefault(rest_id,
+                                        "deadline_not_attempted")
                 if n_entries > last_checkpoint_n:
                     _checkpoint_or_warn("on deadline break after %d events"
                                         % n_attempted)
@@ -690,9 +712,10 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
                 event_id, picks,
                 lambda: now + timedelta(seconds=mono() - run_start_mono),
                 fetch=fetch, ko=ko, window_label=RETRY_WINDOW_LABEL,
-                source=RETRY_SOURCE)
+                source=RETRY_SOURCE, failures_out=failures)
         else:
-            entries = snapshot_event(event_id, picks, now, fetch=fetch, ko=ko)
+            entries = snapshot_event(event_id, picks, now, fetch=fetch,
+                                     ko=ko, failures_out=failures)
         if entries:
             captured_events.add(event_id)
             prices = merge_closing_prices(prices, event_id, entries)
@@ -722,6 +745,10 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
             "skipped_captured_event_ids": skipped_captured,
             "missed_event_ids": sorted(
                 {eid for eid, _v in ordered} - captured_events),
+            "missed_event_reasons": {
+                eid: failures.get(eid, "unknown")
+                for eid in sorted(
+                    {eid for eid, _v in ordered} - captured_events)},
             "breaker_skipped": breaker.skipped,
             "deadline_hit": deadline_hit,
             "deferred_booking_event_ids": sorted(deferred_booking),

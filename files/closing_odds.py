@@ -138,6 +138,7 @@ Usage:
 """
 
 import argparse
+import inspect
 import fcntl
 import json
 import math
@@ -271,7 +272,27 @@ def _num(v):
     return f if math.isfinite(f) else None
 
 
-def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
+def bind_reason_out(fetch, failures):
+    """Bind reason_out into fetch only when it accepts the kwarg.
+
+    The real fetch_event does; a patched or injected fake with the
+    older (event_id, deadline, breaker) shape does not, and reason
+    logging must never break the fetch itself. Such a fetch still
+    gets the generic fetch_failed reason from the caller.
+    """
+    try:
+        params = inspect.signature(fetch).parameters
+    except (TypeError, ValueError):
+        return fetch
+    if "reason_out" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD
+            for p in params.values()):
+        return partial(fetch, reason_out=failures)
+    return fetch
+
+
+def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
+                reason_out=None):
     """Live factsCenter event payload (data object) or None. curl, retries.
 
     Bookie success is bizCode == 10000. Any other bizCode (e.g. 19411
@@ -318,12 +339,28 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
     """
     from urllib.parse import quote
     url = EVENT_URL.format(eid=quote(event_id, safe=""))
+
+    def _reason(code):
+        # 18 Dec 2026 audit: the tick file named missed events but
+        # not why, so a lost close could not be proven from disk.
+        # Record the final failure category per event for the tick
+        # record (rate_limit / removed / network / empty / deadline).
+        if reason_out is not None:
+            reason_out[event_id] = code
+
+    def _reason_default(code):
+        # A deadline exit after a real failure keeps that failure as
+        # the cause; deadline is the reason only when nothing else
+        # failed first.
+        if reason_out is not None:
+            reason_out.setdefault(event_id, code)
     if breaker is not None and breaker.is_blocked():
         # C1: a 19411 storm is in progress -- skip this event
         # entirely (0 curl calls) instead of burning its ladder.
         print(f"fetch_event {event_id}: skipped by rate-limit breaker",
               file=sys.stderr)
         breaker.skipped += 1
+        _reason("rate_limit:breaker_skipped")
         return None
 
     def _past_deadline():
@@ -341,6 +378,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
 
     for attempt in range(5):
         if _past_deadline():
+            _reason_default("deadline")
             return None
         # Cap the curl so an attempt started just before the deadline
         # cannot run far past it (max-time 25s would otherwise add up
@@ -357,6 +395,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
                  "-H", "Referer: https://www.sportybet.com/ng/", url],
                 capture_output=True, text=True, timeout=eff_timeout + 2)
         except (subprocess.TimeoutExpired, OSError):
+            _reason("network:transport")
             # Transport failure: back off like the booker's get_json
             # (2/4/6/8s) instead of re-firing immediately.
             if attempt < 4:
@@ -367,8 +406,10 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
             # A slow-but-successful fetch that ran past the deadline:
             # drop it rather than spend more of the tick parsing it and
             # writing rows for it -- the tick is out of time.
+            _reason_default("deadline")
             return None
         if proc.returncode != 0:
+            _reason(f"network:curl_exit={proc.returncode}")
             if attempt < 4:
                 if not _sleep_or_give_up(2 * (attempt + 1)):
                     return None
@@ -376,6 +417,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
         try:
             doc = json.loads(proc.stdout or "")
         except ValueError:
+            _reason("network:unparseable_body")
             # Truncated/unparseable body (the known egress failure
             # mode): retry with backoff like a transport error; a GET
             # is safe to retry.
@@ -385,6 +427,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
                 continue
             return None
         if not isinstance(doc, dict):
+            _reason("network:non_dict_body")
             # A body that parses but is not a dict (null / bare string
             # from the egress path) is the same fault as a truncated
             # body: retry with backoff, do not give up at once.
@@ -399,6 +442,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
             print(f"fetch_event {event_id}: rejected bizCode={biz} "
                   f"msg={str(doc.get('message'))[:120]!r}", file=sys.stderr)
             if biz == 19411:
+                _reason("rate_limit:bizCode=19411")
                 # C1 trip-on-exhaustion (6 Dec 2026, Peter-decided):
                 # a transient 19411 does NOT trip the breaker -- only
                 # a fetch whose retry ladder is exhausted with 19411
@@ -427,13 +471,16 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None):
                 continue
             # Any other bizCode is a deterministic error (bad/removed
             # event): do not burn the remaining attempts on it.
+            _reason(f"removed:bizCode={biz}")
             return None
         data = doc.get("data")
         if not isinstance(data, dict):
             print(f"fetch_event {event_id}: no 'data' dict in payload "
                   f"(bizCode={biz})", file=sys.stderr)
+            _reason("empty:no_data")
             return None
         return data
+    _reason_default("fetch_failed")
     return None
 
 
@@ -924,7 +971,7 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 deadline=None, on_event_rows=None, breaker=None,
                 fixtures=None, attempted_out=None,
                 pace_seconds=0.0, sleep=None, booking_check=None,
-                deferred_out=None):
+                deferred_out=None, failures_out=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
 
     fixtures (D-14): when given, the due universe is the fixture
@@ -1021,6 +1068,8 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
     ordered = sorted(by_event.items(),
                      key=lambda kv: (0 if _shipped(kv[1]) else 1,
                                      kv[1][0][2], kv[0]))
+    if failures_out is None:
+        failures_out = {}
     effective_fetch = fetch
     if fetch is fetch_event:
         # Bind the deadline AND the breaker into the real fetch. A
@@ -1028,7 +1077,9 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
         # pass-through; binding unconditionally (rather than only when
         # a deadline is set) keeps one code path. An injected fake
         # never takes this branch, so a fake fetch is unaffected.
-        effective_fetch = partial(fetch_event, deadline=deadline, breaker=breaker)
+        effective_fetch = bind_reason_out(
+            partial(fetch_event, deadline=deadline, breaker=breaker),
+            failures_out)
     elif deadline is not None or breaker_passed:
         # The deadline (and the breaker) are silently dropped for a
         # non-identical fetch (a wrapper / partial / delegating double
@@ -1048,6 +1099,9 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
         sleep = time.sleep
     for idx, (event_id, picks) in enumerate(ordered):
         if deadline is not None and time.monotonic() >= deadline:
+            for rest_id, _rest in ordered[idx:]:
+                failures_out.setdefault(rest_id,
+                                        "deadline_not_attempted")
             break
         if booking_check is not None and booking_check():
             # Yield the shared rate budget to the booking run, checked
@@ -1063,6 +1117,7 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
             if not urgent_shipped:
                 if deferred_out is not None:
                     deferred_out.append(event_id)
+                failures_out[event_id] = "deferred_booking"
                 print(f"capture_due {event_id}: deferred, booking active",
                       file=sys.stderr)
                 continue
@@ -1074,11 +1129,15 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
             if wait > 0:
                 sleep(wait)
             if deadline is not None and time.monotonic() >= deadline:
+                for rest_id, _rest in ordered[idx:]:
+                    failures_out.setdefault(rest_id,
+                                            "deadline_not_attempted")
                 break
         if attempted_out is not None:
             attempted_out.append(event_id)
         payload = effective_fetch(event_id)
         if payload is None:
+            failures_out.setdefault(event_id, "fetch_failed")
             continue  # retried next tick
         prices = book_prices(payload)
         taken_by_key = {}
@@ -1091,7 +1150,9 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
         seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         ko_utc = ko.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         event_rows = []
+        n_outcomes = 0
         for market_id, market_name, spec, outcome, _book_odds in iter_book_outcomes(payload):
+            n_outcomes += 1
             pick = {"market": market_name, "market_id": market_id,
                     "market_family": family_for_market(market_name, market_id),
                     "specifier": spec, "outcome": outcome}
@@ -1124,6 +1185,11 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 print(f"capture_due {event_id}: on_event_rows failed "
                       f"({exc!r}); rows will be retried by the caller's "
                       f"safety net", file=sys.stderr)
+        if not event_rows:
+            # Fetched fine but nothing usable on the book: name it,
+            # so an empty book is not read as a fetch failure.
+            failures_out[event_id] = ("empty_book" if not n_outcomes
+                                      else "no_usable_quote")
         rows.extend(event_rows)
     return rows
 
@@ -1394,6 +1460,7 @@ def main(argv=None):
     try:
         attempted = []
         deferred_booking = []
+        failures = {}
         pace_kw = ({"pace_seconds": args.pace_seconds}
                    if args.pace_seconds else {})
         if args.dry_run:
@@ -1402,7 +1469,8 @@ def main(argv=None):
                                fixtures=fixtures if fixtures else None,
                                attempted_out=attempted, **pace_kw,
                                booking_check=lambda: booking_active(args.run_dir),
-                               deferred_out=deferred_booking)
+                               deferred_out=deferred_booking,
+                               failures_out=failures)
             display_rows = [r for r in rows if _row_key(r) not in seen]
         else:
             rows = capture_due(verdicts, now, window_min=args.window_min,
@@ -1411,6 +1479,7 @@ def main(argv=None):
                                attempted_out=attempted, **pace_kw,
                                booking_check=lambda: booking_active(args.run_dir),
                                deferred_out=deferred_booking,
+                               failures_out=failures,
                                on_event_rows=_append_event_rows)
             # Safety net: the callback above is what makes the write
             # incremental (kill-safe), but the returned rows are still
@@ -1479,13 +1548,16 @@ def main(argv=None):
             due_ids = [v.get("eventId") for v, _ko, _mins
                        in due_verdicts(verdicts, now, args.window_min)]
         captured_ids = {r["eventId"] for r in rows}
+        missed_ids = sorted(set(due_ids) - captured_ids)
         sweep_summary.append_tick_record(args.run_dir, {
             "driver": "t20",
             "window_min": args.window_min,
             "due_events": len(due_ids),
             "attempted_events": len(attempted),
             "captured_events": len(captured_ids),
-            "missed_event_ids": sorted(set(due_ids) - captured_ids),
+            "missed_event_ids": missed_ids,
+            "missed_event_reasons": {
+                eid: failures.get(eid, "unknown") for eid in missed_ids},
             "breaker_skipped": breaker.skipped,
             "deadline_hit": time.monotonic() >= deadline,
             "deferred_booking_event_ids": sorted(deferred_booking),
