@@ -67,8 +67,18 @@ test('hash and plaintext together fail closed at boot', () => {
   );
 });
 
-test('no credential at all fails closed at boot', () => {
-  assert.throws(() => createApp({ env: {} }), /required/);
+test('no credential at all boots setup-only, never open', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'goat-admin-setup-'));
+  const s = createApp({ env: { GOAT_ADMIN_STATE_DIR: dir } });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${s.address().port}`;
+    assert.equal((await fetch(`${base}/api/milestones`)).status, 401);
+    assert.match(await (await fetch(`${base}/`)).text(), /Set the admin password/);
+  } finally { s.close(); }
 });
 
 test('absurd scrypt parameters fail closed at boot, not at first login', () => {
