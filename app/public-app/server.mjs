@@ -198,6 +198,24 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     // the adapter. Webhook hash checked inside handleWebhook.
     secondRail: flutterwaveSecondRail({ env }),
   });
+  // One entitlement truth for every gate. Two checkout routes exist
+  // (local payments and billing) with separate stores, so a signed
+  // billing webhook used to grant a pass the board, dashboard and
+  // chat gates never saw. Reads now take the stronger active pass
+  // from either store; a refund or expiry in the granting store
+  // removes it again. Holders of the payments object see this too,
+  // because they call entitlementFor at request time.
+  const localEntitlementFor = payments.entitlementFor.bind(payments);
+  const TIER_RANK = { 'free-trial': 0, jjc: 1, 'obong-owo': 2, odogwu: 3 };
+  payments.entitlementFor = (userId) => {
+    const local = localEntitlementFor(userId);
+    const billed = billing.entitlementFor(userId);
+    if (!local) return billed;
+    if (!billed) return local;
+    const rank = (e) => TIER_RANK[e.tier] ?? 0;
+    if (rank(billed) !== rank(local)) return rank(billed) > rank(local) ? billed : local;
+    return (billed.expiresAt || 0) > (local.expiresAt || 0) ? billed : local;
+  };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
   const ticketTools = createTicketTools({ boardFor: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
@@ -1267,7 +1285,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     }
   });
   server.draining = false;
-  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram, product, ledger };
+  server.goat = { db, auth, payments, billing, vendors, dashboard, chatTelegram, product, ledger };
   return server;
 }
 
