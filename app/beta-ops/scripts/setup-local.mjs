@@ -4,7 +4,10 @@
 // a clean checkout records time to first proof. No network, no secrets,
 // nothing installed: the app has zero runtime dependencies by design.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { adapterStatus, missingConfig, syntheticSeedCheck } from "../src/ops-security.mjs";
 import { buildCatalogue } from "../src/catalogue.mjs";
 
@@ -32,20 +35,57 @@ const catalogue = buildCatalogue();
 const paths = Object.keys(catalogue.paths).length;
 console.log(`openapi catalogue ok: ${paths} paths, version ${catalogue.openapi}`);
 
-const port = 18788;
+// Fail closed like the fresh-boot proof: a fixed port lets a stranger
+// answer health while our child dies, and spreading the caller shell
+// lets a production mode, the live-vendor flag, vendor keys or real
+// state paths reach a no-spend setup boot. Free port per run, child
+// env allowlisted to PATH plus temp state paths, health must be the
+// local no-money shape from a child still alive, hung calls time
+// out, and the SIGTERM stop must exit 0.
+const port = await new Promise((resolve, reject) => {
+  const probe = createServer();
+  probe.once("error", reject);
+  probe.listen(0, "127.0.0.1", () => {
+    const free = probe.address().port;
+    probe.close(() => resolve(free));
+  });
+});
+const stateDir = mkdtempSync(join(tmpdir(), "goat-setup-state-"));
 const child = spawn(process.execPath, ["app/public-app/server.mjs"], {
   cwd: new URL("../../..", import.meta.url).pathname,
-  env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" },
+  env: {
+    PATH: process.env.PATH, HOST: "127.0.0.1", PORT: String(port),
+    GOAT_LOCAL_DB: join(stateDir, "local-db.json"),
+    GOAT_PAYMENTS_STORE_PATH: join(stateDir, "payments.json"),
+    GOAT_BOARD_DIR: join(stateDir, "board"),
+    GOAT_RUNS_DIR: join(stateDir, "runs"),
+  },
   stdio: "ignore",
 });
+let exited = null;
+child.on("exit", (code, signal) => { exited = { code, signal }; });
 let health = null;
-for (let i = 0; i < 50 && !health; i++) {
+for (let i = 0; i < 50 && !health && !exited; i++) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/health`);
-    if (res.ok) health = await res.json();
+    const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
+    if (res.ok) {
+      const body = await res.json();
+      await new Promise((r) => setTimeout(r, 250));
+      if (!exited && body.ok === true && body.mode === "local-beta"
+        && body.envMode === "local" && body.money === false) health = body;
+      else break;
+    }
   } catch { await new Promise((r) => setTimeout(r, 200)); }
 }
-child.kill("SIGTERM");
+let stopOk = false;
+if (!exited) {
+  child.kill("SIGTERM");
+  stopOk = await Promise.race([
+    new Promise((r) => child.on("exit", (code) => r(code === 0))),
+    new Promise((r) => setTimeout(() => { child.kill("SIGKILL"); r(false); }, 10000)),
+  ]);
+}
+rmSync(stateDir, { recursive: true, force: true });
 console.log(`app health ${health ? `ok mode=${health.mode}` : "FAILED"}`);
 console.log(`setup proof in ${Date.now() - started}ms: boot, health, catalogue. Next: npm test && npm run scan && npm run drill`);
-process.exit(major >= 20 && health && paths > 0 && composeOk && seedOk && precommitOk ? 0 : 1);
+process.exit(major >= 20 && health && stopOk && paths > 0 && composeOk && seedOk && precommitOk ? 0 : 1);

@@ -43,6 +43,12 @@ waits for entity, counsel sign-off and Paystack compliance.
   the caller shell never reach it. It takes a free port per run,
   refuses health from a child that already exited, times out hung
   calls and stops at the first failed step.
+- One-command setup: `node app/beta-ops/scripts/setup-local.mjs`
+  boots the app the same fail-closed way, with an allowlisted
+  environment, temp state paths and a free port per run, and
+  accepts health only as the local no-money shape from its own
+  child. A production mode, live vendor flag or real state path
+  in the caller shell never reaches the setup boot.
 - Graceful stop: node is PID 1 in the image, so the app installs
   its own SIGTERM and SIGINT handler. First signal closes the
   listener, answers new work 503 draining, lets in-flight requests
