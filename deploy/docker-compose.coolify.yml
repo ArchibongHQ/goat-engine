@@ -31,6 +31,7 @@ services:
       GOAT_LOCAL_DB: "/data/local-db.json"
       GOAT_PAYMENTS_STORE_PATH: "/data/payments.json"
       GOAT_BOARD_DIR: "/data/board"
+      GOAT_RUNS_DIR: "/data/runs"
       # Set in Coolify secrets only, names in DEPLOY.md:
       # vendor keys, database URL, webhook secrets.
       # Live payments stay off until entity, counsel, compliance pass.

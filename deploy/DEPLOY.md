@@ -56,6 +56,15 @@ waits for entity, counsel sign-off and Paystack compliance.
   checkout pending for the next poll. A redeploy drain therefore
   never waits on a vendor that will never answer.
 
+- State paths sit on the volume: the image and compose both set
+  GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR and
+  GOAT_RUNS_DIR under /data, and the image creates /data/board and
+  /data/runs so the named volume inherits node ownership. The
+  config validator refuses any of the four unset, set twice, or
+  pointed off the volume. An unset path falls back to a repo
+  folder the container does not have, so that surface would read
+  empty on the VPS while localhost looks fine.
+
 Not proven until buy day: Docker image build (this VM has no
 Docker), container on the Hetzner host, public TLS, real phone,
 webhooks from Paystack and Telegram, DNS.
@@ -105,7 +114,10 @@ payment himself. No secret ever goes in chat.
    Deploy, watch build logs, health check on /health must pass.
 8. Board sync. Engine stays on this VM. After the morning gate
    passes, publish the signed bundle into the app volume at
-   /data/board (GOAT_BOARD_DIR). Withheld board publishes withheld
+   /data/board (GOAT_BOARD_DIR), and publish each settled day's
+   scores.json under /data/runs (GOAT_RUNS_DIR) so the public
+   record reads the same record localhost reads. Withheld board
+   publishes withheld
    state, never yesterday codes as today. Proof: test bundle shows
    new date within 5 minutes, bad signature refused.
 9. Admin, never public. No admin domain in Coolify. Reach admin

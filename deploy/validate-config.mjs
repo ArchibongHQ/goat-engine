@@ -27,6 +27,22 @@ export function validateDeployConfig({ dockerfile = "", compose = "", dockerigno
   if (/^\s+-\s*\/(?!tmp\b)[^\s:]*:/m.test(compose)) problems.push("compose must not bind-mount host paths; state lives on app-data");
   if (/^\s+ports:/m.test(compose)) problems.push("compose must expose, not publish, ports; Coolify owns the edge");
   if (!/app-data:\/data/.test(compose)) problems.push("compose must mount app-data at /data");
+  // Every state path must sit on the /data volume in both files. An
+  // unset path falls back to a repo folder the container does not
+  // have, so that surface reads empty on the VPS while localhost
+  // looks fine (GOAT_RUNS_DIR shipped unset that way).
+  const statePaths = {
+    GOAT_LOCAL_DB: "/data/local-db.json",
+    GOAT_PAYMENTS_STORE_PATH: "/data/payments.json",
+    GOAT_BOARD_DIR: "/data/board",
+    GOAT_RUNS_DIR: "/data/runs",
+  };
+  for (const [name, path] of Object.entries(statePaths)) {
+    if (!dockerfile.includes(`${name}=${path}`)) problems.push(`image must set ${name}=${path} on the /data volume`);
+    const hits = compose.match(new RegExp(`^\\s+${name}:\\s*"${path}"$`, "gm")) || [];
+    if (hits.length !== 1) problems.push(`compose must set ${name}: "${path}" exactly once on the /data volume`);
+  }
+  if (!/mkdir -p \/data\/board \/data\/runs/.test(dockerfile)) problems.push("image must create /data/board and /data/runs so the volume inherits node ownership");
   if (/admin/i.test(compose.replace(/#.*$/gm, ""))) problems.push("admin must never be a public compose service");
   if (/(SECRET|TOKEN|PASSWORD|_KEY)\s*:\s*["']?[A-Za-z0-9_\-]{8,}/.test(compose)) problems.push("compose must not carry a secret value");
   // A default inside interpolation is a hardcoded value wearing a
