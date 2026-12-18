@@ -58,17 +58,17 @@ from engine import goat_verifier_rederive as rd
 
 # Test-change-reason: strategy slips (17 Dec 2026) replaced the
 # approved 13 with 16 categories; audit 18 Dec 2026 added three
-# slips and restored three_odds ("3 odds") first, for 20 total.
-APPROVED_20_DISPLAY = (
-    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+# slips, restored three_odds first and PR #719 enhanced, 21 total.
+APPROVED_21_DISPLAY = (
+    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
-    # Audit 18 Dec 2026: 3 new slips, 20 with restored 3 odds.
+    # Audit 18 Dec 2026: 3 new slips, 21 with enhanced.
     "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 )
-APPROVED_20_NORM = (
-    "3odds", "steady2", "steady5", "bold10", "bold20", "long50", "long100",
+APPROVED_21_NORM = (
+    "3odds", "30oddsenhanced", "steady2", "steady5", "bold10", "bold20", "long50", "long100",
     "goalrush", "corners10", "halves10", "valuepicks",
     "bankertreble", "cleansheet", "evplussix", "verifiedthree",
     "pluslineawayfive", "lotteryticket", "xg10",
@@ -175,10 +175,10 @@ class TestFix1BlockedByRowShape(unittest.TestCase):
 
 
 class TestFix2VerifyBoardD12(unittest.TestCase):
-    def test_approved_list_is_exactly_the_twenty(self):
+    def test_approved_list_is_exactly_the_twenty_one(self):
         self.assertEqual(tuple(vb.APPROVED_SLIP_CATEGORIES),
-                         APPROVED_20_NORM)
-        self.assertEqual(len(APPROVED_20_NORM), 20)
+                         APPROVED_21_NORM)
+        self.assertEqual(len(APPROVED_21_NORM), 21)
 
     def test_retired_list_holds_the_old_names(self):
         for name in RETIRED_20_NORM + RETIRED_STRATEGY_NORM:
@@ -204,7 +204,7 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
         for name in names:
             self.assertEqual(
                 rep["categories"][name]["category_ok"],
-                name in APPROVED_20_DISPLAY, name)
+                name in APPROVED_21_DISPLAY, name)
 
     @requires_fixture("runs_2026_12_02")
     def test_each_retired_display_name_is_a_finding(self):
@@ -242,9 +242,9 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
 
 
 class TestFix2RederiveD12(unittest.TestCase):
-    def test_approved_set_is_exactly_the_twenty_display_names(self):
+    def test_approved_set_is_exactly_the_twenty_one_display_names(self):
         self.assertEqual(rd.APPROVED_CATEGORIES,
-                         set(APPROVED_20_DISPLAY))
+                         set(APPROVED_21_DISPLAY))
 
     def test_no_approved_22_wording_left(self):
         # Phase 5: the rederive module moved into engine/.
@@ -256,7 +256,7 @@ class TestFix2RederiveD12(unittest.TestCase):
     @requires_fixture("runs_2026_12_02")
     def test_each_approved_name_passes_the_name_check(self):
         _slips, by_id = _regen_slips_and_verdicts()
-        for name in APPROVED_20_DISPLAY:
+        for name in APPROVED_21_DISPLAY:
             findings = rd.check_slip_arithmetic(name, [], by_id)
             self.assertEqual(
                 [f for f in findings if "approved" in f], [], name)
@@ -269,7 +269,7 @@ class TestFix2RederiveD12(unittest.TestCase):
                 slip["name"], slip.get("legs", []), by_id)
             approved_findings = [f for f in findings
                                  if "approved" in f]
-            if slip["name"] in APPROVED_20_DISPLAY:
+            if slip["name"] in APPROVED_21_DISPLAY:
                 self.assertEqual(approved_findings, [], slip["name"])
             else:
                 self.assertTrue(approved_findings, slip["name"])
@@ -278,7 +278,7 @@ class TestFix2RederiveD12(unittest.TestCase):
     def test_retired_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         findings = rd.check_slip_arithmetic("Strongest 5", [], by_id)
-        self.assertTrue(any("not in the approved 20" in f
+        self.assertTrue(any("not in the approved 21" in f
                             for f in findings))
 
     @requires_fixture("runs_2026_12_02")

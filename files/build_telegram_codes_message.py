@@ -67,10 +67,12 @@ LOTTERY_HIT_RATE = 0.01
 # block there). Overnight is last: slips.json lists it first, but the
 # delivered 4 Dec message prints it last.
 CATEGORY_ORDER = [
-    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
-    "Long 50", "Long 100+", "Goal Rush", "Corners 10",
-    "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
-    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
+    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5",
+    "Bold 10", "Bold 20", "Long 50", "Long 100+", "Goal Rush",
+    "Corners 10", "Halves 10", "Value Picks", "Banker Treble",
+    "Clean Sheet", "EV+ Six", "Verified Three",
+    "Plus-Line Away Five", "Lottery ticket", "xG 10",
+    "NONSENIOR", "Overnight",
 ]
 
 # booking_<date>.json keys slips by word-form name, not by the display
@@ -81,6 +83,7 @@ CATEGORY_ORDER = [
 # map is explicit. Unknown names still fall back to _norm_key().
 BOOKING_KEYS = {
     "3 odds": "three_odds",
+    "3.0 Odds Enhanced": "three_odds_enhanced",
     "Goal Rush": "goal_rush",
     "100 odds": "hundred_odds",
     "1000 odds": "thousand_odds",
