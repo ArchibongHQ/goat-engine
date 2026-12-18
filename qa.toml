@@ -218,5 +218,8 @@ paths = [
   # OpenAPI check fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/OPENAPI-CHECK-FAILCLOSED-PROOF-2026-12-18.md",
+  # Deploy validator second-pass proof (18 Dec 2026): new doc, zero
+  # banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/DEPLOY-VALIDATOR2-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []

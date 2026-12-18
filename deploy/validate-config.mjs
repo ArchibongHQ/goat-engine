@@ -26,6 +26,29 @@ export function validateDeployConfig(input = {}) {
   if (/GOAT_ENV=production|NODE_ENV=production/.test(dockerfile)
     || /^ENV\s+.*\b(GOAT_ENV|NODE_ENV)\s+production\b/m.test(dockerfile)) problems.push("production must not be baked into the image");
   if (/^HEALTHCHECK\s+NONE\b/mi.test(dockerfile)) problems.push("image healthcheck must not be disabled with HEALTHCHECK NONE");
+  // One pinned base image only. A floating tag, another registry
+  // image, an ARG-indirected FROM or a second stage all change
+  // what runs without changing any line checked above.
+  const froms = dockerfile.match(/^FROM\s+.*$/gmi) || [];
+  if (froms.length !== 1
+    || !/^FROM\s+node:\d+-alpine(@sha256:[0-9a-f]{64})?(\s+AS\s+\S+)?\s*$/i.test(froms[0] || "")) {
+    problems.push("image base must be one pinned node alpine FROM");
+  }
+  // The image copies app/ and nothing else. A second COPY can
+  // bring run data, docs or a secret file into the image past
+  // every compose check, and --from pulls another image in.
+  const copies = dockerfile.match(/^COPY\s+.*$/gmi) || [];
+  if (copies.length !== 1
+    || !/^COPY\s+(--chown=\S+\s+)?app\/?\s+\.\/app\/?\s*$/i.test(copies[0] || "")) {
+    problems.push("image must COPY app ./app exactly once and nothing else");
+  }
+  // An entrypoint replaces the exec-form CMD the drain proof
+  // relies on, and a secret in ENV or ARG is baked into image
+  // history for anyone who can pull it.
+  if (/^ENTRYPOINT\s/mi.test(dockerfile)) problems.push("image must not set an ENTRYPOINT; CMD is the entry");
+  if (/^(ENV|ARG)\s+.*\b[A-Z0-9_]*(SECRET|TOKEN|PASSWORD|_KEY)\s*=/m.test(dockerfile)) {
+    problems.push("image must not bake a secret value into ENV or ARG");
+  }
   // ADD can fetch a remote file or unpack a tarball past the
   // build-context exclusions. The image copies app/ and nothing else.
   if (/^ADD\s/m.test(dockerfile)) problems.push("image must COPY, never ADD");
@@ -49,13 +72,25 @@ export function validateDeployConfig(input = {}) {
   if (/^\s+disable:\s*["']?true["']?\s*$/m.test(compose) || /test:\s*\[\s*["']NONE["']/.test(compose)) problems.push("compose healthcheck must not be disabled");
   // Duplicate keys read differently across YAML parsers. A second
   // read_only line must not quietly undo the first.
-  for (const key of ["read_only", "restart", "privileged", "network_mode", "stop_grace_period"]) {
+  for (const key of ["read_only", "restart", "privileged", "network_mode", "stop_grace_period", "user"]) {
     if ((compose.match(new RegExp(`^\\s+${key}:`, "gm")) || []).length > 1) problems.push(`compose must set ${key} exactly once`);
   }
   if (/sk_live_|pk_live_|local-placeholder/.test(compose)) problems.push("compose must not carry live keys or placeholder secrets in staging");
   if (/^\s+privileged:\s*["']?true["']?\s*$/m.test(compose)) problems.push("compose must not run privileged");
   if (/^\s+network_mode:\s*["']?host/m.test(compose)) problems.push("compose must not use host networking");
   if (/^\s+cap_add:/m.test(compose)) problems.push("compose must not add Linux capabilities");
+  // Compose can undo the image USER, hand over host devices, or
+  // share host namespaces and drop the syscall and MAC profiles.
+  // Each reads as one ordinary line beside the safe shape.
+  const composeUser = compose.match(/^\s+user:\s*["']?([^"'\s]+)["']?\s*$/m);
+  if (composeUser && !/^(node|1000)(:(node|1000))?$/.test(composeUser[1])) {
+    problems.push("compose user must be node, never root");
+  }
+  if (/^\s+devices:/m.test(compose)) problems.push("compose must not pass host devices to the container");
+  if (/^\s+(pid|ipc|cgroup|uts):\s*["']?host\b/m.test(compose)) problems.push("compose must not share host namespaces");
+  if (/(seccomp|apparmor)=unconfined|label:disable/.test(compose)) {
+    problems.push("compose must not disable seccomp, apparmor or label confinement");
+  }
   if (/^\s+-\s*\/(?!tmp\b)[^\s:]*:/m.test(compose)
     || /^\s+-\s*["']\/(?!tmp\b)/m.test(compose)
     || /^\s+-?\s*type:\s*["']?bind\b/m.test(compose)) problems.push("compose must not bind-mount host paths; state lives on app-data");
@@ -82,6 +117,16 @@ export function validateDeployConfig(input = {}) {
   for (const need of [".git", ".env", "**/.env", "**/.env.*", "files", "worktrees"]) {
     if (!dockerignore.split(/\r?\n/).includes(need)) problems.push(`.dockerignore must exclude ${need}`);
   }
+  // A negation after an exclusion re-includes the file in the
+  // build context. Only the example env file may come back.
+  for (const line of dockerignore.split(/\r?\n/)) {
+    const negation = line.trim();
+    if (negation.startsWith("!")
+      && negation !== "!.env.example" && negation !== "!**/.env.example") {
+      problems.push(".dockerignore negation must not re-include an excluded path");
+      break;
+    }
+  }
   if (manifest !== null && (typeof manifest !== "object" || Array.isArray(manifest))) {
     problems.push("rollback manifest must be an object");
   } else if (manifest !== null) {
@@ -94,6 +139,10 @@ export function validateDeployConfig(input = {}) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv.length > 3) {
+    console.log("usage: node deploy/validate-config.mjs [manifest.json]");
+    process.exit(2);
+  }
   const root = new URL("..", import.meta.url).pathname;
   const read = (p) => readFileSync(root + p, "utf8");
   const manifest = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], "utf8")) : null;
