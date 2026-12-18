@@ -114,5 +114,221 @@ class CapReplacementsRespectBand(unittest.TestCase):
         self.assertNotIn("big", [l["eventId"] for l in out])
 
 
+class ValueRestampAfterRecompute(unittest.TestCase):
+    def assert_identities(self, v):
+        self.assertAlmostEqual(
+            v["ev_value"],
+            v["c_hat"] * v["odds"] + v["p_push_pct"] - 100,
+            delta=0.25)
+        self.assertAlmostEqual(
+            v["lb_ev"],
+            v["lb_chance"] * v["odds"] + v["p_push"] - 1,
+            delta=0.002)
+        self.assertEqual(v["negative_ev"], v["ev_value"] < 0)
+
+    def test_ev_value_restamped_after_pick_change(self):
+        import coherence_gate
+        v = verdict(ev_value=99.0, lb_chance=0.99, lb_ev=0.99,
+                    negative_ev=False)
+        v.update(market="2nd Half - Total", outcome="Over 0.5",
+                 market_family="second_half_goals", odds=1.43,
+                 raw_prob=68.3, implied_prob=65.38)
+        coherence_gate.normalise(v)
+        self.assert_identities(v)
+        self.assertNotEqual(v["ev_value"], 99.0)
+        self.assertNotEqual(v["lb_ev"], 0.99)
+
+    def test_push_market_restamp_includes_push(self):
+        import coherence_gate
+        v = verdict(market="Draw No Bet", outcome="Home",
+                    market_family="draw_no_bet", odds=1.8,
+                    raw_prob=60.0, implied_prob=55.0,
+                    p_win=0.48, p_draw=0.20, p_push=0.20,
+                    ev_value=99.0, lb_chance=0.99, lb_ev=0.99)
+        coherence_gate.normalise(v)
+        self.assertGreater(v["p_push"], 0)
+        self.assert_identities(v)
+        self.assertGreater(
+            abs(v["lb_ev"] - (v["lb_chance"] * v["odds"] - 1)), 0.1)
+
+    def test_unpriceable_pick_clears_stamps(self):
+        import coherence_gate
+        v = verdict(odds=1.0, ev_value=99.0,
+                    lb_chance=0.99, lb_ev=0.99)
+        coherence_gate.normalise(v)
+        self.assertIsNone(v["lb_chance"])
+        self.assertIsNone(v["lb_ev"])
+
+
+class BandCapProduct(unittest.TestCase):
+    @staticmethod
+    def product(legs):
+        out = 1.0
+        for item in legs:
+            out *= item["odds"]
+        return out
+
+    def test_band_slip_product_stays_in_band_after_cap(self):
+        import doctrine
+        cases = [
+            (100, 200,
+             [leg("h%d" % i, "asian_handicap", 1.65)
+              for i in range(6)]
+             + [leg("t%d" % i, "totals", 1.4, "Over 2.5")
+                for i in range(6)],
+             [leg("big", "btts", 2.5, "Yes"),
+              leg("fit", "btts", 1.6, "Yes"),
+              leg("fit2", "team_totals", 1.59, "Over 1.5")]),
+            (1000, 2000,
+             [leg("h%d" % i, "asian_handicap", 1.55)
+              for i in range(10)]
+             + [leg("t%d" % i, "totals", 1.35, "Over 2.5")
+                for i in range(10)],
+             [leg("big", "btts", 3.0, "Yes")]
+             + [leg("fit%d" % i, "btts", 1.5, "Yes")
+                for i in range(3)]),
+        ]
+        for floor, ceiling, legs, alts in cases:
+            with self.subTest(band=(floor, ceiling)):
+                self.assertGreaterEqual(self.product(legs), floor)
+                self.assertLess(self.product(legs), ceiling)
+                out, rec = doctrine.apply_handicap_cap(
+                    legs, alts, preserve_count=True)
+                self.assertEqual(len(out), len(legs))
+                self.assertGreaterEqual(self.product(out), floor)
+                self.assertLess(self.product(out), ceiling)
+                self.assertNotIn(
+                    "big", [item["eventId"] for item in out])
+                self.assertTrue(rec["cap_met"])
+
+    def test_band_cap_unmet_is_labelled_not_overshot(self):
+        import doctrine
+        legs = [leg("h%d" % i, "asian_handicap", 1.65)
+                for i in range(6)]
+        legs += [leg("t%d" % i, "totals", 1.4, "Over 2.5")
+                 for i in range(6)]
+        before = self.product(legs)
+        out, rec = doctrine.apply_handicap_cap(
+            legs, [leg("big", "btts", 2.5, "Yes")],
+            preserve_count=True)
+        self.assertEqual(self.product(out), before)
+        self.assertEqual(len(out), len(legs))
+        self.assertFalse(rec["cap_met"])
+        self.assertIn("UNMET", doctrine.cap_note("band", rec))
+
+
+def stamped_leg(event_id="e1", odds=2.0):
+    return {"eventId": event_id, "verdict": "SELECTION",
+            "market": "Draw No Bet", "outcome": "Home",
+            "odds": odds, "c_hat": 45.0, "ev_value": 10.0,
+            "lb_chance": 0.40, "lb_ev": 0.0,
+            "p_push": 0.20, "p_push_pct": 20.0}
+
+
+class NamedValueBandCapCheck(unittest.TestCase):
+    categories = {
+        "steady_5": {"name": "steady_5", "display": "Steady 5",
+                     "build": {"target": 5, "ceiling": 10}},
+        "lottery_ticket": {"name": "lottery_ticket",
+                           "display": "Lottery ticket",
+                           "build": {"kind": "top_n", "n": 40}},
+    }
+
+    def status(self, verdicts, slips):
+        import run_checklist
+        return run_checklist.value_bandcap_status(
+            verdicts, {"slips": slips}, self.categories)
+
+    def test_pass_counts_stamped_rows_legs_bands_and_no_bet(self):
+        verdicts = [stamped_leg(),
+                    {"eventId": "e2", "verdict": "NO_BET",
+                     "market": None, "outcome": None, "odds": 1.9}]
+        slips = [
+            {"name": "Steady 5", "category": "steady_5",
+             "legs": [stamped_leg("e1", 2.0),
+                      stamped_leg("e3", 3.0)],
+             "combined_odds": 6.0},
+            {"name": "Lottery ticket", "category": "lottery_ticket",
+             "legs": [stamped_leg("e1", 2.0)],
+             "combined_odds": 2.0},
+        ]
+        # The second leg needs stamps that match its own odds.
+        slips[0]["legs"][1].update(ev_value=55.0, lb_ev=0.4)
+        status, evidence = self.status(verdicts, slips)
+        self.assertEqual(status, "PASS", evidence)
+        self.assertIn("1 stamped selections", evidence)
+        self.assertIn("lb breaks 0", evidence)
+        self.assertIn("ev breaks 0", evidence)
+        self.assertIn("1 NO_BET unstamped", evidence)
+        self.assertIn("slip legs checked 3", evidence)
+        self.assertIn("band slips in band 1 of 1", evidence)
+        self.assertIn("lottery reported 1", evidence)
+
+    def test_stale_or_missing_stamps_fail(self):
+        stale = stamped_leg()
+        stale["ev_value"] = 99.0
+        status, evidence = self.status([stale], [])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("ev breaks 1", evidence)
+
+        missing = stamped_leg()
+        missing["lb_ev"] = None
+        status, evidence = self.status([missing], [])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("missing stamps 1", evidence)
+
+        missing_push = stamped_leg()
+        missing_push.update(p_push=None, p_push_pct=None)
+        status, evidence = self.status([missing_push], [])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("missing stamps 1", evidence)
+
+    def test_no_push_market_needs_no_push_stamp(self):
+        row = stamped_leg()
+        row.update(market="Over/Under", outcome="Over 1.5",
+                   market_family="totals", ev_value=-10.0,
+                   lb_ev=-0.2, p_push=None, p_push_pct=None)
+        status, evidence = self.status([row], [])
+        self.assertEqual(status, "PASS", evidence)
+
+    def test_band_overshoot_and_unlabelled_short_fail(self):
+        leg_row = stamped_leg("e1", 11.0)
+        leg_row.update(ev_value=415.0, lb_ev=3.6)
+        slips = [{"name": "Steady 5", "category": "steady_5",
+                  "legs": [leg_row], "combined_odds": 11.0}]
+        status, evidence = self.status([stamped_leg()], slips)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("band breaks 1", evidence)
+
+        slips = [{"name": "Steady 5", "category": "steady_5",
+                  "legs": [stamped_leg("e1", 2.0)],
+                  "combined_odds": 2.0}]
+        status, evidence = self.status([stamped_leg()], slips)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("band breaks 1", evidence)
+
+    def test_achieved_short_is_reported_not_failed(self):
+        slips = [{"name": "Steady 5 (achieved 2.00 odds)",
+                  "category": "steady_5",
+                  "legs": [stamped_leg("e1", 2.0)],
+                  "combined_odds": 2.0,
+                  "note": "renamed from 'Steady 5': achieved 2.00, "
+                          "below the 5 floor"}]
+        status, evidence = self.status([stamped_leg()], slips)
+        self.assertEqual(status, "PASS", evidence)
+        self.assertIn("achieved-short reported 1", evidence)
+
+    def test_template_and_classification_register_blocking_check(self):
+        import checklist_classification
+        import json
+        with open(os.path.join(FILES, "run_checklist.json")) as f:
+            template = json.load(f)
+        item = next(i for i in template["items"]
+                    if i["id"] == "an-value-bandcap")
+        self.assertTrue(item["blocking"])
+        self.assertEqual(item["stage"], "B. Analysis correctness")
+        self.assertEqual(checklist_classification.check_sync(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

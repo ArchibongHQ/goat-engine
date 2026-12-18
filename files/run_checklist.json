@@ -116,6 +116,14 @@
       "verify": "validate_board.py R22."
     },
     {
+      "blocking": true,
+      "id": "an-value-bandcap",
+      "rule": "Value restamp and band cap proof (18 Dec 2026)",
+      "stage": "B. Analysis correctness",
+      "title": "Value figures restamped after recompute and cap swaps keep band",
+      "verify": "Every shipped selection and slip leg recomputes ev_value as c_hat times odds plus push percent minus 100 within 0.25 points and lb_ev as lb_chance times odds plus push fraction minus 1 within 0.002; missing stamps fail except NO_BET rows with no market. Band slip products stay inside the slips_config.json band with the ceiling exclusive; achieved-short and Lottery slips are reported, overshoot fails."
+    },
+    {
       "blocking": false,
       "id": "an-previews",
       "rule": "Plan \u00a76 rule 16",

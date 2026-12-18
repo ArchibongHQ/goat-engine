@@ -106,6 +106,7 @@ import ast
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import subprocess
@@ -1191,6 +1192,230 @@ def slip_legs_by_name(sdata):
     return out
 
 
+def _finite_num(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def _push_fraction(row):
+    """Recorded refund chance as a fraction, or None when absent."""
+    market = str(row.get("market") or "").lower()
+    if "double chance" in market:
+        return 0.0
+    raw = None
+    if "draw no bet" in market or "dnb" in market:
+        raw = _finite_num(row.get("p_draw"))
+    if raw is None:
+        raw = _finite_num(row.get("p_push"))
+    if raw is not None:
+        return raw / 100.0 if raw > 1.0 else raw
+    pct = _finite_num(row.get("p_push_pct"))
+    if pct is not None:
+        return pct / 100.0
+    try:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import metric_definitions as _md
+        push_capable = _md.is_push_capable(row)
+    except Exception:
+        push_capable = "draw no bet" in market or "dnb" in market
+    return None if push_capable else 0.0
+
+
+def _slip_records(sdata):
+    """Slip records with display name and category preserved."""
+    records = []
+    if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
+        rows = sdata["slips"]
+    elif isinstance(sdata, list):
+        rows = sdata
+    elif isinstance(sdata, dict):
+        rows = []
+        for name, slip in sdata.items():
+            if isinstance(slip, dict) and isinstance(
+                    slip.get("legs"), list):
+                row = dict(slip)
+                row.setdefault("name", name)
+                row.setdefault("category", name)
+                rows.append(row)
+            elif isinstance(slip, list):
+                rows.append({"name": name, "category": name,
+                             "legs": slip})
+    else:
+        rows = []
+    for slip in rows:
+        if isinstance(slip, dict) and isinstance(slip.get("legs"), list):
+            records.append(slip)
+    return records
+
+
+def value_bandcap_status(verdicts, sdata, categories=None):
+    """(status, evidence) for an-value-bandcap.
+
+    Every shipped selection and slip leg must carry value stamps
+    that recompute from the shipped pick: ev_value is c_hat times
+    odds plus push percent minus 100, and lb_ev is lb_chance times
+    odds plus push fraction minus 1. The push term is required;
+    the push-blind form false-fails Draw No Bet and other refund
+    markets. Band slips are judged against slips_config.json:
+    overshoot always fails, an achieved-short rename is reported,
+    and Lottery is reported outside the band count.
+    """
+    if categories is None:
+        categories, cfg_err = load_slip_categories()
+        if cfg_err:
+            return ("FAIL", "cannot verify value band cap: %s"
+                    % cfg_err)
+    categories = categories or {}
+    counts = {
+        "stamped": 0, "no_bet_unstamped": 0, "legs": 0,
+        "lb_breaks": 0, "ev_breaks": 0, "missing": 0,
+        "band_in": 0, "band_total": 0, "band_breaks": 0,
+        "achieved_short": 0, "lottery": 0, "empty": 0,
+        "combined_breaks": 0,
+    }
+    problems = []
+
+    def check_row(row, label):
+        if not isinstance(row, dict):
+            counts["missing"] += 1
+            problems.append("%s is not an object" % label)
+            return
+        odds = _finite_num(row.get("odds"))
+        c_hat = _finite_num(row.get("c_hat"))
+        if c_hat is not None and c_hat <= 1.0:
+            c_hat *= 100.0
+        lb_chance = _finite_num(row.get("lb_chance"))
+        lb_ev = _finite_num(row.get("lb_ev"))
+        ev_value = _finite_num(row.get("ev_value"))
+        push = _push_fraction(row)
+        if (odds is None or odds <= 1.0 or c_hat is None
+                or not 0.0 <= c_hat <= 100.0
+                or lb_chance is None or not 0.0 <= lb_chance <= 1.0
+                or lb_ev is None or ev_value is None
+                or push is None or not 0.0 <= push <= 1.0):
+            counts["missing"] += 1
+            problems.append("%s missing or invalid value stamps"
+                            % label)
+            return
+        if abs(lb_ev - (lb_chance * odds + push - 1.0)) > 0.002:
+            counts["lb_breaks"] += 1
+            problems.append("%s lb_ev does not recompute" % label)
+        if abs(ev_value - (c_hat * odds + push * 100.0 - 100.0)) > 0.25:
+            counts["ev_breaks"] += 1
+            problems.append("%s ev_value does not recompute" % label)
+
+    for row in verdicts or []:
+        if not isinstance(row, dict):
+            counts["missing"] += 1
+            problems.append("verdict row is not an object")
+            continue
+        if row.get("verdict") == "NO_BET" and not (
+                row.get("market") or "").strip():
+            if _finite_num(row.get("odds")) is not None:
+                counts["no_bet_unstamped"] += 1
+            continue
+        counts["stamped"] += 1
+        check_row(row, "selection %s" % (row.get("eventId") or "?"))
+
+    for slip in _slip_records(sdata):
+        name = str(slip.get("name") or slip.get("category") or "?")
+        category_name = slip_canonical(
+            slip.get("category") or slip.get("name"))
+        legs = slip.get("legs") or []
+        counts["legs"] += len(legs)
+        for leg in legs:
+            check_row(leg, "slip %s leg %s" % (
+                name, leg_event_id(leg) or "?"))
+        if category_name == "lottery_ticket" or \
+                "lottery" in name.lower():
+            counts["lottery"] += 1
+            continue
+        category = categories.get(category_name) or {}
+        build = category.get("build") or {}
+        target = _finite_num(build.get("target"))
+        if target is None:
+            continue
+        if not legs:
+            counts["empty"] += 1
+            continue
+        odds_values = [_finite_num(leg.get("odds"))
+                       if isinstance(leg, dict) else None
+                       for leg in legs]
+        if any(odds is None or odds <= 1.0 for odds in odds_values):
+            counts["band_breaks"] += 1
+            problems.append("slip %s has a leg without usable odds"
+                            % name)
+            continue
+        product = 1.0
+        for odds in odds_values:
+            product *= odds
+        combined = _finite_num(slip.get("combined_odds"))
+        if combined is not None and abs(combined - product) > max(
+                0.01, product * 0.000001):
+            counts["combined_breaks"] += 1
+            problems.append(
+                "slip %s combined_odds %.4f != leg product %.4f"
+                % (name, combined, product))
+        floor = _finite_num(build.get("product_floor"))
+        if floor is None:
+            floor = target
+        ceiling = _finite_num(build.get("ceiling"))
+        display = str(category.get("display") or category_name)
+        note = str(slip.get("note") or "").lower()
+        achieved = (
+            name not in (display, category_name)
+            and ("achieved" in name.lower()
+                 or re.fullmatch(r"\d+(?:\.\d+)? odds", name.lower())
+                 or re.search(r"\(\d+ legs?\)$", name.lower())
+                 or "renamed from" in note
+                 or "below the" in note and "floor" in note
+                 or "ships short" in note))
+        if ceiling is not None and product >= ceiling:
+            counts["band_breaks"] += 1
+            problems.append(
+                "slip %s product %.4f overshoots band [%g, %g)"
+                % (name, product, floor, ceiling))
+        elif product < floor:
+            if achieved:
+                counts["achieved_short"] += 1
+            else:
+                counts["band_breaks"] += 1
+                problems.append(
+                    "slip %s product %.4f is below band floor %g "
+                    "without an achieved-short name"
+                    % (name, product, floor))
+        else:
+            counts["band_in"] += 1
+            counts["band_total"] += 1
+
+    evidence = (
+        "%d stamped selections, lb breaks %d, ev breaks %d, "
+        "missing stamps %d, %d NO_BET unstamped, "
+        "slip legs checked %d, band slips in band %d of %d, "
+        "band breaks %d, achieved-short reported %d, "
+        "lottery reported %d, empty band slips reported %d, "
+        "combined odds breaks %d"
+        % (counts["stamped"], counts["lb_breaks"],
+           counts["ev_breaks"], counts["missing"],
+           counts["no_bet_unstamped"], counts["legs"],
+           counts["band_in"], counts["band_total"],
+           counts["band_breaks"], counts["achieved_short"],
+           counts["lottery"], counts["empty"],
+           counts["combined_breaks"]))
+    if problems:
+        evidence += "; " + "; ".join(problems[:5])
+    failed = any(counts[key] for key in (
+        "lb_breaks", "ev_breaks", "missing", "band_breaks",
+        "combined_breaks"))
+    if not counts["stamped"] and not counts["legs"]:
+        return ("FAIL", evidence + "; no stamped selections or "
+                                   "slip legs to verify")
+    return ("FAIL" if failed else "PASS", evidence)
+
+
 def file_sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -1410,6 +1635,8 @@ def main():
     verdicts_path = p(opt["verdicts"])
     verdicts_exists = bool(verdicts_path and os.path.exists(verdicts_path))
     sdata, s_err = safe_load(p(opt["slips"]))
+    slips_path = p(opt["slips"])
+    slips_exists = bool(slips_path and os.path.exists(slips_path))
     # Judge the board under its own stamped build flags, not the
     # checker shell (16 Dec 2026 false FAILs). Must run before the
     # validator subprocess and every rank check below.
@@ -1868,7 +2095,7 @@ def main():
     # --- B. Analysis correctness ---
     if v_err:
         for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
-                    "an-rule21", "an-score", "an-previews"):
+                    "an-rule21", "an-score", "an-previews", "an-value-bandcap"):
             set_(iid, "FAIL", f"verdicts file is corrupt, cannot verify: {v_err}")
     elif vs:
         bad_fam, no_fam, missing_cov, bad_shape = [], [], [], []
@@ -2198,7 +2425,8 @@ def main():
             # cannot be verified, so the analysis items FAIL — they must
             # not go N/A with a passing exit.
             for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
-                        "an-rule21", "an-score", "an-previews", "an-scored-share"):
+                        "an-rule21", "an-score", "an-previews", "an-scored-share",
+                        "an-value-bandcap"):
                 set_(iid, "FAIL",
                      "verdicts file is present but yields no verdicts (wrong shape or empty) — "
                      "the board cannot be verified")
@@ -2206,6 +2434,34 @@ def main():
             for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves", "an-halves-data",
                         "an-rule21", "an-score", "an-previews"):
                 set_(iid, "N/A", "no verdicts file in this run folder")
+
+    # Named value restamp and band-cap proof. This needs both the
+    # verdict stamps and the shipped slips, so a missing input is
+    # PENDING (blocking in --final), never a silent pass. Corrupt
+    # verdicts were failed above; corrupt slips fail here.
+    if not v_err and vs:
+        if s_err:
+            set_("an-value-bandcap", "FAIL",
+                 f"slips file is corrupt, cannot verify: {s_err}")
+        elif not slips_exists:
+            set_("an-value-bandcap", "PENDING",
+                 "waiting for slips file to verify value stamps "
+                 "and band products")
+        elif not _slip_records(sdata):
+            set_("an-value-bandcap", "FAIL",
+                 "slips file yields no slips, cannot verify band "
+                 "products")
+        else:
+            _vb_status, _vb_evidence = value_bandcap_status(vs, sdata)
+            set_("an-value-bandcap", _vb_status, _vb_evidence)
+    elif not v_err and not verdicts_exists:
+        if slips_exists:
+            set_("an-value-bandcap", "PENDING",
+                 "waiting for verdicts file to verify value stamps "
+                 "and band products")
+        else:
+            set_("an-value-bandcap", "N/A",
+                 "no verdicts or slips file in this run folder")
 
     # --- B. Analysis correctness, verifier consumer (C1) ---
     # Stage-B items keep their P1-derived statuses (validate_board.py);
@@ -2228,7 +2484,8 @@ def main():
                     if verifier_label_notes else ""))
         if verifier_note:
             for iid in ("an-checklist", "an-no-under", "an-dnb", "an-halves",
-                        "an-halves-data", "an-rule21", "an-score", "an-previews"):
+                        "an-halves-data", "an-rule21", "an-score", "an-previews",
+                        "an-value-bandcap"):
                 if iid in items and items[iid]["evidence"]:
                     items[iid]["evidence"] += "; " + verifier_note
     else:

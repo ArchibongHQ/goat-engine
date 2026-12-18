@@ -135,6 +135,15 @@
       "dated": "2026-12-14"
     },
     {
+      "id": "an-value-bandcap",
+      "stage": "B. Analysis correctness",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "analysis owner",
+      "dated": "2026-12-18"
+    },
+    {
       "id": "an-previews",
       "stage": "B. Analysis correctness",
       "class": "SOFT",
