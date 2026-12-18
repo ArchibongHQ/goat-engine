@@ -16,6 +16,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/manifest.webmanifest', 'public', 'PWA manifest (Q86)'],
   ['GET', '/service-worker.js', 'public', 'PWA service worker, offline shell and push shape (Q86)'],
   ['GET', '/icon.svg', 'public', 'PWA icon'],
+  ['GET', '/app.js', 'public', 'App script, same origin so CSP needs no unsafe-inline (Q56)'],
+  ['GET', '/app.css', 'public', 'App style, same origin so CSP needs no unsafe-inline (Q56)'],
   ['GET', '/api/openapi.json', 'user', 'This OpenAPI document, auth required (Q109)'],
   ['GET', '/api/onboarding', 'public', 'First ten minutes steps, progress and billing trust copy (Q84)'],
   ['GET', '/api/help', 'public', 'Help articles and support tags (Q31)'],

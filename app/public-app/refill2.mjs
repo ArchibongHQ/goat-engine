@@ -3,15 +3,15 @@
 // strict DONE rule: refs 76, 77, 97, 124, 134, 163, 184.
 // No spend, no secrets, no vendor call, no invented proof.
 
-// Q56 ref 134. Inline handlers in index.html still need
-// 'unsafe-inline' for script and style. Everything else is locked
-// to this origin: no external script, image, frame, object or form
-// target can be injected. Removing unsafe-inline needs the inline
-// handlers moved to addEventListener, named as the gate left.
+// Q56 ref 134. No unsafe-inline: the page script and style live in
+// same-origin /app.js and /app.css, buttons use data-action with one
+// delegated listener, and no style attributes remain. Everything is
+// locked to this origin, so no external script, image, frame, object
+// or form target can be injected.
 export const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
+  "style-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",
   "font-src 'self'",
@@ -89,8 +89,8 @@ export const MANIFEST = Object.freeze({
 });
 export const ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#060a07"/><text x="50" y="68" font-size="58" text-anchor="middle" fill="#ffffff" font-family="system-ui">D</text><circle cx="74" cy="26" r="8" fill="#2E96FF"/></svg>';
 export const SERVICE_WORKER = `
-const CACHE = 'defter-shell-v1';
-const SHELL = ['/', '/pricing', '/community', '/never', '/manifest.webmanifest', '/icon.svg'];
+const CACHE = 'defter-shell-v2';
+const SHELL = ['/', '/app.js', '/app.css', '/pricing', '/community', '/never', '/manifest.webmanifest', '/icon.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

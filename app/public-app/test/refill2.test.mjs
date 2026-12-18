@@ -33,12 +33,12 @@ test('Q56 ref134 CSP on every response, locked to self', async () => {
 });
 
 test('Q56 no secret-shaped strings in the client page', () => {
-  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /(sk_live|sk_test|AKIA[0-9A-Z]{16}|-----BEGIN|PAYSTACK_SECRET|service_role)/);
 });
 
 test('Q46 ref124 user data escaped before innerHTML, no inline code interpolation', () => {
-  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(page, /const esc=/);
   assert.match(page, /esc\(e\.code\)/);
   assert.match(page, /esc\(s\.code\)/);

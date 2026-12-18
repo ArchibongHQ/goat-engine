@@ -51,6 +51,8 @@ export const PRICES = Object.freeze({
 });
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const appJs = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+const appCss = readFileSync(new URL('./app.css', import.meta.url), 'utf8');
 
 // Graceful stop for redeploy and rollback. Node is PID 1 in the
 // image, and PID 1 only receives signals it has a handler for, so
@@ -297,6 +299,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
             note: 'Too many requests. Wait a moment, then try again.' });
         }
       }
+      if (path === '/app.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }); return res.end(appJs); }
+      if (path === '/app.css' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/css; charset=utf-8' }); return res.end(appCss); }
       if (path === '/' || path === '/challenge' || path === '/code-hub' || path === '/rewards' || path === '/dashboard' || path === '/board') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(page);
