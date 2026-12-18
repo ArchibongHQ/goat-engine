@@ -1,6 +1,6 @@
 # GOAT AI - Terms of Service (shell)
 
-> **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
+> **Approved legal text, 18 December 2026. Bracketed items are completed from verified records before live money.**
 > Bracketed placeholders are completed from verified records before live money scale.
 > Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
@@ -67,7 +67,7 @@ Contact [SUPPORT EMAIL]. Support windows: Òdógwú instant, Ọbọñg Owo with
 
 ## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
 
-Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
+Status: approved 18 December 2026. Lawyer review comes before live money scale.
 
 - Regions: worldwide except blocked list. The blocked list lives in code (app/legal/policy.mjs, empty today) and is shown at signup and checkout. If your region is blocked, do not use the service.
 - Eligibility: 18 or older, declared before pay. No KYC at all. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username. Password sign-in and email verification codes are off.

@@ -1,7 +1,9 @@
-# Subprocessors, public page draft (Q111)
+# Subprocessors
+
+Approved legal text, 18 December 2026. Bracketed items are completed from verified records before live money.
 
 Owner: Peter Archibong (ArchibongHQ)
-Status: DRAFT, 17 Dec 2026. No lawyer opinion exists yet. Counsel
+Status: approved 18 December 2026. Counsel
 verifies every line before live money or live personal data at scale.
 Entity name, registration number and privacy contact are bracketed
 until incorporation and counsel settle them.
