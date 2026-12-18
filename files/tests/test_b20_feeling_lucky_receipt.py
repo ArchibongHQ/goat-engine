@@ -134,5 +134,32 @@ class CronSpecTests(unittest.TestCase):
         self.assertGreaterEqual(checked, 1)
 
 
+class StaleBoardGuardTests(unittest.TestCase):
+    """A stale board or slip must never build or send as today's
+    Feeling Lucky. The date guard fails closed and writes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.run = os.path.join(self.tmp, DATE)
+        os.makedirs(self.run)
+
+    def test_builder_refuses_stale_board_date(self):
+        with open(os.path.join(self.run, "verdicts.json"), "w") as h:
+            json.dump({"date": "2026-12-09", "verdicts": []}, h)
+        rc = bfl.main(["--run-dir", self.run])
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.run, "feeling_lucky.json")))
+
+    def test_sender_refuses_stale_slip_date(self):
+        with open(os.path.join(self.run, "feeling_lucky.json"), "w") as h:
+            json.dump({"date": "2026-12-09", "legs": []}, h)
+        rc = sfl.main(["--run-dir", self.run])
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.run, "feeling_lucky_message.txt")))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -117,6 +117,45 @@ def main(argv):
         json.dump(swaps, h, indent=1, sort_keys=True)
     print("RESULT: %s" % verdict)
     return 0 if verdict.startswith("PASS") else 1
+    def test_stale_pass_verdict_never_clears_crashed_gate(self):
+        """18 Dec 2026 line 62: a stale PASS_LABELLED verdict from an
+        earlier board must never clear a gate that crashed (exit 2,
+        missing gate file shape). Withheld, no sign-off, no CLEARED."""
+        stale = {"verdict": "PASS_LABELLED", "date": "2026-12-02",
+                 "board_hash": "0" * 64, "legs": [],
+                 "timestamp": "2026-12-02T01:00:00+01:00"}
+        with open(os.path.join(self.run_dir,
+                               "verifier_result_2026-12-02.json"), "w") as h:
+            json.dump(stale, h)
+        self._scenario(crash=True)
+        proc = self._run_agent()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        withheld = json.load(open(os.path.join(
+            self.run_dir, "withheld_2026-12-02.json")))
+        self.assertIn("VERIFIER_CRASH", withheld["failing_checks"])
+        self.assertFalse(os.path.exists(os.path.join(
+            self.run_dir, "verifier_agent_signoff_2026-12-02.json")))
+        log = self._agent_log()
+        self.assertFalse(any(a["action"] == "fix_attempt"
+                             and a["outcome"] == "CLEARED"
+                             for a in log["actions"]), log["actions"])
+        self.assertFalse(any(a["action"] == "sign_off"
+                             for a in log["actions"]))
+
+    def test_gate_command_points_at_existing_engine_file(self):
+        """Default verifier dir is the files folder; the gate lives
+        under engine/. The command must name a file that exists."""
+        import verifier_agent as va
+        args = va.parse_args(["--run-dir", self.run_dir,
+                              "--verdicts", "v.json", "--slips", "s.json",
+                              "--events", "e.json",
+                              "--enrichment", "en.json"])
+        agent = va.VerifierAgent(args)
+        gate = agent.gate_command()[1]
+        self.assertTrue(gate.endswith(os.path.join(
+            "engine", "goat_verifier.py")), gate)
+        self.assertTrue(os.path.isfile(gate), gate)
+
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
@@ -483,6 +522,45 @@ class TestPoolWeightAndFixLoop(AgentTestBase):
         self.assertTrue(any(a["action"] == "refuse_swap"
                             and "Under-direction" in a["outcome_detail"]
                             for a in log["actions"]))
+
+    def test_stale_pass_verdict_never_clears_crashed_gate(self):
+        """18 Dec 2026 line 62: a stale PASS_LABELLED verdict from an
+        earlier board must never clear a gate that crashed (exit 2,
+        missing gate file shape). Withheld, no sign-off, no CLEARED."""
+        stale = {"verdict": "PASS_LABELLED", "date": "2026-12-02",
+                 "board_hash": "0" * 64, "legs": [],
+                 "timestamp": "2026-12-02T01:00:00+01:00"}
+        with open(os.path.join(self.run_dir,
+                               "verifier_result_2026-12-02.json"), "w") as h:
+            json.dump(stale, h)
+        self._scenario(crash=True)
+        proc = self._run_agent()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        withheld = json.load(open(os.path.join(
+            self.run_dir, "withheld_2026-12-02.json")))
+        self.assertIn("VERIFIER_CRASH", withheld["failing_checks"])
+        self.assertFalse(os.path.exists(os.path.join(
+            self.run_dir, "verifier_agent_signoff_2026-12-02.json")))
+        log = self._agent_log()
+        self.assertFalse(any(a["action"] == "fix_attempt"
+                             and a["outcome"] == "CLEARED"
+                             for a in log["actions"]), log["actions"])
+        self.assertFalse(any(a["action"] == "sign_off"
+                             for a in log["actions"]))
+
+    def test_gate_command_points_at_existing_engine_file(self):
+        """Default verifier dir is the files folder; the gate lives
+        under engine/. The command must name a file that exists."""
+        import verifier_agent as va
+        args = va.parse_args(["--run-dir", self.run_dir,
+                              "--verdicts", "v.json", "--slips", "s.json",
+                              "--events", "e.json",
+                              "--enrichment", "en.json"])
+        agent = va.VerifierAgent(args)
+        gate = agent.gate_command()[1]
+        self.assertTrue(gate.endswith(os.path.join(
+            "engine", "goat_verifier.py")), gate)
+        self.assertTrue(os.path.isfile(gate), gate)
 
 
 if __name__ == "__main__":

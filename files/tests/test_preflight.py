@@ -136,6 +136,35 @@ class PreflightCase(unittest.TestCase):
         self.assertTrue(any("goat_merge.py" in f and "drift" in f.lower()
                             for f in faults), faults)
 
+    def test_guard_files_are_in_manifest(self):
+        """Slice B guards: verifier agent, fix loop, Feeling Lucky
+        builder and sender, preflight and withheld emitter must be
+        manifest files, or live drift in them is invisible to
+        checks (b) and (h) and the early pass ships on stale code."""
+        manifest = pf.load_json(os.path.join(
+            FILES, "gate_modules_manifest.json"))
+        names = set(manifest["modules"]) | set(manifest["import_closure"])
+        for name in ("verifier_agent.py", "verifier_agent_audit.py",
+                     "verifier_fixloop.py", "build_feeling_lucky.py",
+                     "send_feeling_lucky.py", "preflight.py",
+                     "emit_withheld.py"):
+            self.assertIn(name, names)
+
+    def test_release_drift_message_names_agreeing_trees(self):
+        """When live and repo digests agree with each other but not
+        the recorded release, the fault is a stale release record,
+        not disagreeing trees. The message must say so."""
+        with open(os.path.join(self.live, "release_sha.json"), "w") as f:
+            json.dump({"sha": "0" * 40, "manifest_digest": "1" * 64}, f)
+        checks = pf.run_all(self.run, self.live, self.repo,
+                            env={"GOAT_SHA_GATE": "refuse"})
+        sha = [c for c in checks if c.name.startswith("(h)")][0]
+        self.assertEqual(sha.status, "FAIL", sha.notes)
+        self.assertFalse(any("checkout and live disagree" in n
+                             for n in sha.notes), sha.notes)
+        self.assertTrue(any("record a new release" in n
+                            for n in sha.notes), sha.notes)
+
     def test_missing_run_module_fails_naming_it(self):
         """Seeded fault (F-263 shape): xg_fetcher.py missing from the
         run folder — the import check names it."""

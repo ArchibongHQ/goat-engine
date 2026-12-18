@@ -270,9 +270,25 @@ class VerifierAgent:
         return (time.time() - self.started) > self.agent_timeout
 
     # -- gate invocation (subprocess, same board hash through P1+P2) ---
+    def gate_path(self):
+        """Gate file under verifier_dir. The gate moved under engine/
+        in Phase 5; joining verifier_dir with goat_verifier.py alone
+        pointed one level too shallow and Python exited 2 on a
+        missing file (18 Dec 2026, line 62). Prefer engine/, keep a
+        flat layout working, and name the engine path when neither
+        exists so the withheld record names the missing file."""
+        base = self.args["verifier_dir"]
+        engine = os.path.join(base, "engine", "goat_verifier.py")
+        if os.path.isfile(engine):
+            return engine
+        flat = os.path.join(base, "goat_verifier.py")
+        if os.path.isfile(flat):
+            return flat
+        return engine
+
     def gate_command(self, stage="p1p2", out_dir=None):
         a = self.args
-        verifier = os.path.join(a["verifier_dir"], "goat_verifier.py")
+        verifier = self.gate_path()
         cmd = [sys.executable, verifier,
                "--date", self.date, "--run-dir", self.run_dir,
                "--stage", stage,
@@ -301,6 +317,28 @@ class VerifierAgent:
         a pass — the caller turns it into WITHHELD."""
         cmd = self.gate_command(stage, out_dir)
         timeout = int(self.args.get("gate_timeout") or 600)
+        # Fresh-verdict guard (18 Dec 2026, line 62): snapshot the
+        # verdict file before the gate runs. A verdict the gate did
+        # not rewrite during this run is stale evidence from an
+        # earlier board and must never sign off or clear a withheld.
+        verdict_path = os.path.join(
+            self.out_dir, "verifier_result_%s.json" % self.date)
+        def _state(path):
+            try:
+                st = os.stat(path)
+                return (st.st_mtime_ns, st.st_size, sha256_file(path))
+            except OSError:
+                return None
+        verdict_before = _state(verdict_path)
+        if not os.path.isfile(cmd[1]):
+            self._log("run_gate",
+                      {"stage": stage, "command": cmd,
+                       "board_hash": self.log.get("board_hash")},
+                      "Gate file missing: %s. Withheld, never a pass; "
+                      "the missing path is named here so the record "
+                      "does not read as a bare VERIFIER_CRASH." % cmd[1],
+                      "CRASH")
+            return 2, None
         self._log("run_gate",
                   {"stage": stage, "command": cmd,
                    "board_hash": self.log.get("board_hash")},
@@ -313,6 +351,9 @@ class VerifierAgent:
                                   timeout=timeout)
             exit_code = proc.returncode
             tail = (proc.stdout or "")[-1500:]
+            stderr_tail = (proc.stderr or "")[-1500:]
+            if stderr_tail.strip():
+                tail = (tail + "\n[stderr] " + stderr_tail)[-3000:]
         except subprocess.TimeoutExpired:
             self._log("run_gate",
                       {"stage": stage, "timeout_seconds": timeout},
@@ -327,7 +368,27 @@ class VerifierAgent:
                       % (type(exc).__name__, exc),
                       "CRASH")
             return 1, None
-        verdict = self._read_verdict()
+        verdict = None
+        stale_reason = None
+        if _state(verdict_path) == verdict_before:
+            stale_reason = ("verdict file unchanged by this gate run; "
+                            "stale verdict rejected")
+            self.verdict = None
+            self.verdict_hash = None
+        else:
+            verdict = self._read_verdict()
+            if verdict is not None and verdict.get("board_hash") \
+                    and self.log.get("board_hash") \
+                    and verdict["board_hash"] != self.log["board_hash"]:
+                stale_reason = ("verdict board_hash %s does not match "
+                                "board handed to gate %s; stale verdict "
+                                "rejected" % (verdict["board_hash"][:12],
+                                              self.log["board_hash"][:12]))
+                verdict = None
+                self.verdict = None
+                self.verdict_hash = None
+        if stale_reason:
+            tail = (tail + "\n" + stale_reason)[-3000:]
         self._log("run_gate",
                   {"stage": stage, "gate_exit": exit_code,
                    "verdict": (verdict or {}).get("verdict"),
@@ -840,6 +901,13 @@ class VerifierAgent:
             # verdict before signing off (a cleared board is still gated).
             self.verdict = outcome["final_verdict"]
             self._read_verdict()
+            if (self.verdict or {}).get("board_hash") \
+                    and self.log.get("board_hash") \
+                    and self.verdict["board_hash"] != self.log["board_hash"]:
+                return self._withheld(
+                    ["VERIFIER_CRASH"],
+                    "cleared verdict board hash mismatch between "
+                    "agent and gate")
             adjudications = self.adjudicate_legs()
             swap_records, _ = self._read_swap_log()
             pool_weights = None

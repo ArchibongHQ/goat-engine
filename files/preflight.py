@@ -598,10 +598,19 @@ def check_release_sha(repo_dir, live_dir, run_dir=None, env=None):
         except (OSError, ValueError):
             repo_digest = None
         if repo_digest and repo_digest != recorded["manifest_digest"]:
-            drift.append(f"repo manifest digest {repo_digest[:12]}… != "
-                         f"recorded release "
-                         f"{recorded['manifest_digest'][:12]}… (checkout "
-                         "and live disagree; one of them is stale)")
+            if repo_digest == live_digest:
+                drift.append(
+                    f"repo manifest digest {repo_digest[:12]}… != "
+                    f"recorded release "
+                    f"{recorded['manifest_digest'][:12]}… (live and "
+                    "repo agree; the recorded release is stale, "
+                    "record a new release after live sync)")
+            else:
+                drift.append(
+                    f"repo manifest digest {repo_digest[:12]}… != "
+                    f"recorded release "
+                    f"{recorded['manifest_digest'][:12]}… (checkout "
+                    "and live disagree; one of them is stale)")
     if recorded.get("sha") and head and recorded["sha"] != head:
         drift.append(f"repo HEAD {head[:12]}… != recorded release SHA "
                      f"{recorded['sha'][:12]}…")
