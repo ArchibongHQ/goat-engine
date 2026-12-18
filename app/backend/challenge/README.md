@@ -28,7 +28,12 @@ Run tests: `node --test challenge.test.js` (from this directory).
   the effective odds on a win, else 0. A settled slip cannot be re-settled.
 - Leaderboards: daily, weekly and monthly, optionally filtered to one
   category. Rows aggregate entries, settled, pending, wins, losses, pushes,
-  voids, points, best winning slip, win rate and first win time.
+  voids, points, best winning slip, win rate and first win time. The
+  reply also carries a settlement summary for the pool.
+- Scored-record settlement (B51): `settleFromScoredRecords(records)`
+  settles a leg only on exact identity, same event, market, specifier
+  and outcome. EventId alone never settles. Ungraded, conflicting or
+  unmatched legs stay pending with a named reason stored on the entry.
 - Monthly no-loss board: at least 12 settled entries in the month, zero
   losses, at least one win. Push and void count as settled and do not
   break the run; pending entries neither qualify nor disqualify.
@@ -38,7 +43,8 @@ Run tests: `node --test challenge.test.js` (from this directory).
 ## API
 
 `createChallengeStore({ now, idGen })` returns a store with `submit`,
-`settle`, `get`, `list`, `pool`, `pools`, `leaderboard` and `monthlyNoLoss`.
+`settle`, `settleFromScoredRecords`, `get`, `list`, `pool`, `pools`,
+`leaderboard` and `monthlyNoLoss`.
 Submission time always comes from the injected server clock, never the
 client. Pure helpers are exported too: `classifyCategory`,
 `validateSubmission`, `settleSlip`, `periodKeys`, `buildLeaderboard`,

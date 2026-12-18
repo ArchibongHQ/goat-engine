@@ -44,7 +44,7 @@ test('export covers history support codehub ledgers, delete purges owner only', 
 
   // Seed one row per surface for both accounts through real routes
   // where a route exists, direct store rows where it does not.
-  for (const [token, code] of [[a, 'AAAA11'], [b, 'BBBB22']]) {
+  for (const [token, code] of [[a, 'TEST11'], [b, 'TEST22']]) {
     assert.equal((await call('/api/support/report-problem', { method: 'POST', token,
       body: { tag: 'account', summary: `help ${code}` } })).status, 201);
     assert.equal((await call('/api/dashboard/bankroll', { method: 'POST', token,
@@ -63,7 +63,7 @@ test('export covers history support codehub ledgers, delete purges owner only', 
     db.data.researchLedger = db.data.researchLedger || [];
     db.data.researchLedger.push({ userId, units: 1, day: '2026-12-18' });
     db.data.trackingWatches = db.data.trackingWatches || [];
-    db.data.trackingWatches.push({ id: `w-${userId}`, userId, code: 'WATCH1', status: 'watching', legs: [], alerts: [] });
+    db.data.trackingWatches.push({ id: `w-${userId}`, userId, code: 'TEST66', status: 'watching', legs: [], alerts: [] });
     db.data.trials = db.data.trials || [];
     db.data.trials.push({ userId, startedAt: 1, expiresAt: 2, oneTimeSlips: [] });
     db.data.founding = db.data.founding || [];
@@ -85,9 +85,9 @@ test('export covers history support codehub ledgers, delete purges owner only', 
   assert.equal(expA.supportThreads.length, 1);
   assert.equal(expA.bankrollEntries.length, 1);
   assert.equal(expA.researchLedger.length, 1);
-  assert.deepEqual(expA.codeHubEntries.map((e) => e.code), ['AAAA11']);
+  assert.deepEqual(expA.codeHubEntries.map((e) => e.code), ['TEST11']);
   assert.equal(expA.codeHubEntries[0].reports, undefined);
-  assert.deepEqual(expA.codeHubReports.map((r) => r.code), ['BBBB22']);
+  assert.deepEqual(expA.codeHubReports.map((r) => r.code), ['TEST22']);
   assert.equal(expA.trackingWatches.length, 1);
   assert.equal(expA.trials.length, 1);
   assert.equal(expA.founding.length, 1);
@@ -95,7 +95,7 @@ test('export covers history support codehub ledgers, delete purges owner only', 
   assert.equal(expA.loyaltyEntries.length, 1);
   assert.ok(!JSON.stringify(expA).includes(bId), 'export leaks second account id');
   const expB = (await call('/api/dashboard/export', { token: b })).body;
-  assert.deepEqual(expB.codeHubEntries.map((e) => e.code), ['BBBB22']);
+  assert.deepEqual(expB.codeHubEntries.map((e) => e.code), ['TEST22']);
   assert.deepEqual(expB.codeHubReports, []);
 
   const del = await call('/api/dashboard/account', { method: 'DELETE', token: a });

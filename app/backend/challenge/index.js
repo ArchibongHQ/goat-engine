@@ -102,6 +102,15 @@ export function validateSubmission(input, { submittedAt, submissionsToday = 0, c
     else seen.add(eventId);
     if (typeof leg.selection !== 'string' || !leg.selection.trim())
       errors.push(err('invalid_selection', `${where}.selection is required`));
+    // B51: exact scored-record identity. Optional for old slips, but
+    // when present each part must be a short plain string. A leg
+    // without market and outcome can only settle on an exact
+    // selection match, never on eventId alone.
+    for (const field of ['market', 'specifier', 'outcome']) {
+      if (leg[field] !== undefined && leg[field] !== null
+        && (typeof leg[field] !== 'string' || leg[field].length > 160))
+        errors.push(err('invalid_leg_identity', `${where}.${field} must be a string up to 160 characters`));
+    }
     if (!Number.isFinite(leg.odds) || leg.odds <= 1)
       errors.push(err('invalid_odds', `${where}.odds must be a finite number above 1`));
     const kickoff = leg.kickoffAt instanceof Date ? leg.kickoffAt.getTime() : Date.parse(leg.kickoffAt);
@@ -195,6 +204,63 @@ export function buildLeaderboard(entries) {
   return rows.map((row, i) => ({ rank: i + 1, ...row }));
 }
 
+
+const normText = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const GRADE_TO_RESULT = Object.freeze({
+  w: 'win', win: 'win', l: 'loss', loss: 'loss',
+  p: 'push', push: 'push', v: 'void', void: 'void',
+});
+
+/**
+ * B51: match pending legs to scored records by exact identity.
+ * A record settles a leg only when eventId matches and either the
+ * leg carries market plus outcome (specifier must match too) or the
+ * legacy selection text exactly equals "market outcome" or
+ * "market|specifier|outcome". EventId alone never settles, because
+ * one fixture carries many markets. Ungraded, unsupported and
+ * conflicting records stay pending with a named reason.
+ */
+export function scoredLegResults(legs, records) {
+  const byEvent = new Map();
+  for (const r of Array.isArray(records) ? records : []) {
+    if (!r || r.eventId == null) continue;
+    const key = String(r.eventId);
+    if (!byEvent.has(key)) byEvent.set(key, []);
+    byEvent.get(key).push(r);
+  }
+  const results = {};
+  const pending = [];
+  let matched = 0;
+  for (const leg of legs) {
+    const eventId = String(leg.eventId);
+    const candidates = (byEvent.get(eventId) || []).filter((r) => {
+      if (leg.market && leg.outcome) {
+        return normText(r.market) === normText(leg.market)
+          && normText(r.outcome) === normText(leg.outcome)
+          && normText(r.specifier) === normText(leg.specifier);
+      }
+      const selection = normText(leg.selection);
+      return selection === normText(`${r.market ?? ''} ${r.outcome ?? ''}`)
+        || selection === normText(`${r.market ?? ''}|${r.specifier ?? ''}|${r.outcome ?? ''}`);
+    });
+    if (!candidates.length) {
+      pending.push({ eventId, reason: 'no_exact_scored_record' });
+      continue;
+    }
+    const mapped = [...new Set(candidates.map((r) =>
+      GRADE_TO_RESULT[normText(r.grade?.outcome ?? r.grade)] ?? null))];
+    if (mapped.length !== 1 || mapped[0] === null) {
+      pending.push({ eventId,
+        reason: mapped.includes(null) && mapped.length === 1
+          ? 'scored_record_ungraded' : 'scored_record_conflict' });
+      continue;
+    }
+    results[eventId] = mapped[0];
+    matched += 1;
+  }
+  return { results, matched, pending };
+}
+
 export function createChallengeStore({ now = () => new Date(), idGen, initial = [], onChange } = {}) {
   // B39 join: initial entries come from the shared local store and
   // onChange writes the full list back, the same seam Code Hub uses,
@@ -239,13 +305,16 @@ export function createChallengeStore({ now = () => new Date(), idGen, initial = 
         userId, tier: check.tier, practice: check.practice,
         legs: input.legs.map((leg) => ({
           eventId: String(leg.eventId), selection: leg.selection, odds: leg.odds,
+          ...(leg.market ? { market: leg.market.trim() } : {}),
+          ...(leg.specifier ? { specifier: leg.specifier.trim() } : {}),
+          ...(leg.outcome ? { outcome: leg.outcome.trim() } : {}),
           kickoffAt: new Date(leg.kickoffAt).toISOString(),
         })),
         totalOdds: check.totalOdds,
         category: check.category,
         submittedAt: submittedAt.toISOString(),
         periods: periodKeys(submittedAt),
-        status: 'pending', effectiveOdds: null, points: 0, legResults: null, settledAt: null,
+        status: 'pending', effectiveOdds: null, points: 0, legResults: null, settledAt: null, settlement: null,
         moderation: 'pending', moderationHistory: [],
       };
       entries.set(entry.id, entry);
@@ -265,6 +334,35 @@ export function createChallengeStore({ now = () => new Date(), idGen, initial = 
       if (outcome.status !== 'pending') entry.settledAt = now().toISOString();
       persist();
       return { ok: true, entry: clone(entry) };
+    },
+
+    // B51: score every pending entry from scored records. Only
+    // exact leg matches count. Anything else stays pending and the
+    // reason is stored on the entry, so the leaderboard and the
+    // admin queue can say why instead of guessing. Idempotent:
+    // settled entries are never touched again.
+    settleFromScoredRecords(records) {
+      let settled = 0, stillPending = 0, matchedLegs = 0, pendingLegs = 0;
+      for (const entry of entries.values()) {
+        if (entry.status !== 'pending' || entry.moderation === 'rejected') continue;
+        const scored = scoredLegResults(entry.legs, records);
+        const outcome = settleSlip(entry.legs, scored.results);
+        Object.assign(entry, outcome);
+        entry.settlement = {
+          source: 'scored_records',
+          matchedLegs: scored.matched,
+          pendingLegs: scored.pending,
+          checkedAt: now().toISOString(),
+        };
+        if (outcome.status !== 'pending') {
+          entry.settledAt = now().toISOString();
+          settled += 1;
+        } else stillPending += 1;
+        matchedLegs += scored.matched;
+        pendingLegs += scored.pending.length;
+      }
+      if (settled || stillPending) persist();
+      return { settled, stillPending, matchedLegs, pendingLegs };
     },
 
     get(id) {
@@ -308,7 +406,14 @@ export function createChallengeStore({ now = () => new Date(), idGen, initial = 
     leaderboard({ period = 'day', at = now(), category = null, limit = null } = {}) {
       const { key, list } = select({ period, at, category });
       const rows = buildLeaderboard(list);
+      const byStatus = { pending: 0, win: 0, loss: 0, push: 0, void: 0 };
+      for (const e of list) if (byStatus[e.status] !== undefined) byStatus[e.status] += 1;
       return { period, periodKey: key, category,
+        settlement: { entries: list.length, byStatus,
+          settled: list.length - byStatus.pending, pending: byStatus.pending,
+          note: byStatus.pending
+            ? 'Pending entries have no exact scored record yet. They score 0 until one lands.'
+            : 'Every entry in this pool has an exact scored record.' },
         rows: limit == null ? rows : rows.slice(0, limit) };
     },
 
