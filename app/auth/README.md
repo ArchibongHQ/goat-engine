@@ -80,3 +80,18 @@ run one real Google sign-in in the browser. OTP pause rule applies.
 `src/telegram-link.js` issues single-use 10 minute link tokens, hashed
 at rest, one Telegram id per account. The public app wires the same
 flow over HTTP with the local store.
+
+## Sign-in routes and env names
+
+The web app has dedicated routes for browser proof: `/sign-in` and
+`/sign-up` in `app/apps/web/app/`, wired through `ClerkProvider`
+`signInUrl` and `signUpUrl` in the root layout. Env names, values in
+local env or the vault only: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+`CLERK_SECRET_KEY` (required), `CLERK_WEBHOOK_SECRET` (webhooks),
+`CLERK_ISSUER_URL` (optional when the publishable key is set, the
+issuer host decodes from it), and `CLERK_AUTHORIZED_PARTIES` (comma
+list of frontend origins; a token carrying `azp` fails closed when
+this is unset). A new social, phone or username user has empty
+`publicMetadata` until the server sets tier and role, so the session
+claim then reads tier null and no roles. That is the fail-closed
+default, not a sign-in failure.
