@@ -209,5 +209,8 @@ paths = [
   # Deploy bundle-scan fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-BUNDLE-SCAN-FAILCLOSED-PROOF-2026-12-18.md",
+  # Fixture-scan fail-closed proof (18 Dec 2026): new doc, zero
+  # banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/FIXTURE-SCAN-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []
