@@ -216,6 +216,12 @@ Each plugs into the routes already wired and tested here.
   pick, codes gated. Paid entitlement sees slips with SportyBet load
   links and all fixtures with rationale. Missing board returns honest
   empty. Feeling Lucky is never served here, WhatsApp only.
+- Risk bands (CP-08): every daily slip row names its risk band and
+  odds band, lower, mid, high, specialist, lottery or early. A band
+  names the slip shape only, never a promise, and no band is called
+  safe. Specialist slips claim no fixed odds band. The daily report
+  and the free trial preview carry the same fields, codes still
+  locked in preview.
 
 ## Vendor wiring (vendors.mjs)
 

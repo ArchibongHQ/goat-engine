@@ -37,6 +37,32 @@ const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
 
 const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') : v;
 
+// CP-08: named risk bands. The band names the slip shape and its
+// target odds, nothing more. Specialist slips have no fixed odds
+// band and say so. No band is safe and none is a promise.
+const RISK_BANDS = {
+  steady_2: ['lower', 'Lower risk band', 'about 2 odds'],
+  steady_5: ['lower', 'Lower risk band', 'about 5 odds'],
+  banker_treble: ['lower', 'Lower risk band', 'short treble, no fixed odds band'],
+  bold_10: ['mid', 'Mid risk band', 'about 10 odds'],
+  bold_20: ['mid', 'Mid risk band', 'about 20 odds'],
+  long_50: ['high', 'High risk band', 'about 50 odds'],
+  long_100: ['high', 'High risk band', 'about 100 odds or more'],
+  goal_rush: ['specialist', 'Specialist risk band', 'specialist market, no fixed odds band'],
+  corners_10: ['specialist', 'Specialist risk band', 'specialist market, no fixed odds band'],
+  halves_10: ['specialist', 'Specialist risk band', 'specialist market, no fixed odds band'],
+  value_picks: ['specialist', 'Specialist risk band', 'specialist market, no fixed odds band'],
+  clean_sheet: ['specialist', 'Specialist risk band', 'specialist market, no fixed odds band'],
+  lottery_ticket: ['lottery', 'Lottery risk band', 'long slip, honest hit rate is low'],
+  overnight: ['early', 'Early risk band', 'early board, no fixed odds band'],
+};
+export function riskBandFor(category) {
+  const band = RISK_BANDS[category];
+  return band ? { riskLevel: band[0], riskLabel: band[1], oddsBand: band[2] } : null;
+}
+export const RISK_NOTE = 'Risk bands name the slip shape and target odds only. '
+  + 'Every slip can lose, lower bands included. A band is not a promise.';
+
 // Promise 4: pick explanation from bundle fields only. Probability is the
 // bundle confidence, value is the bundle lower-bound EV, story is the
 // bundle rationale. Absent fields stay null and are named, never filled.
@@ -110,6 +136,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     const code = slip.code || codeById.get(category) || null;
     return {
       category,
+      ...riskBandFor(category),
       name: clean(slip.display_name || slip.name || approvedName),
       code,
       bookmaker: code ? 'SportyBet' : null,
@@ -154,6 +181,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     source: 'local-run-folder',
     slips, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
+    riskNote: RISK_NOTE,
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
 }
@@ -175,9 +203,9 @@ function dailyReport(board, tier, slips) {
     // Promise 14: all 13 categories listed. Preview rows are locked
     // names only, with no code, legs or odds to leak.
     categories: preview
-      ? CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))
+      ? CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, ...riskBandFor(c.category), code: null, locked: true }))
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
-          .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
+          .map((x) => ({ category: x.category, name: x.name, ...riskBandFor(x.category), code: x.code, legs: x.legs,
             combinedOdds: x.combinedOdds, status: x.status, locked: false })),
     note: preview
       ? 'Report preview: counts, category names and one pick. Codes and full fixtures need a paid plan.'
