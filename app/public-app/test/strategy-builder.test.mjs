@@ -155,7 +155,10 @@ test('auth required, bad input refused without charge, page carries the builder'
       assert.equal(r.body.chargedUnits, 0);
     }
     assert.equal((await dash(base, token)).subscription.researchBalance.units, TIER_RESEARCH.jjc.dailyUnits);
-    const html = await (await fetch(base + '/dashboard')).text();
+    // Test-change-reason: the CSP split (B26) moved page script from
+    // index.html to /app.js, so read both served surfaces. Same assertions.
+    const html = await (await fetch(base + '/dashboard')).text()
+      + await (await fetch(base + '/app.js')).text();
     assert.match(html, /Strategy builder/);
     assert.match(html, /strategy-builder/);
     assert.equal(html.includes('—'), false);

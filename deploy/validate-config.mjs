@@ -61,7 +61,7 @@ export function validateDeployConfig(input = {}) {
   // second GOAT_ENV line must not override the staging default.
   if ((compose.match(/^\s+GOAT_ENV:/gm) || []).length !== 1) problems.push("compose must set GOAT_ENV exactly once");
   if (/GOAT_ALLOW_SIMULATE\s*[:=]\s*["']?(1|true|yes|on)/i.test(compose)) problems.push("compose must not enable simulate in staging");
-  if (/\b(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_EMAIL|GOAT_TEST_CLERK_SESSION_ID|PAYSTACK_HELPER_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET)\s*[:=]/.test(compose)) problems.push("compose must not carry local-only env names");
+  if (/\b(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_EMAIL|GOAT_TEST_CLERK_SESSION_ID|PAYSTACK_HELPER_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET|GOAT_TEST_USERS|GOAT_REPORT_RUN_DIR|GOAT_REPORT_DATE)\s*[:=]/.test(compose)) problems.push("compose must not carry local-only env names");
   if (/^\s*-\s*["']?GOAT_ENV=/m.test(compose)) problems.push("compose must set GOAT_ENV exactly once");
   // A local env file would carry workstation secrets onto the host.
   // Coolify secrets are the only env source beside this file.

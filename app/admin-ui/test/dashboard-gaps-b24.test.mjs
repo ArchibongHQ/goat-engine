@@ -40,7 +40,10 @@ const pubCall = call(() => pubBase);
 const admCall = call(() => admBase);
 
 test('settings fields exist, save, and prefill from the dashboard', async () => {
-  const html = readFileSync(new URL('../../public-app/index.html', import.meta.url), 'utf8');
+  // Test-change-reason: the CSP split (B26) moved page script from
+  // index.html to app.js, so read both. Same assertions.
+  const html = readFileSync(new URL('../../public-app/index.html', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../public-app/app.js', import.meta.url), 'utf8');
   for (const id of ['dashBookmaker', 'dashCountry', 'dashLanguage'])
     assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /defaultBookmaker:bookmaker\|\|null/); assert.match(html, /const bookmaker=\$\('dashBookmaker'\)\.value/);
@@ -67,7 +70,10 @@ test('settings fields exist, save, and prefill from the dashboard', async () => 
 });
 
 test('code hub survives restart, has copy button, moderates for real', async () => {
-  const html = readFileSync(new URL('../../public-app/index.html', import.meta.url), 'utf8');
+  // Test-change-reason: the CSP split (B26) moved page script from
+  // index.html to app.js, so read both. Same assertions.
+  const html = readFileSync(new URL('../../public-app/index.html', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../public-app/app.js', import.meta.url), 'utf8');
   assert.match(html, /data-copy="\$\{esc\(e\.code\)\}">Copy code/);
 
   const ok = await pubCall('/api/code-hub', { method: 'POST', token: userToken,

@@ -182,6 +182,11 @@ Local and test only, never set on the VPS: GOAT_LOCAL_WEBHOOK_SECRET,
 GOAT_LOCAL_CONFIRM_SECRET, GOAT_TEST_EMAIL, GOAT_TEST_CLERK_SESSION_ID,
 PAYSTACK_HELPER_PATH,
 CHROME, CHROME_PATH, LEDGER_KEY, PROMISES_CONFIRM_SECRET.
+Local report proof in app/backend, which refuses to start in
+production: GOAT_TEST_USERS (test user tiers as JSON, a stand-in
+for real sign-in), GOAT_REPORT_RUN_DIR (folder holding the local
+report files), GOAT_REPORT_DATE (report date, defaults to the
+run folder name).
 
 Admin, loopback only, never in the public compose file:
 ADMIN_UI_LOCAL_PASSWORD_HASH (scrypt) is the normal credential, so
