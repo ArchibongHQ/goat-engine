@@ -97,10 +97,12 @@ test('sharing card carries zero account data', () => {
   assert.ok(!('userId' in card) && !('balance' in card));
 });
 
-test('live scores and odds alerts honestly deferred', () => {
-  assert.match(html, /Live scores are not in this beta/i);
+test('live scores day one by AI search, odds alerts on roadmap', () => {
+  assert.match(html, /Live scores are in this beta from day one, by AI search/i);
+  assert.match(html, /not a licensed live feed/i);
+  assert.match(html, /source and seen time/i);
+  assert.doesNotMatch(html, /Live scores are not in this beta/i);
   assert.match(html, /Odds alerts are on the roadmap/i);
-  assert.ok(!/live scores now/i.test(html));
 });
 
 test('accessibility basics: lang, labels, alt, heading order, focus', () => {

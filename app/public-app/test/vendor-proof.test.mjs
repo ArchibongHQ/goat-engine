@@ -157,3 +157,52 @@ test('DeepSeek fallback strips system and prompt, route log holds no text', asyn
     fetchImpl: async () => jsonRes({ choices: [{ message: { content: '' } }] }) });
   assert.equal((await empty.ai.chat({ prompt: 'hi' })).ok, false);
 });
+
+// Umami payload fix, 18 Dec 2026: hostname, url and a browser
+// User-Agent on the send, a bot-filtered reply counts as not
+// tracked, and the script host is refused in validation.
+test('umami send carries hostname, url and browser User-Agent', async () => {
+  const calls = [];
+  const v = createVendorClients({
+    env: { UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site1',
+      UMAMI_HOSTNAME: 'usedefter.app' },
+    fetchImpl: async (url, opts = {}) => { calls.push({ url, opts }); return jsonRes({ cache: 'x' }); },
+  });
+  const r = await v.analytics.track({ name: 'pageview', consent: true, url: '/board' });
+  assert.equal(r.tracked, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://gateway.umami.is/api/send');
+  assert.match(calls[0].opts.headers['user-agent'], /Mozilla\/5\.0/);
+  const body = JSON.parse(calls[0].opts.body);
+  assert.equal(body.type, 'event');
+  assert.equal(body.payload.website, 'site1');
+  assert.equal(body.payload.hostname, 'usedefter.app');
+  assert.equal(body.payload.url, '/board');
+  assert.equal(body.payload.name, 'pageview');
+});
+
+test('umami bot-filtered reply is not tracked, consent gate unchanged', async () => {
+  let calls = 0;
+  const v = createVendorClients({
+    env: { UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site1' },
+    fetchImpl: async () => { calls += 1; return jsonRes({ beep: 'boop' }); },
+  });
+  const r = await v.analytics.track({ name: 'pageview', consent: true });
+  assert.equal(r.tracked, false);
+  assert.equal(r.reason, 'not_registered');
+  const noConsent = await v.analytics.track({ name: 'pageview' });
+  assert.equal(noConsent.tracked, false);
+  assert.equal(noConsent.reason, 'consent_required');
+  assert.equal(calls, 1, 'no consent means no network call');
+});
+
+test('umami script host is refused in validation, gateway passes', () => {
+  const bad = validateVendorEnv({
+    UMAMI_URL: 'https://cloud.umami.is', UMAMI_WEBSITE_ID: 'site1' });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.issues.some((i) => i.vendor === 'analytics'
+    && i.code === 'malformed_configuration'));
+  const good = validateVendorEnv({
+    UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site1' });
+  assert.equal(good.ok, true, JSON.stringify(good.issues));
+});

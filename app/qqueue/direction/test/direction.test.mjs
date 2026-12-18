@@ -53,8 +53,9 @@ test("Q10 ledger fingerprint, score, tamper detection", () => {
   const tampered = structuredClone(l.entries); tampered[0].payload.fingerprint = "changed";
   assert.equal(l.verify(tampered).ok, false);
 });
-test("Q11 cut list defers voice, live scores, basketball", () => {
-  assert.equal(d.isInBeta("daily reports"), true); assert.equal(d.isInBeta("live scores"), false);
+test("Q11 cut list defers voice and basketball, live scores in beta day one", () => {
+  assert.equal(d.isInBeta("daily reports"), true); assert.equal(d.isInBeta("live scores"), true);
+  assert.ok(!d.BETA_CUT_LIST.deferred.some((x) => x.feature === "live scores"));
   assert.ok(d.BETA_CUT_LIST.deferred.length >= 5);
 });
 test("Q12 exit scorecard go and no-go", () => {

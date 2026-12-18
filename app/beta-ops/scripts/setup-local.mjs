@@ -51,7 +51,7 @@ const port = await new Promise((resolve, reject) => {
   });
 });
 const stateDir = mkdtempSync(join(tmpdir(), "goat-setup-state-"));
-const child = spawn(process.execPath, ["app/public-app/server.mjs"], {
+const child = spawn(process.execPath, ["app/main.mjs"], {
   cwd: new URL("../../..", import.meta.url).pathname,
   env: {
     PATH: process.env.PATH, HOST: "127.0.0.1", PORT: String(port),

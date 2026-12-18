@@ -18,4 +18,4 @@ USER node
 EXPOSE 8788
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8788/health || exit 1
-CMD ["node", "app/public-app/server.mjs"]
+CMD ["node", "app/main.mjs"]

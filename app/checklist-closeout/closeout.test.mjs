@@ -63,6 +63,9 @@ test("promises: split, swap guard, reshape, paste, queue, fences", () => {
   assert.equal(c.reshape([{ lbEv: -1 }, { lbEv: 0.1 }], "removeRisky").legs.length, 1);
   assert.equal(c.parsePastedSlip("A v B @1.50\nmystery").legs[1].confidence, "low");
   assert.equal(c.liveScores().available, false);
+  assert.match(c.liveScores().label, /day one by AI search/i);
+  assert.match(c.liveScores().label, /not a licensed live feed/i);
+  assert.doesNotMatch(c.liveScores().label, /deferred/i);
   assert.equal(c.cornersSlip([1], false).legs.length, 0);
   assert.equal(c.feelingLuckyInApp("free_trial", {}).gated, true);
   const q = c.priorityQueue(); q.enqueue("jjc", "j"); assert.equal(q.next().job, "j");

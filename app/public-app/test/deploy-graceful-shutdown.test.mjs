@@ -173,7 +173,7 @@ test('compose grace covers the drain, image CMD stays exec form', () => {
   assert.ok(validateDeployConfig(shortGrace).problems.some((p) => p.includes('stop_grace_period')),
     'grace shorter than the drain must be refused');
   const shellCmd = { ...files, dockerfile: files.dockerfile.replace(
-    'CMD ["node", "app/public-app/server.mjs"]', 'CMD node app/public-app/server.mjs') };
+    'CMD ["node", "app/main.mjs"]', 'CMD node app/main.mjs') };
   assert.ok(validateDeployConfig(shellCmd).problems.some((p) => p.includes('exec form')),
     'shell-form CMD swallows the stop signal and must be refused');
 });

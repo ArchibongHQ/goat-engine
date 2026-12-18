@@ -25,7 +25,8 @@ const checks = {
   pauseControl: dom.includes('id="motion-pause"'),
   noAutoRenew: /does not auto-renew/i.test(dom),
   offlineStale: /Offline: showing your last report/.test(dom),
-  liveDeferred: /Live scores are not in this beta/i.test(dom),
+  liveDayOne: /Live scores are in this beta from day one, by AI search/i.test(dom)
+    && !/Live scores are not in this beta/i.test(dom),
 };
 writeFileSync(out('a11y-dom-checks.json'), JSON.stringify({ checks, axeCore: 'not vendored, classes checked directly' }, null, 2));
 console.log(JSON.stringify(checks));
