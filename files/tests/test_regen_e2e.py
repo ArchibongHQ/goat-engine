@@ -323,10 +323,12 @@ class TestRegenEndToEnd(unittest.TestCase):
         # Phase-4-only and absent with flags unset.
         # Test-change-reason: strategy slips board landed 17 Dec
         # 2026 with 16 display names; audit 18 Dec 2026 adds EV+ Six,
-        # Verified Three and Plus-Line Away Five, for 19 in total.
+        # Verified Three and Plus-Line Away Five, plus restored
+        # three_odds (Peter, 18 Dec 2026), for 20 in total.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["Banker Treble", "Bold 10", "Bold 20", "Clean Sheet",
+            sorted(["3 odds", "Banker Treble", "Bold 10", "Bold 20",
+                    "Clean Sheet",
                     "Corners 10", "EV+ Six", "Goal Rush", "Halves 10",
                     "Long 100+", "Long 50", "Lottery ticket", "NONSENIOR",
                     "Overnight", "Plus-Line Away Five", "Steady 2",
