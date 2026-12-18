@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const cal = JSON.parse(readFileSync(new URL('../calibration.json', import.meta.url), 'utf8'));
 const checks = [
   ['hero headline owner edit supersedes D1', html.includes('Analyze. Convert. Book.') && html.includes('Minus the stress.')],
   ['hero subhead exact', html.includes('Cut down bet losses. Let GOAT analyze your daily fixtures, match the stats narrative to the right market, convert your code between bookies, and hand you a ready-to-load slip code with full match reasoning.')],
@@ -43,6 +44,7 @@ const checks = [
   // is a regression, so both are pinned together here.
   ['how to cancel hard wall in all three faq surfaces', (html.match(/How to Cancel/g) || []).length === 3 && (html.match(/Chat with support to cancel/g) || []).length === 3 && (html.match(/no self-serve cancel button/g) || []).length === 3],
   ['confidence honesty feed beside cancel', html.includes('Confidence honesty') && html.includes("fetch('calibration.json')") && html.includes('No proven edge yet.')],
+  ['honesty fallback matches calibration snapshot', html.includes('id="calDays">' + cal.scored_days + ' of ' + cal.target_days) && html.includes('id="calDecisive">' + cal.decisive_picks.toLocaleString('en-US')) && html.includes('id="calDate">' + cal.latest_scored_date) && html.includes('calDecisive.textContent=c.decisive_picks')],
   ['compact faq on mobile', html.includes('@media(max-width:600px){.faq-item{margin-bottom:8px')],
   ['no banned dash', !html.includes('\u2014')],
   // Pattern built from parts so the literal never ships in this file and

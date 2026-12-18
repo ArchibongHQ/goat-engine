@@ -16,6 +16,17 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g,
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const int = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 const pct = (a, b) => (b > 0 ? Math.round((1000 * a) / b) / 10 : null);
+// Same headline denominator as files/calibration_website_feed.py:
+// in_slip legs on a stamped day, unlabelled rows on a legacy day.
+const gradeOf = (p) => (typeof p?.grade === 'string' ? p.grade : p?.grade?.outcome);
+const isLabelled = (p) => p?.labelled === true || p?.slip_eligible === false
+  || (Array.isArray(p?.gate_labels) && p.gate_labels.length > 0);
+const headlinePicks = (picks) => {
+  const rows = (Array.isArray(picks) ? picks : []).filter((p) => p && typeof p === 'object');
+  return rows.some((p) => p.in_slip !== null && p.in_slip !== undefined)
+    ? rows.filter((p) => p.in_slip)
+    : rows.filter((p) => !isLabelled(p));
+};
 
 export function findRunsDir(env = process.env) {
   if (env.GOAT_RUNS_DIR) return env.GOAT_RUNS_DIR;
@@ -26,6 +37,7 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
   const days = [];
   const bands = new Map();
   let wins = 0, losses = 0, graded = 0, profit = 0, latestDay = null;
+  let confSum = 0, confN = 0;
   let names = [];
   try { names = readdirSync(runsDir).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort(); }
   catch { names = []; }
@@ -47,14 +59,20 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
       row.wins += int(b.n_win); row.losses += int(b.n_loss);
       bands.set(b.band, row);
     }
-    const picks = (Array.isArray(doc.picks) ? doc.picks : [])
-      .filter((p) => p?.picked === true && p.labelled !== true
-        && ['W', 'L', 'P', 'V', 'U'].includes(p.grade))
+    const headline = headlinePicks(doc.picks);
+    for (const pick of headline) {
+      if (!['W', 'L'].includes(gradeOf(pick))) continue;
+      const conf = num(pick.confidence);
+      if (conf === null || conf < 0 || conf > 100) continue;
+      confSum += conf; confN += 1;
+    }
+    const picks = headline
+      .filter((p) => ['W', 'L', 'P', 'V', 'U'].includes(gradeOf(p)))
       .slice(0, 200)
       .map((p) => ({ home: p.home ?? null, away: p.away ?? null,
         market: p.market ?? null, outcome: p.outcome ?? null,
-        odds: num(p.odds), result: p.result ?? null, grade: p.grade,
-        profitUnits: num(p.profit_units) }));
+        odds: num(p.odds), result: p.result ?? null, grade: gradeOf(p),
+        profitUnits: num(p.profit_units ?? p.grade?.profit_units) }));
     latestDay = { date, picks };
   }
   const decisive = wins + losses;
@@ -65,7 +83,11 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
         hitRatePct: hit, gapPct: hit === null ? null : Math.round((hit - claimedPct) * 10) / 10 }; })
     .filter((b) => b.n > 0)
     .sort((a, b) => a.band.localeCompare(b.band));
-  const claimedN = bandRows.reduce((s, b) => s + b.n, 0);
+  const bandN = bandRows.reduce((s, b) => s + b.n, 0);
+  // Per-pick mean, never the band midpoint, so this surface agrees
+  // with calibration.json. Band fallback only when no pick row
+  // carries a recorded confidence.
+  const claimedN = confN || bandN;
   return {
     ok: true,
     status: days.length === 0 ? 'empty' : (days.length < TARGET_DAYS ? 'interim' : 'fitted'),
@@ -74,9 +96,15 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
     latestScoredDate: days.length ? days[days.length - 1].date : null,
     decisivePicks: decisive, wins, losses, gradedPicks: graded,
     hitRatePct: pct(wins, decisive),
-    claimedConfidencePct: claimedN
-      ? Math.round(bandRows.reduce((s, b) => s + b.claimedPct * b.n, 0) / claimedN * 10) / 10
-      : null,
+    claimedConfidencePct: confN
+      ? Math.round((confSum / confN) * 10) / 10
+      : (bandN
+        ? Math.round(bandRows.reduce((s, b) => s + b.claimedPct * b.n, 0) / bandN * 10) / 10
+        : null),
+    claimedConfidenceN: claimedN,
+    claimedConfidenceDenominator: 'decisive headline picks with a '
+      + 'recorded confidence (mean of per-pick confidence, not band '
+      + 'midpoints)',
     profitUnits: days.length ? Math.round(profit * 100) / 100 : null,
     roiPct: graded ? Math.round((profit / graded) * 1000) / 10 : null,
     stakeNote: 'Flat 1 unit per pick, singles equivalent. The '
