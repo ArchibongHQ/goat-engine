@@ -6,13 +6,13 @@ counsel/ToS clearance.
 
 What is here:
 
-- `src/mapping.js` — versioned equivalent-market mapping table.
+- `src/mapping.js`: versioned equivalent-market mapping table.
   Exact/equivalent markets only, always flagged; a market with no
   equivalent is refused, never silently substituted.
-- `src/adapter.js` — adapter registry. Foundations phase accepts
+- `src/adapter.js`: adapter registry. Foundations phase accepts
   only `local-stub`, `logged-out` adapters; credentials are refused
   at registration. Stub adapters never fabricate a booking code.
-- `src/service.js` — conversion service. Quota charged on **any**
+- `src/service.js`: conversion service. Quota charged on **any**
   attempt (complete, partial or failed), charged before the attempt;
   quota-exhausted refusal is the only uncharged path; idempotency
   key prevents double-charge on retry. Legs run sequentially with a
@@ -20,12 +20,12 @@ What is here:
   (`equivalent-market`, `odds-may-differ`, `market-unavailable`,
   `not-equivalent`, …) and `code` is always `null` in this phase.
 
-- `src/spike.js` — offline conversion spike (Promise 5, 18, 24):
+- `src/spike.js`: offline conversion spike (Promise 5, 18, 24):
   synthetic pair fixtures with converted and skipped assertions,
   a pollable multi-book fan-out job with one quota charge and a
   per-target time budget, and bookmaker wall health derived only
   from canary records. Synthetic fixtures prove mapping logic, not
-  a live route. Proven wording stays 8 bookies plus Betway by link.
+  a live route. Proven wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven.
 
 - `src/spike.js` fan-out queue (CP-36) - bounded bulk work. At most
   2 jobs run at once in FIFO order, at most 20 wait, and one user

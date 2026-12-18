@@ -85,7 +85,7 @@ export const MCP_TOOLS = [
   { name: 'convert',
     description: 'Convert supplied legs across listed bookmakers. '
       + 'Local shape only today: no live bookmaker call, no code '
-      + 'minted, Betway by link. Pass a stable idempotencyKey so a '
+      + 'minted, Betway refused, no link offered. Pass a stable idempotencyKey so a '
       + 'retry replays instead of charging twice.',
     inputSchema: { type: 'object', required: ['legs'],
       properties: {

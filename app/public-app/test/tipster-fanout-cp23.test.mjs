@@ -1,6 +1,6 @@
 // CP-23, 18 Dec 2026: bulk and tipster fan out. One supplied slip
 // becomes a share card payload per listed bookmaker plus Telegram,
-// WhatsApp and X text. No code is minted and Betway stays by link.
+// WhatsApp and X text. No code is minted and Betway conversion stays refused, with no link offered.
 // Localhost proof only, strict counts unchanged.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,14 +47,14 @@ test('fan out: pack covers every listed bookmaker, source code carried once', ()
     assert.match(e.shareCardLines.join('\n'), /Total odds 3\.89/);
   }
   const betway = r.entries.find((e) => e.bookmaker === 'Betway');
-  assert.equal(betway.role, 'link-only');
+  assert.equal(betway.role, 'refused');
   assert.equal(betway.code, null);
-  assert.match(betway.note, /by link/);
+  assert.match(betway.note, /refused/);
   const bet9ja = r.entries.find((e) => e.bookmaker === 'Bet9ja');
   assert.equal(bet9ja.status, 'code-not-minted');
   assert.equal(bet9ja.shareCard.code, null);
   assert.match(r.label, /No booking code is minted/);
-  assert.match(r.label, /Betway is by link/);
+  assert.match(r.label, /Betway conversion is refused/);
 });
 
 test('fan out: Telegram, WhatsApp and X text ready to paste', () => {
@@ -62,7 +62,7 @@ test('fan out: Telegram, WhatsApp and X text ready to paste', () => {
   assert.match(r.texts.telegram, /Saturday slip/);
   assert.match(r.texts.telegram, /SportyBet: code TEST23 \(as supplied, not verified\)/);
   assert.match(r.texts.telegram, /Bet9ja: code not minted yet/);
-  assert.match(r.texts.telegram, /Betway: by link/);
+  assert.match(r.texts.telegram, /Betway: conversion refused/);
   assert.match(r.texts.telegram, /Picks can lose\. 18\+/);
   assert.ok(r.texts.whatsapp.startsWith('*Saturday slip*'));
   assert.ok(r.texts.x.length <= 280);

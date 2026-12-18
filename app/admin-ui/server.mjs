@@ -184,7 +184,7 @@ const milestoneSeed = () => [
   ['strategy-search', 'Heavy strategy search', 'beta-phase-2', 'deferred', 'Deferred by beta cut list. Charged from research balance when live.'],
   ['hetzner-launch', 'Hetzner launch via Coolify', 'launch', 'planned', 'Muse operator manages VPS. Domain and server purchase pending.'],
   ['intercom', 'Intercom support with human in loop', 'launch', 'planned', 'Operator drafts, owner sends. Top tier instant.'],
-  ['conversion-expansion', 'Conversion expansion toward 19 then 61 bookmakers', 'later', 'planned', 'Proven wording stays 8 plus Betway by link until routes tested.'],
+  ['conversion-expansion', 'Conversion expansion toward 19 then 61 bookmakers', 'later', 'planned', 'Proven wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven until routes tested.'],
   ['crypto', 'Crypto payments Phase 2b', 'later', 'planned', 'After NGN rail proves. Written vendor terms first.'],
   ['basketball', 'Basketball', 'later', 'planned', 'Only after football closing-line value positive 30 scored days.'],
 ].map(([id, title, phase, status, notes]) => ({ id, title, phase, status, notes, owner: 'unassigned-local', seededLocal: true }));

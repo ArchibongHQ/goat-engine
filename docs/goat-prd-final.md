@@ -13,13 +13,13 @@ Defter sells analysis and software. It does not take bets, hold stakes or pay wi
 
 Source: competitor parity milestones checked 17 December 2026 against Manage Bet Codes, PunditNG and BetRelay public pages. Counts folded in full: Must match 18 (CP-01 to CP-18), Must beat 12 (CP-19 to CP-30), Technical 10 (CP-31 to CP-40, specified in the implementation plan), Skip 8 (CP-41 to CP-48). Total 48. No item is dropped. Priority key: P0 launch blocking parity, P1 needed to beat rivals in the first release after launch, P2 later expansion, Skip never with reason.
 
-Proven wording rule: conversion is 8 bookies plus Betway by link until more routes pass pair fixtures (CP-15, CP-48). Built locally is not live proof. Stage words recorded, built, merged, live, delivered and proven stay separate in every status report.
+Proven wording rule: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven. That wording stays until more routes pass pair fixtures (CP-15, CP-48). Built locally is not live proof. Stage words recorded, built, merged, live, delivered and proven stay separate in every status report.
 
 ## Must match, 18
 
 | ID | Priority | Requirement | Acceptance test | Status at fold-in |
 |---|---|---|---|---|
-| CP-01 | P0 | Convert one code between core Nigerian bookmakers with skipped reasons | AT-CP-01: paste a SportyBet code, get a Bet9ja code, every missing game named with a reason, odds both sides shown. | partial, 8 bookies plus Betway link, needs parity proof per pair. |
+| CP-01 | P0 | Convert one code between core Nigerian bookmakers with skipped reasons | AT-CP-01: paste a SportyBet code, get a Bet9ja code, every missing game named with a reason, odds both sides shown. | partial, SportyBet source with 6 local shape targets, Betway refused with no link, 0 live routes proven, needs parity proof per pair. |
 | CP-02 | P0 | Free guest conversion with a daily cap and no sign up | AT-CP-02: a new visitor converts one code with no account and sees the cap. | guest tool built locally 17 Dec 2026, 1 a day, cap shown before and after, live proof and code-to-legs resolution owed. See docs/GUEST-CONVERSION-CP02-2026-12-17.md. |
 | CP-03 | P0 | View any code as a readable slip | AT-CP-03: paste a code, see games, markets, odds, kick off and status in text. | viewer built locally 18 Dec 2026 on supplied legs, kick off in WAT and status per leg, live proof and code-to-legs resolution owed. See docs/SLIP-VIEW-COMPARE-CP03-CP06-2026-12-18.md. |
 | CP-04 | P0 | Shareable slip image | AT-CP-04: one tap makes a clean PNG with code, games and odds, fit for WhatsApp. | share card built locally 17 Dec 2026, 1080 pixel PNG, code and odds as supplied and labelled not verified, live proof and phone share check owed. See docs/SHARE-CARD-CP04-2026-12-17.md. |

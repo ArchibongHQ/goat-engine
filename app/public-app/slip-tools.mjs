@@ -382,7 +382,7 @@ export function parseSlipPhotoText(input = {}) {
 // bookmaker, plus ready to paste Telegram, WhatsApp and X text.
 // No code is minted for any target, so the only code in the pack
 // is the source code the tipster supplied, carried on the source
-// bookmaker alone. Betway stays by link. Nothing is stored and no
+// bookmaker alone. Betway conversion stays refused, with no link offered. Nothing is stored and no
 // bookmaker is called. The bookmaker list is the same wall the
 // coverage page reads, so the pack can never name a route the
 // product does not list.
@@ -392,7 +392,7 @@ const FANOUT_LABEL = 'Legs and odds as supplied, not verified '
   + 'here. No booking code is minted here: only the source code '
   + 'you supplied is carried, on its own bookmaker. Every other '
   + 'bookmaker entry is a share card and text to build from, not '
-  + 'a loadable code. Betway is by link. Check every leg and '
+  + 'a loadable code. Betway conversion is refused and no Betway link is offered. Check every leg and '
   + 'price on the bookmaker before you place or post. '
   + 'Analysis only. Picks can lose. 18+';
 
@@ -435,19 +435,19 @@ export function tipsterFanOut(input = {}) {
     && name.toLowerCase() === sourceBookmaker.toLowerCase();
   const entries = targets.map((name) => {
     const source = isSource(name);
-    const linkOnly = name === 'Betway' && !source;
+    const refused = name === 'Betway' && !source;
     const entryCode = source ? code : null;
     const card = normalizeShareCard({ title, bookmaker: name,
       code: entryCode || undefined, legs });
     return { bookmaker: name,
-      role: source ? 'source' : linkOnly ? 'link-only' : 'conversion-target',
+      role: source ? 'source' : refused ? 'refused' : 'conversion-target',
       code: entryCode, codeMinted: false,
       status: source && code ? 'source-code-as-supplied'
-        : linkOnly ? 'link-only' : 'code-not-minted',
+        : refused ? 'refused' : 'code-not-minted',
       note: source && code
         ? 'Your supplied code, as supplied. Not verified here.'
-        : linkOnly
-          ? 'Betway is by link. No conversion runs to Betway here.'
+        : refused
+          ? 'Betway conversion is refused and no Betway link is offered. No conversion runs to Betway here.'
           : 'No code is minted here yet. Build this slip from the legs, or convert it when the route is proven.',
       shareCard: { title, bookmaker: name, code: entryCode, legs },
       shareCardLines: card.ok ? card.card.lines : [] };
@@ -456,8 +456,8 @@ export function tipsterFanOut(input = {}) {
     + `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`);
   const entryLine = (e) => e.status === 'source-code-as-supplied'
     ? `${e.bookmaker}: code ${e.code} (as supplied, not verified)`
-    : e.status === 'link-only'
-      ? `${e.bookmaker}: by link, no conversion here`
+    : e.status === 'refused'
+      ? `${e.bookmaker}: conversion refused, no link offered`
       : `${e.bookmaker}: code not minted yet, build from the legs above`;
   const body = [title, ...legLines, `Total odds ${total.toFixed(2)}`,
     ...entries.map(entryLine),
@@ -629,7 +629,7 @@ export function marginTransparency(input = {}) {
 // list is built from slips and load counts a person supplies,
 // ranked by loads, each one labelled as another player's slip
 // and never a Defter pick. Conversion reuses the CP-23 fan out
-// pack, so no code is minted and Betway stays by link. Nothing
+// pack, so no code is minted and Betway conversion stays refused, with no link offered. Nothing
 // is stored and no bookmaker is called.
 export const POPULAR_MAX_SLIPS = 20;
 export const POPULAR_MAX_LOADS = 10_000_000;

@@ -50,14 +50,14 @@ test('popular: slips rank by loads, labelled other players slips', () => {
     assert.ok(s.legCount >= 1);
     assert.ok(s.totalOdds > 1);
     // Conversion pack: source code only on its own bookmaker,
-    // every other entry code null, Betway by link.
+    // every other entry code null, Betway refused, no link offered.
     for (const e of s.conversions) {
       assert.equal(e.codeMinted, false);
       if (e.bookmaker === s.sourceBookmaker) assert.equal(e.code, s.sourceCode);
       else assert.equal(e.code, null);
     }
     const betway = s.conversions.find((e) => e.bookmaker === 'Betway');
-    assert.equal(betway.status, 'link-only');
+    assert.equal(betway.status, 'refused');
   }
   assert.match(r.label, /not verified/i);
   assert.match(r.label, /popularity is not/i);

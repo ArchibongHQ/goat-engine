@@ -10,9 +10,11 @@ import { createAdapterRegistry, createLocalStubAdapter } from './adapter.js';
 import { createConversionService, createQuotaLedger } from './service.js';
 
 export const CONVERT_SOURCE = 'SportyBet';
-// Proven wording: 8 bookies plus Betway by link. The wall is
-// SportyBet (source), these six adapter targets, and Betway link
-// only. Keep in step with BOOKMAKER_WALL in board-product.
+// Proven wording lives in PROVEN_WORDING (spike.js): SportyBet
+// source, 6 local shape targets, Betway refused, 0 live proven.
+// The wall is
+// SportyBet (source), these six adapter targets, and Betway
+// refused. Keep in step with BOOKMAKER_WALL in board-product.
 export const CONVERT_TARGETS = Object.freeze(
   ['Bet9ja', '1xBet', 'BetKing', 'MSport', 'Betano', 'Premier Bet']);
 const KNOWN = [...CONVERT_TARGETS, 'Betway', CONVERT_SOURCE]
@@ -23,7 +25,7 @@ export function convertUsage() {
   return 'Convert a SportyBet slip from Telegram. Send the target '
     + 'bookmaker, then one leg per line as fixture | market | selection:\n'
     + '/convert Bet9ja\nsr:match:101 | 1x2 | Home\nsr:match:102 | 1x2 | Away\n'
-    + `Targets: ${CONVERT_TARGETS.join(', ')}. Betway is by link. `
+    + `Targets: ${CONVERT_TARGETS.join(', ')}. Betway conversion is refused and no Betway link is offered. `
     + 'Conversion quota is charged on any attempt, including failed '
     + 'or partial. 18+ only.';
 }
@@ -40,7 +42,7 @@ export function parseConvertCommand(text) {
     return new RegExp(`^(${name.replace(/\s+/g, '\\s+')}|${flat})(\\s|$)`, 'i').test(rest);
   });
   if (!target) return { ok: false, reason: 'unknown_bookmaker' };
-  if (target === 'Betway') return { ok: false, reason: 'target_link_only' };
+  if (target === 'Betway') return { ok: false, reason: 'target_refused' };
   if (target === CONVERT_SOURCE) return { ok: false, reason: 'target_is_source' };
   const after = rest.replace(
     new RegExp(`^(${target.replace(/\s+/g, '\\s+')}|${target.replace(/\s+/g, '')})\\s*`, 'i'), '');
@@ -93,7 +95,7 @@ export function formatConvertReply(result, { quotaLine = '' } = {}) {
   const head = `Conversion to ${result.targetBookmaker}: ${result.status}.`;
   const foot = ['No code was minted here. The local adapters make no live '
     + 'bookmaker call, and odds may differ on the target. Proven '
-    + 'wording: 8 bookies plus Betway by link.',
+    + 'wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven.',
     ...(quotaLine ? [quotaLine] : []),
     '18+ only. Analysis is not a promise of winnings.'];
   const legLines = (result.legs || []).map((leg) => {

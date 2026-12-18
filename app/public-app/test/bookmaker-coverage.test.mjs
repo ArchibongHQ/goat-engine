@@ -19,7 +19,8 @@ test('coverage: per bookmaker flags match the wiring, count stays proven', async
   const b = await r.json();
   assert.equal(b.ok, true);
   assert.equal(b.sourceBookmaker, 'SportyBet');
-  assert.match(b.label, /8 bookies plus Betway by link/);
+  assert.match(b.label, /SportyBet is the source/);
+  assert.match(b.label, /0 live routes are proven/);
   assert.equal(b.bookmakers.length, 8);
   const byName = Object.fromEntries(b.bookmakers.map((x) => [x.name, x]));
   // Source: board codes book and view here. It is not a target.
@@ -33,7 +34,7 @@ test('coverage: per bookmaker flags match the wiring, count stays proven', async
     assert.equal(byName[name].codeMinted, false, name);
   }
   assert.deepEqual(byName.Betway.flags,
-    { convert: 'link-only', book: false, view: false, track: false });
+    { convert: 'refused', book: false, view: false, track: false });
   assert.equal(b.counts.listed, 8);
   assert.equal(b.counts.liveProvenRoutes, 0);
 });
@@ -54,7 +55,7 @@ test('coverage: only the mapped market carries, the rest stay behind', async () 
 test('coverage page: plain list, honest limits, no banned dash', async () => {
   const page = await (await fetch(base + '/bookmakers')).text();
   assert.match(page, /Supported bookmakers/);
-  assert.match(page, /Betway is by link/);
+  assert.match(page, /Betway conversion is refused/);
   assert.match(page, /1x2/);
   assert.ok(!page.includes('\u2014'));
   assert.ok(!page.includes('\u2013'));
