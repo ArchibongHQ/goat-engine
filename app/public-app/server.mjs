@@ -17,6 +17,7 @@ import { createDashboard } from './dashboard.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';
+import { flutterwaveSecondRail } from '../blocked-slice/index.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
@@ -190,6 +191,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     confirmSecret: deployed ? null
       : env.GOAT_LOCAL_CONFIRM_SECRET || 'local-placeholder-confirm-secret',
     bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
+    // Second naira rail: test key only, live key fails closed in
+    // the adapter. Webhook hash checked inside handleWebhook.
+    secondRail: flutterwaveSecondRail({ env }),
   });
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
@@ -1195,8 +1199,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path.startsWith('/api/billing/webhook/') && req.method === 'POST') {
         const provider = path.split('/').pop();
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const signature = (provider === 'bachs'
-          ? req.headers['x-bachs-signature'] : req.headers['x-paystack-signature']) || '';
+        const signature = (provider === 'bachs' ? req.headers['x-bachs-signature']
+          : provider === 'second-ngn' ? req.headers['verif-hash']
+            : req.headers['x-paystack-signature']) || '';
         const r = billing.handleWebhook(req.rawBody, signature, { provider });
         return json(res, r.ok ? 200 : 422, r);
       }
