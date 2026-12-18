@@ -141,7 +141,10 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   handlers are wired in the worker. `GET /api/push/config` names the gated
   state until an HTTPS origin and VAPID keys land at deploy;
   `POST /api/push/subscribe` stores only the endpoint and public
-  keys for a signed-in user. Permission is asked after first
+  keys for a signed-in user, capped at 10 per user, with local,
+  private and credential carrying endpoints refused and keys held
+  to short base64url (docs/PUSH-BOUNDS-Q86-2026-12-18.md).
+  Permission is asked after first
   value, never on first load. Nothing is sent yet.
 - Free guest conversion (CP-02): `GET /api/convert/guest` shows
   the cap with no account, 1 free conversion a day on the Lagos
