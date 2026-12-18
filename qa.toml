@@ -185,5 +185,8 @@ paths = [
   # Tunnel fail-closed proof (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/TUNNEL-FAILCLOSED-PROOF-2026-12-18.md",
+  # Check exit fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/CHECK-EXIT-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []
