@@ -1,6 +1,6 @@
 // Fresh-boot deploy proof, no spend, no Docker needed.
 // Boots the public app exactly as the container would (node
-// app/public-app/server.mjs, HOST and PORT from env, state paths
+// app/main.mjs, HOST and PORT from env, state paths
 // from env) on a spare port with a temp database, then proves:
 // health, security headers, register, sign in, board feed, chat
 // billing gate, billing 403 without legal acceptance, backup copy
@@ -61,7 +61,7 @@ const step = (name, ok, detail = '') => {
 };
 
 async function boot(db, payments = paymentsPath) {
-  const child = spawn('node', ['app/public-app/server.mjs'], {
+  const child = spawn('node', ['app/main.mjs'], {
     cwd: root,
     env: proofEnv(db, payments),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -94,7 +94,7 @@ async function boot(db, payments = paymentsPath) {
 
 // A corrupt restored copy must exit, never serve an empty database.
 async function bootRefused(db, payments) {
-  const child = spawn('node', ['app/public-app/server.mjs'], {
+  const child = spawn('node', ['app/main.mjs'], {
     cwd: root,
     env: proofEnv(db, payments),
     stdio: ['ignore', 'pipe', 'pipe'],
