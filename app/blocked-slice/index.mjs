@@ -29,13 +29,20 @@ export function flutterwaveSecondRail({ env = {}, fetchImpl = globalThis.fetch }
   const secret = env.FLUTTERWAVE_SECRET_KEY || '';
   const webhookHash = env.FLUTTERWAVE_WEBHOOK_HASH || '';
   const configured = secret.startsWith('FLWSECK_TEST-') && typeof fetchImpl === 'function';
+  // Time bounded like the other payment rails (15s): a hung rail
+  // settles as a failed shape, never a throw into checkout.
   const call = async (path, opts = {}) => {
-    const res = await fetchImpl(`https://api.flutterwave.com${path}`, {
-      ...opts,
-      headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
-    });
-    const body = await res.json().catch(() => ({}));
-    return { res, body };
+    try {
+      const res = await fetchImpl(`https://api.flutterwave.com${path}`, {
+        ...opts,
+        headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(15000),
+      });
+      const body = await res.json().catch(() => ({}));
+      return { res, body };
+    } catch {
+      return { res: null, body: {} };
+    }
   };
   return {
     provider: 'flutterwave',
@@ -64,7 +71,8 @@ export function flutterwaveSecondRail({ env = {}, fetchImpl = globalThis.fetch }
     // Return the payments shape: status, amountMinor, currency.
     async verify(reference) {
       if (!configured) return { ok: false, status: 'unknown', reason: 'second_rail_not_configured' };
-      const { body } = await call(`/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`);
+      const { res, body } = await call(`/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`);
+      if (!res) return { ok: false, status: 'unknown', reason: 'second_rail_unavailable' };
       const d = body?.data || {};
       const ok = body?.status === 'success' && d.status === 'successful' && d.tx_ref === reference;
       return { ok, status: ok ? 'success' : 'failed', reference: d.tx_ref || null,
