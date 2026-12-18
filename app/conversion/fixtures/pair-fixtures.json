@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "provenance": "synthetic",
+  "label": "Synthetic offline fixtures. They prove mapping and skip logic only. No live bookmaker route is proven by this pack.",
+  "pairs": [
+    {
+      "id": "synthetic-sportybet-to-bet9ja",
+      "sourceBookmaker": "SportyBet",
+      "targetBookmaker": "Bet9ja",
+      "legs": [
+        {
+          "fixtureId": "synthetic-f1",
+          "market": "1x2",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f2",
+          "market": "over-under-2.5",
+          "selection": "over"
+        },
+        {
+          "fixtureId": "synthetic-f3",
+          "market": "asian-handicap-0",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f4",
+          "market": "corners-9.5",
+          "selection": "over"
+        }
+      ],
+      "expect": {
+        "status": "partial",
+        "converted": 2,
+        "skipped": [
+          {
+            "fixtureId": "synthetic-f3",
+            "flag": "not-equivalent"
+          },
+          {
+            "fixtureId": "synthetic-f4",
+            "flag": "no-equivalent-market"
+          }
+        ]
+      }
+    },
+    {
+      "id": "synthetic-sportybet-to-1xbet",
+      "sourceBookmaker": "SportyBet",
+      "targetBookmaker": "1xBet",
+      "legs": [
+        {
+          "fixtureId": "synthetic-f1",
+          "market": "1x2",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f2",
+          "market": "over-under-2.5",
+          "selection": "over"
+        },
+        {
+          "fixtureId": "synthetic-f3",
+          "market": "asian-handicap-0",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f4",
+          "market": "corners-9.5",
+          "selection": "over"
+        }
+      ],
+      "expect": {
+        "status": "partial",
+        "converted": 2,
+        "skipped": [
+          {
+            "fixtureId": "synthetic-f3",
+            "flag": "not-equivalent"
+          },
+          {
+            "fixtureId": "synthetic-f4",
+            "flag": "no-equivalent-market"
+          }
+        ]
+      }
+    },
+    {
+      "id": "synthetic-sportybet-to-betking",
+      "sourceBookmaker": "SportyBet",
+      "targetBookmaker": "BetKing",
+      "legs": [
+        {
+          "fixtureId": "synthetic-f1",
+          "market": "1x2",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f2",
+          "market": "over-under-2.5",
+          "selection": "over"
+        },
+        {
+          "fixtureId": "synthetic-f3",
+          "market": "asian-handicap-0",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f4",
+          "market": "corners-9.5",
+          "selection": "over"
+        }
+      ],
+      "expect": {
+        "status": "partial",
+        "converted": 2,
+        "skipped": [
+          {
+            "fixtureId": "synthetic-f3",
+            "flag": "not-equivalent"
+          },
+          {
+            "fixtureId": "synthetic-f4",
+            "flag": "no-equivalent-market"
+          }
+        ]
+      }
+    },
+    {
+      "id": "synthetic-sportybet-to-msport",
+      "sourceBookmaker": "SportyBet",
+      "targetBookmaker": "MSport",
+      "legs": [
+        {
+          "fixtureId": "synthetic-f1",
+          "market": "1x2",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f2",
+          "market": "over-under-2.5",
+          "selection": "over"
+        },
+        {
+          "fixtureId": "synthetic-f3",
+          "market": "asian-handicap-0",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f4",
+          "market": "corners-9.5",
+          "selection": "over"
+        }
+      ],
+      "expect": {
+        "status": "partial",
+        "converted": 2,
+        "skipped": [
+          {
+            "fixtureId": "synthetic-f3",
+            "flag": "not-equivalent"
+          },
+          {
+            "fixtureId": "synthetic-f4",
+            "flag": "no-equivalent-market"
+          }
+        ]
+      }
+    },
+    {
+      "id": "synthetic-sportybet-to-betano",
+      "sourceBookmaker": "SportyBet",
+      "targetBookmaker": "Betano",
+      "legs": [
+        {
+          "fixtureId": "synthetic-f1",
+          "market": "1x2",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f2",
+          "market": "over-under-2.5",
+          "selection": "over"
+        },
+        {
+          "fixtureId": "synthetic-f3",
+          "market": "asian-handicap-0",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f4",
+          "market": "corners-9.5",
+          "selection": "over"
+        }
+      ],
+      "expect": {
+        "status": "partial",
+        "converted": 2,
+        "skipped": [
+          {
+            "fixtureId": "synthetic-f3",
+            "flag": "not-equivalent"
+          },
+          {
+            "fixtureId": "synthetic-f4",
+            "flag": "no-equivalent-market"
+          }
+        ]
+      }
+    },
+    {
+      "id": "synthetic-sportybet-to-premier-bet",
+      "sourceBookmaker": "SportyBet",
+      "targetBookmaker": "Premier Bet",
+      "legs": [
+        {
+          "fixtureId": "synthetic-f1",
+          "market": "1x2",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f2",
+          "market": "over-under-2.5",
+          "selection": "over"
+        },
+        {
+          "fixtureId": "synthetic-f3",
+          "market": "asian-handicap-0",
+          "selection": "home"
+        },
+        {
+          "fixtureId": "synthetic-f4",
+          "market": "corners-9.5",
+          "selection": "over"
+        }
+      ],
+      "expect": {
+        "status": "partial",
+        "converted": 2,
+        "skipped": [
+          {
+            "fixtureId": "synthetic-f3",
+            "flag": "not-equivalent"
+          },
+          {
+            "fixtureId": "synthetic-f4",
+            "flag": "no-equivalent-market"
+          }
+        ]
+      }
+    }
+  ]
+}
