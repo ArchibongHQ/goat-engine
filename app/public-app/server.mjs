@@ -596,14 +596,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
-        if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
+        if (production) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['email', 'password', 'ageDeclared18', 'legalVersion']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = auth.register(body); if (r.ok) { try { await vendors.email.send({ to: r.user.email, subject: 'Welcome to GOAT AI', text: 'Your local beta account is ready.' }); } catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); } } return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
-        if (production) return json(res, 403, { error: 'social_login_required', note: 'Social logins are enforced. No KYC at all.' });
+        if (production) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['email', 'password']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });

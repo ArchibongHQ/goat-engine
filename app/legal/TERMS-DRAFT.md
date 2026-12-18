@@ -70,7 +70,7 @@ Contact [SUPPORT EMAIL]. Support windows: Òdógwú instant, Ọbọñg Owo with
 Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
 
 - Regions: worldwide except blocked list. The blocked list lives in code (app/legal/policy.mjs, empty today) and is shown at signup and checkout. If your region is blocked, do not use the service.
-- Eligibility: 18 or older, declared before pay. No KYC at all. Social logins are enforced.
+- Eligibility: 18 or older, declared before pay. No KYC at all. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username. Password sign-in and email verification codes are off.
 - Refunds: no refunds, credit only, except where law requires otherwise. See Refund Policy draft.
 - Beta logging: beta chats are logged, retained and evaluated to improve the service. This notice lives in these Terms, accepted before pay. Acceptance date and version are recorded. No pay without acceptance.
 - Data sources: any public data may be used. The operator carries the source risk.

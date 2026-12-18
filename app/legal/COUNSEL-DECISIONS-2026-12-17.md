@@ -5,7 +5,7 @@ Status: DRAFT legal shell. No lawyer opinion exists. Lawyer later, before live m
 1. Legal shell: draft privacy, terms, refund, responsible betting, 18 plus. Mark draft.
 2. Regions: worldwide except blocked list.
 3. Refunds: no refunds, credit only, except where law requires otherwise.
-4. KYC: no KYC at all. Social logins are enforced.
+4. KYC: no KYC at all. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username; password sign-in and email verification codes are off (owner decision 18 Dec 2026, superseding social-only).
 5. Retention: keep everything 2 years.
 6. Data licence: use any public data, operator carries the risk.
 7. Consent: one tick box for all consent, covering 18 plus, Terms and Privacy.

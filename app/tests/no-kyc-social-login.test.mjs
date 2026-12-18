@@ -1,5 +1,6 @@
-// Decision: no KYC at all, at any amount. Social logins are enforced
-// instead. This file proves both halves so the hook cannot creep back.
+// Decision: no KYC at all, at any amount. Sign-in is through Clerk
+// with Google, Apple, Facebook, X, phone or username; password and
+// email codes are off. This file proves both halves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -42,9 +43,9 @@ test('payments code carries no KYC hook and server passes none', () => {
   assert.doesNotMatch(server, /kycLevel|kycThreshold/);
 });
 
-test('social login still enforced in production', () => {
+test('password auth still refused in production, Clerk routes named', () => {
   const server = readFileSync(new URL('../public-app/server.mjs', import.meta.url), 'utf8');
   const hits = server.match(/social_login_required/g) || [];
   assert.equal(hits.length, 2, 'register and login both refuse password auth in production');
-  assert.match(server, /Social logins are enforced\. No KYC at all\./);
+  assert.match(server, /Password sign-in is off\. Sign in through Clerk with Google, Apple, Facebook, X, phone or username\. No KYC at all\./);
 });

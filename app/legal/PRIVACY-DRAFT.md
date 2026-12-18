@@ -51,6 +51,6 @@ Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live mon
 
 - Retention: keep everything 2 years, then delete or anonymise, except records law requires longer.
 - Beta chats are logged and evaluated. See Terms, accepted before pay.
-- No KYC at all. We do not collect identity documents. Social logins are enforced for account access.
+- No KYC at all. We do not collect identity documents. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username. Password sign-in and email verification codes are off.
 - Public data may be processed for fixtures, odds and results.
 - One tick box covers all consent: 18 or older, Terms and Privacy. Nothing is pre-ticked.

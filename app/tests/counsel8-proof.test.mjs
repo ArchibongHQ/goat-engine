@@ -47,9 +47,11 @@ test('104 no refunds, credit only, except where law requires', () => {
   assert.doesNotMatch(pay.howBillingWorks().refunds, /counsel/i);
 });
 
-test('107 no KYC at all, social logins enforced', () => {
+test('107 no KYC at all, Clerk sign-in with phone and username allowed', () => {
   assert.equal(COUNSEL8.kyc, 'none');
-  assert.equal(COUNSEL8.socialLoginEnforced, true);
+  assert.equal(COUNSEL8.signIn, 'clerk_google_apple_facebook_x_phone_username');
+  assert.equal(COUNSEL8.passwordSignIn, false);
+  assert.equal(COUNSEL8.emailCodeSignIn, false);
   assert.equal('kycRequirement' in money, false);
   assert.equal('KYC_TIERS' in money, false);
   assert.doesNotMatch(read('../qqueue/money-data/src/index.mjs'), /government_id|KYC tiers|KYC vendor/);

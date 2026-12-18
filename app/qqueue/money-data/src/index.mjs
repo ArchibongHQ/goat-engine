@@ -206,8 +206,9 @@ export class RailRegistry {
   }
 }
 
-// Q28: no KYC at all, at any amount. Social logins are enforced
-// instead. There is no KYC tier, vendor or document store to wire.
+// Q28: no KYC at all, at any amount. Sign-in is through Clerk
+// (Google, Apple, Facebook, X, phone, username; password and email
+// codes off). There is no KYC tier, vendor or document store.
 
 // Q29 VAT and tax placeholder. The rate is configuration, not code, and
 // starts unset so invoices fail closed until an accountant confirms the
@@ -591,7 +592,7 @@ export function sliceStatus() {
   return {
     builtLocal: ["Q22 billing audit trail", "Q23 reconciliation diff and poller shell",
       "Q24 refund logic", "Q25 chargeback logic", "Q26 rail registry", "Q27 crypto gate",
-      "Q28 no KYC, social login enforced", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
+      "Q28 no KYC, Clerk sign-in, password and email codes off", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
       "Q32 lifecycle and dunning", "Q33 conversion audit", "Q34 RLS pooling guard",
       "Q35 quota ledger", "Q36 pass edge cases", "Q37 backup policy", "Q38 retention",
       "Q39 erasure plan", "Q40 metrics as code", "Q41 bundle hardening",

@@ -130,7 +130,7 @@ test('resend receipt send carries VAT breakdown and idempotency key', async () =
   assert.equal(calls.length, 1);
 });
 
-test('clerk webhook refuses password-only users, accepts social users', async () => {
+test('clerk webhook refuses password-only users, accepts social, phone and username users', async () => {
   const secret = 'whsec_' + Buffer.from('test-secret').toString('base64');
   const sign = (payload, id) => {
     const ts = String(Math.floor(Date.now() / 1000));
@@ -159,6 +159,17 @@ test('clerk webhook refuses password-only users, accepts social users', async ()
   const applied = await handle({ payload: socialUser, headers: sign(socialUser, 'm2') });
   assert.equal(applied.applied, 'user.created');
   assert.equal(rows.get('u_soc').tier, 'jjc');
+  const phoneUser = JSON.stringify({
+    type: 'user.created',
+    data: {
+      id: 'u_phone', password_enabled: false, external_accounts: [],
+      username: 'phoneuser', phone_numbers: [{ phone_number: '+2348000000000' }],
+      public_metadata: { tier: 'jjc' },
+    },
+  });
+  const phoneApplied = await handle({ payload: phoneUser, headers: sign(phoneUser, 'm3') });
+  assert.equal(phoneApplied.applied, 'user.created');
+  assert.equal(rows.get('u_phone').tier, 'jjc');
 });
 
 test('entitlement grace keeps tier 7 days past expiry, then downgrades', () => {
