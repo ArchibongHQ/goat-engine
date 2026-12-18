@@ -4520,7 +4520,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     # decision) accumulates from the bonus order. Dead-rubber
     # demotion stays a penalty tier the bonus cannot cross.
     _gr = _goals_rich_cfg(cfg)
-    if _gr is not None and ranked:
+    if _gr is not None and ranked and cat["name"] != "three_odds_enhanced":
         _shadow_ranked = _goals_rich.apply_league_cap(
             _goals_rich.shadow_rank(
                 "three_odds", ranked,
@@ -4577,8 +4577,81 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                 lambda: _tier1_accumulate(ranked, build)["legs"],
                 notes, run_dir=run_dir)
             ranked = _shadow_ranked
-    acc = _tier1_accumulate(ranked, build)
+    if cat["name"] == "three_odds_enhanced" and ranked:
+        # Peter 18 Dec 2026: 3.0 Odds Enhanced ships daily beside
+        # live three_odds, booked with code. Same pool and gates,
+        # enhanced A-D ranking and accumulation. Ships short
+        # honestly named when band unreachable, never padded.
+        import three_odds_shadow as _tos_e
+        _eranked = _tos_e.rank_shadow(_tos_e.enrich_pool(
+            ranked, _events_by_id(events),
+            enrichment if isinstance(enrichment, dict) else None))
+        _eacc = _tos_e.accumulate_shadow(_eranked, build)
+        _legs_e = _eacc["legs"]
+        _joint_ch = 1.0
+        _mjoint = 1.0
+        for _l in _legs_e:
+            _joint_ch *= (_l.get("c_hat") or 0) / 100.0
+            _mjoint *= (_l.get("p_market_pct") or 0) / 100.0
+        _failed = []
+        if len(_legs_e) < 3:
+            _failed.append("legs %d below 3" % len(_legs_e))
+        if (_eacc["joint"] or 0) < build.get("joint_floor", 0.25):
+            _failed.append("joint below floor")
+        if (_eacc["product"] or 0) < build.get("product_floor", 1.5):
+            _failed.append("product below floor")
+        acc = {"legs": _legs_e, "product": _eacc["product"],
+               "joint": _eacc["joint"], "joint_c_hat": _joint_ch,
+               "market_joint": _mjoint,
+               "break_even": (1.0 / _eacc["product"]
+                              if _eacc["product"] else None),
+               "book": not _failed, "failed_tests": _failed,
+               "notes": ["3.0 Odds Enhanced: blend rank A-D, "
+                         "band reached %s, ships short %s"
+                         % (_eacc["band_reached"],
+                            _eacc["ships_short"])]}
+        ranked = _eranked
+    else:
+        acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
+    # 18 Dec 2026 (Peter): enhanced-method A-D shadow beside live
+    # three_odds, record-only, never books. Live untouched until
+    # proof bar + Peter approval. Fail-open, loud note.
+    if cat["name"] == "three_odds" and ranked:
+        try:
+            import three_odds_shadow as _tos
+            _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
+            if _run_dir:
+                _base = os.path.basename(os.path.normpath(_run_dir))
+                _date = (_base if len(_base) == 10 and _base[4] == "-"
+                         else None)
+                if _date is None:
+                    from datetime import datetime as _dt2
+                    from zoneinfo import ZoneInfo as _ZI2
+                    _date = _dt2.now(_ZI2("Africa/Lagos")).strftime(
+                        "%Y-%m-%d")
+                _rec = _tos.record_shadow(
+                    _run_dir, _date, ranked, acc["legs"], build=build,
+                    events_by_id=_events_by_id(events),
+                    enrichment=enrichment if isinstance(
+                        enrichment, dict) else None)
+                notes.append(
+                    "three_odds enhanced shadow (A-D, record-only): "
+                    "pool %d, shadow %d leg(s) @%s beside live %d, "
+                    "band reached %s; paired rows in %s; live "
+                    "parameters untouched until proof bar"
+                    % (_rec["pool"], _rec["shadow_legs"],
+                       _rec["product"], _rec["live_legs"],
+                       _rec["band_reached"],
+                       "three_odds_shadow_pending.jsonl"))
+            else:
+                notes.append(
+                    "three_odds enhanced shadow NOT recorded: "
+                    "GOAT_RUN_DIR unset and no run_dir passed")
+        except Exception as _exc:  # noqa: BLE001 record-only
+            notes.append(
+                "three_odds enhanced shadow FAILED to record (%r); "
+                "live slip unaffected" % (_exc,))
     would_be = acc["legs"]
     joint_key = build.get("joint_input", "p_model")
     if acc["joint"] is not None:
