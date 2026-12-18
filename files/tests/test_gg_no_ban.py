@@ -2,8 +2,9 @@
 
 BTTS/GG-No is banned exactly like Under: never select, book or ship.
 Only GG-Yes is whitelisted and competes. A story pick whose best
-expression is GG-No pivots to the dominant team Asian Handicap (then
-the next strongly supported market), with the pivot and the original
+expression is GG-No pivots to the best dominant-team market the
+story supports (Asian Handicap preferred when it is that market,
+Peter 18 Dec 2026 18:45 WAT), with the pivot and the original
 GG-No recorded. Half GG/NG mixed outcomes (Yes/No, No/Yes) are not
 flagged by this ban; that decision is recorded in the run rules.
 """

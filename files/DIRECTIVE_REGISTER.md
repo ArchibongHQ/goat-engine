@@ -185,9 +185,13 @@ updating this file is incomplete.
 BTTS/GG-No is banned exactly like Under: never select, book or ship,
 in every spelling and compound (GG/NG No, BTTS No, Both Teams To
 Score No, Home & No). Only GG-Yes is whitelisted and competes. A
-story pick whose best expression is GG-No pivots to the dominant
-team Asian Handicap, then the next strongly supported market, with
-the pivot and the original GG-No recorded. Half GG/NG mixed outcomes
+story pick whose best expression is GG-No pivots to the best
+dominant-team market the story supports, with the pivot and the
+original GG-No recorded. Asian Handicap is preferred when it is
+that market, not by default (Peter, 18 Dec 2026 18:45 WAT: 60 of 62
+pivots on the shipped 18 Dec board landed non-handicap, 2 landed
+handicap). The same pivot rule covers Under: never Under or GG-No,
+pivot to the best dominant-team market, record the pivot. Half GG/NG mixed outcomes
 (Yes/No, No/Yes) are not flagged by this ban. One shared classifier:
 `market_register.is_gg_no`, used by board_gate, slip_builder,
 merge_main, goat_merge, build_feeling_lucky, verify_board,
