@@ -235,3 +235,10 @@ book_slips_api (drop reason `gg_no_banned`).
   leg_parity.slip_admission_ok and bound_admission_reason,
   enforced at pool admission, backfill, the post-backfill
   gate, both bookers and the shipped audit.
+
+- 18 Dec 2026 (Peter): 3.0 Odds Enhanced ships daily beside live
+  three_odds, booked with code. Same Tier 1 Over 1.5 pool and gates,
+  enhanced A-D method (blend rank, BTTS/FH boosts, swap cap,
+  disagreement demotion). Paired scoring in scorecard. Keep both vs
+  replace decided later on proof bar plus Peter approval. Live
+  three_odds parameters unchanged.
