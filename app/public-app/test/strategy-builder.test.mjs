@@ -160,7 +160,9 @@ test('auth required, bad input refused without charge, page carries the builder'
     const html = await (await fetch(base + '/dashboard')).text()
       + await (await fetch(base + '/app.js')).text();
     assert.match(html, /Strategy builder/);
-    assert.match(html, /strategy-builder/);
+    // The builder route lives in the external script since the CSP split.
+    const script = await (await fetch(base + '/app.js')).text();
+    assert.match(script, /strategy-builder/);
     assert.equal(html.includes('—'), false);
   });
 });

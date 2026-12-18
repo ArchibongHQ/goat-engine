@@ -44,10 +44,10 @@
 <button data-action="splitSlipTool">Split slip</button>
 <pre id="slipToolOut"></pre></div>
 <div class="card"><h3>View a slip or compare odds</h3>
-<p><small>Read a slip back in plain text with kick off times in Nigerian time and each game status. Or put a source slip and a target slip side by side and see which price is better, leg by leg and in total. Legs and odds are as supplied by you and are not verified here. No booking code is minted here. 18+</small></p>
+<p><small>Read a slip back in plain text with kick off times in Nigerian time and each game status. When every leg carries a confidencePct value, the view shows the full slip win chance for the whole slip, interim until calibration is fitted, and warns on a long fragile slip with a shorter trimmed version beside the original. No confidence on a leg means no chance number. Or put a source slip and a target slip side by side and see which price is better, leg by leg and in total. Legs and odds are as supplied by you and are not verified here. No booking code is minted here. 18+</small></p>
 <input id="viewCode" placeholder="Booking code (optional, never invented here)">
 <input id="viewBookmaker" placeholder="Bookmaker, for example SportyBet">
-<textarea id="viewLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1,"kickoff":"2026-12-18T18:00:00Z","status":"scheduled"}]'></textarea>
+<textarea id="viewLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1,"confidencePct":55,"kickoff":"2026-12-18T18:00:00Z","status":"scheduled"}]'></textarea>
 <button data-action="viewSlipTool">View slip</button>
 <textarea id="compareTargetLegs" rows="3" placeholder='Target slip legs as JSON, same games at the other bookmaker prices'></textarea>
 <button data-action="compareOddsTool">Compare odds</button>
