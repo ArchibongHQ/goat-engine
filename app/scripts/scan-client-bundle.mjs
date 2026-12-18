@@ -16,9 +16,34 @@ const PLACEHOLDER_SECRETS = [
   'BACHS_WEBHOOK_SECRET',
 ];
 
+// The exact served set. A scan of fewer bytes than the app serves
+// proves nothing, so a missing, blank, non-text or unknown asset
+// refuses instead of passing clean on a partial bundle (D16).
+export const EXPECTED_ASSETS = [
+  'index.html', 'service-worker.js', 'manifest.webmanifest', 'icon.svg',
+];
+
 export function scanBundle(assets) {
   const problems = [];
+  if (!assets || typeof assets !== 'object') {
+    return { ok: false, problems: ['bundle is not an asset map'], assets: 0 };
+  }
+  for (const name of EXPECTED_ASSETS) {
+    if (!(name in assets)) problems.push(`missing asset: ${name}`);
+  }
   for (const [name, text] of Object.entries(assets)) {
+    if (!EXPECTED_ASSETS.includes(name)) {
+      problems.push(`unknown asset: ${name}`);
+      continue;
+    }
+    if (typeof text !== 'string') {
+      problems.push(`${name}: not text`);
+      continue;
+    }
+    if (!text.trim()) {
+      problems.push(`${name}: empty`);
+      continue;
+    }
     const scan = secretScan(text);
     if (!scan.ok) problems.push(`${name}: secret pattern ${scan.hits.join(',')}`);
     for (const banned of PLACEHOLDER_SECRETS) {
@@ -38,6 +63,10 @@ export function servedBundle() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv.length > 2) {
+    console.error('usage: node scripts/scan-client-bundle.mjs');
+    process.exit(2);
+  }
   const r = scanBundle(servedBundle());
   if (!r.ok) {
     for (const p of r.problems) console.error(`bundle-scan: ${p}`);
