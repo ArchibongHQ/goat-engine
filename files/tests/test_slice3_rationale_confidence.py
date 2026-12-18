@@ -123,7 +123,13 @@ class TestStaleAudit(unittest.TestCase):
         v = sel(pick_changed_from="Over/Under Over 2.5",
                 goal_verifier={"evidence_audit": {
                     "verdict": "WEAKLY_SUPPORTED", "delta_pts": 3.0,
-                    "market": "Over/Under", "outcome": "Over 2.5",
+                    # Bound stamp for the old pick (18 Dec evidence
+                    # binding): exact key differs from the final
+                    # Double Chance pick, so it reads stale.
+                    "audited_market": "Over/Under",
+                    "audited_outcome": "Over 2.5",
+                    "audited_specifier": "total=2.5",
+                    "audited_odds": 2.10,
                     "evidence": "totals Over 2.5 recomputed 52.0%"}})
         coherence_gate.normalise(v)
         rat = coherence_gate.regenerate_rationale(v)
@@ -135,7 +141,12 @@ class TestStaleAudit(unittest.TestCase):
     def test_audit_matching_final_market_printed(self):
         v = sel(goal_verifier={"evidence_audit": {
             "verdict": "SUPPORTED", "delta_pts": 1.5,
-            "market": "Double Chance", "outcome": "Home or Draw",
+            # Bound stamp matching the final pick exactly (18 Dec
+            # evidence binding); an unbound audit now downgrades.
+            "audited_market": "Double Chance",
+            "audited_outcome": "Home or Draw",
+            "audited_specifier": "",
+            "audited_odds": 1.50,
             "evidence": "double chance recomputed 68.5%"}})
         coherence_gate.normalise(v)
         rat = coherence_gate.regenerate_rationale(v)

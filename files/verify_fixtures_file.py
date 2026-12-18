@@ -16,6 +16,7 @@ Exit code 0 only if every check passes.
 """
 
 import argparse
+import importlib.util
 import hashlib
 import html as html_mod
 import json
@@ -103,6 +104,95 @@ def count_stake_leaks(html_text):
     return len(re.findall(r"\bstake\b", cleaned, re.I))
 
 
+def _no_bet_codes():
+    """Reason-code enum from no_bet_codes.py beside this script or
+    in the live files dir. Empty set if unavailable, which makes
+    every NO_BET code fail check 1 instead of passing unchecked."""
+    live = os.path.expanduser(
+        "~/workspace/goals/daily-oracle-report-pipeline/files")
+    for d in (os.path.dirname(os.path.abspath(__file__)), live):
+        path = os.path.join(d, "no_bet_codes.py")
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location(
+                "goat_no_bet_codes_verify", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod.NO_BET_CODES
+    return frozenset()
+
+
+def verdict_list(verdicts):
+    """Verdict rows from verdicts.json in any of its known shapes."""
+    if isinstance(verdicts, dict) and isinstance(
+            verdicts.get("verdicts"), list):
+        return [v for v in verdicts["verdicts"] if isinstance(v, dict)]
+    if isinstance(verdicts, list):
+        return [v for v in verdicts if isinstance(v, dict)]
+    return []
+
+
+def verdict_mismatches(blocks, verdicts):
+    """Problems where HTML sections disagree with the verdicts.
+
+    Section count and ids must equal the verdicts exactly. A
+    NO_BET section must say No bet with a known reason code and
+    must not carry a Selection badge, a placeholder selection or
+    a KEEP self-check. A selection must carry its badge and a
+    real market line.
+    """
+    problems = []
+    rows = verdict_list(verdicts) if not isinstance(
+        verdicts, list) or (verdicts and isinstance(verdicts[0], dict)
+                            and "verdicts" in verdicts[0]) else verdicts
+    rows = [v for v in rows if isinstance(v, dict) and v.get("eventId")]
+    by_id = {v["eventId"]: v for v in rows}
+    block_ids = [eid for eid, _ in blocks]
+    if len(blocks) != len(rows):
+        problems.append("section count %d != verdict count %d"
+                        % (len(blocks), len(rows)))
+    for eid in sorted(set(block_ids) - set(by_id)):
+        problems.append("section with no verdict: %s" % eid)
+    for eid in sorted(set(by_id) - set(block_ids)):
+        problems.append("verdict with no section: %s" % eid)
+    if len(block_ids) != len(set(block_ids)):
+        problems.append("duplicate sections in HTML")
+    codes = _no_bet_codes()
+    for eid, blk in blocks:
+        v = by_id.get(eid)
+        if v is None:
+            continue
+        if v.get("verdict") == "NO_BET" or v.get("status") == "no_selection":
+            code = (v.get("no_bet_reason_code") or v.get("no_bet_bucket")
+                    or v.get("no_bet_root_cause"))
+            if "No bet" not in blk:
+                problems.append("%s: NO_BET not labelled No bet" % eid)
+            if not code:
+                problems.append("%s: NO_BET has no reason code" % eid)
+            elif code not in codes:
+                problems.append("%s: NO_BET code %r not in enum"
+                                % (eid, code))
+            elif code not in blk:
+                problems.append("%s: NO_BET code %s not printed"
+                                % (eid, code))
+            if "badge pick'>Selection" in blk:
+                problems.append("%s: NO_BET carries Selection badge" % eid)
+            if "Selection: ?" in blk:
+                problems.append("%s: NO_BET shows placeholder selection"
+                                % eid)
+            if "Engine self-check: KEEP" in blk:
+                problems.append("%s: NO_BET shows KEEP self-check" % eid)
+        elif v.get("verdict") == "SELECTION":
+            if "badge pick'>Selection" not in blk:
+                problems.append("%s: selection missing Selection badge"
+                                % eid)
+            if "Selection: ?" in blk or not v.get("market"):
+                problems.append("%s: selection has no market" % eid)
+        else:
+            problems.append("%s: unknown verdict value %r"
+                            % (eid, v.get("verdict")))
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
@@ -178,6 +268,19 @@ def main():
     msport = _load_opt("msport_comparison.json") if args.early else load_json(_inp("msport_comparison.json"))
     football_data = _load_opt("football_data.json") if args.early else load_json(_inp("football_data.json"))
 
+    # Sections must equal verdicts (A1): fixtures.json is the wider
+    # acquisition list, so expected sections come from verdicts.
+    _rows = verdict_list(verdicts)
+    _v_ids = {v["eventId"] for v in _rows if v.get("eventId")}
+    _raw_fixture_count = len(fixtures)
+    fixtures = [f for f in fixtures if f.get("eventId") in _v_ids]
+    _seen = {f["eventId"] for f in fixtures}
+    for _v in _rows:
+        if _v.get("eventId") and _v["eventId"] not in _seen:
+            fixtures.append({
+                "eventId": _v["eventId"], "home": _v.get("home"),
+                "away": _v.get("away"), "league": _v.get("league"),
+                "ko": _v.get("kickoff_wat") or _v.get("ko") or ""})
     fx_ids = [f["eventId"] for f in fixtures]
     missing_ids = [i for i in fx_ids if i not in ev_map]
     # Builder renders "Acquisition record unavailable" for a fixture
@@ -207,11 +310,14 @@ def main():
     extra_in_html = [e for e in html_order if e not in set(fx_ids)]
     no_record_blocks = [eid for eid, blk in blocks
                         if "Acquisition record unavailable" in blk]
+    v_problems = verdict_mismatches(blocks, _rows)
     c1 = (len(blocks) == len(fixtures) and not dupes and not missing_in_html
           and not extra_in_html and html_order == expected_order
-          and sorted(no_record_blocks) == sorted(unavailable_ids))
+          and sorted(no_record_blocks) == sorted(unavailable_ids)
+          and not v_problems)
     record(1, "Fixture presence", c1, [
-        "fixtures.json count: %d; <section> blocks in HTML: %d" % (len(fixtures), len(blocks)),
+        "acquisition fixtures: %d; verdicts: %d; <section> blocks in HTML: %d" % (_raw_fixture_count, len(_rows), len(blocks)),
+        "verdict/section mismatches: %s" % (v_problems[:10] or "none"),
         "duplicate eventIds in HTML: %s" % (dupes or "none"),
         "fixture ids missing from HTML: %s" % (missing_in_html or "none"),
         "extra ids in HTML: %s" % (extra_in_html or "none"),
