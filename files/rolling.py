@@ -14,12 +14,16 @@ aggregates them. Rules, per the scorecard plan:
   numbers) when present and recompute hit rate / ROI from the summed
   counts, never by averaging rounded per-day rates. When a day has no
   summary, the overall is recomputed from its picks.
-- mean_clv pools the per-pick log-form CLV (clv_log) over picks that
-  have a usable closing price, the same definition as
-  summary.clv.mean_clv_log. "mean_clv" is reported in PERCENT (the
-  number the board prints, e.g. 0.33 means +0.33%); "mean_clv_log"
-  keeps the log-form value and "mean_clv_pct" repeats the percent.
-  No usable CLV on any included day gives None, never zero.
+- mean_clv is the SportyBet headline tier of clv.clv_record over
+  headline picks as shipped (B37): the same denominator and tier
+  split as the website feed, recomputed from per-pick rows, never
+  pooled across tiers and never read from a cached summary mean.
+  "mean_clv" is reported in PERCENT (the number the board prints,
+  e.g. 0.33 means +0.33%); "mean_clv_log" keeps the log-form value
+  and "mean_clv_pct" repeats the percent. clv_denominator and
+  clv_coverage_pct state the coverage beside the mean; consensus and
+  sharp ride in clv_record, not_available with a null mean when
+  unmeasured. No usable SportyBet close gives None, never zero.
 
 Usage:
   python3 rolling.py --target-date 2026-12-04 [--runs-root .../daily-runs]
@@ -117,29 +121,33 @@ def _load_day_scores(runs_root, day_iso):
     return {"date": day_iso, "overall": overall, "picks": picks}
 
 
+def _headline(picks):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import clv as _clv
+    return _clv.headline_picks(picks)
+
+
+def _clv_record(picks, prefiltered=False):
+    """clv.clv_record over these picks (lazy import: clv pulls the
+    grading stack, which a plain rolling read should not need until
+    CLV is actually asked for)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import clv as _clv
+    return _clv.clv_record(picks, prefiltered=prefiltered)
+
+
 def _mean_clv(picks):
-    """(mean log-form CLV, n usable) over a day's picks, or (None, 0)."""
-    clv_logs = []
-    for p in picks:
-        if not isinstance(p, dict) or _is_labelled(p):
-            continue
-        clv = p.get("clv")
-        if (isinstance(clv, dict) and clv.get("clv") == "available"
-                and clv.get("usable", True)
-                and clv.get("clv_log") is not None):
-            try:
-                clv_logs.append(float(clv["clv_log"]))
-            except (TypeError, ValueError):
-                continue
-    if not clv_logs:
-        return None, 0
-    return sum(clv_logs) / len(clv_logs), len(clv_logs)
+    """(mean log-form SportyBet CLV, n usable) over headline picks,
+    or (None, 0). Tier and denominator per clv.clv_record (B37)."""
+    tier = _clv_record(picks)["sportybet"]
+    return tier["mean_clv_log"], tier["n"]
 
 
 def _day_row(loaded):
     """One per-day row for the rolling table (30-day window)."""
     overall = loaded["overall"]
-    mean_log, n_clv = _mean_clv(loaded["picks"])
+    record = _clv_record(loaded["picks"])
+    mean_log, n_clv = record["sportybet"]["mean_clv_log"], record["sportybet"]["n"]
     return {
         "date": loaded["date"],
         "n_graded": overall.get("n_graded") or 0,
@@ -153,6 +161,9 @@ def _day_row(loaded):
         "mean_clv_log": round(mean_log, 4) if mean_log is not None else None,
         "mean_clv_pct": round(100.0 * mean_log, 2) if mean_log is not None else None,
         "n_clv": n_clv,
+        "clv_denominator": record["denominator"],
+        "clv_coverage_pct": record["sportybet"]["coverage_pct"],
+        "clv_record": record,
     }
 
 
@@ -165,7 +176,11 @@ def _aggregate(days_data, missing):
     profit = sum(d["overall"].get("profit_units") or 0.0 for d in days_data)
     profit = round(profit, 2)
     decided = n_win + n_loss
-    mean_log, n_clv = _mean_clv([p for d in days_data for p in d["picks"]])
+    record = _clv_record(
+        [p for d in days_data for p in _headline(d["picks"])],
+        prefiltered=True)
+    mean_log = record["sportybet"]["mean_clv_log"]
+    n_clv = record["sportybet"]["n"]
     return {
         "days": len(days_data),
         "dates": [d["date"] for d in days_data],
@@ -181,6 +196,9 @@ def _aggregate(days_data, missing):
         "mean_clv_log": round(mean_log, 4) if mean_log is not None else None,
         "mean_clv_pct": round(100.0 * mean_log, 2) if mean_log is not None else None,
         "n_clv": n_clv,
+        "clv_denominator": record["denominator"],
+        "clv_coverage_pct": record["sportybet"]["coverage_pct"],
+        "clv_record": record,
     }
 
 
