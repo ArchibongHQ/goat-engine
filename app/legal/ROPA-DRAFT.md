@@ -6,7 +6,7 @@ verifies every line before live money or live personal data at scale.
 Entity name, registration number and privacy contact are bracketed
 until incorporation and counsel settle them.
 
-Controller: [ENTITY NAME], [RC NUMBER]. Privacy contact: [NAME, EMAIL].
+Controller: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft], [RC NUMBER]. Privacy contact: [NAME, EMAIL].
 We do not claim a Data Protection Officer appointment not made. Counsel
 to confirm NDPA thresholds, audit duties and whether a DPO is required.
 

@@ -2,12 +2,12 @@
 
 > **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
 > Bracketed placeholders are completed from verified records before live money scale.
-> Provider: [COMPANY LEGAL NAME - CAC registration pending, proposed "Games Outcome AI Technologies"] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
+> Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
 
 ## 1. Who controls your data
 
-[CONTROLLER LEGAL NAME/ADDRESS]. Privacy Contact: [NAME/EMAIL]. We do not claim a Data Protection Officer appointment not made.
+[OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft], [REGISTERED ADDRESS]. Privacy Contact: [NAME/EMAIL]. We do not claim a Data Protection Officer appointment not made.
 
 ## 2. What we collect
 
