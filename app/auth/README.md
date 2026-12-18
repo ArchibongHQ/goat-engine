@@ -1,6 +1,8 @@
-# auth: Clerk local stub
+# auth: Clerk
 
-No live Clerk account, keys, or network calls. Local-only foundation:
+Local foundation, plus a live development instance proven through the
+Backend API on 18 Dec 2026 (see the proof section below). No key value
+lives in this repo.
 
 - `principalFromClaims` maps Clerk session claims to `{id, tier, roles}`,
   fail-closed. Tier (`free_trial/jjc/obong_owo/odogwu`, matching `app/db`)
@@ -11,8 +13,9 @@ No live Clerk account, keys, or network calls. Local-only foundation:
   replay window, dedupe by `svix-id`, `user.created/updated/deleted`
   dispatched to an injected store.
 
-Live wiring later: Clerk account + JWKS verification + `CLERK_WEBHOOK_SECRET`
-via Secure Vault. Claims shape unchanged.
+Live wiring still owed: publishable key value in local env,
+`CLERK_WEBHOOK_SECRET` via Secure Vault, and the dashboard settings
+below. Claims shape unchanged.
 
 ## Clerk session verification and Telegram link (16 Dec 2026)
 
@@ -24,11 +27,54 @@ Unconfigured fails closed with zero network. `authReadiness(env)` names
 missing env slots only and states the MFA and passkey plan gate.
 
 Live step, owner with coordinator: set `CLERK_ISSUER_URL` (or the
-publishable key), `CLERK_AUTHORIZED_PARTIES`, and add a Clerk JWT
-template claim mapping public metadata to `publicMetadata`, because
-Clerk default session tokens do not carry it. Then verify one real
-sign-in, one admin MFA sign-in, and one expired token. OTP pause rule
-applies to any browser sign-in during that proof.
+publishable key), `CLERK_AUTHORIZED_PARTIES`, and add the session token
+claim below, because Clerk default session tokens do not carry public
+metadata. Then verify one real sign-in, one admin MFA sign-in, and one
+expired token. OTP pause rule applies to any browser sign-in during
+that proof.
+
+## Live proof and dashboard-only settings (18 Dec 2026)
+
+Proven through the Backend API with the registered secret key, values
+never printed: `GET /v1/users/count` 200, total 0; `GET /v1/instance`
+200, development instance `ins_3NQXmLryys6pn8vxpeQppgSm4zV`, allowed
+origins unset; `GET /v1/jwt_templates` 200, empty list;
+`GET /v1/instance/organization_settings` 200, organizations disabled;
+`GET /v1/oauth_applications` 200, empty. That last list is OAuth apps
+this instance issues to other apps. It says nothing about social
+sign-in providers.
+
+The Backend API exposes none of the settings below, and the instance
+response carries no publishable key. Each one is a dashboard step for
+the owner, or a browser task acting for the owner:
+
+1. Publishable key: Dashboard, API keys, Quick Copy. Put the value in
+   local env only, as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` in
+   `app/apps/web/.env.local` and the app env file. The code side is
+   already wired: `ClerkProvider` and `clerkMiddleware` in
+   `app/apps/web`, env slots in `app/.env.example` and
+   `app/apps/web/.env.example`, and issuer decoding from the
+   publishable key in `src/clerk-session.js`. The publishable key is
+   public by design. The secret key stays in the vault.
+2. Social sign-in: Dashboard, SSO connections (older label: User &
+   Authentication, Social Connections). Add Google and Apple, each
+   enabled for sign-up and sign-in. A development instance uses Clerk
+   shared credentials, so no Google or Apple developer keys are needed
+   yet. Production needs custom credentials for both.
+3. Password and email code off: Dashboard, User & Authentication,
+   Email, phone, username. Turn off password sign-in and email
+   verification code sign-in, so social login is the only route,
+   matching the enforced social login rule in the public app. Keep
+   email address collection on, because social accounts supply it.
+4. Session token claim: Dashboard, Sessions, Customize session token,
+   Edit. Add `{"publicMetadata": "{{user.public_metadata}}"}` and
+   save. This is not a named JWT template. The verifier reads the
+   session token, so the claim belongs there. The empty JWT template
+   list above is expected and needs no template.
+
+After those four steps, read the Frontend API environment endpoint
+derived from the publishable key to prove the enabled providers, then
+run one real Google sign-in in the browser. OTP pause rule applies.
 
 `src/telegram-link.js` issues single-use 10 minute link tokens, hashed
 at rest, one Telegram id per account. The public app wires the same
