@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
 import booking_links  # SportyBet code + load link on delivered boards
+import tomorrow_close  # BG-02 slip trimmer fields (line 340)
 try:
     import slip_eligibility  # Batch B: scoped flags + eligibility report
 except ImportError:
@@ -4473,6 +4474,10 @@ def main(argv=None):
     # bytes and make the checklist's recorded board fingerprint read
     # stale under D3).
     if not args.use_existing_slips:
+        # BG-02 (line 340): stamp full slip win chance and trimmer
+        # fields at slip build, so slips.json matches the shipped
+        # text lines the telegram builder and stamp step print.
+        tomorrow_close.stamp_slips(slips)
         with open(os.path.join(BASE, "slips.json"), "w", encoding="utf-8") as f:
             # NE27: standing-code rows (empty pool, already booked) are a
             # report concern only — the verifier and checklist consume
@@ -4497,7 +4502,7 @@ def main(argv=None):
                        "ranking_flags": slip_builder.ranking_flags(),
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates")}
+                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "

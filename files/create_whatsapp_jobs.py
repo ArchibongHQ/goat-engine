@@ -631,6 +631,23 @@ def write_main_chat_package(run_dir, date_str, corrected,
         + f"\n\nReport: {display_copy(run_dir, date_str, 'report.html', 'Punter Report')}"
         + f"\nAll fixtures: "
           f"{display_copy(run_dir, date_str, f'all_fixtures_{date_str}.html', 'All Fixtures')}\n")
+    # BG-02 (line 340): the main-chat package carries the labelled
+    # full slip win chance and trimmer lines itself, so proof does
+    # not depend on an agent remembering the stamp step. Fail-open:
+    # a BG-02 fault never blocks delivery, and the stamp step in
+    # the pipeline cron remains as the second route.
+    try:
+        import tomorrow_close as _tc_main
+        _slips_doc = load_json(os.path.join(run_dir, "slips.json"))
+        _slips = (_slips_doc.get("slips")
+                  if isinstance(_slips_doc, dict) else _slips_doc)
+        _codes_doc = load_json(os.path.join(run_dir, "codes.json"))
+        _block = _tc_main.bg02_block(
+            _slips or [], _tc_main._coded_slip_names(_codes_doc))
+        if _block:
+            text = text.rstrip() + "\n\n" + _block
+    except Exception:
+        pass
     path = os.path.join(run_dir, "main_chat_board_delivery.txt")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

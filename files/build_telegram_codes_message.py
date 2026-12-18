@@ -49,6 +49,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import booking_links
+import tomorrow_close
 
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
@@ -436,6 +437,24 @@ def build(run_dir, date, old_code_specs=None):
         if isinstance(_s, dict) and _s.get("category") and _s.get("code"):
             codes.setdefault(_s["category"], _s["code"])
             booked_entry_by_cat[_s["category"]] = _s
+    # BG-02 (line 340): labelled full slip win chance on every
+    # coded slip, trim warning where viewSlip maths suggests one,
+    # Trim check on the longest coded slip when none qualifies.
+    _coded_for_bg02 = []
+    for _s in slips_list:
+        if not isinstance(_s, dict) or not _s.get("legs"):
+            continue
+        _code = codes.get(_s.get("name")) or codes.get(
+            _s.get("category"))
+        if isinstance(_code, str) and _code.strip():
+            _coded_for_bg02.append(_s)
+    _bg02_fields = {id(_s): tomorrow_close.bg02_fields(_s)
+                    for _s in _coded_for_bg02}
+    _bg02_any_trim = any(_f.get("trim_warning")
+                         for _f in _bg02_fields.values())
+    _bg02_longest = max(_coded_for_bg02,
+                        key=lambda _s: len(_s.get("legs") or []),
+                        default=None)
     _emitted_codes = set()
     for name in order:
         raw_code = codes.get(name)
@@ -571,6 +590,12 @@ def build(run_dir, date, old_code_specs=None):
         if _short:
             line += " — %s" % _short
         lines.append(line)
+        if slip and id(slip) in _bg02_fields:
+            for _bg_line in tomorrow_close.bg02_lines(
+                    slip, _bg02_fields[id(slip)],
+                    longest_no_trim=(not _bg02_any_trim
+                                     and slip is _bg02_longest)):
+                lines.append("  " + _bg_line)
 
     lines.append("")
     lines.append("Notes")
