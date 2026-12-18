@@ -293,7 +293,7 @@ def _leg_record(v):
     }
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
     ap.add_argument("--out-dir", default=None)
@@ -302,7 +302,7 @@ def main():
                          "(default: now). Use a past time only for a "
                          "dry-run on an old board.")
     ap.add_argument("--dry-run", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
@@ -344,9 +344,21 @@ def main():
         print("FATAL: generation identity conflict, Feeling Lucky "
               "build refused: %s" % exc)
         return 2
-    if board.get("date") != today and not args.dry_run:
-        print(f"WARNING: board date {board.get('date')} != today {today} "
-              f"(run {board.get('run')})")
+    # Stale-board guard: Feeling Lucky books real codes from this
+    # board, so a board dated for another day must never build as
+    # today's slip. Dry runs on old boards stay allowed and labelled
+    # by the caller. The run folder name is the expected date when
+    # it carries one; otherwise today in WAT.
+    from zoneinfo import ZoneInfo
+    run_name = os.path.basename(os.path.normpath(run_dir))
+    expected = run_name if re.fullmatch(r"\d{4}-\d{2}-\d{2}",
+                                        run_name) else datetime.now(
+        ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+    if board.get("date") != expected and not args.dry_run:
+        print(f"REFUSED: board date {board.get('date')} != expected "
+              f"{expected} (run {board.get('run')}); stale board "
+              f"never builds a Feeling Lucky slip", file=sys.stderr)
+        return 1
 
     fingerprint = board_fingerprint(board)
     state = done_guard_state(out_dir, fingerprint)

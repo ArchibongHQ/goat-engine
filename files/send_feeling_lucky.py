@@ -135,7 +135,7 @@ def build_message(slip, code_rec, revised=False):
         "\n".join(lines), "whatsapp", exact_values=exact)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
     ap.add_argument("--out-dir", default=None)
@@ -143,7 +143,7 @@ def main():
     ap.add_argument("--revised", action="store_true",
                     help="REVISED Feeling Lucky superseding this "
                          "morning's (old code never printed)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
@@ -153,6 +153,15 @@ def main():
     with open(os.path.join(run_dir, "feeling_lucky.json"),
               encoding="utf-8") as f:
         slip = json.load(f)
+    # Stale-slip guard: a slip dated for another day must never be
+    # messaged as today's Feeling Lucky. The run folder name is the
+    # expected date when it carries one.
+    run_name = os.path.basename(os.path.normpath(run_dir))
+    if len(run_name) == 10 and run_name[4] == "-" \
+            and slip.get("date") != run_name and not args.dry_run:
+        print(f"REFUSED: slip date {slip.get('date')} != run date "
+              f"{run_name}; stale slip never sends", file=sys.stderr)
+        return 1
     code_rec = None
     code_path = os.path.join(run_dir, "feeling_lucky_code.json")
     if os.path.exists(code_path):
