@@ -200,6 +200,19 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   stored, no bookmaker call, prices labelled as supplied and not
   verified. The home page card runs the tool, in the guest rate
   bucket.
+- Most loaded codes (CP-25): `POST /api/slip/popular` takes
+  popular slips as supplied by the reader, each with its
+  bookmaker, code, load count and legs, and ranks them most
+  loaded first for the morning list. Every slip is labelled an
+  other player slip, not a Defter pick, and the label says
+  popularity is not a sign a slip will win. Each slip carries
+  the CP-23 conversion pack: the supplied source code on its
+  own bookmaker only, no code minted for any target, Betway by
+  link. Load counts are as supplied and not verified, nothing
+  is fetched from a bookmaker list, and the terms check for a
+  fetched list is still owed. Stateless, no account, nothing
+  stored, no bookmaker call. The home page card runs the tool,
+  in the guest rate bucket.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus

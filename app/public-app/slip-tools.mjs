@@ -622,3 +622,112 @@ export function marginTransparency(input = {}) {
       + 'listed bookmakers. Not fetched, not verified here.',
     lines, label: MARGIN_LABEL };
 }
+
+// CP-25 most loaded codes of the day, converted, on supplied
+// slips only. Nothing is fetched from a bookmaker popular list:
+// the terms check for that source is still owed, so the morning
+// list is built from slips and load counts a person supplies,
+// ranked by loads, each one labelled as another player's slip
+// and never a Defter pick. Conversion reuses the CP-23 fan out
+// pack, so no code is minted and Betway stays by link. Nothing
+// is stored and no bookmaker is called.
+export const POPULAR_MAX_SLIPS = 20;
+export const POPULAR_MAX_LOADS = 10_000_000;
+const POPULAR_LABEL = 'Codes, legs, odds and load counts as '
+  + 'supplied, not verified here and not fetched from a '
+  + 'bookmaker list. Popularity is not a sign a slip will win. '
+  + 'These are other players slips, not Defter picks. No '
+  + 'booking code is minted here. Check every leg and price on '
+  + 'the bookmaker before you place. Analysis only. Picks can '
+  + 'lose. 18+';
+const POPULAR_SLIP_LABEL = 'Other player slip, not a Defter pick. '
+  + 'Loads as supplied, not verified.';
+
+export function popularCodes(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, reason: 'slips_required' };
+  }
+  if (Object.keys(input).some((k) => !['date', 'slips'].includes(k))) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  let date = null;
+  if (input.date !== undefined) {
+    const m = typeof input.date === 'string'
+      && input.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const parsed = m && new Date(`${input.date}T00:00:00Z`);
+    if (!m || Number.isNaN(parsed.getTime())
+      || parsed.toISOString().slice(0, 10) !== input.date) {
+      return { ok: false, reason: 'date_invalid' };
+    }
+    date = input.date;
+  }
+  const slipsIn = Array.isArray(input.slips) ? input.slips : [];
+  if (!slipsIn.length) return { ok: false, reason: 'slips_required' };
+  if (slipsIn.length > POPULAR_MAX_SLIPS) {
+    return { ok: false, reason: 'too_many_slips' };
+  }
+  const slips = [];
+  const seenCodes = new Set();
+  for (let i = 0; i < slipsIn.length; i += 1) {
+    const slip = slipsIn[i];
+    if (!slip || typeof slip !== 'object' || Array.isArray(slip)) {
+      return { ok: false, reason: 'slips_required', slipIndex: i };
+    }
+    if (Object.keys(slip).some((k) => !['code', 'bookmaker',
+      'loads', 'legs'].includes(k))) {
+      return { ok: false, reason: 'unknown_slip_fields', slipIndex: i };
+    }
+    if (!Number.isInteger(slip.loads) || slip.loads < 1
+      || slip.loads > POPULAR_MAX_LOADS) {
+      return { ok: false, reason: 'loads_invalid', slipIndex: i };
+    }
+    const bookmaker = typeof slip.bookmaker === 'string'
+      && FANOUT_BOOKMAKERS.find(
+        (name) => name.toLowerCase() === slip.bookmaker.trim().toLowerCase());
+    if (!bookmaker) {
+      return { ok: false, reason: 'unknown_bookmaker', slipIndex: i,
+        bookmaker: typeof slip.bookmaker === 'string'
+          ? slip.bookmaker.trim().slice(0, 40) : null,
+        listed: [...FANOUT_BOOKMAKERS] };
+    }
+    if (typeof slip.code !== 'string' || !slip.code.trim()) {
+      return { ok: false, reason: 'code_required', slipIndex: i };
+    }
+    const codeKey = `${bookmaker.toLowerCase()}|${slip.code.trim().toLowerCase()}`;
+    if (seenCodes.has(codeKey)) {
+      return { ok: false, reason: 'duplicate_code', slipIndex: i };
+    }
+    seenCodes.add(codeKey);
+    const pack = tipsterFanOut({ title: 'Popular slip', bookmaker,
+      code: slip.code, legs: slip.legs });
+    if (!pack.ok) return { ...pack, slipIndex: i };
+    slips.push({ label: POPULAR_SLIP_LABEL,
+      sourceBookmaker: bookmaker, sourceCode: pack.sourceCode,
+      loads: slip.loads, loadsVerified: false,
+      legs: pack.legs, legCount: pack.legCount,
+      totalOdds: pack.totalOdds,
+      conversions: pack.entries.map(({ shareCard, shareCardLines,
+        ...entry }) => entry) });
+  }
+  // Most loaded first. Equal loads keep the order supplied, so
+  // the ranking never invents a tie break the source did not give.
+  slips.sort((a, b) => b.loads - a.loads);
+  slips.forEach((s, i) => { s.rank = i + 1; });
+  const lines = [
+    `Most loaded codes${date ? ` for ${date}` : ''}, as supplied`,
+    ...slips.map((s) => `${s.rank}. ${s.sourceBookmaker} code `
+      + `${s.sourceCode}: ${s.loads.toLocaleString('en-NG')} loads `
+      + `as supplied, ${s.legCount} legs, total odds `
+      + `${s.totalOdds.toFixed(2)}. Other player slip, not a `
+      + 'Defter pick.'),
+    'Load counts are as supplied, not verified and not fetched '
+      + 'from a bookmaker list. Popularity is not a sign a slip '
+      + 'will win.',
+  ];
+  return { ok: true, date, slips, slipCount: slips.length,
+    source: 'Popular slips and load counts as supplied by the '
+      + 'reader. Not fetched from a bookmaker list, not verified '
+      + 'here. The bookmaker terms check for a fetched list is '
+      + 'still owed.',
+    lines, label: POPULAR_LABEL };
+}

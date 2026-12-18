@@ -81,6 +81,12 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <textarea id="marginQuotes" rows="3" placeholder='Quotes as JSON: [{"bookmaker":"SportyBet","outcomes":[{"selection":"Home","odds":2.1},{"selection":"Draw","odds":3.3},{"selection":"Away","odds":3.4}]}]'></textarea>
 <button onclick="marginTool()">Show the margin</button>
 <pre id="marginOut"></pre></div>
+<div class="card"><h3>Most loaded codes today</h3>
+<p><small>Give the popular slips you found, with their load counts, and get them ranked most loaded first with a conversion pack for each. These are other players slips, not our picks. Load counts are as supplied by you, not verified, and nothing is fetched from a bookmaker list or stored. Popularity is not a sign a slip will win. 18+</small></p>
+<input id="popularDate" placeholder="Date, for example 2026-12-18 (optional)">
+<textarea id="popularSlips" rows="3" placeholder='Slips as JSON: [{"bookmaker":"SportyBet","code":"SB-222","loads":9800,"legs":[{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]}]'></textarea>
+<button onclick="popularTool()">Rank the codes</button>
+<pre id="popularOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -380,6 +386,11 @@ async function marginTool(){let quotes;try{quotes=JSON.parse($('marginQuotes').v
 const r=await api('/api/research/margin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:$('marginGame').value,market:$('marginMarket').value,quotes})});
 const b=r.body;
 $('marginOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Every bookmaker must price the same selections, at a listed bookmaker name.')}
+async function popularTool(){let slips;try{slips=JSON.parse($('popularSlips').value)}catch(e){$('popularOut').textContent='Slips must be valid JSON';return}
+const payload={slips};if($('popularDate').value)payload.date=$('popularDate').value;
+const r=await api('/api/slip/popular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+const b=r.body;
+$('popularOut').textContent=b.ok?[...b.lines,'',...b.slips.flatMap(s=>[s.rank+'. '+s.sourceBookmaker+' '+s.sourceCode+' conversions:',...s.conversions.map(e=>'  '+e.bookmaker+': '+e.status+(e.code?' '+e.code:''))]),'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Each slip needs a listed bookmaker, a code, a load count and legs.')}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}
