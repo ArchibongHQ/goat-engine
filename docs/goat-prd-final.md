@@ -74,7 +74,7 @@ Specified with architecture and acceptance tests in docs/implementation-plan-fin
 
 ## Betting-gap features, 6, approved 18 Dec 2026
 
-Approved by Peter on 18 Dec 2026 from bettor pain point research and added to the roadmap and the planned feature releases. These six sit beside the 48 parity items. They do not change the parity count. All six are planned. None is built or live yet. The same six are seeded in the admin milestone releases in the editable milestone shape (id, title, phase, status, notes, owner), so an operator can edit phase, status and notes in admin without a code change. Seed ids match the table below. The beta checklist count is not changed by this record. Whether the checklist total should grow by six is a separate decision, still open.
+Approved by Peter on 18 Dec 2026 from bettor pain point research and added to the roadmap and the planned feature releases. These six sit beside the 48 parity items. They do not change the parity count. All six are planned feature releases. BG-01, BG-02, BG-05 and BG-06 are built locally 18 Dec 2026, BG-03 and BG-04 are still planned, and none is live or proven yet, per the Status column below. The same six are seeded in the admin milestone releases in the editable milestone shape (id, title, phase, status, notes, owner), so an operator can edit phase, status and notes in admin without a code change. Seed ids match the table below. The beta checklist count is not changed by this record. Whether the checklist total should grow by six is a separate decision, still open.
 
 | ID | Seed id | Phase | Requirement | Acceptance test | Status |
 |---|---|---|---|---|---|
@@ -86,6 +86,21 @@ Approved by Peter on 18 Dec 2026 from bettor pain point research and added to th
 | BG-06 | tilt-warning | later, after beta | Tilt warning: a warning when a stake jumps sharply after a loss, with a pause prompt before booking. Waits for real user behaviour to tune the trigger. | AT-BG-06: a stake well above the subscriber usual unit after a settled loss shows the tilt warning and a pause option, and normal stakes show no warning. | built locally 18 Dec 2026 in the public app as a stateless supplied-input check: POST /api/guardrail/tilt-check plus home page card, stake jump and loss chase patterns with a pause prompt, normal stakes show no warning. Subscriber booking flow proof and trigger tuning on real behaviour owed. See docs/GUARDRAILS-BG06-BG01-2026-12-18.md. |
 
 A BG item is done under the same rule as a CP item: its AT-BG acceptance test passes on the live surface a user can open, evidence is dated and linked, and the status word used is proven. Planned in the seed or in this PRD is not built, and built is not proven.
+
+
+## Post-launch milestone: GPT-6.3 Astra engine verifier, approved 18 Dec 2026
+
+Approved 18 Dec 2026, 20:43 to 20:44 WAT. Gemini is the primary model now. The switch to ChatGPT comes later. This milestone is post-launch, phase later in the admin milestone seed (seed id astra-engine-verifier, status planned, editable in admin like the other milestones). It is not a beta line. It does not change the beta checklist count, the 48 parity count or the six betting-gap count. Nothing in this section is built or live yet.
+
+After launch, GPT-6.3 Astra is embedded in the engine verifier. Its job is to read the analysis and the market selection for each fixture before the board reaches users, find errors, and correct a wrong pick before it ships. One example is a selected market priced at 15.00 odds where the fixture story and the claimed confidence do not support that market. That pick is corrected or withheld before users see it, with the reason stated in plain words.
+
+Each correction also proposes a prevention fix, such as a rule, gate or test change, so the same error is caught earlier next time. A proposal is recorded for review. It does not change engine rules by itself.
+
+Every correction writes an audit row: fixture, original pick, corrected pick or No bet, reason, evidence used, model name and version, time in WAT, and the deterministic gate outcome. No correction ships without its audit row.
+
+Deterministic gates and tests decide the final board. The verifier proposes and explains. It never verifies itself, and its own output is checked by the deterministic gates and by tests written apart from the verifier. Where the verifier and a deterministic gate disagree, the gate wins and the disagreement is recorded in the audit row.
+
+Acceptance test AT-ASTRA-01: on a replay set that includes a wrong market selection at 15.00 odds, the verifier flags it before board release, the corrected board carries the fixed pick or No bet with a plain reason, an audit row exists for the correction with the fields above, a prevention fix is proposed and recorded, and the deterministic gates pass on the corrected board without the verifier marking its own work.
 
 ## Launch gates outside parity
 

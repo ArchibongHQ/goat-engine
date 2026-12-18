@@ -264,12 +264,15 @@ const milestoneSeed = () => [
   // Betting-gap features approved 18 Dec 2026. All six are on the roadmap.
   // Phasing: first three at launch, personal records in beta phase 2,
   // bonus calculator and tilt warning after beta.
-  ['bankroll-guardrail', 'Subscriber bankroll guardrail', 'launch', 'planned', 'Unit size, daily loss limit and cool off after a losing run. Approved 18 Dec 2026.'],
-  ['slip-trimmer-warning', 'Slip trimmer warning', 'launch', 'planned', 'Full slip win chance plus a shorter cleaner version before booking. Approved 18 Dec 2026.'],
-  ['best-price-before-booking', 'Best price before booking', 'launch', 'planned', 'Same pick at a better price across bookies, with the break even win rate change shown. Approved 18 Dec 2026.'],
-  ['personal-records', 'Personal records view', 'beta-phase-2', 'planned', 'Profit, return on stakes, best and worst markets, closing line value. Beta phase 2 because it needs subscriber bet history from beta phase 1 first. Approved 18 Dec 2026.'],
-  ['bonus-real-value', 'Bonus real value calculator', 'later', 'planned', 'Real value after wagering rules, minimum odds and stake limits. After beta, tuned on real bonus terms. Approved 18 Dec 2026.'],
-  ['tilt-warning', 'Tilt warning', 'later', 'planned', 'Stake jump warning after a loss. After beta, tuned on real user behaviour. Approved 18 Dec 2026.'],
+  ['bankroll-guardrail', 'Subscriber bankroll guardrail', 'launch', 'planned', 'BG-01. Unit size, daily loss limit and cool off after a losing run. Approved 18 Dec 2026.'],
+  ['slip-trimmer-warning', 'Slip trimmer warning', 'launch', 'planned', 'BG-02. Full slip win chance plus a shorter cleaner version before booking. Approved 18 Dec 2026.'],
+  ['best-price-before-booking', 'Best price before booking', 'launch', 'planned', 'BG-03. Same pick at a better price across bookies, with the break even win rate change shown. Approved 18 Dec 2026.'],
+  ['personal-records', 'Personal records view', 'beta-phase-2', 'planned', 'BG-04. Profit, return on stakes, best and worst markets, closing line value. Beta phase 2 because it needs subscriber bet history from beta phase 1 first. Approved 18 Dec 2026.'],
+  ['bonus-real-value', 'Bonus real value calculator', 'later', 'planned', 'BG-05. Real value after wagering rules, minimum odds and stake limits. After beta, tuned on real bonus terms. Approved 18 Dec 2026.'],
+  ['tilt-warning', 'Tilt warning', 'later', 'planned', 'BG-06. Stake jump warning after a loss. After beta, tuned on real user behaviour. Approved 18 Dec 2026.'],
+  // Post-launch milestone approved 18 Dec 2026, 20:43 to 20:44 WAT.
+  // Not a beta line. Gemini is primary now, ChatGPT switch later.
+  ['astra-engine-verifier', 'GPT-6.3 Astra engine verifier (post-launch)', 'later', 'planned', 'Post-launch. Gemini is primary now, switch to ChatGPT later. Embed GPT-6.3 Astra in the engine verifier to find analysis and market selection errors and correct wrong picks before the board or users see them, for example a selected market at 15.00 odds the story does not support. Every correction writes an audit row and proposes a prevention fix. Deterministic gates and tests decide. The verifier never verifies itself. Approved 18 Dec 2026 WAT.'],
 ].map(([id, title, phase, status, notes]) => ({ id, title, phase, status, notes, owner: 'unassigned-local', seededLocal: true }));
 
 const VENDORS = [

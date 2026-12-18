@@ -98,6 +98,19 @@ Sequence: BG-01, BG-02 and BG-03 at launch, with the board and booking flow they
 
 Build rules for BG items follow the milestone rules below: deterministic code does the maths, no model prices or settles on its own, claims follow proof, and a BG item moves to proven only with dated AT-BG evidence on the live surface. Responsible play wording applies to BG-01 and BG-06 from the first build: warn and pause, never shame, never promise recovery of losses.
 
+
+## Post-launch milestone: GPT-6.3 Astra engine verifier, approved 18 Dec 2026
+
+Recorded 18 Dec 2026, 20:43 to 20:44 WAT, beside the parity and betting-gap milestones. The parity count, the betting-gap count and the beta checklist count do not change. Gemini is the primary model now. The switch to ChatGPT comes later. This work starts after launch, so the admin milestone seed carries it as phase later, status planned, seed id astra-engine-verifier, editable in admin like the other milestones. No build is part of this record.
+
+Sequence: first replay past boards offline and measure how often the verifier flags a real error against how often it flags a sound pick. Next run it in shadow beside the live board, writing audit rows and correction proposals that change nothing users see. Only after that evidence is reviewed does a correction reach the board, and then only through the deterministic gates. A wrong pick, for example a selected market at 15.00 odds that the story and claimed confidence do not support, is corrected or withheld before users see it.
+
+| ID | Seed id | Phase | Depends on | Acceptance |
+|---|---|---|---|---|
+| ASTRA-01 | astra-engine-verifier | later, post-launch | launched board pipeline, audit row store, deterministic gate suite, model access terms and cost check at build time | AT-ASTRA-01 in the PRD |
+
+Build rules for this milestone: every correction writes an audit row with fixture, original pick, corrected pick or No bet, reason, evidence, model name and version, time in WAT and gate outcome. Every correction proposes a prevention fix for review, and no proposal changes engine rules by itself. Deterministic gates and tests decide the final board. The verifier never verifies itself. Tests for the verifier are written apart from the verifier, and a disagreement between the verifier and a deterministic gate is resolved in favour of the gate and recorded.
+
 ## Build rules per milestone
 
 1. Terms and licence check before adapter work on any new bookmaker route. Record the check with date and source.

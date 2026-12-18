@@ -43,6 +43,35 @@ test('milestones: auth gated, seeded deferred items, 360 phases', async () => {
     assert.equal(byId[id].phase, phase, `${id} phase`);
     assert.equal(byId[id].status, 'planned', `${id} status`);
   }
+  // Seed audit gaps closed 18 Dec 2026: exact seed count, BG codes in
+  // notes, live scores day one, and the post-launch Astra milestone.
+  // 17 seeded milestones plus Astra makes 18.
+  assert.equal(r.body.milestones.length, 18, 'seed milestone count');
+  const gapCodes = {
+    'bankroll-guardrail': 'BG-01',
+    'slip-trimmer-warning': 'BG-02',
+    'best-price-before-booking': 'BG-03',
+    'personal-records': 'BG-04',
+    'bonus-real-value': 'BG-05',
+    'tilt-warning': 'BG-06',
+  };
+  for (const [id, code] of Object.entries(gapCodes)) {
+    assert.ok(byId[id].notes.includes(code), `${id} notes carry ${code}`);
+  }
+  assert.ok(byId['live-scores'], 'missing milestone live-scores');
+  assert.equal(byId['live-scores'].phase, 'beta-phase-1', 'live-scores phase');
+  assert.equal(byId['live-scores'].status, 'in-progress', 'live-scores status');
+  assert.match(byId['live-scores'].notes, /day one/i, 'live-scores day one note');
+  assert.doesNotMatch(byId['live-scores'].notes, /deferred/i, 'live-scores not deferred');
+  const astra = byId['astra-engine-verifier'];
+  assert.ok(astra, 'missing milestone astra-engine-verifier');
+  assert.equal(astra.phase, 'later', 'astra phase is post-launch later');
+  assert.equal(astra.status, 'planned', 'astra status');
+  assert.match(astra.notes, /post-launch/i, 'astra post-launch note');
+  assert.match(astra.notes, /15\.00 odds/, 'astra example odds');
+  assert.match(astra.notes, /audit row/i, 'astra audit row note');
+  assert.match(astra.notes, /deterministic gates and tests decide/i, 'astra gates decide note');
+  assert.match(astra.notes, /never verifies itself/i, 'astra never verifies itself note');
 });
 
 test('milestones: operator adds and edits, viewer cannot, audit written', async () => {
