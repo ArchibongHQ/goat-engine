@@ -23,6 +23,7 @@ import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
+import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
 import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
 import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
@@ -122,7 +123,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -162,7 +163,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
     getBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
-    tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } } });
+    tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
+    // Decision 58: live scores by Gemini grounded search. Null when
+    // no helper or key is configured, so tracking stays honestly
+    // unavailable. Tests may inject a provider.
+    liveScoreProvider: liveScoreProvider ?? createLiveScoreProvider({
+      env, now: () => now().getTime(),
+      ...(fetchImpl ? { fetchImpl } : {}) }) });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
