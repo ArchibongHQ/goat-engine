@@ -277,28 +277,34 @@ def curl_json(args, timeout, config_lines=(), connect_timeout=None):
 
 def call_api(url, curl_args, timeout, config_lines=(),
              connect_timeout=None):
-    """One Bot API call with the 429/403/401 rules. Returns result.
+    """One Bot API call with the 404/429/403/401 rules. Returns result.
 
-    A 429 waits the returned retry_after (capped) and retries once. A 403
-    fails at once with a clear message. A 401 fails at once: the token is
-    bad. Any other non-ok reply fails with Telegram's own description.
-    The token-bearing URL is passed to curl only via its stdin config
-    (-K -); it is never in any argv, printed, or logged. curl_args must
-    therefore contain non-secret options only.
+    A 404 retries once inside the same total timeout budget: the
+    request was rejected before the Bot API method ran, so the retry
+    cannot duplicate a send or reply. A second 404 is terminal. A 429
+    waits the returned retry_after (capped) and retries once, also
+    inside the budget. A 403 fails at once with a clear message. A 401
+    fails at once: the token is bad. Any other non-ok reply fails with
+    Telegram's own description. The token-bearing URL is passed to curl
+    only via its stdin config (-K -); it is never in any argv, printed,
+    or logged. curl_args must therefore contain non-secret options only.
     """
     config = [_curl_config_line("url", url)] + list(config_lines)
     wait = None
     started = time.monotonic()
-    for attempt in range(2):
+    retried_404 = False
+    retried_429 = False
+    while True:
         if wait is not None:
             time.sleep(wait)
-        # The timeout is a total budget across the 429 retry, so a
-        # retry can never push a poll past its window deadline.
+            wait = None
+        # The timeout is a total budget across retries, so a retry
+        # can never push a poll past its window deadline.
         remaining = timeout - (time.monotonic() - started)
-        if attempt and remaining < 10:
+        if remaining < 1:
             raise TelegramError(
-                "rate limited (429) with no budget left to retry",
-                kind="rate_limited")
+                "no timeout budget left to retry the Bot API call",
+                kind="transport")
         http_code, payload = curl_json(
             curl_args, remaining, config,
             connect_timeout=connect_timeout)
@@ -306,20 +312,43 @@ def call_api(url, curl_args, timeout, config_lines=(),
             return payload.get("result")
         error_code = payload.get("error_code", http_code)
         description = payload.get("description", "no description")
-        if error_code == 429 and attempt == 0:
+        if error_code == 404 and not retried_404:
+            retried_404 = True
+            print("transient 404 from the Bot API, retrying once "
+                  "inside the timeout budget", file=sys.stderr)
+            continue
+        if error_code == 404:
+            raise TelegramError(
+                "Telegram returned HTTP 404 twice. The credential may "
+                "be invalid or revoked; replace it through Secure "
+                "Vault, never paste a token in chat, then run verify "
+                "again.",
+                http_code=error_code, error_code=error_code,
+                kind="terminal")
+        if error_code == 429 and not retried_429:
+            retried_429 = True
             retry_after = payload.get("parameters", {}).get("retry_after")
             if retry_after is None:
                 retry_after = 5
             wait = min(int(retry_after), MAX_RETRY_WAIT)
+            remaining = timeout - (time.monotonic() - started)
+            if wait + 10 > remaining:
+                raise TelegramError(
+                    "rate limited (429) with no budget left to retry",
+                    kind="rate_limited")
             print("rate limited (429), waiting %ss and retrying once"
                   % wait, file=sys.stderr)
             continue
+        if error_code == 429:
+            raise TelegramError(
+                "rate limited (429) twice; retry the send later",
+                kind="rate_limited")
         if error_code == 401:
             raise TelegramError(
-                "Telegram rejected the token (401 Unauthorized): %s. "
-                "The bot token is invalid or revoked; update "
-                "TELEGRAM_BOT_TOKEN in the project .env and run verify "
-                "again." % description,
+                "Telegram rejected the token (401 Unauthorized). "
+                "The bot token is invalid or revoked; replace it "
+                "through Secure Vault, never paste a token in chat, "
+                "then run verify again.",
                 http_code=error_code, error_code=error_code, kind="terminal")
         if error_code == 403:
             raise TelegramError(
@@ -331,8 +360,6 @@ def call_api(url, curl_args, timeout, config_lines=(),
         raise TelegramError(
             "Telegram returned HTTP %s: %s" % (error_code, description),
             http_code=error_code, error_code=error_code, kind="api_error")
-    raise TelegramError("rate limited (429) twice; retry the send later",
-                        kind="rate_limited")
 
 
 def api_get(method, token_override=None, timeout=None, query=None,
