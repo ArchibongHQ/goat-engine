@@ -47,9 +47,9 @@ Safety (non-negotiable, enforced in code in safety_gates.py):
 
 Polling (Bot API 10.5, core.telegram.org/bots/api#getupdates, read
 1 Dec 2026 — see research_note.md):
-- Long polling: getUpdates with timeout=30 (positive; timeout 0 is
+- Long polling: getUpdates with timeout=20 (positive; timeout 0 is
   short polling, "for testing purposes only"). The client timeout is
-  35 s, longer than the server timeout, so a held request returns
+  55 s, longer than the server timeout, so a held request returns
   normally instead of timing out client-side.
 - offset is the acknowledgement: an update is confirmed as soon as
   getUpdates is called with an offset higher than its update_id, and
@@ -98,12 +98,14 @@ import booking_links
 
 # ---------------------------------------------------------------- constants
 
-POLL_TIMEOUT = 30        # server-side long-poll hold, seconds (Bot API: >0)
+POLL_TIMEOUT = 20        # server-side long-poll hold, seconds (Bot API: >0)
 # Curl timeout: must exceed POLL_TIMEOUT by enough to absorb connection
 # setup through the egress proxy, where TLS alone has been measured at
-# 13.5 s (11 Dec 2026). At 40 the 10 s slack was eaten by slow setups
-# and quiet polls died with curl rc=28. 55 keeps the worst-case window
-# overrun (240 + 55) inside the 300 s cron cadence.
+# 13.5 s (11 Dec 2026) and a tiny request took ~20 s end to end on
+# 18 Dec 2026, when the old 30 s hold plus 25 s slack died with curl
+# rc=28 three windows in a row. Hold 20 with client 55 keeps 35 s of
+# slack and the worst-case window overrun (240 + 55) inside the 300 s
+# cron cadence.
 POLL_CLIENT_TIMEOUT = 55
 POLL_LIMIT = 100         # Bot API max per getUpdates call
 POLL_WINDOW_SECONDS = 240  # bounded window per cron invocation (< 300 s cadence)
@@ -1261,7 +1263,7 @@ def poll_once(transport, ctx):
 
 def poll_window(transport, ctx, window_seconds=POLL_WINDOW_SECONDS,
                 verbose=False):
-    """Bounded long-poll loop: repeated getUpdates(timeout=30) until
+    """Bounded long-poll loop: repeated getUpdates(timeout=20) until
     the window elapses. One cron invocation covers ~window_seconds of
     wall time; the 5-minute cron cadence supervises the next window.
     Returns the merged summary."""

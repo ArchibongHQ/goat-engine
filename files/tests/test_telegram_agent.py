@@ -453,7 +453,12 @@ class TestOffsetHandling(AgentTestCase):
         transport, _ = self._poll_ctx([[]])
         ta.poll_once(transport, self.ctx)
         call = transport.calls[0]
-        self.assertEqual(call["timeout"], 30)      # long polling, not 0
+        self.assertEqual(call["timeout"], 20)      # long polling, not 0
+        # 18 Dec 2026: egress setup measured ~20 s, so the client cap
+        # must keep at least 35 s of slack over the server hold or
+        # quiet polls die with curl rc=28.
+        self.assertGreaterEqual(
+            ta.POLL_CLIENT_TIMEOUT - ta.POLL_TIMEOUT, 35)
         self.assertEqual(call["limit"], 100)
         self.assertEqual(call["offset"], None)     # first poll: no offset
         ta.poll_once(transport, self.ctx)
