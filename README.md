@@ -410,6 +410,14 @@ Sequencing verified 11 Dec 2026.
 - **Next:** fitted calibration at ~30 scored days (8 honest days in the cleaned sample today), replacing the interim band map; corners held-out re-proof of the refit before the corners flag can flip; widening priced-family coverage where the printed not-priced list shows gaps the data can support.
 - **Ongoing:** the Sunday improvement loop: proposed changes kept only when they measurably improve on held-out data; findings filed, fixed and verified as separate passes.
 
+### Planned feature releases: betting-gap features
+
+Approved 18 Dec 2026 from bettor pain point research. All six are planned. None is live yet. The same six are seeded in the admin milestone releases, grouped by phase, so they stay visible until shipped.
+
+- **Launch:** subscriber bankroll guardrail (unit size, daily loss limit, cool off after a losing run); slip trimmer warning (full slip win chance plus a shorter cleaner version before booking); best price before booking (same pick at a better price across bookies, with the break even win rate change shown).
+- **Beta phase 2:** personal records view (profit, return on stakes, best and worst markets, closing line value). It sits in beta phase 2 because it needs subscriber bet history from beta phase 1 first.
+- **Later, after beta:** bonus real value calculator (real value after wagering rules, minimum odds and stake limits); tilt warning (stake jump warning after a loss). Both wait for real user behaviour and real bonus terms to tune them.
+
 ## Legal & Privacy
 
 The code is proprietary (see Licence below). Data from a Nigerian bookmaker, Sportradar, BetExplorer, OddsPapi and football-data.co.uk is used to analyse fixtures; it is not republished. This is an analysis tool, not betting advice: nothing in this repo tells anyone to place a bet, and the pipeline itself never places one.

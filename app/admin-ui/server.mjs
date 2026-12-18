@@ -187,6 +187,15 @@ const milestoneSeed = () => [
   ['conversion-expansion', 'Conversion expansion toward 19 then 61 bookmakers', 'later', 'planned', 'Proven wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven until routes tested.'],
   ['crypto', 'Crypto payments Phase 2b', 'later', 'planned', 'After NGN rail proves. Written vendor terms first.'],
   ['basketball', 'Basketball', 'later', 'planned', 'Only after football closing-line value positive 30 scored days.'],
+  // Betting-gap features approved 18 Dec 2026. All six are on the roadmap.
+  // Phasing: first three at launch, personal records in beta phase 2,
+  // bonus calculator and tilt warning after beta.
+  ['bankroll-guardrail', 'Subscriber bankroll guardrail', 'launch', 'planned', 'Unit size, daily loss limit and cool off after a losing run. Approved 18 Dec 2026.'],
+  ['slip-trimmer-warning', 'Slip trimmer warning', 'launch', 'planned', 'Full slip win chance plus a shorter cleaner version before booking. Approved 18 Dec 2026.'],
+  ['best-price-before-booking', 'Best price before booking', 'launch', 'planned', 'Same pick at a better price across bookies, with the break even win rate change shown. Approved 18 Dec 2026.'],
+  ['personal-records', 'Personal records view', 'beta-phase-2', 'planned', 'Profit, return on stakes, best and worst markets, closing line value. Beta phase 2 because it needs subscriber bet history from beta phase 1 first. Approved 18 Dec 2026.'],
+  ['bonus-real-value', 'Bonus real value calculator', 'later', 'planned', 'Real value after wagering rules, minimum odds and stake limits. After beta, tuned on real bonus terms. Approved 18 Dec 2026.'],
+  ['tilt-warning', 'Tilt warning', 'later', 'planned', 'Stake jump warning after a loss. After beta, tuned on real user behaviour. Approved 18 Dec 2026.'],
 ].map(([id, title, phase, status, notes]) => ({ id, title, phase, status, notes, owner: 'unassigned-local', seededLocal: true }));
 
 const VENDORS = [
