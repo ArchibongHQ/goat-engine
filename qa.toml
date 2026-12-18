@@ -230,6 +230,9 @@ paths = [
   # Lifecycle alerts B53 (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per the rule above.
   "docs/LIFECYCLE-ALERTS-B53-2026-12-18.md",
+  # Persistence adapter B60 (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per the rule above.
+  "docs/PERSISTENCE-ADAPTER-B60-2026-12-18.md",
   # Ledger bounds CP-12 and CP-18 (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per the rule above.
   "docs/LEDGER-BOUNDS-CP12-CP18-2026-12-18.md",
