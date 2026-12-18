@@ -31,12 +31,20 @@ class CalibrationWebsiteFeedTest(unittest.TestCase):
     def test_interim_feed(self):
         with tempfile.TemporaryDirectory() as d:
             _day(d, [
-                {"confidence": 70.0, "in_slip": True, "grade": {"outcome": "W"}},
-                {"confidence": 50.0, "in_slip": True, "grade": {"outcome": "W"}},
+                {"confidence": 70.0, "in_slip": True, "grade": {"outcome": "W"},
+                 "clv": {"clv": "available", "usable": True, "clv_log": 0.02,
+                         "closing_source_tier": "sportybet"}},
+                {"confidence": 50.0, "in_slip": True, "grade": {"outcome": "W"},
+                 "clv": {"clv": "not_available"}},
                 {"confidence": 80.0, "grade": {"outcome": "L"}},
-                # Board-only labelled pick and a push: neither counts.
+                # Board-only labelled pick and a push: neither counts
+                # toward claimed confidence; the push is a headline
+                # pick, so it stays in the CLV denominator (1 of 4).
                 {"confidence": 10.0, "in_slip": False, "grade": {"outcome": "W"}},
-                {"confidence": 10.0, "in_slip": True, "grade": {"outcome": "P"}},
+                {"confidence": 10.0, "in_slip": True, "grade": {"outcome": "P"},
+                 "clv": {"clv": "not_available"}},
+                {"in_slip": True, "grade": {"outcome": "no_result"},
+                 "clv": {"clv": "not_available"}},
             ])
             feed = f.build(d)
             self.assertEqual(feed["scored_days"], 1)
