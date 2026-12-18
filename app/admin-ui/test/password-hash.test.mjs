@@ -92,3 +92,48 @@ test('absurd scrypt parameters fail closed at boot, not at first login', () => {
     );
   }
 });
+
+test('pbkdf2 hash import: browser-made hash boots, login works, setup locked', async () => {
+  const { pbkdf2Sync, randomBytes } = await import('node:crypto');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const salt = randomBytes(16);
+  const hash = pbkdf2Sync(PASSWORD, salt, 600000, 32, 'sha256');
+  const line = ['pbkdf2', 600000, salt.toString('base64'), hash.toString('base64')].join('$');
+  const dir = mkdtempSync(join(tmpdir(), 'goat-admin-pbkdf2-'));
+  writeFileSync(join(dir, 'admin-password-hash'), line + '\n', { mode: 0o600 });
+  const s = createApp({ env: { GOAT_ADMIN_STATE_DIR: dir } });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${s.address().port}`;
+    assert.equal((await fetch(`${base}/api/milestones`)).status, 401);
+    const setup = await fetch(`${base}/api/auth/setup`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'another-long-passphrase', confirm: 'another-long-passphrase' }),
+    });
+    assert.equal(setup.status, 409);
+    const ok = await fetch(`${base}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+    });
+    assert.equal(ok.status, 200);
+    const bad = await fetch(`${base}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'wrong-passphrase' }),
+    });
+    assert.equal(bad.status, 401);
+  } finally { s.close(); }
+});
+
+test('weak or absurd pbkdf2 parameters fail closed at boot', () => {
+  const salt = Buffer.alloc(16, 1).toString('base64');
+  const hash = Buffer.alloc(32, 2).toString('base64');
+  for (const iters of ['1', '99999', '999999999', 'abc']) {
+    assert.throws(
+      () => createApp({ env: { ADMIN_UI_LOCAL_PASSWORD_HASH: `pbkdf2$${iters}$${salt}$${hash}` } }),
+      /malformed/,
+      iters,
+    );
+  }
+});

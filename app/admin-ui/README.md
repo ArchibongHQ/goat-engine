@@ -41,6 +41,17 @@ read-only status check needs no password:
 node app/admin-ui/scripts/restart-local-admin.mjs --check
 ```
 
+Hash import route, for when the operator cannot reach this machine at all:
+open `tools/admin-hash-generator.html` on the operator's own device. It
+runs only in that browser, makes no network calls and saves nothing. The
+operator types a passphrase of at least 20 characters twice, the page
+derives a PBKDF2 hash (600,000 rounds, SHA-256, WebCrypto) on that device,
+and only the hash line travels back. Write that one line to the state-dir
+hash file at mode 0600 and restart. Setup then stays locked, anonymous
+routes stay 401, and the password itself has never left the operator's
+device. The hash in transit is the residual risk, so the passphrase must
+be long; the server refuses PBKDF2 hashes under 100,000 rounds.
+
 Off-port proof, no operator credential needed: boots the real admin on an
 ephemeral loopback port with a throwaway in-process password (hash only
 reaches the app, nothing printed), then checks anonymous heartbeat and
