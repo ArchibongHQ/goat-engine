@@ -30,13 +30,20 @@ export const HOST_SPEC = {
 
 export function validateHostSpec(spec = HOST_SPEC) {
   const errors = [];
+  if (!spec || typeof spec !== "object") return { ok: false, errors: ["host spec missing"] };
   if (!spec.id) errors.push("id missing");
-  if (!(spec.vcpu >= 1)) errors.push("vcpu must be at least 1");
-  if (!(spec.ramGb >= 2)) errors.push("ramGb must be at least 2");
-  if (!(spec.diskGb >= 20)) errors.push("diskGb must be at least 20");
+  // Sizes must be real numbers: a string "99" coerces past a bare >=
+  // check and would size a host on a typo.
+  if (!(typeof spec.vcpu === "number" && spec.vcpu >= 1)) errors.push("vcpu must be at least 1");
+  if (!(typeof spec.ramGb === "number" && spec.ramGb >= 2)) errors.push("ramGb must be at least 2");
+  if (!(typeof spec.diskGb === "number" && spec.diskGb >= 20)) errors.push("diskGb must be at least 20");
   if (spec.timezone !== "Africa/Lagos") errors.push("timezone must be Africa/Lagos (WAT)");
-  if (spec.inboundPorts.length !== 0) errors.push("inbound ports must stay closed; use the tunnel (Q66)");
-  if (!/^\d+\.x$/.test(spec.node)) errors.push("node must pin a major line like 22.x");
+  if (!Array.isArray(spec.inboundPorts) || spec.inboundPorts.length !== 0) {
+    errors.push("inbound ports must stay closed; use the tunnel (Q66)");
+  }
+  if (typeof spec.node !== "string" || !/^\d+\.x$/.test(spec.node)) {
+    errors.push("node must pin a major line like 22.x");
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -50,10 +57,17 @@ export const CI_IMAGES = [
 export function validateCiImages(images = CI_IMAGES) {
   const errors = [];
   const placeholders = [];
+  // An empty list proves nothing: no pinned image, no pass.
+  if (!Array.isArray(images) || images.length === 0) {
+    return { ok: false, errors: ["no CI images pinned"], placeholders };
+  }
   for (const img of images) {
-    if (!/^sha256:[0-9a-f]{64}$/.test(img.digest)) errors.push(`${img.name}: digest must be sha256 plus 64 hex chars`);
-    if (/:latest$/.test(img.image)) errors.push(`${img.name}: floating latest tag banned`);
-    if (img.digest === `sha256:${"0".repeat(64)}`) placeholders.push(img.name);
+    const name = img?.name || "(unnamed)";
+    if (!img?.name) errors.push("CI image name missing");
+    if (typeof img?.image !== "string" || !img.image) errors.push(`${name}: image missing`);
+    if (!/^sha256:[0-9a-f]{64}$/.test(img?.digest ?? "")) errors.push(`${name}: digest must be sha256 plus 64 hex chars`);
+    if (typeof img?.image === "string" && /:latest$/.test(img.image)) errors.push(`${name}: floating latest tag banned`);
+    if (img?.digest === `sha256:${"0".repeat(64)}`) placeholders.push(name);
   }
   return { ok: errors.length === 0, errors, placeholders };
 }
@@ -95,6 +109,11 @@ export function previewName(branch) {
 }
 
 export function previewExpired(createdAtIso, nowIso, ttlHours = PREVIEW_POLICY.ttlHours) {
+  // A NaN TTL compares false against every age, so the preview would
+  // never expire. Refuse it instead of keeping the preview alive.
+  if (!Number.isFinite(ttlHours) || ttlHours <= 0) {
+    throw new Error("ttlHours must be a finite number above 0");
+  }
   const ageMs = Date.parse(nowIso) - Date.parse(createdAtIso);
   if (Number.isNaN(ageMs)) throw new Error("bad timestamp");
   return ageMs >= ttlHours * 3600_000;
@@ -119,7 +138,11 @@ export const SUPPLY_CHAIN_GATES = [
 ];
 
 export function checkSupplyChain(evidence) {
-  const missing = SUPPLY_CHAIN_GATES.filter((g) => g.required && !evidence[g.id]).map((g) => g.id);
+  // Only a true boolean is evidence. The string "false" is truthy and
+  // must not pass a gate it says failed.
+  const missing = SUPPLY_CHAIN_GATES
+    .filter((g) => g.required && evidence?.[g.id] !== true)
+    .map((g) => g.id);
   return { ok: missing.length === 0, missing };
 }
 
@@ -141,8 +164,15 @@ export const EDGE_CHECKLIST = [
 ].map((id) => ({ id, owner: PLACEHOLDER, state: "todo" }));
 
 export function checkEdgeChecklist(items = EDGE_CHECKLIST) {
-  const open = items.filter((i) => i.state !== "done").map((i) => i.id);
-  const unowned = items.filter((i) => !i.owner || i.owner === PLACEHOLDER).map((i) => i.id);
+  const list = Array.isArray(items) ? items : [];
+  // Every required item must be present. An empty or trimmed list
+  // used to read as fully done, which waves the beta gate through.
+  const present = new Set(list.map((i) => i?.id));
+  const missing = EDGE_CHECKLIST.map((i) => i.id).filter((id) => !present.has(id));
+  const open = [...missing, ...list.filter((i) => i?.state !== "done").map((i) => i?.id ?? "(unnamed)")];
+  const unowned = list
+    .filter((i) => !i?.owner || i.owner === PLACEHOLDER)
+    .map((i) => i?.id ?? "(unnamed)");
   return { ok: open.length === 0 && unowned.length === 0, open, unowned };
 }
 
@@ -164,9 +194,18 @@ export function betaBlockers() {
 // Rollback is the previous digest. Host never builds.
 export function validateRelease(release) {
   const errors = [];
-  if (!/^sha256:[0-9a-f]{64}$/.test(release?.digest ?? "")) errors.push("release digest missing or malformed");
+  const zero = `sha256:${"0".repeat(64)}`;
+  if (!/^sha256:[0-9a-f]{64}$/.test(release?.digest ?? "") || release?.digest === zero) {
+    errors.push("release digest missing, malformed or still the placeholder");
+  }
   if (release?.builtOn !== "ci") errors.push("image must be built on CI, never on the host");
-  if (!release?.previousDigest) errors.push("previous digest required for rollback");
-  if (release?.digest === release?.previousDigest) errors.push("digest must differ from previous digest");
+  // The rollback target must be a real digest too. Rolling back to a
+  // garbage string fails at the worst moment, mid-incident.
+  if (!/^sha256:[0-9a-f]{64}$/.test(release?.previousDigest ?? "") || release?.previousDigest === zero) {
+    errors.push("previous digest required for rollback, as a real sha256 digest");
+  }
+  if (release?.digest && release.digest === release?.previousDigest) {
+    errors.push("digest must differ from previous digest");
+  }
   return { ok: errors.length === 0, errors, rollbackTo: release?.previousDigest ?? null };
 }

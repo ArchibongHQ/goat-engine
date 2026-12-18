@@ -164,5 +164,8 @@ paths = [
   # patterns at landing, joins the scan per expansion rule.
   "docs/LIVE-TRACKING-ALERTS-CP11-2026-12-18.md",
   "docs/SLIP-PHOTO-CP14-2026-12-18.md",
+  # Spec fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/SPEC-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []
