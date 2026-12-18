@@ -380,8 +380,13 @@ class TestRetryCron(unittest.TestCase):
         with open(path) as f:
             text = f.read()
         frontmatter = text.split("---", 2)[1]
-        # Disabled until the PR merges and the live copies sync.
-        self.assertIn("\nenabled: false\n", frontmatter)
+        # Disabled in the repo until merge and live sync; enabled
+        # in the live goal tree once synced (GOAL.md marks live).
+        # Asserting false in live would kill the retry queue.
+        if os.path.exists(os.path.join(REPO_DIR, "GOAL.md")):
+            self.assertIn("\nenabled: true\n", frontmatter)
+        else:
+            self.assertIn("\nenabled: false\n", frontmatter)
         self.assertIn("id: goat-closing-retry-t10", frontmatter)
         # Offset from T-20 (xx:x2:40) and T-30 (xx:x0:10 / xx:x5:10).
         self.assertIn("at: 2026-12-17T12:03:55", frontmatter)
