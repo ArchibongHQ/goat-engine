@@ -195,6 +195,17 @@ def _preflight_failure_items(run_dir, run_date):
         path = os.path.join(run_dir, name)
         if not os.path.isfile(path):
             continue
+        # Stale evidence guard (18 Dec 2026): a withheld record was
+        # generated from a preflight log written the previous
+        # evening, naming drifts already fixed. A log whose WAT
+        # date is not the run date is history, never current gate
+        # evidence. Skip it and keep looking for a fresh log.
+        from zoneinfo import ZoneInfo
+        log_date = datetime.fromtimestamp(
+            os.path.getmtime(path),
+            ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
+        if log_date != str(run_date):
+            continue
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
         failing, current = [], None
