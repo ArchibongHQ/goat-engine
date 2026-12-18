@@ -40,6 +40,7 @@ Usage:
         [--out-dir <dir>] [--dry-run]
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -72,6 +73,53 @@ def _phase7_off():
     fn = getattr(_gs, "phase7_objective", None) \
         if _gs is not None else None
     return not (fn and fn())
+
+LEGACY_FINGERPRINT = "legacy-unfingerprinted"
+
+
+def board_fingerprint(board):
+    """Identity of the board a slip was built from (18 Dec 2026).
+
+    Hash of date, run and each verdict's fixture, verdict, market,
+    outcome and specifier. Odds and rationale are left out: a price
+    move is not a new board, a changed selection is."""
+    rows = []
+    for v in board.get("verdicts") or []:
+        fixture = v.get("eventId") or "|".join(
+            str(v.get(k) or "") for k in ("home", "away", "kickoff_wat"))
+        rows.append([fixture, v.get("verdict"), v.get("market"),
+                     v.get("outcome"), v.get("specifier")])
+    payload = {"date": board.get("date"), "run": board.get("run"),
+               "verdicts": rows}
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _existing_slip(out_dir):
+    try:
+        with open(os.path.join(out_dir, "feeling_lucky.json"),
+                  encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def done_guard_state(out_dir, fingerprint):
+    """fresh / done / stale for the Feeling Lucky done-guard.
+
+    Done means a message was already sent for THIS board
+    fingerprint. A message from a replaced board, or a legacy
+    slip with no fingerprint, is stale: rebuild is allowed and
+    the new slip records what it supersedes."""
+    if not os.path.exists(os.path.join(
+            out_dir, "feeling_lucky_message.txt")):
+        return "fresh"
+    existing = _existing_slip(out_dir) or {}
+    if existing.get("board_fingerprint") == fingerprint:
+        return "done"
+    return "stale"
+
 
 EDGE_MIN = 5.0
 CONF_MIN = 65
@@ -251,6 +299,18 @@ def main():
         print(f"WARNING: board date {board.get('date')} != today {today} "
               f"(run {board.get('run')})")
 
+    fingerprint = board_fingerprint(board)
+    state = done_guard_state(out_dir, fingerprint)
+    if state == "done" and not args.dry_run:
+        print("feeling_lucky: already built and sent for this "
+              "board fingerprint; done, nothing rebuilt")
+        return 0
+    existing = _existing_slip(out_dir) or {}
+    supersedes = None
+    if state == "stale":
+        supersedes = existing.get("board_fingerprint") \
+            or LEGACY_FINGERPRINT
+
     cfg_path = os.path.join(run_dir, "slips_config.json")
     if not os.path.exists(cfg_path):
         cfg_path = os.path.expanduser(
@@ -265,6 +325,9 @@ def main():
 
     out = {
         "date": board.get("date"),
+        "board_fingerprint": fingerprint,
+        "supersedes_board_fingerprint": supersedes,
+        "revised": supersedes is not None,
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
         "as_of_utc": as_of.isoformat(),
         "run_dir": run_dir,

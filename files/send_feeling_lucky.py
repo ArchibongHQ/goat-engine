@@ -58,6 +58,12 @@ def _fmt_date(date_str):
         return date_str or ""
 
 
+def resolve_revised(slip, flag):
+    """REVISED label when --revised is passed or the slip itself
+    is stamped revised by the builder (changed board)."""
+    return bool(flag or slip.get("revised"))
+
+
 def build_message(slip, code_rec, revised=False):
     date_label = _fmt_date(slip.get("date"))
     if revised:
@@ -137,7 +143,8 @@ def main():
         with open(code_path, encoding="utf-8") as f:
             code_rec = json.load(f)
 
-    msg = build_message(slip, code_rec, revised=args.revised)
+    msg = build_message(slip, code_rec,
+                        revised=resolve_revised(slip, args.revised))
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "feeling_lucky_message.txt")
     tmp = out_path + ".tmp"

@@ -22,7 +22,9 @@ Rules (same as the main slips, plan §4):
   recorded — no silent failure, no silent skip.
 - Journal: the code is journaled to feeling_lucky_journal.json
   IMMEDIATELY after its E3 success (atomic write). On start, a slip
-  that already has a journaled code is skipped unless --force. A
+  that already has a journaled code for the same board
+  fingerprint is skipped unless --force; a changed board books
+  a revised slip and archives the old entry as superseded. A
   corrupt booking journal ABORTS the run — it is never treated as
   empty. A re-run never mints a duplicate code.
 - Never create a code with zero legs.
@@ -80,6 +82,47 @@ def _load_journal(path):
     return bms.load_journal(path)
 
 
+def journal_decision(entry, slip, force=False):
+    """book / skip / book_superseding (18 Dec 2026).
+
+    A journaled code blocks re-booking only for the same board
+    fingerprint. A changed board books a revised slip and the
+    old entry is archived as superseded. A legacy entry with no
+    fingerprint still blocks unless the slip records that it
+    supersedes a board, so an unchanged board can never mint a
+    duplicate."""
+    if entry is None or force:
+        return "book"
+    entry_fp = entry.get("board_fingerprint")
+    slip_fp = slip.get("board_fingerprint")
+    if entry_fp and slip_fp and entry_fp == slip_fp:
+        return "skip"
+    if slip.get("supersedes_board_fingerprint") and \
+            entry_fp != slip_fp:
+        return "book_superseding"
+    return "skip"
+
+
+def skip_message(entry):
+    """Skip line with no booking code in it: codes go to
+    WhatsApp only, never to logs or chat."""
+    return (f"SKIPPED: already journaled for this board "
+            f"({entry.get('booked')} legs, total "
+            f"{entry.get('totalOdds')}); not re-booked")
+
+
+def archive_superseded(journal, new_fingerprint):
+    """Move the current entry into journal['superseded']."""
+    old = journal.get("slips", {}).get(SLIP_NAME)
+    if not old:
+        return
+    journal.setdefault("superseded", []).append({
+        **old,
+        "superseded_at_utc": datetime.now(timezone.utc).isoformat(),
+        "superseded_by_board_fingerprint": new_fingerprint,
+    })
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
@@ -105,11 +148,10 @@ def main():
         return 0
 
     journal = _load_journal(journal_path)
-    if SLIP_NAME in journal.get("slips", {}) and not args.force:
-        j = journal["slips"][SLIP_NAME]
-        print(f"SKIPPED: already journaled code {j['code']} "
-              f"({j.get('booked')} legs, total {j.get('totalOdds')}) — "
-              f"not re-booked")
+    decision = journal_decision(
+        journal.get("slips", {}).get(SLIP_NAME), slip, args.force)
+    if decision == "skip":
+        print(skip_message(journal["slips"][SLIP_NAME]))
         return 0
 
     event_cache = {}
@@ -167,8 +209,14 @@ def main():
     for s in sels:
         total *= s["odds"]
     total = round(total, 2)
+    if decision != "skip":
+        # Changed board, or a forced re-book: keep the old entry.
+        archive_superseded(journal, slip.get("board_fingerprint"))
     journal["slips"][SLIP_NAME] = {
         "code": code_info["code"],
+        "board_fingerprint": slip.get("board_fingerprint"),
+        "supersedes_board_fingerprint":
+            slip.get("supersedes_board_fingerprint"),
         "loadUrl": code_info["loadUrl"],
         "booked": len(sels),
         "totalOdds": total,
@@ -177,6 +225,10 @@ def main():
     bms.atomic_write_json(journal_path, journal)
     record = {
         "date": slip.get("date"),
+        "board_fingerprint": slip.get("board_fingerprint"),
+        "supersedes_board_fingerprint":
+            slip.get("supersedes_board_fingerprint"),
+        "revised": bool(slip.get("revised")),
         "code": code_info["code"],
         "loadUrl": code_info["loadUrl"],
         "requested": len(legs),
@@ -194,8 +246,9 @@ def main():
     }
     os.makedirs(out_dir, exist_ok=True)
     bms.atomic_write_json(code_path, record)
-    print(f"Feeling Lucky: {code_info['code']} {len(sels)}/{len(legs)} "
-          f"legs total {total} (ticket {code_info.get('ticket_legs')})")
+    print(f"Feeling Lucky: booked {len(sels)}/{len(legs)} "
+          f"legs total {total} (ticket {code_info.get('ticket_legs')}); "
+          f"code goes to WhatsApp only")
     print(f"wrote {code_path} and journaled {journal_path}")
     return 0
 
