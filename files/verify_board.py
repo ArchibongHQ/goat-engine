@@ -218,8 +218,9 @@ RETIRED_SLIP_CATEGORIES = (
     "40best", "goals", "matchresult", "handicapdnb", "btts", "halves",
     "teamgoals", "corners", "cardsstats", "morning", "afternoon",
     "night", "highoddsacca",
-    # Retired 17 Dec 2026 by the strategy slips set.
-    "3odds", "top5", "100odds", "1000odds", "20000odds",
+    # Retired 17 Dec 2026 by the strategy slips set. "3odds"
+    # was restored 18 Dec 2026, so it is approved, not retired.
+    "top5", "100odds", "1000odds", "20000odds",
     "defensible10", "matchresult10",
 )
 SLIP_LEG_CAP = 50           # plan rule: 50-leg ceiling per slip
