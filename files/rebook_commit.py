@@ -71,17 +71,125 @@ def _codes_booking_mismatches(run_dir, date):
     if not (os.path.exists(codes_path) and os.path.exists(booking_path)):
         return []
     try:
-        codes = _load(codes_path).get("codes") or {}
+        codes_doc = _load(codes_path)
+        codes = codes_doc.get("codes") or {}
         slips = _load(booking_path).get("slips") or {}
     except (OSError, ValueError, AttributeError):
         return []
+    # The booking key is the builder name ("Corners 10 (4 legs)")
+    # while codes.json is keyed by the booked title ("Corners
+    # 10"); matching on the key alone missed that drift entirely
+    # (18 Dec 2026). Match by title, display name and category.
+    by_category = {}
+    for item in codes_doc.get("slips") or []:
+        if isinstance(item, dict) and item.get("category"):
+            by_category[item["category"]] = item.get("code")
     out = []
     for name, entry in slips.items():
-        code = codes.get(name)
-        booked = (entry or {}).get("code")
+        entry = entry or {}
+        code = None
+        for key in (name, entry.get("title"),
+                    entry.get("display_name")):
+            if key and codes.get(key):
+                code = codes[key]
+                break
+        if not code and entry.get("category"):
+            code = by_category.get(entry["category"])
+        booked = entry.get("code")
         if code and booked and code != booked:
-            out.append((name, code, booked))
+            out.append((entry.get("title")
+                        or entry.get("display_name") or name,
+                        code, booked))
     return out
+
+
+def _exact_legs_by_category(run_dir):
+    for path in (os.path.join(run_dir, "slips_config.json"),
+                 os.path.join(HERE, "slips_config.json")):
+        try:
+            cfg = _load(path)
+        except (OSError, ValueError, AttributeError):
+            continue
+        out = {}
+        for cat in cfg.get("categories") or []:
+            exact = (cat.get("build") or {}).get("exact_legs")
+            if isinstance(exact, int) and exact > 0:
+                out[cat.get("name")] = exact
+        return out
+    return {}
+
+
+def _booking_integrity_problems(run_dir, date):
+    """Booked truth checks on the booking record itself.
+
+    Achieved odds must recompute from booked legs only, booked
+    must equal the booked leg count, a short slip must carry an
+    explicit shortfall, the dropped-leg ledger must match the
+    unmatched records, and exact-leg categories (Steady 2 = 2)
+    must book exactly that many legs."""
+    if not date:
+        return []
+    path = os.path.join(run_dir, "booking_%s.json" % date)
+    if not os.path.exists(path):
+        return []
+    try:
+        slips = _load(path).get("slips") or {}
+    except (OSError, ValueError, AttributeError):
+        return []
+    exact_by_cat = _exact_legs_by_category(run_dir)
+    problems = []
+    for name, entry in slips.items():
+        entry = entry or {}
+        if not entry.get("code"):
+            continue
+        label = entry.get("title") or entry.get("display_name") \
+            or name
+        legs = entry.get("booked_legs")
+        if isinstance(legs, list) and legs:
+            if entry.get("booked") != len(legs):
+                problems.append(
+                    "%s booked count %s != %d booked leg(s); "
+                    "reconcile before delivery"
+                    % (label, entry.get("booked"), len(legs)))
+            total = 1.0
+            computable = True
+            for leg in legs:
+                odds = (leg or {}).get("bound_odds")
+                if not isinstance(odds, (int, float)) or odds <= 0:
+                    computable = False
+                    break
+                total *= float(odds)
+            if computable and entry.get("totalOdds") is not None \
+                    and abs(round(total, 2)
+                            - float(entry["totalOdds"])) > 0.01:
+                problems.append(
+                    "%s totalOdds %s does not recompute from "
+                    "booked legs (%.2f); achieved odds must come "
+                    "from booked legs only"
+                    % (label, entry.get("totalOdds"),
+                       round(total, 2)))
+        requested = entry.get("requested")
+        booked = entry.get("booked")
+        if isinstance(requested, int) and isinstance(booked, int) \
+                and booked < requested \
+                and not entry.get("shortfall"):
+            problems.append(
+                "%s ships %d/%d legs with no explicit shortfall"
+                % (label, booked, requested))
+        dropped = entry.get("dropped_legs")
+        unmatched = entry.get("unmatched") or []
+        if isinstance(dropped, list) and len(dropped) != len(unmatched):
+            problems.append(
+                "%s dropped_legs ledger has %d entr(ies) for %d "
+                "unmatched drop(s); ledger must name every "
+                "dropped leg and reason"
+                % (label, len(dropped), len(unmatched)))
+        exact = exact_by_cat.get(entry.get("category"))
+        if exact and booked != exact:
+            problems.append(
+                "%s must book exactly %d legs, booked %s"
+                % (label, exact, booked))
+    return problems
 
 
 def reconcile_booking(run_dir, date=None):
@@ -106,7 +214,8 @@ def reconcile_booking(run_dir, date=None):
         booking = _load(booking_path)
         total = sum(len((e or {}).get("unmatched", []))
                     for e in (booking.get("slips") or {}).values())
-        if (booking.get("drop_summary") or {}).get("instances") == total:
+        if (booking.get("drop_summary") or {}).get("instances") == total \
+                and len(booking.get("drops") or []) == total:
             return []
     else:
         booking = _load(booking_path)
@@ -151,6 +260,7 @@ def reconcile_booking(run_dir, date=None):
     by_reason = {}
     for u in unmatched:
         by_reason[u.get("reason")] = by_reason.get(u.get("reason"), 0) + 1
+    booking["drops"] = unmatched
     booking["drop_summary"] = {
         "unique_tuples": len(tuples),
         "instances": len(unmatched),
@@ -178,6 +288,7 @@ def verify(run_dir, date=None):
             "booking file stale for %s: codes.json %s != booking %s "
             "(rebook updated codes only); reconcile the booking "
             "record before delivery" % (name, code, booked))
+    problems += _booking_integrity_problems(run_dir, date)
     if date:
         _bp = os.path.join(run_dir, "booking_%s.json" % date)
         if os.path.exists(_bp):

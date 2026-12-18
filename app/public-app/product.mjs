@@ -326,7 +326,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       // thread: reference, message and pending status, so the admin
       // queue can answer it and the user can quote it back. The pass
       // itself is never touched here. A repeat tap while one request
-      // is open reuses it instead of flooding the queue.
+      // is open reuses it instead of flooding the queue. B33: the
+      // open-thread cap never blocks this thread, because reuse
+      // bounds it to one and the hard wall must stay reachable.
       db.reloadCollection?.('supportThreads');
       const open = db.data.supportThreads.find((t) => t.userId === userId
         && t.kind === 'cancellation' && t.reference

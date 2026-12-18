@@ -1,0 +1,148 @@
+import copy, json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import slip_builder as sb
+import slip_eligibility as se
+import exposure_cap as ec
+
+CFG = sb.load_config(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "slips_config.json"))
+
+def verdict(eid=1, audit="SUPPORTED", trigger="NONE", thin=False, market="Over/Under",
+            outcome="Over 1.5", family="totals", story_disagrees=False, story_data=80):
+    return {"eventId": eid, "home": "H%d" % eid, "away": "A%d" % eid, "league": "L",
+            "level": "senior", "kickoff_wat": "2026-12-18 20:00", "verdict": "SELECTION",
+            "market": market, "outcome": outcome, "specifier": "total=1.5", "market_id": "18",
+            "market_family": family, "odds": 1.8, "raw_prob": 65.0, "confidence": 65.0,
+            "value_edge": 5.0, "ev_value": 5.0, "lb_ev": 0.05, "implied_prob": 55.6, "c_hat": 65.0, "combined_score": 60.0, "thin_data": thin,
+            "story_disagrees": story_disagrees, "story_data_100": story_data,
+            "goal_verifier": {"action": "KEEP", "trigger": trigger,
+                              "evidence_audit": {"verdict": audit},
+                              "agreement": {"agree": not story_disagrees}},
+            "evaluated_families": {}}
+
+def test_not_supported_blocks_all_slips():
+    v = verdict(audit="NOT_SUPPORTED")
+    assert sb.eligibility(v, CFG)[0] is False
+    for cat in ("banker_treble", "lottery_ticket", "corners_10", "overnight"):
+        ok, reasons = sb.slip_admission(v, CFG, cat)
+        assert not ok and "audit_not_supported" in reasons, (cat, reasons)
+
+def test_swap_target_not_supported_blocks():
+    v = verdict(audit="SUPPORTED")
+    v["goal_verifier"] = {"action": "SWAP", "trigger": "GOAL_AUDIT",
+                          "evidence_audit": {"verdict": "SUPPORTED"},
+                          "swap_target_audit": {"verdict": "NOT_SUPPORTED"}}
+    assert sb.eligibility(v, CFG)[0] is False
+
+def test_m1_blocks_clean_lottery_speculative():
+    v = verdict(trigger="M1")
+    ok, reasons = sb.slip_admission(v, CFG, "banker_treble")
+    assert not ok and "m1_hard_trigger" in reasons
+    ok, reasons = sb.slip_admission(v, CFG, "lottery_ticket")
+    assert ok and reasons == []
+    assert sb.speculative_labels(v, CFG) == ["m1_hard_trigger"]
+
+def test_thin_blocks_all_slips():
+    v = verdict(thin=True)
+    assert sb.eligibility(v, CFG) == (False, "thin_data")
+    for cat in ("banker_treble", "lottery_ticket", "xg_10", "nonsenior", "overnight"):
+        assert not sb.slip_admission(v, CFG, cat)[0], cat
+
+def test_story_weak_unverifiable_excluded_clean_penalty_up():
+    weak = verdict(audit="UNVERIFIABLE", story_disagrees=True, story_data=30)
+    ok, reasons = sb.slip_admission(weak, CFG, "banker_treble")
+    assert not ok and "story_weak_disagreement" in reasons
+    assert sb.slip_admission(weak, CFG, "lottery_ticket")[0]
+    plain = verdict(audit="UNVERIFIABLE", story_disagrees=False)
+    assert sb.penalty_pts(weak) >= sb.penalty_pts(plain) + 25
+    # strong story disagreement alone does not block clean
+    strong = verdict(audit="SUPPORTED", story_disagrees=True, story_data=90)
+    assert sb.slip_admission(strong, CFG, "banker_treble")[0]
+
+def corners_verdict(audit="SUPPORTED", with_lambda=True):
+    v = verdict(audit=audit, market="Corners - Over/Under", outcome="Over 7.5", family="corners")
+    reason = ("Corner lambdas H 5.8 / A 3.7 / total 9.5 (last-5, n=5, "
+              "shrunk to league mean 4.75/team).") if with_lambda else "no lambda recorded"
+    v["evaluated_families"] = {"corners": {"best_line": {
+        "market": "Corners - Over/Under", "outcome": "Over 7.5", "specifier": "total=7.5",
+        "market_id": "166", "odds": 1.9, "raw_prob": 60.0, "value_edge": 5.0,
+        "confidence": 60.0, "combined_score": 55.0}, "reason": reason}}
+    return v
+
+def test_corners_require_supported_and_sourced_lambda():
+    assert sb.slip_admission(corners_verdict(), CFG, "corners_10")[0]
+    ok, r = sb.slip_admission(corners_verdict(audit="WEAKLY_SUPPORTED"), CFG, "corners_10")
+    assert not ok and "corners_audit_not_supported" in r
+    ok, r = sb.slip_admission(corners_verdict(with_lambda=False), CFG, "corners_10")
+    assert not ok and "corners_lambda_unsourced" in r
+    # corners leg on a non-corners clean slip is still fenced the same way
+    assert not sb.slip_admission(corners_verdict(audit="UNVERIFIABLE"), CFG, "banker_treble")[0]
+
+def test_family_alt_fields_and_clean_sheet():
+    v = verdict(audit="SUPPORTED")
+    v["evaluated_families"] = {"clean_sheet": {"best_line": {
+        "market": "Clean Sheet - Home", "outcome": "Yes", "specifier": "",
+        "market_id": "99", "odds": 2.1, "raw_prob": 55.0, "value_edge": 5.0,
+        "confidence": 55.0, "combined_score": 50.0}, "reason": "x"}}
+    leg = sb._family_synthetic_leg(v, "clean_sheet", v["evaluated_families"]["clean_sheet"]["best_line"])
+    assert leg["board_pick"]["market"] == "Over/Under"
+    assert leg["slip_leg"]["market"] == "Clean Sheet - Home"
+    assert leg["alt_reason"]
+    assert sb.slip_admission(leg, CFG, "clean_sheet", verdict=v)[0]
+    bare = dict(leg); bare.pop("board_pick"); bare.pop("slip_leg"); bare.pop("alt_reason")
+    ok, r = sb.slip_admission(bare, CFG, "clean_sheet", verdict=v)
+    assert not ok and "clean_sheet_alt_undisclosed" in r
+    weak = verdict(audit="WEAKLY_SUPPORTED")
+    ok, r = sb.slip_admission(leg, CFG, "clean_sheet", verdict=weak)
+    assert not ok and "clean_sheet_audit_not_supported" in r
+
+def test_overlap_counts_alt_and_appearances():
+    built = {name: {"legs": [{"eventId": 7, "market": m, "outcome": "Yes", "specifier": "",
+                              "odds": 1.8, "sourced_from": "family_best_line:x"}]}
+             for name, m in [("banker_treble", "A"), ("steady_2", "B"),
+                             ("value_picks", "C"), ("steady_5", "D")]}
+    removals = sb.apply_overlap_cap(copy.deepcopy(built), CFG)
+    assert sum(removals.values()) == 1  # 4th fixture appearance over cap 3, alt markets count
+    apps = ec.fixture_appearances(built)
+    assert apps["7"] == ["banker_treble", "steady_2", "value_picks", "steady_5"]
+
+def test_eligibility_table_same_function_and_disagreement_fails():
+    vs = [verdict(eid=i) for i in range(1, 8)] + [verdict(eid=99, audit="NOT_SUPPORTED"),
+                                                  verdict(eid=98, trigger="M1")]
+    report = se.eligibility_report(vs, CFG)
+    assert report["categories"]["banker_treble"]["eligible"] == 7
+    built = {"banker_treble": {"legs": [vs[0]]}}
+    se.assert_eligibility_agreement(built, vs, CFG)  # no raise
+    bad = {"banker_treble": {"legs": [vs[-1]]}}  # M1 leg on clean slip
+    try:
+        se.assert_eligibility_agreement(bad, vs, CFG)
+        raise AssertionError("disagreement not raised")
+    except ValueError:
+        pass
+
+def test_concentration_visible():
+    legs = [dict(verdict(eid=i), market="1st Half - Over/Under", outcome="Over 0.5")
+            for i in range(1, 5)]
+    conc = sb.concentration_report("banker_treble", legs, CFG)
+    assert conc["halves_share"] == 1.0 and conc["cap"] == 0.35 and conc["over_cap"]
+
+def test_gate_validate_slip_blocking():
+    import slip_gate as sg
+    v = verdict(eid=5, trigger="M1")
+    assert sg.validate_slip_blocking("banker_treble", [v], {"5": v}, CFG)
+    assert sg.validate_slip_blocking("lottery_ticket", [v], {"5": v}, CFG)
+    leg = dict(v); leg["speculative"] = True
+    assert sg.validate_slip_blocking("lottery_ticket", [leg], {"5": v}, CFG) == []
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for fn in fns:
+        fn(); print("PASS", fn.__name__)
+    test_gate_validate_slip_blocking(); print("PASS test_gate_validate_slip_blocking")
+    print("%d passed" % (len(fns) + 1))
+
+import unittest as _unittest
+class _PlainFunctionTests(_unittest.TestCase):
+    pass
+for _name, _fn in list(globals().items()):
+    if _name.startswith("test_") and callable(_fn):
+        setattr(_PlainFunctionTests, _name, lambda self, f=_fn: f())

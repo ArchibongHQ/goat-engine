@@ -26,6 +26,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ci_skip import requires_fixture
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -235,6 +236,14 @@ def good_board():
         "Double Chance", "11", "", "Home or Draw", 1.20, p_dc * 100,
         (p_dc * 1.20 - 1.0) * 100, p_win=round(p5[0], 4),
         p_draw=round(p5[1], 4)))
+    # Audit 18 Dec 2026 (R33): a DC edge claim must be priced from
+    # the actual DC odds triple, margin removed. Stamp the triple
+    # from the event above and its fair implied for Home or Draw.
+    _dc_q = [1.0 / o for o in (1.20, 1.25, 2.40)]
+    verdicts[-1].update(
+        dc_odds={"1X": 1.20, "12": 1.25, "X2": 2.40},
+        devig_method_live="dc_margin_removed",
+        implied_prob=round(200.0 * _dc_q[0] / sum(_dc_q), 1))
     # F-351 C-plus board shape: the fair-priced legs carry truthful
     # gate labels + ranking penalty and stay slip-eligible (labels
     # rank, never block). 1001/1005: no story pick recorded.

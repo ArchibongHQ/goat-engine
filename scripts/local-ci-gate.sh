@@ -60,6 +60,10 @@ fi
 run weaken-scan python3 .qa/qa_enforcement.py weaken-scan \
   --diff-file "$LOGDIR/pr.diff" --message "${PR_BODY:-}"
 run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
+# B35: a secret committed then removed still sits in history. Scan
+# the pull request range; findings print commit, file and rule only.
+run history-secret-scan python3 scripts/history-secret-scan.py \
+  --range "$BASE"..HEAD
 
 case "$MODE" in
   pr)

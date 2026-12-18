@@ -72,6 +72,11 @@ __all__ = [
     "dc_ev",
     "margin_removed_implied",
     "negative_ev_label",
+    "push_aware_ev_pts",
+    "value_edge_pts",
+    "is_uniform_implied_placeholder",
+    "dc_margin_removed_implied",
+    "repair_verdict_pricing",
     # D2 (Phase 1, 3 Dec 2026): live power de-vig, OO-EPC shadow trial,
     # daily margin measurement. See the D2 section at the end of the file.
     "LIVE_DEVIG_METHOD",
@@ -551,7 +556,7 @@ def dnb_ev(p_win, p_draw, odds):
         raise ValueError("p_win must be > 0 for DNB (need a win probability)")
     if p_win + p_draw > 1.0:
         raise ValueError("p_win + p_draw must be <= 1, got %r" % (p_win + p_draw,))
-    return (p_win * odds + p_draw - 1.0) * 100.0
+    return push_aware_ev_pts(p_win, p_draw, odds)
 
 
 def dc_ev(p_win, p_draw, odds, leg):
@@ -587,7 +592,7 @@ def dc_ev(p_win, p_draw, odds, leg):
     if not 0.0 < p_cover < 1.0:
         raise ValueError("DC cover probability %r is not in (0, 1) -- "
                          "the selection is being treated as certain" % (p_cover,))
-    return (p_cover * odds - 1.0) * 100.0
+    return push_aware_ev_pts(p_cover, 0.0, odds)
 
 
 # ------------------------------------------------------- margin removal
@@ -638,6 +643,212 @@ def negative_ev_label(ev):
     if not math.isfinite(ev):
         raise ValueError("ev must be finite, got %r" % (ev,))
     return {"negative_ev": bool(ev < 0), "ev_value": float(ev)}
+
+
+
+# ------------------------------------------------- A5/C4 canonical EV
+# One EV formula, push-aware, everywhere printed or stored (18 Dec 2026
+# audit). p_win is the calibrated outright win probability (c_hat on a
+# verdict, percent there, fraction here); a push refunds the stake.
+# EV pts = p_win_pct * odds + p_push_pct - 100. No other basis may be
+# printed: raw_prob is a pre-calibration diagnostic, never an EV input.
+
+def push_aware_ev_pts(p_win, p_push, odds):
+    """Canonical EV in percentage points. Fractions in, points out."""
+    p_win = _check_prob(p_win, "p_win")
+    p_push = _check_prob(p_push, "p_push")
+    if isinstance(odds, bool) or not isinstance(odds, (int, float)):
+        raise ValueError("odds must be a number, got %r" % (odds,))
+    if not math.isfinite(odds) or odds <= 1.0:
+        raise ValueError("odds must be > 1.0, got %r" % (odds,))
+    if p_win + p_push > 1.0 + 1e-9:
+        raise ValueError("p_win + p_push must be <= 1, got %r"
+                         % (p_win + p_push,))
+    return (p_win * odds + p_push - 1.0) * 100.0
+
+
+def value_edge_pts(p_win_pct, p_push_pct, implied_pct):
+    """Probability edge in points, push at half credit.
+
+    value_edge = p_win_pct + p_push_pct / 2 - implied_pct. This is the
+    only value_edge definition; raw_edge = raw_prob - implied_prob is
+    the pre-calibration diagnostic and must not be mixed with it.
+    """
+    for name, v in (("p_win_pct", p_win_pct), ("p_push_pct", p_push_pct),
+                    ("implied_pct", implied_pct)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or not math.isfinite(v):
+            raise ValueError("%s must be a finite number, got %r" % (name, v))
+    return float(p_win_pct) + float(p_push_pct) / 2.0 - float(implied_pct)
+
+
+def is_uniform_implied_placeholder(triple_pct):
+    """True for a placeholder 1X2 implied triple such as 34/34/34.
+
+    A real margin-removed triple sums to 100 and spreads with the
+    prices. The placeholder seen 18 Dec 2026 (Hay AL Amir Hassan, 1X2
+    not offered) is three near-equal values around 34 summing over
+    100. Any edge claim built on it is blocked, not repriced.
+    """
+    try:
+        vals = [float(v) for v in triple_pct]
+    except (TypeError, ValueError):
+        return False
+    if len(vals) != 3 or not all(math.isfinite(v) for v in vals):
+        return False
+    return (max(vals) - min(vals) <= 1.0
+            and all(32.0 <= v <= 36.0 for v in vals)
+            and sum(vals) >= 101.0)
+
+
+def dc_margin_removed_implied(odds_1x, odds_12, odds_x2):
+    """Margin-removed Double Chance cover probabilities.
+
+    DC covers overlap: each match outcome sits in two covers, so the
+    three cover probabilities sum to 2, never 1. With q = 1/odds per
+    cover, sum(q) = 2 * (1X2 booksum), so the fair cover is
+    2 * q_cover / sum(q). Using 1/odds alone (Hay: 20.0% at odds 5.0)
+    keeps the full margin in the implied and is not margin removal.
+    Returns cover probs plus the underlying fair 1X2.
+    """
+    odds = _check_odds_list([odds_1x, odds_12, odds_x2]) \
+        if "_check_odds_list" in globals() else None
+    if odds is None:  # pragma: no cover - helper defined below
+        odds = [float(odds_1x), float(odds_12), float(odds_x2)]
+    q = [1.0 / o for o in odds]
+    total = sum(q)
+    p_1x, p_12, p_x2 = (2.0 * x / total for x in q)
+    return {
+        "p_1x": p_1x, "p_12": p_12, "p_x2": p_x2,
+        "p_home": (p_1x + p_12 - p_x2) / 2.0,
+        "p_draw": (p_1x + p_x2 - p_12) / 2.0,
+        "p_away": (p_12 + p_x2 - p_1x) / 2.0,
+        "margin": total / 2.0 - 1.0,
+    }
+
+
+_DC_OUTCOME_KEY = {
+    "home or draw": "p_1x", "1x": "p_1x", "1 or x": "p_1x",
+    "home or away": "p_12", "12": "p_12", "1 or 2": "p_12",
+    "draw or away": "p_x2", "x2": "p_x2", "x or 2": "p_x2",
+}
+
+_EDGE_CLAIM_FIELDS = ("raw_edge", "value_edge", "edge_live_pts",
+                      "claimed_raw_edge_pts", "ev_value", "ev_printed_pts")
+
+
+def _uniform_implied_in_verdict(v):
+    for key in ("implied_1x2_pct", "market_1x2_implied_pct",
+                "implied_1x2"):
+        triple = v.get(key)
+        if isinstance(triple, (list, tuple)) \
+                and is_uniform_implied_placeholder(triple):
+            return True
+    fams = v.get("evaluated_families")
+    fam = fams.get("1x2") if isinstance(fams, dict) else None
+    reason = str(fam.get("reason") or "") if isinstance(fam, dict) else ""
+    import re as _re
+    m = _re.search(r"implied H ([0-9.]+)% / D ([0-9.]+)% / A ([0-9.]+)%",
+                   reason)
+    return bool(m) and is_uniform_implied_placeholder(
+        [float(m.group(i)) for i in (1, 2, 3)])
+
+
+def repair_verdict_pricing(verdict, dc_odds=None):
+    """Deterministically recompute every EV/edge field on one verdict.
+
+    For reruns that reuse stored verdicts: same input, same output,
+    idempotent, input dict untouched. Canonical split p_win_pct =
+    c_hat, p_lose_pct = 100 - p_win_pct - p_push_pct. EV and edges
+    follow push_aware_ev_pts / value_edge_pts only.
+
+    Edge claims are suppressed (fields set to None, edge_suppressed
+    True with a reason, slip_eligible False, lb_ev moved aside) when:
+    no odds or no c_hat; the 1X2 implied is the uniform placeholder;
+    or a Double Chance pick has no actual DC odds triple to margin
+    remove from. Pass dc_odds as {"1X": o, "12": o, "X2": o} or a
+    3-tuple in that order to price a DC pick from its real book.
+    """
+    import copy as _copy
+    v = _copy.deepcopy(verdict)
+    odds = v.get("odds")
+    c_hat = v.get("c_hat")
+    push = v.get("p_push_pct")
+    push = float(push) if isinstance(push, (int, float)) \
+        and not isinstance(push, bool) else 0.0
+    reasons = []
+    if not isinstance(odds, (int, float)) or isinstance(odds, bool) \
+            or odds <= 1.0:
+        reasons.append("no_odds")
+    if not isinstance(c_hat, (int, float)) or isinstance(c_hat, bool):
+        reasons.append("no_c_hat")
+    if _uniform_implied_in_verdict(v):
+        reasons.append("uniform_implied_placeholder")
+    fam = str(v.get("market_family") or "").strip().lower()
+    is_dc = fam == "double_chance" or (
+        not fam and "double chance" in str(v.get("market") or "").lower())
+    if isinstance(c_hat, (int, float)) and not isinstance(c_hat, bool):
+        v["p_win_pct"] = float(c_hat)
+        v["p_push_pct"] = push
+        v["p_lose_pct"] = round(100.0 - float(c_hat) - push, 4)
+    if is_dc and not reasons:
+        triple = None
+        if isinstance(dc_odds, dict):
+            triple = [dc_odds.get(k) for k in ("1X", "12", "X2")]
+        elif isinstance(dc_odds, (list, tuple)) and len(dc_odds) == 3:
+            triple = list(dc_odds)
+        key = _DC_OUTCOME_KEY.get(str(v.get("outcome") or "").strip().lower())
+        if triple is None or key is None or any(
+                not isinstance(o, (int, float)) or isinstance(o, bool)
+                or o <= 1.0 for o in triple):
+            reasons.append("dc_no_actual_triple")
+        else:
+            fair = dc_margin_removed_implied(*triple)
+            v["implied_prob"] = round(fair[key] * 100.0, 4)
+            v["p_fair_live"] = round(fair[key], 6)
+            v["devig_method_live"] = "dc_margin_removed"
+            v["dc_odds"] = {"1X": triple[0], "12": triple[1],
+                            "X2": triple[2]}
+    if reasons:
+        v["edge_suppressed"] = True
+        v["edge_suppressed_reason"] = ";".join(reasons)
+        for f in _EDGE_CLAIM_FIELDS:
+            v[f] = None
+        v["negative_ev"] = None
+        if v.get("lb_ev") is not None:
+            v.setdefault("lb_ev_presuppression", v["lb_ev"])
+            v["lb_ev"] = None
+        v["slip_eligible"] = False
+        v["slip_ineligible_reason"] = "edge suppressed: " + ";".join(reasons)
+        v["ev_basis"] = "suppressed"
+        if v.get("dc_basis") is not None:
+            v["dc_basis"] = ("edge suppressed (%s): no EV or edge claim "
+                             "is printed for this pick"
+                             % ";".join(reasons))
+        return v
+    ev = push_aware_ev_pts(float(c_hat) / 100.0, push / 100.0, float(odds))
+    v["edge_suppressed"] = False
+    v["edge_suppressed_reason"] = None
+    v["ev_basis"] = "push_aware_c_hat"
+    v["ev_value"] = round(ev, 4)
+    v["ev_printed_pts"] = round(v["ev_value"], 1)
+    v["negative_ev"] = bool(ev < 0)
+    implied = v.get("implied_prob")
+    if isinstance(implied, (int, float)) and not isinstance(implied, bool):
+        v["value_edge"] = round(
+            value_edge_pts(float(c_hat), push, float(implied)), 4)
+        raw = v.get("raw_prob")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            v["raw_edge"] = round(float(raw) - float(implied), 4)
+            v["claimed_raw_edge_pts"] = v["raw_edge"]
+            if v.get("edge_live_pts") is not None:
+                v["edge_live_pts"] = v["raw_edge"]
+    if v.get("dc_basis") is not None or is_dc or fam == "draw_no_bet":
+        v["dc_basis"] = (
+            "unconditional EV: P(win)=%.1f%% P(push)=%.1f%% "
+            "P(lose)=%.1f%% confidence=%.1f%% EV=%+.1f pts"
+            % (float(c_hat), push, v["p_lose_pct"], float(c_hat), ev))
+    return v
 
 
 # ── D2 de-vig fix (Phase 1, 3 Dec 2026, Peter-approved) ─────────────

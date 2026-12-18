@@ -218,5 +218,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Peter Archibong (18 Dec 2026 audit fix order: implement all audit fixes, no-shortcut closeout, full suite green)",
+  "at_utc": "2026-12-18T11:47:21.921078+00:00",
+  "from_version": "v12",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "18 Dec 2026 DeepSeek audit pricing fix (PR #700): validator R33 now warns when a Double Chance edge claim is not priced from the actual DC odds triple margin-removed, and suppresses weak-prior DC edge claims. On unchanged frozen 1 Dec board validate 656 FAIL/51 WARN to 657 FAIL/62 WARN: 11 new R33 WARNs plus 1 new R33 FAIL on the known-failing FCSB leg, one per DC verdict lacking devig_method_live. Reviewed diff before commit; board hash unchanged. Legitimate approved behaviour change, not a regression.",
+  "to_version": "v13",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]

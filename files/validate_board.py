@@ -112,6 +112,12 @@ Checks:
        never ship. Selections without an odds_check field (legacy /
        other paths) do not fail on this clause.
 
+  R33  one push-aware EV (A5/C4): stored and printed EV, value_edge,
+       raw_edge and claimed edge all recompute from c_hat, P(push),
+       odds and implied within 0.15 pts. A uniform 34/34/34 implied
+       placeholder blocks every edge claim. A Double Chance pick is
+       priced from its actual DC odds triple, margin removed, or its
+       edge is suppressed with a flag and it is not slip eligible.
   R28  corners line-exact (F-328): a shipped corners Over leg carrying
        model_mu recomputes at its exact line within 1.5 pts -- a
        probability carried from another line hard-fails.
@@ -153,6 +159,10 @@ LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 # (F-326), so coherence-blocked NO_BETs failed R21 permanently.
 from no_bet_codes import NO_BET_CODES  # noqa: E402
 from market_register import is_gg_no  # noqa: E402
+try:
+    import goat_pricing as _gp  # R33 canonical EV; same dir as validator
+except ImportError:  # layout without goat_pricing.py alongside
+    _gp = None
 WAT = ZoneInfo("Africa/Lagos")
 
 # NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
@@ -1142,6 +1152,7 @@ def main():
                 _check_dnb(x, tag, in_slip, report)
             if is_dc:
                 _check_dc(x, tag, in_slip, report)
+            _check_pricing_ev(x, tag, in_slip, report)
 
             if "Win Either Half" in market:
                 p1, p2 = _num(x.get("p_win_h1")), _num(x.get("p_win_h2"))
@@ -1340,10 +1351,136 @@ def _ev_expected(x, raw_ev, push_pct):
     the stamp keep the raw rule-25 EV check."""
     c_hat = _num(x.get("c_hat"))
     odds = _num(x.get("odds"))
-    if x.get("ev_basis") == "c_hat_plus_push" and c_hat is not None \
+    if x.get("ev_basis") in ("c_hat_plus_push", "push_aware_c_hat") \
+            and c_hat is not None \
             and odds:
         return c_hat * odds + push_pct - 100.0, "c_hat basis"
     return raw_ev, "raw EV edge"
+
+
+def _check_pricing_ev(x, tag, in_slip, report):
+    """R33 (A5/C4): one push-aware EV everywhere printed or stored.
+
+    Canonical: EV pts = c_hat * odds + P(push) - 100, with
+    p_win_pct = c_hat. value_edge = c_hat + P(push)/2 - implied,
+    raw_edge = raw_prob - implied, claimed/edge_live follow raw_edge.
+    Printed EV (ev_printed_pts, or EV=... pts in dc_basis/rationale)
+    must match the same formula. A uniform implied placeholder and
+    an unpriced Double Chance edge are blocked claims: FAIL even
+    out of slip when the pick is slip eligible, because the claim
+    itself is what must not ship. Repair path for reused verdicts:
+    goat_pricing.repair_verdict_pricing.
+    """
+    if _gp is None:
+        report(f"R33 {tag}: goat_pricing.py unavailable, EV cannot "
+               f"be verified", True)
+        return
+    claims = {f: _num(x.get(f)) for f in
+              ("raw_edge", "value_edge", "edge_live_pts",
+               "claimed_raw_edge_pts", "ev_value", "ev_printed_pts")}
+    has_claim = any(v is not None for v in claims.values())
+    blocked = bool(in_slip or x.get("slip_eligible") is True)
+    if _gp._uniform_implied_in_verdict(x) and has_claim:
+        report(f"R33 {tag}: uniform implied placeholder (34/34/34) "
+               f"blocks edge claims, but edge/EV fields are set "
+               f"{ {k: v for k, v in claims.items() if v is not None} }",
+               blocked)
+    if x.get("edge_suppressed"):
+        if has_claim:
+            report(f"R33 {tag}: edge_suppressed but edge/EV claim "
+                   f"fields are set", blocked)
+        if x.get("slip_eligible") is True:
+            report(f"R33 {tag}: edge_suppressed pick is slip eligible",
+                   True)
+        return
+    fam = str(x.get("market_family") or "").strip().lower()
+    is_dc = fam == "double_chance" or (
+        not fam and "double chance" in str(x.get("market") or "").lower())
+    odds, c_hat = _num(x.get("odds")), _num(x.get("c_hat"))
+    push = _num(x.get("p_push_pct"))
+    if is_dc and has_claim:
+        triple = x.get("dc_odds")
+        priced = x.get("devig_method_live") == "dc_margin_removed"
+        if isinstance(triple, dict):
+            try:
+                fair = _gp.dc_margin_removed_implied(
+                    triple["1X"], triple["12"], triple["X2"])
+                key = _gp._DC_OUTCOME_KEY.get(
+                    str(x.get("outcome") or "").strip().lower())
+                implied = _num(x.get("implied_prob"))
+                if key and implied is not None and abs(
+                        implied - fair[key] * 100.0) > 0.15:
+                    report(f"R33 {tag}: DC implied_prob {implied} != "
+                           f"margin-removed {fair[key] * 100.0:.2f} "
+                           f"from actual DC odds", blocked)
+                priced = priced and key is not None
+            except Exception:
+                priced = False
+        if not priced:
+            report(f"R33 {tag}: Double Chance edge claim is not priced "
+                   f"from the actual DC odds triple margin-removed "
+                   f"(devig_method_live={x.get('devig_method_live')!r}); "
+                   f"price it or suppress the edge with a flag", blocked)
+    if odds is None or c_hat is None:
+        # Legacy verdicts with no pricing stamp at all (no c_hat, no
+        # ev_value, no p_push_pct) predate R33; R25 still covers
+        # DNB/DC there. A stamped verdict missing odds/c_hat fails.
+        stamped = any(x.get(f) is not None for f in
+                      ("c_hat", "ev_value", "p_push_pct", "p_win_pct"))
+        if has_claim and stamped:
+            report(f"R33 {tag}: edge/EV claim with no odds/c_hat to "
+                   f"recompute from", in_slip)
+        return
+    if push is None:
+        # Absent p_push_pct means no push, except on push-capable
+        # families where the split must be recorded to verify EV.
+        if fam in ("draw_no_bet", "asian_handicap", "handicap",
+                   "asian_totals") and has_claim:
+            report(f"R33 {tag}: edge/EV claim with no p_push_pct; "
+                   f"push-aware EV cannot be verified", in_slip)
+            return
+        push = 0.0
+    p_win = _num(x.get("p_win_pct"))
+    if p_win is not None and abs(p_win - c_hat) > 0.15:
+        report(f"R33 {tag}: p_win_pct {p_win} != c_hat {c_hat}; one "
+               f"win probability feeds EV", in_slip)
+    try:
+        ev = _gp.push_aware_ev_pts(c_hat / 100.0, push / 100.0, odds)
+    except ValueError as e:
+        report(f"R33 {tag}: canonical EV undefined ({e})", in_slip)
+        return
+    for field in ("ev_value", "ev_printed_pts"):
+        if claims[field] is not None and abs(claims[field] - ev) > 0.15:
+            report(f"R33 {tag}: {field} {claims[field]} != push-aware "
+                   f"EV {ev:+.1f} (c_hat {c_hat}%, push {push}%, "
+                   f"odds {odds})", in_slip)
+    for field in ("dc_basis", "rationale"):
+        text = str(x.get(field) or "")
+        for m in re.finditer(r"EV=([+-]?[0-9]+(?:\.[0-9]+)?) pts", text):
+            if abs(float(m.group(1)) - ev) > 0.15:
+                report(f"R33 {tag}: printed EV {m.group(1)} pts in "
+                       f"{field} != push-aware EV {ev:+.1f}", in_slip)
+    implied = _num(x.get("implied_prob"))
+    # Verdicts store implied_prob in percent. A value <= 1 is a legacy
+    # fraction with no percent edge claim to recompute; EV checks
+    # above still run. Repair stamps percent implied on DC picks.
+    if implied is not None and implied > 1.0:
+        if claims["value_edge"] is not None:
+            want = _gp.value_edge_pts(c_hat, push, implied)
+            if abs(claims["value_edge"] - want) > 0.15:
+                report(f"R33 {tag}: value_edge {claims['value_edge']} "
+                       f"!= {want:+.2f} (c_hat + push/2 - implied)",
+                       in_slip)
+        raw = _num(x.get("raw_prob"))
+        if raw is not None:
+            want_raw = raw - implied
+            for field in ("raw_edge", "claimed_raw_edge_pts",
+                          "edge_live_pts"):
+                if claims[field] is not None and abs(
+                        claims[field] - want_raw) > 0.15:
+                    report(f"R33 {tag}: {field} {claims[field]} != "
+                           f"raw_edge {want_raw:+.2f} "
+                           f"(raw_prob - implied)", in_slip)
 
 
 def _check_dnb(x, tag, in_slip, report):

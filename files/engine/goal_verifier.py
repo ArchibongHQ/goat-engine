@@ -972,6 +972,59 @@ def build_swap_target_pseudo_verdict(verdict, target):
     return pseudo
 
 
+def stamp_evidence_audit(audit, selection):
+    """Bind an audit to the exact selection it judged.
+
+    Stamps audited market/outcome/specifier/odds and the exact
+    evidence_key at creation. Without the stamp a later board-gate
+    replacement inherits the label: on 18 Dec 2026, 94 of 147
+    final selections carried an audit of a different pick, all
+    marked not stale, Kasimpasa corners among them. Mirrors
+    coherence_gate.stamp_evidence_audit (kept local: this module
+    must not import the board gate)."""
+    if isinstance(audit, dict) and isinstance(selection, dict):
+        odds = _num(selection.get("odds"))
+        key = {"eventId": selection.get("eventId"),
+               "market": str(selection.get("market") or "").strip(),
+               "outcome": str(selection.get("outcome") or "").strip(),
+               "specifier": str(selection.get("specifier")
+                                or "").strip(),
+               "odds": odds}
+        audit["evidence_key"] = key
+        audit["audited_market"] = key["market"]
+        audit["audited_outcome"] = key["outcome"]
+        audit["audited_specifier"] = key["specifier"]
+        audit["audited_odds"] = odds
+    return audit
+
+
+def _audit_bound_to(audit, selection):
+    if not isinstance(audit, dict) or not isinstance(selection, dict):
+        return False
+    key = audit.get("evidence_key")
+    if not isinstance(key, dict):
+        if not audit.get("audited_market"):
+            return False
+        key = {"eventId": audit.get("audited_eventId"),
+               "market": audit.get("audited_market"),
+               "outcome": audit.get("audited_outcome"),
+               "specifier": audit.get("audited_specifier"),
+               "odds": audit.get("audited_odds")}
+    if not key.get("market") or not key.get("outcome") \
+            or _num(key.get("odds")) is None:
+        return False
+    if key.get("eventId") and \
+            key.get("eventId") != selection.get("eventId"):
+        return False
+    return (str(key.get("market") or "").strip()
+            == str(selection.get("market") or "").strip()
+            and str(key.get("outcome") or "").strip()
+            == str(selection.get("outcome") or "").strip()
+            and str(key.get("specifier") or "").strip()
+            == str(selection.get("specifier") or "").strip()
+            and _num(key.get("odds")) == _num(selection.get("odds")))
+
+
 def _swap_target_gate_blocks(swap_target_audit):
     """NE28 (F1): the M1 gate predicate. A swap ships only when its
     target audit returns SUPPORTED. Anything else — NOT_SUPPORTED,
@@ -1000,13 +1053,16 @@ def audit_swap_target(verdict, target, enrichment, event=None):
     """
     try:
         pseudo = build_swap_target_pseudo_verdict(verdict, target)
-        return audit_pick(pseudo, enrichment, event=event)
+        return stamp_evidence_audit(
+            audit_pick(pseudo, enrichment, event=event), pseudo)
     except Exception as exc:  # noqa: BLE001 — fail-closed audit
-        return {"recomputed_prob": None, "delta_pts": None,
+        return stamp_evidence_audit(
+            {"recomputed_prob": None, "delta_pts": None,
                 "verdict": "UNVERIFIABLE",
                 "flags": ["TARGET_AUDIT_ERROR"],
                 "evidence": ("swap-target audit could not run (%s: %s)"
-                             % (type(exc).__name__, exc))}
+                             % (type(exc).__name__, exc))},
+            target if isinstance(target, dict) else verdict)
 
 
 def final_audit(verdict):
@@ -1019,10 +1075,35 @@ def final_audit(verdict):
     on evidence_audit alone.
     """
     gv = (verdict or {}).get("goal_verifier") or {}
-    if gv.get("action") == "SWAP" and isinstance(
-            gv.get("swap_target_audit"), dict):
-        return gv["swap_target_audit"]
-    return gv.get("evidence_audit")
+    audits = [gv.get(name) for name in
+              ("evidence_audit", "swap_target_audit")
+              if isinstance(gv.get(name), dict)]
+    if not audits:
+        return gv.get("evidence_audit")
+    # The audit bound to the shipped selection judges it, whichever
+    # slot it sits in: a reverted swap ships the original pick, so
+    # its evidence audit binds; a shipped swap binds the target
+    # audit. Neither bound (board-gate replacement, or no stamp)
+    # means the label is downgraded, never inherited.
+    for audit in audits:
+        if _audit_bound_to(audit, verdict):
+            out = dict(audit)
+            out["evidence_stale"] = False
+            out["accepted_verdict"] = audit.get(
+                "verdict_before_downgrade") or audit.get("verdict")
+            out["verdict"] = out["accepted_verdict"]
+            return out
+    preferred = gv.get("swap_target_audit") \
+        if gv.get("action") == "SWAP" else gv.get("evidence_audit")
+    audit = preferred if isinstance(preferred, dict) else audits[0]
+    out = dict(audit)
+    original = audit.get("verdict_before_downgrade") \
+        or audit.get("verdict")
+    out["evidence_stale"] = True
+    out["accepted_verdict"] = "NOT_SUPPORTED" \
+        if original == "NOT_SUPPORTED" else "UNVERIFIABLE"
+    out["verdict"] = out["accepted_verdict"]
+    return out
 
 
 def build_independence_audit(verdict):
@@ -2085,8 +2166,9 @@ def run_goal_verifier(args, params, timestamp):
             # inversion is UNVERIFIABLE, not SUPPORTED on the
             # engine's own numbers. Flag OFF keeps the old call.
             # Phase 8: thread the live event packet through as well.
-            audit = audit_pick(verdict, record, event=event,
-                               trust_cited_pair=not phase5)
+            audit = stamp_evidence_audit(
+                audit_pick(verdict, record, event=event,
+                           trust_cited_pair=not phase5), verdict)
             # Job 1: second-engine agreement.
             fixture_data = ({"story_verdicts": story_doc}
                             if story_doc is not None else {})
@@ -2624,10 +2706,24 @@ def run_goal_verifier(args, params, timestamp):
         engine_mismatch = bool(disagree_share is not None
                                and disagree_share
                                > params["disagreement_share"])
+    # Proposed is not shipped: swaps reverted by the P1 re-run
+    # never reached the board. 18 Dec 2026 proposed 11, reverted
+    # 11, shipped 0, and still read PASS_WITH_SWAPS.
+    n_swaps_reverted = len(reverted)
+    n_swaps_shipped = max(0, n_swaps - n_swaps_reverted)
+    verifier_counts = {"swaps_proposed": n_swaps,
+                       "swaps_shipped": n_swaps_shipped,
+                       "swaps_reverted": n_swaps_reverted,
+                       "corrections": n_corrections,
+                       "labels": n_labels, "keep": n_keep}
+    print("goal_verifier: verifier counts: swaps proposed=%d "
+          "shipped=%d reverted=%d corrections=%d labels=%d keep=%d"
+          % (n_swaps, n_swaps_shipped, n_swaps_reverted,
+             n_corrections, n_labels, n_keep))
     if engine_mismatch:
         verdict_word = "PASS_LABELLED"
         label = "ENGINE_MISMATCH"
-    elif n_swaps or n_corrections:
+    elif n_swaps_shipped or n_corrections:
         verdict_word = "PASS_WITH_SWAPS"
         label = None
     elif n_labels or integrity["unrepaired_hard_legs"]:
@@ -2720,7 +2816,11 @@ def run_goal_verifier(args, params, timestamp):
                     "skipped": len(skipped),
                     "cannot_derive_probability": len(cannot_derive_probability),
                     "unjudged_legs": len(unjudged),
-                    "swaps": n_swaps, "corrections": n_corrections,
+                    "swaps": n_swaps,
+                    "swaps_proposed": n_swaps,
+                    "swaps_shipped": n_swaps_shipped,
+                    "swaps_reverted": n_swaps_reverted,
+                    "corrections": n_corrections,
                     "labels": n_labels, "keep": n_keep,
                     "disagreement_share": disagree_share,
                     "cannot_derive_share": cannot_share},
@@ -2749,6 +2849,7 @@ def run_goal_verifier(args, params, timestamp):
                 and r.get("kind") == "label"),
             "c2_disagreements": c2_list,
         } if phase5 else None),
+        "verifier_counts": verifier_counts,
         "p1_findings": p1_findings,
         "p1_swapped_findings": p1b_findings,
         "d12_findings": d12_findings,
@@ -2793,6 +2894,7 @@ def run_goal_verifier(args, params, timestamp):
         withheld["engine_selfcheck"] = result.get("engine_selfcheck")
         withheld["legs"] = results
         withheld["summary"] = result.get("summary")
+        withheld["verifier_counts"] = result.get("verifier_counts")
         try:
             atomic_write_json(verdict_path, withheld)
             atomic_write_json(

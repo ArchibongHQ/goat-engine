@@ -303,6 +303,7 @@ def _failed_coverage(run_dir, verdicts_path):
     in under a shadow label only: APWin is unpromoted, its
     values never enter verdict["xg"] here."""
     total = raw_total = 0
+    selections = 0
     verdicts = []
     try:
         vdata = _load_json(verdicts_path)
@@ -310,8 +311,14 @@ def _failed_coverage(run_dir, verdicts_path):
             (vdata.get("verdicts", []) if isinstance(vdata, dict) else [])
         _raw, _unique = _unique_verdicts(verdicts)
         total, raw_total = len(_unique), len(_raw)
+        # Count selections too, on the same unique denominator:
+        # 18 Dec quoted 0 selections on a board with 147.
+        selections = sum(1 for v in _unique
+                         if isinstance(v, dict)
+                         and v.get("verdict") == "SELECTION")
     except (OSError, ValueError):
         total = raw_total = 0
+        selections = 0
     coverage = {
         "verdicts": total,
         "verdict_rows_raw": raw_total,
@@ -319,19 +326,24 @@ def _failed_coverage(run_dir, verdicts_path):
         "denominator_basis": "unique_event_id",
         "verdicts_with_xg": 0,
         "verdicts_with_xg_rate": 0.0 if total else None,
-        "selections": 0,
+        "selections": selections,
         "selections_with_xg": 0,
-        "selections_with_xg_rate": None,
+        "selections_with_xg_rate": 0.0 if selections else None,
         "fotmob": {"verdicts": total, "verdicts_with_xg": 0,
                    "verdicts_with_xg_rate": 0.0 if total else None,
-                   "selections": 0, "selections_with_xg": 0,
-                   "selections_with_xg_rate": None},
+                   "selections": selections, "selections_with_xg": 0,
+                   "selections_with_xg_rate":
+                       0.0 if selections else None},
         "fotmob_rows": 0,
         "verdicts_with_real_xg": 0,
         "verdicts_with_real_xg_rate": 0.0 if total else None,
         "selections_with_real_xg": 0,
-        "selections_with_real_xg_rate": None,
+        "selections_with_real_xg_rate": 0.0 if selections else None,
         "coverage_mode": "unavailable_goals_only",
+        "disclosure": ("xG unavailable: the freshness gate refused "
+                       "the prep fetch, no stale xG was joined, and "
+                       "the board shipped goals-only; no pick carries "
+                       "an xG input"),
         "picks_unchanged": True,
     }
     shadow = _apwin_shadow_block(run_dir, verdicts=verdicts)

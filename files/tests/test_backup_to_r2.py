@@ -235,5 +235,115 @@ class Policy(unittest.TestCase):
         self.assertIn("enabled: false", dropbox)
 
 
+def good_config():
+    return {
+        "buckets": {
+            "backups": {"bucket": "goat-backups", "prefix": "goat-backup/",
+                        "token": {"bucket": "goat-backups",
+                                  "permissions": ["put", "get"],
+                                  "ttl_seconds": 3600,
+                                  "presign_get_seconds": 900}},
+            "bundles": {"bucket": "goat-bundles", "prefix": "bundles/",
+                        "token": {"bucket": "goat-bundles",
+                                  "permissions": ["put"],
+                                  "ttl_seconds": 3600,
+                                  "presign_get_seconds": 900}},
+            "uploads": {"bucket": "goat-uploads", "prefix": "uploads/",
+                        "token": {"bucket": "goat-uploads",
+                                  "permissions": ["put"],
+                                  "ttl_seconds": 3600,
+                                  "presign_get_seconds": 900}},
+        },
+        "encryption": {"algorithm": "aes-256-gcm",
+                       "key_source": "secure-vault",
+                       "key_id": "backup-key-2026"},
+    }
+
+
+def good_entry():
+    e = entry()
+    e["sha256"] = "a" * 64
+    e["parts"][0]["sha256"] = "b" * 64
+    e["parts"][1]["sha256"] = "c" * 64
+    e["encryption"] = {"algorithm": "aes-256-gcm",
+                       "key_source": "secure-vault",
+                       "key_id": "backup-key-2026"}
+    return e
+
+
+class BackupEncryptionScope(unittest.TestCase):
+    def test_good_split_config_passes(self):
+        self.assertEqual(r2.validate_backup_config(good_config()), [])
+
+    def test_one_bucket_for_all_fails(self):
+        c = good_config()
+        for v in c["buckets"].values():
+            v["bucket"] = "goat-ai-bundles"
+            v["token"]["bucket"] = "goat-ai-bundles"
+        self.assertTrue(any("distinct" in p
+                            for p in r2.validate_backup_config(c)))
+
+    def test_overlapping_prefix_and_wildcard_fail(self):
+        c = good_config()
+        c["buckets"]["bundles"]["prefix"] = "goat-backup/bundles/"
+        self.assertTrue(r2.validate_backup_config(c))
+        c = good_config()
+        c["buckets"]["uploads"]["prefix"] = "*"
+        self.assertTrue(r2.validate_backup_config(c))
+
+    def test_token_scope_mismatch_delete_and_long_life_fail(self):
+        for mutate in (
+                lambda t: t.update(bucket="other"),
+                lambda t: t.update(permissions=["put", "delete"]),
+                lambda t: t.update(permissions=["admin"]),
+                lambda t: t.update(ttl_seconds=86400),
+                lambda t: t.update(presign_get_seconds=3600)):
+            c = good_config()
+            mutate(c["buckets"]["backups"]["token"])
+            self.assertTrue(r2.validate_backup_config(c), c)
+
+    def test_encryption_key_only_via_secure_route(self):
+        self.assertEqual(r2.encryption_problems(good_config()["encryption"]), [])
+        for bad in (None, {}, {"algorithm": "aes-256-gcm",
+                               "key_source": "env", "key_id": "k"},
+                    {"algorithm": "aes-256-gcm",
+                     "key_source": "secure-vault"},
+                    {"algorithm": "aes-128-gcm",
+                     "key_source": "secure-vault", "key_id": "k"},
+                    {"algorithm": "aes-256-gcm",
+                     "key_source": "secure-vault", "key_id": "k",
+                     "key": "material-must-never-sit-in-config"}):
+            self.assertTrue(r2.encryption_problems(bad), bad)
+
+    def test_upload_refuses_when_encryption_required_but_unproven(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "x.tar.xz"; src.write_bytes(b"plain")
+            with mock.patch.dict(os.environ,
+                                 {"GOAT_BACKUP_REQUIRE_ENCRYPTION": "1"}), \
+                    mock.patch.object(r2, "mint") as mint:
+                with self.assertRaises(RuntimeError):
+                    r2.upload_split(src, "goat-backup/runs/x.tar.xz")
+                mint.assert_not_called()
+
+    def test_restore_manifest_check_without_download(self):
+        self.assertEqual(
+            r2.restore_manifest_problems(good_entry(), objects(),
+                                         require_encryption=True), [])
+
+    def test_restore_manifest_check_catches_bad_shape(self):
+        e = good_entry(); e["size"] = 999
+        self.assertTrue(any("size" in p for p in
+                            r2.restore_manifest_problems(e, objects())))
+        e = good_entry(); e["parts"] = list(reversed(e["parts"]))
+        self.assertTrue(r2.restore_manifest_problems(e, objects()))
+        e = good_entry(); del e["encryption"]
+        self.assertTrue(r2.restore_manifest_problems(
+            e, objects(), require_encryption=True))
+        e = good_entry(); e["key"] = "elsewhere/x.tar.xz"
+        self.assertTrue(r2.restore_manifest_problems(e, objects()))
+        e = good_entry(); e["sha256"] = "short"
+        self.assertTrue(r2.restore_manifest_problems(e, objects()))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strategy slips (17 Dec 2026, Option B): 6 odds bands + 6 strategy
+"""Strategy slips (17 Dec 2026, Option C): 6 odds bands + 6 strategy
 categories + Lottery, guardrails on every clean slip.
 
 Run from files/: PYTHONPATH=.:tests python3 -m unittest \
@@ -25,7 +25,7 @@ CONFIG = os.path.join(STAGE, "slips_config.json")
 STRATEGY_12 = ["steady_2", "steady_5", "bold_10", "bold_20", "long_50",
                "long_100", "goal_rush", "corners_10", "halves_10",
                "value_picks", "banker_treble", "clean_sheet"]
-RETIRED_OLD = ["three_odds", "top_5", "hundred_odds", "thousand_odds",
+RETIRED_OLD = ["top_5", "hundred_odds", "thousand_odds",
                "twenty_thousand_odds", "defensible_10", "match_result_10"]
 
 _MARKETS = [
@@ -138,7 +138,9 @@ class TestStrategyConfig(unittest.TestCase):
     def test_band_definitions(self):
         cfg = slip_builder.load_config(CONFIG)
         cats = {c["name"]: c for c in cfg["categories"]}
-        want = {"steady_2": (2, 3, 3, 5), "steady_5": (5, 10, 5, 8),
+        # Test-change-reason: Steady 2 is exactly 2 legs (18 Dec
+        # 2026 audit), so min_legs and cap are both 2.
+        want = {"steady_2": (2, 3, 2, 2), "steady_5": (5, 10, 5, 8),
                 "bold_10": (10, 20, 8, 12), "bold_20": (20, 50, 10, 16),
                 "long_50": (50, 100, 14, 20),
                 "long_100": (100, None, 18, 30)}
@@ -152,6 +154,26 @@ class TestStrategyConfig(unittest.TestCase):
     def test_clean_categories_cover_strategy_set(self):
         for name in STRATEGY_12:
             self.assertIn(name, leg_parity.CLEAN_CATEGORIES)
+
+    def test_option_c_label_and_kill_thresholds(self):
+        # Peter approved Option C 17 Dec 2026: 12 categories plus the
+        # user builder, deploy from that day board. The config must not
+        # keep calling it Option B, and every shipped category carries
+        # a trial window and kill threshold fed by the daily scorecard.
+        cfg = slip_builder.load_config(CONFIG)
+        self.assertIn("Option C", cfg["source"])
+        self.assertNotIn("Option B", cfg["source"])
+        cats = {c["name"]: c for c in cfg["categories"]}
+        for name in STRATEGY_12 + ["lottery_ticket"]:
+            self.assertNotIn("Option B", cats[name]["note"], name)
+            trial = cats[name]["trial"]
+            self.assertGreaterEqual(trial["scored_days"], 7, name)
+            self.assertTrue(trial["kill_if"], name)
+            self.assertIn("booked_slips", trial["feed"], name)
+            self.assertIn("weekly review", trial["review"], name)
+            # Thresholds are a draft until Peter sets the bar.
+            self.assertEqual(trial["status"],
+                             "draft-pending-owner-approval", name)
 
 
 class TestStrategyBuild(unittest.TestCase):

@@ -120,6 +120,9 @@ export function createPushStore({ env = process.env } = {}) {
       return { ok: true, removed, subscriptions: subs ? subs.size : 0 };
     },
     count(userId) { return byUser.get(userId)?.size || 0; },
+    list(userId) { return [...(byUser.get(userId)?.values() || [])]
+      .map((s) => ({ endpoint: s.endpoint })); },
+    eraseUser(userId) { return byUser.delete(userId); },
   };
 }
 

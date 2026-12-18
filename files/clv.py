@@ -771,3 +771,101 @@ def mean_consensus_clv(consensus_rows):
                  "recorded per pick beside the headline CLV. Coverage "
                  "only -- never pooled, never a pick input."),
     }
+
+
+# ------------------------------------------- denominator-consistent record
+def _is_labelled_pick(pick):
+    if pick.get("labelled") is True or pick.get("slip_eligible") is False:
+        return True
+    labels = pick.get("gate_labels")
+    return isinstance(labels, (list, tuple)) and len(labels) > 0
+
+
+def headline_picks(picks):
+    """Headline picks as shipped, the one CLV denominator.
+
+    Mirrors scoring.headline_rows: slip legs when in_slip is stamped,
+    else the legacy F-349 basis (unlabelled rows). Kept here so every
+    CLV surface (feed, rolling reader, scorecard) divides by the same
+    picks instead of each inventing its own denominator."""
+    rows = [p for p in (picks or []) if isinstance(p, dict)]
+    if any(p.get("in_slip") is not None for p in rows):
+        return [p for p in rows if p.get("in_slip")]
+    return [p for p in rows if not _is_labelled_pick(p)]
+
+
+def _tier_block(logs, denominator, recorded, absent_reason):
+    n = len(logs)
+    mean_log = (sum(logs) / n) if n else None
+    if n:
+        status, reason = "available", None
+    elif not recorded:
+        status, reason = NOT_AVAILABLE, absent_reason
+    else:
+        status = NOT_AVAILABLE
+        reason = "no usable close recorded for this tier"
+    return {
+        "status": status,
+        "reason": reason,
+        "n": n,
+        "denominator": denominator,
+        "coverage_pct": (round(100.0 * n / denominator, 1)
+                         if denominator else None),
+        "mean_clv_log": round(mean_log, 4) if mean_log is not None else None,
+        "mean_clv_pct": (round(100.0 * mean_log, 2)
+                         if mean_log is not None else None),
+    }
+
+
+def clv_record(picks, prefiltered=False):
+    """One CLV record over headline picks, tiers reported apart.
+
+    Denominator: headline picks as shipped (headline_picks), the same
+    for every tier, so coverage figures can be compared and pooled
+    across days. SportyBet is the headline tier; consensus (football-
+    data, reference only) and sharp (Pinnacle) sit beside it, never
+    pooled in. A tier with no measured close is not_available with a
+    null mean: an unmeasured tier must never read as a measured 0.
+    Coverage 0.0% with n=0 over a real denominator is a counted gap,
+    stated as such by status and reason. Pooling days: filter each
+    day through headline_picks first and pass prefiltered=True, or a
+    pooled in_slip stamp would silently drop every legacy day."""
+    head = ([p for p in (picks or []) if isinstance(p, dict)]
+            if prefiltered else headline_picks(picks))
+    denominator = len(head)
+    sportybet, consensus, sharp = [], [], []
+    consensus_recorded = sharp_recorded = 0
+    for p in head:
+        row = p.get("clv")
+        if (isinstance(row, dict) and row.get("clv") == "available"
+                and row.get("usable", True)
+                and isinstance(row.get("clv_log"), (int, float))
+                and closing_source_tier(row) == TIER_SPORTYBET):
+            sportybet.append(float(row["clv_log"]))
+        row = p.get("consensus_clv")
+        if isinstance(row, dict):
+            consensus_recorded += 1
+            if (row.get("consensus_clv") == "available"
+                    and row.get("usable", True)
+                    and isinstance(row.get("consensus_clv_log"),
+                                   (int, float))):
+                consensus.append(float(row["consensus_clv_log"]))
+        row = p.get("sharp_clv")
+        if isinstance(row, dict):
+            sharp_recorded += 1
+            if (row.get("sharp_clv") == "available"
+                    and isinstance(row.get("sharp_clv_log"), (int, float))):
+                sharp.append(float(row["sharp_clv_log"]))
+    return {
+        "denominator": denominator,
+        "denominator_basis": "headline picks as shipped",
+        "sportybet": _tier_block(
+            sportybet, denominator, denominator,
+            "no headline picks"),
+        "consensus": _tier_block(
+            consensus, denominator, consensus_recorded,
+            "consensus CLV not recorded for these picks"),
+        "sharp": _tier_block(
+            sharp, denominator, sharp_recorded,
+            "sharp CLV not recorded for these picks"),
+    }

@@ -89,10 +89,16 @@ test('dockerignore negation cannot re-include an excluded secret', () => {
   }
 });
 
-test('validator CLI refuses extra arguments, real config passes', () => {
+test('validator CLI refuses extra arguments, local beta config passes', () => {
   const cli = join(root, 'deploy/validate-config.mjs');
-  const ok = spawnSync(process.execPath, [cli], { encoding: 'utf8' });
+  // B62: the CLI defaults to a public target, which the shipped
+  // placeholder security.txt contact must fail. Local beta passes
+  // and is labelled as not a public deploy.
+  const pub = spawnSync(process.execPath, [cli], { encoding: 'utf8' });
+  assert.equal(pub.status, 1, pub.stdout + pub.stderr);
+  const ok = spawnSync(process.execPath, [cli, '--local-beta'], { encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /not a public deploy/);
   const extra = spawnSync(process.execPath, [cli, 'a.json', 'b.json'], { encoding: 'utf8' });
   assert.equal(extra.status, 2, extra.stdout + extra.stderr);
 });

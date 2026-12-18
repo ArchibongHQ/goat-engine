@@ -14,7 +14,8 @@ NO_BET, coded no_markets -- odds_check_gate is not a C-plus
 exception and is never created (14 Dec 2026 board withheld).
 
 The verdicts write is atomic (temp file in the same directory,
-fsync, os.replace). Fetching uses urllib with a browser User-Agent;
+fsync, os.replace). Fetching uses curl --compressed with a browser
+User-Agent (urllib truncates large bodies on this egress path);
 bizCode 19411 (rate limited) is retried with capped backoff.
 
 find_price / mark_gone / refresh are pure apart from the injected
@@ -52,6 +53,7 @@ import http.client
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -527,6 +529,16 @@ def _age_hours(retrieved_iso, now_iso):
         return 0.0
 
 
+def _stamp_fresh(verdict, now_fn):
+    """True when the verdict price stamp is inside the snapshot window."""
+    checked = verdict.get("odds_retrieved_at") or (
+        verdict.get("odds_check") or {}).get("checked_at")
+    if not checked or not verdict.get("odds_snapshot_id"):
+        return False
+    age = _age_hours(str(checked), now_fn())
+    return 0.0 <= age <= SNAPSHOT_WINDOW_SECONDS / 3600.0
+
+
 def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
                    snapshot_id=None):
     """Apply one usable payload; return 'ok' or 'gone'."""
@@ -659,7 +671,8 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             sleep_fn=time.sleep, now_fn=_now_iso,
             include_candidates=False, max_candidates=0,
             candidate_pace=None, force_all=False, snapshot=None,
-            skip_event_ids=None, snapshot_id=None):
+            skip_event_ids=None, snapshot_id=None, pending_only=False,
+            progress_fn=None):
     """Refresh odds in priority tiers; return counts.
 
     Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
@@ -685,6 +698,19 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             and v.get("verdict") == "SELECTION"
             and v.get("eventId") not in skip
             and v.get("odds_snapshot_id") != snapshot_id]
+    skipped_fresh = 0
+    if pending_only:
+        # Recovery mode: legs already stamped inside the snapshot
+        # window keep their stamp and spend no rate budget. Only
+        # pending or stale legs are fetched.
+        kept = []
+        for v in sels:
+            if _stamp_fresh(v, now_fn) and not v.get(
+                    "needs_odds_refresh"):
+                skipped_fresh += 1
+            else:
+                kept.append(v)
+        sels = kept
     needs = sorted((v for v in sels if v.get("needs_odds_refresh")),
                    key=_queue_priority)
     # Slice C item 6 (16 Dec 2026): every other selection is also
@@ -715,9 +741,12 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
              "rate_limited": 0, "http_429": 0, "stopped_429": False,
              "pending_needs": 0, "order": [],
              "snapshot_id": snapshot_id}
+    if pending_only:
+        stats["skipped_fresh"] = skipped_fresh
     source = "book_fresh_%s" % date if date else "book_fresh"
     queue = [(v, base) for tier, base in tiers for v in tier]
     current_pace = queue[0][1] if queue else pace
+    _started = time.monotonic()
     for index, (verdict, base_pace) in enumerate(queue):
         if base_pace > current_pace:
             current_pace = base_pace
@@ -754,7 +783,8 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             stats["stopped_429"] = True
             stats["failed"] += 1
             for queued, _pace in queue[index:]:
-                if queued.get("verdict") == "SELECTION":
+                if queued.get("verdict") == "SELECTION" and not (
+                        pending_only and _stamp_fresh(queued, now_fn)):
                     queued["needs_odds_refresh"] = True
                     queued.pop("odds_snapshot_id", None)
                     queued.pop("odds_snapshot_carried", None)
@@ -784,10 +814,20 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             if verdict.get("verdict") == "SELECTION":
                 # A failed fetch must not leave a stale snapshot
                 # stamp looking priced (R32 mixed snapshot, 15 Dec).
+                # Recovery mode keeps a stamp still inside the
+                # snapshot window: that price is fresh, only the
+                # refetch failed.
                 verdict["needs_odds_refresh"] = True
-                verdict.pop("odds_snapshot_id", None)
-                verdict.pop("odds_snapshot_carried", None)
-            if base_pace:
+                if not (pending_only and _stamp_fresh(verdict, now_fn)):
+                    verdict.pop("odds_snapshot_id", None)
+                    verdict.pop("odds_snapshot_carried", None)
+            if isinstance(payload, dict) and payload.get(
+                    "bizCode") == RATE_LIMIT_BIZ_CODE:
+                # Queue cooldown: pause at least 1s before the next
+                # request, then decay slowly on success. Firing the
+                # next leg at base pace is what kept the limit hot.
+                current_pace = min(5.0, max(current_pace * 2, 1.0))
+            elif base_pace:
                 current_pace = min(5.0, max(current_pace * 2,
                                             base_pace, 0.5))
         else:
@@ -812,9 +852,18 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                     stats["candidate_gone"] += 1
             else:
                 stats["ok"] += 1
-                current_pace = base_pace
+                # Decay toward base pace, never reset in one step:
+                # one success does not prove the limit has cooled.
+                current_pace = max(base_pace, current_pace * 0.5)
                 if verdict in candidates:
                     verdict["odds_check"]["candidate_fresh"] = True
+        if progress_fn and (index + 1) % 10 == 0:
+            progress_fn(
+                "refresh progress %d/%d ok=%d gone=%d failed=%d "
+                "rate_limited=%d elapsed=%.0fs"
+                % (index + 1, len(queue), stats["ok"], stats["gone"],
+                   stats["failed"], stats["rate_limited"],
+                   time.monotonic() - _started))
         if current_pace and index < len(queue) - 1:
             sleep_fn(current_pace)
     stats["pending_needs"] = sum(
@@ -851,8 +900,66 @@ def _cache_path(cache_dir, event_id):
     return os.path.join(cache_dir, name + ".json")
 
 
-def _fetch_once(event_id, urlopen_fn):
+class TransportError(Exception):
+    """One failed read; cause names it for logs and retry policy."""
+
+    def __init__(self, cause, http_status=None):
+        super().__init__(cause)
+        self.cause = cause
+        self.http_status = http_status
+
+
+def _curl_get_json(url, timeout, headers=None, run_fn=None):
+    """GET JSON through curl; return (http_status, payload).
+
+    Curl is the proven transport on this egress path: booking,
+    acquire and sweep all read the book through curl because
+    urllib truncates/drops large bodies here (book_slips_api
+    transport note). Refresh was the last urllib reader and its
+    1.74MB listing pages died with IncompleteRead on 18 Dec 2026
+    while curl paths kept working. --compressed also shrinks the
+    wire body; urllib sent no Accept-Encoding at all, so every
+    listing page crossed identity-encoded at full size. A
+    truncated transfer is curl exit 18, raised as a named cause
+    instead of a silent partial read."""
+    args = ["curl", "-s", "--compressed", "-m", str(timeout),
+            "-A", USER_AGENT, "-H", "Accept: application/json"]
+    for key, value in (headers or {}).items():
+        args += ["-H", "%s: %s" % (key, value)]
+    args += ["-w", "\n%{http_code}", url]
+    run = run_fn or subprocess.run
+    try:
+        out = run(args, capture_output=True, timeout=timeout + 10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TransportError("curl_spawn: %s" % exc)
+    body, _, status_text = (out.stdout or b"").rpartition(b"\n")
+    try:
+        status = int(status_text)
+    except ValueError:
+        status = None
+    if out.returncode != 0:
+        raise TransportError("curl_rc_%d" % out.returncode, status)
+    if status is not None and status >= 400:
+        raise TransportError("http_%d" % status, status)
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise TransportError("bad_json: %s" % exc, status)
+    return status, payload
+
+
+def _fetch_once(event_id, urlopen_fn=None, run_fn=None):
     url = EVENT_URL.format(urllib.parse.quote(str(event_id), safe=""))
+    if urlopen_fn is None:
+        try:
+            _status, payload = _curl_get_json(
+                url, FETCH_TIMEOUT, run_fn=run_fn)
+        except TransportError as exc:
+            if exc.http_status == 429:
+                return {"http_status": 429,
+                        "bizCode": RATE_LIMIT_BIZ_CODE}
+            return None
+        return payload if isinstance(payload, dict) else None
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
         "Accept": "application/json",
@@ -873,7 +980,7 @@ def _fetch_once(event_id, urlopen_fn):
 
 
 def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
-                *, dry_run=False, urlopen_fn=urllib.request.urlopen,
+                *, dry_run=False, urlopen_fn=None, run_fn=None,
                 sleep_fn=time.sleep, max_attempts=MAX_ATTEMPTS,
                 backoff_base=RETRY_BACKOFF_BASE,
                 backoff_cap=RETRY_BACKOFF_CAP, now_fn=time.time):
@@ -898,7 +1005,7 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
         pass
     payload = None
     for attempt in range(max_attempts):
-        payload = _fetch_once(event_id, urlopen_fn)
+        payload = _fetch_once(event_id, urlopen_fn, run_fn=run_fn)
         if payload and payload.get("http_status") == 429:
             return payload, _now_iso()
         if payload and payload.get("bizCode") == RATE_LIMIT_BIZ_CODE:
@@ -923,10 +1030,11 @@ def _listing_events(payload):
     return [e for e in events if isinstance(e, dict)], data.get("totalNum")
 
 
-def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
+def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
                         sleep_fn=time.sleep, pace=LISTING_PACE,
                         chunk=LISTING_MARKET_CHUNK,
-                        page_size=LISTING_PAGE_SIZE, now_fn=_now_iso):
+                        page_size=LISTING_PAGE_SIZE, now_fn=_now_iso,
+                        log_fn=None):
     """{eventId: (payload, retrieved_at)} from chunked listing pages.
 
     One page carries 100 events with every requested market in the
@@ -950,22 +1058,63 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
             payload = None
             for attempt in range(4):
                 requests += 1
+                cause = None
                 try:
-                    with urlopen_fn(request, timeout=60) as response:
-                        payload = json.loads(response.read())
-                except (OSError, ValueError, http.client.HTTPException):
+                    if urlopen_fn is None:
+                        _status, payload = _curl_get_json(
+                            url, 60, run_fn=run_fn, headers={
+                                "Origin": "https://www.sportybet.com",
+                                "Referer":
+                                    "https://www.sportybet.com/ng/"})
+                    else:
+                        with urlopen_fn(request, timeout=60) as response:
+                            payload = json.loads(response.read())
+                except TransportError as exc:
+                    payload, cause = None, exc.cause
+                    retryable = exc.http_status in (408, 425, 429) \
+                        or (exc.http_status or 0) >= 500 \
+                        or exc.cause.startswith("curl_rc_")
+                except urllib.error.HTTPError as exc:
+                    payload, cause = None, "http_%d" % exc.code
+                    retryable = exc.code in (408, 425, 429) \
+                        or exc.code >= 500
+                except (OSError, ValueError,
+                        http.client.HTTPException) as exc:
                     payload = None
-                if isinstance(payload, dict) and payload.get(
-                        "bizCode") == RATE_LIMIT_BIZ_CODE:
-                    if attempt < 3:
-                        sleep_fn(3.0 * (attempt + 1))
+                    cause = "%s: %s" % (type(exc).__name__, exc)
+                    retryable = not isinstance(exc, ValueError)
+                else:
+                    retryable = isinstance(payload, dict) and \
+                        payload.get("bizCode") == RATE_LIMIT_BIZ_CODE
+                    if retryable:
+                        cause = "bizCode_%d" % RATE_LIMIT_BIZ_CODE
+                if retryable and attempt < 3:
+                    if log_fn:
+                        log_fn("listing chunk %s page %d attempt %d "
+                               "failed %s, retrying"
+                               % (",".join(part), page, attempt + 1,
+                                  cause))
+                    sleep_fn(3.0 * (attempt + 1))
                     continue
+                if cause and log_fn:
+                    log_fn("listing chunk %s page %d failed %s"
+                           % (",".join(part), page, cause))
                 break
             if not isinstance(payload, dict) or payload.get(
                     "bizCode") not in OK_BIZ_CODES:
+                if log_fn and isinstance(payload, dict):
+                    log_fn("listing chunk %s page %d bizCode=%s "
+                           "events=0 total=None"
+                           % (",".join(part), page,
+                              payload.get("bizCode")))
                 break
             retrieved_at = now_fn()
             events, total = _listing_events(payload)
+            if log_fn:
+                log_fn("listing chunk %s page %d bizCode=%s "
+                       "events=%d total=%s"
+                       % (",".join(part), page, payload.get("bizCode"),
+                          len(events), total))
             if not events:
                 break
             for event in events:
@@ -991,7 +1140,8 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
 
 def batch_refresh(verdicts, *, date=None, include_candidates=False,
                   batch_fn=fetch_listing_batch, now_fn=_now_iso,
-                  snapshot=None, snapshot_id=None):
+                  snapshot=None, snapshot_id=None, pending_only=False,
+                  log_fn=None):
     """Refresh the whole queue from listing pages; return stats.
 
     Unresolved verdicts keep needs_odds_refresh for the per-event
@@ -999,9 +1149,15 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
     queue = [v for v in verdicts if isinstance(v, dict)
              and _book_as(v) and (v.get("verdict") == "SELECTION"
                                   or include_candidates)]
+    if pending_only:
+        queue = [v for v in queue if v.get("needs_odds_refresh")
+                 or not _stamp_fresh(v, now_fn)]
     market_ids = (list(SNAPSHOT_ALWAYS_MARKET_IDS)
                   + [_book_as(v).get("market_id") for v in queue])
-    by_event, requests = batch_fn(market_ids)
+    try:
+        by_event, requests = batch_fn(market_ids, log_fn=log_fn)
+    except TypeError:
+        by_event, requests = batch_fn(market_ids)
     source = "book_fresh_%s" % date if date else "book_fresh"
     snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
     stats = {"batch_queue": len(queue), "batch_requests": requests,
@@ -1099,6 +1255,10 @@ def build_parser():
     parser.add_argument("--max-candidates", type=int, default=0)
     parser.add_argument("--pace", type=float, default=DEFAULT_PACE,
                         help="seconds to wait between selections")
+    parser.add_argument("--pending-only", action="store_true",
+                        help="recovery mode: fetch only pending or "
+                             "stale selections, preserve stamps "
+                             "inside the snapshot window")
     parser.add_argument("--force-all", action="store_true",
                         help="refresh every live SELECTION regardless "
                              "of odds age (revised/midday board)")
@@ -1203,7 +1363,8 @@ def main(argv=None, fetch_fn=None):
             verdicts, date=args.date,
             include_candidates=args.candidates,
             snapshot=snapshot_payloads, snapshot_id=snapshot_id,
-            now_fn=now_fn)
+            now_fn=now_fn, pending_only=args.pending_only,
+            log_fn=lambda line: print(line, flush=True))
     if fetch_fn is None:
         # Cache reuse must stay inside the R32 snapshot window.
         fetch_fn = make_fetch_fn(
@@ -1218,7 +1379,9 @@ def main(argv=None, fetch_fn=None):
                     force_all=args.force_all,
                     snapshot=snapshot_payloads,
                     skip_event_ids=batch_stats.get("batch_ok_ids"),
-                    snapshot_id=snapshot_id, now_fn=now_fn)
+                    snapshot_id=snapshot_id, now_fn=now_fn,
+                    pending_only=args.pending_only,
+                    progress_fn=lambda line: print(line, flush=True))
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
         # The regate can assign a market priced from a recorded
@@ -1253,7 +1416,10 @@ def main(argv=None, fetch_fn=None):
                              include_candidates=False,
                              force_all=False,
                              snapshot=snapshot_payloads,
-                             snapshot_id=snapshot_id, now_fn=now_fn)
+                             snapshot_id=snapshot_id, now_fn=now_fn,
+                             pending_only=args.pending_only,
+                             progress_fn=lambda line: print(
+                                 line, flush=True))
             for _k in ("ok", "gone", "rescued", "failed",
                        "rate_limited", "candidate_gone"):
                 stats[_k] = stats.get(_k, 0) + _extra.get(_k, 0)

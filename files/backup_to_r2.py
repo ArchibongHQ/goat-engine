@@ -36,6 +36,18 @@ the daily job reports it; pruning is a human decision after that.
 Usage:
   backup_to_r2.py [--only-days 2026-12-12,...] [--skip-db] [--force]
   backup_to_r2.py --verify-only
+  backup_to_r2.py --restore-check <key> [--require-encryption]
+
+Encryption scope (B32): validate_backup_config checks the bucket and
+prefix split with one scoped token per bucket, and the encryption
+block. The key itself only ever arrives through the secure route
+(Secure Vault); config and manifests carry a key id, never key
+material. With GOAT_BACKUP_REQUIRE_ENCRYPTION=1 an upload refuses to
+mint a token unless valid encryption metadata is supplied for the
+already encrypted file, so plaintext cannot ship by accident once
+the key step is done. --restore-check judges a manifest against the
+object list only. It downloads nothing: a real download and extract
+restore stays a separate, approved step.
   backup_to_r2.py --engine-snapshot --engine-repo <path> --engine-head <sha>
 
 Engine snapshot is a one-off final snapshot, not part of the daily job.
@@ -48,6 +60,8 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -155,7 +169,154 @@ def verify_remote(entry, objects):
     return problems
 
 
-def upload_split(path, key, extra=None):
+_TOKEN_PERMISSIONS = {"put", "get", "list"}
+_KEY_MATERIAL_FIELDS = {"key", "secret", "passphrase", "password",
+                        "private_key", "key_material"}
+
+
+def encryption_problems(enc):
+    """Fail closed: AES-256-GCM only, key via the secure route only,
+    a key id recorded, and no key material sitting in config."""
+    if not isinstance(enc, dict) or not enc:
+        return ["encryption: missing, backup would ship unencrypted"]
+    problems = []
+    if enc.get("algorithm") != "aes-256-gcm":
+        problems.append("encryption: algorithm must be aes-256-gcm")
+    if enc.get("key_source") != "secure-vault":
+        problems.append(
+            "encryption: key_source must be secure-vault, the only "
+            "approved key route")
+    if not str(enc.get("key_id") or "").strip():
+        problems.append("encryption: key_id missing")
+    leaked = sorted(_KEY_MATERIAL_FIELDS & set(enc))
+    if leaked:
+        problems.append(
+            f"encryption: key material fields present {leaked}, "
+            "keys never sit in config or manifests")
+    return problems
+
+
+def validate_backup_config(config):
+    """Bucket and prefix split with scoped tokens (Q73 shape).
+
+    Backups, bundles and uploads each get their own bucket, a
+    non-overlapping prefix, and a token scoped to that one bucket
+    with no delete or admin right, a short life, and presigned GET
+    capped at 900 seconds. One shared bucket fails, as the live
+    single-bucket layout does today until the split is provisioned.
+    """
+    if not isinstance(config, dict):
+        return ["config: not an object"]
+    problems = encryption_problems(config.get("encryption"))
+    buckets = config.get("buckets")
+    if not isinstance(buckets, dict):
+        return problems + ["buckets: missing"]
+    for role in ("backups", "bundles", "uploads"):
+        if role not in buckets:
+            problems.append(f"buckets: {role} missing")
+    names = [str(v.get("bucket") or "") for v in buckets.values()
+             if isinstance(v, dict)]
+    if len(names) != len(set(names)) or not all(names):
+        problems.append("buckets: bucket names must be distinct and set")
+    prefixes = []
+    for role, spec in sorted(buckets.items()):
+        if not isinstance(spec, dict):
+            problems.append(f"{role}: not an object")
+            continue
+        prefix = str(spec.get("prefix") or "")
+        prefixes.append(prefix)
+        if not prefix or "*" in prefix or prefix.startswith("/"):
+            problems.append(f"{role}: prefix must be a plain prefix")
+        token = spec.get("token") or {}
+        if token.get("bucket") != spec.get("bucket"):
+            problems.append(f"{role}: token not scoped to its bucket")
+        perms = set(token.get("permissions") or [])
+        if not perms or not perms <= _TOKEN_PERMISSIONS:
+            problems.append(
+                f"{role}: token permissions {sorted(perms)} exceed "
+                "put/get/list, delete and admin are refused")
+        ttl = token.get("ttl_seconds")
+        if not isinstance(ttl, int) or not 0 < ttl <= 7200:
+            problems.append(f"{role}: token ttl_seconds must be 1..7200")
+        presign = token.get("presign_get_seconds")
+        if not isinstance(presign, int) or not 0 < presign <= 900:
+            problems.append(
+                f"{role}: presign_get_seconds must be 1..900")
+    for i, a in enumerate(prefixes):
+        for b in prefixes[i + 1:]:
+            if a and b and (a.startswith(b) or b.startswith(a)):
+                problems.append(f"prefixes overlap: {a} and {b}")
+    return problems
+
+
+def restore_manifest_problems(entry, objects, require_encryption=False):
+    """Judge a restore before any download: manifest shape, part
+    order, sizes and hashes, encryption metadata, and the object
+    list must all agree. Downloads nothing, extracts nothing."""
+    if not isinstance(entry, dict):
+        return ["manifest: not an object"]
+    problems = []
+    key = str(entry.get("key") or "")
+    if not key.startswith("goat-backup/") or ".." in key:
+        problems.append(f"{key}: outside the goat-backup/ prefix")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("sha256") or "")):
+        problems.append(f"{key}: whole-file sha256 missing or malformed")
+    parts = entry.get("parts") or []
+    if not parts:
+        problems.append(f"{key}: no parts recorded")
+    part_keys = [str(p.get("key") or "") for p in parts]
+    if len(part_keys) != len(set(part_keys)):
+        problems.append(f"{key}: duplicate part keys")
+    expected = ([key] if len(parts) == 1 and part_keys == [key]
+                else [f"{key}.part{i:03d}" for i in range(len(parts))])
+    if parts and part_keys != expected:
+        problems.append(f"{key}: parts out of order or misnamed")
+    sizes = [p.get("size") for p in parts]
+    if not all(isinstance(x, int) and x >= 0 for x in sizes):
+        problems.append(f"{key}: part size missing or malformed")
+    elif entry.get("size") != sum(sizes):
+        problems.append(
+            f"{key}: size {entry.get('size')} != parts sum {sum(sizes)}")
+    for part in parts:
+        if not re.fullmatch(r"[0-9a-f]{64}",
+                            str(part.get("sha256") or "")):
+            problems.append(f"{part.get('key')}: sha256 malformed")
+    if require_encryption or entry.get("encryption") is not None:
+        problems += encryption_problems(entry.get("encryption"))
+    problems += verify_remote(entry, objects)
+    return problems
+
+
+def restore_check(key, require_encryption=False):
+    """List-only restore check. No download, no extract."""
+    entry = manifest().get(key)
+    if entry is None:
+        log(f"restore-check FAIL {key}: no local manifest entry")
+        return 1
+    problems = restore_manifest_problems(
+        entry, list_r2(), require_encryption=require_encryption)
+    if problems:
+        log(f"restore-check FAIL {key}: " + "; ".join(problems))
+        return 1
+    log(f"restore-check ok {key} size={entry['size']} "
+        f"parts={len(entry.get('parts') or [])} "
+        "list-only, nothing downloaded")
+    return 0
+
+
+def upload_split(path, key, extra=None, encryption=None):
+    if os.environ.get("GOAT_BACKUP_REQUIRE_ENCRYPTION") == "1":
+        problems = encryption_problems(encryption)
+        if problems:
+            raise RuntimeError(
+                "refusing upload, encryption required: "
+                + "; ".join(problems))
+    elif encryption is not None:
+        problems = encryption_problems(encryption)
+        if problems:
+            raise RuntimeError(
+                "refusing upload, bad encryption metadata: "
+                + "; ".join(problems))
     size = path.stat().st_size
     sha = base.sha256_file(path)
     if size <= PART:
@@ -188,6 +349,9 @@ def upload_split(path, key, extra=None):
             p.unlink()
     man = {"key": key, "size": size, "sha256": sha, "parts": results,
            "ts": datetime.now(timezone.utc).isoformat()}
+    if encryption is not None:
+        man["encryption"] = {k: encryption[k] for k in
+                             ("algorithm", "key_source", "key_id")}
     if extra:
         man.update(extra)
     mp = base.STAGING / (key.replace("/", "_") + ".manifest.json")
@@ -351,6 +515,8 @@ def main():
     ap.add_argument("--skip-db", action="store_true")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--verify-only", action="store_true")
+    ap.add_argument("--restore-check", default="")
+    ap.add_argument("--require-encryption", action="store_true")
     ap.add_argument("--engine-snapshot", action="store_true")
     ap.add_argument("--engine-repo", default="")
     ap.add_argument("--engine-head", default="")
@@ -367,6 +533,9 @@ def main():
         return 0
     if a.verify_only:
         return verify_only()
+    if a.restore_check:
+        return restore_check(a.restore_check,
+                             require_encryption=a.require_encryption)
     if a.engine_snapshot:
         if not a.engine_repo or not a.engine_head:
             log("FAIL engine snapshot: --engine-repo and --engine-head required")

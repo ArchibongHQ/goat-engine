@@ -28,7 +28,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <button onclick="enablePush()">Turn on board notifications</button>
 <pre id="pushOut"></pre></div>
 <div class="card"><h3>Free guest conversion, no sign up</h3>
-<p><small id="guestCap">1 free guest conversion a day. Convert one SportyBet slip to one bookmaker. No account needed. Betway conversion is refused and no Betway link is offered. 0 live routes are proven.</small></p>
+<p><small id="guestCap">1 free guest conversion a day. Convert one SportyBet slip to one bookmaker. No account needed. Betway is refused, no link route.</small></p>
 <label>Convert to <select id="guestTarget"><option>Bet9ja</option><option>1xBet</option><option>BetKing</option><option>MSport</option><option>Betano</option><option>Premier Bet</option></select></label>
 <textarea id="guestLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"1x2","selection":"home"}]'></textarea>
 <button onclick="guestConvert()">Convert as guest</button>
@@ -67,7 +67,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <button onclick="photoTextTool()">Read my slip</button>
 <pre id="photoOut"></pre></div>
 <div class="card"><h3>Tipster fan out pack</h3>
-<p><small>One slip in, a pack out: a share card for every listed bookmaker, plus ready to paste Telegram, WhatsApp and X text. No booking code is minted here. Your source code rides on its own bookmaker only, and Betway conversion is refused, with no link offered. Legs and odds are as supplied by you and are not verified here. 18+</small></p>
+<p><small>One slip in, a pack out: a share card for every listed bookmaker, plus ready to paste Telegram, WhatsApp and X text. No booking code is minted here. Your source code rides on its own bookmaker only, and Betway stays refused, no link route. Legs and odds are as supplied by you and are not verified here. 18+</small></p>
 <input id="fanTitle" placeholder="Slip title, for example Saturday slip">
 <input id="fanBookmaker" placeholder="Source bookmaker, for example SportyBet">
 <input id="fanCode" placeholder="Source booking code (optional, never invented here)">
@@ -123,8 +123,12 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <pre id="bankOut">Sign in, then load your ledger.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
+<label>Default bookmaker <input id="dashBookmaker" placeholder="For example SportyBet" maxlength="40"></label>
+<label>Country code <input id="dashCountry" placeholder="NG" maxlength="2" style="width:5em"></label>
+<label>Language <select id="dashLanguage"><option value="en">English</option><option value="pidgin">Pidgin</option></select></label>
 <label><input id="dashNotify" type="checkbox" checked style="width:auto"> Notifications on</label>
 <input id="dashLimit" type="number" min="0" placeholder="Daily spend limit in naira (optional)">
+<pre id="settingsOut"></pre>
 <button onclick="saveSettings()">Save settings</button></div>
 <div class="card"><h3>Responsible betting</h3>
 <p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p>
@@ -232,7 +236,7 @@ $('boardOut').textContent=r.body.rows.length?JSON.stringify(r.body.rows,null,2):
 async function submitCode(){const r=await api('/api/code-hub',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({submitterId:$('user').value,bookmaker:$('chBookmaker').value,category:$('chCategory').value,code:$('chCode').value,legs:Number($('chLegs').value)||null,totalOdds:Number($('chOdds').value)||null})});
 $('codeOut').textContent=JSON.stringify(r.body,null,2);loadCodes()}
 async function loadCodes(){const r=await api('/api/code-hub?search='+encodeURIComponent($('chSearch').value));
-$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
+$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-copy="${esc(e.code)}">Copy code</button> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
 async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
 async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:authHeaders(),body:JSON.stringify({action:'daily_checkin',idempotencyKey:'checkin-'+new Date().toISOString().slice(0,10)})});
 $('earnOut').textContent=JSON.stringify(r.body,null,2);if(r.status===201)loadRewards()}
@@ -254,14 +258,16 @@ if(r.body.ok){const s=await api('/api/payments/simulate-success',{method:'POST',
 $('payOut').textContent+='\nProvider webhook (local placeholder): '+JSON.stringify(s.body,null,2);me()}}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function slipCards(slips){if(!slips||!slips.length)return '<p><small>No slip categories for your tier yet. Empty slips stay empty, never padded.</small></p>';
-return slips.map(s=>'<div class="card"><b>'+esc(s.name||s.category||'Slip')+'</b> '+(s.code?'<span class="badge">'+esc(s.code)+'</span> <button data-copy="'+esc(s.code)+'">Copy code</button> <small>'+esc(s.legs||0)+' legs'+(s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small>':'<small>No code. Empty today, never padded.</small>')+(s.lottery?' <small>[Lottery, labelled]</small>':'')+explainerLink(s)+'</div>').join('')}
-function bindCopy(root){(root||document).querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{b.textContent='Copy failed'}setTimeout(()=>b.textContent='Copy code',1600)})}
+return slips.map(s=>{const meta='<small>'+esc(s.legs||0)+' legs'+(s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small>';const coded=s.lottery&&s.code?'<button data-lottery-ack="'+esc(s.code)+'">I understand this is a lottery ticket. Show the code</button> <span data-lottery-code hidden></span> '+meta:s.code?'<span class="badge">'+esc(s.code)+'</span> <button data-copy="'+esc(s.code)+'">Copy code</button> '+meta:'<small>No code. Empty today, never padded.</small>';return '<div class="card"><b>'+esc(s.name||s.category||'Slip')+'</b> '+coded+(s.lottery?' <small>[Lottery, labelled. Long slip, honest hit rate is low.]</small>':'')+explainerLink(s)+'</div>'}).join('')}
+function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{b.textContent='Copy failed'}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>';slot.hidden=false;b.remove();bindCopy(scope)})}
 function pickCard(f,label){if(!f)return '';const e=f.explanation||{};
 return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away)+' - '+esc(f.pick||'No bet')+(f.odds?' @ '+esc(f.odds):'')+'</p><small>'
 +(e.probabilityPct!=null?'Chance '+esc(e.probabilityPct)+'% (bundle confidence). ':'Chance: not publicly available. ')
 +(e.lowerBoundEv!=null?'Value (lower-bound EV) '+esc(e.lowerBoundEv)+'. ':'Value: not publicly available. ')
 +(e.story?'Story: '+esc(e.story):'Story: not publicly available.')
 +(e.alternative?' Alternative: '+esc(e.alternative):'')+'</small></div>'}
+function historyLines(label,rows){if(!rows||!rows.length)return [label+' history: none yet.'];
+return rows.slice(0,10).map(r=>label+' '+(r.at||'time not recorded')+': '+JSON.stringify(r.detail||{}))}
 async function loadDashboard(){const r=await api('/api/dashboard',{headers:authHeaders()});
 if(r.status!==200){$('dashOut').textContent='Sign in under Account first.';return}
 const d=r.body,m=d.subscription.meters;
@@ -272,8 +278,12 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
 'Feeling Lucky: WhatsApp only, sent once daily',
 'Telegram: '+(d.telegram&&d.telegram.linked?('linked'+(d.telegram.handle?' as '+d.telegram.handle:'')):'not linked'),
-'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
+'History detail (newest first, yours only):',
+...historyLines('Query',d.history.queries),...historyLines('Conversion',d.history.conversions),...historyLines('Import',d.history.imports)].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
+$('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=d.settings.country||'';$('dashLanguage').value=d.settings.language||'en';
+$('dashLimit').value=d.settings.dailySpendLimitNaira??'';
+if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
 $('dashSlips').innerHTML=slipCards(d.slips)+pickCard(d.reports&&d.reports.freeTrialPick,'Free Trial pick');bindCopy($('dashSlips'))}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
@@ -285,8 +295,10 @@ b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met'
 ...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
 b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
-const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit)})});
-$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+const country=$('dashCountry').value.trim().toUpperCase();const bookmaker=$('dashBookmaker').value.trim();
+const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value})});
+$('settingsOut').textContent=r.body.ok?'Saved. Your default bookmaker now fills the Code Hub form.':'Not saved: '+(r.body.reason||r.status)+'. Country must be a 2 letter code like NG.';
+if(r.body.ok&&bookmaker)$('chBookmaker').value=bookmaker}
 async function dashAction(p){const r=await api(p,{method:'POST',headers:authHeaders()});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
 async function exportData(){const r=await api('/api/dashboard/export',{headers:authHeaders()});

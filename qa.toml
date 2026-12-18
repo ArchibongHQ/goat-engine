@@ -227,8 +227,48 @@ paths = [
   # Push bounds Q86 (18 Dec 2026): new doc, zero banned patterns
   # at landing, joins the scan per the expansion rule above.
   "docs/PUSH-BOUNDS-Q86-2026-12-18.md",
+  # Lifecycle alerts B53 (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per the rule above.
+  "docs/LIFECYCLE-ALERTS-B53-2026-12-18.md",
+  # Persistence adapter B60 (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per the rule above.
+  "docs/PERSISTENCE-ADAPTER-B60-2026-12-18.md",
+  # Ledger bounds CP-12 and CP-18 (18 Dec 2026): new doc, zero
+  # banned patterns at landing, joins the scan per the rule above.
+  "docs/LEDGER-BOUNDS-CP12-CP18-2026-12-18.md",
   # Deploy validator second-pass proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-VALIDATOR2-FAILCLOSED-PROOF-2026-12-18.md",
+  # Board tier and coverage fail-closed proof (18 Dec 2026): new
+  # doc, zero banned patterns at landing, joins the scan.
+  "docs/BOARD-TIER-COVERAGE-FAILCLOSED-2026-12-18.md",
+  # Public record artifact B48 (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per the expansion rule above.
+  "docs/PUBLIC-RECORD-ARTIFACT-B48-2026-12-18.md",
+  # Claims ledger B55 (18 Dec 2026): new doc, zero banned patterns
+  # at landing, joins the scan per the expansion rule above.
+  "docs/CLAIMS-LEDGER-B55-2026-12-18.md",
+  # Legal draft consistency B29 (18 Dec 2026): drafts and proof doc
+  # measured zero banned patterns, join the scan on landing.
+  "docs/LEGAL-DRAFT-CONSISTENCY-B29-2026-12-18.md",
+  "app/legal/COUNSEL-DECISIONS-2026-12-17.md",
+  "app/legal/DPA-REGISTER-DRAFT.md",
+  "app/legal/DPIA-DRAFT.md",
+  "app/legal/PRIVACY-DRAFT.md",
+  "app/legal/REFUND-DRAFT.md",
+  "app/legal/RESPONSIBLE-USE-DRAFT.md",
+  "app/legal/ROPA-DRAFT.md",
+  "app/legal/SUBPROCESSORS-DRAFT.md",
+  "app/legal/TERMS-DRAFT.md",
+  "app/qqueue/ux-eng-legal/docs/counsel-brief.md",
+  "app/qqueue/ux-eng-legal/docs/privacy-package.md",
+  "app/qqueue/ux-eng-legal/docs/terms-specifics.md",
+  # Security surface B35 (18 Dec 2026): new docs, zero banned
+  # patterns at landing, join the scan per the expansion rule.
+  "SECURITY.md",
+  "docs/ops/SECURITY-SURFACE-B35-2026-12-18.md",
+  # Challenge settlement B51 (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per the expansion rule.
+  "docs/CHALLENGE-SETTLEMENT-B51-2026-12-18.md",
 ]
 exclude = []

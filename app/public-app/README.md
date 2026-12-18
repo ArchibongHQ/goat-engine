@@ -35,7 +35,12 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Home: plans with decided prices, chat delays and quotas.
 - Challenge: all five categories daily, one per category, 30-minute
   lock, 5+ floor, daily, weekly and monthly leaderboards. Empty boards
-  stay empty, no invented winners.
+  stay empty, no invented winners. Settlement scores from the scored
+  record by exact market, specifier and outcome (B51): the
+  leaderboard reply carries settled and pending counts, own status
+  sits at `GET /api/challenge/status`, and a leg with no exact
+  scored record stays pending at 0 points with the reason named.
+  See docs/CHALLENGE-SETTLEMENT-B51-2026-12-18.md.
 - Code Hub: compulsory bookmaker, today-only Africa/Lagos, newest
   first, search, report.
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
@@ -49,7 +54,10 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
   board feed (real bundle, tier-gated, codes withheld on Free Trial),
-  Feeling Lucky WhatsApp-only state, history, settings, help, and
+  Feeling Lucky WhatsApp-only state, history detail rows for queries,
+  conversions and imports (newest first, owner only, secret-shaped
+  detail stripped, export carries them, delete purges them), settings,
+  help, and
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
@@ -89,6 +97,22 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   fallback for vendor-side failures only, with personal data
   stripped. With neither helper nor key configured, chat stays a
   labelled local placeholder reply.
+- Live scores (Decision 58): day one is AI search, not a licensed
+  feed. `POST /api/live-scores/track` and the tracking poll ask
+  Gemini with Google Search grounding for the tracked fixtures,
+  team names only, and show a score only when the reply proves
+  search ran and the row carries an https source. The seen-at time
+  is stamped here, stale scores are labelled stale, and legs with
+  no sourced score stay unknown. With `GEMINI_HELPER_PATH` set, the
+  helper runs as `python3 <helper> grounded <model> <prompt>` and
+  prints one JSON line, `{status, model, text, sources}` where
+  sources are the grounding sources as `{url, title}` objects and
+  text is the model reply. Without a helper, `GEMINI_API_KEY` calls
+  generateContent with the `google_search` tool and reads the
+  grounding chunks. With neither configured, tracking returns
+  status unavailable and no score is shown. DeepSeek never scores:
+  it has no search grounding here, so a fallback score would come
+  from memory, and a Gemini failure stays honestly unavailable.
 - Telegram link: start from the web dashboard profile
   (`POST /api/telegram/link-start`, 6-digit code, 10 minutes, stored
   hashed, single use), bot confirms identity with `/link CODE`
@@ -146,6 +170,14 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   to short base64url (docs/PUSH-BOUNDS-Q86-2026-12-18.md).
   Permission is asked after first
   value, never on first load. Nothing is sent yet.
+- Lifecycle alerts (B53, Q32 plus Q86 gate): `GET
+  /api/lifecycle-alerts` shows own consent, pending reminders and
+  mock outbox; `POST /api/lifecycle-alerts/consent` schedules
+  expiry minus 24h, expiry and win-back day 7 on one consented
+  channel; `POST /api/lifecycle-alerts/unsubscribe` cancels.
+  Expiry comes from server state only. Delivery is mock outbox
+  only, live sending gated on deploy, push gated on VAPID keys
+  (docs/LIFECYCLE-ALERTS-B53-2026-12-18.md).
 - Free guest conversion (CP-02): `GET /api/convert/guest` shows
   the cap with no account, 1 free conversion a day on the Lagos
   day. `POST /api/convert/guest` converts one SportyBet slip, as

@@ -153,10 +153,11 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_16_slips(self):
-        # Test-change-reason: strategy slips board landed 17 Dec
-        # 2026 with 16 approved slips; assertions unchanged.
-        self.assertEqual(len(self.cfg["approved_slips"]), 16)
+    def test_config_loads_and_has_21_slips(self):
+        # Test-change-reason: audit slips landed 18 Dec 2026,
+        # taking the board from 16 to 19 approved slips, then
+        # three_odds restored and PR #719 enhanced for 21 total.
+        self.assertEqual(len(self.cfg["approved_slips"]), 21)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -252,9 +253,10 @@ class TestXgSlipSynthetic(unittest.TestCase):
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
     def test_labelled_xg_legs_rank_behind_clean(self):
-        # C-plus (F-350/F-351): audit NOT_SUPPORTED, hard M1 and a
-        # calibrated edge below -5.0 are ranking-penalty labels;
-        # labelled xG legs enter behind the clean legs.
+        # Test-change-reason: audit policy 18 Dec 2026. A
+        # NOT_SUPPORTED leg blocks every slip and an M1 leg blocks
+        # clean slips (xg_10 is clean), so both stay out. The
+        # negative-edge leg still ranks on score.
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(3)]
         vs.append(make_verdict(10, combined=99.0, xg=xg(),
@@ -267,15 +269,18 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
         slip = out["xg_10"]
-        self.assertEqual(len(slip["legs"]), 6)
-        # Verifier-labelled legs (10, 11) rank behind every
-        # unlabelled leg; the negative-edge leg (12) carries no
-        # gate label on this synthetic board, so it ranks on score.
-        self.assertEqual({v["eventId"] for v in slip["legs"][:4]},
+        self.assertEqual(len(slip["legs"]), 4)
+        self.assertEqual({v["eventId"] for v in slip["legs"]},
                          {"sr:match:91000000", "sr:match:91000001",
                           "sr:match:91000002", "sr:match:91000012"})
-        self.assertEqual({v["eventId"] for v in slip["legs"][4:]},
-                         {"sr:match:91000010", "sr:match:91000011"})
+        # Blocked legs are absent from xg_10, and the
+        # NOT_SUPPORTED leg is absent from every slip.
+        self.assertNotIn("sr:match:91000011",
+                         {v["eventId"] for v in slip["legs"]})
+        for name, info in out.items():
+            self.assertNotIn(
+                "sr:match:91000010",
+                {v["eventId"] for v in info["legs"]}, name)
 
     def test_empty_when_no_verdict_carries_xg(self):
         # Until the analysis writes verdict["xg"] (issue #2), the slip
@@ -316,10 +321,11 @@ class TestXgSlipProof(unittest.TestCase):
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
-        # Test-change-reason: 16 Dec 2026 market breadth widened
-        # eligibility by one xG-carrying leg on the 5 Dec board.
-        self.assertEqual(len(with_xg), 78,
-                         "5 Dec board: 78 eligible legs carry xG")
+        # Test-change-reason: thin_data blocks every slip (18 Dec
+        # 2026 audit). One of the 78 xG-carrying selections on the
+        # 5 Dec board is thin, so 77 remain eligible.
+        self.assertEqual(len(with_xg), 77,
+                         "5 Dec board: 77 eligible legs carry xG")
         # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT): xG 10
         # is a clean slip, so legs failing the clean gate are
         # excluded and the legacy board ships short, never padded.
@@ -339,12 +345,13 @@ class TestXgSlipProof(unittest.TestCase):
                 "clean-slip lb_ev gate" in n
                 for n in xg_slip["notes"]), xg_slip["notes"])
 
-    def test_board_has_16_slips_in_board_order_flag_off(self):
-        # Test-change-reason: the 17 Dec strategy board has 16
-        # approved slips and no phase-4-only category, so the
-        # flag-OFF board is all 16 in board order.
+    def test_board_has_21_slips_in_board_order_flag_off(self):
+        # Test-change-reason: the 18 Dec audit board has 21
+        # approved slips including restored three_odds and no
+        # phase-4-only category, so the flag-OFF board is all
+        # 21 in board order.
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 16)
+        self.assertEqual(len(self.built), 21)
 
 
 if __name__ == "__main__":

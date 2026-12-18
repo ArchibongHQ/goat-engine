@@ -10,6 +10,10 @@
 id_rsa*
 credentials*.json
 *secret*
+# B35: the history scanner and its test are code, not secrets.
+!scripts/history-secret-scan.py
+!scripts/history-secret-baseline.txt
+!files/tests/test_history_secret_scan.py
 kaggle.json
 
 # --- live state & delivery records (VM-only) ---

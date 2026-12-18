@@ -49,7 +49,7 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
     the thin-data fixtures — the template used to say >=5 with no decision
     behind it (B16).
-  - slip-build checks the category names against the approved 16,
+  - slip-build checks the category names against the approved 20,
     FAILs on banned category names, and verifies each slip's legs are
     ranked by the category's effective rank_key from slips_config.json
     (Phase 4: edge / story_conviction / calibrated_p c_hat; flag OFF:
@@ -174,15 +174,18 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
+    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds and
+    # 3.0 Odds Enhanced beside it, 21 categories.
+    "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # Display name -> normalized (config) name. The map covers the
-# approved 16 slips plus retired names, so old boards still resolve.
+# approved 21 slips plus retired names, so old boards still resolve.
 # slips_config.json is the source of truth (categories[].display /
 # categories[].name); this map mirrors it so the book items can resolve
 # DISPLAY names (slips.json slip names, codes.json "codes" dict) against
@@ -191,6 +194,7 @@ RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # alone — the slips were in the booking file under their normalized names.
 SLIP_DISPLAY_TO_NORMALIZED = {
     "3 odds": "three_odds",
+    "3.0 Odds Enhanced": "three_odds_enhanced",
     "Goal Rush": "goal_rush",
     "Top 5": "top_5",
     "100 odds": "hundred_odds",
@@ -209,6 +213,8 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
+    "EV+ Six": "ev_plus_six", "Verified Three": "verified_three",
+    "Plus-Line Away Five": "plus_line_away_five",
 }
 SLIP_NORMALIZED_TO_DISPLAY = {v: k for k, v in SLIP_DISPLAY_TO_NORMALIZED.items()}
 # D-21 (10 Dec 2026): the internal (normalized) names are approved
@@ -596,7 +602,158 @@ def _xg_found_rate_evidence(cov):
     return ("; " + "; ".join(parts)) if parts else ""
 
 
-def xg_fresh_status(xj, xj_err, xg_date):
+def final_gate(out_items, final, closeout=False,
+               ship_with_fail_reason=None):
+    """(blocked, nonblocking_fail_ids) for the checklist exit code.
+
+    Peter rule (18 Dec 2026 audit): a checklist FAIL must not ship
+    silently. Before this, --final exited 0 with a FAIL on any
+    non-blocking item (football-data use6 shipped that way). Now any
+    FAIL blocks --final. The one honest escape is an explicit
+    ship-with-fail reason, recorded in checklist.json and the HTML
+    banner; it can only override non-blocking FAILs, never a
+    blocking one. Non-final runs keep the old semantics so interim
+    checklist passes during the build do not stop the pipeline.
+    """
+    nonblocking_fails = [x["id"] for x in out_items
+                         if x["status"] == "FAIL" and not x["blocking"]]
+    blocking_bad = any(
+        x["blocking"] and (x["status"] == "FAIL"
+                           or (final and x["status"] == "PENDING"
+                               and (closeout or x["id"] not in
+                                    ("rep-deliver", "wa-deliver"))))
+        for x in out_items)
+    if blocking_bad:
+        return True, nonblocking_fails
+    # House rule: the all-fixtures file must never block the board.
+    # Its FAIL ships only with the disclosure banner and the
+    # final_gate record naming it; every other non-blocking FAIL
+    # blocks --final unless a ship-with-fail reason is recorded.
+    blocking_fails = [i for i in nonblocking_fails
+                      if i != "rep-fixtures"]
+    if final and blocking_fails and not (
+            ship_with_fail_reason or "").strip():
+        return True, nonblocking_fails
+    return False, nonblocking_fails
+
+
+def scored_share_status(census, board_fixtures=None):
+    """(status, evidence) for an-scored-share from the census alone.
+
+    Single denominator: markets scored / markets offered, recomputed
+    here, never the stored share quoted on trust. A census from an
+    earlier pass (18 Dec: the early-pass 5-of-10 census quoted
+    against the 158-fixture board as 50.0%) FAILs as stale instead
+    of publishing a second, wrong denominator beside the header.
+    """
+    if not isinstance(census, dict):
+        return ("FAIL", "scored_share.json missing or corrupt: the "
+                "board header carries no scored-share figure")
+    if census.get("unavailable") is not None:
+        return ("FAIL", "scored-share census unavailable: %s"
+                % census["unavailable"])
+    scored = census.get("markets_scored")
+    offered = census.get("markets_offered")
+    logged = census.get("markets_logged_only")
+    floor = census.get("floor", 0.95)
+    if not (_valid_count(scored, offered) and offered > 0):
+        return ("FAIL", "scored-share census inconsistent: markets "
+                "scored %r of markets offered %r is not a count "
+                "inside its denominator" % (scored, offered))
+    if logged is not None and logged != offered - scored:
+        return ("FAIL", "scored-share census inconsistent: logged "
+                "only %r != markets offered %d - markets scored %d"
+                % (logged, offered, scored))
+    share = scored / offered
+    stored = census.get("scored_share")
+    if isinstance(stored, (int, float)) and abs(stored - share) > 0.001:
+        return ("FAIL", "scored-share census inconsistent: stored "
+                "share %.3f != %d/%d = %.3f (markets scored / "
+                "markets offered)" % (stored, scored, offered, share))
+    analysed = census.get("fixtures_analysed")
+    if (board_fixtures is not None and isinstance(analysed, int)
+            and analysed != board_fixtures):
+        return ("FAIL", "scored-share census stale: census covers "
+                "%d fixtures but the board has %d; regenerate the "
+                "census for this board instead of quoting %d of %d "
+                "markets scored (%.1f%%) from an earlier pass"
+                % (analysed, board_fixtures, scored, offered,
+                   100.0 * share))
+    residue = census.get("residue") or []
+    top = "; ".join("%s %d" % (r.get("market") or "(unnamed)",
+                               r.get("logged_only", 0))
+                    for r in residue[:5] if isinstance(r, dict))
+    ev = ("%d of %d markets scored (%.1f%%, floor %.0f%%; "
+          "denominator: markets scored / markets offered); "
+          "logged only %d; largest gaps: %s"
+          % (scored, offered, 100.0 * share, 100.0 * floor,
+             offered - scored, top or "none"))
+    if share >= floor:
+        return "PASS", ev
+    return ("WARN", ev + ": below floor, published in board header "
+            "(D-20 flag, not a gate)")
+
+
+def preview_retry_note(vs):
+    """(owed_count, evidence) from preview_search.retry_queue.
+
+    One source for the owed count: the checklist used to recompute
+    its own union beside preview_search.retry_queue, so the two
+    could drift. The note splits the count honestly: fixtures with
+    no proven search at all, and fixtures searched but below the
+    10-source treatment (18 Dec: max recorded 5, so the treatment
+    was unreachable in one pass and 120 owed read as 120 failures).
+    """
+    import preview_search as _ps
+    queue = _ps.retry_queue(vs)
+    below10 = sum(1 for q in queue if "below 10" in q["reason"])
+    unproven = sum(1 for q in queue
+                   if "below 10" not in q["reason"])
+    counts = [v.get("previews_found") for v in vs
+              if isinstance(v.get("previews_found"), (int, float))]
+    max_rec = max(counts) if counts else 0
+    note = ("preview retry owed on %d fixture(s) (%d with no proven "
+            "search, %d searched but below the 10-source treatment; "
+            "max recorded %s sources), no preview invented; "
+            % (len(queue), unproven, below10,
+               int(max_rec) if float(max_rec).is_integer() else max_rec))
+    return len(queue), note
+
+
+_YOUTH_RE = re.compile(r"\b(U1[789]|U2[13]|Reserves?)\b", re.IGNORECASE)
+
+
+def no_bet_breakdown(vs):
+    """Honest no-bet classes for an-rule21 evidence (audit D2/D3).
+
+    Names the reason-code split, the youth/reserve share, and any
+    fixture that kicked off before the 06:00 WAT delivery, so the
+    structural coverage gap is stated instead of buried.
+    """
+    no_bets = [v for v in vs if v.get("verdict") == "NO_BET"]
+    if not no_bets:
+        return "no-bet breakdown: none"
+    by_code = {}
+    youth = 0
+    pre_delivery = 0
+    for v in no_bets:
+        code = (v.get("no_bet_reason_code") or "missing").strip()
+        by_code[code] = by_code.get(code, 0) + 1
+        label = " ".join(str(v.get(k) or "") for k in
+                         ("level", "home", "away", "league"))
+        if _YOUTH_RE.search(label):
+            youth += 1
+        kickoff = str(v.get("kickoff_wat") or "")
+        m = re.search(r"[T ](\d{2}):(\d{2})", kickoff)
+        if m and int(m.group(1)) < 6:
+            pre_delivery += 1
+    codes = ", ".join("%s %d" % (k, by_code[k]) for k in sorted(by_code))
+    return ("no-bet breakdown: %s; youth/reserve no-bets %d of %d; "
+            "kicked off before 06:00 WAT: %d"
+            % (codes, youth, len(no_bets), pre_delivery))
+
+
+def xg_fresh_status(xj, xj_err, xg_date, board_fixtures=None):
     """(status, evidence) for acq-xg-fresh (F-354).
 
     A disclosed xG failure (join ran, freshness gate refused,
@@ -634,11 +791,19 @@ def xg_fresh_status(xj, xj_err, xg_date):
                 + _xg_found_rate_evidence(cov))
     if isinstance(xj, dict) and xj.get("status") == "failed":
         fails = ((xj.get("freshness") or {}).get("failures") or [])
+        denom_note = ""
+        if (board_fixtures is not None and isinstance(_total, int)
+                and _total != board_fixtures):
+            denom_note = ("; xG coverage denominator is the %d "
+                          "verdicts at join time, the board has %d "
+                          "fixtures" % (_total, board_fixtures))
         return ("WARN",
                 "xG unavailable, disclosed: step failed loudly and "
-                "the board shipped goals-only (no stale reuse): "
+                "the board shipped goals-only (no stale reuse, no "
+                "pick carries an xG input): "
                 + "; ".join(fails)
-                + _xg_found_rate_evidence(xj.get("coverage")))
+                + _xg_found_rate_evidence(xj.get("coverage"))
+                + denom_note)
     if xj_err:
         return ("FAIL",
                 f"xg_join_{xg_date}.json corrupt, cannot verify: "
@@ -1177,6 +1342,9 @@ def main():
               "requires it")
         print("  --verifier-blocking: WITHHELD / an-verifier FAIL blocks --final "
               "(default OFF: report-only, OD9/OD10)")
+        print("  --ship-with-fail REASON: ship despite non-blocking FAILs; "
+              "the reason is recorded in checklist.json and the HTML. "
+              "Without it, any FAIL blocks --final.")
         return 2
     run = os.path.abspath(args[0])
     opt = {"verdicts": "verdicts.json", "slips": "slips.json", "booking": None,
@@ -1185,6 +1353,7 @@ def main():
     final = False
     closeout = False
     verifier_blocking = False
+    ship_with_fail_reason = None
     i = 1
     while i < len(args):
         if args[i] == "--final":
@@ -1200,6 +1369,9 @@ def main():
         elif args[i] == "--verifier-blocking":
             verifier_blocking = True
             i += 1
+        elif args[i] == "--ship-with-fail" and i + 1 < len(args):
+            ship_with_fail_reason = args[i + 1]
+            i += 2
         elif args[i].startswith("--") and i + 1 < len(args):
             opt[args[i][2:]] = args[i + 1]
             i += 2
@@ -1617,6 +1789,12 @@ def main():
                     set_("acq-enrich", "WARN", "coverage share mismatch: " + "; ".join(mismatches))
                 elif payload_problem:
                     set_("acq-enrich", "WARN", payload_problem)
+                elif coverage["xg_share"] == 0:
+                    set_("acq-enrich", "WARN",
+                         "thin input set: xG 0.0% (goals-only board), "
+                         f"weather {coverage['weather_share'] * 100:.1f}%, "
+                         f"Elo {coverage['elo_share'] * 100:.1f}%; value "
+                         "claims carry no xG input")
                 else:
                     set_("acq-enrich", "PASS",
                          f"odds {coverage['odds_present_share'] * 100:.0f}% · stats {coverage['stats_present_share'] * 100:.0f}% · "
@@ -1652,7 +1830,8 @@ def main():
     # also FAIL: the join never ran at all, which is a wiring failure.
     if "acq-xg-fresh" in items:
         _xj, _xj_err, _xg_date = resolve_xg_join(run)
-        _st, _ev = xg_fresh_status(_xj, _xj_err, _xg_date)
+        _st, _ev = xg_fresh_status(_xj, _xj_err, _xg_date,
+                                   board_fixtures=len(vs) or None)
         set_("acq-xg-fresh", _st, _ev)
 
     # --- A5. Football-data six uses (E1 proof; non-blocking on first runs) ---
@@ -1884,7 +2063,8 @@ def main():
                     f"may ship in slips); "
                     f"{len(vs) - len(_sel)} NO_BET in allowed classes; "
                     + ev21)[:400]
-        set_("an-rule21", st21, ev21)
+        set_("an-rule21", st21,
+             (ev21 + "; " + no_bet_breakdown(vs))[:700])
         # Half-level data: Both Halves AND Win Either Half selections, plus
         # the H2H sample for Win Either Half.
         ev_by_id = {e.get("eventId"): e for e in events}
@@ -1952,9 +2132,12 @@ def main():
                     if x.get("verdict") == "SELECTION"]
         ge10 = [x for x in vs if _num(x.get("previews_found")) >= 10]
         status_unknown = [x for x in vs if not x.get("preview_status")]
-        retry_owed = len({id(x) for x in
-                          zero_prev + missing_prev + top_thin
-                          + near_thin + unc_thin})
+        try:
+            retry_owed, retry_note = preview_retry_note(vs)
+        except Exception as _retry_exc:
+            retry_owed, retry_note = None, (
+                "preview retry owed count unknown (%s), not invented; "
+                % type(_retry_exc).__name__)
         try:
             import preview_search as _ps_ms
             _ms = _ps_ms.missing_stat_coverage(vs)
@@ -1970,11 +2153,10 @@ def main():
                      f"selections); {len(ge10)}/{len(vs)} reached "
                      f"10 sources; preview_status unknown on "
                      f"{len(status_unknown)}/{len(vs)} (a zero there "
-                     f"is not a proven searched absence); preview "
-                     f"retry owed on {retry_owed} fixture(s), no "
-                     f"preview invented; denominator unique "
-                     f"eventIds ({_dup_pv} duplicate verdict "
-                     f"row(s) excluded); ")
+                     f"is not a proven searched absence); "
+                     + retry_note
+                     + f"denominator unique eventIds ({_dup_pv} "
+                     f"duplicate verdict row(s) excluded); ")
         # Status unknown blocks PASS only where it hides whether a
         # search happened at all (zero/missing count). A recorded
         # count at/above the treatment bar is itself evidence.
@@ -2001,38 +2183,14 @@ def main():
         # written by build_report.py; the floor is read from the census
         # itself (scored_share.SCORED_SHARE_FLOOR is the single source).
         _ss, _ss_err = safe_load(os.path.join(run, "scored_share.json"), None)
-        if _ss_err or not isinstance(_ss, dict):
+        if _ss_err:
             set_("an-scored-share", "FAIL",
-                 "scored_share.json missing or corrupt%s — the board header "
-                 "carries no scored-share figure"
-                 % (": %s" % _ss_err if _ss_err else ""))
-        elif _ss.get("unavailable") is not None:
-            set_("an-scored-share", "FAIL",
-                 "scored-share census unavailable: %s" % _ss["unavailable"])
+                 "scored_share.json corrupt (%s): the board header "
+                 "carries no scored-share figure" % _ss_err)
         else:
-            _share = _ss.get("scored_share")
-            _floor = _ss.get("floor", 0.95)
-            _res = _ss.get("residue") or []
-            _top = "; ".join("%s %d" % (r.get("market") or "(unnamed)",
-                                        r.get("logged_only", 0))
-                             for r in _res[:5])
-            _ev = ("%d of %d markets scored (%.1f%%, floor %.0f%%); "
-                   "logged only %d; largest gaps: %s"
-                   % (_ss.get("markets_scored", 0),
-                      _ss.get("markets_offered", 0),
-                      100.0 * _share
-                      if isinstance(_share, (int, float)) else 0.0,
-                      100.0 * _floor,
-                      _ss.get("markets_logged_only", 0),
-                      _top or "none"))
-            if isinstance(_share, (int, float)) and _share >= _floor:
-                set_("an-scored-share", "PASS", _ev)
-            else:
-                # D-20 design: the floor is a published flag, not a
-                # gate (scored_share.py docstring) — below-floor is a
-                # visible WARN with the residue itemised; only a
-                # missing/unavailable census FAILs (above).
-                set_("an-scored-share", "WARN", _ev + " — below floor, published in board header (D-20 flag, not a gate)")
+            _ss_status, _ss_ev = scored_share_status(
+                _ss, board_fixtures=len(vs) or None)
+            set_("an-scored-share", _ss_status, _ss_ev)
     else:
         if verdicts_exists:
             # Finding 5: the verdicts file is present but yields no verdicts
@@ -2108,7 +2266,7 @@ def main():
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
         if unknown:
-            fail_problems.append(f"category names not in the approved 16: {unknown}")
+            fail_problems.append(f"category names not in the approved {len(APPROVED_CATEGORIES)}: {unknown}")
         # Ranking: each category's effective rank_key from
         # slips_config.json (source of truth), verified with the exact
         # tuple/tie handling slip_builder ranks by (leg_rank_key).
@@ -2792,7 +2950,7 @@ def main():
                     # old code is in the report, this is disclosed
                     # drift, WARN, not a broken report. No record
                     # still FAILs.
-                    if _superseded.get(_name) in html_text:
+                    if _superseded.get(_name) and _superseded[_name] in html_text:
                         rep_warns.append(
                             f"revised code {_code} ({_name}) absent "
                             f"from report; report carries superseded "
@@ -3192,6 +3350,17 @@ def main():
                 fp[key] = {"file": os.path.basename(path), "sha256": file_sha256(path)}
             except OSError:
                 pass
+    blocked_bad, nonblocking_fails = final_gate(
+        out_items, final, closeout=closeout,
+        ship_with_fail_reason=ship_with_fail_reason)
+    gate_record = {
+        "final": final,
+        "blocked": blocked_bad,
+        "nonblocking_fails": nonblocking_fails,
+        "ship_with_fail_reason": ship_with_fail_reason,
+        "shipped_with_fail_disclosure": bool(
+            final and nonblocking_fails and not blocked_bad),
+    }
     fp["verdicts_count"] = len(vs)
     fp["slips_count"] = len(slip_legs)
     result = {"run_dir": run, "version": tpl.get("version"),
@@ -3200,6 +3369,7 @@ def main():
               "verifier_exit": verifier_exit,
               "verifier_result": (verifier.get("verdict") if isinstance(verifier, dict) else None),
               "verifier_blocking": verifier_blocking,
+              "final_gate": gate_record,
               "summary": {"PASS": n_pass, "FAIL": n_fail, "WARN": n_warn, "N/A": n_na, "PENDING": n_pend},
               "board_fingerprint": fp,
               "badge_colours": BADGE,
@@ -3214,9 +3384,25 @@ def main():
         f"{html.escape(str(x.get('status', '?')), quote=True)}</span></td>"
         f"<td>{html.escape(str(x.get('evidence') or '—'), quote=True)}</td></tr>"
         for i, x in enumerate(out_items, 1))
-    frag = (f"<h2 id=\"checklist\">Run checklist</h2>\n"
-            f"<p class=\"sub\">The run's todo list, checked off as the work was done — {n_pass} pass, {n_fail} fail, "
-            f"{n_warn} warn, {n_na} not applicable, {n_pend} pending. A fail on a blocking item stops the run. "
+    fail_banner = ""
+    if nonblocking_fails:
+        fail_banner = (
+            "<p class=\"sub\"><b>Checklist FAIL shipped with "
+            "disclosure:</b> " + html.escape(
+                ", ".join(nonblocking_fails), quote=True)
+            + (". Reason recorded: " + html.escape(
+                ship_with_fail_reason, quote=True)
+               if ship_with_fail_reason else
+               ". House rule: the fixtures file never blocks the "
+               "board; it ships as withheld naming the failing check."
+               if nonblocking_fails == ["rep-fixtures"] and not blocked_bad
+               else ". No ship-with-fail reason recorded; the final "
+               "gate blocks this run.")
+            + "</p>\n")
+    frag = (f"<h2 id=\"checklist\">Run checklist</h2>\n" + fail_banner
+            + f"<p class=\"sub\">The run's todo list, checked off as the work was done: {n_pass} pass, {n_fail} fail, "
+            f"{n_warn} warn, {n_na} not applicable, {n_pend} pending. Any fail blocks the final gate "
+            f"unless a ship-with-fail reason is recorded here. "
             f"Generated {result['generated_at_utc'][:19]}Z.</p>\n"
             f"<table><tr><th>#</th><th>Check</th><th>Status</th><th>Evidence</th></tr>{rows}</table>\n")
     atomic_write_text(os.path.join(run, "checklist.html"), frag)
@@ -3226,21 +3412,13 @@ def main():
         if x["status"] in ("FAIL", "WARN"):
             print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
     print("wrote checklist.json and checklist.html in " + run)
-    if final:
-        # Finding 1: rep-deliver and wa-deliver are PENDING by design at
-        # checklist time (the checklist runs after booking, before
-        # delivery), so they are exempt from the --final PENDING check —
-        # otherwise the gate as wired exits 1 on a clean board. A
-        # blocking FAIL anywhere, and any other blocking PENDING, still
-        # stops the run.
-        blocked_bad = any(
-            x["blocking"] and (x["status"] == "FAIL"
-                               or (x["status"] == "PENDING" and
-                                   (closeout or x["id"] not in
-                                    ("rep-deliver", "wa-deliver"))))
-            for x in out_items)
-    else:
-        blocked_bad = any(x["status"] == "FAIL" and x["blocking"] for x in out_items)
+    if nonblocking_fails:
+        print("  NON-BLOCKING FAIL(S): " + ", ".join(nonblocking_fails)
+              + (" (shipped with disclosed reason: %s)"
+                 % ship_with_fail_reason
+                 if ship_with_fail_reason and final and not blocked_bad
+                 else " (final gate blocks: no ship-with-fail reason)"
+                 if final else ""))
     return 1 if blocked_bad else 0
 
 

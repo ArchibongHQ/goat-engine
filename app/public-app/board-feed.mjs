@@ -66,32 +66,60 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
 // No bet with a reason. Without the fixture universe, coverage is
 // not proven and this says so instead of claiming complete.
 export function boardCoverage(fixtures = [], expectedEventIds = null) {
-  const rows = Array.isArray(fixtures) ? fixtures : [];
-  const universeSupplied = Array.isArray(expectedEventIds);
-  const expected = universeSupplied
-    ? expectedEventIds.filter((id) => typeof id === 'string' && id).map((id) => id.slice(0, 64))
-    : [];
+  // Bad shapes fail closed. A non-list fixture set judged as empty,
+  // or invalid universe ids filtered away, could claim complete
+  // coverage for a board nobody actually audited.
   const problems = [];
+  const add = (eventId, issue) => problems.push({ eventId: eventId ?? null, issue });
+  const rows = Array.isArray(fixtures) ? fixtures : [];
+  if (!Array.isArray(fixtures)) add(null, 'fixtures-not-a-list');
+  const universeSupplied = expectedEventIds !== null && expectedEventIds !== undefined;
+  const expected = [];
+  if (universeSupplied && !Array.isArray(expectedEventIds)) {
+    add(null, 'universe-not-a-list');
+  } else if (universeSupplied) {
+    for (const id of expectedEventIds) {
+      if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
+        add(null, 'invalid-universe-id');
+      } else {
+        // Never truncate: two long ids sharing a prefix are two
+        // fixtures, and an over-long id is a named problem.
+        if (id.length > 64) add(id, 'event-id-too-long');
+        expected.push(id);
+      }
+    }
+  }
   const seen = new Map();
   let selections = 0; let noBets = 0;
-  const add = (eventId, issue) => problems.push({ eventId: eventId ?? null, issue });
+  const text = (v) => typeof v === 'string' && v.trim().length > 0;
   for (const f of rows) {
-    const id = typeof f?.eventId === 'string' && f.eventId ? f.eventId.slice(0, 64) : null;
+    const id = typeof f?.eventId === 'string' && f.eventId.trim()
+      && f.eventId === f.eventId.trim() ? f.eventId : null;
     if (!id) add(null, 'missing-event-id');
-    else seen.set(id, (seen.get(id) ?? 0) + 1);
+    else {
+      if (id.length > 64) add(id, 'event-id-too-long');
+      seen.set(id, (seen.get(id) ?? 0) + 1);
+    }
     if (f?.decision === 'selection') {
       selections += 1;
-      if (!f.pick) add(id, 'selection-missing-pick');
-      if (!(typeof f.odds === 'number' && f.odds > 1)) add(id, 'selection-invalid-odds');
+      if (!text(f.pick)) add(id, 'selection-missing-pick');
+      if (!(typeof f.odds === 'number' && Number.isFinite(f.odds) && f.odds > 1)) {
+        add(id, 'selection-invalid-odds');
+      }
       if (!(typeof f.confidencePct === 'number' && f.confidencePct > 0 && f.confidencePct <= 100)) {
         add(id, 'selection-invalid-confidence');
       }
       if (typeof f.lbEv !== 'number' || !Number.isFinite(f.lbEv)) add(id, 'selection-missing-value');
-      if (!f.rationale) add(id, 'selection-missing-story');
+      if (!text(f.rationale)) add(id, 'selection-missing-story');
     } else if (f?.decision === 'no_bet') {
       noBets += 1;
-      if (!f.rationale) add(id, 'no-bet-missing-reason');
+      if (!text(f.rationale)) add(id, 'no-bet-missing-reason');
     } else add(id, 'unknown-decision');
+  }
+  // An empty universe proves nothing: a zero floor must never read
+  // as complete coverage of a real board.
+  if (universeSupplied && Array.isArray(expectedEventIds) && expected.length === 0) {
+    add(null, 'universe-empty');
   }
   const duplicateEventIds = [...seen].filter(([, n]) => n > 1).map(([id]) => id);
   for (const id of duplicateEventIds) add(id, 'duplicate-event-id');
@@ -139,6 +167,38 @@ export function findBoardDir(env = process.env) {
 
 function readJson(path) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+}
+
+// B30: the daily run folder itself carries the fixture universe, in
+// the same shape merge_main.py writes into verdicts.json: the six
+// batch assignment eventIds, then the early overnight verdict ids,
+// deduplicated in order. A later writer that rewrites verdicts.json
+// without the universe key must not make coverage unprovable when
+// the run folder still holds the assignments. Fail honest: no batch
+// files and no early file means no universe (null). A partial or
+// unreadable assignment set returns a non-list marker, so the audit
+// reports incomplete instead of judging against a partial universe
+// and claiming complete.
+export function runFolderUniverse(dir) {
+  const batchPaths = [1, 2, 3, 4, 5, 6]
+    .map((i) => join(dir, 'analysis_batches', `batch_${i}.json`));
+  const earlyPath = join(dir, 'early_verdicts.json');
+  const present = batchPaths.filter((p) => existsSync(p));
+  if (!present.length && !existsSync(earlyPath)) return null;
+  if (present.length !== batchPaths.length || !existsSync(earlyPath)) {
+    return 'universe-incomplete-in-run-folder';
+  }
+  const ids = [];
+  for (const p of batchPaths) {
+    const doc = readJson(p);
+    if (!doc || !Array.isArray(doc.eventIds)) return 'universe-unreadable-in-run-folder';
+    ids.push(...doc.eventIds);
+  }
+  const early = readJson(earlyPath);
+  if (!early || !Array.isArray(early.verdicts)) return 'universe-unreadable-in-run-folder';
+  for (const v of early.verdicts) if (v?.eventId) ids.push(v.eventId);
+  const universe = [...new Set(ids)];
+  return universe.length ? universe : null;
 }
 
 export function loadBoard({ dir = findBoardDir() } = {}) {
@@ -218,7 +278,8 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
         : Array.isArray(codes.fixture_universe_event_ids)
-          ? codes.fixture_universe_event_ids : null),
+          ? codes.fixture_universe_event_ids
+          : runFolderUniverse(dir)),
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
@@ -255,30 +316,48 @@ function dailyReport(board, tier, slips) {
 // paid tiers see slips and all fixtures. Entitlement decides, never client.
 export function boardForTier(board, tier = 'free-trial') {
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
-  if (board.status !== 'published') return { ...board, tier, access: 'none', feelingLucky,
-    dailyReport: { tier, date: board.date ?? null, access: 'none', sections: [], categories: [],
-      counts: board.counts, note: 'No board published yet. Empty is honest, never padded.' } };
-  // Fence even a hand built board: approved rows only, Overnight Odogwu only.
-  const userSlips = (board.slips || []).filter((slip) => resolveDef(slip)?.[2] === 'user');
-  const overnight = board.earlyOvernight
-    ?? (board.slips || []).find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
-  if (tier && tier !== 'free-trial') {
-    const slips = tier === 'odogwu' && overnight ? [...userSlips, overnight] : userSlips;
-    return { ...board, tier, access: 'full', slips,
-      dailyReport: dailyReport(board, tier, slips),
-      earlyOvernight: tier === 'odogwu' ? overnight : null, feelingLucky };
+  // Allowlist, never denylist: a corrupt or renamed entitlement tier
+  // must fall to the free summary, not unlock the full board. The
+  // old check granted full access to any non-empty unknown string.
+  const knownTier = Object.hasOwn(REPORT_SECTIONS, tier) ? tier : 'free-trial';
+  const safe = board && typeof board === 'object' && !Array.isArray(board) ? board : null;
+  if (!safe || safe.status !== 'published') {
+    const empty = safe ?? { status: 'empty', reason: 'no_board_published', date: null,
+      slips: [], fixtures: [], coverage: boardCoverage([]),
+      counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+    return { ...empty, tier: knownTier, access: 'none', feelingLucky,
+      slips: Array.isArray(empty.slips) ? empty.slips : [],
+      fixtures: Array.isArray(empty.fixtures) ? empty.fixtures : [],
+      dailyReport: { tier: knownTier, date: empty.date ?? null, access: 'none',
+        sections: [], categories: [], counts: empty.counts,
+        note: 'No board published yet. Empty is honest, never padded.' } };
   }
-  const cleanPicks = board.fixtures.filter((f) => f.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
+  const boardSlips = Array.isArray(safe.slips) ? safe.slips : [];
+  const boardFixtures = Array.isArray(safe.fixtures) ? safe.fixtures : [];
+  const counts = safe.counts && typeof safe.counts === 'object' ? safe.counts
+    : { fixtures: boardFixtures.length, selections: 0, noBets: 0, bookedSlips: 0 };
+  const view = { ...safe, slips: boardSlips, fixtures: boardFixtures, counts };
+  // Fence even a hand built board: approved rows only, Overnight Odogwu only.
+  const userSlips = boardSlips.filter((slip) => resolveDef(slip)?.[2] === 'user');
+  const overnight = safe.earlyOvernight
+    ?? boardSlips.find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
+  if (knownTier !== 'free-trial') {
+    const slips = knownTier === 'odogwu' && overnight ? [...userSlips, overnight] : userSlips;
+    return { ...view, tier: knownTier, access: 'full', slips,
+      dailyReport: dailyReport(view, knownTier, slips),
+      earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
+  }
+  const cleanPicks = boardFixtures.filter((f) => f?.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
     .sort((a, b) => b.lbEv - a.lbEv);
   return {
-    status: board.status, date: board.date, run: board.run, generatedAt: board.generatedAt,
-    tier: 'free-trial', access: 'summary', counts: board.counts, note: board.note,
-    coverage: board.coverage ?? boardCoverage(board.fixtures || []),
+    status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
+    tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
+    coverage: view.coverage ?? boardCoverage(boardFixtures),
     slips: [], earlyOvernight: null,
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
     freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
-    dailyReport: dailyReport(board, 'free-trial', []),
+    dailyReport: dailyReport(view, 'free-trial', []),
     feelingLucky,
   };
 }

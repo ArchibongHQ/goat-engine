@@ -1950,9 +1950,12 @@ def _parse_kickoff(text):
 # 10 Dec 2026), replacing the retired 22.
 # Display names, as they appear in slips.json.
 APPROVED_CATEGORIES = {
-    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
+    # Audit 18 Dec 2026: 3 new slips, restored 3 odds and
+    # PR #719 3.0 Odds Enhanced, 21 total.
+    "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
 # D12 ranking (F-329): each slip ranks by its slips_config rank_key,
@@ -1965,7 +1968,11 @@ RANK_FIELDS = {
     "Steady 2": ("confidence", "c_hat"),
     "Steady 5": ("confidence", "c_hat"),
     "Banker Treble": ("confidence", "c_hat"),
+    "EV+ Six": ("ev_value",),
+    "Verified Three": ("confidence", "c_hat"),
+    "Plus-Line Away Five": ("confidence", "c_hat"),
     "3 odds": ("calibrated_p", "p_model_pct"),
+    "3.0 Odds Enhanced": ("calibrated_p", "p_model_pct"),
     "100 odds": ("story_conviction",),
     "1000 odds": ("story_conviction",),
 }
@@ -1979,7 +1986,7 @@ def check_slip_arithmetic(slip_name, legs, verdicts_by_id, booking_totals=None):
     total is supplied). Returns a list of finding strings (empty = AGREE)."""
     findings = []
     if slip_name not in APPROVED_CATEGORIES and slip_name not in RERUN_CATEGORIES:
-        findings.append("D12 %s: category %r is not in the approved 16" % (slip_name, slip_name))
+        findings.append("D12 %s: category %r is not in the approved %d" % (slip_name, slip_name, len(APPROVED_CATEGORIES)))
     if len(legs) > 50:
         findings.append("D12 %s: %d legs exceeds the 50-leg cap" % (slip_name, len(legs)))
     fields = RANK_FIELDS.get(slip_name, _DEFAULT_RANK_FIELDS)

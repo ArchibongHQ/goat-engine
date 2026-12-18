@@ -115,14 +115,23 @@ class FeelingLuckyOnlyTests(unittest.TestCase):
 
 class CronSpecTests(unittest.TestCase):
     def test_cron_specs_use_ledger_route_not_bare_runonce(self):
+        checked = 0
         for rel in ("crons/minutely/"
                     "goat-feeling-lucky__interval@30m.md",
                     "crons/daily/goat-feeling-lucky__daily@06:30:00.md"):
-            text = open(os.path.join(REPO, rel), encoding="utf-8").read()
+            path = os.path.join(REPO, rel)
+            if not os.path.exists(path):
+                # Daily spec is repo-only: live sync refuses to
+                # restore it without a fresh decision, so in the
+                # live tree only the minutely spec is checked.
+                continue
+            text = open(path, encoding="utf-8").read()
             self.assertIn("--feeling-lucky-only", text, rel)
             self.assertIn("delivery ledger", text, rel)
             self.assertNotIn("verbatim as its final reply and do "
                              "nothing else", text, rel)
+            checked += 1
+        self.assertGreaterEqual(checked, 1)
 
 
 if __name__ == "__main__":

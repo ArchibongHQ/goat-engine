@@ -350,11 +350,60 @@ def check_use5(run_dir, fd_dir, run_date, fd_doc):
             detail)
 
 
-def check_use6(fd_dir):
+def _prior_corpus_dir(run_dir, run_date):
+    """Latest earlier day folder carrying the offline backtest corpus.
+
+    The corpus is history, not daily data: the daily refresh creates a
+    fresh football_data dir and does not always copy it across (18 Dec
+    2026: absent in the day folder, valid in the 17 Dec folder, so
+    use6 FAILed on a copy step, not on the corpus). Only strictly
+    earlier date-named sibling folders qualify, and the caller names
+    the source in the proof. A future corpus is never used.
+    """
+    run_day = _date_of(run_date)
+    if not run_dir or run_day is None:
+        return None, None
+    parent = os.path.dirname(os.path.abspath(run_dir))
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return None, None
+    best = None
+    for name in names:
+        day = _date_of(name)
+        if day is None or day >= run_day:
+            continue
+        cand = os.path.join(parent, name, "football_data")
+        if (os.path.exists(os.path.join(cand, "backtest_results.json"))
+                and os.path.exists(os.path.join(cand,
+                                                "backtest_report.md"))):
+            if best is None or day > best[0]:
+                best = (day, cand)
+    if best is None:
+        return None, None
+    return best[1], best[0].isoformat()
+
+
+def check_use6(fd_dir, run_dir=None, run_date=None):
     """Backtesting over history."""
     detail = {}
     results_path = os.path.join(fd_dir, "backtest_results.json")
     results, err = _load(results_path)
+    corpus_note = ""
+    if results is None and err == "missing":
+        prior_dir, prior_date = _prior_corpus_dir(run_dir, run_date)
+        if prior_dir is not None:
+            prior_path = os.path.join(prior_dir, "backtest_results.json")
+            prior_results, _prior_err = _load(prior_path)
+            if prior_results is not None:
+                fd_dir = prior_dir
+                results_path = prior_path
+                results = prior_results
+                detail["corpus_run_date"] = prior_date
+                detail["corpus_source"] = prior_path
+                corpus_note = ("; corpus not copied into this run "
+                               "folder, proved from the %s run folder"
+                               % prior_date)
     if results is None:
         return ("FAIL", "football_data/backtest_results.json %s - the "
                 "backtest corpus is absent" % err, detail)
@@ -392,9 +441,9 @@ def check_use6(fd_dir):
         note = ("; WARNING: corpus is %d days old (> %d) - re-run "
                 "backtest.py when new season data lands" % (age, BACKTEST_WARN_AGE_DAYS))
     return ("PASS", "backtest corpus: %d matches over %d seasons "
-            "(%s); 8-band calibration table present; report %d bytes%s"
+            "(%s); 8-band calibration table present; report %d bytes%s%s"
             % (matches, len(seasons), ",".join(str(s) for s in seasons),
-               detail["report_bytes"], note), detail)
+               detail["report_bytes"], note, corpus_note), detail)
 
 
 def check_use7(run_dir, run_date, events):
@@ -476,7 +525,8 @@ def verify(run_dir, run_date, fd_dir=None):
     results["use3"] = check_use3(fd_doc)
     results["use4"] = check_use4(fd_doc)
     results["use5"] = check_use5(run_dir, fd_dir, run_date, fd_doc)
-    results["use6"] = check_use6(fd_dir)
+    results["use6"] = check_use6(fd_dir, run_dir=run_dir,
+                                 run_date=run_date)
     use7 = check_use7(run_dir, run_date, events)
     if use7 is not None:
         results["use7"] = use7

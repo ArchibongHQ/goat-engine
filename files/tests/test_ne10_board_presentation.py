@@ -46,8 +46,16 @@ def full_gv(**over):
                                        "specifier": "total=2.5"},
                         "agree": True, "distance_pts": 2.5,
                         "evidence": "Story engine independently priced Over 2.5 at 65.5%."},
+          # Audit 18 Dec 2026: the audit must be bound to the
+          # shipped selection, or SUPPORTED downgrades to
+          # UNVERIFIABLE as stale or unbound.
           "evidence_audit": {"recomputed_prob": 66.0, "delta_pts": -2.0,
                              "verdict": "SUPPORTED", "flags": [],
+                             "audited_eventId": "sr:match:100",
+                             "audited_market": "Over/Under",
+                             "audited_outcome": "Over 2.5",
+                             "audited_specifier": "total=2.5",
+                             "audited_odds": 1.85,
                              "evidence": "Poisson recompute from cited lambdas 1.90/1.10 gives 66.0%."},
           "action": "KEEP", "swap": None}
     gv.update(over)
