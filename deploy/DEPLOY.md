@@ -24,8 +24,10 @@ waits for entity, counsel sign-off and Paystack compliance.
 - Security headers ship on every response. HSTS ships only in
   production, where TLS ends at the edge.
 - Phone-ready check: `node deploy/phone-ready-check.mjs` proves
-  health, viewport meta, charset and page weight. It does not prove
-  a real phone. That needs the public URL.
+  health, viewport meta, charset and page weight, and fails closed
+  on a sick health answer, an error or redirect page, a credential
+  in the base URL or a hung server. It does not prove a real phone.
+  That needs the public URL.
 - Config shape proof: `node deploy/validate-config.mjs` checks
   non-root user, staging default, volume, healthcheck, no public
   admin and no secret values, with no server. A rollback manifest

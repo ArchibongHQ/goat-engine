@@ -176,6 +176,9 @@ paths = [
   # Deploy validator fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-VALIDATOR-FAILCLOSED-PROOF-2026-12-18.md",
+  # Deploy phone-ready fail-closed proof (18 Dec 2026): new doc,
+  # zero banned patterns at landing, joins the scan per expansion rule.
+  "docs/ops/DEPLOY-PHONE-READY-FAILCLOSED-PROOF-2026-12-18.md",
   # R2, perf and vendor fail-closed proof (18 Dec 2026): new doc,
   # zero banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/R2-PERF-VENDOR-FAILCLOSED-PROOF-2026-12-18.md",
