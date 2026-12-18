@@ -121,7 +121,8 @@ MIN_TEMP_FREE_MB = 400
 REQUIRED_FIELDS = ("Date", "Severity", "Claim", "Evidence", "Status")
 SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "LOW/MEDIUM"}
 STATUSES = {"open", "fixed", "verified"}
-ENTRY_RE = re.compile(r"^###\s+(F-\d+)\s+—\s+(.+?)\s*$")
+ENTRY_RE = re.compile(r"^###\s+(F-\d+)(?:\s+\(part\))?\s*(?:—|:)\s+(.+?)\s*$")
+HEADING_RE = re.compile(r"^###\s+F-\d+")
 FIELD_RE = re.compile(r"^-\s+([A-Za-z]+):\s*(.*)$")
 
 # A3 ratification patch A3-2: evidence anchoring (plan §A3 delta, L1). An
@@ -133,7 +134,7 @@ FIELD_RE = re.compile(r"^-\s+([A-Za-z]+):\s*(.*)$")
 # to file:line would fail 29 live entries and is follow-up work (F-079),
 # not imposed here.
 EVIDENCE_ANCHOR_RE = re.compile(
-    r"[\w./-]+\.(py|md|json|ts|html|csv)\b"  # file reference, :line optional
+    r"[\w./-]+\.(py|md|json|ts|html|csv|log|txt)\b"  # file reference, :line optional
     r"|probe output"                          # probe-output citation
     r"|evidence_"                             # per-topic evidence doc
     r"|python3\s|run_tests",                  # runnable command
@@ -221,19 +222,30 @@ def parse_register(path):
         st = cur["fields"].get("Status", "")
         if st and st not in STATUSES:
             errors.append(f"{cur['id']}: unknown status {st!r}")
-        entries.append(cur)
+        if not cur.get("part"):
+            entries.append(cur)
         cur = None
 
     last_field = None
     for ln in lines:
         m = ENTRY_RE.match(ln)
+        if HEADING_RE.match(ln) and not m:
+            flush()
+            errors.append(f"unparsed register heading: {ln.strip()}")
+            cur = {"id": "F-?", "title": ln.strip(), "fields": {}}
+            last_field = None
+            continue
         if m:
             flush()
             fid = m.group(1)
-            if fid in seen:
+            if "(part)" in ln:
+                pass  # part block: isolated, id repeats by design
+            elif fid in seen:
                 errors.append(f"{fid}: duplicate entry id")
-            seen.add(fid)
-            cur = {"id": fid, "title": m.group(2), "fields": {}}
+            else:
+                seen.add(fid)
+            cur = {"id": fid, "title": m.group(2), "fields": {},
+                   "part": "(part)" in ln}
             last_field = None
             continue
         if cur is None:
@@ -929,12 +941,23 @@ def main():
                     run_date = datetime.date.today().isoformat()
                 cdir = os.path.join(td, run_date)
                 os.makedirs(cdir)
-                for name in (args.verdicts, args.slips, args.booking,
-                             args.codes, "events.json", "fixtures.json",
-                             "coverage.json", "report.html"):
-                    src = os.path.join(run, name)
-                    if os.path.exists(src):
-                        shutil.copyfile(src, os.path.join(cdir, name))
+                # Copy the whole run folder: run_checklist reads far
+                # more than the board files (preview search, stage
+                # results, delivery records), so an 8-file copy fails
+                # checks the real folder passes. Reflink on btrfs
+                # keeps it instant and copy-on-write safe.
+                def _copy(src, dst):
+                    try:
+                        import subprocess as _sp
+                        r = _sp.run(["cp", "--reflink=always", src, dst],
+                                    capture_output=True)
+                        if r.returncode == 0:
+                            return dst
+                    except Exception:
+                        pass
+                    return shutil.copyfile(src, dst)
+                shutil.copytree(run, cdir, dirs_exist_ok=True,
+                                copy_function=_copy)
                 cmd = [sys.executable, checklist, cdir,
                        "--verdicts", args.verdicts,
                        "--slips", args.slips, "--final"]

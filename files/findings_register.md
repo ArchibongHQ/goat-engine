@@ -4350,7 +4350,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: MEDIUM
 - Source: SportyBet + Sportradar data-completeness audit 13 Dec 2026, fixes 6-7.
 - Claim: (6) story formation came only from `lineups`, which the adapter set None, so formation multipliers were inert while avg-squad formation (27% of teams) sat report-only; avg-squad `players[]` was dropped at distil; player markets (81/625 fixtures) had no explicit non-goal. (7) the fresh listing odds snapshot for the 9 requested ids was discarded; the Stage-1 empty-detail retry keyed on `marketCount_listing`, created only at combine, so it never fired.
-- Evidence: audit report; real-data smoke 13 Dec — listing vs detail on Arsenal-Bournemouth moved on 34/59 compared outcomes (detail prep-cache age), avg-squad sample carries formation + 11 players with positions.
+- Evidence: `files/tests/test_audit_fix_6_7.py`; audit report; real-data smoke 13 Dec — listing vs detail on Arsenal-Bournemouth moved on 34/59 compared outcomes (detail prep-cache age), avg-squad sample carries formation + 11 players with positions.
 - Status: fixed
 - Fix: adapter + story_selector feed avg-squad formation as UNCONFIRMED lineups (half prior, present-only, per-side provenance; confirmed XI wins); formation_input carries `source`. `players[]` distilled to identity+position in enrich/early-enrich `distill_additions.avg_squad_players` + tactical val cell + report row stating player markets not priced; `market_register.NON_GOALS` records player_props/anytime_goalscorer as explicit non-goals (record_only, never priced without a player model). Sweep keeps `listing_markets` snapshot + timestamp in fixtures.json; acquire records `odds.listing_freshness` cross-check (recorded, never overwrites detail) and the retry reads the fixtures shape via `listing_snapshot.listing_market_count`.
 - Verifier: `files/tests/test_audit_fix_6_7.py` (14 tests).
@@ -4494,6 +4494,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Date: 2026-12-16
 - Severity: MEDIUM
 - Source: 16 Dec board review item 7 (specifier dialect normalisation and booking drop gate), Slice D audit of the F-363 fix.
+- Evidence: `files/tests/test_slice4_snapshot_specifier_droprate.py` TestDropRateGate red before the fix, green after; 16 Dec board review item 7.
 - Claim: F-363 landed hcp dialect normalisation in all three binders, refresh pricing and the verifier, plus WARN over 10 percent and FAIL over 25 percent. Two gaps remained against item 7. First, every bind and mint drop counted toward the hard FAIL, including kickoff and market-gone drops with evidence, which item 7 exempts from the hard fail. Second, the printed rate divided all unmatched instances (including backfill candidates never attempted as slip legs) by bind attempted, so the board could print a rate above the true bind drop rate. One bind-stage unmatched shape also dropped the evidence fields (analysed kickoff, not-offered recheck flag).
 - Status: fixed
 - Fix: run_checklist drop_evidence_exempt requires evidence on the record: kickoff_too_close with a recorded start time, already_started with a live status, or BOOK_AS_NOT_OFFERED only after the normalised re-check also missed, so a dialect miss cannot dress up as market-gone; kickoff_unknown is never exempt. Hard FAIL now applies to the non-exempt share over 25 percent; the total rate still WARNs over 10 percent and prints with the exempt and non-exempt split. Printed numerator is bind and mint drops only. The main booker bind-stage unmatched record now carries analysed_kickoff_wat and not_offered_rechecked like the original-drop shape.
@@ -4505,7 +4506,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Severity: HIGH
 - Source: Peter order 16 Dec 2026 08:21 WAT after the 06:05 WAT health alert was restated for over 2 hours with no fix owner.
 - Claim: Telegram codes message_id 124 was SENT 04:42 WAT and the ledger hash e8f1d662b88e7198da3d3e0e3696150762e22dbbd128d028af4458c78d31bbed (2361 bytes) is exactly the cosmetic disclosure line plus blank line plus raw telegram_codes_message.txt (2255 bytes, sha256 8a0225cac296aa16596f368429bc8616182d02aa0e9730b8f1440d9a4f0cea7e). send_telegram.py prepends the disclosure via with_cosmetic_disclosure and hashes the exact sent text; pipeline_health.py _expected_fingerprints hashed the raw file only. checklist.json was refreshed 06:27 WAT with an empty cosmetic set, so recomputing the disclosure later cannot reproduce the sent text. Root cause: no send-time snapshot binding source to sent text. Second failure: the 06:05 health cron was alert-only, so nobody owned reconciliation. Document captions are not the same false-alert class: proof_for_file hashes file bytes as content_sha256 and the caption separately as caption_sha256, and health compares only the file hash for report and all-fixtures, which matched.
-- Evidence: health check 16 Dec 2026 08:24 WAT exit 2, only gap codes FINGERPRINT_MISMATCH on channel 1115144531, all other families SENT; exact reconstruction hash equals ledger hash (see run folder evidence doc).
+- Evidence: health check 16 Dec 2026 08:24 WAT exit 2, only gap codes FINGERPRINT_MISMATCH on channel 1115144531, all other families SENT; exact reconstruction hash equals ledger hash; `telegram_codes_message.txt` in the 16 Dec run folder.
 - Status: fixed
 - Fix: send_telegram.write_sent_snapshot writes telegram_codes_sent.txt plus telegram_sent_manifest.json after a proven SENT, binding source sha256 to sent sha256 and disclosure; pipeline_health trusts the sent sha only while the current source still hashes to the manifest source sha and the snapshot on disk hashes to the manifest sent sha, else it falls back to the raw sha so a regenerated board or tampered snapshot still alerts. Health cron now requires dispatching a repair agent for record, ledger and fingerprint reconciliation, never resend, never re-book; real missing or ambiguous delivery goes to Peter, never reconciled away.
 - Verifier: files/tests/test_f365_telegram_sent_snapshot.py (5 tests, red first: 1 failure, 4 errors; green after), plus health, slice7, slice G and telegram suites.
@@ -4524,6 +4525,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Date: 2026-12-17
 - Severity: MEDIUM
 - Source: Peter approved 17 Dec 2026 09:06 WAT "Proceed with all recommendations" after asking whether preview search covers missing stats.
+- Evidence: `files/tests/test_missing_stat_search.py` red first (8 errors); 17 Dec verdicts xg_source none on 83/83.
 - Claim: Preview search looked for match previews only. A stat the story needed (xG, corners, half goals, clean sheet, BTTS form, H2H) that enrichment missed was recorded "Not publicly available" with no search for that stat by name. On the 17 Dec board xg_source was none on 83/83 verdicts.
 - Status: fixed
 - Fix: preview_search.plan_missing_stat_searches (cap 2 per fixture, 40 per board, top-confidence/near-gate/thin-data first, deduped by team+stat) plus run_missing_stat_pass (free search first, keyed only behind credit pre-flight and circuit-break, two independent vetted sources required, attempt recorded, unavailable stays "Not publicly available"). Cron step 6 wires it before finalising verdicts and persists missing_stat_search_<date>.json. Checklist an-previews line reports attempted/found/unavailable.
@@ -4533,6 +4535,7 @@ band ceilings, kickoff/gone-market booking integrity.
 - Date: 2026-12-17
 - Severity: MEDIUM
 - Source: Peter approved 17 Dec 2026 11:56 WAT, gap fix 2 of 4 (preview credits).
+- Evidence: `files/tests/test_preview_credits_top20.py` red first (2 failures, 10 errors); 107 fixtures at 2 credits each in the claim.
 - Claim: preview_search.run_preview_pass had one injected search and sent every fixture to it when credits allowed, so a keyed Firecrawl caller burned 2 credits per fixture across the whole board (107 fixtures, 214 credits at limit 10). The missing-stat pass from PR #535 already ran free first; the preview pass did not, and its circuit-break covered 402 only, not 429 or auth refusals. No production code called run_preview_pass; the cron prose left provider choice to the run agent.
 - Status: fixed
 - Fix: Free search is the default for every fixture. Keyed search supplements only the top 20 fixtures ranked by combined score, then confidence, then input order, and only where free search found fewer than 10 vetted previews. Credit pre-flight is sized to the top-20 cap; unknown or zero credits means no keyed call and the free records stand. The first 402, 429 or auth error breaks the keyed circuit. A fixture nobody searched records previews_found None, preview_status not-attempted-credit and the note Not publicly available. Cron steps 5a and 6 wire the provider rule; the keyed supplement runs in step 6 once confidence ranking exists. Missing-stat caps (2 per fixture, 40 per board, two-source rule) are untouched; that pass now shares the same break helper.
@@ -4557,3 +4560,13 @@ band ceilings, kickoff/gone-market booking integrity.
 - Status: fixed
 - Fix: the three modules join import_closure in gate_modules_manifest.json with the reason recorded in import_closure_why. Sync then copies 94 modules and preflight check (k) proves them present at live hashes.
 - Verifier: files/tests/test_slice_d_preflight.py ManifestImportClosureTest (1 test, red first, green after).
+
+### F-371: Register parser swallowed colon headings, suite red since 17 Dec (18 Dec 2026)
+- Date: 2026-12-18
+- Severity: HIGH
+- Source: Peter question 18 Dec 2026 07:28 WAT on suite still red.
+- Claim: parse_register in files/acceptance.py only recognised em dash headings, so F-364 to F-370 colon headings merged into F-363 and overwrote its evidence, failing test_a3_ratification and test_item3_acceptance in both trees. The same drift class left live tree copies stale (local CI gate files, cron prose, golden corpus), failing 14 more tests in the live suite at 01:42 WAT, and acceptance failed on suite timeout plus an 8-file temp copy checklist.
+- Evidence: `~/workspace/daily-runs/2026-12-18/suite_main_2026-12-18.log` Ran 6406 FAILED failures=14 errors=4; `~/workspace/daily-runs/2026-12-18/acceptance_2026-12-18.log` suite exit 124 and checklist-final FAIL; python3 parse_register probe 18 Dec 2026 gave 359 entries and the single F-363 anchor error.
+- Status: fixed
+- Fix: parser accepts colon and part headings and fails closed on any unparsed F- heading; missing Evidence lines added to F-364, F-367, F-368 and anchored on F-365; log and txt count as file anchors. Acceptance checklist step copies the whole run folder by reflink. Suite shards balance by test count. Live tree synced from merged main after merge.
+- Verifier: files/tests/test_item3_acceptance.py and files/tests/test_a3_ratification.py register tests, plus full suite to completion in the live tree.
