@@ -81,6 +81,15 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <textarea id="marginQuotes" rows="3" placeholder='Quotes as JSON: [{"bookmaker":"SportyBet","outcomes":[{"selection":"Home","odds":2.1},{"selection":"Draw","odds":3.3},{"selection":"Away","odds":3.4}]}]'></textarea>
 <button onclick="marginTool()">Show the margin</button>
 <pre id="marginOut"></pre></div>
+<div class="card"><h3>Bookmaker finder</h3>
+<p><small>Filter the listed bookmakers by USSD, minimum stake, app and licence. Facts come from profiles you supply, each with a source and a checked date. A fact with no source is refused, and an unknown fact never passes a filter. Nothing is fetched from a bookmaker and nothing is stored. Withdrawal and customer care guides come back with the result, and the full guides live on the <a href="/bookmakers/finder">finder page</a>. 18+</small></p>
+<label><small><input type="checkbox" id="finderUssd" style="width:auto"> Must have USSD</small></label>
+<label><small><input type="checkbox" id="finderApp" style="width:auto"> Must have an app</small></label>
+<input id="finderMaxStake" type="number" min="1" placeholder="Highest minimum stake in naira (optional)">
+<input id="finderLicence" placeholder="Licence name (optional)">
+<textarea id="finderProfiles" rows="3" placeholder='Profiles as JSON: [{"bookmaker":"SportyBet","ussd":"*347#","minStakeNaira":100,"app":true,"licence":"Licence name","source":"https://example.com/facts","checkedAt":"2026-12-18"}]'></textarea>
+<button onclick="finderTool()">Find bookmakers</button>
+<pre id="finderOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -380,6 +389,11 @@ async function marginTool(){let quotes;try{quotes=JSON.parse($('marginQuotes').v
 const r=await api('/api/research/margin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:$('marginGame').value,market:$('marginMarket').value,quotes})});
 const b=r.body;
 $('marginOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Every bookmaker must price the same selections, at a listed bookmaker name.')}
+async function finderTool(){let profiles=[];const raw=$('finderProfiles').value.trim();if(raw){try{profiles=JSON.parse(raw)}catch(e){$('finderOut').textContent='Profiles must be valid JSON';return}}
+const filters={};if($('finderUssd').checked)filters.ussd=true;if($('finderApp').checked)filters.app=true;const stake=Number($('finderMaxStake').value);if(stake>0)filters.maxMinStakeNaira=stake;if($('finderLicence').value.trim())filters.licence=$('finderLicence').value.trim();
+const r=await api('/api/bookmakers/finder',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({profiles,filters})});
+const b=r.body;
+$('finderOut').textContent=b.ok?[...b.lines,'','Withdrawal guide:',...b.guides.withdrawal.map((s,i)=>(i+1)+'. '+s),'','Customer care guide:',...b.guides.customerCare.map((s,i)=>(i+1)+'. '+s),'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Every claimed fact needs an https source and a checked date, at a listed bookmaker name.')}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

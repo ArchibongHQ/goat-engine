@@ -846,6 +846,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(product.bookmakersPage());
       }
+      // CP-27: bookmaker finder and help guides. Facts are as
+      // supplied with a source and checked date, or unknown.
+      // Stateless, no account, nothing stored, no bookmaker call.
+      if (path === '/api/bookmakers/finder' && req.method === 'GET') {
+        return json(res, 200, product.bookmakerFinder({}));
+      }
+      if (path === '/api/bookmakers/finder' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['profiles', 'filters']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = product.bookmakerFinder(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/bookmakers/finder' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(product.bookmakerFinderPage());
+      }
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'

@@ -103,6 +103,239 @@ export function bookmakersPage(mappingTable) {
     + '<p>Markets not named as carrying stay behind. A market joins the carry list '
     + 'only when its mapping and pair test prove it.</p>'
     + '<p><a href="/api/bookmakers/coverage">Coverage data</a></p>'
+    + '<p><a href="/bookmakers/finder">Bookmaker finder and help guides</a></p>'
+    + '<p>18+ only. Analysis only, no profit promise.</p>');
+}
+
+// CP-27: bookmaker finder and help guides. USSD, minimum stake,
+// app and licence facts are as supplied by the reader, each with
+// an https source and a checked date, or they stay unknown. A
+// claimed fact with no source or date refuses the whole pack, and
+// an unknown fact never passes a filter. Nothing is fetched from
+// a bookmaker, nothing is stored, and no contact is invented: the
+// guides send the reader to the bookmaker official channels.
+export const FINDER_GUIDES = Object.freeze({
+  withdrawal: Object.freeze([
+    'Open the bookmaker official app or website yourself. Do not '
+      + 'follow a withdrawal link from a message or a search ad.',
+    'Check the name on the bookmaker account matches the name on '
+      + 'the bank or wallet account you withdraw to.',
+    'Read the withdrawal limits, fees and processing time on the '
+      + 'withdrawal page before you confirm. A bonus balance can '
+      + 'carry wagering rules that block a withdrawal.',
+    'Keep the reference number, amount, date and time from the '
+      + 'confirmation screen. You need them if the money is late.',
+    'If the stated processing time passes, contact customer care '
+      + 'through the official channel with that reference. Never '
+      + 'share your password or a one-time code with anyone who '
+      + 'asks, including anyone claiming to be support.',
+  ]),
+  customerCare: Object.freeze([
+    'Use the help or contact page inside the bookmaker official '
+      + 'app or website. A number or handle from a comment or a '
+      + 'message is not proof it belongs to the bookmaker.',
+    'State the problem in one message: account name, what '
+      + 'happened, the date and time in WAT, the amount, and any '
+      + 'reference number.',
+    'Keep screenshots of the bet, the balance and the error. '
+      + 'Send copies, never your password or a one-time code.',
+    'Ask for a reference number for the case and the time by '
+      + 'which they will reply. Write both down.',
+    'If the reply does not resolve it, ask for escalation in the '
+      + 'same thread, then check the licence named on the '
+      + 'bookmaker site for its complaints route.',
+  ]),
+});
+
+const FINDER_LABEL = 'Facts are as supplied by you, with the source '
+  + 'and checked date you gave. They are not fetched from a '
+  + 'bookmaker and not verified here. Unknown means not verified '
+  + 'here, so check the bookmaker official site before you deposit. '
+  + 'Analysis only. Picks can lose. 18+';
+
+export function bookmakerFinder(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  if (Object.keys(input).some((k) => !['profiles', 'filters'].includes(k))) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  const filters = input.filters ?? {};
+  if (!filters || typeof filters !== 'object' || Array.isArray(filters)) {
+    return { ok: false, reason: 'filter_invalid' };
+  }
+  if (Object.keys(filters).some((k) => !['ussd', 'maxMinStakeNaira',
+    'app', 'licence'].includes(k))) {
+    return { ok: false, reason: 'unknown_filter_fields' };
+  }
+  if (('ussd' in filters && typeof filters.ussd !== 'boolean')
+    || ('app' in filters && typeof filters.app !== 'boolean')
+    || ('maxMinStakeNaira' in filters
+      && !(Number.isFinite(filters.maxMinStakeNaira)
+        && filters.maxMinStakeNaira > 0
+        && filters.maxMinStakeNaira <= 1_000_000))
+    || ('licence' in filters
+      && !(typeof filters.licence === 'string'
+        && filters.licence.trim().length >= 2
+        && filters.licence.trim().length <= 80))) {
+    return { ok: false, reason: 'filter_invalid' };
+  }
+  const profilesIn = input.profiles ?? [];
+  if (!Array.isArray(profilesIn)
+    || profilesIn.length > FANOUT_TARGETS.length) {
+    return { ok: false, reason: 'profiles_invalid' };
+  }
+  const byName = new Map();
+  for (const p of profilesIn) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) {
+      return { ok: false, reason: 'unknown_profile_fields' };
+    }
+    if (Object.keys(p).some((k) => !['bookmaker', 'ussd',
+      'minStakeNaira', 'app', 'licence', 'source',
+      'checkedAt'].includes(k))) {
+      return { ok: false, reason: 'unknown_profile_fields' };
+    }
+    const name = typeof p.bookmaker === 'string' && FANOUT_TARGETS.find(
+      (n) => n.toLowerCase() === p.bookmaker.trim().toLowerCase());
+    if (!name) {
+      return { ok: false, reason: 'unknown_bookmaker',
+        bookmaker: typeof p.bookmaker === 'string'
+          ? p.bookmaker.trim().slice(0, 40) : null,
+        listed: [...FANOUT_TARGETS] };
+    }
+    if (byName.has(name)) {
+      return { ok: false, reason: 'duplicate_bookmaker', bookmaker: name };
+    }
+    const ussd = p.ussd ?? null;
+    if (ussd !== null && typeof ussd !== 'boolean'
+      && !(typeof ussd === 'string' && /^\*[\d*#]{2,18}#$/.test(ussd.trim()))) {
+      return { ok: false, reason: 'ussd_invalid', bookmaker: name };
+    }
+    const minStakeNaira = p.minStakeNaira ?? null;
+    if (minStakeNaira !== null
+      && !(Number.isFinite(minStakeNaira) && minStakeNaira > 0
+        && minStakeNaira <= 1_000_000)) {
+      return { ok: false, reason: 'min_stake_invalid', bookmaker: name };
+    }
+    const app = p.app ?? null;
+    if (app !== null && typeof app !== 'boolean') {
+      return { ok: false, reason: 'app_invalid', bookmaker: name };
+    }
+    const licence = typeof p.licence === 'string'
+      ? p.licence.trim() : (p.licence ?? null);
+    if (licence !== null
+      && !(typeof licence === 'string' && licence.length >= 2
+        && licence.length <= 80)) {
+      return { ok: false, reason: 'licence_invalid', bookmaker: name };
+    }
+    const claimed = [ussd, minStakeNaira, app, licence]
+      .some((v) => v !== null);
+    let source = null;
+    if (p.source != null) {
+      try {
+        const url = new URL(String(p.source));
+        if (url.protocol !== 'https:') {
+          return { ok: false, reason: 'source_must_be_https', bookmaker: name };
+        }
+        source = url.href;
+      } catch {
+        return { ok: false, reason: 'source_must_be_https', bookmaker: name };
+      }
+    } else if (claimed) {
+      return { ok: false, reason: 'source_required', bookmaker: name };
+    }
+    let checkedAt = null;
+    if (p.checkedAt != null) {
+      const t = Date.parse(String(p.checkedAt));
+      if (!Number.isFinite(t) || t > Date.now() + 24 * 3600e3) {
+        return { ok: false, reason: 'checked_at_invalid', bookmaker: name };
+      }
+      checkedAt = new Date(t).toISOString().slice(0, 10);
+    } else if (claimed) {
+      return { ok: false, reason: 'checked_at_required', bookmaker: name };
+    }
+    byName.set(name, { name,
+      ussd: typeof ussd === 'string' ? ussd.trim() : ussd,
+      minStakeNaira, app, licence, source, checkedAt,
+      factStatus: claimed ? 'as_supplied' : 'not_verified_here' });
+  }
+  const rows = FANOUT_TARGETS.map((name) => byName.get(name) ?? {
+    name, ussd: null, minStakeNaira: null, app: null, licence: null,
+    source: null, checkedAt: null, factStatus: 'not_verified_here' });
+  const reasonsFor = (b) => {
+    const reasons = [];
+    if ('ussd' in filters) {
+      if (b.ussd === null) reasons.push('ussd_unknown');
+      else if (Boolean(b.ussd) !== filters.ussd) reasons.push('ussd_mismatch');
+    }
+    if ('maxMinStakeNaira' in filters) {
+      if (b.minStakeNaira === null) reasons.push('min_stake_unknown');
+      else if (b.minStakeNaira > filters.maxMinStakeNaira) {
+        reasons.push('min_stake_above_filter');
+      }
+    }
+    if ('app' in filters) {
+      if (b.app === null) reasons.push('app_unknown');
+      else if (b.app !== filters.app) reasons.push('app_mismatch');
+    }
+    if ('licence' in filters) {
+      if (b.licence === null) reasons.push('licence_unknown');
+      else if (b.licence.toLowerCase()
+        !== filters.licence.trim().toLowerCase()) {
+        reasons.push('licence_mismatch');
+      }
+    }
+    return reasons;
+  };
+  const matched = [];
+  const excluded = [];
+  for (const b of rows) {
+    const reasons = reasonsFor(b);
+    if (reasons.length) excluded.push({ ...b, reasons });
+    else matched.push(b);
+  }
+  const factLine = (b) => {
+    if (b.factStatus === 'not_verified_here') {
+      return `${b.name}: USSD, minimum stake, app and licence not verified here.`;
+    }
+    const ussd = b.ussd === null ? 'USSD unknown'
+      : b.ussd === false ? 'no USSD'
+        : `USSD ${b.ussd === true ? 'yes' : b.ussd}`;
+    const stake = b.minStakeNaira === null ? 'minimum stake unknown'
+      : `minimum stake ₦${b.minStakeNaira}`;
+    const app = b.app === null ? 'app unknown'
+      : b.app ? 'has an app' : 'no app';
+    const licence = b.licence === null ? 'licence unknown'
+      : `licence ${b.licence}`;
+    return `${b.name}: ${ussd}, ${stake}, ${app}, ${licence} `
+      + `(as supplied, checked ${b.checkedAt}).`;
+  };
+  return { ok: true, matched, excluded,
+    counts: { listed: rows.length, matched: matched.length,
+      excluded: excluded.length },
+    filters, guides: FINDER_GUIDES,
+    lines: [...matched.map(factLine),
+      ...excluded.map((b) => `${b.name}: left out (${b.reasons.join(', ')}).`)],
+    label: FINDER_LABEL };
+}
+
+export function bookmakerFinderPage() {
+  const r = bookmakerFinder({});
+  const rows = r.matched.map((b) => '<li><strong>' + esc(b.name)
+    + '</strong>: USSD, minimum stake, app and licence not verified here.</li>')
+    .join('');
+  const guide = (title, steps) => '<h2>' + esc(title) + '</h2><ol>'
+    + steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>';
+  return page('Bookmaker finder', '<h1>Bookmaker finder</h1>'
+    + '<p>' + esc(r.label) + '</p><ul>' + rows + '</ul>'
+    + '<p>Filter by USSD, minimum stake, app and licence in the '
+    + 'finder card on the home page, with facts you supply from a '
+    + 'source you name. A fact with no source and checked date is '
+    + 'refused, and an unknown fact never passes a filter.</p>'
+    + guide('Withdrawal guide', FINDER_GUIDES.withdrawal)
+    + guide('Customer care guide', FINDER_GUIDES.customerCare)
+    + '<p><a href="/api/bookmakers/finder">Finder data</a> · '
+    + '<a href="/bookmakers">Supported bookmakers</a></p>'
     + '<p>18+ only. Analysis only, no profit promise.</p>');
 }
 
@@ -357,6 +590,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     // locally, so every direction reads unknown, never healthy.
     bookmakerCoverage() { return bookmakerCoverage(mappingTable); },
     bookmakersPage() { return bookmakersPage(mappingTable); },
+    bookmakerFinder(input) { return bookmakerFinder(input); },
+    bookmakerFinderPage() { return bookmakerFinderPage(); },
     bookmakerWall() {
       const wall = wallHealth(wallService, [], { now: now() });
       return { ok: true, ...wall,

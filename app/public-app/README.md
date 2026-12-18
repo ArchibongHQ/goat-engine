@@ -200,6 +200,18 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   stored, no bookmaker call, prices labelled as supplied and not
   verified. The home page card runs the tool, in the guest rate
   bucket.
+- Bookmaker finder (CP-27): `GET /bookmakers/finder`,
+  `GET /api/bookmakers/finder` and `POST /api/bookmakers/finder`
+  filter the listed bookmakers by USSD, minimum stake, app and
+  licence. Facts are as supplied by the reader, each profile with
+  an https source and a checked date. A claimed fact with no
+  source or date refuses the whole pack, an unknown fact never
+  passes a filter, and excluded bookmakers are named with the
+  reason for each filter they failed. Withdrawal and customer
+  care guides come back with every result and sit in full on the
+  finder page, with no invented contact. No fact is verified
+  here today, nothing is fetched and nothing is stored. The home
+  page card runs the tool, in the guest rate bucket.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus
