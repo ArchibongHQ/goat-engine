@@ -177,7 +177,18 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   them, and a total that does not match the ready legs is flagged.
   No image reaches the server, no OCR runs here, nothing is stored
   and no code is minted. The home page card runs the tool. All
-  five no-account slip tools sit in the guest rate bucket.
+  six no-account slip tools sit in the guest rate bucket.
+- Best price and convert to all (CP-21, CP-22):
+  `POST /api/slip/best-price` takes one supplied slip and one
+  supplied quote per bookmaker for the same legs, then ranks the
+  eligible quotes by total odds and names the best price with the
+  return per 1,000 staked. Every eligible bookmaker is accounted
+  for in one run: ranked, failed with a reason such as missing
+  legs, or named as not quoted. Betway is link only and the source
+  bookmaker is never a target. Stateless, no account, nothing
+  stored, no live price read, legs and prices as supplied and
+  labelled not verified, no code minted. The home page card runs
+  the tool, in the guest rate bucket with the other slip tools.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus

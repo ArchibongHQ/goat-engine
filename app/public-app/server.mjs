@@ -29,7 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
-import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText } from './slip-tools.mjs';
+import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, bestPriceConvertAll } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
@@ -813,6 +813,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const extra = unknownFields(body, ['text', 'bookmaker']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = parseSlipPhotoText(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      // CP-21 and CP-22: best price and convert to all in one run,
+      // on supplied quotes for the same legs. Stateless, no account,
+      // nothing stored, no live price read, no code minted. Every
+      // eligible bookmaker is ranked, failed with a reason, or
+      // named as not quoted.
+      if (path === '/api/slip/best-price' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['code', 'bookmaker', 'legs', 'quotes']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = bestPriceConvertAll(body);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());

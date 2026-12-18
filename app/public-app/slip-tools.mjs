@@ -4,6 +4,7 @@
 // called. Leg cleaning and validation reuse the share card
 // allowlist, so account data cannot ride inside free text.
 import { normalizeShareCard } from './share-card.mjs';
+import { BOOKMAKER_WALL } from '../board-product/src/index.js';
 
 export const MERGE_MAX_SLIPS = 5;
 export const MERGE_MAX_LEGS = 50;
@@ -374,4 +375,109 @@ export function parseSlipPhotoText(input = {}) {
     needsConfirmationCount: legs.length - readyLegs.length,
     unresolved, totalOddsRead, computedTotalOdds, totalOddsMismatch,
     lines, label: PHOTO_LABEL };
+}
+
+// CP-21 best price and CP-22 convert to all, in one run, on the
+// same supplied footing as the tools above. No live price is read
+// and no code is minted: the user supplies one quote per bookmaker
+// for the same legs, eligible quotes rank by total odds, and every
+// eligible bookmaker is accounted for as ranked, failed with a
+// reason, or not quoted. Nothing is dropped in silence. Betway
+// stays link only and the source bookmaker is never a target.
+export const BEST_PRICE_MAX_QUOTES = 12;
+const WALL_NAMES = BOOKMAKER_WALL.map((b) => b.name);
+export const CONVERT_ALL_TARGETS = Object.freeze(
+  WALL_NAMES.filter((n) => n !== 'SportyBet' && n !== 'Betway'));
+const BEST_PRICE_LABEL = 'Prices as supplied, not verified here. '
+  + 'No live bookmaker price was read. No booking code is '
+  + 'minted here, so code stays null until a live route is proven. '
+  + 'Check every leg and price on the bookmaker before you place. '
+  + 'Analysis only. Picks can lose. 18+';
+
+export function bestPriceConvertAll(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)
+    || Object.keys(input).some((k) =>
+      !['code', 'bookmaker', 'legs', 'quotes'].includes(k))) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  const source = cleanViewSlip({ code: input.code,
+    bookmaker: input.bookmaker, legs: input.legs });
+  if (!source.ok) return source;
+  const sourceLegs = source.legs.map(({ game, market, selection, odds }) =>
+    ({ game, market, selection, odds }));
+  const sourceKeys = sourceLegs.map(key);
+  if (new Set(sourceKeys).size !== sourceKeys.length) {
+    return { ok: false, reason: 'duplicate_leg' };
+  }
+  const quotesIn = Array.isArray(input.quotes) ? input.quotes : [];
+  if (!quotesIn.length) return { ok: false, reason: 'quotes_required' };
+  if (quotesIn.length > BEST_PRICE_MAX_QUOTES) {
+    return { ok: false, reason: 'too_many_quotes' };
+  }
+  const sourceTotal = totalOdds(sourceLegs);
+  const ranked = [];
+  const failed = [];
+  const seen = new Set();
+  for (const quote of quotesIn) {
+    const supplied = quote && typeof quote === 'object' && !Array.isArray(quote)
+      && typeof quote.bookmaker === 'string' ? quote.bookmaker.trim().slice(0, 40) : '';
+    const name = WALL_NAMES.find((n) =>
+      n.toLowerCase() === supplied.toLowerCase()) || null;
+    const fail = (reason, extra = {}) => failed.push(
+      { bookmaker: name || supplied || null, status: 'failed', code: null,
+        reason, ...extra });
+    if (!quote || typeof quote !== 'object' || Array.isArray(quote)
+      || Object.keys(quote).some((k) => !['bookmaker', 'legs'].includes(k))) {
+      fail('unknown_quote_fields'); continue;
+    }
+    if (!supplied) { fail('bookmaker_required'); continue; }
+    if (seen.has((name || supplied).toLowerCase())) {
+      fail('duplicate_bookmaker'); continue;
+    }
+    seen.add((name || supplied).toLowerCase());
+    if (!name) { fail('unknown_bookmaker'); continue; }
+    if (name === 'Betway') { fail('target_link_only'); continue; }
+    if (name === 'SportyBet') { fail('target_is_source'); continue; }
+    const clean = normalizeShareCard({ bookmaker: name, legs: quote.legs });
+    if (!clean.ok) { fail(clean.reason); continue; }
+    const legs = clean.card.legs;
+    const quoteKeys = legs.map(key);
+    if (new Set(quoteKeys).size !== quoteKeys.length) {
+      fail('duplicate_leg'); continue;
+    }
+    const missingLegs = sourceLegs.filter((l) => !quoteKeys.includes(key(l)));
+    if (missingLegs.length) { fail('missing_legs', { missingLegs }); continue; }
+    const extraLegs = legs.filter((l) => !sourceKeys.includes(key(l)));
+    if (extraLegs.length) { fail('extra_legs', { extraLegs }); continue; }
+    const total = totalOdds(legs);
+    ranked.push({ bookmaker: name, status: 'ranked', code: null, legs,
+      legCount: legs.length, totalOdds: total,
+      returnPer1000: round2(total * 1000),
+      differenceVsSource: round2(total - sourceTotal) });
+  }
+  // Highest total first. Equal totals keep the order supplied.
+  ranked.sort((a, b) => b.totalOdds - a.totalOdds);
+  ranked.forEach((q, i) => { q.rank = i + 1; });
+  const notQuoted = CONVERT_ALL_TARGETS.filter((n) => !seen.has(n.toLowerCase()));
+  const best = ranked[0] || null;
+  const lines = [
+    `Source slip total odds ${sourceTotal.toFixed(2)}`
+      + (source.bookmaker ? ` at ${source.bookmaker}` : '') + '.',
+    ...ranked.map((q) => `${q.rank}. ${q.bookmaker}: total odds `
+      + `${q.totalOdds.toFixed(2)}, returns ${q.returnPer1000.toFixed(2)} `
+      + 'per 1,000 staked. No code minted.'),
+    ...(best ? [`Best price: ${best.bookmaker} at ${best.totalOdds.toFixed(2)}.`]
+      : ['No eligible quote ranked.']),
+    ...failed.map((f) => `Not ranked: ${f.bookmaker || 'unnamed quote'} `
+      + `(${f.reason}).`),
+    ...(notQuoted.length
+      ? [`Not quoted: ${notQuoted.join(', ')}.`] : []),
+  ];
+  const result = { code: null, sourceCode: source.code,
+    sourceBookmaker: source.bookmaker, legs: sourceLegs,
+    legCount: sourceLegs.length, sourceTotalOdds: sourceTotal,
+    eligibleTargets: [...CONVERT_ALL_TARGETS], linkOnly: ['Betway'],
+    ranked, failed, notQuoted, best, lines, label: BEST_PRICE_LABEL };
+  return best ? { ok: true, ...result }
+    : { ok: false, reason: 'no_eligible_quotes', ...result };
 }
