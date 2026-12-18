@@ -783,6 +783,42 @@ class TestAnalysis(ChecklistCase):
         code, items = self.check()
         self.assertEqual(items["an-previews"]["status"], "PASS")
 
+    def _exhausted(self, count):
+        base = "Home FC vs Away FC preview"
+        variants = (" team news lineups injuries",
+                    " prediction head to head",
+                    " match preview analysis",
+                    " form guide betting preview")
+        return verdict(previews_found=count, thin_data=True,
+                       raw_edge=1.0, preview_status="searched",
+                       preview_note="no further previews exist",
+                       depth_exhausted=True,
+                       queries_tried=[base] + [base + v
+                                               for v in variants])
+
+    def test_previews_depth_exhausted_below_10_passes(self):
+        # Line 46: 10 sources or a recorded no further previews
+        # note. Proven exhaustion is treated, and named.
+        self.vs = [self._exhausted(2)]
+        code, items = self.check()
+        self.assertEqual(items["an-previews"]["status"], "PASS")
+        self.assertIn("depth-exhausted", items["an-previews"]["evidence"])
+        self.assertIn("retry owed on 0 fixture(s)",
+                      items["an-previews"]["evidence"])
+
+    def test_previews_depth_exhausted_zero_passes(self):
+        self.vs = [self._exhausted(0)]
+        code, items = self.check()
+        self.assertEqual(items["an-previews"]["status"], "PASS")
+        self.assertIn("depth-exhausted", items["an-previews"]["evidence"])
+
+    def test_previews_unproven_exhaustion_warns(self):
+        v = self._exhausted(2)
+        v["queries_tried"] = ["Home FC vs Away FC preview"]
+        self.vs = [v]
+        code, items = self.check()
+        self.assertEqual(items["an-previews"]["status"], "WARN")
+
     def test_offered_family_not_priced_fails(self):
         # The event offers a corners market but the verdict's
         # evaluated_families lacks 'corners'.

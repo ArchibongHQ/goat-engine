@@ -538,6 +538,31 @@ def _count(v):
         else None
 
 
+def depth_exhausted_proven(row):
+    """True only when exhaustion is proven, not merely claimed.
+
+    Proven means: searched status, a recorded count, the
+    depth_exhausted flag set by the deepening pass, and every
+    query variant present in queries_tried. A bare flag, a
+    not-attempted row or a missing variant proves nothing and
+    stays owed (line 46: 10 sources or no further previews
+    exist, recorded)."""
+    if not isinstance(row, dict):
+        return False
+    if row.get("depth_exhausted") is not True:
+        return False
+    if row.get("preview_status") != "searched":
+        return False
+    if _count(row) is None:
+        return False
+    tried = row.get("queries_tried")
+    if not isinstance(tried, list):
+        return False
+    queries = [q for q in tried if isinstance(q, str)]
+    return all(any(q.endswith(suffix) for q in queries)
+               for suffix in QUERY_VARIANTS)
+
+
 def coverage_summary(verdicts):
     """Preview coverage truth over verdicts (rule 16).
 
@@ -583,8 +608,9 @@ def retry_queue(verdicts, top_n=20):
     """Fixtures owed another preview search, with the reason.
 
     Every fixture is owed one search; top selections, near-gate and
-    thin-data selections are owed the 10-source treatment. Nothing
-    here invents a preview: the queue is the recording that the
+    thin-data selections are owed the 10-source treatment, or proven
+    depth exhaustion (depth_exhausted_proven), which clears the
+    debt. Nothing here invents a preview: the queue is the recording that the
     treatment is still owed."""
     vs = [v for v in verdicts or [] if isinstance(v, dict)]
     sels = [v for v in vs if v.get("verdict") == "SELECTION"]
@@ -594,6 +620,10 @@ def retry_queue(verdicts, top_n=20):
     top_ids = {id(v) for v in sorted(sels, key=_score, reverse=True)[:top_n]}
     queue = []
     for v in vs:
+        if depth_exhausted_proven(v):
+            # Proven end: no further previews exist. Queueing it
+            # again would make the debt unclearable.
+            continue
         count = _count(v)
         status = str(v.get("preview_status") or "")
         reasons = []
@@ -652,11 +682,19 @@ def apply_preview_records(verdicts, records):
             if (_count(v) or 0) > 0 or v.get("preview_titles"):
                 v["preview_status"] = "searched"
                 v.setdefault("preview_note", None)
+                # Keep an exhaustion proof already on the verdict;
+                # invent none where there was none.
+                v["depth_exhausted"] = v.get("depth_exhausted") is True
+                tried = v.get("queries_tried")
+                v["queries_tried"] = list(tried) \
+                    if isinstance(tried, list) else []
             else:
                 v["preview_status"] = "not-attempted"
                 v["previews_found"] = None
                 v["vetted_preview_count"] = None
                 v["preview_note"] = NOT_PUBLICLY_AVAILABLE
+                v["depth_exhausted"] = False
+                v["queries_tried"] = []
             continue
         v["preview_status"] = rec.get("preview_status")
         if str(v["preview_status"]).startswith("not-attempted") \
@@ -667,6 +705,16 @@ def apply_preview_records(verdicts, records):
             v["previews_found"] = rec.get("previews_found")
             v["vetted_preview_count"] = rec.get("vetted_preview_count")
         v["preview_note"] = rec.get("preview_note")
+        # Carry the depth proof through the stamp (line 46):
+        # without these two fields a proven-exhausted fixture
+        # could never clear retry owed downstream. A record
+        # that was not searched proves no exhaustion.
+        tried = rec.get("queries_tried")
+        v["queries_tried"] = list(tried) \
+            if isinstance(tried, list) else []
+        v["depth_exhausted"] = (
+            rec.get("depth_exhausted") is True
+            and v["preview_status"] == "searched")
         if rec.get("fallback_reason"):
             v["preview_fallback_reason"] = rec["fallback_reason"]
     return coverage_summary(verdicts)
