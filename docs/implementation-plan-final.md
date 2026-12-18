@@ -81,6 +81,23 @@ Skip guardrails, never: CP-41 to CP-48. Each release checklist confirms absence.
 | CP-47 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-47 |
 | CP-48 | Skip | Skip | Never, guardrail | PRD Skip | AT-CP-48 |
 
+## Betting-gap features, 6, approved 18 Dec 2026
+
+Recorded 18 Dec 2026 beside the 48 parity milestones. The parity count and mapping above do not change. All six are planned feature releases, seeded in the admin milestone releases in the editable milestone shape (id, title, phase, status, notes, owner) and listed in the README planned feature releases. No feature build is part of this record. The beta checklist count is not changed here. Whether the checklist total should grow by six is a separate decision, still open.
+
+Sequence: BG-01, BG-02 and BG-03 at launch, with the board and booking flow they guard. BG-04 in beta phase 2, after beta phase 1 has produced real subscriber bet history on the CP-12 ledger. BG-05 and BG-06 later, after beta, tuned on real bonus terms and real user behaviour instead of guesses.
+
+| ID | Seed id | Phase | Depends on | Acceptance |
+|---|---|---|---|---|
+| BG-01 | bankroll-guardrail | launch | subscriber account, CP-12 ledger stake record | AT-BG-01 |
+| BG-02 | slip-trimmer-warning | launch | slip win chance from pick confidence, booking flow | AT-BG-02 |
+| BG-03 | best-price-before-booking | launch | CP-21 best price routing, proven routes only | AT-BG-03 |
+| BG-04 | personal-records | beta phase 2 | CP-12 ledger plus beta phase 1 bet history | AT-BG-04 |
+| BG-05 | bonus-real-value | later, after beta | real bonus terms per bookie, checked at build time | AT-BG-05 |
+| BG-06 | tilt-warning | later, after beta | stake history from BG-01 units and CP-12 ledger | AT-BG-06 |
+
+Build rules for BG items follow the milestone rules below: deterministic code does the maths, no model prices or settles on its own, claims follow proof, and a BG item moves to proven only with dated AT-BG evidence on the live surface. Responsible play wording applies to BG-01 and BG-06 from the first build: warn and pause, never shame, never promise recovery of losses.
+
 ## Build rules per milestone
 
 1. Terms and licence check before adapter work on any new bookmaker route. Record the check with date and source.
