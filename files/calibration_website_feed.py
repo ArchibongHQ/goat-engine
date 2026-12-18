@@ -18,6 +18,18 @@ summary counts and are counted in summary_fallback_days.
 Claimed confidence is the mean of the per-pick confidence recorded
 on each decisive headline pick, never a confidence-band midpoint
 (B27: the midpoint overstated the claim).
+
+Denominators (B50, 18 Dec 2026): one base population per day,
+headline picks as shipped (clv.headline_picks). On a stamped day
+only in_slip legs count, so an unstamped decisive pick counts in no
+denominator; on a legacy unstamped day only unlabelled rows count.
+Named denominators derive from that base: decisive headline picks
+(win or loss) for the hit rate, the decisive headline picks with a
+recorded confidence for claimed confidence, and all headline picks
+(pushes and unsettled included) for CLV. Wins and losses are
+recomputed from the same headline rows, never read from the summary
+when pick rows exist. A summary only day keeps its summary counts
+and synthetic CLV rows, named in the denominators block.
 """
 import glob
 import json
@@ -78,25 +90,29 @@ def build(runs_dir):
             continue
         day = d.get("date")
         days.append(day)
-        wins += o.get("n_win", 0)
-        losses += o.get("n_loss", 0)
-        for pick in (d.get("picks") or []):
-            if not isinstance(pick, dict) or pick.get("in_slip") is False:
-                continue
-            grade = pick.get("grade")
-            if not isinstance(grade, dict) or grade.get("outcome") not in ("W", "L"):
-                continue
-            conf = pick.get("confidence")
-            if isinstance(conf, bool) or not isinstance(conf, (int, float)):
-                continue
-            if not 0 <= conf <= 100:
-                continue
-            conf_sum += conf
-            conf_n += 1
         picks = d.get("picks")
         if isinstance(picks, list) and picks:
+            # One base population for hit rate, claimed confidence
+            # and CLV alike (B50).
             head = _clv.headline_picks(picks)
             picks_by_day[day] = head
+            for pick in head:
+                grade = pick.get("grade")
+                outcome = (grade.get("outcome")
+                           if isinstance(grade, dict) else None)
+                if outcome == "W":
+                    wins += 1
+                elif outcome == "L":
+                    losses += 1
+                else:
+                    continue
+                conf = pick.get("confidence")
+                if isinstance(conf, bool) or not isinstance(conf, (int, float)):
+                    continue
+                if not 0 <= conf <= 100:
+                    continue
+                conf_sum += conf
+                conf_n += 1
             if any(p.get("in_slip") is not None for p in picks
                    if isinstance(p, dict)) and any(
                     (p.get("grade") or {}).get("outcome") in SETTLED
@@ -104,6 +120,8 @@ def build(runs_dir):
                 shipped_days += 1
         else:
             fallback_days += 1
+            wins += o.get("n_win", 0)
+            losses += o.get("n_loss", 0)
             picks_by_day[day] = _summary_fallback_picks(s)
     decisive = wins + losses
     all_picks = [p for day in days for p in picks_by_day.get(day, [])]
@@ -143,6 +161,29 @@ def build(runs_dir):
                                           "recorded confidence (mean of "
                                           "per-pick confidence, not band "
                                           "midpoints)",
+        # One base population, named denominators (B50). Counts nest:
+        # claimed confidence n, then decisive, then CLV denominator,
+        # apart from summary only days named in fallback.
+        "denominators": {
+            "base": "headline picks as shipped",
+            "base_definition": "per day, in_slip legs on a stamped day "
+                               "(unstamped picks excluded), unlabelled "
+                               "rows on a legacy unstamped day",
+            "headline_picks": record["denominator"],
+            "decisive_picks": decisive,
+            "decisive_definition": "headline picks graded win or loss; "
+                                   "pushes and unsettled excluded",
+            "claimed_confidence_n": conf_n,
+            "claimed_confidence_definition": "decisive headline picks "
+                                             "with a recorded confidence",
+            "clv_denominator": record["denominator"],
+            "clv_definition": "all headline picks, pushes and unsettled "
+                              "included, same denominator every tier",
+            "summary_fallback_days": fallback_days,
+            "fallback": "summary only days keep summary win and loss "
+                        "counts and synthetic CLV rows; no per-pick "
+                        "confidence is claimed for them",
+        },
         # Legacy keys, now the SportyBet tier of the one record.
         "clv_coverage_pct": sportybet["coverage_pct"],
         "mean_clv_pct": sportybet["mean_clv_pct"],
