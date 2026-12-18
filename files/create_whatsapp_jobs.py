@@ -311,13 +311,19 @@ def verify_jobs(crons_dir, date_str):
     return board, fx
 
 
-def feeling_lucky_job_exists(crons_dir, date_str):
+def feeling_lucky_job_id(date_str, revised=False):
+    return (f"goat-feeling-lucky-whatsapp-{date_str}"
+            + ("-revised" if revised else ""))
+
+
+def feeling_lucky_job_exists(crons_dir, date_str, revised=False):
     try:
         names = os.listdir(crons_dir)
     except OSError:
         return False
     return any(
-        n.startswith(f"goat-feeling-lucky-whatsapp-{date_str}__runonce@")
+        n.startswith(feeling_lucky_job_id(date_str, revised)
+                     + "__runonce@")
         for n in names)
 
 
@@ -518,29 +524,46 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
                                revised))
 
 
-def build_feeling_lucky_payload(run_dir, date_str):
+def build_feeling_lucky_payload(run_dir, date_str, revised=False):
     path = os.path.join(run_dir, "feeling_lucky_message.txt")
+    ledger = ledger_fields(
+        date_str, feeling_lucky_job_id(date_str, revised),
+        "feeling_lucky", path)
+    if revised:
+        # Bind the receipt to the board the revised slip came
+        # from, so morning and revised evidence can never dedupe
+        # against each other in the ledger.
+        try:
+            slip = load_json(os.path.join(run_dir,
+                                          "feeling_lucky.json"))
+            fp = slip.get("board_fingerprint") or ""
+        except (OSError, ValueError, AttributeError):
+            fp = ""
+        ledger["evidence"] += f"; revised board fingerprint {fp}"
     return {"delivery_text": None, "delivery_text_source": path,
-            "attachment_path": None,
-            "ledger": ledger_fields(
-                date_str, f"goat-feeling-lucky-whatsapp-{date_str}",
-                "feeling_lucky", path)}
+            "attachment_path": None, "ledger": ledger}
 
 
-def build_feeling_lucky_body(run_dir, date_str):
+def build_feeling_lucky_body(run_dir, date_str, revised=False):
     return payload_body(
-        run_dir, f"goat-feeling-lucky-whatsapp-{date_str}",
-        build_feeling_lucky_payload(run_dir, date_str))
+        run_dir, feeling_lucky_job_id(date_str, revised),
+        build_feeling_lucky_payload(run_dir, date_str, revised))
 
 
-def feeling_lucky_spec(run_dir, date_str, at):
-    """Structured spec for the Feeling Lucky job (B20)."""
-    return {"id": f"goat-feeling-lucky-whatsapp-{date_str}",
-            "title": f"GOAT AI — Feeling Lucky on WhatsApp, {date_str}",
+def feeling_lucky_spec(run_dir, date_str, at, revised=False):
+    """Structured spec for the Feeling Lucky job (B20). The
+    revised route (18 Dec 2026) carries a distinct job id so a
+    replaced board can send its fresh slip through the same
+    ledger route; the artifact stays feeling_lucky."""
+    label = "REVISED Feeling Lucky" if revised else "Feeling Lucky"
+    return {"id": feeling_lucky_job_id(date_str, revised),
+            "title": f"GOAT AI — {label} on WhatsApp, {date_str}",
             "at": at, "timezone": "Africa/Lagos",
             "delivery_chat_id": WHATSAPP_CHAT_ID,
-            "body": build_feeling_lucky_body(run_dir, date_str),
-            **build_feeling_lucky_payload(run_dir, date_str)}
+            "body": build_feeling_lucky_body(run_dir, date_str,
+                                             revised),
+            **build_feeling_lucky_payload(run_dir, date_str,
+                                          revised)}
 
 
 def create_feeling_lucky_only(args):
@@ -566,7 +589,24 @@ def create_feeling_lucky_only(args):
         print("create_whatsapp_jobs: feeling_lucky_message.txt "
               "missing; no Feeling Lucky job created", file=sys.stderr)
         return 1
-    if feeling_lucky_job_exists(args.crons_dir, date_str) \
+    revised = getattr(args, "feeling_lucky_revised", False)
+    if revised:
+        # A revised send is only for a slip the builder stamped
+        # as superseding a replaced board. Anything else would
+        # be a second send for the same board.
+        try:
+            slip = load_json(os.path.join(run_dir,
+                                          "feeling_lucky.json"))
+        except (OSError, ValueError):
+            slip = {}
+        if not (slip.get("board_fingerprint")
+                and slip.get("supersedes_board_fingerprint")):
+            print("create_whatsapp_jobs: --feeling-lucky-revised "
+                  "needs a superseding slip (board fingerprint "
+                  "plus supersedes stamp); refusing",
+                  file=sys.stderr)
+            return 1
+    if feeling_lucky_job_exists(args.crons_dir, date_str, revised) \
             and not args.force:
         print("create_whatsapp_jobs: Feeling Lucky job already "
               "exists for " + date_str + "; refusing a second one "
@@ -574,7 +614,7 @@ def create_feeling_lucky_only(args):
         return 1
     at = getattr(args, "feeling_lucky_at", None) \
         or f"{date_str}T06:12:00"
-    spec = feeling_lucky_spec(run_dir, date_str, at)
+    spec = feeling_lucky_spec(run_dir, date_str, at, revised)
     try:
         job_path = write_job(args.crons_dir, spec["id"], at,
                              spec["title"], spec["body"], args.force)
@@ -908,6 +948,10 @@ def main(argv=None):
                         "Feeling Lucky code")
     p.add_argument("--force", action="store_true",
                    help="overwrite an existing job file (only if it never fired)")
+    p.add_argument("--feeling-lucky-revised", action="store_true",
+                   help="with --feeling-lucky-only: distinct "
+                        "revised job for a replaced board "
+                        "(superseding slip required)")
     p.add_argument("--feeling-lucky-only", action="store_true",
                    help="create only the self-recording Feeling "
                         "Lucky WhatsApp job and merge its spec "
@@ -921,6 +965,8 @@ def main(argv=None):
         print("create_whatsapp_jobs: --run-dir is required (or set GOAT_RUN_DIR)",
               file=sys.stderr)
         return 1
+    if args.feeling_lucky_revised and not args.feeling_lucky_only:
+        p.error("--feeling-lucky-revised needs --feeling-lucky-only")
     if args.feeling_lucky_only:
         if args.corrected or args.revised or args.verify_only:
             p.error("--feeling-lucky-only cannot combine with "
