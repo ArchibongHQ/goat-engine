@@ -36,6 +36,8 @@ Exit codes: 0 = tick complete (whether or not an alert fired);
 
 import argparse
 import fcntl
+import re
+import subprocess
 import json
 import os
 import sys
@@ -198,6 +200,166 @@ def append_daily_log(log_path, line):
         fh.write(line + "\n")
 
 
+
+# --- Q74 semantic board check (line 224, 18 Dec 2026) -----------------
+# The dead-stage tick above never proves the board itself is sound.
+# This check runs at or before 06:30 WAT (the 06:25 withheld watcher
+# cron calls it), reads the shipped bundle and board state, and
+# writes one timestamped record in watchdog_alerts/ on OK and alert
+# alike. Silence is not an alert, and a late check is recorded late,
+# never backdated. The pure semantic rules mirror boardWatchdog in
+# app/beta-ops/src/watchdog.mjs: missing, withheld, codeless, blank
+# code, stale date or a missing ledger commitment all alert.
+RUNBOOK_ROUTE = ("app/qqueue/infra-obs/docs/RUNBOOKS.md "
+                 "section board-missing: check fixtures and "
+                 "selections, then bundle publish state; manual "
+                 "re-run from the engine runbook, record the cause")
+
+
+def _load_json_or_none(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def semantic_checks_for(run_dir, run_date):
+    """(checks, board_identity) for the shipped board state."""
+    checks = []
+
+    def check(name, ok, detail):
+        checks.append({"name": name,
+                       "result": "pass" if ok else "fail",
+                       "detail": detail})
+        return ok
+
+    withheld = _load_json_or_none(os.path.join(
+        run_dir, "withheld_%s.json" % run_date))
+    is_withheld = isinstance(withheld, dict) and \
+        withheld.get("status") == "withheld"
+    codes_doc = _load_json_or_none(os.path.join(run_dir, "codes.json"))
+    if is_withheld:
+        check("board_not_withheld", False,
+              "withheld_%s.json status withheld" % run_date)
+        return checks, "withheld"
+    if not isinstance(codes_doc, dict):
+        check("board_present", False, "codes.json missing or unreadable")
+        return checks, "missing"
+    check("board_present", True, "codes.json present")
+    check("board_not_withheld", True, "no withheld record in force")
+    codes = codes_doc.get("codes") if isinstance(
+        codes_doc.get("codes"), dict) else {}
+    loadable = [c for c in codes.values()
+                if isinstance(c, str) and c.strip()]
+    check("codes_present", bool(loadable),
+          "%d loadable code(s)" % len(loadable))
+    check("codes_date_matches",
+          str(codes_doc.get("date") or run_date) == run_date,
+          "codes.json date %s, run date %s"
+          % (codes_doc.get("date"), run_date))
+    checklist = _load_json_or_none(os.path.join(
+        run_dir, "checklist.json"))
+    blocked = bool(isinstance(checklist, dict)
+                   and (checklist.get("final_gate") or {}).get("blocked"))
+    check("checklist_not_blocked", not blocked,
+          "final gate blocked" if blocked else "final gate not blocked")
+    ledger_ok = False
+    ledger_path = os.path.join(run_dir, "bundle_ledger.jsonl")
+    try:
+        with open(ledger_path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("kind") == "bundle_commitment" and \
+                        entry.get("date") == run_date:
+                    ledger_ok = True
+    except OSError:
+        ledger_ok = False
+    check("ledger_commitment_today", ledger_ok,
+          "bundle commitment for %s %s"
+          % (run_date, "present" if ledger_ok else "missing"))
+    identity = "board %s, %d loadable code(s)" % (run_date,
+                                                  len(loadable))
+    return checks, identity
+
+
+def _telegram_alert_sender(run_dir, run_date):
+    """Alert on the existing Telegram delivery channel."""
+    def send(text):
+        alert_path = os.path.join(run_dir, "watchdog_alert_text.txt")
+        with open(alert_path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        here = os.path.dirname(os.path.abspath(__file__))
+        proc = subprocess.run(
+            [sys.executable, os.path.join(here, "send_telegram.py"),
+             "send-text", "--file", alert_path,
+             "--run-date", run_date, "--run-dir", run_dir,
+             "--artifact", "watchdog_alert"],
+            capture_output=True, text=True, timeout=120)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode != 0:
+            raise RuntimeError("send_telegram exit %d: %s"
+                               % (proc.returncode, out[-500:]))
+        match = re.search(r"message[_ ]id[:= ]+(\d+)", out,
+                          re.IGNORECASE)
+        return match.group(1) if match else out.strip()[-120:]
+    return send
+
+
+def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
+                   alerts_dir=None):
+    """Run the Q74 check, write the record, alert on failure.
+
+    Returns (record, record_path). Every check writes a record, OK
+    and alert alike. An alert record always carries alert_sent or
+    alert_send_failed; a record with neither is invalid by spec.
+    """
+    checks, identity = semantic_checks_for(run_dir, run_date)
+    failed = [c for c in checks if c["result"] == "fail"]
+    deadline = now_wat.replace(hour=6, minute=30, second=0,
+                               microsecond=0)
+    record = {
+        "watchdog": "pipeline_watchdog.py semantic board check (Q74)",
+        "run_date": run_date,
+        "checked_at_wat": now_wat.strftime("%Y-%m-%d %H:%M:%S WAT"),
+        "deadline_wat": "%s 06:30 WAT" % run_date,
+        "late": now_wat > deadline,
+        "status": "alert" if failed else "ok",
+        "semantic_checks": checks,
+        "board_identity": identity,
+        "runbook_route": RUNBOOK_ROUTE,
+    }
+    if failed:
+        sender = alert_sender or _telegram_alert_sender(
+            run_dir, run_date)
+        text = ("GOAT board watchdog alert %s WAT: %s. Failed: %s. "
+                "Runbook: %s"
+                % (record["checked_at_wat"], identity,
+                   "; ".join("%s (%s)" % (c["name"], c["detail"])
+                             for c in failed),
+                   RUNBOOK_ROUTE))
+        try:
+            message_id = sender(text)
+            record["alert_sent"] = {"channel": "telegram",
+                                    "message_id": str(message_id)}
+        except Exception as exc:
+            record["alert_send_failed"] = {
+                "channel": "telegram", "error": repr(exc)}
+    alerts_dir = alerts_dir or os.path.join(run_dir, ALERTS_DIRNAME)
+    os.makedirs(alerts_dir, exist_ok=True)
+    fname = "semantic_%s_%s.json" % (
+        run_date, now_wat.strftime("%H%M%S"))
+    path = os.path.join(alerts_dir, fname)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+    return record, path
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="GOAT AI pipeline watchdog (alert-only)")
     ap.add_argument("--run-dir", required=True, help="run folder, e.g. ~/workspace/daily-runs/2026-12-06")
@@ -205,12 +367,19 @@ def main(argv=None):
     ap.add_argument("--alerts-dir", default=None, help="alert records dir (default: <run-dir>/watchdog_alerts)")
     ap.add_argument("--daily-log", default=None, help="daily log file (default: ~/memory/<date>.md)")
     ap.add_argument("--now", default=None, help="override now, ISO 8601 with offset (testing only)")
+    ap.add_argument("--semantic", action="store_true",
+                    help="Q74 semantic board check: write the 06:30 WAT "
+                         "record in watchdog_alerts/ and alert on failure")
     args = ap.parse_args(argv)
 
     run_dir = os.path.expanduser(args.run_dir)
-    if not os.path.isdir(run_dir):
+    if not os.path.isdir(run_dir) and not args.semantic:
         print(f"watchdog: run dir not found: {run_dir}", file=sys.stderr)
         return 1
+    if args.semantic:
+        # A missing run folder is a missing board: the record and
+        # the alert are the point, so create the folder to hold them.
+        os.makedirs(run_dir, exist_ok=True)
 
     now = (datetime.fromisoformat(args.now) if args.now
            else datetime.now(WAT))
@@ -234,6 +403,12 @@ def main(argv=None):
         return 0
 
     try:
+        if args.semantic:
+            record, path = semantic_check(
+                run_dir, run_date, now_wat, alerts_dir=alerts_dir)
+            print("watchdog semantic [%s]: %s, record %s"
+                  % (record["checked_at_wat"], record["status"], path))
+            return 0
         return tick(run_dir, run_date, now_wat, now_utc, alerts_dir, daily_log)
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)

@@ -8,10 +8,25 @@ still pages.
 ## board-missing
 
 Watchdog says missing or withheld, or the semantic check fails by
-06:30 WAT. Check fixtures acquired and selections assigned first, then
-bundle publish state. A withheld board ships the WITHHELD notice and
-the credit path; never a fallback board. Manual re-run only from the
-engine runbook, then record the cause.
+06:30 WAT. The check is pipeline_watchdog.py --semantic, run by the
+06:25 WAT withheld watcher cron against the day run folder. It reads
+codes.json, withheld_<date>.json, checklist.json and
+bundle_ledger.jsonl, and writes one record per check to
+watchdog_alerts/semantic_<date>_<time>.json in the run folder, OK
+and alert alike, with checked_at_wat, deadline 06:30 WAT, the
+semantic checks, board identity and this runbook route. Status ok
+means every check passed and no alert was sent. Status alert means
+a check failed and the alert went out on Telegram, with the message
+id in the record, or alert_send_failed carries the send error. A
+record checked after 06:30 WAT is late and says so; it is never
+backdated. No record by 06:30 WAT means the watchdog did not fire.
+
+Manual re-run: check fixtures acquired and selections assigned
+first, then bundle publish state. Re-run the board only from the
+engine runbook (the daily pipeline cron steps), then re-run
+pipeline_watchdog.py --semantic --run-dir <run folder> and confirm
+the new record reads ok. A withheld board ships the WITHHELD notice
+and the credit path; never a fallback board. Record the cause.
 
 ## dead-letter
 
