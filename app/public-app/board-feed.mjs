@@ -116,6 +116,11 @@ export function boardCoverage(fixtures = [], expectedEventIds = null) {
       if (!text(f.rationale)) add(id, 'no-bet-missing-reason');
     } else add(id, 'unknown-decision');
   }
+  // An empty universe proves nothing: a zero floor must never read
+  // as complete coverage of a real board.
+  if (universeSupplied && Array.isArray(expectedEventIds) && expected.length === 0) {
+    add(null, 'universe-empty');
+  }
   const duplicateEventIds = [...seen].filter(([, n]) => n > 1).map(([id]) => id);
   for (const id of duplicateEventIds) add(id, 'duplicate-event-id');
   const expectedSet = new Set(expected);
@@ -162,6 +167,38 @@ export function findBoardDir(env = process.env) {
 
 function readJson(path) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+}
+
+// B30: the daily run folder itself carries the fixture universe, in
+// the same shape merge_main.py writes into verdicts.json: the six
+// batch assignment eventIds, then the early overnight verdict ids,
+// deduplicated in order. A later writer that rewrites verdicts.json
+// without the universe key must not make coverage unprovable when
+// the run folder still holds the assignments. Fail honest: no batch
+// files and no early file means no universe (null). A partial or
+// unreadable assignment set returns a non-list marker, so the audit
+// reports incomplete instead of judging against a partial universe
+// and claiming complete.
+export function runFolderUniverse(dir) {
+  const batchPaths = [1, 2, 3, 4, 5, 6]
+    .map((i) => join(dir, 'analysis_batches', `batch_${i}.json`));
+  const earlyPath = join(dir, 'early_verdicts.json');
+  const present = batchPaths.filter((p) => existsSync(p));
+  if (!present.length && !existsSync(earlyPath)) return null;
+  if (present.length !== batchPaths.length || !existsSync(earlyPath)) {
+    return 'universe-incomplete-in-run-folder';
+  }
+  const ids = [];
+  for (const p of batchPaths) {
+    const doc = readJson(p);
+    if (!doc || !Array.isArray(doc.eventIds)) return 'universe-unreadable-in-run-folder';
+    ids.push(...doc.eventIds);
+  }
+  const early = readJson(earlyPath);
+  if (!early || !Array.isArray(early.verdicts)) return 'universe-unreadable-in-run-folder';
+  for (const v of early.verdicts) if (v?.eventId) ids.push(v.eventId);
+  const universe = [...new Set(ids)];
+  return universe.length ? universe : null;
 }
 
 export function loadBoard({ dir = findBoardDir() } = {}) {
@@ -241,7 +278,8 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
         : Array.isArray(codes.fixture_universe_event_ids)
-          ? codes.fixture_universe_event_ids : null),
+          ? codes.fixture_universe_event_ids
+          : runFolderUniverse(dir)),
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };

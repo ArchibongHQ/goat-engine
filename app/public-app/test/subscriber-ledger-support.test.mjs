@@ -144,3 +144,29 @@ test('page carries bankroll and support thread controls', async () => {
     assert.ok(page.includes(s), s);
   }
 });
+
+test('support cap: 11th open thread refused 429, cancellation thread still opens once and is reused (B33)', async () => {
+  const token = await register();
+  for (let i = 0; i < 10; i += 1) {
+    const r = await call('/api/support/report-problem', { method: 'POST', token,
+      body: { tag: 'account', summary: `Open issue ${i}` } });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+  }
+  const over = await call('/api/support/report-problem', { method: 'POST', token,
+    body: { tag: 'account', summary: 'One too many' } });
+  assert.equal(over.status, 429, JSON.stringify(over.body));
+  assert.equal(over.body.ok, false);
+  assert.equal(over.body.reason, 'too_many_open_threads');
+  assert.equal(over.body.limit, 10);
+  assert.equal(over.body.openThreads, 10);
+  assert.equal((await call('/api/support/threads', { token })).body.threads.length, 10);
+  // The cancellation hard wall is not blocked by the cap, and a
+  // repeat tap reuses the one cancellation thread.
+  const cancel = await call('/api/billing/cancel', { method: 'POST', token, body: {} });
+  assert.equal(cancel.status, 403);
+  assert.equal(cancel.body.hardWall, true);
+  assert.match(cancel.body.thread.reference, /^SUP-[0-9A-F]{6}$/);
+  const again = await call('/api/billing/cancel', { method: 'POST', token, body: {} });
+  assert.equal(again.body.thread.reference, cancel.body.thread.reference);
+  assert.equal((await call('/api/support/threads', { token })).body.threads.length, 11);
+});

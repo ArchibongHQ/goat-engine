@@ -662,6 +662,14 @@ def cmd_send_text(args):
     # D-30 content proof: the byte length + SHA-256 of exactly what
     # goes out, recorded on the intent and the result.
     proof = dl.proof_for_text(text)
+    # B28: when a cosmetic disclosure rides on the sent text, the
+    # sent hash differs from the source file hash by design. Carry
+    # both hashes and the disclosure into the ledger receipt.
+    if text != source_text:
+        proof["source_sha256"] = dl.proof_for_text(
+            source_text)["content_sha256"]
+        proof["disclosure"] = getattr(
+            args, "cosmetic_disclosure", None)
     # Pre-send dedupe check; a corrupt ledger raises CorruptLedgerError
     # here and aborts BEFORE any send (load inside record_intent).
     allowed, reason, existing = dl.check_before_send(

@@ -68,3 +68,31 @@ test('support reply: message cap per thread and overlong message refused whole',
   assert.equal(over.reason, 'too_many_messages');
   assert.equal(db.data.supportThreads[0].messages.length, 200);
 });
+
+test('support: open thread cap per user, closed threads free a slot, other user unaffected (B33)', () => {
+  const { db, ledger } = make();
+  const refs = [];
+  for (let i = 0; i < 10; i += 1) {
+    const t = ledger.openSupportThread('u1', { tag: 'account', summary: `Issue ${i}` });
+    assert.match(t.reference, /^SUP-/);
+    refs.push(t.reference);
+  }
+  const over = ledger.openSupportThread('u1', { tag: 'account', summary: 'One too many' });
+  assert.equal(over.ok, false);
+  assert.equal(over.reason, 'too_many_open_threads');
+  assert.equal(over.limit, 10);
+  assert.equal(over.openThreads, 10);
+  assert.equal(db.data.supportThreads.filter((t) => t.userId === 'u1').length, 10);
+  // Another user is not held by u1's cap.
+  assert.match(ledger.openSupportThread('u2',
+    { tag: 'account', summary: 'Mine still works' }).reference, /^SUP-/);
+  // Closing one frees exactly one slot. Answered still counts open.
+  db.data.supportThreads[0].status = 'answered';
+  assert.equal(ledger.openSupportThread('u1',
+    { tag: 'account', summary: 'Still full' }).reason, 'too_many_open_threads');
+  ledger.satisfySupportThread('u1', { reference: refs[0], satisfied: true });
+  assert.match(ledger.openSupportThread('u1',
+    { tag: 'account', summary: 'Slot freed' }).reference, /^SUP-/);
+  assert.equal(ledger.openSupportThread('u1',
+    { tag: 'account', summary: 'Full again' }).reason, 'too_many_open_threads');
+});

@@ -51,6 +51,10 @@ export const PRICES = Object.freeze({
 });
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+// B35: RFC 9116 security contact. The file carries an honest
+// placeholder on example.invalid until the domain is bought and a
+// real mailbox exists; replace it before public deploy.
+const securityTxt = readFileSync(new URL('./.well-known/security.txt', import.meta.url), 'utf8');
 
 // Graceful stop for redeploy and rollback. Node is PID 1 in the
 // image, and PID 1 only receives signals it has a handler for, so
@@ -134,7 +138,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
   const challenge = createChallengeStore({ now });
-  const codeHub = createCodeHub({ now: () => now().getTime() });
+  // Code Hub entries live in the shared local store, so they survive
+  // a restart and admin moderation decisions land here. Each use
+  // reloads the collection first, the same join the support queue
+  // uses. Without a store path this stays in memory, as before.
+  const codeHub = () => {
+    db.reloadCollection('codeHubEntries');
+    return createCodeHub({ now: () => now().getTime(),
+      initial: db.data.codeHubEntries || [],
+      onChange: (entries) => { db.data.codeHubEntries = entries; db.save(); } });
+  };
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
@@ -303,6 +316,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       // Refill2: PWA shell (Q86), community read-only (Promise 20),
       // never list (Q17), OpenAPI behind auth (Q109).
+      if (path === '/.well-known/security.txt' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(securityTxt); }
       if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
       if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
       if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
@@ -472,6 +486,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!String(body.summary ?? '').trim()) return json(res, 422, { error: 'summary_required' });
         const item = ledger.openSupportThread(user.id, { tag: body.tag,
           summary: String(body.summary).trim().slice(0, 500) });
+        if (item.ok === false) return json(res, 429, item);
         return json(res, 201, { ok: true, item });
       }
       // CP-18: the support thread stays in the app under one
@@ -763,20 +778,22 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/code-hub/categories') return json(res, 200, { categories: CODE_CATEGORIES });
       if (path === '/api/code-hub' && req.method === 'GET') {
-        return json(res, 200, { entries: codeHub.list({ search: url.searchParams.get('search') || undefined, sort: url.searchParams.get('sort') || 'newest' }) });
+        const entries = codeHub().list({ search: url.searchParams.get('search') || undefined, sort: url.searchParams.get('sort') || 'newest' })
+          .map(({ submitterId, reports, moderationHistory, moderatedBy, ...rest }) => rest);
+        return json(res, 200, { entries });
       }
       if (path === '/api/code-hub' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
-        try { return json(res, 201, { entry: codeHub.submit(a.body) }); }
+        try { return json(res, 201, { entry: codeHub().submit(a.body) }); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path === '/api/code-hub/report' && req.method === 'POST') {
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
-        try { return json(res, 200, codeHub.report(a.body.id, { reporterId: a.body.reporterId, reason: a.body.reason })); }
+        try { return json(res, 200, codeHub().report(a.body.id, { reporterId: a.body.reporterId, reason: a.body.reason })); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
       if (path === '/api/rewards') {
