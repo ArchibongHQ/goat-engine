@@ -159,10 +159,12 @@ def curl_call(args, timeout, config_lines=()):
     config = ("\n".join(config_lines) + "\n").encode("utf-8")
     try:
         # --connect-timeout: a stale egress proxy must fail fast
-        # (rc=28 in ~15 s, retryable) instead of eating the whole
-        # -m budget before the long-poll even starts (17 Dec 2026).
+        # (rc=28, retryable) instead of eating the whole -m budget
+        # before the long-poll even starts (17 Dec 2026). 30 s, not
+        # 15: proxy CONNECT plus TLS setup alone exceeded 15 s on
+        # 18 Dec 2026 and healthy polls died rc=28 at 15.2 s.
         out = subprocess.run(
-            ["curl", "-s", "--connect-timeout", "15",
+            ["curl", "-s", "--connect-timeout", "30",
              "-m", str(timeout), "-K", "-"] + args,
             input=config, capture_output=True, timeout=timeout + 10)
     except subprocess.TimeoutExpired:

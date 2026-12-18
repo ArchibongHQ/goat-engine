@@ -79,6 +79,12 @@ class ArgvHygiene(unittest.TestCase):
         self.assertEqual(st.api_get("getMe", token_override=FAKE), {"id": 1})
         (call,) = fake.calls
         self.assert_clean_argv(call["argv"])
+        # 18 Dec 2026: proxy CONNECT plus TLS setup exceeded the old
+        # 15 s connect cap and polls died rc=28 at 15.2 s. The cap
+        # must stay at 30 s or more.
+        argv = call["argv"]
+        self.assertGreaterEqual(
+            int(argv[argv.index("--connect-timeout") + 1]), 30)
         # build_url percent-quotes the token (colon -> %3A); that exact
         # URL must be in the stdin config and nowhere in argv.
         import urllib.parse
