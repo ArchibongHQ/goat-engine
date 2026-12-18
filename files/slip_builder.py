@@ -212,6 +212,10 @@ except Exception:  # noqa: BLE001 -- caps must never crash slips
 # build_slips sets this before each category build (lottery exempt
 # from EV ranking, labelled). Single-threaded builder; reset after.
 _DOCTRINE_CATEGORY = [None]
+# B34: strategy Goal Rush without-goals-rich take, stashed by
+# _build_top_n and consumed at the end of build_slips, where the
+# final shipped legs are known. Record-only harm feed input.
+_GOAL_RUSH_WITHOUT = [None]
 
 
 def _ev_prefix(v, category=None):
@@ -2484,6 +2488,22 @@ def _family_synthetic_leg(v, fam, line):
     return leg
 
 
+def _family_rank_key(x):
+    """Plain category rank for family candidates (no goals-rich).
+
+    This is the order _family_candidates sorts by before the Goal
+    Rush goals-rich re-rank, so re-sorting the goals-rich pool by
+    it rebuilds the exact without-goals-rich counterfactual."""
+    if _phase7_on():
+        return (penalty_pts(x), *_ev_prefix(x),
+                -(_num(x.get("value_edge")) or 0.0),
+                -(x.get("raw_prob") or 0),
+                x.get("kickoff_wat") or "", x["eventId"])
+    return (penalty_pts(x), *_ev_prefix(x),
+            -(_num(x.get("value_edge")) or 0.0),
+            -labelled_score(x),
+            x.get("kickoff_wat") or "", x["eventId"])
+
 def _family_candidates(cat, eligible, verdicts, cfg):
     """Candidate legs for a family category: one per fixture, the
     higher calibrated edge of (final selection in family, best
@@ -2565,18 +2585,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
     if build.get("exclude_thin_data"):
         candidates = [c for c in candidates if not c.get("thin_data")]
     candidates = _clean_pool(cat.get("name") or "clean", candidates)
-    if _phase7_on():
-        candidates.sort(key=lambda x: (
-            penalty_pts(x), *_ev_prefix(x),
-            -(_num(x.get("value_edge")) or 0.0),
-            -(x.get("raw_prob") or 0), x.get("kickoff_wat") or "",
-            x["eventId"]))
-    else:
-        candidates.sort(key=lambda x: (
-            penalty_pts(x), *_ev_prefix(x),
-            -(_num(x.get("value_edge")) or 0.0),
-            -labelled_score(x),
-            x.get("kickoff_wat") or "", x["eventId"]))
+    candidates.sort(key=_family_rank_key)
     # Goal Rush (17 Dec 2026): goals-rich leagues first when the
     # goals-rich promotion is on; membership only, printed order
     # stays the category rank order.
@@ -2623,6 +2632,16 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         ranked = _one_leg_per_fixture(pool)
         n = _effective_top_n(cat)
         legs = ranked[:n]
+        if cat.get("name") == "goal_rush":
+            _g = _goals_rich_cfg(cfg)
+            if _g is not None and _goals_rich_promoted(
+                    _g, "goal_rush"):
+                # B34: pool is goals-rich ranked; the plain rank
+                # of the same pool is the without counterfactual.
+                # Stashed for build_slips to pair against the
+                # final shipped legs (guards/overlap included).
+                _GOAL_RUSH_WITHOUT[0] = _one_leg_per_fixture(
+                    sorted(pool, key=_family_rank_key))[:n]
         shortfall = None
         if len(legs) < n:
             shortfall = (
@@ -5678,6 +5697,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             "joint_honesty": joint_honesty,
         }
 
+    _GOAL_RUSH_WITHOUT[0] = None  # B34: no stale stash across boards
     for name in build_order:
         if name not in approved:
             # Phase 4: a phase4_only category (top_5) is not built
@@ -5951,6 +5971,20 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     out[_n]["notes"].append(_ol)
         except Exception:  # noqa: BLE001
             pass
+    # B34: pair the final shipped Goal Rush legs against the
+    # without-goals-rich take from the same family pool. The
+    # strategy slip bypassed the paired feed before this, so the
+    # harm monitor got no goal_rush pairs at all (3/30 live,
+    # goal_rush 0, 18 Dec 2026). Record-only, loud when no
+    # run_dir, identical legs marked non-informative downstream.
+    if _GOAL_RUSH_WITHOUT[0] is not None and "goal_rush" in out:
+        _without = _GOAL_RUSH_WITHOUT[0]
+        _record_goals_rich_paired(
+            "goal_rush", out["goal_rush"].get("legs") or [],
+            lambda: _without,
+            out["goal_rush"].setdefault("notes", []),
+            run_dir=run_dir)
+    _GOAL_RUSH_WITHOUT[0] = None
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
