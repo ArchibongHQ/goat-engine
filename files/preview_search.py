@@ -71,6 +71,16 @@ NOT_PUBLICLY_AVAILABLE = "Not publicly available"
 KEYED_TOP_N = 20
 KEYED_SUPPLEMENT_BELOW = 10  # rule 16: top fixtures owed 10 sources
 KEYED_CREDIT_CAP = 40  # 20 keyed searches at limit 10, hard ceiling
+# One query at limit 10, vetted by domain with odds pages excluded,
+# cannot yield 10 vetted previews (18 Dec 2026: max 5 on 158
+# fixtures, 0 at 10). Owed fixtures are deepened with these distinct
+# query variants, free search only, until 10 vetted sources or the
+# variants run out. Exhaustion is recorded, never filled by invention.
+QUERY_VARIANTS = (" team news lineups injuries",
+                  " prediction head to head",
+                  " match preview analysis",
+                  " form guide betting preview")
+DEPTH_TARGET = 10
 
 # Pages that are never previews, however relevant they look.
 _EXCLUDED_MARKERS = ("odds", "livescore", "live-score", "fixtures",
@@ -239,6 +249,80 @@ def _normalise_limit(limit):
     return max(1, int(number))
 
 
+def _deepen_record(rec, free_search_fn, limit, target=DEPTH_TARGET):
+    """Run variant queries on one record until target vetted sources
+    or variants run out. Mutates and returns the record."""
+    tried = rec.setdefault("queries_tried", [rec.get("query")])
+    vetted = list(rec.get("previews") or [])
+    seen = {r.get("domain") for r in vetted}
+    base = (rec.get("query") or "").strip()
+    searched = rec.get("preview_status") == "searched"
+    for suffix in QUERY_VARIANTS:
+        if len(vetted) >= target:
+            break
+        query = base + suffix
+        if query in tried:
+            continue
+        tried.append(query)
+        try:
+            results = free_search_fn(query, limit)
+        except Exception as exc:  # free failure never blocks the board
+            rec["deepen_error"] = str(exc)[:200]
+            continue
+        searched = True
+        rec["raw_result_count"] = (rec.get("raw_result_count") or 0) \
+            + len(results or [])
+        for r in vet_results(results):
+            if r["domain"] not in seen:
+                seen.add(r["domain"])
+                vetted.append(r)
+    rec["previews"] = vetted
+    rec["depth_exhausted"] = len(vetted) < target and all(
+        base + suffix in tried for suffix in QUERY_VARIANTS)
+    if searched:
+        rec["preview_status"] = "searched"
+        rec["previews_found"] = len(vetted)
+        rec["vetted_preview_count"] = len(vetted)
+        rec["preview_note"] = ("no further previews exist"
+                               if rec["depth_exhausted"] else None)
+        if rec.get("provider") is None:
+            rec["provider"] = "free"
+    return rec
+
+
+def run_retry_pass(records, queue, free_search_fn,
+                   limit=DEFAULT_LIMIT, target=DEPTH_TARGET):
+    """Consume a retry queue (checklist stage): deepen every queued
+    fixture with variant queries. Returns updated records and the
+    queue that remains, which holds only fixtures still owed and not
+    proven exhausted. This is the consumer the queue never had."""
+    limit = _normalise_limit(limit)
+    queued_ids = {q.get("eventId") for q in queue or []
+                  if isinstance(q, dict)}
+    out_records, remaining = [], []
+    for rec in records or []:
+        if rec.get("eventId") in queued_ids and free_search_fn:
+            _deepen_record(rec, free_search_fn, limit, target)
+        out_records.append(rec)
+        count = rec.get("previews_found")
+        if rec.get("eventId") in queued_ids and not (
+                rec.get("depth_exhausted")
+                or (isinstance(count, (int, float)) and count >= target)):
+            remaining.append({
+                "eventId": rec.get("eventId"),
+                "query": rec.get("query"),
+                "previews_found": count,
+                "preview_status": rec.get("preview_status"),
+                "reason": "preview treatment still owed"})
+    return {"records": out_records, "retry_queue": remaining,
+            "summary": {"queued": len(queued_ids),
+                        "remaining": len(remaining),
+                        "ge10": sum(1 for r in out_records
+                                    if (r.get("previews_found") or 0)
+                                    >= target)}}
+
+
+
 def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
                      limit=DEFAULT_LIMIT, fallback_queue_path=None,
                      free_search_fn=None, keyed_search_fn=None,
@@ -256,6 +340,9 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
     per_fixture = estimate_credits(1, limit)
     ranked = sorted(range(len(fixtures)),
                     key=lambda i: _rank_key(i, fixtures[i]))
+    # The top fixtures owed 10 sources exist whether or not keyed
+    # search is configured; keyed eligibility is the narrower set.
+    top_set = set(ranked[:keyed_top_n])
     eligible = ranked[:keyed_top_n] if keyed_fn is not None else []
     eligible_set = set(eligible)
 
@@ -341,6 +428,8 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
                                  "no further previews exist"),
                 "fallback_reason": None,
                 "provider": provider,
+                "queries_tried": [fixture.get("query")],
+                "depth_exhausted": False,
             }
             if i in keyed_error:
                 rec["keyed_error"] = keyed_error[i]
@@ -374,6 +463,23 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
         queue.append({"eventId": rec["eventId"], "query": rec["query"],
                       "reason": rec["fallback_reason"]})
 
+    # Deepen owed fixtures now, in this pass, not in a queue nobody
+    # consumes: top-ranked fixtures below 10 sources, searched-zero
+    # fixtures, and unsearched fixtures when free search exists.
+    # Everyone else got the one search rule 16 owes them.
+    if free_search_fn is not None:
+        for i, rec in enumerate(records):
+            count = rec.get("previews_found") or 0
+            owed = (i in top_set and count < DEPTH_TARGET) \
+                or count == 0
+            if owed:
+                _deepen_record(rec, free_search_fn, limit)
+                if rec["preview_status"] == "searched":
+                    rec["fallback_reason"] = None
+        # A fixture the deepen step searched is no longer fallback.
+        unsearched = {r["eventId"] for r in records
+                      if r["preview_status"] != "searched"}
+        queue = [q for q in queue if q["eventId"] in unsearched]
     if fallback_queue_path:
         tmp = fallback_queue_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -388,9 +494,12 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
                          and not r.get("previews_found")
                          else r.get("fallback_reason")
                          or "preview treatment still owed")}
-             for r in records
-             if r["preview_status"] != "searched"
-             or (r.get("previews_found") or 0) < 10]
+             for i, r in enumerate(records)
+             if not r.get("depth_exhausted")
+             and (r["preview_status"] != "searched"
+                  or not r.get("previews_found")
+                  or (i in top_set
+                      and (r.get("previews_found") or 0) < DEPTH_TARGET))]
     return {
         "records": records,
         "fallback_queue": queue,

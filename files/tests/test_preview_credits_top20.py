@@ -50,7 +50,10 @@ class PreviewCreditsTop20Tests(unittest.TestCase):
             keyed_search_fn=lambda q, limit: keyed_calls.append(q)
             or [{"title": "K", "url": "https://keyed.example/p"}],
             credit_fn=lambda: 1000)
-        self.assertEqual(len(free_calls), 30)
+        # 30 first searches, then the top 20 are deepened with 4
+        # variant queries each (18 Dec 2026 depth fix): free calls
+        # grow, keyed calls do not.
+        self.assertEqual(len(free_calls), 30 + 20 * 4)
         self.assertEqual(len(keyed_calls), 20)
         # Top 20 by combined_score are fixtures 10..29.
         self.assertEqual(sorted(keyed_calls),
