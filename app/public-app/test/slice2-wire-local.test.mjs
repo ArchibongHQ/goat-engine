@@ -78,7 +78,9 @@ test('dashboard serves real bundle: reports, slips copy data, feeling lucky, his
     assert.ok(Array.isArray(d.history.imports));
     assert.equal(d.history.checkouts.length, 1);
     const html = await (await fetch(base + '/dashboard')).text();
-    assert.match(html, /Copy code/);
+    // Copy controls live in the external script since the CSP split.
+    const script = await (await fetch(base + '/app.js')).text();
+    assert.match(script, /Copy code/);
     assert.doesNotMatch(html, /feelingLucky\.note/);
   });
 });
