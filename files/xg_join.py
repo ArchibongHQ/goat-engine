@@ -265,30 +265,42 @@ def _failed_coverage(run_dir, verdicts_path):
     in under a shadow label only: APWin is unpromoted, its
     values never enter verdict["xg"] here."""
     total = 0
+    selections = 0
     try:
         vdata = _load_json(verdicts_path)
         verdicts = vdata if isinstance(vdata, list) else \
             (vdata.get("verdicts", []) if isinstance(vdata, dict) else [])
         total = len(verdicts)
+        # Count selections too: 18 Dec quoted 0 selections on a board
+        # with 147, which reads as no picks rather than no xG.
+        selections = sum(1 for v in verdicts
+                         if isinstance(v, dict)
+                         and v.get("verdict") == "SELECTION")
     except (OSError, ValueError):
         total = 0
+        selections = 0
     coverage = {
         "verdicts": total,
         "verdicts_with_xg": 0,
         "verdicts_with_xg_rate": 0.0 if total else None,
-        "selections": 0,
+        "selections": selections,
         "selections_with_xg": 0,
-        "selections_with_xg_rate": None,
+        "selections_with_xg_rate": 0.0 if selections else None,
         "fotmob": {"verdicts": total, "verdicts_with_xg": 0,
                    "verdicts_with_xg_rate": 0.0 if total else None,
-                   "selections": 0, "selections_with_xg": 0,
-                   "selections_with_xg_rate": None},
+                   "selections": selections, "selections_with_xg": 0,
+                   "selections_with_xg_rate":
+                       0.0 if selections else None},
         "fotmob_rows": 0,
         "verdicts_with_real_xg": 0,
         "verdicts_with_real_xg_rate": 0.0 if total else None,
         "selections_with_real_xg": 0,
-        "selections_with_real_xg_rate": None,
+        "selections_with_real_xg_rate": 0.0 if selections else None,
         "coverage_mode": "unavailable_goals_only",
+        "disclosure": ("xG unavailable: the freshness gate refused "
+                       "the prep fetch, no stale xG was joined, and "
+                       "the board shipped goals-only; no pick carries "
+                       "an xG input"),
         "picks_unchanged": True,
     }
     shadow = _apwin_shadow_block(run_dir)
