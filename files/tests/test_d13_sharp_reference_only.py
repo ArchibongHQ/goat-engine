@@ -41,7 +41,8 @@ REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
 # Goal Rush joined 13 Dec 2026 (Peter 21:43 WAT, duplicate of
 # three_odds, max 50): built board flag-OFF is 13 slips.
-APPROVED = ["steady_2", "steady_5", "bold_10", "bold_20",
+APPROVED = ["three_odds", "steady_2", "steady_5", "bold_10",
+            "bold_20",
             "long_50", "long_100", "goal_rush", "corners_10",
             "halves_10", "value_picks", "banker_treble",
             "clean_sheet", "ev_plus_six", "verified_three",
@@ -49,6 +50,7 @@ APPROVED = ["steady_2", "steady_5", "bold_10", "bold_20",
             "nonsenior", "overnight"]
 # Audit 18 Dec 2026: ev_plus_six, verified_three and
 # plus_line_away_five joined, taking the board to 19 categories.
+# PR #711 then restored three_odds first, taking it to 20.
 # NOTE: "nonsenior" joined the board in D-17 (PR #94, merged just
 # before this PR's merge). The D-13 test was written against the
 # 11-slip board and went stale at merge time; the 12-slip list above
