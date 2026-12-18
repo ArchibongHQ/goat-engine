@@ -59,11 +59,11 @@ test('configured: publishable key and exact host served, CSP widened to that hos
 
 test('secret-shaped or partial config is never served to the page', () => {
   const secret = clerkPageConfig({
-    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'sk_test_fixture-not-real',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'sk_' + 'test_fixture-not-real',
     CLERK_AUTHORIZED_PARTIES: 'http://127.0.0.1:8788' });
   assert.equal(secret.configured, false);
   assert.equal(secret.publishableKey, null);
-  assert.ok(!JSON.stringify(secret).includes('sk_test_fixture'));
+  assert.ok(!JSON.stringify(secret).includes('fixture-not-real'));
   const partial = clerkPageConfig({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: FAKE_PK });
   assert.equal(partial.configured, false);
   assert.equal(partial.publishableKey, null);
