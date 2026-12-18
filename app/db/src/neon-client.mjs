@@ -8,12 +8,20 @@
 // fetchImpl, so no test touches the network.
 import { buildRlsTransaction } from './rls.mjs';
 
-export function createNeonDatabaseClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+export function createNeonDatabaseClient({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
+  // Time bounded like every other vendor call: a hung database must
+  // fail closed in seconds, never hold a request or the drain open.
+  // A vendor failure settles as a vendor-error shape, never a throw;
+  // callers already treat ok false as a hard failure.
   const call = async (url, { headers = {}, body } = {}) => {
-    const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`vendor_http_${res.status}`);
-    return data;
+    try {
+      const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { error: { ok: false, mode: 'vendor-error', vendor: 'database', reason: 'vendor_unavailable', status: res.status, rows: [] } };
+      return { data };
+    } catch {
+      return { error: { ok: false, mode: 'vendor-error', vendor: 'database', reason: 'vendor_unavailable', status: null, rows: [] } };
+    }
   };
   const placeholder = (detail) => ({ ok: true, mode: 'local-placeholder', kind: 'neon', ...detail });
   // Malformed config fails closed with zero network; the connection
@@ -32,18 +40,20 @@ export function createNeonDatabaseClient({ env = process.env, fetchImpl = global
       const batch = buildRlsTransaction({ userId, role, statements });
       if (!env.DATABASE_URL) return placeholder({ rows: [], statements: batch });
       const h = host(); if (!h) return malformed();
-      const data = await call(`https://${h}/sql`, {
+      const { data, error } = await call(`https://${h}/sql`, {
         headers: { 'Neon-Connection-String': env.DATABASE_URL },
         body: { queries: batch.map((st) => ({ query: st.sql, params: st.params })) },
       });
+      if (error) return error;
       return { ok: true, mode: 'vendor', rows: data.rows || [], results: data.results || [] };
     },
     async neonQuery(query, params = []) {
       if (!env.DATABASE_URL) return placeholder({ rows: [] });
       const h = host(); if (!h) return malformed();
-      const data = await call(`https://${h}/sql`, {
+      const { data, error } = await call(`https://${h}/sql`, {
         headers: { 'Neon-Connection-String': env.DATABASE_URL }, body: { query, params },
       });
+      if (error) return error;
       return { ok: true, mode: 'vendor', rows: data.rows || [] };
     },
   };

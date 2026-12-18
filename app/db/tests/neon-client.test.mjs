@@ -43,14 +43,32 @@ test('configured Neon query and RLS batch post to the SQL endpoint', async () =>
   assert.equal(queries.at(-1).query, 'COMMIT');
 });
 
-test('Neon HTTP failure throws, RLS guard still refuses smuggled state', async () => {
+test('Neon HTTP failure settles vendor-error, RLS guard still refuses smuggled state', async () => {
   const db = createNeonDatabaseClient({
     env: { DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
     fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }),
   });
-  await assert.rejects(() => db.neonQuery('select 1'), /vendor_http_503/);
+  // Test-change-reason: vendor failure settles as vendor-error
+  // shape like every other adapter, never throws into the caller.
+  const failed = await db.neonQuery('select 1');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.mode, 'vendor-error');
+  assert.equal(failed.status, 503);
+  assert.deepEqual(failed.rows, []);
   await assert.rejects(
     () => db.neonRlsQuery({ userId: '11111111-1111-4111-8111-111111111111', role: 'user',
       statements: [{ sql: "SET app.role = 'service'", params: [] }] }),
     /session-level/);
+});
+
+test('Neon call carries a timeout signal and network failure settles', async () => {
+  const seen = [];
+  const db = createNeonDatabaseClient({
+    env: { DATABASE_URL: 'postgres://u:p@ep-test.aws.neon.tech/db' },
+    fetchImpl: async (url, opts) => { seen.push(opts); throw new Error('net down'); },
+  });
+  const r = await db.neonQuery('select 1');
+  assert.equal(r.ok, false);
+  assert.equal(r.mode, 'vendor-error');
+  assert.ok(seen[0].signal instanceof AbortSignal);
 });

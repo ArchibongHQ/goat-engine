@@ -87,7 +87,12 @@ test('hung Gemini falls back to DeepSeek; no fallback settles, never hangs', asy
   const noFallback = createVendorClients({
     env: { GEMINI_API_KEY: 'g' }, fetchImpl: hanging([]), vendorTimeoutMs: 30,
   });
-  await assert.rejects(bounded(noFallback.ai.chat({ prompt: 'hi' })));
+  // Test-change-reason: ai.chat now settles vendor-error like every
+  // other adapter instead of throwing; still bounded, never hangs.
+  const settled = await bounded(noFallback.ai.chat({ prompt: 'hi' }));
+  assert.equal(settled.ok, false);
+  assert.equal(settled.mode, 'vendor-error');
+  assert.equal(settled.reply, null);
 });
 
 test('hung Paystack initialize fails the checkout, commits nothing', async () => {
