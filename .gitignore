@@ -14,6 +14,10 @@ credentials*.json
 !scripts/history-secret-scan.py
 !scripts/history-secret-baseline.txt
 !files/tests/test_history_secret_scan.py
+# Q53: rotation registry is names and cadence only, no values. Without
+# this exception a clean checkout cannot import the ai-security index.
+!app/qqueue/ai-security/src/secrets-rotation.mjs
+!app/qqueue/ai-security/scripts/check-no-secrets.mjs
 kaggle.json
 
 # --- live state & delivery records (VM-only) ---
