@@ -47,8 +47,9 @@ import repro_b15  # staged; SHOTS-heavy packet mirroring sr:match:72221446
 
 # Test-change-reason: strategy slips (17 Dec 2026) replaced the
 # approved 12 with 16 categories; audit 18 Dec 2026 adds EV+ Six,
-# Verified Three and Plus-Line Away Five, for 19 in total.
-APPROVED_19 = ["Steady 2", "Steady 5", "Bold 10", "Bold 20",
+# Verified Three and Plus-Line Away Five, and three_odds was
+# restored as "3 odds", for 20 in total.
+APPROVED_20 = ["3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
                "Long 50", "Long 100+", "Goal Rush", "Corners 10",
                "Halves 10", "Value Picks", "Banker Treble",
                "Clean Sheet", "EV+ Six", "Verified Three",
@@ -166,8 +167,8 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
 
-    def test_all_nineteen_approved_names_pass(self):
-        self.slips = self._slips(APPROVED_19)
+    def test_all_twenty_approved_names_pass(self):
+        self.slips = self._slips(APPROVED_20)
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
@@ -176,7 +177,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Strongest 5"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 19", items["slip-build"]["evidence"])
+        self.assertIn("approved 20", items["slip-build"]["evidence"])
         self.assertIn("Strongest 5", items["slip-build"]["evidence"])
 
     def test_every_retired_name_fails(self):
@@ -191,7 +192,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Mystery slip"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 19", items["slip-build"]["evidence"])
+        self.assertIn("approved 20", items["slip-build"]["evidence"])
 
     def test_rerun_categories_still_allowed(self):
         self.slips = self._slips(["top_10", "top_40", "over15_3odds"])

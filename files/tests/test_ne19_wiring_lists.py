@@ -57,24 +57,25 @@ sys.path.insert(0, MODULES)
 from engine import goat_verifier_rederive as rd
 
 # Test-change-reason: strategy slips (17 Dec 2026) replaced the
-# approved 13 with 16 categories; the old names are retired.
-APPROVED_16_DISPLAY = (
-    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+# approved 13 with 16 categories; audit 18 Dec 2026 added three
+# slips and restored three_odds ("3 odds") first, for 20 total.
+APPROVED_20_DISPLAY = (
+    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
-    # Audit 18 Dec 2026: 3 new slips, 19 categories in total.
+    # Audit 18 Dec 2026: 3 new slips, 20 with restored 3 odds.
     "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 )
-APPROVED_16_NORM = (
-    "steady2", "steady5", "bold10", "bold20", "long50", "long100",
+APPROVED_20_NORM = (
+    "3odds", "steady2", "steady5", "bold10", "bold20", "long50", "long100",
     "goalrush", "corners10", "halves10", "valuepicks",
     "bankertreble", "cleansheet", "evplussix", "verifiedthree",
     "pluslineawayfive", "lotteryticket", "xg10",
     "nonsenior", "overnight",
 )
 RETIRED_STRATEGY_NORM = (
-    "3odds", "top5", "100odds", "1000odds", "20000odds",
+    "top5", "100odds", "1000odds", "20000odds",
     "defensible10", "matchresult10",
 )
 RETIRED_22_DISPLAY = (
@@ -174,15 +175,18 @@ class TestFix1BlockedByRowShape(unittest.TestCase):
 
 
 class TestFix2VerifyBoardD12(unittest.TestCase):
-    def test_approved_list_is_exactly_the_sixteen(self):
+    def test_approved_list_is_exactly_the_twenty(self):
         self.assertEqual(tuple(vb.APPROVED_SLIP_CATEGORIES),
-                         APPROVED_16_NORM)
+                         APPROVED_20_NORM)
+        self.assertEqual(len(APPROVED_20_NORM), 20)
 
     def test_retired_list_holds_the_old_names(self):
         for name in RETIRED_20_NORM + RETIRED_STRATEGY_NORM:
             self.assertIn(name, vb.RETIRED_SLIP_CATEGORIES)
-        # Overnight carries over: approved, not retired.
+        # Overnight carries over and 3 odds is restored:
+        # both approved, neither retired.
         self.assertNotIn("overnight", vb.RETIRED_SLIP_CATEGORIES)
+        self.assertNotIn("3odds", vb.RETIRED_SLIP_CATEGORIES)
 
     def test_no_approved_22_wording_left(self):
         with open(os.path.join(MODULES, "verify_board.py")) as fh:
@@ -200,7 +204,7 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
         for name in names:
             self.assertEqual(
                 rep["categories"][name]["category_ok"],
-                name in APPROVED_16_DISPLAY, name)
+                name in APPROVED_20_DISPLAY, name)
 
     @requires_fixture("runs_2026_12_02")
     def test_each_retired_display_name_is_a_finding(self):
