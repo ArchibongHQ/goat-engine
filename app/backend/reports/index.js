@@ -7,8 +7,8 @@
 //   (Decision 27).
 // - Tier delay mirrors the chat delay ladder: JJC 60s, Obong Owo 10s,
 //   Odogwu instant, applied from publish time.
-// - The public Cloudflare Pages link is Peter private preview only.
-//   No unauthenticated route serves paid reports in the product path.
+// - No public link exists (reversed 18 Dec 2026). Reports show only
+//   inside the paid dashboard, view only, no download allowed.
 //
 // Pure decision function. The server resolves the signed-in user and
 // subscription first, then asks here. Default is deny.

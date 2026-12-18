@@ -444,22 +444,6 @@ def revised_note(run_dir, date_str, old_code_specs):
     return revised_board.revised_note(label, pairs)
 
 
-def publish_links_text(run_dir):
-    """Cloudflare preview links when today's publish record exists.
-
-    Peter private preview only. Paid users use the dashboard route.
-    Missing or unreadable record means no links, never a failure.
-    """
-    path = os.path.join(run_dir, "cloudflare_publish.json")
-    try:
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
-        return (f"\n\nPunter report online: {rec['report_url']}"
-                f"\nAll fixtures online: {rec['all_fixtures_url']}")
-    except Exception:
-        return ""
-
-
 def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
@@ -479,7 +463,7 @@ def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
             _decision["cosmetic"])
     text = (head + "\n\nSlips (SportyBet code and load link for each "
             "slip — the codes are verified):\n"
-            + "\n".join(lines) + publish_links_text(run_dir))
+            + "\n".join(lines))
     return {"delivery_text": text, "attachment_path": report_path,
             "ledger": ledger_fields(
                 date_str, f"goat-board-whatsapp-{date_str}",
@@ -519,8 +503,7 @@ def build_fixtures_payload(run_dir, date_str, withheld_reason=None,
     text = (("REVISED / FRESH BOARD — this all-fixtures file supersedes "
              "this morning's.\n\n" if revised else "")
             + "Here's today's all-fixtures file — every fixture with "
-              "its data, markets and odds."
-            + publish_links_text(run_dir))
+              "its data, markets and odds.")
     return {"delivery_text": text, "attachment_path": path,
             "ledger": ledger_fields(
                 date_str, f"goat-all-fixtures-whatsapp-{date_str}",
