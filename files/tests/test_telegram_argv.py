@@ -139,6 +139,43 @@ class ArgvHygiene(unittest.TestCase):
             self.assert_clean_argv(call["argv"])
         self.assertFalse(os.path.exists(fake.calls[0]["payload_path"]))
 
+    def test_transient_404_retries_once_inside_budget(self):
+        fake = FakeRun([
+            (404, {"ok": False, "error_code": 404,
+                   "description": "Not Found " + FAKE}),
+            (200, {"ok": True, "result": {"id": 3}})])
+        st.subprocess.run = fake
+        self.assertEqual(
+            st.api_get("getMe", token_override=FAKE, timeout=30),
+            {"id": 3})
+        self.assertEqual(len(fake.calls), 2)
+        caps = [float(c["argv"][c["argv"].index("-m") + 1])
+                for c in fake.calls]
+        self.assertLessEqual(caps[0], 30)
+        self.assertLessEqual(caps[1], caps[0])
+        for call in fake.calls:
+            self.assert_clean_argv(call["argv"])
+
+    def test_persistent_404_terminal_vault_guidance_no_token(self):
+        fake = FakeRun([
+            (404, {"ok": False, "error_code": 404,
+                   "description": "Not Found " + FAKE}),
+            (404, {"ok": False, "error_code": 404,
+                   "description": "Not Found " + FAKE})])
+        st.subprocess.run = fake
+        with self.assertRaises(st.TelegramError) as ctx:
+            st.api_get("getMe", token_override=FAKE, timeout=30)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertEqual(ctx.exception.kind, "terminal")
+        self.assertEqual(ctx.exception.error_code, 404)
+        message = str(ctx.exception)
+        self.assertIn("Secure Vault", message)
+        self.assertIn("never paste", message)
+        self.assertNotIn(".env", message)
+        self.assertNotIn(FAKE, message)
+        for call in fake.calls:
+            self.assert_clean_argv(call["argv"])
+
     def test_multipart_fields_only_in_stdin_config(self):
         fake = FakeRun([(200, {"ok": True, "result": {"message_id": 9}})])
         st.subprocess.run = fake

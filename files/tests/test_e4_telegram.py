@@ -93,7 +93,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
     def test_404_is_ambiguous_and_second_attempt_refused(self):
         calls = []
 
-        def fake_curl_json(args, timeout, config_lines=()):
+        def fake_curl_json(args, timeout, config_lines=(), connect_timeout=None):
             calls.append(args)
             return (404, {"ok": False, "error_code": 404,
                           "description": "Not Found"})
@@ -105,23 +105,24 @@ class TestFakeTokenDryRun(unittest.TestCase):
                 ledger = os.path.join(tmp, "ledger.json")
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 1)
-                # Exactly one network call: a 404 is not retried.
-                self.assertEqual(len(calls), 1)
+                # One bounded retry: a transient 404 is retried once
+                # inside the budget, a second 404 is terminal.
+                self.assertEqual(len(calls), 2)
                 entries = dl.load_ledger(ledger)
                 key = dl.make_key("2026-12-02", dl.ARTIFACT_CODES_TEXT,
                                   "123")
                 self.assertEqual(entries["entries"][key]["status"],
-                                 dl.AMBIGUOUS)
+                                 dl.FAILED_TERMINAL)
                 # Second attempt: refused by the ledger before any call.
                 code2 = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code2, 1)
-                self.assertEqual(len(calls), 1,
+                self.assertEqual(len(calls), 2,
                                  "second attempt must not hit the network")
         finally:
             st.curl_json = real
 
     def test_401_is_terminal_invalid_token(self):
-        def fake_curl_json(args, timeout, config_lines=()):
+        def fake_curl_json(args, timeout, config_lines=(), connect_timeout=None):
             return (401, {"ok": False, "error_code": 401,
                           "description": "Unauthorized"})
 
@@ -143,7 +144,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
     def test_403_fails_at_once_no_retry(self):
         calls = []
 
-        def fake_curl_json(args, timeout, config_lines=()):
+        def fake_curl_json(args, timeout, config_lines=(), connect_timeout=None):
             calls.append(1)
             return (403, {"ok": False, "error_code": 403,
                           "description": "Forbidden: bot was blocked by "
@@ -169,7 +170,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
     def test_429_retries_once_then_succeeds(self):
         calls = []
 
-        def fake_curl_json(args, timeout, config_lines=()):
+        def fake_curl_json(args, timeout, config_lines=(), connect_timeout=None):
             calls.append(1)
             if len(calls) == 1:
                 return (429, {"ok": False, "error_code": 429,
@@ -196,7 +197,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
             st.curl_json = real
 
     def test_429_twice_fails(self):
-        def fake_curl_json(args, timeout, config_lines=()):
+        def fake_curl_json(args, timeout, config_lines=(), connect_timeout=None):
             return (429, {"ok": False, "error_code": 429,
                           "description": "Too Many Requests",
                           "parameters": {"retry_after": 0}})
