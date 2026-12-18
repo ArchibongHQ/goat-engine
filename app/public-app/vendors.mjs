@@ -426,7 +426,7 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
     },
 
     analytics: {
-      async track({ name, data = {}, consent = false } = {}) {
+      async track({ name, data = {}, consent = false, url = '/' } = {}) {
         if (consent !== true) return placeholder('umami', { tracked: false, reason: 'consent_required' });
         const gated = gate('analytics', { tracked: false }); if (gated) return gated;
         if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name || '')) return invalid('analytics', { tracked: false });
@@ -437,10 +437,24 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             && ['string', 'number', 'boolean'].includes(typeof v))
           .map(([k, v]) => [k, typeof v === 'string' ? stripPersonalData(v) : v]));
         if (!env.UMAMI_URL || !env.UMAMI_WEBSITE_ID) { outbox.events.push({ name, data: cleanData }); return placeholder('umami', { tracked: true }); }
+        // Umami Cloud server events post to the gateway host with
+        // hostname, url and a proper browser User-Agent. Without
+        // them the event can be bot filtered, still return HTTP
+        // 200, and never register. A beep boop reply is that
+        // filter answering, so it counts as not tracked, never
+        // as success. Hostname must match the domain registered
+        // for the website; UMAMI_HOSTNAME overrides the default.
+        const hostname = /^[A-Za-z0-9.-]+$/.test(env.UMAMI_HOSTNAME || '')
+          ? env.UMAMI_HOSTNAME : 'usedefter.app';
+        const path = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')
+          ? url.slice(0, 512) : '/';
         try {
-          await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
-            body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, name, data: cleanData } },
+          const res = await call(`${env.UMAMI_URL.replace(/\/$/, '')}/api/send`, {
+            headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36' },
+            body: { type: 'event', payload: { website: env.UMAMI_WEBSITE_ID, hostname, url: path, name, data: cleanData } },
           });
+          if (res && res.beep === 'boop')
+            return { ok: false, mode: 'vendor', vendor: 'analytics', reason: 'not_registered', tracked: false };
         } catch {
           return { ok: false, mode: 'vendor-error', vendor: 'analytics', reason: 'vendor_unavailable', tracked: false };
         }

@@ -78,6 +78,13 @@ export function validateVendorEnv(env = process.env) {
   httpsUrl('cache', 'UPSTASH_REDIS_REST_URL');
   httpsUrl('storage', 'R2_ENDPOINT');
   httpsUrl('analytics', 'UMAMI_URL');
+  // cloud.umami.is serves the browser script only. Server events
+  // post to https://gateway.umami.is, so the script host as
+  // UMAMI_URL is malformed config and fails closed.
+  if (env.UMAMI_URL) {
+    try { if (new URL(env.UMAMI_URL).hostname === 'cloud.umami.is')
+      add('analytics', 'malformed_configuration'); } catch { /* named above */ }
+  }
   httpsUrl('bachs', 'BACHS_API_URL');
   if (env.SENTRY_DSN) {
     try {
