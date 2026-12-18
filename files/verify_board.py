@@ -196,10 +196,10 @@ GISMO_BASE = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/"
 APPROVED_SLIP_CATEGORIES = (
     # Strategy slips, 17 Dec 2026: 12 categories plus Lottery,
     # xG/NONSENIOR shadow, Overnight early-pass only.
-    "3odds", "steady2", "steady5", "bold10", "bold20", "long50", "long100",
+    "3odds", "30oddsenhanced", "steady2", "steady5", "bold10", "bold20", "long50", "long100",
     "goalrush", "corners10", "halves10", "valuepicks",
     "bankertreble", "cleansheet",
-    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds, 20 categories.
+    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds and 3.0 Odds Enhanced, 21 categories.
     "evplussix", "verifiedthree", "pluslineawayfive",
     "lotteryticket", "xg10",
     "nonsenior", "overnight",

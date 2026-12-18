@@ -115,7 +115,7 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
                      "booking_links.py", "p2_joint_xg.py",
-                     "league_base_rates.json"):
+                     "league_base_rates.json", "three_odds_shadow.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         calls = []
@@ -324,10 +324,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         # Test-change-reason: strategy slips board landed 17 Dec
         # 2026 with 16 display names; audit 18 Dec 2026 adds EV+ Six,
         # Verified Three and Plus-Line Away Five, plus restored
-        # three_odds (Peter, 18 Dec 2026), for 20 in total.
+        # three_odds and PR #719 three_odds_enhanced, for 21 total.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["3 odds", "Banker Treble", "Bold 10", "Bold 20",
+            sorted(["3 odds", "3.0 Odds Enhanced", "Banker Treble", "Bold 10", "Bold 20",
                     "Clean Sheet",
                     "Corners 10", "EV+ Six", "Goal Rush", "Halves 10",
                     "Long 100+", "Long 50", "Lottery ticket", "NONSENIOR",

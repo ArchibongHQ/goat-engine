@@ -44,9 +44,10 @@ REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
 # Test-change-reason: strategy slips (17 Dec 2026) replaced the
 # 13-slip board; audit 18 Dec 2026 adds 3 slips and PR #711
-# restored three_odds first, so the built board is the 20
+# restored three_odds first and PR #719 added
+# three_odds_enhanced second, so the built board is the 21
 # approved categories.
-APPROVED = ["three_odds", "steady_2", "steady_5", "bold_10",
+APPROVED = ["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
             "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",

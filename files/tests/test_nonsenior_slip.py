@@ -351,16 +351,17 @@ class TestEarlyPassSplit(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_nonsenior_is_nineteenth_of_twenty_approved_slips(self):
+    def test_nonsenior_is_twentieth_of_twenty_one_approved_slips(self):
         # Test-change-reason: strategy slips (17 Dec 2026) made it
         # 16 approved slips; audit 18 Dec 2026 adds EV+ Six,
         # Verified Three and Plus-Line Away Five, and three_odds
-        # was restored first, so 20 in total, nonsenior 19th,
+        # was restored first and PR #719 added enhanced second,
+        # so 21 in total, nonsenior 20th,
         # overnight last.
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 20)
+        self.assertEqual(len(cfg["approved_slips"]), 21)
         self.assertEqual(cfg["approved_slips"][0], "three_odds")
-        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 18)
+        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 19)
         self.assertIn("nonsenior", cfg["approved_slips"])
         self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
         self.assertIn("nonsenior", cfg["global"]["build_order"])

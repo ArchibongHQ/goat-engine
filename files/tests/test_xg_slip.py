@@ -153,11 +153,11 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_20_slips(self):
+    def test_config_loads_and_has_21_slips(self):
         # Test-change-reason: audit slips landed 18 Dec 2026,
         # taking the board from 16 to 19 approved slips, then
-        # three_odds was restored for 20 in total.
-        self.assertEqual(len(self.cfg["approved_slips"]), 20)
+        # three_odds restored and PR #719 enhanced for 21 total.
+        self.assertEqual(len(self.cfg["approved_slips"]), 21)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -345,13 +345,13 @@ class TestXgSlipProof(unittest.TestCase):
                 "clean-slip lb_ev gate" in n
                 for n in xg_slip["notes"]), xg_slip["notes"])
 
-    def test_board_has_20_slips_in_board_order_flag_off(self):
-        # Test-change-reason: the 18 Dec audit board has 20
+    def test_board_has_21_slips_in_board_order_flag_off(self):
+        # Test-change-reason: the 18 Dec audit board has 21
         # approved slips including restored three_odds and no
         # phase-4-only category, so the flag-OFF board is all
-        # 20 in board order.
+        # 21 in board order.
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 20)
+        self.assertEqual(len(self.built), 21)
 
 
 if __name__ == "__main__":

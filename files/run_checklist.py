@@ -174,17 +174,18 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
-    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds, 20 categories.
+    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds and
+    # 3.0 Odds Enhanced beside it, 21 categories.
     "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # Display name -> normalized (config) name. The map covers the
-# approved 20 slips plus retired names, so old boards still resolve.
+# approved 21 slips plus retired names, so old boards still resolve.
 # slips_config.json is the source of truth (categories[].display /
 # categories[].name); this map mirrors it so the book items can resolve
 # DISPLAY names (slips.json slip names, codes.json "codes" dict) against
@@ -193,6 +194,7 @@ RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # alone — the slips were in the booking file under their normalized names.
 SLIP_DISPLAY_TO_NORMALIZED = {
     "3 odds": "three_odds",
+    "3.0 Odds Enhanced": "three_odds_enhanced",
     "Goal Rush": "goal_rush",
     "Top 5": "top_5",
     "100 odds": "hundred_odds",

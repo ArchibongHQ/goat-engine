@@ -1950,10 +1950,11 @@ def _parse_kickoff(text):
 # 10 Dec 2026), replacing the retired 22.
 # Display names, as they appear in slips.json.
 APPROVED_CATEGORIES = {
-    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
-    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds, 20 total.
+    # Audit 18 Dec 2026: 3 new slips, restored 3 odds and
+    # PR #719 3.0 Odds Enhanced, 21 total.
     "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
@@ -1971,6 +1972,7 @@ RANK_FIELDS = {
     "Verified Three": ("confidence", "c_hat"),
     "Plus-Line Away Five": ("confidence", "c_hat"),
     "3 odds": ("calibrated_p", "p_model_pct"),
+    "3.0 Odds Enhanced": ("calibrated_p", "p_model_pct"),
     "100 odds": ("story_conviction",),
     "1000 odds": ("story_conviction",),
 }

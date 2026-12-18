@@ -188,7 +188,7 @@ class TestFamilyPools(unittest.TestCase):
         self.addCleanup(self._corners_env.stop)
 
     def test_family_categories_fill_from_best_lines(self):
-        # Audit 18 Dec 2026: 20 slips share the overlap cap, so the
+        # Audit 18 Dec 2026: 21 slips share the overlap cap, so the
         # board needs enough fixtures for every family to fill.
         out = build(family_board(30))
         for name, market, want in (
@@ -291,7 +291,7 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         for v in vs:
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
-        self.assertEqual(len(out), 20)  # audit 18 Dec 2026: 3 new slips
+        self.assertEqual(len(out), 21)  # PR #719: enhanced slip, 21 total
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)

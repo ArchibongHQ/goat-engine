@@ -99,7 +99,7 @@ CLEAN_CATEGORIES = frozenset({
     # Shadow slips stay clean; retired names stay listed so
     # historical boards are judged by the same floor.
     "xg_10", "nonsenior",
-    "three_odds", "top_5", "hundred_odds", "thousand_odds",
+    "three_odds", "three_odds_enhanced", "top_5", "hundred_odds", "thousand_odds",
     "twenty_thousand_odds", "defensible_10", "match_result_10"})
 C_HAT_FLOOR = 0.0  # exclusive: c_hat must exceed this to ship
 EVIDENCE_FLOOR = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
