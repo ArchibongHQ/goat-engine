@@ -27,6 +27,7 @@ import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
 import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
 import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
+import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
@@ -197,6 +198,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // Free Trial conversion preview. In-memory until Neon
   // persistence lands at deploy; gated pieces say so.
   const pushStore = createPushStore({ env });
+  // B53 lifecycle alerts (Q32 plus Q86 gate): expiry from server
+  // state only, pass first then trial. Mock outbox, nothing sent.
+  const lifecycleAlerts = createLifecycleAlerts({
+    now: () => now().getTime(),
+    expiryFor: (userId) => payments.entitlementFor(userId)?.expiresAt
+      ?? product.trialStatus(userId).trial?.expiresAt ?? null,
+    pushConfig: () => pushStore.config(),
+  });
   const trialPreview = createTrialPreviewWiring({
     now: () => now().getTime(),
     trialWindow: (userId) => product.trialStatus(userId).trial,
@@ -478,6 +487,32 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           legs: body.legs, idempotencyKey: String(body.idempotencyKey),
         });
         return json(res, r.status === 'preview' ? 200 : 422, r);
+      }
+      // B53 lifecycle alerts: own consent, pending reminders and
+      // mock outbox only. Identity from the session; expiry from
+      // server state; unknown fields refused so no client can set
+      // another account or a fake expiry.
+      if (path === '/api/lifecycle-alerts' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, lifecycleAlerts.status(user.id));
+      }
+      if (path === '/api/lifecycle-alerts/consent' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['channel', 'consent', 'consentExpiresAt']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = lifecycleAlerts.consent(user.id, body);
+        return json(res, r.status === 'scheduled' ? 200 : 422, r);
+      }
+      if (path === '/api/lifecycle-alerts/unsubscribe' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, []);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        return json(res, 200, lifecycleAlerts.unsubscribe(user.id));
       }
       // Q31: help articles published from the one support source.
       if (path === '/api/help' && req.method === 'GET')

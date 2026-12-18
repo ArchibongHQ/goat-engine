@@ -165,6 +165,14 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   to short base64url (docs/PUSH-BOUNDS-Q86-2026-12-18.md).
   Permission is asked after first
   value, never on first load. Nothing is sent yet.
+- Lifecycle alerts (B53, Q32 plus Q86 gate): `GET
+  /api/lifecycle-alerts` shows own consent, pending reminders and
+  mock outbox; `POST /api/lifecycle-alerts/consent` schedules
+  expiry minus 24h, expiry and win-back day 7 on one consented
+  channel; `POST /api/lifecycle-alerts/unsubscribe` cancels.
+  Expiry comes from server state only. Delivery is mock outbox
+  only, live sending gated on deploy, push gated on VAPID keys
+  (docs/LIFECYCLE-ALERTS-B53-2026-12-18.md).
 - Free guest conversion (CP-02): `GET /api/convert/guest` shows
   the cap with no account, 1 free conversion a day on the Lagos
   day. `POST /api/convert/guest` converts one SportyBet slip, as
