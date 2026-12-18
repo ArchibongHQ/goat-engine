@@ -242,6 +242,27 @@ def leg_story_aligned(leg):
     return story_aligned(leg, leg)
 
 
+def _ah_evidence(pool, score_key):
+    """Best handicap candidate in the pool, for the pivot record.
+
+    Rule 18 lands on the dominant team Asian Handicap line when
+    one qualifies, else the next strongly supported market. The
+    14 Dec doctrine can prefer a supported story-aligned
+    non-handicap landing. Either way the record must name the
+    handicap evidence, so a shipped board can prove which case
+    happened instead of leaving the landing unexplained.
+    """
+    ah = [c for c in pool if is_handicap(c)]
+    if not ah:
+        return {"ah_offered": False}
+    best = max(ah, key=lambda c: c[score_key])
+    return {"ah_offered": True,
+            "ah_best_market": best.get("market"),
+            "ah_best_outcome": best.get("outcome"),
+            "ah_best_family": family_of(best),
+            "ah_best_score": best.get(score_key)}
+
+
 def choose_pick(pool, verdict, under_argmax, score_key="combined_score",
                 env=None):
     """Story-first argmax over a non-Under candidate pool.
@@ -277,12 +298,17 @@ def choose_pick(pool, verdict, under_argmax, score_key="combined_score",
                           "argmax story only, assigned pick stands"}
         # Never-Under pivot: a supported non-Under landing must
         # ship even with no story-aligned candidate, labelled.
-        return global_best, {
+        rec = {
             "selector": "story_first_fallthrough_global_argmax",
             "story_first": True, "story_aligned_pool": 0,
             "pool_size": len(pool),
+            "pivot_landing": ("global_handicap"
+                              if is_handicap(global_best)
+                              else "global_non_handicap"),
             "reason": "no story-aligned non-Under candidate; "
                       "never-Under pivot fall-through, labelled"}
+        rec.update(_ah_evidence(pool, score_key))
+        return global_best, rec
     best_aligned = max(aligned, key=lambda c: c[score_key])
     record = {"selector": "story_first_argmax_aligned",
               "story_first": True,
@@ -291,6 +317,8 @@ def choose_pick(pool, verdict, under_argmax, score_key="combined_score",
               "global_argmax_market": global_best.get("market"),
               "global_argmax_outcome": global_best.get("outcome"),
               "global_argmax_score": global_best.get(score_key)}
+    if under_argmax:
+        record.update(_ah_evidence(pool, score_key))
     if under_argmax and is_handicap(best_aligned):
         # A handicap story has no non-handicap family-aligned
         # candidate by construction, so the pivot landing pool also

@@ -2876,6 +2876,42 @@ def _parse_stated_ev(verdict, family):
 
 # -------------------------------------------------------------- audit_pick
 
+
+def pivot_not_ah(verdict, family):
+    """True when a pivoted pick missed a qualifying AH landing.
+
+    Rule 18 allows the next strongly supported market when no
+    dominant team AH line clears the value gate, so a non-AH
+    landing is a miss only when the pivot record shows a
+    qualifying AH line was available and not taken, or when
+    there is no record to prove the fallback was earned. A
+    handicap_3way landing is a handicap landing, not a miss.
+    """
+    if not isinstance(verdict, dict) or not verdict.get("pivoted"):
+        return False
+    if family in ("asian_handicap", "handicap_3way", "handicap",
+                  "ah", "result_handicap"):
+        return False
+    rec = verdict.get("pivot_record")
+    if not isinstance(rec, dict) or not rec:
+        return True
+    doc = rec.get("doctrine") if isinstance(rec.get("doctrine"), dict) else {}
+    if doc.get("displaced_handicap_score") is not None:
+        return True
+    if doc.get("ah_offered") is False:
+        return False
+    considered = rec.get("ah_considered")
+    if isinstance(considered, list) and considered:
+        return any(isinstance(c, dict)
+                   and isinstance(c.get("raw_edge"), (int, float))
+                   and c["raw_edge"] >= 3 for c in considered)
+    if doc:
+        # Doctrine record with AH offered but no displaced line:
+        # the non-handicap landing was the story pick itself.
+        return False
+    return True
+
+
 def audit_pick(verdict, enrichment=None, event=None,
                trust_cited_pair=True):
     """Audit one selection against its own cited data.
@@ -3022,7 +3058,7 @@ def audit_pick(verdict, enrichment=None, event=None,
     # boilerplate false on the Dec 2 board, but pivoted picks include
     # two STRONGLY SUPPORTED ones, so this never downgrades).
     if verdict.get("pivoted"):
-        if family != "asian_handicap":
+        if pivot_not_ah(verdict, family):
             flags.append("PIVOT_NOT_AH")
             notes.append("pivoted pick did not land on an AH line (rule 18 "
                          "pivot is to the dominant team's AH line)")

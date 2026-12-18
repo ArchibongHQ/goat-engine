@@ -1577,7 +1577,7 @@ for eid in IDS:
                  "raw_edge": round(c["edge"], 1),
                  "raw_prob": round(c["not_lose"] * 100, 1)}
                 for c in scored
-                if c["family"] == "asian_handicap" and c["outcome"] == dom]
+                if c["family"] == "asian_handicap" and c["outcome"].startswith(dom)]
             if ah:
                 # Phase 7 (10 Dec 2026, GOAT_PHASE7_OBJECTIVE=ON): the
                 # combined score is reporting-only — the pivot target
@@ -1599,8 +1599,13 @@ for eid in IDS:
                 # landed every pivot on the highest-probability short
                 # line (1H/2H Over 0.5, team Over 0.5, DC) even when
                 # another market outscored it.
+                # Same fallback value floor batch 5 carries: a
+                # longshot draw must not win on edge alone.
                 alt = [c for c in scored
-                       if c["in_set"] and c["family"] != "asian_handicap"]
+                       if c["in_set"] and c["family"] != "asian_handicap"
+                       and c["score"]["value_edge"]
+                       >= gs.PIVOT_FALLBACK_VALUE_FLOOR
+                       and c["not_lose"] >= 0.50]
                 if alt:
                     # Phase 7 (10 Dec 2026): the combined score is
                     # reporting-only — the fallback landing is the
