@@ -5,8 +5,11 @@
 // deploy time. Run: node server.mjs (PORT, default 8789).
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+  existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,6 +22,63 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 export { auditHash, verifyAuditChain } from './audit-store.mjs';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+
+// First-run setup panel. Served only while no password hash exists
+// anywhere. Self-contained: inline style and script, no external
+// assets, so the strict CSP below holds. The password goes to the
+// setup endpoint on this machine only and is hashed server-side;
+// only the hash is stored.
+const SETUP_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+const setupPage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAT AI admin first-run setup</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:#0b0f14; color:#e8eef4; }
+  #setup { max-width:430px; margin:8vh auto; background:#121922; border:1px solid #223041; border-radius:16px; padding:28px; }
+  form { display:grid; gap:12px; }
+  .sub { color:#93a5b5; }
+  input { background:#121922; color:#e8eef4; border:1px solid #223041; border-radius:8px; padding:9px 11px; font:inherit; min-height:44px; width:100%; box-sizing:border-box; }
+  button { background:#f2b705; color:#111; border:0; border-radius:8px; padding:9px 13px; font:inherit; font-weight:600; cursor:pointer; min-height:44px; }
+  #setupMsg { color:#e8a13a; min-height:24px; margin:0; }
+</style>
+</head>
+<body>
+<div id="setup">
+  <h2>Set the admin password</h2>
+  <p class="sub">First run on this machine only. Choose a long passphrase
+  (at least 12 characters) and keep it in your password manager. Only a
+  scrypt hash is stored, in the local state folder. This panel locks
+  forever once the password is set.</p>
+  <form id="setupForm">
+    <label>New admin password <input id="password" type="password" autocomplete="new-password" required minlength="12"></label>
+    <label>Type it again <input id="confirm" type="password" autocomplete="new-password" required minlength="12"></label>
+    <button type="submit">Set password</button>
+    <p id="setupMsg" role="status"></p>
+  </form>
+</div>
+<script>
+document.querySelector('#setupForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.querySelector('#setupMsg');
+  const password = document.querySelector('#password').value;
+  const confirm = document.querySelector('#confirm').value;
+  if (password !== confirm) { msg.textContent = 'The two entries did not match. Nothing was changed.'; return; }
+  const res = await fetch('/api/auth/setup', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password, confirm }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (res.ok) { msg.textContent = 'Password set. Reloading to sign in.'; location.reload(); }
+  else msg.textContent = body.hint || body.error || 'Setup failed. Nothing was changed.';
+});
+</script>
+</body>
+</html>
+`;
 export const ROLES = ['viewer', 'operator', 'admin'];
 const RANK = { viewer: 1, operator: 2, admin: 3 };
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
@@ -278,7 +338,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const sessions = new Map();
   const loginFailures = new Map(); // ip -> count, local lockout shape
   const password = env.ADMIN_UI_LOCAL_PASSWORD;
-  const passwordHash = env.ADMIN_UI_LOCAL_PASSWORD_HASH
+  let passwordHash = env.ADMIN_UI_LOCAL_PASSWORD_HASH
     ? parsePasswordHash(env.ADMIN_UI_LOCAL_PASSWORD_HASH) : null;
   if (env.ADMIN_UI_LOCAL_PASSWORD_HASH && !passwordHash) {
     throw new Error('ADMIN_UI_LOCAL_PASSWORD_HASH is malformed: boot refused, fix the hash and restart');
@@ -286,7 +346,22 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   if (password && passwordHash) {
     throw new Error('Set only one of ADMIN_UI_LOCAL_PASSWORD_HASH or ADMIN_UI_LOCAL_PASSWORD, not both');
   }
-  if (!password && !passwordHash) throw new Error('ADMIN_UI_LOCAL_PASSWORD_HASH is required (or ADMIN_UI_LOCAL_PASSWORD for local tests only): set exactly one in the local environment before starting the admin UI');
+  // First-run setup: with no env hash and no plaintext, the hash file
+  // in the state dir is the credential. A malformed file fails closed
+  // at boot and never reopens setup. No file at all means setup-only
+  // mode: the set-password panel, and every API route still refuses
+  // anonymous callers. The server binds 127.0.0.1 only.
+  const stateDir = env.GOAT_ADMIN_STATE_DIR
+    || join(homedir(), '.local', 'state', 'goat-admin');
+  const hashFile = env.ADMIN_UI_LOCAL_PASSWORD_HASH_FILE
+    || join(stateDir, 'admin-password-hash');
+  if (!password && !passwordHash && existsSync(hashFile)) {
+    passwordHash = parsePasswordHash(readFileSync(hashFile, 'utf8').trim());
+    if (!passwordHash) {
+      throw new Error('admin password hash file is malformed: boot refused, fix or remove the hash file and restart');
+    }
+  }
+  let setupRequired = !password && !passwordHash;
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {
@@ -310,6 +385,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     return s;
   };
   const sameSecret = (given) => {
+    if (setupRequired) return false;
     if (passwordHash) {
       const derived = scryptSync(String(given || ''), passwordHash.salt,
         passwordHash.hash.length, { N: passwordHash.N, r: passwordHash.r, p: passwordHash.p });
@@ -601,14 +677,53 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     const path = url.pathname;
     try {
       if (path === '/' && req.method === 'GET') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY' });
-        return res.end(page);
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+          'x-frame-options': 'DENY', 'content-security-policy': SETUP_CSP,
+          'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+        });
+        return res.end(setupRequired ? setupPage : page);
       }
       if (path === '/health') {
+        // Setup mode reports nothing beyond "waiting for first run".
+        if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId });
         return json(res, 200, { ok: true, app: 'admin-ui', mode: 'local-beta-placeholder', money: false, subscriberData: false, buildId, counts: counts() });
       }
 
+      if (path === '/api/auth/setup' && req.method === 'POST') {
+        // Locks forever once any hash exists, from env or file.
+        if (!setupRequired) return fail(res, 409, 'setup_locked', { hint: 'The admin password is already set. Setup never reopens.' });
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const given = typeof body.password === 'string' ? body.password : '';
+        if (given !== body.confirm) return fail(res, 422, 'password_mismatch', { hint: 'The two entries did not match. Nothing was changed.' });
+        if (given.length < 12) return fail(res, 422, 'password_too_short', { hint: 'Use at least 12 characters. Nothing was changed.' });
+        const stored = hashLocalPassword(given);
+        mkdirSync(dirname(hashFile), { recursive: true, mode: 0o700 });
+        // Write beside the target, then link into place: link refuses
+        // to replace an existing hash file, so setup cannot overwrite
+        // a credential even if two requests race. Hash only, 0600.
+        const tmp = `${hashFile}.${process.pid}.tmp`;
+        writeFileSync(tmp, `${stored}\n`, { mode: 0o600, flag: 'wx' });
+        try { linkSync(tmp, hashFile); }
+        catch (e) {
+          unlinkSync(tmp);
+          if (e.code === 'EEXIST') return fail(res, 409, 'setup_locked', { hint: 'The admin password is already set. Setup never reopens.' });
+          throw e;
+        }
+        unlinkSync(tmp);
+        passwordHash = parsePasswordHash(stored);
+        setupRequired = false;
+        auditLog.append({
+          at: now().toISOString(), actor: 'local-first-run-setup', role: 'admin',
+          action: 'auth.first_run_setup', target: 'admin-password-hash',
+          reason: 'First-run setup: admin password hash stored, setup locked',
+          detail: {},
+        });
+        return json(res, 201, { ok: true, setupComplete: true, note: 'Sign in as admin with the password you just set. The same password is the step-up confirmation.' });
+      }
+
       if (path === '/api/auth/login' && req.method === 'POST') {
+        if (setupRequired) return fail(res, 503, 'setup_required', { hint: 'Set the admin password in the first-run panel first.' });
         const ip = req.socket?.remoteAddress ?? 'unknown';
         if ((loginFailures.get(ip) ?? 0) >= 10) return fail(res, 429, 'login_locked', { hint: 'Too many failed sign-ins from this address. Wait and retry.' });
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
@@ -1292,6 +1407,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8789);
   createApp().listen(port, '127.0.0.1', () => {
     console.log(`GOAT AI admin UI (local placeholder) at http://127.0.0.1:${port}`);
-    console.log('Local placeholder accounts: viewer, operator, admin. Password hash comes from ADMIN_UI_LOCAL_PASSWORD_HASH.');
+    console.log('Local placeholder accounts: viewer, operator, admin. Password hash comes from ADMIN_UI_LOCAL_PASSWORD_HASH or the state-dir hash file; with neither, the first-run setup panel is served.');
   });
 }

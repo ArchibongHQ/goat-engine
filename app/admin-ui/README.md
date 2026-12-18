@@ -12,8 +12,18 @@ restart. Without it the audit log stays in memory, as before.
 
 ## Run
 
-Peter sets his own password and restarts the admin with one command, typed
-in a real terminal on this machine:
+First run needs no terminal. With no `ADMIN_UI_LOCAL_PASSWORD_HASH` in the
+environment and no hash file in the state dir
+(`~/.local/state/goat-admin/admin-password-hash`, or `GOAT_ADMIN_STATE_DIR`),
+the admin starts setup-only on 127.0.0.1:8789. Open it and set the admin
+password twice in the panel. The server stores only the scrypt hash, in
+that state-dir file at mode 0600, and the setup panel locks forever. On
+later restarts the hash file is loaded when the env hash is unset. A
+malformed hash file fails closed at boot and never reopens setup.
+Anonymous milestones and heartbeat stay 401 in every mode.
+
+Peter can also set his own password and restart the admin with one command,
+typed in a real terminal on this machine:
 
 ```bash
 node app/admin-ui/scripts/restart-local-admin.mjs
@@ -48,8 +58,9 @@ it, goes through Cloudflare Tunnel plus Access; see
 
 Local placeholder accounts, one per role: `viewer`, `operator`, `admin`.
 One password serves all three locally, and it is also the step-up
-confirmation. Boot fails closed with no credential, with a malformed hash,
-or with both the hash and `ADMIN_UI_LOCAL_PASSWORD` set. The plaintext
+confirmation. Boot fails closed with a malformed hash, or with both the
+hash and `ADMIN_UI_LOCAL_PASSWORD` set; with no credential at all it boots
+setup-only, never open. The plaintext
 variable stays for local tests only; the hash form is the one to run.
 This login is a placeholder for local rehearsal only. At deploy it is
 replaced by the real auth provider with role claims, MFA step-up and a

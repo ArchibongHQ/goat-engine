@@ -3,10 +3,11 @@
 # Each restarts on its own; killing one never takes the other down.
 # VM restart still needs one manual start:
 #   nohup scripts/localhost-supervisor.sh > /tmp/goat-localhost.log 2>&1 &
-# Admin needs ADMIN_UI_LOCAL_PASSWORD_HASH in the environment (or
-# ADMIN_UI_LOCAL_PASSWORD for local tests only). Without either,
-# admin fails closed and this supervisor keeps retrying with a clear
-# log line, while the public app stays up.
+# Admin credential, in order: ADMIN_UI_LOCAL_PASSWORD_HASH in the
+# environment, else the hash file in the state dir (written by the
+# first-run setup panel), else setup-only mode on 127.0.0.1 where
+# Peter sets the password in the browser. Anonymous API calls stay
+# refused in every mode.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export HOST="${HOST:-127.0.0.1}"
@@ -25,18 +26,14 @@ run_app() {
 }
 
 run_admin() {
+  local hash_file="${ADMIN_UI_LOCAL_PASSWORD_HASH_FILE:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/admin-password-hash}"
   while true; do
-    if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ]; then
-      if (exec 3<>"/dev/tcp/127.0.0.1/${ADMIN_PORT:-8789}") 2>/dev/null; then
-        echo "[supervisor] admin up on port ${ADMIN_PORT:-8789} outside supervisor (no hash in supervisor env, so supervisor cannot restart it if it crashes), retry in 30s"
-      else
-        echo "[supervisor] admin held: ADMIN_UI_LOCAL_PASSWORD_HASH not set, retry in 30s"
-      fi
-      sleep 30
-      continue
+    if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ] && [ ! -f "$hash_file" ]; then
+      echo "[supervisor] admin first-run setup mode: open http://127.0.0.1:${ADMIN_PORT:-8789} and set the admin password"
     fi
     echo "[supervisor] admin start $(date -Is) port ${ADMIN_PORT:-8789}"
-    PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
+    ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" \
+      PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
     echo "[supervisor] admin exit $? restart in 3s"
     sleep 3
   done

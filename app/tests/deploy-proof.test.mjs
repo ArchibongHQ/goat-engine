@@ -52,10 +52,18 @@ test('health buildId falls back to GIT_SHA, then honest local-unversioned', asyn
   }
 });
 
-test('admin refuses to start without ADMIN_UI_LOCAL_PASSWORD_HASH in any mode', async () => {
+test('admin without a credential boots setup-only, anonymous still refused', async () => {
   const admin = await import('../admin-ui/server.mjs');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
   for (const env of [{}, { NODE_ENV: 'production' }, { ADMIN_UI_LOCAL_PASSWORD: '' }]) {
-    assert.throws(() => admin.createApp({ env }), /ADMIN_UI_LOCAL_PASSWORD_HASH is required/);
+    const dir = mkdtempSync(join(tmpdir(), 'goat-admin-setup-'));
+    await withServer(admin.createApp({ env: { ...env, GOAT_ADMIN_STATE_DIR: dir } }), async (base) => {
+      assert.equal((await fetch(`${base}/api/milestones`)).status, 401);
+      assert.equal((await fetch(`${base}/api/heartbeat`)).status, 401);
+      assert.match(await (await fetch(`${base}/`)).text(), /Set the admin password/);
+    });
   }
 });
 
