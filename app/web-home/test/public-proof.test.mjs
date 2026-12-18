@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const web = join(here, "..");
+const repo = join(web, "..", "..");
+const read = (p) => readFileSync(p, "utf8");
+const EM = String.fromCharCode(8212);
+const BANNED = new RegExp(["jar", "vis"].join(""), "i");
+
+const legal = [
+  ["PRIVACY-DRAFT.md", "privacy.html"],
+  ["TERMS-DRAFT.md", "terms.html"],
+  ["REFUND-DRAFT.md", "refund.html"],
+  ["RESPONSIBLE-USE-DRAFT.md", "responsible.html"],
+  ["SUBPROCESSORS-DRAFT.md", "subprocessors.html"],
+];
+
+test("legal pages: approved banner, no false no-lawyer claim, placeholders stay bracketed", () => {
+  for (const [src, page] of legal) {
+    const md = read(join(repo, "app/legal", src));
+    assert.ok(!/NO LAWYER OPINION/i.test(md), src + " source still claims no lawyer opinion");
+    assert.ok(!/No lawyer opinion exists/i.test(md), src + " source status still false");
+    const html = read(join(web, page));
+    assert.ok(html.includes("Approved legal text, 18 December 2026") || html.includes("approved 18 December 2026"), page);
+    assert.ok(!/NO LAWYER OPINION/i.test(html), page);
+    assert.ok(!html.includes(EM), page + " em dash");
+    assert.ok(!BANNED.test(html), page);
+    // every bracketed placeholder in source survives on the page
+    for (const m of md.matchAll(/\[[A-Z][A-Z /-]{2,}\]/g)) {
+      assert.ok(html.includes(m[0]), page + " lost placeholder " + m[0]);
+    }
+  }
+});
+
+test("claims policy page carries the pack copy and the stricter bars", () => {
+  const html = read(join(web, "claims-policy.html"));
+  for (const s of [
+    "300 resolved picks",
+    "30 scored days",
+    "confidence interval",
+    "80 percent",
+    "Wins and losses print together, dated",
+    "written permission on file",
+    "labelled as examples",
+    "No pick is a guaranteed win. 18+.",
+  ]) assert.ok(html.includes(s), "claims page missing: " + s);
+  assert.ok(!html.includes(EM) && !BANNED.test(html));
+});
+
+test("ledger page is generated from real scored records, figures withheld below bars", () => {
+  const cal = JSON.parse(read(join(web, "calibration.json")));
+  const ticker = JSON.parse(read(join(here, "fixtures/ticker-hits-2026-12-15.json")));
+  const html = read(join(web, "ledger.html"));
+  assert.ok(html.includes(cal.latest_scored_date), "latest scored date");
+  assert.ok(html.includes(cal.scored_days + " of " + cal.target_days), "scored days bar count");
+  assert.ok(html.includes(cal.decisive_picks.toLocaleString("en-GB")), "decisive picks");
+  assert.ok(html.includes(cal.wins.toLocaleString("en-GB")) && html.includes(cal.losses.toLocaleString("en-GB")), "wins and losses together");
+  assert.ok(html.includes(ticker.summary.n_win + " won") && html.includes(ticker.summary.n_loss + " lost") && html.includes(ticker.summary.n_push + " push"), "dated edition");
+  assert.ok(html.includes(cal.clv_coverage_pct + " percent") || html.includes(cal.clv_coverage_pct + "%"), "CLV coverage");
+  assert.ok(html.includes("80"), "CLV bar");
+  assert.ok(/not printed yet/i.test(html), "hit rate withheld below bars");
+  assert.ok(!html.includes(String(cal.hit_rate_pct)), "hit rate figure must not print below bars");
+  assert.ok(!html.includes(String(cal.claimed_confidence_pct)), "claimed confidence figure must not print below bars");
+  assert.ok(!html.includes(EM) && !BANNED.test(html));
+});
+
+test("homepage links legal, claims, ledger and per-number evidence", () => {
+  const html = read(join(web, "index.html"));
+  for (const href of ["privacy.html", "terms.html", "refund.html", "responsible.html", "claims-policy.html", "ledger.html"]) {
+    assert.ok(html.includes('href="' + href + '"') || html.includes('href="' + href + "#"), "homepage missing link " + href);
+  }
+  for (const anchor of ["ledger.html#edition-2026-12-15", "ledger.html#scored-days", "ledger.html#decisive-picks", "claims-policy.html#evidence-index"]) {
+    assert.ok(html.includes(anchor), "homepage missing evidence link " + anchor);
+  }
+  assert.ok(existsSync(join(web, "tools/generate_public_pages.py")), "generator exists");
+});

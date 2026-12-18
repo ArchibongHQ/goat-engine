@@ -1,6 +1,6 @@
 # GOAT AI - Responsible Use Policy (shell)
 
-> **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
+> **Approved legal text, 18 December 2026. Bracketed items are completed from verified records before live money.**
 > Bracketed placeholders are completed from verified records before live money scale.
 > Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
@@ -35,7 +35,7 @@ Staff must not encourage excessive use, must honour exclusions, and must escalat
 
 ## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
 
-Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
+Status: approved 18 December 2026. Lawyer review comes before live money scale.
 
 - 18 or older only, declared before pay. No KYC at all. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username. Password sign-in and email verification codes are off.
 - Worldwide except blocked list. Do not use where betting analysis services are unlawful for you.

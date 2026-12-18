@@ -1,6 +1,6 @@
 # GOAT AI - Privacy Notice (shell)
 
-> **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
+> **Approved legal text, 18 December 2026. Bracketed items are completed from verified records before live money.**
 > Bracketed placeholders are completed from verified records before live money scale.
 > Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
@@ -47,7 +47,7 @@ Service is 18+ only; we do not knowingly collect children's data.
 
 ## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
 
-Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
+Status: approved 18 December 2026. Lawyer review comes before live money scale.
 
 - Retention: keep everything 2 years, then delete or anonymise, except records law requires longer.
 - Beta chats are logged and evaluated. See Terms, accepted before pay.
