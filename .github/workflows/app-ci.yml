@@ -1,6 +1,10 @@
 # GOAT AI app CI (P1-07). Code only: GitHub is never a release target.
 name: App CI
-# Manual only: Actions minutes exhausted, local gate is the merge road.
+# Manual dispatch, plus merge_group if a merge queue is ever enabled
+# in repository settings. No push, pull request or schedule trigger:
+# Actions minutes are exhausted, so a hosted run instant-fails until
+# the owner restores minutes or settings. The local gate
+# (docs/local-ci-gate.md) is the merge road until then.
 on:
   workflow_dispatch:
   merge_group:
@@ -40,4 +44,9 @@ jobs:
       - name: Typecheck gate
         run: npm run typecheck
       - name: Dependency audit (once lockfile lands)
-        run: if [ -f package-lock.json ]; then npm audit --audit-level=high; else echo 'no lockfile yet: zero dependencies'; fi
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --audit-level=high
+          else
+            echo 'no lockfile yet: zero dependencies'
+          fi
