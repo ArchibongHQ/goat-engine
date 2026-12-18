@@ -4,7 +4,7 @@
 // hash names are allowed. Hits report file and line only, never the code,
 // so the guard cannot leak what it bans. History is not rewritten here;
 // this stops the next leak, it does not clean old commits.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -44,23 +44,41 @@ const inScope = (root, file) => {
     || parts[0] === 'board-product' || parts.at(-1).startsWith('README');
 };
 
+// Every text surface a fixture can hide in, case-insensitive, plus an
+// extensionless README. A file outside this list in scope is not
+// silently passed over as clean; it simply is not a text fixture.
+const TEXT_EXT = /\.(js|mjs|cjs|json|md|txt|yml|yaml|ts|mts|tsx|jsx|html|csv|xml|css|svg|sh|py|toml)$/i;
+const isTextFile = (name) => name.startsWith('README') || TEXT_EXT.test(name);
+
 export function scanApp(root) {
   const hits = [];
+  let scanned = 0;
   const walk = (dir) => {
     for (const e of readdirSync(dir)) {
-      if (e === 'node_modules') continue;
+      if (e === 'node_modules' || e === '.git') continue;
       const p = join(dir, e);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(js|mjs|json|md|txt|yml|yaml|ts|tsx|jsx|html|csv|xml)$/.test(e) && inScope(root, p)) {
+      const st = lstatSync(p);
+      // A symlink can point outside the tree or loop back into it.
+      // Refuse it outright instead of following or skipping it.
+      if (st.isSymbolicLink()) throw new Error(`fixture-code-scan: refusing symlink ${relative(root, p)}`);
+      if (st.isDirectory()) walk(p);
+      else if (isTextFile(e) && inScope(root, p)) {
+        scanned += 1;
         for (const h of findBookingCodes(readFileSync(p, 'utf8'))) hits.push({ file: p, line: h.line });
       }
     }
   };
   walk(root);
+  // Zero files judged is a broken or empty tree, never a clean one.
+  if (scanned === 0) throw new Error('fixture-code-scan: no in-scope files scanned, refusing to report clean');
   return hits;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length > 2) {
+    console.error('usage: node app/scripts/scan-fixture-codes.mjs');
+    process.exit(2);
+  }
   const root = new URL('..', import.meta.url).pathname;
   const hits = scanApp(root);
   for (const h of hits) console.error(`fixture-code-scan: ${relative(root, h.file)}:${h.line} real-looking booking code (value withheld)`);
