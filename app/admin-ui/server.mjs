@@ -432,6 +432,33 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   const realCodeHubItems = () => readCodeHubEntries().entries
     .filter((e) => e?.id && e?.code).map(codeHubItem).reverse();
+  // B39 join: real Challenge entries from the same shared store,
+  // with legs and decision history as detail. The queue status is
+  // the moderation state; settlement status stays in detail.
+  const challengeItem = (e) => ({
+    id: e.id, title: `${e.category} entry at ${e.totalOdds} odds`,
+    status: e.moderation === 'approved' ? 'approved'
+      : e.moderation === 'rejected' ? 'rejected' : 'pending',
+    source: 'challenge_entry', createdAt: e.submittedAt,
+    detail: {
+      userId: e.userId, tier: e.tier, practice: Boolean(e.practice),
+      category: e.category, totalOdds: e.totalOdds,
+      legs: (e.legs || []).map((l) => ({ ...l })),
+      submittedAt: e.submittedAt, periods: e.periods || null,
+      entryStatus: e.status, settledAt: e.settledAt ?? null,
+      moderationHistory: (e.moderationHistory || []).map((h) => ({ ...h })),
+    },
+  });
+  const readChallengeEntries = () => {
+    if (!supportStorePath) return { data: null, entries: [] };
+    const { data } = readSupportStore();
+    if (data.challengeEntries !== undefined && !Array.isArray(data.challengeEntries))
+      throw new SupportStoreCorrupt('challenge store shape is wrong');
+    data.challengeEntries = data.challengeEntries || [];
+    return { data, entries: data.challengeEntries };
+  };
+  const realChallengeItems = () => readChallengeEntries().entries
+    .filter((e) => e?.id && e?.category).map(challengeItem).reverse();
   // Resolve a queue id to a mutable item plus a persist step.
   // Placeholder items live in memory; real threads persist to the
   // shared store. Returns null after sending 404 or 503.
@@ -478,7 +505,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     payments: state.payments.length,
     boardRuns: state.boardRuns.length,
     openIncidents: state.incidents.filter((x) => x.status === 'open').length,
-    challengePending: state.challengeQueue.filter((x) => x.status === 'pending').length,
+    challengePending: (() => { try {
+      return [...state.challengeQueue, ...realChallengeItems()]
+        .filter((x) => x.status === 'pending').length;
+    } catch { return null; } })(),
     prizesPending: state.prizes.filter((x) => x.status === 'pending').length,
     codeHubPending: (() => { try {
       return [...state.codeHubQueue, ...realCodeHubItems()]
@@ -650,7 +680,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/challenge' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: emptyNote, queue: state.challengeQueue, prizes: state.prizes });
+        let real;
+        try { real = realChallengeItems(); }
+        catch { return fail(res, 503, 'challenge_store_corrupt'); }
+        return json(res, 200, {
+          ok: true, joined: Boolean(supportStorePath),
+          note: supportStorePath
+            ? 'Real Challenge entries from the public app store, with legs and decision history, plus any local placeholder items.'
+            : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real Challenge entries are not in this queue.',
+          queue: [...real, ...state.challengeQueue], prizes: state.prizes,
+        });
       }
       if (path === '/api/code-hub' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -997,16 +1036,25 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (seg[1] === area && seg[2] === verb && seg[3]) {
             const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
             if (!['approve', 'reject'].includes(body.decision)) return fail(res, 422, 'decision_must_be_approve_or_reject');
-            if (area === 'code-hub' && !find(listName, seg[3]) && supportStorePath) {
+            if (!find(listName, seg[3]) && supportStorePath) {
+              // Real entries (Code Hub B24, Challenge B39) live in
+              // the shared store. One decision only: a second is
+              // 409, and the first stays in history and audit.
+              const isChallenge = area === 'challenge';
               let store;
-              try { store = readCodeHubEntries(); }
-              catch { return fail(res, 503, 'code_hub_store_corrupt'); }
+              try { store = isChallenge ? readChallengeEntries() : readCodeHubEntries(); }
+              catch { return fail(res, 503, isChallenge ? 'challenge_store_corrupt' : 'code_hub_store_corrupt'); }
               const entry = store.entries.find((e) => e.id === seg[3]);
               if (!entry) return fail(res, 404, 'item_not_found');
-              const item = codeHubItem(entry);
+              const view = isChallenge ? challengeItem : codeHubItem;
+              const item = view(entry);
               if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });
               const at = now().toISOString();
-              if (body.decision === 'approve') {
+              if (isChallenge) {
+                // Settlement status is untouched; moderation alone
+                // decides queue state and leaderboard counting.
+                entry.moderation = body.decision === 'approve' ? 'approved' : 'rejected';
+              } else if (body.decision === 'approve') {
                 entry.status = 'visible'; entry.moderation = 'approved';
                 for (const r of entry.reports || []) r.active = false;
                 entry.activeReportCount = 0;
@@ -1018,7 +1066,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
                 { decision: body.decision, by: session.account.id, at, reason }];
               writeSupportStore(store.data);
               const auditEntry = audit(session, action, entry.id, reason, { decision: body.decision });
-              return json(res, 200, { ok: true, item: codeHubItem(entry), auditId: auditEntry.id });
+              return json(res, 200, { ok: true, item: view(entry), auditId: auditEntry.id });
             }
             const item = find(listName, seg[3]); if (!item) return fail(res, 404, 'item_not_found');
             if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });

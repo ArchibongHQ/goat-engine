@@ -207,8 +207,12 @@ const RENDER = {
         i.status === 'open' ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '']));
   },
   challenge(d) {
-    return seedBtn('challenge', 'Add local placeholder entry') + ' ' + seedBtn('prize', 'Add local placeholder prize') +
-      '<h3>Moderation queue</h3>' + table(['Entry', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i), esc(i.status),
+    return '<p class="sub">' + esc(d.note || '') + '</p>' + seedBtn('challenge', 'Add local placeholder entry') + ' ' + seedBtn('prize', 'Add local placeholder prize') +
+      '<h3>Moderation queue</h3>' + table(['Entry', 'Detail and history', 'Status', 'Actions'], d.queue.map((i) => [esc(i.title || i.id) + ph(i),
+        i.detail ? esc(i.detail.category) + ', ' + esc(i.detail.legs.length) + ' legs, ' + esc(i.detail.totalOdds) + ' odds, tier ' + esc(i.detail.tier)
+          + '<br><span class="sub">' + i.detail.legs.map((l) => esc(l.selection) + ' at ' + esc(l.odds)).join(', ')
+          + (i.detail.moderationHistory.length ? '<br>History: ' + i.detail.moderationHistory.map((h) => esc(h.decision || h.action) + ' by ' + esc(h.by) + (h.reason ? ': ' + esc(h.reason) : '')).join('; ') : '') + '</span>' : '',
+        esc(i.status),
         i.status === 'pending' ? '<button class="act" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="approve">Approve</button><button class="act danger" data-mod="challenge" data-id="' + esc(i.id) + '" data-decision="reject">Reject</button>' : ''])) +
       '<h3>Prize fulfilment</h3>' + table(['Prize', 'Status', 'Actions'], d.prizes.map((p) => [esc(p.title || p.id) + ph(p), esc(p.status),
         p.status === 'pending' ? '<button class="act" data-prize="' + esc(p.id) + '">Mark fulfilled</button>' : '']));

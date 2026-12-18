@@ -104,6 +104,11 @@ articles, macros, tags, tier routes and the rota shape.
   nothing.
 - Community announcements are read-only with replies disabled. Challenge
   prize fulfilment is blocked until the prize budget gate opens.
+- Challenge queue join (B39): with `GOAT_LOCAL_DB` set, real Challenge
+  entries from the public app store reach the moderation queue with legs
+  and decision history. One decision only, a second returns 409, and a
+  rejected entry stops counting on the public leaderboard. Without the
+  store the queue says it is not joined, and a corrupt store returns 503.
 - The public app carries no admin route, import or credential. A test
   scans it. Locally the admin server binds loopback only.
 - Queue rehearsal: operator and admin can add a clearly labelled local
