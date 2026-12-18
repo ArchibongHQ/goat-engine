@@ -203,5 +203,8 @@ paths = [
   # Deploy setup-local fail-closed proof (18 Dec 2026): new doc,
   # zero banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-SETUP-LOCAL-FAILCLOSED-PROOF-2026-12-18.md",
+  # Eval fail-closed proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/ops/EVAL-FAILCLOSED-PROOF-2026-12-18.md",
 ]
 exclude = []
