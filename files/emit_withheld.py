@@ -197,14 +197,27 @@ def _preflight_failure_items(run_dir, run_date):
             continue
         # Stale evidence guard (18 Dec 2026): a withheld record was
         # generated from a preflight log written the previous
-        # evening, naming drifts already fixed. A log whose WAT
-        # date is not the run date is history, never current gate
-        # evidence. Skip it and keep looking for a fresh log.
+        # evening, naming drifts already fixed. An undated log
+        # whose WAT date is not the run date is history, never
+        # current gate evidence. Skip it and keep looking.
+        # Exception, same day: the early pass runs at 22:00 WAT the
+        # night before, so a log named for the run date and written
+        # that evening is current evidence for tomorrow's run.
+        # Older than the night before stays stale, dated or not.
+        from datetime import date, timedelta
         from zoneinfo import ZoneInfo
         log_date = datetime.fromtimestamp(
             os.path.getmtime(path),
-            ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
-        if log_date != str(run_date):
+            ZoneInfo("Africa/Lagos")).date()
+        try:
+            run_day = date.fromisoformat(str(run_date))
+        except ValueError:
+            run_day = None
+        dated_for_run = name.endswith("_%s.log" % run_date)
+        fresh = log_date == run_day or (
+            dated_for_run and run_day is not None
+            and log_date == run_day - timedelta(days=1))
+        if not fresh:
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()

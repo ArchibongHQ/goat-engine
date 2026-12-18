@@ -286,6 +286,51 @@ class TestEmitWithheldPreflightOnly(unittest.TestCase):
         self.assertFalse(os.path.exists(
             os.path.join(d, "withheld_2026-12-18.json")))
 
+    def test_night_before_dated_early_log_emits(self):
+        # 18 Dec 2026 22:00 WAT early pass for run date 2026-12-19:
+        # the dated log is written the evening before the run date.
+        # The stale guard must accept it, or no WITHHELD page can be
+        # emitted for a night-before preflight stop.
+        d = tempfile.mkdtemp(prefix="emit_withheld_night_before_")
+        log = os.path.join(d, "early_preflight_2026-12-19.log")
+        with open(log, "w") as f:
+            f.write("[FAIL] (b) live/repo drift (manifest set)\n"
+                    "    - drifted: goat_merge.py differs\n"
+                    "PREFLIGHT: FAIL - 1 check(s) failed\n")
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        evening = datetime(2026, 12, 18, 22, 0,
+                           tzinfo=ZoneInfo("Africa/Lagos")).timestamp()
+        os.utime(log, (evening, evening))
+        rc = emit_withheld.main(
+            [d, "--run-date", "2026-12-19", "--ledger",
+             os.path.join(d, "ledger.json")])
+        self.assertEqual(rc, 0)
+        ev = json.load(open(os.path.join(d, "withheld_2026-12-19.json")))
+        self.assertEqual(ev["status"], "withheld")
+        self.assertEqual(ev["verdict_file"],
+                         "early_preflight_2026-12-19.log")
+
+    def test_dated_log_older_than_night_before_never_emits(self):
+        # A dated log written two evenings before the run date is
+        # genuinely stale, even though its name carries the run date.
+        d = tempfile.mkdtemp(prefix="emit_withheld_too_old_")
+        log = os.path.join(d, "early_preflight_2026-12-19.log")
+        with open(log, "w") as f:
+            f.write("[FAIL] (b) live/repo drift (manifest set)\n"
+                    "PREFLIGHT: FAIL - 1 check(s) failed\n")
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        old = datetime(2026, 12, 17, 22, 0,
+                       tzinfo=ZoneInfo("Africa/Lagos")).timestamp()
+        os.utime(log, (old, old))
+        rc = emit_withheld.main(
+            [d, "--run-date", "2026-12-19", "--ledger",
+             os.path.join(d, "ledger.json")])
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(d, "withheld_2026-12-19.json")))
+
     def test_preflight_pass_log_without_checklist_exits_2(self):
         d = tempfile.mkdtemp(prefix="emit_withheld_preflight_pass_")
         with open(os.path.join(
