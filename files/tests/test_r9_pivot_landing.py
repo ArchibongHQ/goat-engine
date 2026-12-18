@@ -94,3 +94,21 @@ def test_batch_pivot_audit_and_fallback_guards():
         src = open(os.path.join(FILES, name)).read()
         assert 'c["outcome"] == dom' not in src, name
         assert "PIVOT_FALLBACK_VALUE_FLOOR" in src, name
+
+
+def test_batch4_and_batch6_pivot_audit_guards():
+    # R15: same exact outcome bug R9 fixed in batch drivers 1 to 3.
+    # Batch 4 built ah_considered with an exact match, so it stayed
+    # empty for outcomes like "Home (-0.5)". Batch 6 built its whole
+    # dominant side AH pool that way, so no AH line could qualify
+    # and ah_considered stayed empty too. Both files are read as
+    # text only here, never imported or executed.
+    for name in ("analyse_batch4.py", "analyze_batch6.py"):
+        src = open(os.path.join(FILES, name)).read()
+        assert 'c["outcome"] == dom' not in src, name
+        assert "c['outcome'] == dom" not in src, name
+        assert "PIVOT_FALLBACK_VALUE_FLOOR" in src, name
+    src4 = open(os.path.join(FILES, "analyse_batch4.py")).read()
+    assert 'c["outcome"].startswith(dom)' in src4
+    src6 = open(os.path.join(FILES, "analyze_batch6.py")).read()
+    assert "c['outcome'].startswith(dom)" in src6
