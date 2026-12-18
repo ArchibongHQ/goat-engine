@@ -74,6 +74,13 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <textarea id="fanLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]'></textarea>
 <button onclick="fanOutTool()">Build my pack</button>
 <pre id="fanOut"></pre></div>
+<div class="card"><h3>What the margin costs</h3>
+<p><small>Give one market priced at listed bookmakers and see what each margin costs per 1,000 naira, cheapest first, with the method shown. Prices are as supplied by you. Nothing is fetched from a bookmaker and nothing is stored. 18+</small></p>
+<input id="marginGame" placeholder="Game, for example Arsenal v Chelsea">
+<input id="marginMarket" placeholder="Market, for example 1x2">
+<textarea id="marginQuotes" rows="3" placeholder='Quotes as JSON: [{"bookmaker":"SportyBet","outcomes":[{"selection":"Home","odds":2.1},{"selection":"Draw","odds":3.3},{"selection":"Away","odds":3.4}]}]'></textarea>
+<button onclick="marginTool()">Show the margin</button>
+<pre id="marginOut"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
 <textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
@@ -369,6 +376,10 @@ async function fanOutTool(){let legs;try{legs=JSON.parse($('fanLegs').value)}cat
 const r=await api('/api/slip/fan-out',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:$('fanTitle').value,bookmaker:$('fanBookmaker').value,code:$('fanCode').value,legs})});
 const b=r.body;
 $('fanOut').textContent=b.ok?['Pack for '+b.entryCount+' bookmakers, '+b.legCount+' legs at '+b.totalOdds+' total odds.',...b.entries.map(e=>e.bookmaker+': '+e.status+(e.code?' '+e.code:'')),'','Telegram text:',b.texts.telegram,'','WhatsApp text:',b.texts.whatsapp,'','X text:',b.texts.x,'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs and the source bookmaker name.')}
+async function marginTool(){let quotes;try{quotes=JSON.parse($('marginQuotes').value)}catch(e){$('marginOut').textContent='Quotes must be valid JSON';return}
+const r=await api('/api/research/margin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:$('marginGame').value,market:$('marginMarket').value,quotes})});
+const b=r.body;
+$('marginOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Every bookmaker must price the same selections, at a listed bookmaker name.')}
 async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
 if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}

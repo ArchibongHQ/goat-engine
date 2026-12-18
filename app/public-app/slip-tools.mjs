@@ -488,3 +488,137 @@ export function tipsterFanOut(input = {}) {
     texts: { telegram: telegramText, whatsapp: whatsappText, x: xText },
     label: FANOUT_LABEL };
 }
+
+// CP-26 research and margin transparency, on supplied prices. One
+// market, priced at listed bookmakers, comes back ranked by what
+// the margin costs per 1,000 naira, with the method and source
+// stated so the page can be published as a data story. Prices are
+// never fetched here, so every quote is labelled as supplied and
+// not verified. Nothing is stored and no bookmaker is called.
+// Text cleaning reuses the share card allowlist, the same as the
+// slip tools above, so account data cannot ride in free text.
+export const MARGIN_MAX_QUOTES = 9;
+export const MARGIN_MAX_OUTCOMES = 6;
+const MARGIN_LABEL = 'Prices as supplied, not verified here and '
+  + 'not fetched from the bookmaker. Margin is worked out from '
+  + 'the prices you gave, so a wrong price gives a wrong margin. '
+  + 'Check the live price before you place. '
+  + 'Analysis only. Picks can lose. 18+';
+const round4 = (n) => Math.round(n * 10000) / 10000;
+
+export function marginTransparency(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, reason: 'quotes_required' };
+  }
+  if (Object.keys(input).some((k) => !['game', 'market', 'quotes'].includes(k))) {
+    return { ok: false, reason: 'unknown_fields' };
+  }
+  const quotesIn = Array.isArray(input.quotes) ? input.quotes : [];
+  if (!quotesIn.length) return { ok: false, reason: 'quotes_required' };
+  if (quotesIn.length > MARGIN_MAX_QUOTES) {
+    return { ok: false, reason: 'too_many_quotes' };
+  }
+  const quotes = [];
+  const seenBooks = new Set();
+  let selectionSet = null;
+  for (const quote of quotesIn) {
+    if (!quote || typeof quote !== 'object' || Array.isArray(quote)) {
+      return { ok: false, reason: 'quotes_required' };
+    }
+    if (Object.keys(quote).some((k) => !['bookmaker', 'outcomes'].includes(k))) {
+      return { ok: false, reason: 'unknown_quote_fields' };
+    }
+    const bookmaker = typeof quote.bookmaker === 'string'
+      && FANOUT_BOOKMAKERS.find(
+        (name) => name.toLowerCase() === quote.bookmaker.trim().toLowerCase());
+    if (!bookmaker) {
+      return { ok: false, reason: 'unknown_bookmaker',
+        bookmaker: typeof quote.bookmaker === 'string'
+          ? quote.bookmaker.trim().slice(0, 40) : null,
+        listed: [...FANOUT_BOOKMAKERS] };
+    }
+    if (seenBooks.has(bookmaker)) {
+      return { ok: false, reason: 'duplicate_bookmaker', bookmaker };
+    }
+    seenBooks.add(bookmaker);
+    const outcomesIn = Array.isArray(quote.outcomes) ? quote.outcomes : [];
+    if (outcomesIn.length < 2) {
+      return { ok: false, reason: 'outcomes_required', bookmaker };
+    }
+    if (outcomesIn.length > MARGIN_MAX_OUTCOMES) {
+      return { ok: false, reason: 'too_many_outcomes', bookmaker };
+    }
+    for (const o of outcomesIn) {
+      if (!o || typeof o !== 'object' || Array.isArray(o)
+        || Object.keys(o).some((k) => !['selection', 'odds'].includes(k))) {
+        return { ok: false, reason: 'unknown_outcome_fields', bookmaker };
+      }
+    }
+    // Clean game, market, selection and odds through the share
+    // card allowlist, one leg per outcome.
+    const r = normalizeShareCard({ bookmaker, legs: outcomesIn.map((o) => ({
+      game: input.game, market: input.market,
+      selection: o.selection, odds: o.odds })) });
+    if (!r.ok) return { ok: false, reason: r.reason, bookmaker };
+    const outcomes = r.card.legs.map((leg) => ({
+      selection: leg.selection, odds: leg.odds }));
+    const names = outcomes.map((o) => o.selection.toLowerCase());
+    if (new Set(names).size !== names.length) {
+      return { ok: false, reason: 'duplicate_selection', bookmaker };
+    }
+    const sorted = [...names].sort().join('|');
+    if (selectionSet === null) selectionSet = sorted;
+    else if (sorted !== selectionSet) {
+      return { ok: false, reason: 'selections_mismatch', bookmaker,
+        note: 'Every bookmaker must price the same selections, '
+          + 'or the margins are not like for like.' };
+    }
+    const overround = outcomes.reduce((s, o) => s + 1 / o.odds, 0);
+    const costPer1000 = round2(1000 * (1 - 1 / overround));
+    quotes.push({ bookmaker,
+      game: r.card.legs[0].game, market: r.card.legs[0].market,
+      overround: round4(overround),
+      marginPercent: round2((overround - 1) * 100),
+      costPer1000, returnPer1000: round2(1000 - costPer1000),
+      outcomes: outcomes.map((o) => ({ ...o,
+        impliedProbability: round4(1 / o.odds),
+        fairProbability: round4((1 / o.odds) / overround),
+        fairOdds: round2(o.odds * overround) })) });
+  }
+  quotes.sort((a, b) => a.costPer1000 - b.costPer1000);
+  const cheapestCost = quotes[0].costPer1000;
+  for (const q of quotes) {
+    q.extraCostPer1000 = round2(q.costPer1000 - cheapestCost);
+  }
+  const { game, market } = quotes[0];
+  const lines = [
+    `${game} - ${market}: what the margin costs`,
+    ...quotes.map((q, i) => `${i + 1}. ${q.bookmaker}: margin `
+      + `${q.marginPercent.toFixed(2)}%, `
+      + (q.costPer1000 < 0
+        ? `pays back ₦${Math.abs(q.costPer1000).toFixed(2)} more than `
+          + 'the stake per ₦1,000 staked across the market, so check '
+          + 'the prices you supplied'
+        : `costs ₦${q.costPer1000.toFixed(2)} `
+          + 'per ₦1,000 staked across the market')
+      + `${q.extraCostPer1000 > 0
+        ? `, ₦${q.extraCostPer1000.toFixed(2)} more than ${quotes[0].bookmaker}`
+        : ', the cheapest here'}.`),
+    'Method: add 1 divided by the odds for every outcome. That '
+      + 'total is the overround. The share kept back on a balanced '
+      + 'book is 1 minus 1 divided by the overround, and that share '
+      + 'of ₦1,000 is the cost above. Fair odds take the margin out.',
+    'Source: prices as supplied by the reader, not fetched and '
+      + 'not verified here.',
+  ];
+  return { ok: true, game, market, quotes, quoteCount: quotes.length,
+    cheapest: quotes[0].bookmaker,
+    method: 'Overround is the sum of 1 divided by the odds for '
+      + 'every outcome. Cost per ₦1,000 is 1000 times 1 minus 1 '
+      + 'divided by the overround. Fair probability is the implied '
+      + 'probability divided by the overround, and fair odds are '
+      + 'the book price times the overround.',
+    source: 'Prices as supplied by the reader for one market at '
+      + 'listed bookmakers. Not fetched, not verified here.',
+    lines, label: MARGIN_LABEL };
+}
