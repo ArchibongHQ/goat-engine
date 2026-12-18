@@ -39,6 +39,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -65,6 +66,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -91,6 +93,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -117,6 +120,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -143,6 +147,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -169,6 +174,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -201,6 +207,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -230,6 +237,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "pool stays under 3 legs, or cumulative singles-equivalent profit below -3.5 units over the trial",
+    "kill_profit_units": -3.5,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 7,
     "status": "draft-pending-owner-approval"
@@ -262,6 +270,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "pool stays under 3 legs on most days, or cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -286,6 +295,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -310,6 +320,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -339,6 +350,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "pool stays under 3 legs on most days, or cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -363,6 +375,7 @@
    "trial": {
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "label honesty fails, or cumulative singles-equivalent profit below -14 units over the trial",
+    "kill_profit_units": -14.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
     "status": "draft-pending-owner-approval"
@@ -383,7 +396,15 @@
    "rank_key_legacy": "combined_score",
    "shadow": true,
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "pool stays under 3 legs, fails to book on most shipped days, legs mostly duplicate other slips, or cumulative singles-equivalent profit below -3.5 units over the trial",
+    "kill_profit_units": -3.5,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 7,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -399,7 +420,15 @@
    "rank_key_legacy": "combined_score",
    "shadow": true,
    "source": "top_n",
-   "tier": 6
+   "tier": 6,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -416,7 +445,15 @@
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "early_pass",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "kill_profit_units": -7.0,
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   }
  ],
  "global": {
