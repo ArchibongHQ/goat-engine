@@ -12,6 +12,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/board', 'public', 'App shell page (Daily Board)'],
   ['GET', '/.well-known/security.txt', 'public', 'RFC 9116 security contact (B35)'],
   ['GET', '/health', 'public', 'Liveness probe, no subscriber data'],
+  ['GET', '/.well-known/security.txt', 'public', 'Security contact, RFC 9116, placeholder until public deploy (Q101)'],
   ['GET', '/pricing', 'public', 'Pricing page from the same tier data as /api/tiers'],
   ['GET', '/explainer/accumulator-variance', 'public', 'Why long accumulators rarely land (page)'],
   ['GET', '/manifest.webmanifest', 'public', 'PWA manifest (Q86)'],
