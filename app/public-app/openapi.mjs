@@ -136,6 +136,13 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/live-scores/watches', 'user', 'List own tracking watches and alerts (CP-11)'],
   ['POST', '/api/live-scores/unwatch', 'user', 'Stop a tracking watch (CP-11)'],
   ['POST', '/api/live-scores/poll', 'user', 'Poll watches and raise new tracking alerts (CP-11)'],
+  ['GET', '/api/v1/capabilities', 'public', 'Public API capabilities catalog (CP-35)'],
+  ['GET', '/api/v1/bookmakers', 'public', 'Public API bookmakers catalog (CP-35)'],
+  ['GET', '/api/v1/openapi.json', 'public', 'Public API OpenAPI document (CP-35)'],
+  ['GET', '/api/v1/keys', 'user', 'List own API keys, prefixes only (CP-35)'],
+  ['POST', '/api/v1/keys', 'user', 'Mint an API key, secret shown once (CP-35)'],
+  ['DELETE', '/api/v1/keys', 'user', 'Revoke an own API key (CP-35)'],
+  ['POST', '/api/v1/convert', 'user', 'Convert supplied legs with an API key and idempotency key (CP-35)'],
 ].map(([method, path, auth, summary]) => Object.freeze({ method, path, auth, summary })));
 
 export function buildOpenApi() {
