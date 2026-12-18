@@ -6,6 +6,8 @@ verifies every line before live money or live personal data at scale.
 Entity name, registration number and privacy contact are bracketed
 until incorporation and counsel settle them.
 
+Operating entity: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft].
+
 Scope: the assistant, profiling by tier and usage, slip conversion,
 beta chat logging, and cross-border model providers.
 

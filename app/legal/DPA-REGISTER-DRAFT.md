@@ -6,6 +6,8 @@ verifies every line before live money or live personal data at scale.
 Entity name, registration number and privacy contact are bracketed
 until incorporation and counsel settle them.
 
+Operating entity: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft].
+
 One row per processor. Status stays draft or not signed until a real
 contract or accepted terms exist. Counsel verifies each row.
 

@@ -2,7 +2,7 @@
 
 > **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
 > Bracketed placeholders are completed from verified records before live money scale.
-> Provider: [COMPANY LEGAL NAME - CAC registration pending, proposed "Games Outcome AI Technologies"] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
+> Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
 
 ## 1. 18+ only
@@ -31,7 +31,7 @@ Chasing losses, betting money you cannot afford to lose, hiding betting from fam
 
 ## 7. Our duties
 
-Staff must not encourage excessive use, must honour exclusions, and must escalate welfare concerns. [DRAFT, lawyer later: staff-duty wording.] Provider [COMPANY LEGAL NAME], effective [DATE].
+Staff must not encourage excessive use, must honour exclusions, and must escalate welfare concerns. [DRAFT, lawyer later: staff-duty wording.] Provider [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft], effective [DATE].
 
 ## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
 

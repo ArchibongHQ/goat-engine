@@ -11,3 +11,17 @@ test('one tick box consent, social login enforced, checkout legal gate wired',()
  assert.ok(!/legalAccept"[^>]*checked/.test(html));
  assert.match(srv,/legal_acceptance_required/);
 });
+test('B29 one entity placeholder in every legal draft, no old provider name',()=>{
+ const names=['TERMS','PRIVACY','REFUND','RESPONSIBLE-USE','ROPA','DPIA','DPA-REGISTER','SUBPROCESSORS'];
+ const placeholder='[OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft]';
+ for(const n of names){
+  const text=read(`../../legal/${n}-DRAFT.md`);
+  assert.ok(text.includes(placeholder),n+' placeholder');
+  assert.ok(!text.includes('Games Outcome'),n+' old provider');
+  assert.ok(!/\[COMPANY LEGAL NAME|\[ENTITY NAME\]|\[CONTROLLER LEGAL NAME/.test(text),n+' stale placeholder');
+  assert.match(text,/draft/i,n+' draft');
+  assert.match(text,/no lawyer opinion/i,n+' lawyer gate');
+ }
+ const q111=read('../../qqueue/ux-eng-legal/docs/privacy-package.md');
+ assert.match(q111,/BUILT/); assert.ok(!/partial/i.test(q111));
+});

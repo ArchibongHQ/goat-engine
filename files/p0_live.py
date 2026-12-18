@@ -731,11 +731,22 @@ def bundle_commit(verdicts, date, run_dir):
     # append_commitment verifies the chain before extending it, is
     # idempotent on an identical re-run bundle, and records a changed
     # same-date bundle as superseding the prior commitment.
+    # B25/A58/Q10: sign with the Secure Vault key file when configured
+    # (signer_from_env fails closed on a broken key, and on a missing
+    # key when GOAT_BUNDLE_SIGNING=required), and always write the
+    # public receipt record next to the ledger. Unsigned receipts say
+    # unsigned_no_public_proof; they never claim signed proof.
+    signer, public_key, signing_status = ledger.signer_from_env(env)
     entry, written = ledger.append_commitment(
         path, bundle, committed_at=datetime.now(timezone.utc).isoformat(),
+        signer=signer,
         env=env, earliest_kickoff=min(kickoffs) if kickoffs else None)
+    receipt_path, receipt = ledger.write_receipt(run_dir, entry, public_key)
     return {"entry": entry, "written": written, "path": path,
-            "bundle_picks": len(bundle["picks"])}
+            "bundle_picks": len(bundle["picks"]),
+            "signing_status": signing_status,
+            "proof_status": receipt["proof_status"],
+            "receipt_path": receipt_path}
 
 
 def load_candidates(run_dir):
