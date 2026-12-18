@@ -9,7 +9,8 @@ the provider, and from nothing else.
 Run the tests from `app/`:
 
 ```bash
-node --test tests/payments-entitlement.test.mjs tests/payments-reviewer.test.mjs tests/payments-wiring.test.mjs tests/payments-persistence.test.mjs tests/payments-persistence-reviewer.test.mjs tests/payments-adversarial-reviewer.test.mjs
+node payments/proof-harness.mjs
+node --test tests/payments-proof-harness-b58.test.mjs tests/payments-entitlement.test.mjs tests/payments-reviewer.test.mjs tests/payments-wiring.test.mjs tests/payments-persistence.test.mjs tests/payments-persistence-reviewer.test.mjs tests/payments-adversarial-reviewer.test.mjs
 ```
 
 ## Tiers
@@ -37,12 +38,13 @@ one. A lower tier bought during a higher pass queues after it.
 | Q22 billing trust audit | `billingAudit` user-visible events, no secrets or card data stored | Profile billing card rendering, dashboard slice |
 | Q23 reference, webhook amount check, reconciliation poller | Unique references, exact kobo amount check, mismatch queue, `pollPending` for pending over 10 minutes | Paystack test-mode run with test keys, owner provides keys via Secure Vault |
 | Q24 no refunds credit only, chargeback, dunning automation, local | Admin credit adds pass days, dispute webhooks revoke pass and quota, terminal checkouts never resurrect, dunning reminders day 0, 1, 3, 5, 7 with no auto charge, underpaid crypto top-up record | Live money on a real rail; policy is decided, draft legal text, lawyer later |
-| Q25 second rail interface | `second-ngn` provider, same initialize and verify shape, fails closed until configured | Pre-qualify a rail, check gambling-adjacent stance, owner |
+| Q25 second rail interface | `second-ngn` provider, same initialize and verify shape, fails closed until configured | Flutterwave shape wired as second rail with verif-hash webhook and underpaid top up. Owner test mode confirmation, count 0 |
 | Q26 Bachs staged shape | Staged off by default, `BACHS_STAGED_ENABLED=1` plus written terms to enable, sha256 webhook, underpaid handling | Written Bachs webhook, minimums, coins, refund path, exposure caps, owner |
 | Q27 no KYC | No KYC gate at any amount on any rail. Social logins are enforced instead, and production refuses password register and login | None local |
 | Q33 revenue ops reconciliation | `reconciliationReport`: paid totals, pending, underpaid, refunded, disputed, mismatch count, orphan payments and entitlements | Daily run against provider settlement, accountant at incorporation |
 | Q37 pass edge cases and reset clock | Stack, upgrade conversion, queue, half-open expiry, one snapshot endpoint, 00:00 WAT reset, time-travel tests | None local; live proof with real passes |
 | Q58 webhook hardening and replay | Raw-body HMAC, constant-time compare, 5 minute timestamp window, event-id replay guard, paid-reference dedupe, redacted audit | Replay simulation with real provider fixtures in test mode |
+| B58 offline proof harness | `proof-harness.mjs`: fake signed Paystack and Flutterwave webhooks, replay and underpaid cases, zero network and zero initialize calls counted | Owner test mode confirmation with real test keys via Secure Vault. Live proof count stays 0 until then |
 | F Paystack, F Bachs, D23 pricing rails | Adapters test-mode ready behind config, mock provider end to end local, live keys refused | Test-mode end to end after name, owner |
 
 Admin grant and credit are a route contract only here: signed confirm
