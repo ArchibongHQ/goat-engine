@@ -11,7 +11,16 @@
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 MODE="${1:-pr}"
+case "$MODE" in
+  pr|nightly|full) ;;
+  *) echo "unknown mode: $MODE (pr|nightly)"; exit 2 ;;
+esac
 BASE="${BASE:-origin/main}"
+# Fail closed: an unresolvable BASE must stop the gate. Falling
+# back to an empty diff would let weaken-scan pass on nothing.
+if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+  echo "FAIL base ref does not resolve: $BASE"; exit 2
+fi
 HEAD_SHA="$(git rev-parse HEAD)"
 SHORT="$(git rev-parse --short HEAD)"
 PROOF=".qa/local-gate-proof-$SHORT.json"
@@ -23,7 +32,9 @@ STEPS=""
 
 # One gate at a time on this box; parallel suites cap at 2 workers.
 exec 9>".qa/local-gate.lock"
-if command -v flock >/dev/null 2>&1; then flock 9; fi
+# Fail closed: without flock the one-gate rule cannot be held.
+command -v flock >/dev/null 2>&1 || { echo "FAIL flock missing; gate cannot lock"; exit 2; }
+flock 9 || { echo "FAIL flock failed; gate cannot lock"; exit 2; }
 
 run() {
   name="$1"; shift
@@ -43,7 +54,9 @@ else
   STEPS="$STEPS clean-tree:pass"
 fi
 
-git diff "$BASE"...HEAD >"$LOGDIR/pr.diff" 2>/dev/null || git diff HEAD >"$LOGDIR/pr.diff"
+if ! git diff "$BASE"...HEAD >"$LOGDIR/pr.diff"; then
+  echo "FAIL diff against $BASE failed"; exit 2
+fi
 run weaken-scan python3 .qa/qa_enforcement.py weaken-scan \
   --diff-file "$LOGDIR/pr.diff" --message "${PR_BODY:-}"
 run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
@@ -68,12 +81,11 @@ case "$MODE" in
     run app-openapi sh -c 'cd app && npm run check:openapi'
     run app-bundle-scan sh -c 'cd app && npm run scan:bundle'
     ;;
-  *) echo "unknown mode: $MODE (pr|nightly)"; exit 2 ;;
 esac
 
 END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STATUS="pass"; [ "$FAIL" -ne 0 ] && STATUS="fail"
-python3 - "$PROOF" "$HEAD_SHA" "$MODE" "$STATUS" "$START" "$END" "$STEPS" <<'PY'
+if ! python3 - "$PROOF" "$HEAD_SHA" "$MODE" "$STATUS" "$START" "$END" "$STEPS" <<'PY'
 import json, sys
 path, head, mode, status, start, end, steps = sys.argv[1:8]
 proof = {"head": head, "mode": mode, "status": status,
@@ -84,5 +96,8 @@ proof = {"head": head, "mode": mode, "status": status,
 open(path, "w").write(json.dumps(proof, indent=2) + "\n")
 print(json.dumps(proof, indent=2))
 PY
+then
+  echo "FAIL proof write failed: $PROOF"; exit 2
+fi
 echo "proof: $PROOF status=$STATUS head=$HEAD_SHA"
 exit "$FAIL"
