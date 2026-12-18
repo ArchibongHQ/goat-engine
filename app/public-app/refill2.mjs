@@ -41,7 +41,7 @@ export const NEVER_LIST = Object.freeze({
     'Auto-renewing a pass without the user choosing to pay again.',
     'Padded slips, invented users, or unlabelled example testimonials.',
   ],
-  merchantDescription: 'A subscription service that analyses football fixtures and converts slip codes between bookmakers. It does not place bets, hold user funds, or earn bookmaker affiliate income.',
+  merchantDescription: 'A subscription service that analyses football fixtures and builds checked slips. Slip code conversion targets are in local testing only, with 0 live routes proven. It does not place bets, hold user funds, or earn bookmaker affiliate income.',
 });
 
 // Promise 20 ref 77. Read-only announcements first. No posting, no

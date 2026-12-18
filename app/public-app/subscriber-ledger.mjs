@@ -10,6 +10,15 @@ import { randomBytes } from 'node:crypto';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const RESULTS = ['won', 'lost', 'void'];
+// Bounds (B19): the store is one local file the app reloads, so
+// cap what one account can add. A replay of a stored entry is
+// not a new slot. An idempotency key past the limit is refused
+// whole, never cut down into a different key that could replay
+// the wrong entry.
+const MAX_ENTRIES_PER_USER = 1000;
+const MAX_MESSAGES_PER_THREAD = 200;
+const MAX_IDEMPOTENCY_KEY = 80;
+const MAX_MESSAGE = 1000;
 
 export function bankrollSummary(entries) {
   const settled = entries.filter((e) => e.status !== 'open');
@@ -50,21 +59,28 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
         note: 'Your own record of codes you placed and how they settled. This ledger never holds money and never places a bet. 18+ only.' };
     },
     addBankroll(userId, body = {}) {
-      const code = String(body.code || '').trim().toUpperCase();
-      const bookmaker = String(body.bookmaker || '').trim();
+      const code = typeof body.code === 'string'
+        ? body.code.trim().toUpperCase() : '';
+      const bookmaker = typeof body.bookmaker === 'string'
+        ? body.bookmaker.trim() : '';
       const stake = Number(body.stakeNaira);
       const odds = Number(body.combinedOdds);
       if (!/^[A-Z0-9-]{3,32}$/.test(code)) return { ok: false, reason: 'invalid_code' };
       if (!bookmaker || bookmaker.length > 40) return { ok: false, reason: 'invalid_bookmaker' };
-      if (!Number.isFinite(stake) || stake <= 0 || stake > 10000000)
+      if (!Number.isFinite(stake) || round2(stake) <= 0 || stake > 10000000)
         return { ok: false, reason: 'invalid_stake' };
       if (!Number.isFinite(odds) || odds <= 1 || odds > 10000)
         return { ok: false, reason: 'invalid_odds' };
-      const key = body.idempotencyKey ? String(body.idempotencyKey).slice(0, 80) : null;
+      const key = body.idempotencyKey ?? null;
+      if (key !== null && (typeof key !== 'string' || !key
+        || key.length > MAX_IDEMPOTENCY_KEY))
+        return { ok: false, reason: 'invalid_idempotency_key' };
       if (key) {
         const prior = entriesFor(userId).find((e) => e.idempotencyKey === key);
         if (prior) return { ok: true, entry: view(prior), replay: true };
       }
+      if (entriesFor(userId).length >= MAX_ENTRIES_PER_USER)
+        return { ok: false, reason: 'too_many_entries' };
       const entry = { id: `bank-${randomBytes(6).toString('hex')}`, userId, code,
         bookmaker, stakeNaira: round2(stake), combinedOdds: odds,
         potentialReturnNaira: round2(stake * odds), status: 'open',
@@ -130,8 +146,12 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
       const thread = threadsFor(userId)
         .find((t) => t.reference === String(body.reference || '').trim().toUpperCase());
       if (!thread) return { ok: false, reason: 'thread_not_found' };
-      const text = String(body.message || '').trim().slice(0, 1000);
+      const text = typeof body.message === 'string' ? body.message.trim() : '';
       if (!text) return { ok: false, reason: 'message_required' };
+      if (text.length > MAX_MESSAGE)
+        return { ok: false, reason: 'message_too_long' };
+      if ((thread.messages || []).length >= MAX_MESSAGES_PER_THREAD)
+        return { ok: false, reason: 'too_many_messages' };
       const at = new Date(now()).toISOString();
       thread.messages = thread.messages || [];
       thread.messages.push({ from: 'user', text, at });

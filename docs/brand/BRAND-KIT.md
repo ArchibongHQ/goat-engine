@@ -54,5 +54,4 @@ odds, banker, fixed match, risk free, 100% win, cannot lose,
 guaranteed win, sure win, free money, profit guaranteed, no risk,
 insider tip, vip tip. Enforced by `scanCopy` in
 `app/qqueue/ux-eng-legal/src/brand.mjs`. The word profit is never a
-claim, at any sample size (claims policy). Conversion wording stays
-8 bookies plus Betway by link until more routes pass pair fixtures.
+claim, at any sample size (claims policy). Conversion wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven. That wording stays until more routes pass pair fixtures.

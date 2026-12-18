@@ -155,7 +155,7 @@ test('live scores: honest AI search shape, unverifiable rows drop, stale labelle
   assert.equal(out.scores[1].stale, true);
 });
 
-test('conversion fan-out: per-direction outcomes, Betway link only, code never minted', async () => {
+test('conversion fan-out: per-direction outcomes, Betway refused, code never minted', async () => {
   const free = await register();
   const denied = await call('/api/convert/fan-out', { method: 'POST', token: free,
     body: { legs: [{ fixtureId: 'f1', market: '1x2', selection: 'home' }] } });
@@ -169,9 +169,10 @@ test('conversion fan-out: per-direction outcomes, Betway link only, code never m
   assert.equal(r.body.code, null);
   assert.equal(r.body.quotaCharged, 1);
   assert.equal(r.body.directions.length, 8);
-  assert.equal(r.body.directions.find((d) => d.targetBookmaker === 'Betway').status, 'link-only');
+  assert.equal(r.body.directions.find((d) => d.targetBookmaker === 'Betway').status, 'refused');
   assert.ok(r.body.directions.every((d) => d.code === null));
-  assert.match(r.body.label, /8 bookies plus Betway by link/);
+  assert.match(r.body.label, /SportyBet is the source/);
+  assert.match(r.body.label, /0 live routes are proven/);
   const unknown = await call('/api/convert/fan-out', { method: 'POST', token,
     body: { targetBookmakers: ['NopeBet'],
       legs: [{ fixtureId: 'f1', market: '1x2', selection: 'home' }] } });

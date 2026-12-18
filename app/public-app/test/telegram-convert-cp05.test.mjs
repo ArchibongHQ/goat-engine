@@ -1,6 +1,6 @@
 // CP-05 Telegram converter bot, 18 Dec 2026: /convert on the linked
 // dispatch. Same account quota as web, charged on any attempt, bad
-// input and link-only targets burn nothing, group replies keep the
+// input and refused targets burn nothing, group replies keep the
 // chat id, paused and excluded owners never reach conversion.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
