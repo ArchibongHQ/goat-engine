@@ -32,7 +32,9 @@ const checks = [
   // the published investor-example labelling. The same 8 example cards ship
   // with heading, disclosure and a per-card badge, replacing the unnamed
   // feature-card assertions at equal strength. No new testimonials added.
-  ['example testimonials labelled eight', html.includes('Example testimonials for investors.') && html.includes('Illustrative examples only, not real subscriber quotes.') && html.includes('data-testimonial-slot="filled"') && html.includes('Pause testimonials') && html.includes('>Example testimonial</span>') && !html.includes('id="voicesRow" hidden')],
+  // Test-change-reason: R17 removed string markup sinks from web-home,
+  // so the badge pin names the DOM creation call, same badge.
+  ['example testimonials labelled eight', html.includes('Example testimonials for investors.') && html.includes('Illustrative examples only, not real subscriber quotes.') && html.includes('data-testimonial-slot="filled"') && html.includes('Pause testimonials') && html.includes("el('span','voice-tier','Example testimonial')") && !html.includes('id="voicesRow" hidden')],
   ['example testimonial names eight', ['Adaeze O.','Tunde B.','Chiamaka N.','Funmi A.','Emeka I.','Halima S.','Segun O.','Ibrahim M.'].every(h => html.includes('","' + h + '","'))],
   ['betway tile visible name', html.includes('<b>Betway</b><small>Conversion refused, no link offered</small>')],
   ['scored record beside example testimonials', html.includes('36 won, 15 lost, 1 push') && html.includes('300 resolved picks per confidence bin') && !html.includes('71.3%') && !html.includes('-0.11%')], // ref214: aggregate and CLV figures withheld until policy bars pass
