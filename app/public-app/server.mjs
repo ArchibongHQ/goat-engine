@@ -51,6 +51,10 @@ export const PRICES = Object.freeze({
 });
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+// B35: RFC 9116 security contact. The file carries an honest
+// placeholder on example.invalid until the domain is bought and a
+// real mailbox exists; replace it before public deploy.
+const securityTxt = readFileSync(new URL('./.well-known/security.txt', import.meta.url), 'utf8');
 
 // Graceful stop for redeploy and rollback. Node is PID 1 in the
 // image, and PID 1 only receives signals it has a handler for, so
@@ -312,6 +316,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       // Refill2: PWA shell (Q86), community read-only (Promise 20),
       // never list (Q17), OpenAPI behind auth (Q109).
+      if (path === '/.well-known/security.txt' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(securityTxt); }
       if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
       if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
       if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
