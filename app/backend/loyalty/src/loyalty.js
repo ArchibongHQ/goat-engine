@@ -195,6 +195,25 @@ export class LoyaltyLedger {
     return [...this.#entries]; // entries themselves are frozen
   }
 
+  // Account delete (B46): own entries go. Remaining entries keep
+  // their points and balances; sequence and hash links are rebuilt
+  // over what is left so verifyChain still proves the rest.
+  eraseUser(userId) {
+    const kept = this.#entries.filter((e) => e.userId !== userId);
+    const removed = this.#entries.length - kept.length;
+    if (!removed) return 0;
+    let prevHash = GENESIS_HASH;
+    this.#entries = kept.map((entry, i) => {
+      const { hash, ...rest } = entry;
+      const unsigned = { ...rest, seq: i + 1, prevHash };
+      const next = Object.freeze({ ...unsigned, hash: hashEntry(unsigned),
+        meta: Object.freeze({ ...entry.meta }) });
+      prevHash = next.hash;
+      return next;
+    });
+    return removed;
+  }
+
   snapshot() {
     return { entries: this.entries() };
   }

@@ -272,6 +272,14 @@ export function createChallengeStore({ now = () => new Date(), idGen, initial = 
       return entry ? clone(entry) : null;
     },
 
+    // Account delete (B46): own entries go, others stay.
+    deleteByUser(userId) {
+      let removed = 0;
+      for (const [id, entry] of entries)
+        if (entry.userId === userId) { entries.delete(id); removed += 1; }
+      return removed;
+    },
+
     list({ userId = null, status = null, category = null } = {}) {
       return [...entries.values()]
         .filter((e) => (userId == null || e.userId === userId)
