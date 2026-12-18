@@ -37,6 +37,6 @@ Staff must not encourage excessive use, must honour exclusions, and must escalat
 
 Status: DRAFT. No lawyer opinion exists yet. Lawyer review comes before live money scale.
 
-- 18 or older only, declared before pay. No KYC at all. Social logins are enforced.
+- 18 or older only, declared before pay. No KYC at all. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username. Password sign-in and email verification codes are off.
 - Worldwide except blocked list. Do not use where betting analysis services are unlawful for you.
 - No guaranteed winnings. Pause and self-exclusion stay available.

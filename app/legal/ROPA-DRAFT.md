@@ -12,7 +12,7 @@ to confirm NDPA thresholds, audit duties and whether a DPO is required.
 
 | Activity | Purpose | Data | Lawful basis (draft) | Retention | Recipients |
 |---|---|---|---|---|---|
-| Account and sign-in | Give access to a pass | Name, email, social login id, tier | Contract | 2 years, then delete or anonymise | Auth vendor |
+| Account and sign-in | Give access to a pass | Name, email, phone or username where used, sign-in provider id, tier | Contract | 2 years, then delete or anonymise | Auth vendor |
 | Subscription and payment | Sell and honour a pass | Payment reference, amount, tier, dates. No card details on our servers | Contract, legal duty for records | 2 years, longer where tax law requires | Payment providers |
 | Daily board delivery | Send the board the pass covers | Tier, delivery channel id | Contract | 2 years | Messaging vendors |
 | Slip code conversion | Convert a code between bookmakers | Code text, bookmaker pair, legs matched or dropped | Contract | 2 years | Conversion routes, no bookmaker credentials |
@@ -22,8 +22,9 @@ to confirm NDPA thresholds, audit duties and whether a DPO is required.
 | Security and abuse control | Stop fraud and abuse | Logs, rate counts, device signals | Legitimate interest | 2 years | Error and analytics vendors, consent gated where required |
 | Public scored record | Publish dated results | Pick, market, odds, confidence, result. No user data | Legitimate interest | Kept as the public record | Public |
 
-No KYC at all. We do not collect identity documents. Social logins are
-enforced for account access. Service is 18+ only. One tick box covers
+No KYC at all. We do not collect identity documents. Sign-in is
+through Clerk with Google, Apple, Facebook, X, phone or username.
+Password sign-in and email verification codes are off. Service is 18+ only. One tick box covers
 18 or older, Terms and Privacy. Nothing is pre-ticked. Rights requests
 (access, correction, export, deletion, objection) target one month,
 counsel to confirm the NDPA deadline. Breach wording and the 72-hour

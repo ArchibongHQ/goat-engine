@@ -57,15 +57,16 @@ the owner, or a browser task acting for the owner:
    publishable key in `src/clerk-session.js`. The publishable key is
    public by design. The secret key stays in the vault.
 2. Social sign-in: Dashboard, SSO connections (older label: User &
-   Authentication, Social Connections). Add Google and Apple, each
-   enabled for sign-up and sign-in. A development instance uses Clerk
-   shared credentials, so no Google or Apple developer keys are needed
-   yet. Production needs custom credentials for both.
-3. Password and email code off: Dashboard, User & Authentication,
-   Email, phone, username. Turn off password sign-in and email
-   verification code sign-in, so social login is the only route,
-   matching the enforced social login rule in the public app. Keep
-   email address collection on, because social accounts supply it.
+   Authentication, Social Connections). Add Google, Apple, Facebook
+   and X, each enabled for sign-up and sign-in. A development
+   instance uses Clerk shared credentials, so no developer keys are
+   needed yet. Production needs custom credentials for each.
+3. Phone and username on, password and email code off (owner
+   decision 18 Dec 2026, superseding social-only): Dashboard, User &
+   Authentication, Email, phone, username. Keep phone number and
+   username sign-in on. Turn off password sign-in and email
+   verification code sign-in. Keep email address collection on,
+   because social accounts supply it. No KYC at all, unchanged.
 4. Session token claim: Dashboard, Sessions, Customize session token,
    Edit. Add `{"publicMetadata": "{{user.public_metadata}}"}` and
    save. This is not a named JWT template. The verifier reads the

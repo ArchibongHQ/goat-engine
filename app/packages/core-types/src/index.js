@@ -2,8 +2,9 @@
 // rule. Tier ids are ASCII slugs; display names with diacritics live
 // in UI copy. Legal calls decided 17 Dec 2026 live in
 // app/legal/policy.mjs: draft legal text, lawyer later, worldwide
-// except blocked list, no refunds credit only, no KYC at all with
-// social logins enforced, keep everything 2 years, any public data
+// except blocked list, no refunds credit only, no KYC at all, Clerk
+// sign-in (Google, Apple, Facebook, X, phone, username; password and
+// email codes off), keep everything 2 years, any public data
 // at operator risk, one tick box for all consent, beta chats logged
 // under Terms accepted before pay.
 export const TIERS = Object.freeze(['free-trial', 'jjc', 'obong-owo', 'odogwu']);

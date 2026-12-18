@@ -583,7 +583,7 @@ export const Q01_44 = Object.freeze({
   Q24: R("no refunds credit only decided, credit path and chargeback freeze tested locally", "live money on a real rail"),
   Q25: G("second rail pre-qualified in writing on gambling-adjacent stance, account opened"),
   Q26: G("name chosen, then Bachs written terms: webhook, minimums, coins, refund path"),
-  Q27: R("no KYC at all decided, social logins enforced, checkout at any amount tested", "no KYC at all; sanctions screening scope for the crypto rail before that rail opens, social login live on the deployed surface"),
+  Q27: R("no KYC at all decided, Clerk sign-in with phone and username allowed and password and email codes off, checkout at any amount tested", "no KYC at all; sanctions screening scope for the crypto rail before that rail opens, Clerk sign-in live on the deployed surface"),
   Q28: G("counsel and accountant verify TIN, VAT line and sequential receipt numbers"),
   Q29: G("domain from Q02, then SPF, DKIM and staged DMARC records on the sending subdomain"),
   Q30: G("domain from Q02, then real support, privacy and legal inboxes with SLA timers staffed"),
