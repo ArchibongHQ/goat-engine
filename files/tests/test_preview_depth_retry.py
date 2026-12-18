@@ -91,5 +91,68 @@ class PreviewDepthRetryTests(unittest.TestCase):
         self.assertEqual(out["retry_queue"], [])
 
 
+def exhausted_queries(base="A vs B preview"):
+    return [base] + [base + suffix for suffix in ps.QUERY_VARIANTS]
+
+
+class DepthExhaustedStampTests(unittest.TestCase):
+    """Line 46 proof path: exhaustion must survive the verdict stamp.
+
+    Before this fix apply_preview_records dropped depth_exhausted and
+    queries_tried, retry_queue never read exhaustion, and a fixture
+    with no further previews in existence could never clear retry
+    owed or let an-previews PASS.
+    """
+
+    def test_apply_stamps_exhaustion_and_queries_tried(self):
+        verdicts = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                     "thin_data": True, "raw_edge": 1.0,
+                     "combined_score": 90.0},
+                    {"eventId": "sr:match:2", "verdict": "NO BET"}]
+        ps.apply_preview_records(verdicts, [{
+            "eventId": "sr:match:1", "preview_status": "searched",
+            "previews_found": 2, "vetted_preview_count": 2,
+            "preview_note": "no further previews exist",
+            "depth_exhausted": True,
+            "queries_tried": exhausted_queries()}])
+        self.assertTrue(verdicts[0]["depth_exhausted"])
+        self.assertEqual(verdicts[0]["queries_tried"],
+                         exhausted_queries())
+        # Unmatched verdict: no exhaustion claim is invented.
+        self.assertFalse(verdicts[1]["depth_exhausted"])
+        self.assertEqual(verdicts[1]["queries_tried"], [])
+
+    def test_proven_exhausted_clears_retry_queue(self):
+        # Top, near-gate, thin-data and searched-zero all at once:
+        # proven exhaustion is the treatment, not a retry debt.
+        verdicts = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                     "thin_data": True, "raw_edge": 1.0,
+                     "combined_score": 90.0,
+                     "preview_status": "searched", "previews_found": 0,
+                     "depth_exhausted": True,
+                     "queries_tried": exhausted_queries()}]
+        self.assertEqual(ps.retry_queue(verdicts), [])
+
+    def test_unproven_exhaustion_claim_stays_queued(self):
+        # A bare flag with no variant queries tried proves nothing.
+        verdicts = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                     "thin_data": True, "raw_edge": 1.0,
+                     "combined_score": 90.0,
+                     "preview_status": "searched", "previews_found": 2,
+                     "depth_exhausted": True,
+                     "queries_tried": ["A vs B preview"]}]
+        self.assertEqual(len(ps.retry_queue(verdicts)), 1)
+
+    def test_exhaustion_without_searched_status_stays_queued(self):
+        verdicts = [{"eventId": "sr:match:1", "verdict": "SELECTION",
+                     "thin_data": True, "raw_edge": 1.0,
+                     "combined_score": 90.0,
+                     "preview_status": "not-attempted-credit",
+                     "previews_found": None,
+                     "depth_exhausted": True,
+                     "queries_tried": exhausted_queries()}]
+        self.assertEqual(len(ps.retry_queue(verdicts)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

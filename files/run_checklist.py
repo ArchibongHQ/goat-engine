@@ -2115,18 +2115,37 @@ def main():
         missing_prev = [x for x in vs if x.get("previews_found") is None]
         top = sorted([x for x in vs if x.get("verdict") == "SELECTION"],
                      key=lambda x: _num(x.get("combined_score")), reverse=True)[:20]
-        top_thin = [x for x in top if _num(x.get("previews_found")) < 10]
+        # Line 46: proven depth exhaustion is the treatment when
+        # no further previews exist, so an exhausted row below 10
+        # (or at zero) is treated, never a WARN on its own. The
+        # proof test is preview_search.depth_exhausted_proven, the
+        # same one retry_queue uses, so the two cannot drift.
+        try:
+            import preview_search as _ps_depth
+            _exhausted = _ps_depth.depth_exhausted_proven
+        except Exception:
+            def _exhausted(x):
+                return False
+        exhausted = [x for x in vs if _exhausted(x)]
+        top_thin = [x for x in top if _num(x.get("previews_found")) < 10
+                    and not _exhausted(x)]
         near_gate = [x for x in vs if x.get("verdict") == "SELECTION"
                      and abs(_num(x.get("raw_edge"))) <= 3]
-        near_thin = [x for x in near_gate if _num(x.get("previews_found")) < 10]
+        near_thin = [x for x in near_gate if _num(x.get("previews_found")) < 10
+                     and not _exhausted(x)]
         uncertain = [x for x in vs if x.get("verdict") == "SELECTION" and x.get("thin_data")]
-        unc_thin = [x for x in uncertain if _num(x.get("previews_found")) < 10]
+        unc_thin = [x for x in uncertain if _num(x.get("previews_found")) < 10
+                    and not _exhausted(x)]
         # Headline first (14 Dec audit): the subset counts understated
         # 92/107 fixtures with zero previews. Every fixture is owed at
         # least one preview search, so any zero is a WARN.
+        # Census counts stay true: an exhausted zero is still a
+        # zero in the headline, named in the exhausted count
+        # below. Only an untreated zero warns.
         zero_prev = [x for x in vs
                      if x.get("previews_found") is not None
                      and _num(x.get("previews_found")) == 0]
+        zero_untreated = [x for x in zero_prev if not _exhausted(x)]
         sel_vs = [x for x in vs if x.get("verdict") == "SELECTION"]
         zero_sel = [x for x in zero_prev
                     if x.get("verdict") == "SELECTION"]
@@ -2155,6 +2174,9 @@ def main():
                      f"{len(status_unknown)}/{len(vs)} (a zero there "
                      f"is not a proven searched absence); "
                      + retry_note
+                     + f"{len(exhausted)}/{len(vs)} depth-exhausted "
+                     f"(no further previews exist, counted as "
+                     f"treated); "
                      + f"denominator unique eventIds ({_dup_pv} "
                      f"duplicate verdict row(s) excluded); ")
         # Status unknown blocks PASS only where it hides whether a
@@ -2164,7 +2186,7 @@ def main():
                            if not _num(x.get("previews_found"))]
         if len(missing_prev) > len(vs) * 0.05 or status_blocking:
             set_("an-previews", "WARN", zero_note + f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
-        elif zero_prev or top_thin or near_thin or unc_thin:
+        elif zero_untreated or top_thin or near_thin or unc_thin:
             set_("an-previews", "WARN", zero_note +
                  f"{len(top_thin)} of the top 20, {len(near_thin)} of {len(near_gate)} near-gate "
                  f"(|edge| <= 3) and {len(unc_thin)} of {len(uncertain)} thin-data selections "
@@ -2172,7 +2194,8 @@ def main():
         else:
             set_("an-previews", "PASS", zero_note +
                  f"preview count recorded on {len(vs) - len(missing_prev)}/{len(vs)} verdicts; "
-                 f"top 20, near-gate and thin-data selections all >=10")
+                 f"top 20, near-gate and thin-data selections all "
+                 f">=10 or depth-exhausted")
         vs = _raw_vs
 
         # D-20 (10 Dec 2026): 95% scored-share floor. Non-blocking by
