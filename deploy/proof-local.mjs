@@ -11,6 +11,7 @@
 // exits non-zero on the first failure.
 // Usage: node deploy/proof-local.mjs
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -24,37 +25,66 @@ const paymentsPath = join(dir, 'payments.json');
 const backupDb = join(dir, 'backup-db.json');
 const backupPayments = join(dir, 'backup-payments.json');
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
-const port = 18788;
+// A fixed port lets a stranger already listening there answer the
+// health poll while the proof child dies on EADDRINUSE, and the
+// proof then registers and checks out against the stranger. Take a
+// free port per run instead, and still refuse a dead child below.
+const port = await new Promise((resolve, reject) => {
+  const probe = createServer();
+  probe.once('error', reject);
+  probe.listen(0, '127.0.0.1', () => {
+    const free = probe.address().port;
+    probe.close(() => resolve(free));
+  });
+});
 const base = `http://127.0.0.1:${port}`;
 const email = `proof-${Date.now()}@example.com`;
 const password = 'proof-password-123';
 
+// Allowlist, never denylist: the caller shell may hold live vendor
+// keys, the live-vendor flag, a production mode or real board and
+// runs paths. None of that may reach a proof boot. PATH only, plus
+// the staging shape and temp state paths the proof itself sets.
+const proofEnv = (db, payments) => ({
+  PATH: process.env.PATH,
+  HOST: '127.0.0.1', PORT: String(port),
+  GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
+  GOAT_PAYMENTS_STORE_PATH: payments,
+  GOAT_BOARD_DIR: join(dir, 'board'),
+  GOAT_RUNS_DIR: join(dir, 'runs'),
+});
+
 const step = (name, ok, detail = '') => {
   console.log(JSON.stringify({ step: name, ok, detail }));
-  if (!ok) process.exitCode = 1;
+  if (!ok) throw new Error(`proof step failed: ${name}`);
   return ok;
 };
 
 async function boot(db, payments = paymentsPath) {
   const child = spawn('node', ['app/public-app/server.mjs'], {
     cwd: root,
-    env: {
-      // Staging refuses local-only names, so the proof boots with a
-      // clean staging shape instead of inheriting the caller shell.
-      ...Object.fromEntries(Object.entries(process.env).filter(([k]) =>
-        !/^(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_|PAYSTACK_HELPER_PATH|CHROME|CHROME_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET|GOAT_ALLOW_SIMULATE)$/.test(k))),
-      HOST: '127.0.0.1', PORT: String(port),
-      GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
-      GOAT_PAYMENTS_STORE_PATH: payments,
-    },
+    env: proofEnv(db, payments),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let err = '';
+  let exited = null;
   child.stderr.on('data', (d) => { err += d; });
+  child.on('exit', (code) => { exited = code; });
   for (let i = 0; i < 50; i++) {
+    if (exited !== null) break;
     try {
-      const r = await fetch(`${base}/health`);
-      if (r.ok) return { child, health: await r.json(), headers: r.headers };
+      const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) });
+      if (r.ok) {
+        const health = await r.json();
+        // Health from a process that is not our child proves
+        // nothing. Give a dying child a beat to report its exit,
+        // then require it alive and in staging mode.
+        await new Promise((res) => setTimeout(res, 250));
+        if (exited === null && health.envMode === 'staging') {
+          return { child, health, headers: r.headers };
+        }
+        break;
+      }
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -66,13 +96,7 @@ async function boot(db, payments = paymentsPath) {
 async function bootRefused(db, payments) {
   const child = spawn('node', ['app/public-app/server.mjs'], {
     cwd: root,
-    env: {
-      ...Object.fromEntries(Object.entries(process.env).filter(([k]) =>
-        !/^(GOAT_LOCAL_WEBHOOK_SECRET|GOAT_LOCAL_CONFIRM_SECRET|GOAT_TEST_|PAYSTACK_HELPER_PATH|CHROME|CHROME_PATH|LEDGER_KEY|PROMISES_CONFIRM_SECRET|GOAT_ALLOW_SIMULATE)$/.test(k))),
-      HOST: '127.0.0.1', PORT: String(port),
-      GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
-      GOAT_PAYMENTS_STORE_PATH: payments,
-    },
+    env: proofEnv(db, payments),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let err = '';
@@ -100,6 +124,8 @@ async function stopGracefully(child) {
 const call = async (path, { method = 'GET', body, token } = {}) => {
   const r = await fetch(base + path, {
     method,
+    // A hung app must fail the proof, not hang it.
+    signal: AbortSignal.timeout(10000),
     headers: {
       'content-type': 'application/json',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -214,8 +240,11 @@ try {
   step('graceful stop after rollback', stop3.code === 0 && stop3.signal === null,
     `exit=${stop3.code} ms=${stop3.ms}`);
   child = null;
+} catch (e) {
+  process.exitCode = 1;
+  console.log(JSON.stringify({ step: 'proof aborted', ok: false, detail: String(e?.message || e) }));
 } finally {
   if (child) child.kill();
   rmSync(dir, { recursive: true, force: true });
 }
-console.log(JSON.stringify({ done: true, exitCode: process.exitCode || 0 }));
+console.log(JSON.stringify({ done: !process.exitCode, exitCode: process.exitCode || 0 }));

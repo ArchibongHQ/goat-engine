@@ -37,7 +37,12 @@ waits for entity, counsel sign-off and Paystack compliance.
   onto fresh paths into a second boot, signs in on restored state,
   proves a torn copy is refused at boot, then rolls back to the
   previous good copy. Every stop in the proof is SIGTERM and must
-  exit 0.
+  exit 0. The proof boots with an allowlisted environment (PATH
+  plus its own staging shape and temp paths), so live vendor keys,
+  the live-vendor flag, a production mode or real board paths in
+  the caller shell never reach it. It takes a free port per run,
+  refuses health from a child that already exited, times out hung
+  calls and stops at the first failed step.
 - Graceful stop: node is PID 1 in the image, so the app installs
   its own SIGTERM and SIGINT handler. First signal closes the
   listener, answers new work 503 draining, lets in-flight requests
