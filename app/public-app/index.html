@@ -170,7 +170,7 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 
 <section id="rewards"><h2>Rewards</h2>
 <p><small>Points for participation only, never betting, stake size, odds size or losses.</small></p>
-<div class="card"><button onclick="earn()">Daily check-in</button><pre id="earnOut"></pre></div>
+<div class="card"><button onclick="earn()">Daily check-in</button> <button onclick="loadRewards()">My balance</button><pre id="earnOut">Sign in under Account first. Points are participation only, and no item redeems for cash, betting credit or an odds boost.</pre></div>
 <div class="grid" id="redeem"></div><div class="card"><h3>Streak ladder</h3><pre id="ladder"></pre></div></section>
 
 <section id="account"><h2>Account</h2>
@@ -216,13 +216,13 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <script>
 const $=id=>document.getElementById(id);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
-document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy);const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report)});
+document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy);const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report);const d=e.target.closest('[data-redeem]');if(d)redeemPoints(d.dataset.redeem)});
 const api=async(p,o)=>{const r=await fetch(p,o);return{status:r.status,body:await r.json()}};
 function route(){const h=(location.hash||'#home').slice(1);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h))}
 addEventListener('hashchange',route);route();
 (async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${esc(t.displayName)}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button onclick="location.hash='#account'">Subscribe</button></div>`).join('');
 const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${esc(x)}</option>`).join('');
-const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${esc(x.points)} points</p></div>`).join('');
+const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${esc(x.points)} points</p><button data-redeem="${esc(x.id)}">Redeem</button></div>`).join('');
 $('ladder').textContent=r.body.streakLadder.map(x=>x.days+' days: x'+x.multiplier).join('\n');loadCodes();})();
 async function submitChallenge(){let legs;try{legs=JSON.parse($('legs').value)}catch(e){$('challengeOut').textContent='Legs must be valid JSON';return}
 const r=await api('/api/challenge/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,tier:$('tier').value,legs})});
@@ -234,8 +234,12 @@ $('codeOut').textContent=JSON.stringify(r.body,null,2);loadCodes()}
 async function loadCodes(){const r=await api('/api/code-hub?search='+encodeURIComponent($('chSearch').value));
 $('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
 async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
-async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,action:'daily_checkin',idempotencyKey:$('user').value+'-'+new Date().toISOString().slice(0,10)})});
-$('earnOut').textContent=JSON.stringify(r.body,null,2)}
+async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:authHeaders(),body:JSON.stringify({action:'daily_checkin',idempotencyKey:'checkin-'+new Date().toISOString().slice(0,10)})});
+$('earnOut').textContent=JSON.stringify(r.body,null,2);if(r.status===201)loadRewards()}
+async function loadRewards(){const r=await api('/api/rewards/account',{headers:authHeaders()});
+$('earnOut').textContent=r.status===200?('Balance: '+r.body.availableBalance+' points. Streak: '+r.body.streak.days+' days. '+r.body.label):JSON.stringify(r.body,null,2)}
+async function redeemPoints(itemId){const r=await api('/api/rewards/redeem',{method:'POST',headers:authHeaders(),body:JSON.stringify({itemId,idempotencyKey:'redeem-'+itemId+'-'+Date.now()})});
+$('earnOut').textContent=r.body.ok?('Redeemed '+r.body.item.name+'. Balance: '+r.body.balanceAfter+' points. Fulfilment code: '+r.body.fulfilmentCode):JSON.stringify(r.body,null,2)}
 const explainerLink=s=>(s&&(s.combinedOdds>=10||s.lottery))?' <a href="/explainer/accumulator-variance">Why long accumulators rarely land</a>':'';
 let token=localStorage.getItem('goatToken')||'';
 const authHeaders=()=>({'content-type':'application/json',authorization:'Bearer '+token});
