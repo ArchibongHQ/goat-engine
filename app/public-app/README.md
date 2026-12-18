@@ -178,6 +178,16 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   No image reaches the server, no OCR runs here, nothing is stored
   and no code is minted. The home page card runs the tool. All
   five no-account slip tools sit in the guest rate bucket.
+- Tipster fan out (CP-23): `POST /api/slip/fan-out` takes one
+  supplied slip and returns a pack with a share card payload for
+  every listed bookmaker, plus ready to paste Telegram, WhatsApp
+  and X text, the X text inside one post. A target list can narrow
+  the pack; a bookmaker the product does not list refuses the
+  whole pack, so nothing drops in silence. No code is minted: the
+  supplied source code rides on its own bookmaker only, every
+  other entry says code not minted yet, and Betway stays by link.
+  Stateless, no account, nothing stored, no bookmaker call. The
+  home page card runs the tool, in the guest rate bucket.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus
