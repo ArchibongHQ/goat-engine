@@ -70,3 +70,52 @@ test("ack needs a name and the first ack stands", async () => {
   assert.equal(again.reason, "already_acked");
   assert.equal(d.list()[0].ackedBy, "operator");
 });
+
+// A14 ops refill, Q82 remainder: the https guard only ran on env wiring.
+// A dispatcher built with a channels map directly sent the secret URL
+// over plain http, a typo'd channel name delivered to nobody with no
+// failure named, and a bad timeout turned every send into send_failed.
+test("dispatcher wiring fails closed on bad channels, timeout and fields", async () => {
+  const ok = async () => ({ ok: true, status: 200 });
+  for (const channels of [
+    { telegram: "http://tg.example/hook?token=synthetic-secret" },
+    { telegrm: "https://tg.example/hook" },
+    { telegram: 123 },
+    null,
+    ["https://tg.example/hook"],
+  ]) {
+    assert.throws(
+      () => createAlertDispatcher({ channels, fetchImpl: ok }),
+      (e) => /channel/.test(e.message) && !e.message.includes("synthetic-secret"),
+    );
+  }
+  for (const timeoutMs of [NaN, -1, 0, Infinity, "5000"]) {
+    assert.throws(
+      () => createAlertDispatcher({ channels: {}, fetchImpl: ok, timeoutMs }),
+      /timeoutMs/,
+    );
+  }
+  assert.throws(() => channelsFromEnv(null), /env/);
+  assert.throws(
+    () => channelsFromEnv({ GOAT_ALERT_TELEGRAM_WEBHOOK: 123 }),
+    /GOAT_ALERT_TELEGRAM_WEBHOOK/,
+  );
+  assert.deepEqual(
+    channelsFromEnv({ GOAT_ALERT_DIGEST_WEBHOOK: "http://[::1]:9999/hook" }),
+    { "daily-digest": "http://[::1]:9999/hook" },
+  );
+  const d = createAlertDispatcher({ channels: {}, fetchImpl: ok });
+  await assert.rejects(d.dispatch({ severity: "sev-3", title: {}, runbook: "docs/RUNBOOKS.md" }), /title/);
+  await assert.rejects(d.dispatch({ severity: "sev-3", title: "t", runbook: "   " }), /runbook/);
+  await assert.rejects(
+    d.dispatch({ severity: "sev-3", title: "t", runbook: "docs/RUNBOOKS.md", detail: { a: 1 } }),
+    /detail/,
+  );
+  const r = await d.dispatch({ severity: "sev-3", title: "t", runbook: "docs/RUNBOOKS.md" });
+  assert.deepEqual(d.ack(r.id, { toString: () => "op" }), { acked: false, reason: "ack_by_required" });
+  // Returned rows are copies: a caller cannot forge delivery or an ack.
+  r.deliveredTo.push("phone");
+  d.list()[0].ackedBy = "forged";
+  assert.deepEqual(d.list()[0].deliveredTo, []);
+  assert.equal(d.list()[0].ackedBy, null);
+});
