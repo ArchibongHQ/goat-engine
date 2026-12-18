@@ -26,6 +26,7 @@ export class JobQueue {
     if (!Number.isFinite(visibilityTimeoutMs) || visibilityTimeoutMs <= 0) {
       throw new Error("visibilityTimeoutMs must be a finite number above 0");
     }
+    if (typeof now !== "function") throw new Error("now must be a function returning a finite time");
     this.maxAttempts = maxAttempts;
     this.baseBackoffMs = baseBackoffMs;
     this.visibilityTimeoutMs = visibilityTimeoutMs;
@@ -35,9 +36,20 @@ export class JobQueue {
     this.seq = 0;
   }
 
-  enqueue(type, payload, { idempotencyKey = null, runAt = null } = {}) {
-    if (!type) throw new Error("job type required");
+  enqueue(type, payload, options = {}) {
+    // Fail closed: a blank or non-string type, a falsy idempotency key
+    // that skips dedupe, or a broken clock used to queue work that no
+    // handler could run and no claim could ever reach.
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error("enqueue options must be an object");
+    }
+    const { idempotencyKey = null, runAt = null } = options;
+    if (typeof type !== "string" || !type.trim()) throw new Error("job type required");
+    if (idempotencyKey !== null && (typeof idempotencyKey !== "string" || !idempotencyKey.trim())) {
+      throw new Error("idempotencyKey must be a non-empty string");
+    }
     if (runAt !== null && !Number.isFinite(runAt)) throw new Error("runAt must be a finite time");
+    if (!Number.isFinite(this.now())) throw new Error("now must return a finite time");
     if (idempotencyKey && this.byKey.has(idempotencyKey)) {
       const existing = this.jobs.get(this.byKey.get(idempotencyKey));
       // A reused key for other work is a caller bug. Returning the first
@@ -62,6 +74,7 @@ export class JobQueue {
   // another worker, or dead-letters when that was the last attempt.
   claim() {
     const now = this.now();
+    if (!Number.isFinite(now)) throw new Error("now must return a finite time");
     for (const job of this.jobs.values()) {
       if (job.state !== "running" || job.claimedAt === null) continue;
       if (now - job.claimedAt < this.visibilityTimeoutMs) continue;
@@ -128,6 +141,18 @@ export class JobQueue {
 // Drain due jobs through a handler map. Unknown types dead-letter via fail.
 export async function drain(queue, handlers, { maxJobs = 100 } = {}) {
   if (!Number.isInteger(maxJobs) || maxJobs < 1) throw new Error("maxJobs must be a positive integer");
+  // Refuse a bad handler map up front. Looking it up inside the loop
+  // burned a real attempt on every due job before dead-lettering it.
+  if (!queue || typeof queue.claim !== "function" || typeof queue.complete !== "function"
+      || typeof queue.fail !== "function" || typeof queue.stats !== "function") {
+    throw new Error("queue must be a JobQueue");
+  }
+  if (!handlers || typeof handlers !== "object" || Array.isArray(handlers)) {
+    throw new Error("handlers must be an object of handler functions");
+  }
+  for (const [type, handler] of Object.entries(handlers)) {
+    if (typeof handler !== "function") throw new Error(`handler for ${type} must be a function`);
+  }
   let processed = 0;
   while (processed < maxJobs) {
     const job = queue.claim();

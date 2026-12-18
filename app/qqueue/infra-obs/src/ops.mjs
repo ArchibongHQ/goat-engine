@@ -20,20 +20,47 @@ export const R2_POLICY = {
 // objects: [{ key, sizeBytes, lastModifiedIso }]; referenced: Set of keys
 // the database still points at. Reports orphans and policy breaches.
 export function auditR2(objects, referenced, nowIso, policy = R2_POLICY) {
+  // Fail closed: an unreadable clock made every age NaN, so nothing
+  // ever expired and the audit read ok. A bad row lands in invalid
+  // instead of passing, and any breach list makes ok false.
+  if (!Array.isArray(objects)) throw new Error("objects must be an array");
+  if (!(referenced instanceof Set)) throw new Error("referenced must be a Set of keys");
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(nowMs)) throw new Error("now time unreadable");
+  if (!policy || !Array.isArray(policy.prefixes) || policy.prefixes.length === 0
+      || policy.prefixes.some((x) => typeof x !== "string" || !x)) {
+    throw new Error("policy prefixes must be non-empty strings");
+  }
+  for (const prefix of policy.prefixes) {
+    const days = policy.retentionDays?.[prefix];
+    if (!Number.isFinite(days) || days <= 0) throw new Error(`policy retention for ${prefix} must be a positive number`);
+  }
   const orphans = [];
   const expired = [];
   const badPrefix = [];
-  for (const obj of objects) {
-    const prefix = policy.prefixes.find((p) => obj.key.startsWith(p));
-    if (!prefix) { badPrefix.push(obj.key); continue; }
+  const invalid = [];
+  const seen = new Set();
+  let totalBytes = 0;
+  objects.forEach((obj, i) => {
+    const label = typeof obj?.key === "string" && obj.key ? obj.key : `object[${i}]`;
+    if (!obj || typeof obj !== "object" || typeof obj.key !== "string" || !obj.key
+        || seen.has(obj.key)
+        || !Number.isFinite(obj.sizeBytes) || obj.sizeBytes < 0) {
+      invalid.push(label);
+      return;
+    }
+    seen.add(obj.key);
+    const modifiedMs = Date.parse(obj.lastModifiedIso);
+    if (!Number.isFinite(modifiedMs) || modifiedMs > nowMs) { invalid.push(obj.key); return; }
+    totalBytes += obj.sizeBytes;
+    const prefix = policy.prefixes.find((x) => obj.key.startsWith(x));
+    if (!prefix) { badPrefix.push(obj.key); return; }
     if (!referenced.has(obj.key)) orphans.push(obj.key);
-    const ageDays = (Date.parse(nowIso) - Date.parse(obj.lastModifiedIso)) / 86400_000;
-    if (ageDays > policy.retentionDays[prefix]) expired.push(obj.key);
-  }
+    if ((nowMs - modifiedMs) / 86400_000 > policy.retentionDays[prefix]) expired.push(obj.key);
+  });
   return {
-    ok: badPrefix.length === 0,
-    orphans, expired, badPrefix,
-    totalBytes: objects.reduce((sum, o) => sum + (o.sizeBytes ?? 0), 0),
+    ok: orphans.length === 0 && expired.length === 0 && badPrefix.length === 0 && invalid.length === 0,
+    orphans, expired, badPrefix, invalid, totalBytes,
   };
 }
 
@@ -117,15 +144,32 @@ export const PERF_BUDGET = {
 };
 
 export function checkPerfBudget(measured, budget = PERF_BUDGET) {
+  // Fail closed: NaN compares false against every budget, so a broken
+  // measurement read as inside budget, and measuring nothing read ok.
+  if (!measured || typeof measured !== "object" || Array.isArray(measured)) {
+    throw new Error("measured must be an object of metric values");
+  }
   const breaches = [];
+  let seen = 0;
   for (const key of ["lcpMs", "inpMs", "cls", "jsBundleKbGzip", "apiP95Ms", "boardPageWeightKb", "chatP95Ms"]) {
-    if (measured[key] != null && measured[key] > budget[key]) {
-      breaches.push({ metric: key, measured: measured[key], budget: budget[key] });
+    if (!Number.isFinite(budget?.[key]) || budget[key] <= 0) throw new Error(`budget ${key} must be a positive number`);
+    if (measured[key] == null) continue;
+    if (!Number.isFinite(measured[key]) || measured[key] < 0) throw new Error(`measured ${key} must be a finite number, 0 or more`);
+    seen += 1;
+    if (measured[key] > budget[key]) breaches.push({ metric: key, measured: measured[key], budget: budget[key] });
+  }
+  const errorMax = budget?.loadTest?.errorRateMax;
+  if (!Number.isFinite(errorMax) || errorMax < 0 || errorMax > 1) throw new Error("budget loadErrorRate max must be from 0 to 1");
+  if (measured.loadErrorRate != null) {
+    if (!Number.isFinite(measured.loadErrorRate) || measured.loadErrorRate < 0 || measured.loadErrorRate > 1) {
+      throw new Error("measured loadErrorRate must be a finite number from 0 to 1");
+    }
+    seen += 1;
+    if (measured.loadErrorRate > errorMax) {
+      breaches.push({ metric: "loadErrorRate", measured: measured.loadErrorRate, budget: errorMax });
     }
   }
-  if (measured.loadErrorRate != null && measured.loadErrorRate > budget.loadTest.errorRateMax) {
-    breaches.push({ metric: "loadErrorRate", measured: measured.loadErrorRate, budget: budget.loadTest.errorRateMax });
-  }
+  if (seen === 0) throw new Error("measured holds no known metric; nothing was measured");
   return { ok: breaches.length === 0, breaches };
 }
 
@@ -141,10 +185,25 @@ export const VENDOR_EXIT = [
 ];
 
 export function checkVendorExit(vendors = VENDOR_EXIT) {
-  const incomplete = vendors
-    .filter((v) => !v.exportFormat || !v.exitSteps?.length)
-    .map((v) => v.vendor);
-  const untested = vendors.filter((v) => !v.exportTested).map((v) => v.vendor);
+  // Fail closed: an empty list read as a complete exit plan, an object
+  // export format passed as present, and the string "false" counted
+  // as a tested export.
+  if (!Array.isArray(vendors) || vendors.length === 0) throw new Error("vendors must be a non-empty array");
+  const incomplete = [];
+  const untested = [];
+  const seen = new Set();
+  vendors.forEach((v, i) => {
+    const name = typeof v?.vendor === "string" && v.vendor.trim() ? v.vendor.trim() : `vendor[${i}]`;
+    const bad = !v || typeof v !== "object"
+      || typeof v.vendor !== "string" || !v.vendor.trim() || seen.has(name)
+      || typeof v.exportFormat !== "string" || !v.exportFormat.trim()
+      || !Array.isArray(v.exitSteps) || v.exitSteps.length === 0
+      || v.exitSteps.some((step) => typeof step !== "string" || !step.trim())
+      || typeof v.exportTested !== "boolean";
+    seen.add(name);
+    if (bad) { incomplete.push(name); return; }
+    if (!v.exportTested) untested.push(name);
+  });
   return { ok: incomplete.length === 0, incomplete, untested };
 }
 

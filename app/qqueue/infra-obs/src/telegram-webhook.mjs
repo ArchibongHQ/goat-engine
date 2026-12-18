@@ -18,8 +18,12 @@ export const WEBHOOK_PLACEHOLDER = {
 
 // Q67 kill switch: stopping the bot must not stop the web, and the
 // reverse. State is injected; wiring to a real flag store is a later step.
-export function botGate({ killSwitchOn, webHealthy }) {
-  return { botAcceptsUpdates: !killSwitchOn, webAffected: false, webHealthy: Boolean(webHealthy) };
+export function botGate({ killSwitchOn, webHealthy } = {}) {
+  // Fail closed: an unknown gate state used to accept updates, because
+  // a missing killSwitchOn is falsy. Unknown means refuse, not accept.
+  if (typeof killSwitchOn !== "boolean") throw new Error("killSwitchOn must be true or false");
+  if (typeof webHealthy !== "boolean") throw new Error("webHealthy must be true or false");
+  return { botAcceptsUpdates: !killSwitchOn, webAffected: false, webHealthy };
 }
 
 // Fan-out plan with jitter so a broadcast spreads instead of bursting.
@@ -33,7 +37,9 @@ export function fanOutPlan(recipientCount, { perSecond = 25, jitterMs = 250, see
   if (!Number.isFinite(jitterMs) || jitterMs < 0) {
     throw new Error("jitterMs must be a finite number, 0 or more");
   }
-  if (!Number.isFinite(seed)) throw new Error("seed must be a finite number");
+  // A negative or fractional seed made the jitter negative, so sends
+  // landed before their slot and could burst past the rate limit.
+  if (!Number.isInteger(seed) || seed < 0) throw new Error("seed must be an integer, 0 or more");
   let s = seed;
   const rand = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
   return Array.from({ length: recipientCount }, (_, i) => ({
@@ -43,20 +49,25 @@ export function fanOutPlan(recipientCount, { perSecond = 25, jitterMs = 250, see
 }
 
 export function makeWebhookHandler({ queue, expectedSecret, seen = new Set(), maxSeen = 10000 }) {
-  if (!queue) throw new Error("queue required");
-  if (typeof expectedSecret !== "string" || !expectedSecret || expectedSecret === "PLACEHOLDER") {
+  if (!queue || typeof queue.enqueue !== "function") throw new Error("queue with enqueue required");
+  if (!(seen instanceof Set)) throw new Error("seen must be a Set of update ids");
+  if (typeof expectedSecret !== "string" || !expectedSecret.trim() || expectedSecret === "PLACEHOLDER") {
     throw new Error("webhook secret is a placeholder; set it via Secure Vault before enabling");
   }
   if (!Number.isInteger(maxSeen) || maxSeen < 1) {
     throw new Error("maxSeen must be a positive integer");
   }
-  return function handleWebhook({ headers = {}, body }) {
+  return function handleWebhook(input) {
+    const { headers = {}, body } = input && typeof input === "object" ? input : {};
+    const safeHeaders = headers && typeof headers === "object" && !Array.isArray(headers) ? headers : {};
     // Header names are case-insensitive; not every framework lowercases them.
-    const givenKey = Object.keys(headers ?? {}).find(
+    const givenKey = Object.keys(safeHeaders).find(
       (k) => k.toLowerCase() === WEBHOOK_PLACEHOLDER.secretHeader,
     );
-    const given = givenKey ? headers[givenKey] : undefined;
-    if (!given || !timingSafeEqual(String(given), expectedSecret)) {
+    const given = givenKey ? safeHeaders[givenKey] : undefined;
+    // Only the exact secret string matches. Coercing a numeric header
+    // value to text would let a non-string shape pass as the secret.
+    if (typeof given !== "string" || !given || !timingSafeEqual(given, expectedSecret)) {
       return { status: 401, action: "rejected-bad-secret" };
     }
     const updateId = body?.update_id;
