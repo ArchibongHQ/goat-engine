@@ -181,6 +181,55 @@ class TestRepair(unittest.TestCase):
         self.assertEqual(out2, out)
         self.assertEqual(stats2["downgraded"], 0)
 
+    def test_reaudit_repairs_odds_drift_and_market_mismatch(self):
+        calls = []
+
+        def fake_audit(verdict, enrichment=None):
+            calls.append((verdict["market"], enrichment))
+            return {"verdict": "SUPPORTED", "delta_pts": 0.2,
+                    "flags": [], "evidence": "fresh recompute"}
+
+        drift = bound_pick()
+        drift["odds"] = 1.31
+        mismatch = kasimpasa()
+        out, stats = rep.repair_verdicts(
+            {"verdicts": [drift, mismatch]},
+            reaudit_fn=fake_audit,
+            enrichment={drift["eventId"]: {"eventId": drift["eventId"]}})
+        self.assertEqual(stats["reaudited"], 2)
+        self.assertEqual(stats["stale"], 0)
+        for v in out["verdicts"]:
+            self.assertFalse(v["evidence_audit_stale"])
+            ea = v["goal_verifier"]["evidence_audit"]
+            self.assertEqual(ea["verdict"], "SUPPORTED")
+            self.assertEqual(ea["evidence_key"]["market"], v["market"])
+            self.assertEqual(ea["evidence_key"]["odds"], v["odds"])
+            self.assertIn("evidence_audit_superseded",
+                          v["goal_verifier"])
+        # Idempotent: bound rows are not re-audited again.
+        out2, stats2 = rep.repair_verdicts(
+            out, reaudit_fn=fake_audit)
+        self.assertEqual(stats2["reaudited"], 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out2, out)
+
+    def test_reaudit_failure_stays_stale_downgraded(self):
+        def boom(verdict, enrichment=None):
+            raise RuntimeError("no basis")
+
+        v = bound_pick()
+        v["odds"] = 1.31
+        out, stats = rep.repair_verdicts(
+            {"verdicts": [v]}, reaudit_fn=boom)
+        row = out["verdicts"][0]
+        self.assertEqual(stats["reaudited"], 0)
+        self.assertEqual(stats["reaudit_failed"], 1)
+        self.assertTrue(row["evidence_audit_stale"])
+        self.assertEqual(
+            row["goal_verifier"]["evidence_audit"]["verdict"],
+            "UNVERIFIABLE")
+        self.assertIn("reaudit_error", row["goal_verifier"])
+
     def test_repair_without_reference_unbound_downgrades(self):
         v = bound_pick()
         ea = v["goal_verifier"]["evidence_audit"]

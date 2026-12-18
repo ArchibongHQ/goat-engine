@@ -18,11 +18,19 @@ Repair, without changing any pick:
 - Stale or unbound SUPPORTED / WEAKLY_SUPPORTED reads
   UNVERIFIABLE (original kept under verdict_before_downgrade);
   NOT_SUPPORTED is kept. Gate labels follow the accepted label.
+- With --reaudit, a stale row is re-audited on the final pick
+  itself (odds refresh after verification left 32 of 54 rows
+  stale on odds alone on 18 Dec 2026, and 2 rows carried an
+  audit of a replaced market). The fresh audit is stamped with
+  the current market, outcome, specifier and odds; the old
+  audit is kept under evidence_audit_superseded. A re-audit
+  that fails leaves the row stale and downgraded, never fresh.
 - Idempotent: a second run changes nothing.
 
 Usage:
   python3 repair_evidence.py verdicts.json \
       [--reference swapped_verdicts_2026-12-18.json] \
+      [--reaudit --enrichment enrichment_v2.json] \
       [--out verdicts_repaired.json]
 Default output is stdout stats only; --out writes the repaired
 document. The input file is never edited in place.
@@ -43,15 +51,26 @@ def _rows(doc):
     return doc if isinstance(doc, list) else []
 
 
-def repair_verdicts(doc, reference_verdicts=None):
-    """Return (repaired deep copy, stats). Picks never change."""
+def _default_reaudit(verdict, enrichment=None):
+    from engine.goal_verifier_evidence import audit_pick
+    return audit_pick(verdict, enrichment)
+
+
+def repair_verdicts(doc, reference_verdicts=None, reaudit_fn=None,
+                    enrichment=None):
+    """Return (repaired deep copy, stats). Picks never change.
+
+    reaudit_fn(verdict, enrichment_record) re-audits a stale row
+    on its final pick. enrichment maps eventId to record.
+    """
     out = copy.deepcopy(doc)
     reference = {}
     for row in reference_verdicts or []:
         if isinstance(row, dict) and row.get("eventId"):
             reference[row["eventId"]] = row
     stats = {"selections": 0, "stale": 0, "unbound": 0,
-             "downgraded": 0, "bound": 0, "no_audit": 0}
+             "downgraded": 0, "bound": 0, "no_audit": 0,
+             "reaudited": 0, "reaudit_failed": 0}
     for v in _rows(out):
         if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
             continue
@@ -93,6 +112,27 @@ def repair_verdicts(doc, reference_verdicts=None):
                 else:
                     cg.stamp_evidence_audit(audit, ref)
         result = cg.apply_evidence_binding(v)
+        if result["stale"] and reaudit_fn is not None:
+            gv = v.setdefault("goal_verifier", {})
+            record = (enrichment or {}).get(v.get("eventId"))
+            try:
+                fresh = reaudit_fn(v, record)
+                if not isinstance(fresh, dict) or \
+                        not fresh.get("verdict"):
+                    raise ValueError("re-audit returned no verdict")
+            except Exception as exc:  # fail closed: stays stale
+                stats["reaudit_failed"] += 1
+                gv["reaudit_error"] = "%s: %s" % (
+                    type(exc).__name__, exc)
+            else:
+                old = gv.get("evidence_audit")
+                if isinstance(old, dict) and old:
+                    gv["evidence_audit_superseded"] = old
+                gv.pop("reaudit_error", None)
+                gv["evidence_audit"] = cg.stamp_evidence_audit(
+                    fresh, v)
+                stats["reaudited"] += 1
+                result = cg.apply_evidence_binding(v)
         if result["stale"]:
             stats["stale"] += 1
         else:
@@ -107,6 +147,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("verdicts")
     parser.add_argument("--reference")
+    parser.add_argument("--reaudit", action="store_true",
+                        help="re-audit stale rows on the final pick")
+    parser.add_argument("--enrichment",
+                        help="enrichment_v2.json for --reaudit")
     parser.add_argument("--out")
     args = parser.parse_args(argv)
     with open(args.verdicts, encoding="utf-8") as fh:
@@ -115,7 +159,19 @@ def main(argv=None):
     if args.reference:
         with open(args.reference, encoding="utf-8") as fh:
             reference = _rows(json.load(fh))
-    repaired, stats = repair_verdicts(doc, reference)
+    enrichment = None
+    if args.enrichment:
+        with open(args.enrichment, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if isinstance(raw, dict):
+            enrichment = raw
+        elif isinstance(raw, list):
+            enrichment = {r["eventId"]: r for r in raw
+                          if isinstance(r, dict) and r.get("eventId")}
+    repaired, stats = repair_verdicts(
+        doc, reference,
+        reaudit_fn=_default_reaudit if args.reaudit else None,
+        enrichment=enrichment)
     print(json.dumps(stats, sort_keys=True))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
