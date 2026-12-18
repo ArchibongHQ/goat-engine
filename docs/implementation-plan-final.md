@@ -17,7 +17,7 @@ Skip guardrails, never: CP-41 to CP-48. Each release checklist confirms absence.
 
 | ID | Priority | Requirement | Acceptance test | Status at fold-in |
 |---|---|---|---|---|
-| CP-31 | P0 | Adapter architecture per bookmaker | AT-CP-31: each bookmaker sits behind one adapter with load code, read slip, search events, book code and status methods, plus a capability flag table. Adding a bookmaker touches no core code. | conversion adapters exist in part, formal contract missing. |
+| CP-31 | P0 | Adapter architecture per bookmaker | AT-CP-31: each bookmaker sits behind one adapter with load code, read slip, search events, book code and status methods, plus a capability flag table. Adding a bookmaker touches no core code. | formal contract built locally 18 Dec 2026 in app/conversion/src/adapter.js: six methods with a boolean capability flag each, unavailable answers instead of invented codes, capability table per bookmaker, legacy adapters wrapped with honest flags, tests pass. Live adapters, terms checks and live proof owed. See docs/ADAPTER-CONTRACT-CP31-2026-12-18.md. |
 | CP-32 | P0 | Identity matching with exact market, specifier and outcome | AT-CP-32: ambiguous match drops with reason, never guesses, every drop logged with source and target names. | has the rule, needs test proof per pair. |
 | CP-33 | P0 | Test fixtures per bookmaker pair | AT-CP-33: saved real codes per pair replay in CI, converted counts and skipped reasons asserted, suite runs before merge. | partial, pair fixture pack missing. |
 | CP-34 | P0 | Credit metering with reserve and refund | AT-CP-34: failed target costs nothing, balance and charge shown on every result, charge order documented. | tier quotas exist, credit ledger for tools missing. |
