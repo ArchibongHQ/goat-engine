@@ -60,6 +60,67 @@ export function explainPick(f) {
 }
 const num = (v) => typeof v === 'number' && Number.isFinite(v) ? v : null;
 
+
+// CP-19: every fixture offered must be accounted for exactly once,
+// as a whole selection (market, odds, confidence, value, story) or a
+// No bet with a reason. Without the fixture universe, coverage is
+// not proven and this says so instead of claiming complete.
+export function boardCoverage(fixtures = [], expectedEventIds = null) {
+  const rows = Array.isArray(fixtures) ? fixtures : [];
+  const universeSupplied = Array.isArray(expectedEventIds);
+  const expected = universeSupplied
+    ? expectedEventIds.filter((id) => typeof id === 'string' && id).map((id) => id.slice(0, 64))
+    : [];
+  const problems = [];
+  const seen = new Map();
+  let selections = 0; let noBets = 0;
+  const add = (eventId, issue) => problems.push({ eventId: eventId ?? null, issue });
+  for (const f of rows) {
+    const id = typeof f?.eventId === 'string' && f.eventId ? f.eventId.slice(0, 64) : null;
+    if (!id) add(null, 'missing-event-id');
+    else seen.set(id, (seen.get(id) ?? 0) + 1);
+    if (f?.decision === 'selection') {
+      selections += 1;
+      if (!f.pick) add(id, 'selection-missing-pick');
+      if (!(typeof f.odds === 'number' && f.odds > 1)) add(id, 'selection-invalid-odds');
+      if (!(typeof f.confidencePct === 'number' && f.confidencePct > 0 && f.confidencePct <= 100)) {
+        add(id, 'selection-invalid-confidence');
+      }
+      if (typeof f.lbEv !== 'number' || !Number.isFinite(f.lbEv)) add(id, 'selection-missing-value');
+      if (!f.rationale) add(id, 'selection-missing-story');
+    } else if (f?.decision === 'no_bet') {
+      noBets += 1;
+      if (!f.rationale) add(id, 'no-bet-missing-reason');
+    } else add(id, 'unknown-decision');
+  }
+  const duplicateEventIds = [...seen].filter(([, n]) => n > 1).map(([id]) => id);
+  for (const id of duplicateEventIds) add(id, 'duplicate-event-id');
+  const expectedSet = new Set(expected);
+  if (expectedSet.size !== expected.length) add(null, 'duplicate-universe-id');
+  const missingEventIds = universeSupplied ? [...expectedSet].filter((id) => !seen.has(id)) : [];
+  const extraEventIds = universeSupplied ? [...seen.keys()].filter((id) => !expectedSet.has(id)) : [];
+  for (const id of missingEventIds) add(id, 'missing-from-board');
+  for (const id of extraEventIds) add(id, 'not-in-universe');
+  const complete = universeSupplied && problems.length === 0;
+  return {
+    status: complete ? 'complete' : universeSupplied ? 'incomplete' : 'universe-not-supplied',
+    complete, universeSupplied,
+    counts: { expected: expectedSet.size, accounted: seen.size, selections, noBets,
+      problems: problems.length },
+    missingEventIds: missingEventIds.slice(0, 100),
+    extraEventIds: extraEventIds.slice(0, 100),
+    duplicateEventIds: duplicateEventIds.slice(0, 100),
+    problems: problems.slice(0, 100),
+    truncated: problems.length > 100 || missingEventIds.length > 100
+      || extraEventIds.length > 100 || duplicateEventIds.length > 100,
+    note: complete
+      ? 'Every fixture in the supplied universe is accounted for once.'
+      : universeSupplied
+        ? 'Coverage is incomplete. Missing, extra and hollow rows are named above.'
+        : 'No fixture universe supplied, so every-fixture coverage is not proven.',
+  };
+}
+
 export function findBoardDir(env = process.env) {
   if (env.GOAT_BOARD_DIR) return env.GOAT_BOARD_DIR;
   const runs = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
@@ -82,10 +143,10 @@ function readJson(path) {
 
 export function loadBoard({ dir = findBoardDir() } = {}) {
   if (!dir || !existsSync(join(dir, 'codes.json'))) {
-    return { status: 'empty', reason: 'no_board_published', date: null, slips: [], fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+    return { status: 'empty', reason: 'no_board_published', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   }
   const codes = readJson(join(dir, 'codes.json'));
-  if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+  if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
   const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
@@ -153,6 +214,11 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source: 'local-run-folder',
     slips, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
+    coverage: boardCoverage(fixtures,
+      Array.isArray(verdictsDoc.fixture_universe_event_ids)
+        ? verdictsDoc.fixture_universe_event_ids
+        : Array.isArray(codes.fixture_universe_event_ids)
+          ? codes.fixture_universe_event_ids : null),
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
@@ -171,7 +237,7 @@ function dailyReport(board, tier, slips) {
   return {
     tier, date: board.date, access: preview ? 'preview' : 'full',
     sections: REPORT_SECTIONS[tier] ?? REPORT_SECTIONS['free-trial'],
-    counts: board.counts,
+    counts: board.counts, coverage: board.coverage ?? boardCoverage(board.fixtures || []),
     // Promise 14: all 13 categories listed. Preview rows are locked
     // names only, with no code, legs or odds to leak.
     categories: preview
@@ -207,6 +273,7 @@ export function boardForTier(board, tier = 'free-trial') {
   return {
     status: board.status, date: board.date, run: board.run, generatedAt: board.generatedAt,
     tier: 'free-trial', access: 'summary', counts: board.counts, note: board.note,
+    coverage: board.coverage ?? boardCoverage(board.fixtures || []),
     slips: [], earlyOvernight: null,
     fixtures: [],
     freeTrialPick: cleanPicks[0] || null,
