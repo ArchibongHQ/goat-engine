@@ -133,7 +133,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     webhookSecret: env.PAYSTACK_SECRET_KEY
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
-  const challenge = createChallengeStore({ now });
+  // B39 join: Challenge entries live in the shared local store, so
+  // they survive a restart and admin moderation decisions land here.
+  // Each use reloads the collection first, the same join Code Hub
+  // uses. Without a store path this stays in memory, as before.
+  const challenge = () => {
+    db.reloadCollection('challengeEntries');
+    return createChallengeStore({ now,
+      initial: db.data.challengeEntries || [],
+      onChange: (entries) => { db.data.challengeEntries = entries; db.save(); } });
+  };
   // Code Hub entries live in the shared local store, so they survive
   // a restart and admin moderation decisions land here. Each use
   // reloads the collection first, the same join the support queue
@@ -764,12 +773,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
-        const result = challenge.submit(a.body);
+        const result = challenge().submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }
       if (path === '/api/challenge/leaderboard') {
         const period = url.searchParams.get('period') || 'day';
-        return json(res, 200, challenge.leaderboard({ period, category: url.searchParams.get('category') || null }));
+        return json(res, 200, challenge().leaderboard({ period, category: url.searchParams.get('category') || null }));
       }
       if (path === '/api/code-hub/categories') return json(res, 200, { categories: CODE_CATEGORIES });
       if (path === '/api/code-hub' && req.method === 'GET') {

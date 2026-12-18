@@ -195,10 +195,19 @@ export function buildLeaderboard(entries) {
   return rows.map((row, i) => ({ rank: i + 1, ...row }));
 }
 
-export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
+export function createChallengeStore({ now = () => new Date(), idGen, initial = [], onChange } = {}) {
+  // B39 join: initial entries come from the shared local store and
+  // onChange writes the full list back, the same seam Code Hub uses,
+  // so entries survive a restart and admin moderation decisions land
+  // here. Without them the store stays in memory, as before.
   const entries = new Map();
-  let seq = 0;
+  for (const e of initial) if (e?.id) entries.set(e.id, clone(e));
+  let seq = [...entries.keys()].reduce((max, id) => {
+    const n = Number(String(id).replace(/^ch_/, ''));
+    return Number.isInteger(n) && n > max ? n : max;
+  }, 0);
   const nextId = idGen ?? (() => `ch_${++seq}`);
+  const persist = () => { if (onChange) onChange([...entries.values()].map(clone)); };
   const inPeriod = (e, period, key) => e.periods[period] === key;
   const select = ({ period = 'day', at = now(), category = null } = {}) => {
     if (!['day', 'week', 'month'].includes(period)) throw new TypeError(`invalid period "${period}"`);
@@ -206,7 +215,7 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
       throw new TypeError(`invalid category "${category}"`);
     const key = periodKeys(at)[period];
     return { key, list: [...entries.values()]
-      .filter((e) => !e.practice && inPeriod(e, period, key) && (category == null || e.category === category)) };
+      .filter((e) => !e.practice && e.moderation !== 'rejected' && inPeriod(e, period, key) && (category == null || e.category === category)) };
   };
 
   return {
@@ -237,8 +246,10 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
         submittedAt: submittedAt.toISOString(),
         periods: periodKeys(submittedAt),
         status: 'pending', effectiveOdds: null, points: 0, legResults: null, settledAt: null,
+        moderation: 'pending', moderationHistory: [],
       };
       entries.set(entry.id, entry);
+      persist();
       return { ok: true, entry: clone(entry) };
     },
 
@@ -252,6 +263,7 @@ export function createChallengeStore({ now = () => new Date(), idGen } = {}) {
       catch (e) { return { ok: false, errors: [err('invalid_result', e.message)] }; }
       Object.assign(entry, outcome);
       if (outcome.status !== 'pending') entry.settledAt = now().toISOString();
+      persist();
       return { ok: true, entry: clone(entry) };
     },
 
