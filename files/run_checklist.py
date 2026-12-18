@@ -1394,12 +1394,19 @@ def main():
         if isinstance(it, dict) and it.get("id"):
             items[it["id"]] = dict(it, status="PENDING", evidence="")
 
-    def set_(iid, status, evidence):
+    def set_(iid, status, evidence, extra=None):
         if iid in items:
             items[iid]["status"] = status
             items[iid]["evidence"] = evidence
+            if extra:
+                items[iid].update(extra)
 
     # --- load every input, recording corruption instead of treating it as absence ---
+    # Tomorrow-close (lines 42/46/340): this gate stays read-only.
+    # Pivot and preview fields are normalised by the verdict
+    # writers (board_gate, p0_live, preview_search) before the
+    # all-fixtures manifest hashes verdicts.json; the blocks below
+    # read the shipped shape and report any gap honestly.
     vdata, v_err = safe_load(p(opt["verdicts"]))
     vs = vdata if isinstance(vdata, list) else (vdata.get("verdicts", []) if isinstance(vdata, dict) else [])
     # Finding 5: a verdicts file that EXISTS but yields no verdicts (wrong
@@ -1988,13 +1995,38 @@ def main():
         _st17, _ev17 = val_status("R17")
         _piv17 = sum(1 for x in vs if isinstance(x, dict)
                      and (x.get("p0_live") or {}).get("pivoted_from_under"))
-        if _st17 == "FAIL":
-            set_("an-no-under", "FAIL", _ev17)
+        # Line 42 reconciliation block, computed from the final
+        # shipped verdicts. PASS needs reconciled true. A record
+        # gap is WARN, not a new blocking FAIL: R17 stays the hard
+        # gate on Under selections, and line 42 stays BUILT until
+        # capture reads reconciled true on a shipped run.
+        try:
+            import tomorrow_close as _tc42
+            _recon = _tc42.pivot_reconciliation(vs)
+        except Exception as _recon_exc:
+            _recon = {"reconciled": False,
+                      "error": repr(_recon_exc)}
+        _recon_ev = ("pivot reconciliation: %s" % _recon)
+        if _st17 == "FAIL" or _recon.get(
+                "under_or_gg_no_selections"):
+            set_("an-no-under", "FAIL",
+                 _ev17 + "; " + _recon_ev,
+                 extra={"reconciliation": _recon})
+        elif _recon.get("reconciled"):
+            set_("an-no-under", "PASS",
+                 f"0 Under or GG-No selections (R17 HARD); "
+                 f"{_recon['pivoted_true_count']} pivot(s), every "
+                 f"pivot recorded with its original market and "
+                 f"landing on the best dominant-team market; "
+                 + _recon_ev + "; " + _ev17,
+                 extra={"reconciliation": _recon})
         else:
-            set_("an-no-under", _st17,
+            set_("an-no-under", "WARN",
                  f"0 Under-direction selections (R17 HARD); "
-                 f"{_piv17} Under argmax(es) pivoted to best "
-                 f"non-Under with original recorded; " + _ev17)
+                 f"{_piv17} Under argmax(es) pivoted; pivot "
+                 f"records do not reconcile yet, line 42 stays "
+                 f"BUILT; " + _recon_ev + "; " + _ev17,
+                 extra={"reconciliation": _recon})
         # R21 (finding 8): a no-bet without a structured no_bet_reason_code
         # is a FAIL (plan §6 rule 21 — the code is required from the 2 Dec
         # run). The validator enforces the same; the checklist checks it
@@ -2184,18 +2216,55 @@ def main():
         # count at/above the treatment bar is itself evidence.
         status_blocking = [x for x in status_unknown
                            if not _num(x.get("previews_found"))]
+        # Line 46 four-condition block. searched_ok is read from
+        # the persisted preview search file, independent of the
+        # verdicts, so agreement is a real cross-check. PASS needs
+        # all four conditions on top of the treatment counts above.
+        _searched_ok = None
+        try:
+            import glob as _glob
+            for _pv_path in sorted(_glob.glob(os.path.join(
+                    run, "preview_search_*.json"))):
+                _pv_doc, _pv_err = safe_load(_pv_path, {})
+                if isinstance(_pv_doc, dict) and isinstance(
+                        _pv_doc.get("searched_ok"), dict):
+                    _searched_ok = _pv_doc["searched_ok"]
+        except Exception:
+            _searched_ok = None
+        _below10_ids = {x.get("eventId") for x in
+                        top_thin + near_thin + unc_thin}
+        try:
+            import tomorrow_close as _tc46
+            _four = _tc46.preview_four_conditions(
+                vs, searched_ok=_searched_ok,
+                retry_owed_count=retry_owed,
+                top_uncertain_below_10_without_note_count=len(
+                    _below10_ids))
+        except Exception as _four_exc:
+            _four = {"all_four_met": False, "error": repr(_four_exc)}
+        _four_ev = "preview four conditions: %s; " % _four
         if len(missing_prev) > len(vs) * 0.05 or status_blocking:
-            set_("an-previews", "WARN", zero_note + f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count")
+            set_("an-previews", "WARN", zero_note + _four_ev + f"{len(missing_prev)}/{len(vs)} verdicts without a recorded preview count",
+                 extra={"four_conditions": _four})
         elif zero_untreated or top_thin or near_thin or unc_thin:
-            set_("an-previews", "WARN", zero_note +
+            set_("an-previews", "WARN", zero_note + _four_ev +
                  f"{len(top_thin)} of the top 20, {len(near_thin)} of {len(near_gate)} near-gate "
                  f"(|edge| <= 3) and {len(unc_thin)} of {len(uncertain)} thin-data selections "
-                 f"have <10 previews recorded")
+                 f"have <10 previews recorded",
+                 extra={"four_conditions": _four})
+        elif not _four.get("all_four_met"):
+            set_("an-previews", "WARN", zero_note + _four_ev +
+                 "treatment counts met but the four conditions are "
+                 "not all met, line 46 stays BUILT",
+                 extra={"four_conditions": _four})
         else:
-            set_("an-previews", "PASS", zero_note +
+            set_("an-previews", "PASS", zero_note + _four_ev +
                  f"preview count recorded on {len(vs) - len(missing_prev)}/{len(vs)} verdicts; "
                  f"top 20, near-gate and thin-data selections all "
-                 f">=10 or depth-exhausted")
+                 f">=10 or depth-exhausted; preview_status known on "
+                 f"every fixture, retry owed 0, previews_found "
+                 f"agrees with searched_ok",
+                 extra={"four_conditions": _four})
         vs = _raw_vs
 
         # D-20 (10 Dec 2026): 95% scored-share floor. Non-blocking by
@@ -3358,9 +3427,13 @@ def main():
         cur = items[it["id"]]
         # blocking comes from the runtime item (the --verifier-blocking
         # override mutates it), falling back to the template.
-        out_items.append({"id": it["id"], "stage": it["stage"], "title": it["title"],
-                          "rule": it["rule"], "blocking": cur.get("blocking", it["blocking"]),
-                          "status": cur["status"], "evidence": cur["evidence"]})
+        _out = {"id": it["id"], "stage": it["stage"], "title": it["title"],
+                "rule": it["rule"], "blocking": cur.get("blocking", it["blocking"]),
+                "status": cur["status"], "evidence": cur["evidence"]}
+        for _extra_key in ("reconciliation", "four_conditions"):
+            if _extra_key in cur:
+                _out[_extra_key] = cur[_extra_key]
+        out_items.append(_out)
     n_pass = sum(1 for x in out_items if x["status"] == "PASS")
     n_fail = sum(1 for x in out_items if x["status"] == "FAIL")
     n_warn = sum(1 for x in out_items if x["status"] == "WARN")

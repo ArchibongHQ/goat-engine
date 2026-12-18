@@ -781,6 +781,11 @@ def main(argv=None):
     if rep["live"]:
         with open(vpath + ".pre-p0-live.bak", "w") as f:
             json.dump(doc, f)
+        try:
+            import tomorrow_close as _tc_p0
+            _tc_p0.normalize_verdicts(verdicts)
+        except Exception:
+            pass
         if isinstance(doc, dict):
             doc["verdicts"] = verdicts
             doc["p0_live"] = {k: rep[k] for k in

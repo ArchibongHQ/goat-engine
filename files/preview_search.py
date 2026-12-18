@@ -717,6 +717,16 @@ def apply_preview_records(verdicts, records):
             and v["preview_status"] == "searched")
         if rec.get("fallback_reason"):
             v["preview_fallback_reason"] = rec["fallback_reason"]
+    # Line 46 per-fixture fields: searched_ok, retry attempts and
+    # the earned no-further-previews note ride the verdict, so
+    # capture reads them from the shipped file.
+    try:
+        import tomorrow_close as _tc_pv
+        for v in verdicts or []:
+            if isinstance(v, dict):
+                _tc_pv._normalize_preview_fields(v)
+    except Exception:
+        pass
     return coverage_summary(verdicts)
 
 

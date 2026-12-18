@@ -27,6 +27,7 @@ def verdict(**kw):
          "market_id": "5", "specifier": "", "outcome": "Over 1.5", "odds": 1.30,
          "raw_prob": 88, "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
          "combined_score": 70.0, "previews_found": 10, "thin_data": False,
+         "preview_status": "searched",
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70, "lowvar": 70, "news": 70},
          # Real shape: dict per family with combined_score; the selected
          # family carries selected + best_line (coverage-API funnel).
@@ -131,6 +132,16 @@ class ChecklistCase(unittest.TestCase):
         if self.codes is not None:
             with open(os.path.join(self.dir, "codes.json"), "w") as f:
                 json.dump(self.codes, f)
+        # Line 46 four conditions: the persisted preview search
+        # file is the independent searched_ok source the checklist
+        # cross-checks previews_found against.
+        if isinstance(self.vs, list) and self.vs:
+            with open(os.path.join(
+                    self.dir, "preview_search_2026-12-02.json"),
+                    "w") as f:
+                json.dump({"previews": {}, "searched_ok": {
+                    v.get("eventId"): v.get("previews_found")
+                    for v in self.vs if isinstance(v, dict)}}, f)
         if getattr(self, "write_clean_artifacts", True):
             n = len(self.vs) if isinstance(self.vs, list) and self.vs else 1
             with open(os.path.join(self.dir, "scored_share.json"),

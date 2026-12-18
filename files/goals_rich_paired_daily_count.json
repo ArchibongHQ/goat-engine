@@ -1,0 +1,27 @@
+{
+  "by_category": {
+    "goal_rush": {
+      "pending_identical_excluded": 0,
+      "pending_informative": 0,
+      "pending_paired": 0,
+      "settled_informative_live": 0
+    },
+    "three_odds": {
+      "pending_identical_excluded": 0,
+      "pending_informative": 0,
+      "pending_paired": 0,
+      "settled_informative_live": 0
+    }
+  },
+  "date": "2026-12-18",
+  "decides": false,
+  "harm_status": "INSUFFICIENT",
+  "note": "informative pairs only count toward the gate; identical with/without legs and reconstructed rows never count; no pair is invented to reach the target",
+  "pending_identical_excluded": 0,
+  "pending_informative": 0,
+  "pending_paired": 0,
+  "remaining_to_target": 30,
+  "settled_cumulative_rows": 0,
+  "settled_informative_live": 0,
+  "target_paired_units": 30
+}

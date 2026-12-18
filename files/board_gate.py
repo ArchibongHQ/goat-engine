@@ -2166,6 +2166,15 @@ def gate_board_file(verdicts_path, run_dir=None, report_path=None):
                                          v.get("outcome"))
         for v in verdicts if isinstance(v, dict))
     report["remaining_violations"] = remaining_violations(verdicts)
+    # Line 42/46: normalise pivot and preview fields at this
+    # verdict writer, before the all-fixtures manifest hashes
+    # verdicts.json. Fail-open: a stamp fault never blocks gating,
+    # and the checklist reconciliation block reports the gap.
+    try:
+        import tomorrow_close as _tc_gate
+        _tc_gate.normalize_verdicts(verdicts)
+    except Exception:
+        pass
     tmp = verdicts_path + ".gate-tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
