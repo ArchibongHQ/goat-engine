@@ -201,3 +201,31 @@ test("Q64/Q65/Q70-Q72 spec gates fail closed on bad inputs", async () => {
   assert.equal(validateHostSpec({ ...HOST_SPEC, vcpu: "99" }).ok, false);
   assert.equal(validateHostSpec(null).ok, false);
 });
+
+test("Q69 read model fence fails closed on bad inputs", async () => {
+  const { TIERS } = await import("../src/read-models.mjs");
+  const board = { id: "b1", publishedAt: "2026-12-16T06:00:00Z", picks: [{ id: "p1" }] };
+  // The delay table is the fence. Nobody may edit it at runtime to
+  // release a lower tier early.
+  assert.equal(Object.isFrozen(TIERS), true);
+  assert.equal(Object.isFrozen(TIERS.jjc), true);
+  assert.throws(() => { TIERS.jjc.delaySeconds = 0; }, TypeError);
+  assert.equal(tierView(board, "jjc", "2026-12-16T06:00:01Z").visible, false);
+  // Inherited names are not tiers.
+  assert.throws(() => tierView(board, "__proto__", "2026-12-16T07:00:00Z"), /unknown tier/);
+  assert.throws(() => tierView(board, "constructor", "2026-12-16T07:00:00Z"), /unknown tier/);
+  // Bad times and a missing picks list are named errors, not a crash
+  // or a released view with no picks field.
+  assert.throws(() => tierView({ ...board, publishedAt: "garbage" }, "odogwu", "2026-12-16T07:00:00Z"), /publishedAt/);
+  assert.throws(() => tierView(board, "odogwu", "garbage"), /now/);
+  assert.throws(() => tierView({ id: "b1", publishedAt: board.publishedAt }, "odogwu", "2026-12-16T07:00:00Z"), /picks/);
+  assert.throws(() => tierView(null, "odogwu", "2026-12-16T07:00:00Z"), /publishedAt/);
+  // A released view is a copy. Editing it must not edit the board.
+  const view = tierView(board, "odogwu", "2026-12-16T07:00:00Z");
+  view.picks.push({ id: "injected" });
+  assert.equal(board.picks.length, 1);
+  // Rows need a board they can be audited against.
+  assert.throws(() => buildReadModelRows({ publishedAt: board.publishedAt, picks: [] }), /board\.id/);
+  assert.throws(() => buildReadModelRows({ id: "b1", publishedAt: "x", picks: [] }), /publishedAt/);
+  assert.throws(() => buildReadModelRows({ id: "b1", publishedAt: board.publishedAt }), /picks/);
+});
