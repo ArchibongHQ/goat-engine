@@ -124,7 +124,7 @@ export const reshape = (legs, verb) => {
   if (!verbs[verb]) throw new Error(`unknown reshape verb ${verb}`);
   return { legs: verbs[verb](legs), verb, typedTool: true, confirmCard: true };
 };
-export const liveScores = () => ({ available: false, label: "Deferred in beta cut. Licensed live feed required before any promise date.", placeholder: true });
+export const liveScores = () => ({ available: false, label: "Day one by AI search, not a licensed live feed. Every result carries source and seen time.", placeholder: true });
 export function parsePastedSlip(text) { // screenshot OCR and X paste share this validator
   const legs = text.split("\n").map((s) => s.trim()).filter(Boolean).map((line) => ({ line, confidence: /@\d/.test(line) ? "high" : "low" }));
   return { legs, needsUserConfirm: true, imageDeletedAfterParse: true, directXClaim: false, copy: "Screenshot or paste only." };

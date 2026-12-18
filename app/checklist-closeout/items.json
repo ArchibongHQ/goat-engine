@@ -186,7 +186,7 @@
   "live_proof": "pending, see checklist Next text"
  },
  {
-  "title": "Promise 7: Live scores and ticket tracking, honest labelling. Deferred in beta cut Q11, needs licensed live feed",
+  "title": "Promise 7: Live scores and ticket tracking, honest labelling. Day one by AI search, not a licensed live feed",
   "status": "built_locally_placeholder",
   "evidence": "app/checklist-closeout/closeout.mjs promises + app/user-dashboard",
   "live_proof": "pending, see checklist Next text"

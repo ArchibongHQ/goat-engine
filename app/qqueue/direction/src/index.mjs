@@ -175,11 +175,10 @@ export class ResultsLedger {
 
 // Q11 beta cut list
 export const BETA_CUT_LIST = {
-  inBeta: ["daily reports","chat","tiers and passes","screenshot import","split and trim","code conversion","quota meters","challenge","code hub"],
+  inBeta: ["daily reports","chat","tiers and passes","screenshot import","split and trim","code conversion","quota meters","challenge","code hub","live scores"],
   deferred: [
     { feature: "voice input", why: "Pidgin speech quality unproven" },
     { feature: "community group", why: "moderation duty; read-only announcement channel instead" },
-    { feature: "live scores", why: "needs a licensed live feed we do not have" },
     { feature: "direct X links", why: "screenshot import covers it, copy must say so" },
     { feature: "strategy search", why: "heaviest AI jobs" },
     { feature: "basketball", why: "later phase, see Q18 trigger" },
