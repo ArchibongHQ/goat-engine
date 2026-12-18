@@ -14,13 +14,14 @@ const ROUTES = [
   ['/api/code-hub', 'submitterId', { bookmaker: 'SportyBet', category: '3-odds', code: 'ABC123' }],
   ['/api/code-hub/report', 'reporterId', { id: 'entry1', reason: 'spam' }],
   ['/api/rewards/earn', 'userId', { action: 'daily_checkin', idempotencyKey: 'k1' }],
+  ['/api/rewards/redeem', 'userId', { itemId: 'chat_priority_pass', idempotencyKey: 'k2' }],
 ];
 const clerkSession = { status: 'active', user_id: 'alice', expire_at: Date.now() + 3600e3 };
 const guardWith = (verifySession) => createSessionAuthGuard({ verifySession });
 const aliceGuard = () => guardWith(async (token) => (token === 'tok_alice' ? clerkSession : null));
 const bearer = (token) => ({ authorization: `Bearer ${token}` });
 
-test('route table covers exactly the four spoofable write routes', () => {
+test('route table covers exactly the five spoofable write routes', () => {
   assert.deepEqual(Object.keys(SESSION_GUARDED_WRITE_ROUTES).sort(), ROUTES.map(([p]) => `POST ${p}`).sort());
   for (const [path, field] of ROUTES) assert.equal(identityFieldFor('POST', path), field);
   assert.equal(identityFieldFor('GET', '/api/code-hub'), null);

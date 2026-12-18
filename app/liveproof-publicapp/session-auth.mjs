@@ -1,6 +1,6 @@
 // Session-auth guard for the public app write routes that used to take
 // identity from the request body (Challenge submit, Code Hub submit and
-// report, Rewards earn). Coordinator wiring, per guarded route:
+// report, Rewards earn and redeem). Coordinator wiring, per guarded route:
 //
 //   const auth = await guard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
 //   if (!auth.ok) return json(res, auth.status, { error: auth.error });
@@ -25,6 +25,7 @@ export const SESSION_GUARDED_WRITE_ROUTES = Object.freeze({
   'POST /api/code-hub': 'submitterId',
   'POST /api/code-hub/report': 'reporterId',
   'POST /api/rewards/earn': 'userId',
+  'POST /api/rewards/redeem': 'userId',
 });
 
 // Identity claims are recognised by normalised key name, so spelling

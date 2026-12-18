@@ -39,6 +39,13 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Code Hub: compulsory bookmaker, today-only Africa/Lagos, newest
   first, search, report.
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
+  Own balance and streak at `GET /api/rewards/account`, redeem by
+  catalogue rules at `POST /api/rewards/redeem` (CP-28): cost fixed
+  by the catalogue, window limits, thin balance refused, replayed
+  key debits nothing twice, session identity only. The Rewards page
+  shows the balance and a redeem button per item. Fulfilment grants
+  and durable ledger storage land at deploy. See
+  docs/REWARDS-REDEEM-CP28-2026-12-18.md.
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
   board feed (real bundle, tier-gated, codes withheld on Free Trial),
@@ -134,7 +141,10 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   handlers are wired in the worker. `GET /api/push/config` names the gated
   state until an HTTPS origin and VAPID keys land at deploy;
   `POST /api/push/subscribe` stores only the endpoint and public
-  keys for a signed-in user. Permission is asked after first
+  keys for a signed-in user, capped at 10 per user, with local,
+  private and credential carrying endpoints refused and keys held
+  to short base64url (docs/PUSH-BOUNDS-Q86-2026-12-18.md).
+  Permission is asked after first
   value, never on first load. Nothing is sent yet.
 - Free guest conversion (CP-02): `GET /api/convert/guest` shows
   the cap with no account, 1 free conversion a day on the Lagos
