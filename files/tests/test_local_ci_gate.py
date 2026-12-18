@@ -4,7 +4,9 @@ Hosted workflows must be manual-only so they burn no minutes, and a
 local gate script must run weaken-scan, writing-scan and the suites,
 recording proof bound to the exact head commit.
 """
+import glob
 import os
+import re
 import subprocess
 import unittest
 
@@ -30,6 +32,30 @@ class LocalCiGateTests(unittest.TestCase):
             self.assertNotIn("\n  push:", text, name)
             self.assertNotIn("\n  pull_request:", text, name)
             self.assertNotIn("schedule:", text, name)
+
+    def test_workflow_run_scalars_are_valid_yaml(self):
+        # Regression (B45): an unquoted run scalar holding ": " made
+        # app-ci.yml invalid YAML, so GitHub rejected the workflow in
+        # 0s with no steps run. PyYAML is not a repo dependency, so
+        # guard the exact failure shape with the standard library:
+        # a plain (unquoted, non-block) run value must not contain
+        # a colon followed by a space. Use a block scalar instead.
+        workflows = sorted(glob.glob(
+            os.path.join(ROOT, ".github", "workflows", "*.yml")))
+        self.assertTrue(workflows)
+        for path in workflows:
+            with open(path, encoding="utf-8") as fh:
+                for lineno, line in enumerate(fh, 1):
+                    match = re.match(r"^\s*(?:-\s+)?run:\s+(\S.*)$", line)
+                    if not match:
+                        continue
+                    value = match.group(1).strip()
+                    if value[0] in "|>'\"":
+                        continue
+                    self.assertNotIn(
+                        ": ", value,
+                        "%s:%d plain run scalar breaks YAML; "
+                        "use a block scalar" % (path, lineno))
 
     def test_docs_name_local_gate_as_merge_road(self):
         self.assertIn("local-ci-gate", read("AGENT-QA.md"))
