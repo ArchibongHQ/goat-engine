@@ -8,7 +8,7 @@
 // delegated listener, and no style attributes remain. Everything is
 // locked to this origin, so no external script, image, frame, object
 // or form target can be injected.
-export const CSP = [
+const CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
@@ -21,7 +21,28 @@ export const CSP = [
   "frame-ancestors 'none'",
   "worker-src 'self'",
   "manifest-src 'self'",
-].join('; ');
+];
+export const CSP = CSP_DIRECTIVES.join('; ');
+
+// Clerk page wiring: only when Clerk is configured does the policy
+// widen, and only to the exact Clerk frontend API host decoded from
+// the publishable key, plus Clerk avatar images and the bot-check
+// host Clerk sign-up may call. No wildcard, no unsafe-inline: the
+// sign-in UI is our own headless buttons, not Clerk components, so
+// no inline style allowance is needed. Unconfigured stays locked.
+export function cspWithClerkHost(host) {
+  if (!host || !/^[a-z0-9.-]+$/i.test(host)) return CSP;
+  const api = `https://${host}`;
+  const swap = {
+    'script-src': `script-src 'self' ${api} https://challenges.cloudflare.com`,
+    'img-src': "img-src 'self' data: https://img.clerk.com",
+    'connect-src': `connect-src 'self' ${api} https://challenges.cloudflare.com`,
+    'worker-src': "worker-src 'self' blob:",
+  };
+  const out = CSP_DIRECTIVES.map((d) => swap[d.split(' ')[0]] || d);
+  out.push(`frame-src ${api} https://challenges.cloudflare.com`);
+  return out.join('; ');
+}
 
 // Q17 ref 97. Same words as docs/never-list.md. Status stays
 // unsigned draft until the owner signs; the page says so plainly.

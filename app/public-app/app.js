@@ -217,5 +217,76 @@ if('serviceWorker' in navigator){navigator.serviceWorker.register('/service-work
 loadOnboarding();loadHelp();
 // CSP: no inline handlers. Buttons carry data-action and this one
 // delegated listener dispatches to the same functions by name.
-const ACTIONS={addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
+// Clerk sign-in, headless: our own buttons, ClerkJS loaded only when
+// the server says Clerk is configured. Strategies are Google, Apple,
+// Facebook, X, phone code and username only. Password and email code
+// factors are refused here even if a dashboard switch is wrong. The
+// Clerk session token is posted to /api/auth/clerk-session with the
+// 18 or older declaration; the app token it returns is stored as
+// goatToken, the same slot every other route already reads.
+let clerkCfg=null,clerkReady=false,clerkFlow=null;
+const clerkOut=m=>{$('clerkOut').textContent=m};
+const clerkButtons=on=>document.querySelectorAll('[data-action^="clerk"]').forEach(b=>{b.disabled=!on});
+function clerkDeclared(){return $('clerkLegal').checked||sessionStorage.getItem('goatClerkAge18')===(clerkCfg&&clerkCfg.legalVersion)}
+function clerkRequireDeclaration(){if(clerkDeclared()){sessionStorage.setItem('goatClerkAge18',clerkCfg.legalVersion);return true}
+clerkOut('Tick the 18 or older box first. Nothing was sent.');return false}
+const clerkErr=e=>{const m=e&&e.errors&&e.errors[0]&&(e.errors[0].longMessage||e.errors[0].message);clerkOut(m||'Clerk sign-in did not complete. Nothing was charged and no account was changed. Try again.')};
+async function clerkExchange(){if(!window.Clerk||!Clerk.session)return false;
+const sessionToken=await Clerk.session.getToken();
+if(!sessionToken){clerkOut('Clerk session had no token. Sign in again.');return false}
+const body=clerkDeclared()?{ageDeclared18:true,legalVersion:clerkCfg.legalVersion}:{};
+const r=await api('/api/auth/clerk-session',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+sessionToken},body:JSON.stringify(body)});
+if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token);sessionStorage.removeItem('goatClerkAge18');
+clerkOut('Signed in with Clerk.'+(r.body.provisioned?' Your 1 day Free Trial has started: full board, no chat.':'')+' Plan: '+(r.body.entitlement?r.body.entitlement.tier:'Free Trial')+'.');me();return true}
+if(r.body.reason==='age_declaration_required'||r.body.reason==='legal_version_outdated'){
+clerkOut('One step left: tick the 18 or older box, then tap Complete sign-in.');return false}
+clerkOut('Sign-in was refused: '+(r.body.reason||r.status)+'. No app session was stored.');return false}
+async function initClerk(){try{const r=await api('/api/auth/clerk-config');clerkCfg=r.body}catch(e){clerkOut('Clerk sign-in setup could not be checked. Buttons stay off.');return}
+if(!clerkCfg.configured){clerkButtons(false);
+clerkOut('Clerk sign-in is not configured on this server yet. Missing env names: '+clerkCfg.missing.join(', ')+'. The local beta test account below still works on localhost.');return}
+const script=document.createElement('script');
+script.src='https://'+clerkCfg.frontendApi+'/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
+script.dataset.clerkPublishableKey=clerkCfg.publishableKey;
+script.onload=async()=>{try{await Clerk.load({});
+if(location.search.includes('__clerk'))await Clerk.handleRedirectCallback({afterSignInUrl:'/#account',afterSignUpUrl:'/#account'});
+clerkReady=true;clerkButtons(true);
+if(Clerk.session){if(clerkDeclared()||localStorage.getItem('goatToken'))await clerkExchange();
+else clerkOut('Clerk session found. Tick the 18 or older box, then tap Complete sign-in.')}
+else clerkOut('Choose Google, Apple, Facebook, X, phone or username. Password and email codes are off.')}
+catch(e){clerkButtons(false);clerkErr(e)}};
+script.onerror=()=>{clerkButtons(false);clerkOut('Clerk sign-in script did not load. Buttons stay off. Check the connection and reload.')};
+document.head.appendChild(script)}
+async function clerkOAuth(strategy){if(!clerkReady||!clerkRequireDeclaration())return;
+if(!clerkCfg.strategies.includes(strategy)){clerkOut('That sign-in way is off here.');return}
+try{await Clerk.client.signIn.authenticateWithRedirect({strategy,redirectUrl:location.origin+'/',redirectUrlComplete:location.origin+'/#account'})}
+catch(e){clerkErr(e)}}
+async function clerkPhoneStart(){if(!clerkReady||!clerkRequireDeclaration())return;
+const phone=$('clerkPhone').value.trim(),username=$('clerkUsername').value.trim();
+const identifier=phone||username;
+if(!identifier){clerkOut('Enter your phone number, or your username.');return}
+try{const signIn=await Clerk.client.signIn.create({identifier});
+const factor=(signIn.supportedFirstFactors||[]).find(f=>f.strategy==='phone_code');
+if(!factor){clerkOut('That account has no phone code sign-in. Password and email codes are off here. Use Google, Apple, Facebook, X, or the phone number on the account.');return}
+await signIn.prepareFirstFactor({strategy:'phone_code',phoneNumberId:factor.phoneNumberId});
+clerkFlow='sign-in';clerkOut('Code texted. Enter it and tap Verify code.')}
+catch(e){const code=e&&e.errors&&e.errors[0]&&e.errors[0].code;
+if(code!=='form_identifier_not_found'||!phone){clerkErr(e);return}
+try{const signUp=await Clerk.client.signUp.create(username?{phoneNumber:phone,username}:{phoneNumber:phone});
+await signUp.preparePhoneNumberVerification({strategy:'phone_code'});
+clerkFlow='sign-up';clerkOut('New account. Code texted to your phone. Enter it and tap Verify code.')}
+catch(e2){clerkErr(e2)}}}
+async function clerkCodeVerify(){if(!clerkReady||!clerkFlow){clerkOut('Tap Text me a code first.');return}
+const code=$('clerkCode').value.trim();if(!code){clerkOut('Enter the code from the text message.');return}
+try{let attempt;
+if(clerkFlow==='sign-in')attempt=await Clerk.client.signIn.attemptFirstFactor({strategy:'phone_code',code});
+else attempt=await Clerk.client.signUp.attemptPhoneNumberVerification({code});
+if(attempt.status!=='complete'||!attempt.createdSessionId){clerkOut('Sign-in is not complete yet: '+attempt.status+'. No app session was stored.');return}
+await Clerk.setActive({session:attempt.createdSessionId});clerkFlow=null;await clerkExchange()}
+catch(e){clerkErr(e)}}
+async function clerkComplete(){if(!clerkReady)return;if(!clerkRequireDeclaration())return;await clerkExchange()}
+async function clerkSignOut(){if(clerkReady&&window.Clerk)await Clerk.signOut();
+token='';localStorage.removeItem('goatToken');sessionStorage.removeItem('goatClerkAge18');
+clerkOut('Signed out. The app session on this device was cleared.')}
+const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action;if(a==='go-account'){location.hash='#account';return}const f=ACTIONS[a];if(f)f(b.dataset.arg)});
+initClerk();

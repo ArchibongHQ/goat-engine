@@ -34,6 +34,18 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   `CLERK_ISSUER_URL`) plus `CLERK_AUTHORIZED_PARTIES` naming the exact
   web origin in local env. The publishable key value is a dashboard
   copy step; it never goes in code, chat or a report.
+- Clerk page wiring: the Account section starts Clerk sign-in with
+  Google, Apple, Facebook, X, phone code or username only, headless
+  buttons, no Clerk components. `GET /api/auth/clerk-config` serves
+  the publishable key to the browser only when it is well formed and
+  `CLERK_AUTHORIZED_PARTIES` is set; otherwise the buttons stay off
+  and only the missing env names are shown. The page ticks the 18+
+  declaration first, then posts the Clerk session token to
+  `/api/auth/clerk-session` and stores the app token it returns.
+  CSP widens only in the configured state, to the exact Clerk
+  frontend API host. Dashboard switches must match: social
+  connections Google, Apple, Facebook and X on, phone and username
+  on, password and email code off.
 - Payments: hosted-checkout shape for Paystack and Bachs, exact plan
   prices, JJC local rails only and once per 7 days, entitlement granted
   only by an HMAC-signed webhook, never by a client return. Local
