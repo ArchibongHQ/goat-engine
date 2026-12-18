@@ -245,6 +245,9 @@ paths = [
   # Public record artifact B48 (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per the expansion rule above.
   "docs/PUBLIC-RECORD-ARTIFACT-B48-2026-12-18.md",
+  # Claims ledger B55 (18 Dec 2026): new doc, zero banned patterns
+  # at landing, joins the scan per the expansion rule above.
+  "docs/CLAIMS-LEDGER-B55-2026-12-18.md",
   # Legal draft consistency B29 (18 Dec 2026): drafts and proof doc
   # measured zero banned patterns, join the scan on landing.
   "docs/LEGAL-DRAFT-CONSISTENCY-B29-2026-12-18.md",
