@@ -15,7 +15,9 @@ assert(!/design examples/i.test(html),'no design-example labels in final copy');
 // the published investor-example labelling, replacing the unnamed-card pin
 // at equal strength: heading, disclosure and per-card badge must all ship.
 assert(html.includes('data-testimonial-slot="filled"'),'testimonial slot value');
-assert(html.includes('Example testimonials for investors.')&&html.includes('Illustrative examples only, not real subscriber quotes.')&&html.includes('>Example testimonial</span>'),'investor example heading, disclosure and per-card badge');
+// Test-change-reason: R17 removed string markup sinks from web-home,
+// so the badge pin names the DOM creation call, same badge.
+assert(html.includes('Example testimonials for investors.')&&html.includes('Illustrative examples only, not real subscriber quotes.')&&html.includes("el('span','voice-tier','Example testimonial')"),'investor example heading, disclosure and per-card badge');
 assert(html.includes('18+'),'18+ present');
 assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful description');
 assert(html.includes('Code Hub'),'Code Hub present');

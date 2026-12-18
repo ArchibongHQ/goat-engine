@@ -53,7 +53,9 @@ const checks = [
   ['phone island camera', html.includes('.phone-frame .island::after')],
   // Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
   // the published investor-example labelling, same 8 example cards.
-  ['example testimonials eight labelled', (html.match(/","(Adaeze O\.|Tunde B\.|Chiamaka N\.|Funmi A\.|Emeka I\.|Halima S\.|Segun O\.|Ibrahim M\.)","/g) || []).length === 8 && html.includes('Pause testimonials') && html.includes('>Example testimonial</span>')],
+  // Test-change-reason: R17 removed string markup sinks from web-home,
+  // so the badge pin names the DOM creation call, same badge.
+  ['example testimonials eight labelled', (html.match(/","(Adaeze O\.|Tunde B\.|Chiamaka N\.|Funmi A\.|Emeka I\.|Halima S\.|Segun O\.|Ibrahim M\.)","/g) || []).length === 8 && html.includes('Pause testimonials') && html.includes("el('span','voice-tier','Example testimonial')")],
   ['dynamic statement type', html.includes('clamp(52px,8.2vw,118px)')],
   ['frosted hero stats', html.includes('backdrop-filter:blur(16px)')],
   ['segment tabs motion', html.includes('.seg .thumb{transition:transform')],
