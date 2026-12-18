@@ -1,0 +1,194 @@
+// BG-03 best price before booking and BG-04 personal records,
+// 18 Dec 2026. BG-03 prices come only from bundle or conversion
+// data handed to the tool. No price is fetched or invented, the
+// best price per leg is flagged, and old prices are labelled
+// stale. BG-04 reads the subscriber own ledger history only,
+// with an honest empty state. Localhost proof only.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server.mjs';
+import { bestPriceTable } from '../best-price.mjs';
+import { personalRecords } from '../subscriber-ledger.mjs';
+import { policyFor } from '../rate-limit.mjs';
+
+let server, base;
+before(async () => {
+  server = createApp({ env: {} });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+const call = async (path, { method = 'GET', token, body } = {}) => {
+  const r = await fetch(base + path, { method,
+    headers: { 'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+};
+let seq = 0;
+const register = async () => {
+  seq += 1;
+  const r = await call('/api/auth/register', { method: 'POST',
+    body: { email: `records${seq}@example.com`, password: 'password123',
+      ageDeclared18: true, legalVersion: '2026-12-draft' } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.token;
+};
+
+const NOW = Date.parse('2026-12-18T12:00:00.000Z');
+const fresh = '2026-12-18T11:55:00.000Z';
+const old = '2026-12-18T10:00:00.000Z';
+
+test('BG-03: per book table, best flagged, break even move, stale labelled', () => {
+  const r = bestPriceTable({ sourceBookmaker: 'Book A', legs: [
+    { game: 'Team One v Team Two', market: 'Match result',
+      selection: 'Team One', prices: [
+        { bookmaker: 'Book A', odds: 2.0, source: 'bundle', capturedAt: fresh },
+        { bookmaker: 'Book B', odds: 2.2, source: 'conversion', capturedAt: fresh },
+        { bookmaker: 'Book C', odds: 2.1, source: 'bundle', capturedAt: old },
+      ] },
+    { game: 'Team Three v Team Four', market: 'Total goals',
+      selection: 'Over 2.5', prices: [
+        { bookmaker: 'Book A', odds: 1.8, source: 'bundle', capturedAt: fresh },
+      ] },
+  ] }, NOW);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const leg = r.rows[0];
+  assert.deepEqual(leg.prices.map((p) => p.bookmaker),
+    ['Book B', 'Book C', 'Book A']);
+  assert.equal(leg.prices[0].best, true);
+  assert.equal(leg.prices[1].best, false);
+  assert.equal(leg.bestOdds, 2.2);
+  assert.deepEqual(leg.bestBookmakers, ['Book B']);
+  assert.equal(leg.sourceOdds, 2.0);
+  // Break even: 50 percent at 2.00, 45.45 at 2.20, move 4.55 points.
+  assert.equal(leg.sourceBreakEvenWinRatePct, 50);
+  assert.equal(leg.bestBreakEvenWinRatePct, 45.45);
+  assert.equal(leg.breakEvenMovePp, 4.55);
+  assert.equal(leg.prices[1].stale, true);
+  assert.equal(leg.prices[0].stale, false);
+  assert.equal(r.anyStale, true);
+  assert.equal(r.staleCount, 1);
+  assert.equal(r.bestTotalOdds, 3.96);
+  assert.equal(r.sourceTotalOdds, 3.6);
+  assert.match(r.lines.join('\n'), /best price/i);
+  assert.match(r.lines.join('\n'), /stale/i);
+  assert.match(r.label, /not verified here/i);
+});
+
+test('BG-03: no price in the data stays empty, nothing invented', () => {
+  const r = bestPriceTable({ legs: [
+    { game: 'Team One v Team Two', market: 'Match result',
+      selection: 'Draw', prices: [] },
+  ] }, NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.rows[0].bestOdds, null);
+  assert.deepEqual(r.rows[0].prices, []);
+  assert.equal(r.bestTotalOdds, null);
+  assert.match(r.lines.join('\n'), /no price/i);
+});
+
+test('BG-03: prices outside bundle or conversion data are refused', () => {
+  const leg = (prices) => ({ legs: [{ game: 'A v B', market: 'Result',
+    selection: 'A', prices }] });
+  assert.equal(bestPriceTable(leg([
+    { bookmaker: 'Book A', odds: 2, source: 'guessed', capturedAt: fresh },
+  ]), NOW).reason, 'price_source_invalid');
+  assert.equal(bestPriceTable(leg([
+    { bookmaker: 'Book A', odds: 1, source: 'bundle', capturedAt: fresh },
+  ]), NOW).reason, 'price_odds_invalid');
+  assert.equal(bestPriceTable(leg([
+    { bookmaker: 'Book A', odds: 2, source: 'bundle', capturedAt: 'soon' },
+  ]), NOW).reason, 'price_time_invalid');
+  assert.equal(bestPriceTable(leg([
+    { bookmaker: 'Book A', odds: 2, source: 'bundle', capturedAt: fresh },
+    { bookmaker: 'book a', odds: 2.1, source: 'bundle', capturedAt: fresh },
+  ]), NOW).reason, 'duplicate_bookmaker');
+  assert.equal(bestPriceTable({ legs: [] }, NOW).reason, 'legs_required');
+});
+
+test('BG-03 route: table over HTTP, unknown fields refused', async () => {
+  const at = new Date().toISOString();
+  const r = await call('/api/slip/best-price', { method: 'POST', body: {
+    legs: [{ game: 'A v B', market: 'Result', selection: 'A', prices: [
+      { bookmaker: 'Book A', odds: 2, source: 'bundle', capturedAt: at },
+      { bookmaker: 'Book B', odds: 2.5, source: 'conversion', capturedAt: at },
+    ] }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.rows[0].bestBookmakers, ['Book B']);
+  const extra = await call('/api/slip/best-price', { method: 'POST',
+    body: { legs: [], invented: true } });
+  assert.equal(extra.status, 422);
+  assert.equal(policyFor('POST', '/api/slip/best-price').name, 'guest');
+});
+
+const entry = (over) => ({ status: 'won', stakeNaira: 1000,
+  returnedNaira: 2000, combinedOdds: 2, market: 'Match result',
+  closingOdds: null, settledAt: '2026-12-10T12:00:00.000Z', ...over });
+
+test('BG-04: records from settled history, markets and closing line', () => {
+  const r = personalRecords([
+    entry({}),
+    entry({ status: 'lost', returnedNaira: 0, market: 'Total goals',
+      combinedOdds: 1.9, closingOdds: 2.0,
+      settledAt: '2026-12-11T12:00:00.000Z' }),
+    entry({ status: 'open', returnedNaira: null, settledAt: null }),
+    entry({ market: null, closingOdds: 1.8,
+      settledAt: '2026-11-01T12:00:00.000Z' }),
+  ], { from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.sampleSize, 2);
+  assert.equal(r.profitNaira, 0);
+  assert.equal(r.roiPct, 0);
+  assert.equal(r.bestMarket.market, 'Match result');
+  assert.equal(r.worstMarket.market, 'Total goals');
+  // One entry carries closing odds: 1.9 taken, 2.0 close, CLV -5 percent.
+  assert.equal(r.closingLine.count, 1);
+  assert.equal(r.closingLine.avgClvPct, -5);
+  assert.equal(r.empty, false);
+});
+
+test('BG-04: empty history is honest, no invented wins', () => {
+  const r = personalRecords([], {});
+  assert.equal(r.ok, true);
+  assert.equal(r.empty, true);
+  assert.equal(r.sampleSize, 0);
+  assert.equal(r.roiPct, null);
+  assert.equal(r.bestMarket, null);
+  assert.equal(r.worstMarket, null);
+  assert.equal(r.closingLine.avgClvPct, null);
+  assert.match(r.lines.join('\n'), /no settled bets/i);
+  assert.equal(personalRecords([], { from: '2026-12-31', to: '2026-12-01' }).reason,
+    'invalid_period');
+});
+
+test('BG-04 route: own records only, auth gated, market stored', async () => {
+  assert.equal((await call('/api/dashboard/personal-records')).status, 401);
+  const token = await register();
+  const other = await register();
+  const empty = await call('/api/dashboard/personal-records', { token });
+  assert.equal(empty.status, 200, JSON.stringify(empty.body));
+  assert.equal(empty.body.empty, true);
+  const add = await call('/api/dashboard/bankroll', { method: 'POST', token,
+    body: { code: 'REC-ONE', bookmaker: 'Book A', stakeNaira: 1000,
+      combinedOdds: 2, market: 'Match result' } });
+  assert.equal(add.status, 201, JSON.stringify(add.body));
+  assert.equal(add.body.entry.market, 'Match result');
+  const settled = await call('/api/dashboard/bankroll/settle',
+    { method: 'POST', token,
+      body: { id: add.body.entry.id, result: 'won', closingOdds: 1.8 } });
+  assert.equal(settled.status, 200, JSON.stringify(settled.body));
+  const mine = await call('/api/dashboard/personal-records', { token });
+  assert.equal(mine.body.sampleSize, 1);
+  assert.equal(mine.body.profitNaira, 1000);
+  assert.equal(mine.body.bestMarket.market, 'Match result');
+  assert.equal(mine.body.closingLine.count, 1);
+  const theirs = await call('/api/dashboard/personal-records',
+    { token: other });
+  assert.equal(theirs.body.empty, true);
+  const bad = await call('/api/dashboard/bankroll', { method: 'POST', token,
+    body: { code: 'REC-TWO', bookmaker: 'Book A', stakeNaira: 100,
+      combinedOdds: 2, closingOdds: 1 } });
+  assert.equal(bad.status, 422);
+});

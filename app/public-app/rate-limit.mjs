@@ -42,7 +42,7 @@ export function policyFor(method, path) {
   let name = 'write';
   if (['/api/auth/login', '/api/auth/register', '/api/auth/telegram/redeem'].includes(path)) name = 'auth';
   else if (['/api/convert/guest', '/api/share-card', '/api/slip/view',
-    '/api/slip/compare-odds', '/api/slip/merge', '/api/slip/split',
+    '/api/slip/compare-odds', '/api/slip/best-price', '/api/slip/merge', '/api/slip/split',
     '/api/slip/photo-text', '/api/slip/fan-out', '/api/research/margin',
     '/api/slip/popular',
     '/api/trial/preview/opt-in',

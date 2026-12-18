@@ -47,6 +47,102 @@ export function bankrollSummary(entries) {
   };
 }
 
+
+// BG-04 personal records view. Reads the subscriber own settled
+// ledger entries only, for a chosen period on settled time. Profit
+// and return on stakes reuse the bankroll summary maths. Best and
+// worst markets come from the optional market recorded on each
+// entry, and closing line value from the optional closing odds:
+// taken odds divided by closing odds minus 1, averaged over the
+// entries that carry closing odds, with the count shown so a thin
+// sample is not dressed up. An empty period says so plainly. No
+// win is invented and no entry from another account can enter,
+// because the caller passes only own entries.
+export function personalRecords(entries, { from = null, to = null } = {}) {
+  const parseDay = (v, end) => {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return NaN;
+    const ms = Date.parse(`${v}T00:00:00.000Z`);
+    return Number.isFinite(ms) ? ms + (end ? 24 * 60 * 60 * 1000 - 1 : 0) : NaN;
+  };
+  const fromMs = parseDay(from, false);
+  const toMs = parseDay(to, true);
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs)
+      || (fromMs !== null && toMs !== null && fromMs > toMs)) {
+    return { ok: false, reason: 'invalid_period' };
+  }
+  const settled = (Array.isArray(entries) ? entries : []).filter((e) => {
+    if (!e || e.status === 'open' || !e.settledAt) return false;
+    const at = Date.parse(e.settledAt);
+    if (!Number.isFinite(at)) return false;
+    return (fromMs === null || at >= fromMs) && (toMs === null || at <= toMs);
+  });
+  const summary = bankrollSummary(settled);
+  const byMarket = new Map();
+  let entriesWithoutMarket = 0;
+  for (const e of settled) {
+    const market = typeof e.market === 'string' && e.market.trim()
+      ? e.market.trim() : null;
+    if (!market) { entriesWithoutMarket += 1; continue; }
+    const row = byMarket.get(market) || { market, settled: 0,
+      stakedNaira: 0, returnedNaira: 0 };
+    row.settled += 1;
+    row.stakedNaira += e.stakeNaira || 0;
+    row.returnedNaira += e.returnedNaira || 0;
+    byMarket.set(market, row);
+  }
+  const markets = [...byMarket.values()].map((row) => ({
+    market: row.market, settled: row.settled,
+    stakedNaira: round2(row.stakedNaira),
+    returnedNaira: round2(row.returnedNaira),
+    profitNaira: round2(row.returnedNaira - row.stakedNaira),
+    roiPct: row.stakedNaira > 0
+      ? round2(((row.returnedNaira - row.stakedNaira) / row.stakedNaira) * 100)
+      : null,
+  })).sort((a, b) => b.profitNaira - a.profitNaira
+    || a.market.localeCompare(b.market));
+  const clv = settled.filter((e) => typeof e.closingOdds === 'number'
+    && e.closingOdds > 1 && typeof e.combinedOdds === 'number')
+    .map((e) => (e.combinedOdds / e.closingOdds - 1) * 100);
+  const empty = settled.length === 0;
+  const lines = empty
+    ? ['No settled bets in this period yet. Log a placed code and '
+      + 'settle it, and your records will build from your own history. '
+      + 'Nothing is shown until then.']
+    : [`${settled.length} settled bet${settled.length === 1 ? '' : 's'} `
+      + `in this period. Profit ${summary.profitNaira} naira on `
+      + `${summary.stakedNaira} naira staked`
+      + (summary.roiPct === null ? '.'
+        : `, return on stakes ${summary.roiPct} percent.`),
+      ...(markets.length ? [`Best market: ${markets[0].market} `
+        + `(${markets[0].profitNaira} naira over ${markets[0].settled}).`,
+        `Worst market: ${markets[markets.length - 1].market} `
+        + `(${markets[markets.length - 1].profitNaira} naira over `
+        + `${markets[markets.length - 1].settled}).`] : []),
+      clv.length ? `Closing line value averages `
+        + `${round2(clv.reduce((a, b) => a + b, 0) / clv.length)} percent `
+        + `over ${clv.length} entr${clv.length === 1 ? 'y' : 'ies'} `
+        + 'with closing odds recorded.'
+        : 'Closing line value is not shown: no entry in this period '
+          + 'carries closing odds.'];
+  return { ok: true, empty,
+    period: { from: from || null, to: to || null },
+    sampleSize: settled.length, settled: summary.settled,
+    won: summary.won, lost: summary.lost, void: summary.void,
+    stakedNaira: summary.stakedNaira, returnedNaira: summary.returnedNaira,
+    profitNaira: summary.profitNaira, roiPct: summary.roiPct,
+    winRatePct: summary.winRatePct, markets,
+    bestMarket: markets.length ? markets[0] : null,
+    worstMarket: markets.length ? markets[markets.length - 1] : null,
+    entriesWithoutMarket,
+    closingLine: { count: clv.length,
+      avgClvPct: clv.length
+        ? round2(clv.reduce((a, b) => a + b, 0) / clv.length) : null },
+    lines,
+    note: 'Your own settled history only. This view never holds money '
+      + 'and never places a bet. 18+ only.' };
+}
+
 export function createSubscriberLedger({ db, now = () => Date.now() }) {
   db.data.bankrollEntries = db.data.bankrollEntries || [];
   db.data.supportThreads = db.data.supportThreads || [];
@@ -65,6 +161,9 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
       return { ok: true, entries, summary: bankrollSummary(entries),
         note: 'Your own record of codes you placed and how they settled. This ledger never holds money and never places a bet. 18+ only.' };
     },
+    personalRecords(userId, query = {}) {
+      return personalRecords(entriesFor(userId).map(view), query);
+    },
     addBankroll(userId, body = {}) {
       const code = typeof body.code === 'string'
         ? body.code.trim().toUpperCase() : '';
@@ -78,6 +177,15 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
         return { ok: false, reason: 'invalid_stake' };
       if (!Number.isFinite(odds) || odds <= 1 || odds > 10000)
         return { ok: false, reason: 'invalid_odds' };
+      const market = body.market === undefined || body.market === null
+        ? null : typeof body.market === 'string' ? body.market.trim() : '';
+      if (market !== null && (!market || market.length > 60))
+        return { ok: false, reason: 'invalid_market' };
+      const closingOdds = body.closingOdds === undefined
+        || body.closingOdds === null ? null : Number(body.closingOdds);
+      if (closingOdds !== null && (!Number.isFinite(closingOdds)
+          || closingOdds <= 1 || closingOdds > 10000))
+        return { ok: false, reason: 'invalid_closing_odds' };
       const key = body.idempotencyKey ?? null;
       if (key !== null && (typeof key !== 'string' || !key
         || key.length > MAX_IDEMPOTENCY_KEY))
@@ -90,6 +198,7 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
         return { ok: false, reason: 'too_many_entries' };
       const entry = { id: `bank-${randomBytes(6).toString('hex')}`, userId, code,
         bookmaker, stakeNaira: round2(stake), combinedOdds: odds,
+        market, closingOdds,
         potentialReturnNaira: round2(stake * odds), status: 'open',
         returnedNaira: null, profitNaira: null, idempotencyKey: key,
         placedAt: new Date(now()).toISOString(), settledAt: null };
@@ -109,11 +218,19 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
       }
       let returned = body.result === 'won' ? entry.potentialReturnNaira
         : body.result === 'void' ? entry.stakeNaira : 0;
+      let closingOdds = entry.closingOdds ?? null;
+      if (body.closingOdds !== undefined && body.closingOdds !== null) {
+        closingOdds = Number(body.closingOdds);
+        if (!Number.isFinite(closingOdds) || closingOdds <= 1
+            || closingOdds > 10000)
+          return { ok: false, reason: 'invalid_closing_odds' };
+      }
       if (body.returnedNaira !== undefined) {
         returned = Number(body.returnedNaira);
         if (!Number.isFinite(returned) || returned < 0 || returned > entry.potentialReturnNaira)
           return { ok: false, reason: 'invalid_returned' };
       }
+      entry.closingOdds = closingOdds;
       entry.status = body.result;
       entry.returnedNaira = round2(returned);
       entry.profitNaira = round2(returned - entry.stakeNaira);

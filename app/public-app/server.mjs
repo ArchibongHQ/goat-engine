@@ -34,6 +34,7 @@ import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
 import { bonusRealValue } from './bonus-tools.mjs';
+import { bestPriceTable } from './best-price.mjs';
 import { tiltCheck, bankrollGuardrail } from './guardrail-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
@@ -1114,6 +1115,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = popularCodes(body);
         return json(res, r.ok ? 200 : 422, r);
       }
+      // BG-03: best price before booking. Per book prices from
+      // bundle or conversion data only, best flagged, stale
+      // labelled, nothing fetched or invented. Stateless.
+      if (path === '/api/slip/best-price' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['sourceBookmaker', 'legs']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = bestPriceTable(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
       // BG-05: bonus real value calculator. Terms as supplied,
       // stateless, no account, nothing stored, no bookmaker call.
       if (path === '/api/bonus/real-value' && req.method === 'POST') {
@@ -1237,16 +1248,24 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // results only. The ledger never holds money.
         if (path === '/api/dashboard/bankroll' && req.method === 'GET')
           return json(res, 200, ledger.bankroll(user.id));
+        // BG-04: personal records from own settled ledger history
+        // only, chosen period, honest empty state.
+        if (path === '/api/dashboard/personal-records' && req.method === 'GET') {
+          const r = ledger.personalRecords(user.id, {
+            from: url.searchParams.get('from'),
+            to: url.searchParams.get('to') });
+          return json(res, r.ok ? 200 : 422, r);
+        }
         if (path === '/api/dashboard/bankroll' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          const extra = unknownFields(body, ['code', 'bookmaker', 'stakeNaira', 'combinedOdds', 'idempotencyKey']);
+          const extra = unknownFields(body, ['code', 'bookmaker', 'stakeNaira', 'combinedOdds', 'idempotencyKey', 'market', 'closingOdds']);
           if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
           const r = ledger.addBankroll(user.id, body);
           return json(res, r.ok ? 201 : 422, r);
         }
         if (path === '/api/dashboard/bankroll/settle' && req.method === 'POST') {
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-          const extra = unknownFields(body, ['id', 'result', 'returnedNaira']);
+          const extra = unknownFields(body, ['id', 'result', 'returnedNaira', 'closingOdds']);
           if (extra.length) return json(res, 422, { ok: false, reason: 'unknown_fields', fields: extra });
           const r = ledger.settleBankroll(user.id, body);
           return json(res, r.ok ? 200 : r.reason === 'entry_not_found' ? 404 : 422, r);
