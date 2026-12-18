@@ -142,10 +142,24 @@ class Quarantine(unittest.TestCase):
         self.assertTrue(ok)
 
     def test_unverifiable_and_unsupported(self):
-        for audit in ("UNVERIFIABLE", "NOT_SUPPORTED"):
-            v = verdict(goal_verifier={
-                "evidence_audit": {"verdict": audit}})
-            self.assertQuarantined(v, "unsupported_audit")
+        # Test-change-reason: audit policy 18 Dec 2026. UNVERIFIABLE
+        # stays a labelled, penalty-ranked leg. NOT_SUPPORTED now
+        # blocks every slip, so it is no longer eligible under
+        # either eligibility function.
+        v = verdict(goal_verifier={
+            "evidence_audit": {"verdict": "UNVERIFIABLE"}})
+        self.assertQuarantined(v, "unsupported_audit")
+        v = verdict(goal_verifier={
+            "evidence_audit": {"verdict": "NOT_SUPPORTED"}})
+        self.assertIn("unsupported_audit",
+                      slip_builder.quarantine_reasons(v, cfg()))
+        self.assertTrue(slip_builder.board_only(v, cfg()))
+        ok, reason = slip_builder.eligibility(v, cfg())
+        self.assertFalse(ok)
+        self.assertEqual(reason, "audit_not_supported")
+        ok2, reason2 = slip_eligibility.eligibility_v2(v, cfg())
+        self.assertFalse(ok2)
+        self.assertEqual(reason2, "audit_not_supported")
 
     def test_lambda_below_line(self):
         v = verdict(outcome="Over 3.5",

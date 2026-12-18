@@ -524,9 +524,12 @@ class TestReportBuildSlips(unittest.TestCase):
                 entry = _built_entry([], cat["display"], name)
             built[name] = entry
         with tempfile.TemporaryDirectory(prefix="d21-report-") as tmp:
+            # Audit 18 Dec 2026: mock the v2 entry point, whose
+            # eligibility agreement assert would refuse these
+            # fabricated legs against the empty verdict list.
             with mock.patch.object(
-                    build_report.slip_builder, "build_slips",
-                    return_value=built):
+                    build_report.slip_eligibility, "build_slips_v2",
+                    return_value=(built, {"summary_lines": []})):
                 slips = build_report.build_slips(
                     [], {"verdicts": [], "date": "2026-12-02"},
                     run_dir=tmp)

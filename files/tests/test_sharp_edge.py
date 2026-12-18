@@ -416,6 +416,13 @@ class TestBuilderWiring(unittest.TestCase):
                          odds=1.90, combined=50.0, family="corners",
                          specifier="total=9.5"),
         ]
+        # Audit policy 18 Dec 2026: a corners leg needs a SUPPORTED
+        # audit (already on the fixture) and a sourced corners
+        # lambda, else it ships on no slip. Stamp the lambda so
+        # this test still pins the unmapped sharp-edge record.
+        vs[4]["corners_lambda"] = {"home": 5.0, "away": 4.5,
+                                   "total": 9.5,
+                                   "source": "synthetic corners sample"}
         return vs
 
     def _closes(self, verdicts):

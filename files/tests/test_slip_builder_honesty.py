@@ -26,10 +26,13 @@ CONFIG = os.path.join(os.path.dirname(STAGE), "slips_config.json")
 REGEN_TIME = "2026-12-03 08:00:00+01:00"
 
 # Test-change-reason: strategy slips (17 Dec 2026) replaced the
-# 13-slip board; built board is the 16 approved categories.
+# 13-slip board. Audit slips (18 Dec 2026) added ev_plus_six,
+# verified_three and plus_line_away_five; built board is the 19
+# approved categories in board order.
 APPROVED = ["steady_2", "steady_5", "bold_10", "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
+            "ev_plus_six", "verified_three", "plus_line_away_five",
             "lottery_ticket", "xg_10", "nonsenior", "overnight"]
 
 FAKE_CONSENSUS = {

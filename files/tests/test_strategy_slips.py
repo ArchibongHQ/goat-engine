@@ -138,7 +138,9 @@ class TestStrategyConfig(unittest.TestCase):
     def test_band_definitions(self):
         cfg = slip_builder.load_config(CONFIG)
         cats = {c["name"]: c for c in cfg["categories"]}
-        want = {"steady_2": (2, 3, 3, 5), "steady_5": (5, 10, 5, 8),
+        # Test-change-reason: Steady 2 is exactly 2 legs (18 Dec
+        # 2026 audit), so min_legs and cap are both 2.
+        want = {"steady_2": (2, 3, 2, 2), "steady_5": (5, 10, 5, 8),
                 "bold_10": (10, 20, 8, 12), "bold_20": (20, 50, 10, 16),
                 "long_50": (50, 100, 14, 20),
                 "long_100": (100, None, 18, 30)}

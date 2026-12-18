@@ -204,6 +204,10 @@ try:
 except Exception:  # noqa: BLE001
     _parity = None
 try:
+    import exposure_cap as _exposure_cap  # B5 per-fixture appearances
+except Exception:  # noqa: BLE001
+    _exposure_cap = None
+try:
     import direction_caps as _direction  # Slice 6: direction caps
 except Exception:  # noqa: BLE001 -- caps must never crash slips
     _direction = None
@@ -298,7 +302,14 @@ VALID_BUILD_KINDS = ("top_n", "pool_union", "first_reach",
 VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
-                   "calibrated_p", "story_conviction", "confidence")
+                   "calibrated_p", "story_conviction", "confidence",
+                   "ev")
+# Audit section 5 (18 Dec 2026): generic per-category leg filters,
+# named in build.filters. Unknown keys fail config validation, so a
+# typo can never silently widen a pool. See _leg_filters_ok.
+VALID_FILTER_KEYS = ("min_ev_exclusive", "audit_in", "story_exact",
+                     "plus_line", "side", "exclude_gate_labels",
+                     "min_data_score")
 # D-13 (10 Dec 2026): "sharp_edge" is deliberately NOT a valid rank
 # key. The Pinnacle sharp price is a closing-line-value REFERENCE
 # only -- it is recorded on the pick, never used to choose one. Any
@@ -463,6 +474,17 @@ def load_config(path=None):
                 f"{path}: category {name!r} max_legs {max_legs} exceeds the "
                 f"Bookie site cap of {site_max} legs")
         build = cat.get("build") or {}
+        filters = build.get("filters")
+        if filters is not None:
+            if not isinstance(filters, dict) or not filters:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} build.filters must "
+                    f"be a non-empty object")
+            unknown = sorted(set(filters) - set(VALID_FILTER_KEYS))
+            if unknown:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} build.filters has "
+                    f"unknown key(s) {unknown}")
         kind = build.get("kind")
         if kind not in VALID_BUILD_KINDS:
             raise SlipConfigError(
@@ -1004,6 +1026,231 @@ _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
                  "UNVERIFIABLE": "audit_unverifiable"}
 
 
+# --------------------------------------- slip blocking (audit B2-B5, C5)
+# Build rules section 5, staged 18 Dec 2026. This replaces the
+# C-plus labels-only rule for the named cases; the board pick is
+# unchanged (F-351), only slip admission changes:
+# - NOT_SUPPORTED audit: no slip at all, Lottery included.
+# - M1 hard trigger: no clean slip; Lottery only, labelled
+#   speculative on the leg and the slip.
+# - thin_data: no slip at all (was config-flag-only; xG, NONSENIOR
+#   and Overnight had no flag, so eligibility itself now blocks).
+# - story disagreement that is weak or unverifiable (audit
+#   WEAKLY_SUPPORTED/UNVERIFIABLE, or story data tier under 50):
+#   no clean slip, extra ranking penalty; Lottery labelled.
+# - corners leg: fixture audit SUPPORTED and a sourced corners
+#   lambda on record, else the slip ships short with no code for
+#   that leg. Clean-sheet leg: audit SUPPORTED, and an alternative
+#   (non-board) leg only with board_pick/slip_leg/alt_reason
+#   printed, else short.
+# Clean means every category except lottery_ticket. The carried
+# Overnight record is already booked and is fenced by label only
+# in the final fence (it cannot be unbooked).
+LOTTERY_CATEGORY = "lottery_ticket"
+STORY_WEAK_DATA_TIER = 50.0
+STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
+
+
+def audit_verdict(v):
+    """Evidence-audit verdict judging the shipped leg. A SWAP leg is
+    judged on its target audit, never the original pick."""
+    gv = (v or {}).get("goal_verifier") or {}
+    if not isinstance(gv, dict):
+        return None
+    if gv.get("action") == "SWAP":
+        return ((gv.get("swap_target_audit") or {}).get("verdict"))
+    return ((gv.get("evidence_audit") or {}).get("verdict"))
+
+
+def is_m1(v):
+    gv = (v or {}).get("goal_verifier") or {}
+    return isinstance(gv, dict) and _trigger_of(gv) == "M1"
+
+
+def story_weak_disagreement(v):
+    """Story disagrees and the disagreement is weak/unverifiable:
+    audit not SUPPORTED, or story data tier under 50."""
+    if not isinstance(v, dict) or v.get("story_disagrees") is not True:
+        return False
+    if audit_verdict(v) in ("WEAKLY_SUPPORTED", "UNVERIFIABLE"):
+        return True
+    tier = _num(v.get("story_data_100"))
+    return tier is not None and tier < STORY_WEAK_DATA_TIER
+
+
+def speculative_labels(v, cfg=None):
+    """Labels that keep a leg off clean slips but allow a labelled
+    speculative Lottery leg."""
+    out = []
+    if is_m1(v):
+        out.append("m1_hard_trigger")
+    if story_weak_disagreement(v):
+        out.append("story_weak_disagreement")
+    return out
+
+
+def _corners_lambda(v, leg=None):
+    """Sourced corners lambda record, or None. Sources, in order:
+    a structured corners_lambda with a named source on the leg or
+    verdict, else the evaluated corners family reason text, which
+    records lambdas with their sample basis."""
+    for src_ in (leg or {}, v or {}):
+        rec = src_.get("corners_lambda")
+        if isinstance(rec, dict) and rec.get("source") and (
+                _num(rec.get("total")) is not None
+                or _num(rec.get("home")) is not None):
+            return rec
+    fam = ((v or {}).get("evaluated_families") or {}).get("corners") or {}
+    reason = fam.get("reason") or ""
+    m = re.search(r"Corner lambdas H ([\d.]+) / A ([\d.]+) / total "
+                  r"([\d.]+) \(([^)]+)\)", reason)
+    if m:
+        return {"home": float(m.group(1)), "away": float(m.group(2)),
+                "total": float(m.group(3)), "source": m.group(4)}
+    return None
+
+
+def is_clean_sheet_leg(v):
+    if not isinstance(v, dict):
+        return False
+    fam = (v.get("market_family") or v.get("family") or "").lower()
+    market = (v.get("market") or "").lower()
+    return fam == "clean_sheet" or "clean sheet" in market \
+        or "win to nil" in market
+
+
+def slip_admission(leg, cfg, category, verdict=None):
+    """(ok, [blocking reasons]) for one leg on one category.
+
+    The single admission function for pools, the final fence, the
+    eligibility table and the gate, so table and slip cannot
+    disagree. ``verdict`` is the fixture verdict when ``leg`` is a
+    family alternative; audit, M1, thin and story are judged on
+    the verdict. category None means clean-slip rules."""
+    v = verdict if isinstance(verdict, dict) else leg
+    reasons = []
+    if audit_verdict(v) == "NOT_SUPPORTED":
+        reasons.append("audit_not_supported")
+    if v.get("thin_data") or leg.get("thin_data"):
+        reasons.append("thin_data")
+    if category != LOTTERY_CATEGORY:
+        reasons.extend(speculative_labels(v, cfg))
+    if is_corners_leg(leg):
+        if audit_verdict(v) != "SUPPORTED":
+            reasons.append("corners_audit_not_supported")
+        if _corners_lambda(v, leg) is None:
+            reasons.append("corners_lambda_unsourced")
+    if is_clean_sheet_leg(leg) or category == "clean_sheet":
+        if audit_verdict(v) != "SUPPORTED":
+            reasons.append("clean_sheet_audit_not_supported")
+        is_alt = bool(leg.get("is_alt")) or str(
+            leg.get("sourced_from") or "").startswith("family_best_line")
+        if is_alt and not (leg.get("board_pick") and leg.get("slip_leg")
+                           and leg.get("alt_reason")):
+            reasons.append("clean_sheet_alt_undisclosed")
+    return (not reasons), reasons
+
+
+def category_pool(cat, eligible, verdicts, cfg):
+    """The candidate pool for one category: the same function the
+    builder takes from and the eligibility table counts."""
+    if _family_sources(cat):
+        pool, _counts = _family_candidates(cat, eligible, verdicts, cfg)
+        return pool
+    return _filtered_pool(cat, eligible, cfg)
+
+
+def concentration_report(name, legs, cfg=None):
+    """Visible concentration caps for one slip: halves share and
+    the largest market-family share against the 35% cap."""
+    legs = legs or []
+    cap = 0.35
+    spec = ((cfg or {}).get("global") or {}).get("family_cap")
+    if isinstance(spec, (int, float)) and spec:
+        cap = float(spec)
+    fams = {}
+    for leg in legs:
+        fam = (leg.get("market_family") or leg.get("family")
+               or "unknown")
+        fams[fam] = fams.get(fam, 0) + 1
+    top_fam, top_n = (max(fams.items(), key=lambda kv: kv[1])
+                      if fams else (None, 0))
+    hs = halves_share(legs)
+    fam_share = (top_n / len(legs)) if legs else 0.0
+    return {"cap": cap, "halves_share": round(hs, 3),
+            "top_family": top_fam,
+            "top_family_share": round(fam_share, 3),
+            "family_counts": fams,
+            "over_cap": bool(legs) and (hs > cap or fam_share > cap)}
+
+
+def apply_slip_blocking_fence(out, verdicts, cfg=None):
+    """Final fence over every built slip, whatever path assembled
+    it: drop legs failing slip_admission for their category (the
+    slip ships short, never padded), stamp Lottery speculative
+    labels, and stamp the concentration report on every slip.
+    Carried Overnight legs are already booked: labelled, not
+    dropped. Returns {category: dropped count}."""
+    by_id = {str(v.get("eventId")): v for v in verdicts or []
+             if isinstance(v, dict)}
+    dropped = {}
+    for name, info in (out or {}).items():
+        legs = info.get("legs") or []
+        kept, n_drop = [], 0
+        for leg in legs:
+            v = by_id.get(str(leg.get("eventId") or ""))
+            ok, reasons = slip_admission(leg, cfg, name, verdict=v)
+            carried = (name == "overnight"
+                       and leg.get("early_pass_done"))
+            if not ok and not carried:
+                n_drop += 1
+                continue
+            labels = speculative_labels(v or leg, cfg)
+            if name == LOTTERY_CATEGORY and labels:
+                leg["speculative"] = True
+                leg["speculative_labels"] = labels
+            if carried and not ok:
+                leg["carried_record_blocking_reasons"] = reasons
+            kept.append(leg)
+        if n_drop:
+            dropped[name] = n_drop
+            info["legs"] = kept
+            info["combined_odds"] = (combined_odds(kept)
+                                     if kept else None)
+            info.setdefault("notes", []).append(
+                "slip blocking fence: %d leg(s) dropped "
+                "(NOT_SUPPORTED, thin, M1/story-weak on clean, "
+                "corners/clean-sheet proof); ships short, never "
+                "padded" % n_drop)
+            if not kept and not info.get("empty_reason"):
+                info["empty_reason"] = (
+                    "slip blocking fence removed every leg; ships "
+                    "empty, no code")
+        spec_legs = [l for l in kept if l.get("speculative")]
+        info["speculative"] = bool(spec_legs)
+        if spec_legs and not any("speculative:" in n for n in
+                                 info.get("notes") or []):
+            info.setdefault("notes", []).append(
+                "speculative: %d Lottery leg(s) labelled (%s); "
+                "M1/story-weak legs never enter clean slips"
+                % (len(spec_legs), ", ".join(sorted({
+                    x for l in spec_legs
+                    for x in l.get("speculative_labels") or []}))))
+        info["concentration"] = concentration_report(
+            name, kept, cfg)
+        if info["concentration"]["over_cap"] and len(kept) >= 4 \
+                and not any("Concentration warning:" in n for n in
+                            info.get("notes") or []):
+            info.setdefault("notes", []).append(
+                "Concentration warning: %s halves %.0f%%, top "
+                "family %s %.0f%%, cap %.0f%%"
+                % (name, 100 * info["concentration"]["halves_share"],
+                   info["concentration"]["top_family"],
+                   100 * info["concentration"]["top_family_share"],
+                   100 * info["concentration"]["cap"]))
+    return dropped
+
+
 def verifier_labels(v):
     """F-351 C-plus verifier labels on one selection.
 
@@ -1062,7 +1309,9 @@ def penalty_pts(v):
     else:
         extra = [label for label in verifier_labels(v)
                  if label not in gate and label != "no_goal_verifier"]
-    return base + 25.0 * len(extra)
+    extra_pts = (STORY_WEAK_EXTRA_PENALTY_PTS
+                 if story_weak_disagreement(v) else 0.0)
+    return base + 25.0 * len(extra) + extra_pts
 
 
 def _goals_rich_cfg(cfg):
@@ -1226,6 +1475,22 @@ def _rank_confidence(legs):
 
 
 RANKERS["confidence"] = _rank_confidence
+
+
+def _rank_ev(legs):
+    """Highest ev_value first (EV+ Six, audit section 5, 18 Dec
+    2026). Penalty tier first, so a labelled leg never outranks a
+    clean leg on raw EV alone; confidence breaks EV ties."""
+    return sorted(legs, key=lambda x: (penalty_pts(x),
+                                       -(_num(x.get("ev_value"))
+                                         if _num(x.get("ev_value"))
+                                         is not None else -1e9),
+                                       -_confidence_of(x),
+                                       str(x.get("kickoff_wat") or ""),
+                                       str(x.get("eventId") or "")))
+
+
+RANKERS["ev"] = _rank_ev
 
 
 def _sharp_edge_pct(v):
@@ -1993,6 +2258,10 @@ def eligibility(v, cfg):
     penalty-ranked cleanest-first."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
+    if audit_verdict(v) == "NOT_SUPPORTED":
+        return False, "audit_not_supported"
+    if v.get("thin_data"):
+        return False, "thin_data"
     if is_under_direction(v):
         return False, "under_direction"  # rule 17: Under never slips
     if is_corners_leg(v) and not corners_flag_on():
@@ -2241,7 +2510,7 @@ def is_nonsenior_leg(v):
 _CLEAN_EXCLUSIONS = {}
 
 
-def _clean_pool(cat_name, legs):
+def _clean_pool(cat_name, legs, verdicts=None):
     """Admitted legs only, judged before the take (Peter 16 Dec
     2026: the slip builder fills each slip to its name from the
     best admitted picks; it is a filler, not a second engine).
@@ -2253,10 +2522,18 @@ def _clean_pool(cat_name, legs):
     a ceiling under its fence: it ships short, never pads, and
     kept below-floor legs stay labelled. Carried Overnight keeps
     its already-booked record."""
-    if _parity is None:
-        return list(legs)
+    by_id = {str(v.get("eventId")): v for v in verdicts or []
+             if isinstance(v, dict)}
     out = []
     for leg in legs:
+        ok, _reasons = slip_admission(
+            leg, None, cat_name,
+            verdict=by_id.get(str(leg.get("eventId") or "")))
+        if not ok:
+            continue
+        if _parity is None:
+            out.append(leg)
+            continue
         _parity.ensure_lb_fields(leg)
         if _parity.slip_admission_ok(cat_name, leg) and \
                 _parity.shippable_proof_ok(leg):
@@ -2266,6 +2543,55 @@ def _clean_pool(cat_name, legs):
         _CLEAN_EXCLUSIONS[cat_name] = max(
             excluded, _CLEAN_EXCLUSIONS.get(cat_name, 0))
     return out
+
+
+def _shipped_audit_verdict(v):
+    """Evidence audit verdict for the shipped leg. A swap target
+    audit decides only when the shipped leg is that target; the
+    original pick audit never verifies a different leg."""
+    gv = v.get("goal_verifier") if isinstance(v, dict) else None
+    if not isinstance(gv, dict):
+        return None
+    target = gv.get("swap_target_audit")
+    if gv.get("action") == "SWAP" and isinstance(target, dict):
+        return target.get("verdict")
+    return (gv.get("evidence_audit") or {}).get("verdict")
+
+
+def _leg_filters_ok(v, filters):
+    """Generic build.filters gate (audit section 5, 18 Dec 2026).
+    Every named field must hold on the leg itself; a missing field
+    fails closed. No board label is read here: audit, story, data,
+    gate, EV, side and plus-line fields decide."""
+    if not filters:
+        return True
+    if "min_ev_exclusive" in filters:
+        ev = _num(v.get("ev_value"))
+        if ev is None or ev <= float(filters["min_ev_exclusive"]):
+            return False
+    if "audit_in" in filters:
+        if _shipped_audit_verdict(v) not in filters["audit_in"]:
+            return False
+    if filters.get("story_exact"):
+        if v.get("story_exact_match") is not True:
+            return False
+        if v.get("story_disagrees"):
+            return False
+    if "plus_line" in filters:
+        if bool(v.get("plus_line")) is not bool(filters["plus_line"]):
+            return False
+    if "side" in filters:
+        if v.get("side") != filters["side"]:
+            return False
+    if "exclude_gate_labels" in filters:
+        if set(v.get("gate_labels") or []) & set(
+                filters["exclude_gate_labels"]):
+            return False
+    if "min_data_score" in filters:
+        score = _num(v.get("data_score_published"))
+        if score is None or score < float(filters["min_data_score"]):
+            return False
+    return True
 
 
 def _filtered_pool(cat, eligible, cfg):
@@ -2321,6 +2647,9 @@ def _filtered_pool(cat, eligible, cfg):
         # whose fixture carries xG data (any source — PREV_XG,
         # Football Charts, APWin).
         pool = [v for v in pool if has_xg(v)]
+    if build.get("filters"):
+        pool = [v for v in pool
+                if _leg_filters_ok(v, build["filters"])]
     # Fill to the name: clean slips take from admitted legs only.
     return _clean_pool(cat.get("name") or "clean", pool)
 
@@ -2475,6 +2804,26 @@ def _family_synthetic_leg(v, fam, line):
     leg["ev_value"]=_num(line.get("ev_value"))
     leg["rationale"]=v.get("rationale")
     leg["story_pick"]=v.get("story_pick")
+    _board = {"market": v.get("market"), "outcome": v.get("outcome"),
+              "specifier": v.get("specifier") or "",
+              "odds": _num(v.get("odds"))}
+    leg["board_pick"] = _board
+    leg["slip_leg"] = {"market": line["market"],
+                       "outcome": line["outcome"],
+                       "specifier": line["specifier"],
+                       "odds": float(line["odds"])}
+    leg["is_alt"] = (_board["market"] != line["market"]
+                     or _board["outcome"] != line["outcome"]
+                     or _board["specifier"] != line["specifier"])
+    leg["alt_reason"] = (
+        "family best line for %s; board pick is %s %s, slip leg is "
+        "%s %s" % (fam, _board["market"], _board["outcome"],
+                   line["market"], line["outcome"])
+        if leg["is_alt"] else
+        "family best line matches the board pick")
+    _cl = _corners_lambda(v, leg)
+    if _cl is not None:
+        leg["corners_lambda"] = _cl
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
     if _parity is not None:
@@ -2564,7 +2913,14 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         candidates.append(leg)
     if build.get("exclude_thin_data"):
         candidates = [c for c in candidates if not c.get("thin_data")]
-    candidates = _clean_pool(cat.get("name") or "clean", candidates)
+    if build.get("filters"):
+        # A synthetic best-line leg carries no audit or story record
+        # of its own, so an audit or story filter fails closed on it
+        # instead of borrowing the fixture final-pick record.
+        candidates = [c for c in candidates
+                      if _leg_filters_ok(c, build["filters"])]
+    candidates = _clean_pool(cat.get("name") or "clean", candidates,
+                             verdicts=list(by_id.values()))
     if _phase7_on():
         candidates.sort(key=lambda x: (
             penalty_pts(x), *_ev_prefix(x),
@@ -3905,7 +4261,8 @@ def _tier1_accumulate(ranked, build):
 
 
 def _apply_direction_caps(name, legs, alternatives, preserve_count,
-                          notes, run_dir=None):
+                          notes, run_dir=None,
+                          definition_exempt=False):
     """Slice 6 direction caps at slip build (printed, enforced).
 
     Opposite-favourite <=50% of classifiable, plus-line <=35% and
@@ -3914,6 +4271,12 @@ def _apply_direction_caps(name, legs, alternatives, preserve_count,
     when a run folder is known; identical/duplicate pairs are
     excluded by the recorder and counted in the note. Fail-open:
     a cap error leaves legs unchanged and says so on the slip."""
+    if definition_exempt:
+        notes.append(
+            "direction caps: definition-exempt slip, every leg "
+            "matches the slip definition; shares printed in the "
+            "category note, no leg swapped out")
+        return legs
     if _direction is None or not legs:
         return legs
     try:
@@ -4928,7 +5291,8 @@ def apply_halves_guard(built, eligible, cfg=None):
          # unfiltered pool swapped non-senior legs onto generic
          # slips (7 Dec replay: U21 leg on hundred_odds).
          if not _is_halves_leg(v) and not is_nonsenior_leg(v)
-         and not v.get("early_pass_done")],
+         and not v.get("early_pass_done")
+         and slip_admission(v, cfg, None)[0]],
         key=lambda v: (penalty_pts(v),
                        -(_num(v.get("ranking_edge")) or 0)))
     # Raw-edge quarantine applies at ranking/eligibility (pool
@@ -4959,6 +5323,9 @@ def apply_halves_guard(built, eligible, cfg=None):
             # admission (clean gate, coherence, Lottery fence).
             repl = next((v for v in pool
                          if v.get("eventId") not in on_ids
+                         and _leg_filters_ok(
+                             v, ((_cat or {}).get("build") or {}
+                                 ).get("filters"))
                          and (_parity is None
                               or _parity.slip_admission_ok(name, v))), None)
             idx = legs.index(leg)
@@ -5083,11 +5450,15 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 # Overlap cap priority (17 Dec 2026): smallest slips keep their
 # legs first, big band slips absorb the removals and ship short.
-OVERLAP_PRIORITY = ("banker_treble", "steady_2", "value_picks",
-                    "steady_5", "goal_rush", "corners_10",
-                    "halves_10", "clean_sheet", "bold_10",
-                    "bold_20", "long_50", "long_100", "xg_10",
+OVERLAP_PRIORITY = ("banker_treble", "verified_three", "steady_2",
+                    "value_picks", "steady_5", "goal_rush",
+                    "corners_10", "halves_10", "clean_sheet",
+                    "bold_10", "bold_20", "plus_line_away_five",
+                    "ev_plus_six", "long_50", "long_100", "xg_10",
                     "nonsenior")
+# Audit section 5: the three new slips sit after the existing
+# small and Bold slips in overlap priority, so adding them cannot
+# strip an existing slip; the Long bands absorb removals last.
 OVERLAP_EXEMPT = frozenset({"lottery_ticket", "overnight"})
 
 
@@ -5114,10 +5485,9 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     counts = {}
 
     def key(leg):
-        return (str(leg.get("eventId") or ""),
-                str(leg.get("market") or ""),
-                str(leg.get("specifier") or ""),
-                str(leg.get("outcome") or ""))
+        # Per-fixture appearance: a family alternative leg counts
+        # toward the same fixture cap as the board pick (B5).
+        return str(leg.get("eventId") or "")
 
     def pool_for(name):
         cat = cats.get(name)
@@ -5209,8 +5579,9 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             notes = []
             if removed:
                 notes.append(
-                    "overlap cap %d: %d leg(s) already on %d clean "
-                    "slips removed" % (cap, removed, cap))
+                    "overlap cap %d: %d leg(s) from fixture(s) "
+                    "already on %d clean slips removed (alternative "
+                    "legs count)" % (cap, removed, cap))
             if refilled:
                 notes.append(
                     "refilled %d leg(s) from the category pool "
@@ -5494,7 +5865,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         "halves cap after clean gate: %d halves "
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
-        if _doctrine is not None and legs and not (
+        if _doctrine is not None and legs and not _build.get(
+                "definition_caps_exempt") and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
             _alts = []
@@ -5570,7 +5942,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                                     if _doctrine else ()))
             legs = _one_leg_per_fixture(_apply_direction_caps(
                 name, legs, _alts, _preserve_dc, notes,
-                run_dir=run_dir))
+                run_dir=run_dir,
+                definition_exempt=bool(_build.get(
+                    "definition_caps_exempt"))))
         # Final admission guard: doctrine/direction swaps must not
         # reintroduce legs failing slip admission (clean gate,
         # coherence quarantine, Lottery fence), or excess halves
@@ -5831,6 +6205,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if not _legs or (_name == "overnight" and any(
                     v.get("early_pass_done") for v in _legs)):
                 continue
+            if (cats[_name].get("build") or {}).get(
+                    "definition_caps_exempt"):
+                continue
             if sum(1 for v in _legs if _doctrine.is_handicap(v)) <= \
                     _doctrine.max_handicap_legs(len(_legs)):
                 continue
@@ -5838,7 +6215,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _build = _cat.get("build") or {}
             _alts = sorted(
                 (v for v in eligible
-                 if not _doctrine.is_handicap(v)
+                 if _leg_filters_ok(v, _build.get("filters"))
+                 and not _doctrine.is_handicap(v)
                  and not _is_halves_leg(v)
                  and _doctrine.leg_story_aligned(v)
                  and not v.get("early_pass_done")
@@ -5905,7 +6283,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _notes = []
             _new = _one_leg_per_fixture(_apply_direction_caps(
                 _name, _legs, _alts, _preserve, _notes,
-                run_dir=run_dir))
+                run_dir=run_dir,
+                definition_exempt=bool(_build.get(
+                    "definition_caps_exempt"))))
             if [v.get("eventId") for v in _new] != \
                     [v.get("eventId") for v in _legs]:
                 _info["legs"] = _new
@@ -5922,6 +6302,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 if _renamed and _rnote:
                     _info["notes"].append(_rnote)
     drop_unshippable_legs(out, verdicts, cfg)
+    apply_slip_blocking_fence(out, verdicts, cfg)
     # F-354: printed leg order is the category rank order, whatever
     # take/guard path assembled the slip (accumulate skips, guard
     # swaps and the overnight pool all disturbed it on 13 Dec).
@@ -5936,6 +6317,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     apply_overlap_cap(out, cfg, eligible=eligible,
                       verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
+    # Restamp after overlap refill/dedup so speculative labels and
+    # concentration describe the final composition, and any refill
+    # leg that slipped a fence is dropped here.
+    apply_slip_blocking_fence(out, verdicts, cfg)
     # P2-1/R18: Goal Rush vs 3-odds overlap audit (Jaccard +
     # <=70% leg-sharing cap). Warn-only: Goal Rush is a sanctioned
     # duplicate, so a cap warning records the decision and never
@@ -6035,6 +6420,9 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "exposure": {
             "max_slips_per_fixture": max(counts.values()) if counts else 0,
             "counts": dict(counts),
+            "fixture_appearances": (
+                _exposure_cap.fixture_appearances(slips)
+                if _exposure_cap else {}),
         },
         "swap_fallback": swap_fallback,
         "honesty": {"flagged_slips": flagged_slips,
@@ -6118,6 +6506,10 @@ LEG_FIELDS = (
     # or the booker fence fails every projected leg closed.
     "story_exact_match", "story_aligned_fallthrough",
     "story_pick", "story_disagrees",
+    # B3/B4/C5: alternative-leg disclosure, speculative label and
+    # sourced corners lambda ride into slips.json.
+    "board_pick", "slip_leg", "alt_reason", "is_alt",
+    "speculative", "speculative_labels", "corners_lambda",
 )
 
 
@@ -6191,6 +6583,11 @@ def slips_document(built, display=None):
             "joint_rates": info.get("joint_rates"),
             "joint_honesty": info.get("joint_honesty"),
             "overlap": info.get("overlap"),
+            "concentration": info.get("concentration"),
+            "speculative": bool(info.get("speculative")),
         })
     return {"build_flags": build_flags(),
-            "ranking_flags": ranking_flags(), "slips": slips}
+            "ranking_flags": ranking_flags(), "slips": slips,
+            "fixture_appearances": (
+                _exposure_cap.fixture_appearances(built)
+                if _exposure_cap else {})}

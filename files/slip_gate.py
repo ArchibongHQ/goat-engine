@@ -597,3 +597,38 @@ def enforce_overlap(slips_by_category, cap=OVERLAP_CAP,
         kept.remove(victim)
         removed.append((victim[0], "overlap_cap"))
     return kept, removed
+
+
+def validate_slip_blocking(category, legs, verdicts_by_id=None, cfg=None):
+    """Audit B2-B5/C5 post-backfill fence: no NOT_SUPPORTED or thin
+    leg on any slip; no M1 or story-weak leg on a clean slip
+    (Lottery legs must carry the speculative label); corners legs
+    need SUPPORTED audit plus sourced lambda; clean-sheet
+    alternative legs need the printed disclosure fields. Judged by
+    slip_builder.slip_admission, the same function that built the
+    slip. Returns violation strings; empty means pass. Carried
+    Overnight record legs are exempt (already booked)."""
+    try:
+        import slip_builder as _sb
+    except Exception:  # noqa: BLE001 - fail closed below
+        return ["slip blocking: slip_builder unavailable, cannot "
+                "prove admission for %s" % category]
+    cat = _norm(category)
+    by_id = verdicts_by_id or {}
+    violations = []
+    for leg in legs or []:
+        if cat == "overnight" and leg.get("early_pass_done"):
+            continue
+        v = by_id.get(str(leg.get("eventId") or "")) \
+            or by_id.get(leg.get("eventId"))
+        ok, reasons = _sb.slip_admission(leg, cfg, cat, verdict=v)
+        if not ok:
+            violations.append(
+                "slip blocking: %s leg %s blocked (%s)"
+                % (cat, leg.get("eventId"), ", ".join(reasons)))
+        elif cat == "lottery_ticket" and _sb.speculative_labels(
+                v or leg, cfg) and not leg.get("speculative"):
+            violations.append(
+                "slip blocking: lottery leg %s is speculative but "
+                "unlabelled" % leg.get("eventId"))
+    return violations

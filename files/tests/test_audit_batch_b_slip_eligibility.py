@@ -118,14 +118,16 @@ class TestFlagScope(unittest.TestCase):
                              ["D2", "D7"])
 
     def test_model_label_still_faces_audit_gate(self):
-        # C-plus (F-350/F-351): WEAKLY_SUPPORTED / UNVERIFIABLE /
-        # NOT_SUPPORTED audits are labels + ranking penalty only;
-        # none excludes a leg from slips.
+        # Audit 18 Dec 2026: WEAKLY_SUPPORTED stays a label plus
+        # ranking penalty, but NOT_SUPPORTED blocks every slip.
         with Phase4On():
-            for audit in ("WEAKLY_SUPPORTED", "NOT_SUPPORTED"):
-                v = flagged(4, audit=audit)
-                ok, reason = se.eligibility_v2(v, self.cfg)
-                self.assertTrue(ok, (audit, reason))
+            v = flagged(4, audit="WEAKLY_SUPPORTED")
+            ok, reason = se.eligibility_v2(v, self.cfg)
+            self.assertTrue(ok, reason)
+            v = flagged(4, audit="NOT_SUPPORTED")
+            ok, reason = se.eligibility_v2(v, self.cfg)
+            self.assertFalse(ok)
+            self.assertEqual(reason, "audit_not_supported")
 
     def test_selfcheck_contradicted_without_hard_code_labels_only(self):
         with Phase4On():
@@ -153,11 +155,14 @@ class TestEligibilityReport(unittest.TestCase):
             rep = se.eligibility_report(vs, cfg)
         self.assertIn("value_picks", rep["categories"])
         d = rep["categories"]["value_picks"]
-        self.assertEqual(d["eligible"], 6)  # C-plus
-        self.assertEqual(d["excluded"], 0)
-        self.assertEqual(d["exclusion_reasons"], {})
+        # Audit 18 Dec 2026: the M1 leg blocks clean slips, so
+        # value_picks counts 5 eligible and 1 excluded.
+        self.assertEqual(d["eligible"], 5)
+        self.assertEqual(d["excluded"], 1)
+        self.assertEqual(d["exclusion_reasons"],
+                         {"m1_hard_trigger": 1})
         lines = se.format_eligibility_report(rep)
-        self.assertTrue(any("value_picks" in ln and "6 eligible" in ln
+        self.assertTrue(any("value_picks" in ln and "5 eligible" in ln
                             for ln in lines), lines)
         self.assertEqual(rep["flag_scope"]["hard"], 1)
 
@@ -190,7 +195,10 @@ class TestDataRichRoute(unittest.TestCase):
     def test_negative_value_data_rich_gets_reason_not_seat(self):
         cfg = slip_builder.load_config(CONFIG)
         vs = [mk(i, edge=10.0, conf=60.0) for i in range(1, 46)]
-        rich = mk(60, edge=-2.0, conf=90.0, data=90)
+        # Audit 18 Dec 2026: EV+ Six seats by ev_value, so a
+        # negative-value leg must carry negative EV too, not
+        # only a negative value_edge, to stay unseated.
+        rich = mk(60, edge=-2.0, conf=90.0, data=90, ev_value=-2.0)
         vs.append(rich)
         built, rep = self._built(vs, cfg)
         on = {leg["eventId"] for s in built.values()
@@ -250,7 +258,10 @@ class TestDataRichRoute(unittest.TestCase):
         built, rep = self._built(vs, cfg)
         entry = [r for r in rep["data_rich_route"]
                  if r["eventId"] == rich["eventId"]][0]
-        self.assertIsNotNone(entry["routed_to"])  # C-plus penalty
+        # Audit 18 Dec 2026: M1 blocks clean slips, so the route
+        # target (a clean slip) refuses it with a written reason.
+        self.assertIsNone(entry["routed_to"])
+        self.assertIn("m1_hard_trigger", entry["exclusion_reason"])
 
 
 class TestBookingDropNotes(unittest.TestCase):
