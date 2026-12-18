@@ -5883,8 +5883,9 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # GG-No ban (Peter, 16 Dec 2026 13:24 WAT): when the BTTS story
     # leads and its No side is the stronger expression, the story
     # pick in substance is GG-No, which never ships. Pivot to the
-    # dominant team Asian Handicap and record the GG-No original;
-    # with no qualifying AH line the BTTS leg is removed and the
+    # best dominant-team market (Asian Handicap when it is that
+    # market) and record the GG-No original; with no qualifying
+    # landing the BTTS leg is removed and the
     # next story-aligned market competes, reason recorded.
     _btts_no = next((e for e in ens if e.get("story") == "BTTS"
                      and e.get("direction") == "no"), None)

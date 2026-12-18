@@ -60,7 +60,7 @@ WEAKLY-forcing flags (a SUPPORTED-by-delta pick is downgraded to WEAKLY):
   so it can be at most WEAKLY_SUPPORTED).
 Informational flags (recorded, never downgrade on their own):
   IMPLIED_NOT_MARGIN_REMOVED, IMPLIED_SCALE_FRACTION,
-  MODEL_INCONSISTENT, PIVOT_NOT_AH, PIVOT_UNAUDITABLE, HALF_WIN_FIELDS_DISAGREE,
+  MODEL_INCONSISTENT, PIVOT_UNAUDITABLE, HALF_WIN_FIELDS_DISAGREE,
   HALVES_QUARANTINED, LAMBDA_NO_SOURCE, PHANTOM_FIXTURE, NEGATIVE_EV,
   FALLBACK_MODEL_FIELDS, AH_SPEC_MISMATCH, DNB_RAW_IS_WIN_PROB,
   DNB_RAW_IS_NOT_LOSE.
@@ -2877,41 +2877,6 @@ def _parse_stated_ev(verdict, family):
 # -------------------------------------------------------------- audit_pick
 
 
-def pivot_not_ah(verdict, family):
-    """True when a pivoted pick missed a qualifying AH landing.
-
-    Rule 18 allows the next strongly supported market when no
-    dominant team AH line clears the value gate, so a non-AH
-    landing is a miss only when the pivot record shows a
-    qualifying AH line was available and not taken, or when
-    there is no record to prove the fallback was earned. A
-    handicap_3way landing is a handicap landing, not a miss.
-    """
-    if not isinstance(verdict, dict) or not verdict.get("pivoted"):
-        return False
-    if family in ("asian_handicap", "handicap_3way", "handicap",
-                  "ah", "result_handicap"):
-        return False
-    rec = verdict.get("pivot_record")
-    if not isinstance(rec, dict) or not rec:
-        return True
-    doc = rec.get("doctrine") if isinstance(rec.get("doctrine"), dict) else {}
-    if doc.get("displaced_handicap_score") is not None:
-        return True
-    if doc.get("ah_offered") is False:
-        return False
-    considered = rec.get("ah_considered")
-    if isinstance(considered, list) and considered:
-        return any(isinstance(c, dict)
-                   and isinstance(c.get("raw_edge"), (int, float))
-                   and c["raw_edge"] >= 3 for c in considered)
-    if doc:
-        # Doctrine record with AH offered but no displaced line:
-        # the non-handicap landing was the story pick itself.
-        return False
-    return True
-
-
 def audit_pick(verdict, enrichment=None, event=None,
                trust_cited_pair=True):
     """Audit one selection against its own cited data.
@@ -3057,11 +3022,12 @@ def audit_pick(verdict, enrichment=None, event=None,
     # Pivot auditability (informational: the adjudication found the pivot
     # boilerplate false on the Dec 2 board, but pivoted picks include
     # two STRONGLY SUPPORTED ones, so this never downgrades).
+    # Pivot doctrine (Peter, 18 Dec 2026 18:45 WAT): a pivot lands
+    # on the best dominant-team market the story supports, Asian
+    # Handicap preferred when it is that market, not by default.
+    # A non-handicap landing is normal (60 of 62 shipped pivots on
+    # 18 Dec), never a flag. Only a missing original is unauditable.
     if verdict.get("pivoted"):
-        if pivot_not_ah(verdict, family):
-            flags.append("PIVOT_NOT_AH")
-            notes.append("pivoted pick did not land on an AH line (rule 18 "
-                         "pivot is to the dominant team's AH line)")
         if not verdict.get("original_under_market"):
             flags.append("PIVOT_UNAUDITABLE")
             notes.append("pivoted pick names no original Under market")

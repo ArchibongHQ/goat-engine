@@ -245,10 +245,10 @@ def leg_story_aligned(leg):
 def _ah_evidence(pool, score_key):
     """Best handicap candidate in the pool, for the pivot record.
 
-    Rule 18 lands on the dominant team Asian Handicap line when
-    one qualifies, else the next strongly supported market. The
-    14 Dec doctrine can prefer a supported story-aligned
-    non-handicap landing. Either way the record must name the
+    Rule 18 lands on the best dominant-team market the story
+    supports; Asian Handicap is preferred when it is that market,
+    not by default (Peter, 18 Dec 2026 18:45 WAT). Either way the
+    record must name the
     handicap evidence, so a shipped board can prove which case
     happened instead of leaving the landing unexplained.
     """

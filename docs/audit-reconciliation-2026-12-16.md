@@ -51,8 +51,11 @@ BTTS/GG-No is banned exactly like Under: never select, book or ship,
 in every spelling and compound. Only GG-Yes is whitelisted and
 competes, alongside goal bounds, first-half goals, second-half
 goals, clean sheet and first-half Over 0.5. A story pick whose best
-expression is GG-No or Under pivots to the dominant team Asian
-Handicap, with the pivot and the original market recorded. One
+expression is GG-No or Under pivots to the best dominant-team
+market the story supports, with the pivot and the original market
+recorded. Asian Handicap is preferred when it is that market, not
+by default (Peter, 18 Dec 2026 18:45 WAT: 60 of 62 pivots on the
+shipped 18 Dec board landed non-handicap, 2 landed handicap). One
 shared classifier: `market_register.is_gg_no`.
 
 ## Live rules file
