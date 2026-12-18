@@ -14,8 +14,12 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture, requires_path
 from unittest import mock
+
+# Audit 18 Dec 2026: ci_skip sits beside this file; add the tests
+# dir so the import also works as tests.test_booking_driver.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ci_skip import requires_fixture, requires_path  # noqa: E402
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
@@ -214,12 +218,16 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertEqual(rc, 0)
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
+        # Audit 18 Dec 2026: 19 categories with the 3 new slips.
         self.assertEqual(sorted(log["slips"]),
                          sorted(["steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
                                  "goal_rush", "corners_10", "halves_10",
                                  "value_picks", "banker_treble",
-                                 "clean_sheet", "lottery_ticket",
+                                 "clean_sheet", "ev_plus_six",
+                                 "verified_three",
+                                 "plus_line_away_five",
+                                 "lottery_ticket",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
