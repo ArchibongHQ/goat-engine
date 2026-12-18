@@ -1,14 +1,27 @@
 {
-  "updated_at": "2026-12-17T01:39:55Z",
-  "latest_scored_date": "2026-12-16",
-  "scored_days": 16,
+  "updated_at": "2026-12-18T07:32:59Z",
+  "latest_scored_date": "2026-12-17",
+  "scored_days": 17,
   "target_days": 30,
   "status": "interim",
   "claim": "No proven edge yet. Confidence is interim judgement, checked against results daily. Fitted calibration after about 30 scored days.",
-  "decisive_picks": 2577,
-  "hit_rate_pct": 71.3,
-  "claimed_confidence_pct": 66.3,
-  "clv_coverage_pct": 17.5,
-  "mean_clv_pct": -0.11,
-  "source": "daily-runs scores.json, headline selections only"
+  "decisive_picks": 2620,
+  "wins": 1864,
+  "losses": 756,
+  "hit_rate_pct": 71.1,
+  "hit_rate_denominator": "decisive headline picks (win or loss; pushes and unsettled excluded)",
+  "claimed_confidence_pct": 66.2,
+  "claimed_confidence_n": 2620,
+  "claimed_confidence_denominator": "decisive headline picks with a recorded confidence (mean of per-pick confidence, not band midpoints)",
+  "clv_coverage_pct": 18.2,
+  "mean_clv_pct": -0.15,
+  "source": "daily-runs scores.json, headline slip legs only; claimed confidence recomputed from per-pick confidence",
+  "claims_policy": {
+    "hit_rate_bar": "300 resolved per bin, 30 scored days, confidence interval printed",
+    "clv_bar": "80 percent coverage, labelled soft",
+    "publishable": false,
+    "reason": "17 scored days, per-bin sample and interval not published, CLV coverage 18.2 percent"
+  },
+  "per_bin_min_resolved": null,
+  "hit_rate_ci": null
 }
