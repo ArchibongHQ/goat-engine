@@ -118,7 +118,7 @@ export function validateVendorEnv(env = process.env) {
 
 export const LEGAL_VERSION = '2026-12-draft';
 const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [],
-  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], usage: [] });
+  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], usage: [], codeHubEntries: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -189,9 +189,31 @@ export function createLocalDb({ path = null } = {}) {
     }
     data.supportThreads = [...byId.values()];
   };
+  // Same join for Code Hub: admin moderation writes decisions into
+  // this file, so a save here must not clobber them with stale
+  // memory. Union by id; the copy with more moderation history
+  // wins, then more reports, then memory.
+  const mergeCodeHubEntries = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')).codeHubEntries; } catch { return; }
+    if (!Array.isArray(disk)) return;
+    const score = (e) => [(e.moderationHistory || []).length, (e.reports || []).length];
+    const byId = new Map();
+    for (const e of disk) if (e?.id) byId.set(e.id, e);
+    for (const e of data.codeHubEntries || []) {
+      if (!e?.id) continue;
+      const other = byId.get(e.id);
+      if (!other) { byId.set(e.id, e); continue; }
+      const [ah, ar] = score(e); const [bh, br] = score(other);
+      if (ah > bh || (ah === bh && ar >= br)) byId.set(e.id, e);
+    }
+    data.codeHubEntries = [...byId.values()];
+  };
   const save = () => {
     if (!path) return;
     mergeSupportThreads();
+    mergeCodeHubEntries();
     mkdirSync(dirname(path), { recursive: true });
     // Atomic replace, owner only: the file holds password hashes and
     // session hashes. A crash mid save leaves the old or the new

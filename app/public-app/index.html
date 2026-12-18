@@ -123,8 +123,12 @@ small{color:#a7c4ab}pre{white-space:pre-wrap}
 <pre id="bankOut">Sign in, then load your ledger.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
+<label>Default bookmaker <input id="dashBookmaker" placeholder="For example SportyBet" maxlength="40"></label>
+<label>Country code <input id="dashCountry" placeholder="NG" maxlength="2" style="width:5em"></label>
+<label>Language <select id="dashLanguage"><option value="en">English</option><option value="pidgin">Pidgin</option></select></label>
 <label><input id="dashNotify" type="checkbox" checked style="width:auto"> Notifications on</label>
 <input id="dashLimit" type="number" min="0" placeholder="Daily spend limit in naira (optional)">
+<pre id="settingsOut"></pre>
 <button onclick="saveSettings()">Save settings</button></div>
 <div class="card"><h3>Responsible betting</h3>
 <p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p>
@@ -232,7 +236,7 @@ $('boardOut').textContent=r.body.rows.length?JSON.stringify(r.body.rows,null,2):
 async function submitCode(){const r=await api('/api/code-hub',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({submitterId:$('user').value,bookmaker:$('chBookmaker').value,category:$('chCategory').value,code:$('chCode').value,legs:Number($('chLegs').value)||null,totalOdds:Number($('chOdds').value)||null})});
 $('codeOut').textContent=JSON.stringify(r.body,null,2);loadCodes()}
 async function loadCodes(){const r=await api('/api/code-hub?search='+encodeURIComponent($('chSearch').value));
-$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
+$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-copy="${esc(e.code)}">Copy code</button> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
 async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
 async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:authHeaders(),body:JSON.stringify({action:'daily_checkin',idempotencyKey:'checkin-'+new Date().toISOString().slice(0,10)})});
 $('earnOut').textContent=JSON.stringify(r.body,null,2);if(r.status===201)loadRewards()}
@@ -274,6 +278,9 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'Telegram: '+(d.telegram&&d.telegram.linked?('linked'+(d.telegram.handle?' as '+d.telegram.handle:'')):'not linked'),
 'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
+$('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=d.settings.country||'';$('dashLanguage').value=d.settings.language||'en';
+$('dashLimit').value=d.settings.dailySpendLimitNaira??'';
+if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
 $('dashSlips').innerHTML=slipCards(d.slips)+pickCard(d.reports&&d.reports.freeTrialPick,'Free Trial pick');bindCopy($('dashSlips'))}
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
@@ -285,8 +292,10 @@ b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met'
 ...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
 b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
-const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit)})});
-$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+const country=$('dashCountry').value.trim().toUpperCase();const bookmaker=$('dashBookmaker').value.trim();
+const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value})});
+$('settingsOut').textContent=r.body.ok?'Saved. Your default bookmaker now fills the Code Hub form.':'Not saved: '+(r.body.reason||r.status)+'. Country must be a 2 letter code like NG.';
+if(r.body.ok&&bookmaker)$('chBookmaker').value=bookmaker}
 async function dashAction(p){const r=await api(p,{method:'POST',headers:authHeaders()});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
 async function exportData(){const r=await api('/api/dashboard/export',{headers:authHeaders()});
