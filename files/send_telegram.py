@@ -37,6 +37,7 @@ Start never pressed) and is never retried silently.
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -92,6 +93,43 @@ MAX_DOCUMENT = 50 * 1024 * 1024   # Bot API: sendDocument up to 50 MB
 PACE_SECONDS = 1.1       # Bot API: about 1 message per second per chat
 MAX_RETRY_WAIT = 120     # never sleep longer than this on a 429
 
+# Adaptive egress setup budget (18 Dec 2026 evening). Proxy CONNECT
+# plus TLS setup is intermittent: 3 to 5 s in quiet samples, over
+# 30 s in the spikes that killed poll windows with curl rc=28 after
+# fixed 15 s and 30 s connect caps. Every curl call reports its
+# setup time (time_pretransfer) in the write-out; the allowance for
+# the next call is twice the slowest recent setup plus 15 s, held
+# between 45 s and 90 s. It rises at once on a slow sample and
+# decays slowly, so one fast sample cannot reopen the failure.
+SETUP_ALLOWANCE_MIN = 45
+SETUP_ALLOWANCE_MAX = 90
+_LAST_SETUP_SECONDS = None
+
+
+def last_setup_seconds():
+    """Slowest recent measured connection setup, or None."""
+    return _LAST_SETUP_SECONDS
+
+
+def setup_allowance_seconds():
+    """Connect budget for the next call, from measured setup."""
+    if _LAST_SETUP_SECONDS is None:
+        return SETUP_ALLOWANCE_MIN
+    return max(SETUP_ALLOWANCE_MIN, min(
+        SETUP_ALLOWANCE_MAX,
+        int(math.ceil(_LAST_SETUP_SECONDS * 2 + 15))))
+
+
+def _record_setup(sample):
+    global _LAST_SETUP_SECONDS
+    if sample is None or sample <= 0:
+        return
+    if _LAST_SETUP_SECONDS is None:
+        _LAST_SETUP_SECONDS = float(sample)
+    else:
+        _LAST_SETUP_SECONDS = max(float(sample),
+                                  _LAST_SETUP_SECONDS * 0.85)
+
 
 class TelegramError(RuntimeError):
     """A failed Bot API call, with a message safe to show the operator."""
@@ -142,7 +180,7 @@ def _curl_config_line(option, value):
     return '%s = "%s"' % (option, escaped)
 
 
-def curl_call(args, timeout, config_lines=()):
+def curl_call(args, timeout, config_lines=(), connect_timeout=None):
     """Run curl with non-secret argv only. Returns (rc, stdout).
 
     The token-bearing URL (and any form fields) travel in config_lines,
@@ -157,16 +195,19 @@ def curl_call(args, timeout, config_lines=()):
                 "refusing to pass a Bot API URL as a curl argument; "
                 "it must go through the stdin config", kind="transport")
     config = ("\n".join(config_lines) + "\n").encode("utf-8")
+    if connect_timeout is None:
+        connect_timeout = setup_allowance_seconds()
+    connect_timeout = max(5, min(int(connect_timeout),
+                                 SETUP_ALLOWANCE_MAX))
     try:
-        # --connect-timeout: a stale egress proxy must fail fast
-        # (rc=28, retryable) instead of eating the whole -m budget
-        # before the long-poll even starts (17 Dec 2026). 30 s, not
-        # 15: proxy CONNECT plus TLS setup alone exceeded 15 s on
-        # 18 Dec 2026 and healthy polls died rc=28 at 15.2 s.
+        # --connect-timeout is the adaptive setup allowance above,
+        # or the caller's budget-capped value. The -m cap still
+        # bounds the whole call, so a dead proxy cannot eat past
+        # the caller's deadline.
         out = subprocess.run(
-            ["curl", "-s", "--connect-timeout", "30",
+            ["curl", "-s", "--connect-timeout", str(connect_timeout),
              "-m", str(timeout), "-K", "-"] + args,
-            input=config, capture_output=True, timeout=timeout + 10)
+            input=config, capture_output=True, timeout=timeout + 5)
     except subprocess.TimeoutExpired:
         raise TelegramError(
             "curl timed out after %ss; the request may or may not have "
@@ -177,7 +218,7 @@ def curl_call(args, timeout, config_lines=()):
     return out.returncode, out.stdout
 
 
-def curl_json(args, timeout, config_lines=()):
+def curl_json(args, timeout, config_lines=(), connect_timeout=None):
     """Run curl with non-secret args; URL/fields in config_lines (stdin).
 
     Body goes to a temp file, HTTP code comes from -w. Returns
@@ -190,14 +231,34 @@ def curl_json(args, timeout, config_lines=()):
         fd, tmp = tempfile.mkstemp(prefix="send_telegram_", suffix=".json")
         os.close(fd)
         rc, stdout = curl_call(
-            args + ["-o", tmp, "-w", "%{http_code}"], timeout, config_lines)
+            args + ["-o", tmp, "-w",
+                    "%{http_code} %{time_appconnect} "
+                    "%{time_pretransfer} %{time_total}"],
+            timeout, config_lines, connect_timeout=connect_timeout)
+        # Write-out timing feeds the adaptive allowance even on a
+        # failed call: on rc=28 the elapsed total is a lower bound
+        # for setup, which is exactly the sample the next call
+        # needs. Old fakes that print only the code still parse.
+        fields = stdout.decode("utf-8", errors="replace").split()
+        http_code = None
+        if fields:
+            try:
+                http_code = int(fields[0])
+            except ValueError:
+                http_code = None
+        if len(fields) >= 4:
+            try:
+                pretransfer = float(fields[2])
+                total = float(fields[3])
+            except ValueError:
+                pretransfer = total = 0.0
+            _record_setup(pretransfer if pretransfer > 0 else
+                          (total if rc == 28 else 0.0))
         if rc != 0:
             raise TelegramError(
                 "curl failed (rc=%d) calling the Bot API; check the network "
                 "and retry" % rc, kind="transport")
-        try:
-            http_code = int(stdout.decode("utf-8", errors="replace").strip())
-        except ValueError:
+        if http_code is None:
             raise TelegramError("curl returned no HTTP code",
                                 kind="unparseable")
         with open(tmp, "rb") as f:
@@ -214,7 +275,8 @@ def curl_json(args, timeout, config_lines=()):
             os.remove(tmp)
 
 
-def call_api(url, curl_args, timeout, config_lines=()):
+def call_api(url, curl_args, timeout, config_lines=(),
+             connect_timeout=None):
     """One Bot API call with the 429/403/401 rules. Returns result.
 
     A 429 waits the returned retry_after (capped) and retries once. A 403
@@ -226,10 +288,20 @@ def call_api(url, curl_args, timeout, config_lines=()):
     """
     config = [_curl_config_line("url", url)] + list(config_lines)
     wait = None
+    started = time.monotonic()
     for attempt in range(2):
         if wait is not None:
             time.sleep(wait)
-        http_code, payload = curl_json(curl_args, timeout, config)
+        # The timeout is a total budget across the 429 retry, so a
+        # retry can never push a poll past its window deadline.
+        remaining = timeout - (time.monotonic() - started)
+        if attempt and remaining < 10:
+            raise TelegramError(
+                "rate limited (429) with no budget left to retry",
+                kind="rate_limited")
+        http_code, payload = curl_json(
+            curl_args, remaining, config,
+            connect_timeout=connect_timeout)
         if payload.get("ok"):
             return payload.get("result")
         error_code = payload.get("error_code", http_code)
@@ -263,14 +335,19 @@ def call_api(url, curl_args, timeout, config_lines=()):
                         kind="rate_limited")
 
 
-def api_get(method, token_override=None, timeout=30, query=None):
+def api_get(method, token_override=None, timeout=None, query=None,
+            connect_timeout=None):
     url = build_url(method, token_override)
     if query:
         url += "?" + urllib.parse.urlencode(query)
-    return call_api(url, ["-X", "GET"], timeout)
+    if timeout is None:
+        timeout = setup_allowance_seconds() + 15
+    return call_api(url, ["-X", "GET"], timeout,
+                    connect_timeout=connect_timeout)
 
 
-def api_post_json(method, payload, token_override=None, timeout=60):
+def api_post_json(method, payload, token_override=None, timeout=None,
+                  connect_timeout=None):
     """JSON POST. The payload (chat id, message text) goes to curl as
     -d @<path> from a 0600 temp file, never as an argv string; stdin is
     already taken by the -K config, so -d @- is not available. The temp
@@ -283,15 +360,19 @@ def api_post_json(method, payload, token_override=None, timeout=60):
         os.fchmod(fd, 0o600)  # mkstemp is already 0600; make it explicit
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps(payload).encode("utf-8"))
+        if timeout is None:
+            timeout = setup_allowance_seconds() + 15
         return call_api(url, ["-X", "POST",
                               "-H", "Content-Type: application/json",
-                              "-d", "@" + path], timeout)
+                              "-d", "@" + path], timeout,
+                        connect_timeout=connect_timeout)
     finally:
         if os.path.exists(path):
             os.remove(path)
 
 
-def api_post_multipart(method, fields, token_override=None, timeout=180):
+def api_post_multipart(method, fields, token_override=None, timeout=180,
+                       connect_timeout=None):
     """Multipart POST for sendDocument. fields is a list of curl -F /
     --form-string argument pairs (the existing caller shape).
 
@@ -322,7 +403,8 @@ def api_post_multipart(method, fields, token_override=None, timeout=180):
                 "multipart flag %s without a value" % flag,
                 kind="transport")
         config.append(_curl_config_line(option, value))
-    return call_api(url, ["-X", "POST"], timeout, config)
+    return call_api(url, ["-X", "POST"], timeout, config,
+                    connect_timeout=connect_timeout)
 
 
 def utf16_len(text):

@@ -49,20 +49,26 @@ class FakeRun:
             with open(path[1:], "rb") as f:
                 call["payload_body"] = f.read()
         self.calls.append(call)
-        http_code, payload = self.responses.pop(0)
+        response = self.responses.pop(0)
+        http_code, payload = response[:2]
+        stdout = response[2] if len(response) > 2 else str(http_code)
         out_path = argv[argv.index("-o") + 1]
         with open(out_path, "wb") as f:
             f.write(json.dumps(payload).encode())
         return types.SimpleNamespace(returncode=0,
-                                     stdout=str(http_code).encode())
+                                     stdout=stdout.encode())
 
 
 class ArgvHygiene(unittest.TestCase):
     def setUp(self):
         self.real_run = st.subprocess.run
+        if hasattr(st, "_LAST_SETUP_SECONDS"):
+            st._LAST_SETUP_SECONDS = None
 
     def tearDown(self):
         st.subprocess.run = self.real_run
+        if hasattr(st, "_LAST_SETUP_SECONDS"):
+            st._LAST_SETUP_SECONDS = None
 
     def assert_clean_argv(self, argv, *extra_secrets):
         joined = "\x00".join(argv)
@@ -79,18 +85,33 @@ class ArgvHygiene(unittest.TestCase):
         self.assertEqual(st.api_get("getMe", token_override=FAKE), {"id": 1})
         (call,) = fake.calls
         self.assert_clean_argv(call["argv"])
-        # 18 Dec 2026: proxy CONNECT plus TLS setup exceeded the old
-        # 15 s connect cap and polls died rc=28 at 15.2 s. The cap
-        # must stay at 30 s or more.
+        # 18 Dec 2026: proxy CONNECT plus TLS setup exceeded the
+        # 15 s and then 30 s connect caps. The starting cap must
+        # stay at 45 s or more, then adapt from measured setup.
         argv = call["argv"]
         self.assertGreaterEqual(
-            int(argv[argv.index("--connect-timeout") + 1]), 30)
+            int(argv[argv.index("--connect-timeout") + 1]), 45)
         # build_url percent-quotes the token (colon -> %3A); that exact
         # URL must be in the stdin config and nowhere in argv.
         import urllib.parse
         self.assertIn(("url = \"https://api.telegram.org/bot%s/getMe\""
                        % urllib.parse.quote(FAKE, safe="")).encode(),
                       call["input"])
+
+    def test_measured_setup_raises_next_connect_cap(self):
+        fake = FakeRun([
+            (200, {"ok": True, "result": {"id": 1}},
+             "200 40.000 42.000 43.000"),
+            (200, {"ok": True, "result": {"id": 2}},
+             "200 1.000 2.000 3.000")])
+        st.subprocess.run = fake
+        st.api_get("getMe", token_override=FAKE, timeout=120)
+        self.assertAlmostEqual(st.last_setup_seconds(), 42.0)
+        st.api_get("getMe", token_override=FAKE, timeout=120)
+        argv = fake.calls[1]["argv"]
+        self.assertGreaterEqual(
+            int(argv[argv.index("--connect-timeout") + 1]), 75)
+        self.assert_clean_argv(argv)
 
     def test_api_post_json_payload_0600_temp_not_argv(self):
         fake = FakeRun([(200, {"ok": True, "result": {"message_id": 7}})])

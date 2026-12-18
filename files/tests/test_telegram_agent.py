@@ -56,10 +56,11 @@ class FakeTransport:
         self._next_id = 5000
 
     def get_updates(self, offset=None, timeout=30, limit=100,
-                    allowed_updates=None):
+                    allowed_updates=None, budget_seconds=None):
         self.calls.append({"offset": offset, "timeout": timeout,
                            "limit": limit,
-                           "allowed_updates": allowed_updates})
+                           "allowed_updates": allowed_updates,
+                           "budget_seconds": budget_seconds})
         if self.batches:
             return self.batches.pop(0)
         return []
@@ -453,12 +454,12 @@ class TestOffsetHandling(AgentTestCase):
         transport, _ = self._poll_ctx([[]])
         ta.poll_once(transport, self.ctx)
         call = transport.calls[0]
-        self.assertEqual(call["timeout"], 20)      # long polling, not 0
-        # 18 Dec 2026: egress setup measured ~20 s, so the client cap
-        # must keep at least 35 s of slack over the server hold or
-        # quiet polls die with curl rc=28.
+        self.assertEqual(call["timeout"], 10)      # long polling, not 0
+        # 18 Dec 2026 evening: setup spikes exceeded the 35 s slack
+        # that fixed the afternoon rc=28 run. Hold 10 with a 90 s
+        # adaptive setup allowance keeps 80 s of nominal slack.
         self.assertGreaterEqual(
-            ta.POLL_CLIENT_TIMEOUT - ta.POLL_TIMEOUT, 35)
+            ta.POLL_CLIENT_TIMEOUT - ta.POLL_TIMEOUT, 80)
         self.assertEqual(call["limit"], 100)
         self.assertEqual(call["offset"], None)     # first poll: no offset
         ta.poll_once(transport, self.ctx)
@@ -751,7 +752,12 @@ class TestReplyPath(unittest.TestCase):
 
         class FakeST:
             @staticmethod
-            def api_post_json(method, payload, timeout=60):
+            def setup_allowance_seconds():
+                return 45
+
+            @staticmethod
+            def api_post_json(method, payload, timeout=60,
+                              connect_timeout=None):
                 return {"message_id": 0}
 
         live._st = FakeST()
@@ -768,6 +774,57 @@ class TestReplyPath(unittest.TestCase):
             for line in chunk.splitlines():
                 self.assertTrue(line.endswith("PP9ZWE")
                                 or line.endswith("QNBF9J"))
+
+
+class TestAdaptivePollBudget(AgentTestCase):
+    """18 Dec 2026 evening: rc=28 returned after the 35 s slack fix.
+
+    The call plan must adapt to measured setup, shrink the server
+    hold near the hard deadline, and never plan a client timeout
+    past the remaining budget.
+    """
+
+    def test_plan_caps_client_and_connect_to_budget(self):
+        plan = ta.plan_poll_call(budget_seconds=60,
+                                 setup_allowance=90)
+        self.assertEqual(plan["hold"], 1)
+        self.assertEqual(plan["client_timeout"], 60)
+        self.assertEqual(plan["connect_timeout"], 60)
+
+    def test_plan_full_budget_uses_short_hold_and_allowance(self):
+        plan = ta.plan_poll_call(budget_seconds=285,
+                                 setup_allowance=90)
+        self.assertEqual(plan["hold"], 10)
+        self.assertEqual(plan["client_timeout"], 100)
+        self.assertEqual(plan["connect_timeout"], 90)
+
+    def test_plan_refuses_tiny_budget(self):
+        self.assertIsNone(ta.plan_poll_call(budget_seconds=10,
+                                            setup_allowance=45))
+
+    def test_live_transport_passes_adaptive_caps(self):
+        captured = {}
+
+        class FakeST:
+            @staticmethod
+            def setup_allowance_seconds():
+                return 90
+
+            @staticmethod
+            def api_get(method, timeout=None, query=None,
+                        connect_timeout=None):
+                captured.update(method=method, timeout=timeout,
+                                query=query,
+                                connect_timeout=connect_timeout)
+                return []
+
+        transport = ta.LiveTransport()
+        transport._st = FakeST()
+        self.assertEqual(
+            transport.get_updates(offset=7, budget_seconds=60), [])
+        self.assertEqual(captured["query"]["timeout"], 1)
+        self.assertEqual(captured["timeout"], 60)
+        self.assertEqual(captured["connect_timeout"], 60)
 
 
 class TestPollWindowTransportRetry(AgentTestCase):
@@ -798,6 +855,33 @@ class TestPollWindowTransportRetry(AgentTestCase):
             total = ta.poll_window(transport, self.ctx, window_seconds=0)
         self.assertEqual(total["updates"], 0)
         self.assertEqual(total["transport_errors"], 2)
+
+    def test_retry_budget_stays_inside_hard_deadline(self):
+        import send_telegram as st
+        clock = [0.0]
+        budgets = []
+
+        class AlwaysDown(FakeTransport):
+            def get_updates(self, **kw):
+                budgets.append(kw.get("budget_seconds"))
+                clock[0] += 30
+                raise st.TelegramError(
+                    "curl failed (rc=28) calling the Bot API",
+                    kind="transport")
+
+        def fake_sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(ta.time, "monotonic",
+                               lambda: clock[0]), \
+                mock.patch.object(ta.time, "sleep", fake_sleep):
+            with self.assertRaises(st.TelegramError):
+                ta.poll_window(AlwaysDown([]), self.ctx,
+                               window_seconds=10)
+        self.assertTrue(budgets)
+        self.assertTrue(all(b is not None and b <= 55
+                            for b in budgets))
+        self.assertLessEqual(clock[0], 55 + 30)
 
     def test_terminal_error_fails_at_once(self):
         import send_telegram as st
