@@ -36,7 +36,7 @@ Send lifecycle (the sender MUST follow this order):
 Outcome classes (``classify_outcome``):
   * ``SENT``            -- ok:true AND message_id present (for a
                           multi-chunk send, EVERY chunk's message_id).
-  * ``FAILED_TERMINAL`` -- 401 / 403. Never retried; the cause (bad token,
+  * ``FAILED_TERMINAL`` -- 401 / 403 / persistent 404. Never retried blind;
                           bot blocked / Start never pressed) must be fixed
                           first, then an operator clears the entry with
                           ``resolve_attempt(..., verdict="not-sent")``.
@@ -137,7 +137,7 @@ NOTICE_ARTIFACT = "withheld.html"
 # Entry statuses.
 INTENDED = "INTENDED"              # intent recorded, send not yet attempted
 SENT = "SENT"                      # delivered: ok:true + message_id
-FAILED_TERMINAL = "FAILED_TERMINAL"  # 401/403 -- never retried blind
+FAILED_TERMINAL = "FAILED_TERMINAL"  # 401/403/404 -- never retried blind
 AMBIGUOUS = "AMBIGUOUS"            # outcome unknown -- never blind-retried
 NOT_SENT = "NOT_SENT"              # operator verified (read-back) nothing
                                    # was delivered; a fresh intent is allowed
@@ -510,7 +510,9 @@ def classify_outcome(*, ok, message_id=None, http_code=None,
     A message_id of 0 is NOT a usable id: the Bot API returns 0 for
     ephemeral messages and for messages the server scheduled instead of
     sending immediately (Bot API 10.5, Message), so 0 is AMBIGUOUS.
-    401/403 are terminal. Everything else unknown is AMBIGUOUS.
+    401/403 and persistent 404 are terminal: a 404 rejects before
+    the Bot API method runs, so nothing was sent. Everything else
+    unknown is AMBIGUOUS.
     """
     if message_ids is not None:
         ids = list(message_ids)
@@ -519,7 +521,7 @@ def classify_outcome(*, ok, message_id=None, http_code=None,
     elif ok is True and message_id is not None and message_id != 0:
         return SENT
     code = error_code if error_code is not None else http_code
-    if code in (401, 403):
+    if code in (401, 403, 404):
         return FAILED_TERMINAL
     return AMBIGUOUS
 
