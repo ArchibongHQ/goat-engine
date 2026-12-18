@@ -54,8 +54,10 @@ test('B21 paid dashboard: 13 shipped categories with codes, shadow stripped', ()
 });
 
 test('B21 copy buttons: every coded card copies, lottery needs acknowledgement first', () => {
-  // Copy controls live in the external script since the CSP split.
-  const html = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  // Test-change-reason: the CSP split (B26) moved page script from
+  // index.html to app.js, so read both. Same assertions.
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+    + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(html, /data-copy=/, 'copy button rendered per coded slip');
   assert.match(html, /Copy code/);
   // Harm by design (Q14): the Lottery code stays behind an explicit

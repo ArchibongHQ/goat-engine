@@ -135,7 +135,10 @@ test('no-account slip tools sit in the guest rate bucket', () => {
 });
 
 test('home page carries the view and compare card, no banned dash', async () => {
-  const page = await (await fetch(base + '/')).text();
+  // Test-change-reason: the CSP split (B26) moved page script from
+  // index.html to /app.js, so read both served surfaces. Same assertions.
+  const page = await (await fetch(base + '/')).text()
+    + await (await fetch(base + '/app.js')).text();
   assert.match(page, /View a slip or compare odds/);
   // Routes live in the external script since the CSP split, so the
   // route check reads app.js instead of the page shell.

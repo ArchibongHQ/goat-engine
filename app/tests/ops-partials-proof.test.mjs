@@ -27,8 +27,12 @@ test('Q117 explainer page serves and slip UI links long odds to it', async () =>
     const page = await fetch(base + '/explainer/accumulator-variance');
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Why long accumulators rarely land/);
-    // Slip UI script lives in external app.js since the CSP split.
-    const html = await (await fetch(base + '/app.js')).text();
+    // Test-change-reason: the CSP split (B26) moved page script from
+    // index.html to /app.js, so read both served surfaces. Same
+    // assertions, plus the page must load the script that holds them.
+    const html = await (await fetch(base + '/')).text()
+      + await (await fetch(base + '/app.js')).text();
+    assert.match(html, /<script src="\/app\.js" defer><\/script>/);
     assert.match(html, /explainerLink/);
     assert.match(html, /\/explainer\/accumulator-variance/);
     assert.match(html, /combinedOdds>=10\|\|s\.lottery|lottery\|\|.*combinedOdds/);

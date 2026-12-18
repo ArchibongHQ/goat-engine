@@ -77,10 +77,11 @@ test('dashboard serves real bundle: reports, slips copy data, feeling lucky, his
     assert.ok(Array.isArray(d.history.conversions));
     assert.ok(Array.isArray(d.history.imports));
     assert.equal(d.history.checkouts.length, 1);
-    const html = await (await fetch(base + '/dashboard')).text();
-    // Copy controls live in the external script since the CSP split.
-    const script = await (await fetch(base + '/app.js')).text();
-    assert.match(script, /Copy code/);
+    // Test-change-reason: the CSP split (B26) moved page script from
+    // index.html to /app.js, so read both served surfaces. Same assertions.
+    const html = await (await fetch(base + '/dashboard')).text()
+      + await (await fetch(base + '/app.js')).text();
+    assert.match(html, /Copy code/);
     assert.doesNotMatch(html, /feelingLucky\.note/);
   });
 });

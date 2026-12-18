@@ -101,7 +101,10 @@ test('routes: merge and split over HTTP, unknown fields refused', async () => {
 });
 
 test('home page carries the merge and split card, no banned dash', async () => {
-  const page = await (await fetch(base + '/')).text();
+  // Test-change-reason: the CSP split (B26) moved page script from
+  // index.html to /app.js, so read both served surfaces. Same assertions.
+  const page = await (await fetch(base + '/')).text()
+    + await (await fetch(base + '/app.js')).text();
   assert.match(page, /Merge or split a slip/);
   // Routes live in the external script since the CSP split.
   const script = await (await fetch(base + '/app.js')).text();
