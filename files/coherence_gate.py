@@ -115,12 +115,168 @@ def band_discount(implied_pct):
     return max(0.0, fitted_discount(implied_pct))
 
 
+def _selection_key(v):
+    """Exact identity of a selection: fixture, market, outcome,
+    specifier (line) and odds. Any difference is a different bet."""
+    v = v if isinstance(v, dict) else {}
+    return {"eventId": v.get("eventId"),
+            "market": str(v.get("market") or "").strip(),
+            "outcome": str(v.get("outcome") or "").strip(),
+            "specifier": str(v.get("specifier") or "").strip(),
+            "odds": _num(v.get("odds"))}
+
+
+def stamp_evidence_audit(audit, selection):
+    """Bind an evidence audit to the selection it judged.
+
+    Stamps audited market/outcome/specifier/odds plus the exact
+    evidence_key. Call at audit creation; an audit with no stamp
+    is unbound and its label is never accepted for a shipped pick
+    (18 Dec 2026: 94 of 147 final selections carried an audit of
+    a different pick, all marked evidence_audit_stale False)."""
+    if isinstance(audit, dict):
+        key = _selection_key(selection)
+        audit["evidence_key"] = key
+        audit["audited_market"] = key["market"]
+        audit["audited_outcome"] = key["outcome"]
+        audit["audited_specifier"] = key["specifier"]
+        audit["audited_odds"] = key["odds"]
+    return audit
+
+
+def _audit_key(audit):
+    """Stamped key of an audit, or None when unbound/incomplete."""
+    if not isinstance(audit, dict):
+        return None
+    key = audit.get("evidence_key")
+    if not isinstance(key, dict):
+        key = {"eventId": audit.get("audited_eventId"),
+               "market": audit.get("audited_market"),
+               "outcome": audit.get("audited_outcome"),
+               "specifier": audit.get("audited_specifier"),
+               "odds": audit.get("audited_odds")}
+    key = _selection_key(key)
+    if not key["market"] or not key["outcome"] \
+            or key["odds"] is None:
+        return None
+    return key
+
+
+def _audits(v):
+    gv = (v or {}).get("goal_verifier") or {}
+    out = []
+    for name in ("evidence_audit", "swap_target_audit"):
+        audit = gv.get(name)
+        if isinstance(audit, dict) and audit:
+            out.append((name, audit))
+    return out
+
+
+def _key_bound(audit_key, selection_key):
+    if audit_key is None:
+        return False
+    for field in ("market", "outcome", "specifier", "odds"):
+        if audit_key[field] != selection_key[field]:
+            return False
+    # Fixture id binds when stamped; a stamp without it still
+    # binds on the exact market key above.
+    return not audit_key["eventId"] or \
+        audit_key["eventId"] == selection_key["eventId"]
+
+
+def _bound_audit(v):
+    """(name, audit) whose stamp exactly matches the shipped
+    selection, else (None, None)."""
+    sel = _selection_key(v)
+    for name, audit in _audits(v):
+        if _key_bound(_audit_key(audit), sel):
+            return name, audit
+    return None, None
+
+
+def _downgraded_label(label):
+    # A stale or unbound audit cannot support the shipped pick.
+    # NOT_SUPPORTED is kept: dropping a negative warning because
+    # its key is missing would hide risk.
+    return "NOT_SUPPORTED" if label == "NOT_SUPPORTED" \
+        else "UNVERIFIABLE"
+
+
+def apply_evidence_binding(v):
+    """Mark stale, downgrade labels, update gate labels in place.
+
+    Idempotent. The pre-downgrade label is preserved on the audit
+    and restored if the selection again matches the stamp, so a
+    reverted swap judged on its original audit is not punished
+    for the swap-target audit, and a third pick (board-gate
+    fallthrough) inherits neither audit's SUPPORTED."""
+    audits = _audits(v)
+    if not audits:
+        v["evidence_audit_stale"] = False
+        return {"stale": False, "unbound": False, "downgraded": 0,
+                "accepted_verdict": None}
+    sel = _selection_key(v)
+    bound_name, bound_audit = _bound_audit(v)
+    stale = bound_audit is None
+    unbound = all(_audit_key(a) is None for _n, a in audits)
+    downgraded = 0
+    for name, audit in audits:
+        bound = _key_bound(_audit_key(audit), sel)
+        audit["evidence_stale"] = not bound
+        original = audit.get("verdict_before_downgrade") \
+            or audit.get("verdict")
+        if bound:
+            if audit.get("verdict") != original:
+                audit["verdict"] = original
+            accepted = original
+        else:
+            accepted = _downgraded_label(original)
+            if audit.get("verdict") != accepted:
+                audit["verdict_before_downgrade"] = original
+                audit["verdict"] = accepted
+                downgraded += 1
+        audit["accepted_verdict"] = accepted
+    if bound_audit is not None:
+        accepted = bound_audit.get("accepted_verdict")
+    else:
+        gv = v.get("goal_verifier") or {}
+        preferred = "swap_target_audit" \
+            if gv.get("action") == "SWAP" else "evidence_audit"
+        audit = dict(audits).get(preferred) or audits[0][1]
+        accepted = audit.get("accepted_verdict")
+    v["evidence_audit_stale"] = stale
+    v["evidence_audit_accepted_verdict"] = accepted
+    labels = v.get("gate_labels")
+    if isinstance(labels, list):
+        drop = {"audit_unverifiable", "audit_weakly_supported",
+                "audit_not_supported", "evidence_audit_stale",
+                "evidence_delta_gt_10"}
+        labels = [x for x in labels if x not in drop]
+        if stale:
+            labels.append("evidence_audit_stale")
+        label = {"UNVERIFIABLE": "audit_unverifiable",
+                 "WEAKLY_SUPPORTED": "audit_weakly_supported",
+                 "NOT_SUPPORTED": "audit_not_supported"}.get(accepted)
+        if label:
+            labels.append(label)
+        delta = evidence_delta(v)
+        if delta is not None and delta > EVIDENCE_SELECTION_MAX:
+            labels.append("evidence_delta_gt_10")
+        v["gate_labels"] = list(dict.fromkeys(labels))
+    return {"stale": stale, "unbound": unbound,
+            "downgraded": downgraded, "accepted_verdict": accepted,
+            "bound_audit": bound_name}
+
+
 def evidence_delta(v):
-    gv = v.get("goal_verifier") or {}
-    ea = gv.get("evidence_audit") or {}
-    d = _num(ea.get("delta_pts"))
-    if d is None:
-        d = _num(v.get("evidence_delta_pts"))
+    """Delta of the audit bound to the shipped selection only.
+
+    A stale audit's delta describes a different bet; it must not
+    label or block this one."""
+    _name, audit = _bound_audit(v)
+    if audit is None:
+        return None
+    d = _num(audit.get("delta_pts"))
     return abs(d) if d is not None else None
 
 
@@ -138,8 +294,8 @@ def shrunk_both_halves(v):
         rate /= 100.0
     n = min(_num(v.get("both_halves_n_home")) or 10.0,
             _num(v.get("both_halves_n_away")) or 10.0)
-    gv = v.get("goal_verifier") or {}
-    rec = _num((gv.get("evidence_audit") or {}).get("recomputed_prob"))
+    _name, _audit = _bound_audit(v)
+    rec = _num((_audit or {}).get("recomputed_prob"))
     prior = rec / 100.0 if rec is not None else BH_PRIOR_MEAN
     shrunk = (rate * n + prior * BH_PRIOR_WEIGHT) / (n + BH_PRIOR_WEIGHT)
     return round(shrunk * 100.0, 1)
@@ -401,6 +557,7 @@ def normalise(v):
     calibration discount lives in confidence/value_edge. Idempotent: the unshrunk
     claim is preserved under raw_prob_unshrunk and re-normalising
     re-derives from it, never shrinking twice."""
+    apply_evidence_binding(v)
     raw_in = _num(v.get("raw_prob"))
     implied = _num(v.get("implied_prob"))
     if raw_in is None or implied is None:
@@ -623,6 +780,26 @@ def coherence_violations(v):
     delta = evidence_delta(v)
     if delta is not None and delta > EVIDENCE_SELECTION_MAX:
         out.append("evidence_delta_gt_10")
+    if _audits(v):
+        stale, _described = audit_stale(v)
+        if stale:
+            out.append("evidence_audit_stale")
+            accepted = v.get("evidence_audit_accepted_verdict")
+            if accepted is None:
+                gv = v.get("goal_verifier") or {}
+                preferred = "swap_target_audit" \
+                    if gv.get("action") == "SWAP" \
+                    else "evidence_audit"
+                audit = dict(_audits(v)).get(preferred) \
+                    or _audits(v)[0][1]
+                accepted = _downgraded_label(
+                    audit.get("verdict_before_downgrade")
+                    or audit.get("verdict"))
+            label = {"UNVERIFIABLE": "audit_unverifiable",
+                     "NOT_SUPPORTED": "audit_not_supported"}.get(
+                         accepted)
+            if label:
+                out.append(label)
     if odds_implied_only(v):
         out.append("odds_implied_only")
     # Only when normalise ran and stamped the split unknown:
@@ -725,30 +902,30 @@ def fixture_narrative(v):
 
 
 def audit_stale(v):
-    """(stale, described) for the evidence audit vs the final market.
+    """(stale, described) for the evidence audit vs the final pick.
 
-    Stale when the audit carries a market/outcome that is not the
-    assigned one, or its evidence text names the pre-assignment pick
-    and never the assigned outcome. A stale audit is labelled and
-    excluded from the rationale, never printed as if it judged the
-    shipped leg (13 Dec audit item 4)."""
-    ea = (v.get("goal_verifier") or {}).get("evidence_audit") or {}
-    if not ea:
+    Exact-key check: an audit is fresh only when its stamped
+    market/outcome/specifier/odds (and fixture, when stamped)
+    exactly match the shipped selection. No stamp is unbound and
+    counts as stale: the label cannot be proven to belong to
+    this pick. No audit at all is not stale."""
+    audits = _audits(v)
+    if not audits:
         return False, ""
-    market, outcome = v.get("market") or "", v.get("outcome") or ""
-    a_market, a_outcome = ea.get("market"), ea.get("outcome")
-    if a_market or a_outcome:
-        described = "%s %s" % (a_market or "", a_outcome or "")
-        stale = bool((a_market and a_market != market)
-                     or (a_outcome and a_outcome != outcome))
-        return stale, described.strip()
-    old = str(v.get("pick_changed_from") or "").strip()
-    evidence = str(ea.get("evidence") or "")
-    if old and old.lower() in evidence.lower() and (
-            not outcome or outcome.lower() not in evidence.lower()):
-        return True, old
-    return False, "%s %s" % (market, outcome)
-
+    _name, bound = _bound_audit(v)
+    if bound is not None:
+        return False, "%s %s" % (v.get("market") or "",
+                                 v.get("outcome") or "")
+    gv = v.get("goal_verifier") or {}
+    preferred = "swap_target_audit" \
+        if gv.get("action") == "SWAP" else "evidence_audit"
+    audit = dict(audits).get(preferred) or audits[0][1]
+    key = _audit_key(audit)
+    if key is None:
+        return True, "unbound evidence audit (no audited market, " \
+            "outcome, specifier and odds stamp)"
+    return True, "%s %s %s @%s" % (key["market"], key["outcome"],
+                                   key["specifier"], key["odds"])
 
 def gaps_and_sources(v):
     """Data score, divergence resolution, thin discount, and the
@@ -923,13 +1100,16 @@ def regenerate_rationale(v, labels=None):
         parts.append("Fixture data: " + narrative)
     parts.append(gaps_and_sources(v))
     stale, described = audit_stale(v)
-    v["evidence_audit_stale"] = stale
-    ea = (v.get("goal_verifier") or {}).get("evidence_audit") or {}
-    if ea and stale:
+    apply_evidence_binding(v)
+    _name, ea = _bound_audit(v)
+    ea = ea or {}
+    if _audits(v) and stale:
         parts.append("Evidence audit stale: described %s, not the "
-                     "assigned %s %s; excluded from this rationale."
+                     "assigned %s %s; label downgraded to %s and "
+                     "excluded from this rationale."
                      % (described, v.get("market") or "",
-                        v.get("outcome") or ""))
+                        v.get("outcome") or "",
+                        v.get("evidence_audit_accepted_verdict")))
     elif ea and ea.get("verdict"):
         delta = _num(ea.get("delta_pts"))
         parts.append("Evidence audit (%s %s): %s%s."

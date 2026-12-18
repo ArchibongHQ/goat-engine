@@ -322,13 +322,16 @@ class TestRegenEndToEnd(unittest.TestCase):
         # xG and Overnight ship empty with written reasons. Top 5 is
         # Phase-4-only and absent with flags unset.
         # Test-change-reason: strategy slips board landed 17 Dec
-        # 2026; the regen board now carries its 16 display names.
+        # 2026 with 16 display names; audit 18 Dec 2026 adds EV+ Six,
+        # Verified Three and Plus-Line Away Five, for 19 in total.
         self.assertEqual(
             sorted(s["name"] for s in slips),
             sorted(["Banker Treble", "Bold 10", "Bold 20", "Clean Sheet",
-                    "Corners 10", "Goal Rush", "Halves 10", "Long 100+",
-                    "Long 50", "Lottery ticket", "NONSENIOR", "Overnight",
-                    "Steady 2", "Steady 5", "Value Picks", "xG 10"]))
+                    "Corners 10", "EV+ Six", "Goal Rush", "Halves 10",
+                    "Long 100+", "Long 50", "Lottery ticket", "NONSENIOR",
+                    "Overnight", "Plus-Line Away Five", "Steady 2",
+                    "Steady 5", "Value Picks", "Verified Three",
+                    "xG 10"]))
         # The checklist step ran and recorded the verifier outcome
         # (even though it then failed the run on pre-existing FAILs).
         with open(os.path.join(run_dir, "checklist.json"),
@@ -343,8 +346,10 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
     also guard a missing dashboard key / absent pool lists (integrated
     build_report.py:1128 raised KeyError/TypeError there), not just the
     empty-list case. Render with the config stripped of the dashboard
-    key and the verdicts stripped of the pool keys: no crash, and the
-    fallback label appears exactly once."""
+    key and the verdicts stripped of the pool keys: no crash.
+    Audit 18 Dec 2026: headlines derive from the slip-eligible,
+    non-thin, not-NOT_SUPPORTED pool, so there is no fallback
+    ranking label; Strongest 5 is labelled headline pool instead."""
 
     def test_missing_dash_key_renders_with_fallback_label(self):
         run_dir = tempfile.mkdtemp(prefix="ne15-m5-", dir=SCRATCH)
@@ -396,7 +401,9 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         with open(os.path.join(run_dir, "report.html"),
                   encoding="utf-8") as fh:
             html = fh.read()
-        self.assertEqual(html.count("Fallback ranking"), 1)
+        self.assertEqual(html.count("Fallback ranking"), 0)
+        self.assertEqual(
+            html.count("Strongest 5</b> (headline pool"), 1)
 
 
 if __name__ == "__main__":

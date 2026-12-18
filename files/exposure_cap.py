@@ -1213,3 +1213,44 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
+
+# Audit B5/C5 (18 Dec 2026): per-fixture exposure counting. One
+# definition for the overlap cap and the slips.json appearance list:
+# a fixture appearance is one leg on one slip, whatever market the
+# leg carries, so alternative legs cannot hide exposure.
+OVERLAP_EXEMPT = frozenset({"lottery_ticket", "overnight"})
+DEFAULT_CAP = 3
+
+
+def fixture_appearances(built):
+    """{eventId(str): [slip names in build order]} over every slip,
+    Lottery and Overnight included: the printed appearance list."""
+    apps = {}
+    for name, info in (built or {}).items():
+        for leg in (info or {}).get("legs") or []:
+            eid = leg.get("eventId")
+            if eid is None:
+                continue
+            apps.setdefault(str(eid), []).append(name)
+    return apps
+
+
+def appearance_counts(built, exempt=OVERLAP_EXEMPT):
+    """{eventId(str): count} over non-exempt (clean) slips only."""
+    counts = {}
+    for name, info in (built or {}).items():
+        if name in exempt:
+            continue
+        for leg in (info or {}).get("legs") or []:
+            eid = leg.get("eventId")
+            if eid is None:
+                continue
+            counts[str(eid)] = counts.get(str(eid), 0) + 1
+    return counts
+
+
+def over_cap_fixtures(built, cap=DEFAULT_CAP, exempt=OVERLAP_EXEMPT):
+    """{eventId: count} for fixtures over the clean-slip cap."""
+    return {eid: n for eid, n in appearance_counts(built, exempt).items()
+            if n > cap}

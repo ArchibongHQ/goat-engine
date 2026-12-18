@@ -167,12 +167,10 @@ LONGSHOT_ODDS_CAP_DEFAULT = slip_builder.LONGSHOT_ODDS_CAP_DEFAULT
 
 
 def eligibility_v2(v, cfg):
-    """Identical to slip_builder.eligibility (C-plus F-350/F-351):
-    conf<40, edge<=0 with negative EV, NOT_SUPPORTED/UNVERIFIABLE
-    audit, lambda<line, equal lambda and odds above the longshot
-    cap are labels + ranking penalty only; the leg stays
-    slip-eligible. Only product definitions fence (Under, cut
-    family, corners while the corners flag is OFF)."""
+    """Generic slip eligibility (audit B2-B5, C5): NOT_SUPPORTED
+    and thin_data block every slip here; M1 and story-weak block
+    clean slips at category admission (slip_builder.slip_admission)
+    and reach Lottery only, labelled speculative."""
     ok, reason = slip_builder.eligibility(v, cfg)
     if ok and classify_flag(v)["scope"] == "model_disagreement":
         return True, "eligible_model_label"
@@ -265,7 +263,10 @@ def eligibility_report(verdicts, cfg, regen_time=None,
     for name in approved:
         cat = cats[name]
         if "pool" in cat["build"]:
-            pool = slip_builder._filtered_pool(cat, eligible, cfg)
+            # Same function the builder takes from: table and slip
+            # cannot disagree (B4).
+            pool = slip_builder.category_pool(
+                cat, eligible, verdicts, cfg)
         else:
             # Derived categories (100/1000 odds) build from other
             # slips; report the senior main-run eligible pool.
@@ -273,13 +274,16 @@ def eligibility_report(verdicts, cfg, regen_time=None,
                     if not v.get("early_pass_done")
                     and slip_builder.senior_eligible(v)[0]]
         pool_ids = {id(v) for v in pool}
+        pool_eids = {str(v.get("eventId")) for v in pool}
         reasons = Counter()
         for v in verdicts:
             # eligible legs may be normalised copies; match by eventId
             match = next((e for e in eligible
                           if e.get("eventId") == v.get("eventId")),
                          None)
-            if match is not None and id(match) in pool_ids:
+            if match is not None and (
+                    id(match) in pool_ids
+                    or str(v.get("eventId")) in pool_eids):
                 continue
             if id(v) in inelig_reason:
                 reasons[inelig_reason[id(v)].split(":")[0]
@@ -287,7 +291,10 @@ def eligibility_report(verdicts, cfg, regen_time=None,
                             "verifier_flag_hard")
                         else inelig_reason[id(v)]] += 1
             elif match is not None:
-                r = _pool_filter_reason(cat, match, cfg)
+                _ok, _block = slip_builder.slip_admission(
+                    match, cfg, name, verdict=v)
+                r = (_block[0] if _block
+                     else _pool_filter_reason(cat, match, cfg))
                 reasons[r or "pool_filter"] += 1
             else:
                 reasons["ineligible"] += 1
@@ -415,6 +422,12 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
         ok, reason = eligibility_v2(v, cfg)
         if not ok:
             entry["exclusion_reason"] = "ineligible: %s" % reason
+            continue
+        _adm_ok, _adm_reasons = slip_builder.slip_admission(
+            v, cfg, ROUTE_CATEGORY)
+        if not _adm_ok:
+            entry["exclusion_reason"] = (
+                "slip admission: %s" % ", ".join(_adm_reasons))
             continue
         if (_num(v.get("value_edge")) or 0) < 0:
             entry["exclusion_reason"] = (
@@ -544,6 +557,48 @@ halves_share = slip_builder.halves_share
 apply_halves_guard = slip_builder.apply_halves_guard
 
 
+def assert_eligibility_agreement(built, verdicts, cfg,
+                                 regen_time=None,
+                                 exclude_event_ids=None):
+    """Fail if a built slip disagrees with the eligibility table.
+
+    Both read slip_builder.category_pool; every non-carried leg on
+    a slip must be in that category pool and pass
+    slip_builder.slip_admission. Raises ValueError listing every
+    disagreement."""
+    eligible, _ = eligible_legs_v2(
+        verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude_event_ids)
+    cats = {c["name"]: c for c in cfg["categories"]}
+    by_id = {str(v.get("eventId")): v for v in verdicts or []
+             if isinstance(v, dict)}
+    problems = []
+    for name, info in (built or {}).items():
+        cat = cats.get(name)
+        if cat is None or "pool" not in cat["build"]:
+            continue
+        pool_ids = {str(v.get("eventId")) for v in
+                    slip_builder.category_pool(
+                        cat, eligible, verdicts, cfg)}
+        for leg in info.get("legs") or []:
+            if name == "overnight" and leg.get("early_pass_done"):
+                continue
+            eid = str(leg.get("eventId") or "")
+            v = by_id.get(eid)
+            ok, reasons = slip_builder.slip_admission(
+                leg, cfg, name, verdict=v)
+            if not ok:
+                problems.append("%s leg %s blocked: %s"
+                                % (name, eid, ",".join(reasons)))
+            elif eid not in pool_ids:
+                problems.append(
+                    "%s leg %s not in eligibility pool" % (name, eid))
+    if problems:
+        raise ValueError("eligibility table/slip disagreement: "
+                         + "; ".join(problems))
+    return True
+
+
 def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
     """Build slips with scoped flags + data-rich route.
 
@@ -571,6 +626,9 @@ def build_slips_v2(verdicts, board_lists=None, cfg=None, **kwargs):
         else:
             feed.append(v)
     built = slip_builder.build_slips(feed, board_lists, cfg, **kwargs)
+    assert_eligibility_agreement(
+        built, verdicts, cfg, regen_time=regen_time,
+        exclude_event_ids=exclude)
     report = eligibility_report(verdicts, cfg, regen_time=regen_time,
                                 exclude_event_ids=exclude)
     report["data_rich_route"] = apply_data_rich_route(

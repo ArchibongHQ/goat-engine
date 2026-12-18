@@ -275,9 +275,11 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R11", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("547 FAIL", out)  # 17 Dec 2026 re-pin (clean 541, lottery fence)
+        # Audit 18 Dec 2026 re-pin: R33 pricing adds 1 FAIL and
+        # 11 WARN on the frozen board (clean 542, 62 WARN).
+        self.assertIn("548 FAIL", out)
         self.assertEqual(
-            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 541, 6)
+            int(re.search(r"(\d+) FAIL, 62 WARN", out).group(1)) - 542, 6)
 
     def test_r21_sel_to_nobet_is_killed(self):
         """1 Dec board has no coded NO_BET, so the sel->nobet variant is
@@ -297,9 +299,11 @@ class MutantV2Test(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("R21", out)
         self.assertIn(info["eventId"], out)
-        self.assertIn("543 FAIL", out)  # 17 Dec 2026 re-pin (clean 541, lottery fence)
+        # Audit 18 Dec 2026 re-pin: R33 pricing adds 1 FAIL and
+        # 11 WARN on the frozen board (clean 542, 62 WARN).
+        self.assertIn("544 FAIL", out)
         self.assertEqual(
-            int(re.search(r"(\d+) FAIL, 51 WARN", out).group(1)) - 541, 2)
+            int(re.search(r"(\d+) FAIL, 62 WARN", out).group(1)) - 542, 2)
 
     def test_r21_strip_variant_prefers_coded_nobet(self):
         """Unit-level: with a coded NO_BET present, the strip variant is

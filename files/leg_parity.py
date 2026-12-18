@@ -93,6 +93,9 @@ CLEAN_CATEGORIES = frozenset({
     "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
     "long_100", "goal_rush", "corners_10", "halves_10",
     "value_picks", "banker_treble", "clean_sheet",
+    # Audit slips, 18 Dec 2026: clean floor in slips_config.json,
+    # so they partition with the other clean categories.
+    "ev_plus_six", "verified_three", "plus_line_away_five",
     # Shadow slips stay clean; retired names stay listed so
     # historical boards are judged by the same floor.
     "xg_10", "nonsenior",

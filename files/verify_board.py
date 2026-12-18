@@ -198,7 +198,10 @@ APPROVED_SLIP_CATEGORIES = (
     # xG/NONSENIOR shadow, Overnight early-pass only.
     "steady2", "steady5", "bold10", "bold20", "long50", "long100",
     "goalrush", "corners10", "halves10", "valuepicks",
-    "bankertreble", "cleansheet", "lotteryticket", "xg10",
+    "bankertreble", "cleansheet",
+    # Audit 18 Dec 2026: 3 new slips, 19 categories in total.
+    "evplussix", "verifiedthree", "pluslineawayfive",
+    "lotteryticket", "xg10",
     "nonsenior", "overnight",
 )
 RETIRED_SLIP_CATEGORIES = (

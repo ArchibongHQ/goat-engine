@@ -94,7 +94,10 @@ def family_board(n=14):
     vs = []
     for i in range(n):
         fams = {
-            "corners": {"best_line": line(
+            # Audit 18 Dec 2026: corners legs need a sourced lambda.
+            "corners": {"reason": "Corner lambdas H 5.8 / A 3.7 / "
+                        "total 9.5 (last-5, n=5, synthetic)",
+                        "best_line": line(
                 "Corners - Over/Under", "900100", "Over 8.5",
                 odds=1.60, edge=9.5 - i * 0.1, specifier="total=8.5")},
             "1x2": {"best_line": line("1X2", "1", "Home", odds=1.80,
@@ -156,10 +159,10 @@ class TestEligibilityPhase5(unittest.TestCase):
         ok, reason = self.elig(v)
         self.assertTrue(ok, reason)
 
-    def test_not_supported_and_missing_verifier_labelled_eligible(self):
-        # C-plus: weak/absent evidence audit and a missing verifier
-        # block are labels, never exclusion.
-        self.assertTrue(self.elig(mk(6, audit="NOT_SUPPORTED"))[0])
+    def test_not_supported_blocks_and_missing_verifier_eligible(self):
+        # Audit 18 Dec 2026: NOT_SUPPORTED blocks every slip,
+        # Lottery included. A missing verifier block stays a label.
+        self.assertFalse(self.elig(mk(6, audit="NOT_SUPPORTED"))[0])
         v = mk(7)
         del v["goal_verifier"]
         self.assertTrue(self.elig(v)[0])
@@ -185,7 +188,9 @@ class TestFamilyPools(unittest.TestCase):
         self.addCleanup(self._corners_env.stop)
 
     def test_family_categories_fill_from_best_lines(self):
-        out = build(family_board())
+        # Audit 18 Dec 2026: 19 slips share the overlap cap, so the
+        # board needs enough fixtures for every family to fill.
+        out = build(family_board(30))
         for name, market, want in (
                 ("corners_10", "Corners - Over/Under", 10),
                 ("goal_rush", "Over/Under", 8),
@@ -203,7 +208,7 @@ class TestFamilyPools(unittest.TestCase):
                 self.assertTrue(l["sourced_from"].startswith(
                     "family_"), l)
 
-    def test_no_under_candidate_and_hard_fixture_labelled_in(self):
+    def test_no_under_candidate_and_m1_fixture_blocked_from_clean(self):
         vs = family_board(12)
         vs[0]["evaluated_families"]["corners"]["best_line"] = line(
             "Corners - Over/Under", "900100", "Under 8.5", edge=99.0,
@@ -212,10 +217,11 @@ class TestFamilyPools(unittest.TestCase):
                    families=vs[1]["evaluated_families"])
         out = build(vs)
         ids = [l["eventId"] for l in out["corners_10"]["legs"]]
-        # Under best line never enters (product definition); the
-        # M1-labelled fixture's corners line does (C-plus label).
+        # Under best line never enters (product definition). Audit
+        # 18 Dec 2026: M1 blocks clean slips, corners included;
+        # Lottery only, labelled speculative.
         self.assertNotIn(vs[0]["eventId"], ids)
-        self.assertIn(vs[1]["eventId"], ids)
+        self.assertNotIn(vs[1]["eventId"], ids)
         self.assertTrue(all(not l["outcome"].startswith("Under")
                             for l in out["corners_10"]["legs"]))
 
@@ -285,7 +291,7 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         for v in vs:
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
-        self.assertEqual(len(out), 16)  # strategy slips 17 Dec
+        self.assertEqual(len(out), 19)  # audit 18 Dec 2026: 3 new slips
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)

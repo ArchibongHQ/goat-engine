@@ -1322,15 +1322,175 @@ def backfill_leg_record(leg):
         "lb_chance", "evidence_verdict", "parity")}
 
 
+def exact_legs_for(category, cfg):
+    """Fixed leg count for a category, or None.
+
+    Steady 2 is exactly 2 legs (B1, 18 Dec 2026: it booked 3 legs
+    at 2.44 odds because the config allowed 3 to 5). The count
+    lives in slips_config build.exact_legs so the builder and the
+    booker read one contract; the booker enforces it again here
+    so a stale builder can never mint past it."""
+    for cat in (cfg or {}).get("categories") or []:
+        if cat.get("name") == category:
+            exact = (cat.get("build") or {}).get("exact_legs")
+            if isinstance(exact, int) and not isinstance(exact, bool) \
+                    and exact > 0:
+                return exact
+            return None
+    return None
+
+
+def enforce_exact_legs(name, category, pairs, cfg):
+    """Trim bound pairs to the category exact leg count.
+
+    Excess legs are ledger drops (reason exact_legs_cap), never
+    silently minted and never silently vanished. Returns
+    (kept_pairs, drops)."""
+    exact = exact_legs_for(category, cfg)
+    pairs = list(pairs or [])
+    if exact is None or len(pairs) <= exact:
+        return pairs, []
+    drops = []
+    for leg, _sel in pairs[exact:]:
+        drops.append({
+            "eventId": leg.get("eventId"),
+            "match": f"{leg.get('home')} v {leg.get('away')}",
+            "market": leg.get("market"),
+            "outcome": leg.get("outcome"),
+            "market_id": leg.get("market_id"),
+            "specifier": leg.get("specifier"),
+            "reason": "exact_legs_cap", "stage": "pre_mint",
+            "slip": name,
+            "analysed_kickoff_wat": leg.get("kickoff_wat")})
+    return pairs[:exact], drops
+
+
+def achieved_odds(booked_legs):
+    """Combined odds recomputed from booked legs only.
+
+    Stored totals (journal, early pass, pre-drop combined odds)
+    are never trusted for the achieved figure: a dropped leg
+    must not inflate the name or the table. None when any booked
+    leg has no usable bound odds, so callers say so plainly."""
+    legs = list(booked_legs or [])
+    if not legs:
+        return None
+    total = 1.0
+    for leg in legs:
+        odds = None
+        if isinstance(leg, dict):
+            odds = leg.get("bound_odds", leg.get("odds"))
+        if not isinstance(odds, (int, float)) \
+                or isinstance(odds, bool) or odds <= 0:
+            return None
+        total *= float(odds)
+    return round(total, 2)
+
+
+_COUNTED_DROP_STAGES = ("bind", "post_backfill_gate", "mint",
+                        "pre_mint")
+
+
+def dropped_leg_ledger(unmatched):
+    """Slim dropped-leg ledger for codes/report data.
+
+    Every dropped leg with its reason and stage, plus whether it
+    counts against the requested leg count. Backfill candidates
+    that were tried and dropped do not count: they were never in
+    the requested slip."""
+    out = []
+    for drop in unmatched or []:
+        if not isinstance(drop, dict):
+            continue
+        out.append({
+            "eventId": drop.get("eventId"),
+            "match": drop.get("match"),
+            "market": drop.get("market"),
+            "outcome": drop.get("outcome"),
+            "market_id": drop.get("market_id"),
+            "specifier": drop.get("specifier"),
+            "reason": drop.get("reason"),
+            "stage": drop.get("stage"),
+            "slip": drop.get("slip"),
+            "counts_against_requested":
+                drop.get("stage") in _COUNTED_DROP_STAGES
+                and drop.get("reason") != "exact_legs_cap"})
+    return out
+
+
+def stamp_booking_integrity(entry, display_name=None):
+    """Stamp requested vs booked, achieved odds and the drop
+    ledger onto one booking entry, in place.
+
+    totalOdds is overwritten by the product of the booked legs
+    whenever that product is computable. Title and display_name
+    are the same string, so the report heading and the codes
+    table can never disagree. A short slip always carries an
+    explicit shortfall."""
+    if display_name:
+        entry["display_name"] = display_name
+    entry["title"] = entry.get("display_name") or entry.get("title")
+    requested = entry.get("requested")
+    entry["requested_legs"] = requested
+    booked_legs = entry.get("booked_legs")
+    achieved = achieved_odds(booked_legs)
+    entry["achieved_odds"] = achieved
+    entry["odds_recomputable"] = achieved is not None
+    if achieved is not None:
+        entry["totalOdds"] = achieved
+    if isinstance(booked_legs, list) and (booked_legs
+                                           or entry.get("code")):
+        entry["booked"] = len(booked_legs)
+    entry["booked_count"] = entry.get("booked")
+    entry["dropped_legs"] = dropped_leg_ledger(
+        entry.get("unmatched"))
+    if isinstance(requested, int) and requested > 0 \
+            and isinstance(entry.get("booked"), int) \
+            and entry["booked"] < requested \
+            and not entry.get("shortfall"):
+        entry["shortfall"] = (
+            f"shortfall: ships {entry['booked']}/{requested} legs "
+            "after booking drops; see dropped_legs")
+    return entry
+
+
+def codes_slip_entry(entry, internal, disp):
+    """One codes.json slips[] entry from a booking entry.
+
+    Requested vs booked, the title, achieved odds from booked
+    legs only and the dropped-leg ledger all print here, so the
+    report table is built from booked truth, not stored totals."""
+    recorded = entry.get("totalOdds")
+    stamp_booking_integrity(entry, disp)
+    return {"category": internal, "display_name": disp,
+            "title": disp,
+            "code": entry["code"],
+            "status": "booked",
+            "loadUrl": entry.get("loadUrl"),
+            "legs": entry.get("booked"),
+            "booked_legs": entry.get("booked"),
+            "requested_legs": entry.get("requested"),
+            "backfill_added": entry.get("backfill_added"),
+            "backfill_candidates_dropped":
+                entry.get("backfill_candidates_dropped"),
+            "shortfall": entry.get("shortfall"),
+            "achieved_odds": entry.get("achieved_odds"),
+            "odds_recomputable": entry.get("odds_recomputable"),
+            "combined_odds": entry.get("achieved_odds"),
+            "recorded_total_odds": recorded,
+            "dropped_legs": entry.get("dropped_legs") or []}
+
+
 def slip_target(category, slip, cfg):
     """(want_legs, floor, ceiling, max_legs, halves_exempt,
     rank_mode) for backfill, from the category definition."""
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     cat = cats.get(category) or {}
     build = cat.get("build") or {}
-    want = len((slip or {}).get("legs") or [])
-    max_legs = int(cat.get("max_legs") or build.get("cap")
-                   or build.get("n") or 40)
+    exact = exact_legs_for(category, cfg)
+    want = exact or len((slip or {}).get("legs") or [])
+    max_legs = exact or int(cat.get("max_legs") or build.get("cap")
+                            or build.get("n") or 40)
     max_legs = min(max_legs, MAX_LEGS_PER_SLIP)
     floor = ceiling = None
     if _slip_builder_mod is not None and cfg is not None:
@@ -1651,6 +1811,86 @@ def apply_post_backfill_gate(final_slip_legs, slip_backfill, slips,
             if not info["gate"].get("shortfall"):
                 info["gate"]["shortfall"] = note
         print(f"post-backfill gate {name}: {note}")
+    return extra
+
+
+def backfill_after_gate(final_slip_legs, slip_backfill, slips,
+                        internal_by_name, cfg, pool_fn, binder,
+                        gate_fn=None, rounds=2):
+    """Gate, refill from the penalty pool, re-gate. Bounded.
+
+    18 Dec 2026: the post-backfill gate removed 7 legs across
+    Steady 5, Bold 10, Value Picks and Lottery and nothing
+    refilled after it, so every one shipped short with
+    backfill_added empty. A gate drop is a booking drop like any
+    other: refill it from the penalty-ranked pool where safe
+    (definition, caps, ceiling and kickoff rules all still bind
+    inside refill_slip), then judge the new composition again.
+    When the pool cannot fill the slip, the gate shortfall stays
+    explicit. Returns every extra drop instance."""
+    gate_fn = gate_fn or apply_post_backfill_gate
+    extra = []
+    for _round in range(rounds + 1):
+        extra.extend(gate_fn(final_slip_legs, slip_backfill, slips,
+                             internal_by_name, cfg))
+        short = []
+        for slip in slips:
+            name = slip.get("name") or "?"
+            if name in NEVER_REBOOK:
+                continue
+            info = slip_backfill.get(name) or {}
+            category = internal_by_name.get(name, name)
+            want = exact_legs_for(category, cfg) \
+                or info.get("original_count") \
+                or len(slip.get("legs") or [])
+            if want and len(final_slip_legs.get(name, [])) < want:
+                short.append((name, category, want, slip))
+        if not short or _round == rounds:
+            break
+        added_any = False
+        for name, category, want, slip in short:
+            info = slip_backfill.setdefault(
+                name, {"added": [], "drops": []})
+            _want, floor, ceiling, max_legs, halves_exempt, \
+                rank_mode = slip_target(category, slip, cfg)
+            excluded = {
+                d.get("eventId")
+                for d in (info.get("original_drops") or [])
+                + (info.get("drops") or []) if isinstance(d, dict)}
+            leg_ok = None
+            if _slip_gate_mod is not None and hasattr(
+                    _slip_gate_mod, "leg_definition_ok"):
+                leg_ok = _definition_predicate(category, cfg)
+            result = refill_slip(
+                list(final_slip_legs.get(name, [])),
+                pool_fn(category), binder,
+                want_legs=want, max_legs=max(max_legs, want),
+                floor=floor, ceiling=ceiling,
+                halves_exempt=halves_exempt, rank_mode=rank_mode,
+                leg_ok=leg_ok, category=category, cfg=cfg,
+                exclude_event_ids=excluded)
+            final_slip_legs[name] = result["legs"]
+            if result["added"]:
+                added_any = True
+                info.setdefault("added", []).extend(result["added"])
+                print(f"backfill after gate {name}: "
+                      f"+{len(result['added'])} leg(s) -> "
+                      f"{len(result['legs'])} legs")
+            new_drops = [dict(d, slip=name) for d in result["drops"]]
+            info.setdefault("drops", []).extend(new_drops)
+            extra.extend(new_drops)
+            info["candidates_dropped"] = int(
+                info.get("candidates_dropped") or 0) \
+                + result["candidates_dropped"]
+            if len(result["legs"]) >= want \
+                    and not result["shortfall"]:
+                # Filled: the gate shortfall note is history now;
+                # the drops themselves stay in the ledger.
+                info["shortfall"] = None
+            elif result["shortfall"]:
+                info["shortfall"] = result["shortfall"]
+        if not added_any:
+            break
     return extra
 
 
@@ -3007,10 +3247,20 @@ def main():
                             leg.get("kickoff_wat")})
                 else:
                     current.append((leg, sel))
+            # B1: exact-leg categories (Steady 2 = 2) never mint
+            # past the contract, even from a stale builder. The
+            # excess is a ledger drop; requested is the contract
+            # count, and the excess rides in candidates_dropped
+            # so requested + added + candidates - booked still
+            # reconciles against unmatched.
+            current, _exact_drops = enforce_exact_legs(
+                name, category, current, cfg)
+            original_drops = original_drops + _exact_drops
+            _exact = exact_legs_for(category, cfg)
             info = {"added": [], "drops": [], "shortfall": None,
-                    "candidates_dropped": 0,
+                    "candidates_dropped": len(_exact_drops),
                     "original_drops": original_drops,
-                    "original_count": len(original_legs)}
+                    "original_count": _exact or len(original_legs)}
             if name not in NEVER_REBOOK and original_legs:
                 want, floor, ceiling, max_legs, halves_exempt, \
                     rank_mode = slip_target(category, slip, cfg)
@@ -3090,9 +3340,12 @@ def main():
                 slip, legs=[l for l, _s in current])
         # Post-backfill re-validation gate: judge the FINAL
         # composition of every slip before anything is minted.
-        _gate_drops = apply_post_backfill_gate(
+        _gate_drops = backfill_after_gate(
             final_slip_legs, slip_backfill, slips,
-            internal_by_name, cfg)
+            internal_by_name, cfg,
+            pool_fn=lambda _cat: backfill_pool_for_category(
+                _cat, verdicts_for_pool, cfg, slips_by_category),
+            binder=bind_candidate)
         all_drop_instances.extend(_gate_drops)
         for _slip in slips:
             _nm = _slip.get("name") or "?"
@@ -3505,23 +3758,79 @@ def main():
             _others = {
                 internal_by_name.get(_n, _n): _p
                 for _n, _p in final_slip_legs.items() if _n != name}
-            pairs, _mint_gate_drops, _mint_gate_record = \
-                gate_mint_pairs(
-                    name, internal_by_name.get(name, name), pairs,
-                    _requested, cfg, _others)
-            if _mint_gate_drops:
+            # A mint-gate drop backfills from the penalty pool
+            # and re-gates, bounded, like a post-backfill gate
+            # drop. Pool exhausted means the shortfall note below
+            # stays explicit; the slip never mints gate-broken.
+            for _gate_round in range(3):
+                pairs, _mint_gate_drops, _mint_gate_record = \
+                    gate_mint_pairs(
+                        name, internal_by_name.get(name, name), pairs,
+                        _requested, cfg, _others)
+                if not _mint_gate_drops:
+                    break
                 unmatched.extend(_mint_gate_drops)
                 all_drop_instances.extend(_mint_gate_drops)
                 journal_drops(_mint_gate_drops)
-                _note = ("mint gate removed %d leg(s) (%s); ships "
-                         "%d/%d" % (
-                             len(_mint_gate_drops),
-                             ", ".join(d["reason"] for d in
-                                       _mint_gate_drops),
-                             len(pairs), _requested))
-                _shortfall = ((_shortfall + "; ") if _shortfall
-                              else "") + _note
-                print(f"mint gate {name}: {_note}")
+                if len(pairs) >= _requested or _gate_round == 2:
+                    _note = ("mint gate removed %d leg(s) (%s); ships "
+                             "%d/%d" % (
+                                 len(_mint_gate_drops),
+                                 ", ".join(d["reason"] for d in
+                                           _mint_gate_drops),
+                                 len(pairs), _requested))
+                    _shortfall = ((_shortfall + "; ") if _shortfall
+                                  else "") + _note
+                    print(f"mint gate {name}: {_note}")
+                    break
+                _category = internal_by_name.get(name, name)
+                _want, _floor, _ceiling, _max, _hex, _rank = \
+                    slip_target(_category,
+                                {"legs": [None] * _requested}, cfg)
+                _excluded = {d.get("eventId") for d in unmatched
+                             if isinstance(d, dict)}
+                _pool = [l for l in backfill_pool_for_category(
+                    _category, verdicts_for_pool, cfg,
+                    slips_by_category)
+                    if str(l.get("eventId") or "")
+                    not in {str(e) for e in _excluded}]
+                _result = refill_slip(
+                    list(pairs), _pool, bind_candidate,
+                    want_legs=_requested,
+                    max_legs=max(_max, _requested), floor=_floor,
+                    ceiling=_ceiling, halves_exempt=_hex,
+                    rank_mode=_rank,
+                    leg_ok=_definition_predicate(_category, cfg),
+                    category=_category, cfg=cfg,
+                    exclude_event_ids=_excluded)
+                _backfill_added.extend(_result["added"])
+                _candidates_dropped += _result["candidates_dropped"]
+                _new_drops = [dict(d, slip=name)
+                              for d in _result["drops"]]
+                unmatched.extend(_new_drops)
+                all_drop_instances.extend(_new_drops)
+                journal_drops(_new_drops)
+                pairs = list(_result["legs"])
+                if _result["added"]:
+                    print(f"backfill after mint gate {name}: "
+                          f"+{len(_result['added'])} leg(s) -> "
+                          f"{len(pairs)} legs")
+                if not _result["added"]:
+                    _note = ("mint gate removed %d leg(s) (%s); "
+                             "pool exhausted, ships %d/%d" % (
+                                 len(_mint_gate_drops),
+                                 ", ".join(d["reason"] for d in
+                                           _mint_gate_drops),
+                                 len(pairs), _requested))
+                    _shortfall = ((_shortfall + "; ") if _shortfall
+                                  else "") + _note
+                    print(f"mint gate {name}: {_note}")
+                    break
+                if len(pairs) >= _requested \
+                        and not _result["shortfall"]:
+                    _shortfall = None
+                elif _result["shortfall"]:
+                    _shortfall = _result["shortfall"]
             final_slip_legs[name] = pairs
             if isinstance(_info.get("gate"), dict):
                 _info["gate"].update(_mint_gate_record)
@@ -3749,7 +4058,8 @@ def main():
                     "error": None,
                     "verified": True}
                 print(f"{part_name}: {code_info['code']} "
-                      f"{len(chunk)}/{len(legs)} legs total {total} "
+                      f"booked {len(chunk)}/{_requested} requested "
+                      f"legs, achieved total {total} "
                       f"(ticket {code_info['ticket_legs']}, reload verified)")
             time.sleep(0.5)
 
@@ -3850,11 +4160,22 @@ def main():
         # figure the slip was submitted at); category is the internal
         # name. Additive only: no booked/drop shape changes.
         for _name, _entry in log["slips"].items():
-            _total = _entry.get("totalOdds")
+            # Achieved odds come from booked legs only; a stored
+            # total is a fallback for naming a faithful drop, and
+            # is then flagged odds_recomputable False by the stamp.
+            _total = achieved_odds(_entry.get("booked_legs"))
+            if _total is None:
+                _total = _entry.get("totalOdds")
             if _total is None:
                 _total = _would_be_total(_name, slips_by_name, bound)
-            _entry["display_name"] = _display_name_for(
-                _name, _total, cfg, internal_by_name)
+            _prev_shortfall = _entry.get("shortfall")
+            stamp_booking_integrity(
+                _entry, _display_name_for(
+                    _name, _total, cfg, internal_by_name))
+            if "_part" in _name:
+                # A split part ships its chunk of a larger slip;
+                # the per-part count is not a shortfall.
+                _entry["shortfall"] = _prev_shortfall
             _entry["category"] = _internal_name_for(
                 _name, internal_by_name)
             _gate = (slip_backfill.get(_name) or {}).get("gate")
@@ -3929,17 +4250,7 @@ def main():
                 continue
             if name in NEVER_REBOOK and (internal in by_cat or disp in by_cat):
                 continue  # existing never_rebook entry stands verbatim
-            new_entry = {"category": internal, "display_name": disp,
-                         "code": entry["code"],
-                         "status": "booked",
-                         "loadUrl": entry.get("loadUrl"),
-                         "legs": entry.get("booked"),
-                         "requested_legs": entry.get("requested"),
-                         "backfill_added": entry.get("backfill_added"),
-                         "backfill_candidates_dropped":
-                             entry.get("backfill_candidates_dropped"),
-                         "shortfall": entry.get("shortfall"),
-                         "combined_odds": entry.get("totalOdds")}
+            new_entry = codes_slip_entry(entry, internal, disp)
             if internal in by_cat:
                 slips_arr[by_cat[internal]] = new_entry
             elif disp in by_cat:
@@ -3968,6 +4279,7 @@ def main():
         codes_doc = {"date": date,
                      "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                      "drop_summary": drop_summary(all_drop_instances),
+                     "drops": dropped_leg_ledger(all_drop_instances),
                      "codes": merged_codes, "slips": slips_arr}
         # CP-19/B30: carry the fixture universe in codes.json too, so
         # the board coverage audit can prove every fixture was

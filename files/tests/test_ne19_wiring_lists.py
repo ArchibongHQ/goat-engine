@@ -62,12 +62,15 @@ APPROVED_16_DISPLAY = (
     "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
+    # Audit 18 Dec 2026: 3 new slips, 19 categories in total.
+    "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 )
 APPROVED_16_NORM = (
     "steady2", "steady5", "bold10", "bold20", "long50", "long100",
     "goalrush", "corners10", "halves10", "valuepicks",
-    "bankertreble", "cleansheet", "lotteryticket", "xg10",
+    "bankertreble", "cleansheet", "evplussix", "verifiedthree",
+    "pluslineawayfive", "lotteryticket", "xg10",
     "nonsenior", "overnight",
 )
 RETIRED_STRATEGY_NORM = (
@@ -271,7 +274,7 @@ class TestFix2RederiveD12(unittest.TestCase):
     def test_retired_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         findings = rd.check_slip_arithmetic("Strongest 5", [], by_id)
-        self.assertTrue(any("not in the approved 16" in f
+        self.assertTrue(any("not in the approved 19" in f
                             for f in findings))
 
     @requires_fixture("runs_2026_12_02")

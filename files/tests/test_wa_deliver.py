@@ -73,6 +73,27 @@ class WaDeliverCase(ChecklistCase):
         by design at checklist time)."""
         self.booking = self.booking_for([self.vs[0]])
         self.codes = self.codes_for()
+        # Test-change-reason: checklist final gate (18 Dec 2026)
+        # blocks --final on any non-blocking FAIL except the
+        # all-fixtures file, unless a ship-with-fail reason is
+        # recorded. This test pins the pending-delivery exemption
+        # on an otherwise-clean board, so supply the xG join and
+        # scored-share census the minimal harness omits.
+        with open(os.path.join(self.dir, "xg_join_2026-12-02.json"),
+                  "w") as f:
+            json.dump({"date": "2026-12-02", "status": "ok",
+                       "freshness": {"failures": []},
+                       "coverage": {"verdicts": 1,
+                                    "verdicts_with_xg": 1,
+                                    "selections": 1,
+                                    "selections_with_xg": 1,
+                                    "teams_with_rows": 2,
+                                    "teams_requested": 2}}, f)
+        with open(os.path.join(self.dir, "scored_share.json"), "w") as f:
+            json.dump({"markets_scored": 10, "markets_offered": 10,
+                       "markets_logged_only": 0, "scored_share": 1.0,
+                       "floor": 0.95, "fixtures_analysed": 1,
+                       "residue": []}, f)
         with open(os.path.join(self.dir, "verifier_result.json"), "w") as f:
             json.dump({"verdict": "PASS",
                        "legs": [{"eventId": "sr:match:100"}],
@@ -82,6 +103,12 @@ class WaDeliverCase(ChecklistCase):
         blocking_pending = sorted(i for i, x in items.items()
                                   if x["blocking"] and x["status"] == "PENDING")
         self.assertEqual(blocking_pending, ["rep-deliver", "wa-deliver"])
+        self.assertEqual(items["acq-xg-fresh"]["status"], "PASS")
+        self.assertEqual(items["an-scored-share"]["status"], "PASS")
+        # Only the exempt all-fixtures FAIL may remain.
+        self.assertEqual(
+            [i for i, x in items.items()
+             if x["status"] == "FAIL" and i != "rep-fixtures"], [])
         self.assertEqual(code, 0)
 
 
