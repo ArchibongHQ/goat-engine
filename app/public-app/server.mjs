@@ -34,6 +34,7 @@ import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
 import { bonusRealValue } from './bonus-tools.mjs';
+import { tiltCheck, bankrollGuardrail } from './guardrail-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { loadScoredRecords } from './challenge-settlement.mjs';
@@ -1120,6 +1121,23 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const extra = unknownFields(body, ['bonusNaira', 'depositNaira', 'wageringMultiple', 'wageringBase', 'minOdds', 'maxStakeNaira', 'expiryDays', 'marginPct']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = bonusRealValue(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      // BG-06 tilt warning and BG-01 bankroll guardrail. Supplied
+      // numbers only, stateless, no account, nothing stored, no
+      // bookmaker call. They warn and suggest a pause only.
+      if (path === '/api/guardrail/tilt-check' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['usualUnitNaira', 'plannedStakeNaira', 'recent']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = tiltCheck(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/guardrail/bankroll' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['bankrollNaira', 'unitPct', 'dailyLossLimitPct', 'todayLossNaira', 'losingRun', 'plannedStakeNaira']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = bankrollGuardrail(body);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());

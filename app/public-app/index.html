@@ -85,6 +85,23 @@
 <input id="bonusMargin" placeholder="Margin percent (optional, assumed 5 if blank)">
 <button data-action="bonusTool">Show the real value</button>
 <pre id="bonusOut"></pre></div>
+<div class="card"><h3>Tilt warning</h3>
+<p><small>Give your usual unit, the stake you plan next and your recent stakes and results, oldest first. If the planned stake jumps sharply after a loss, you get a plain warning and a pause prompt. Numbers are as supplied by you. Nothing is stored and no bookmaker is called. 18+</small></p>
+<input id="tiltUnit" placeholder="Usual unit in naira, for example 1000">
+<input id="tiltPlanned" placeholder="Planned next stake in naira, for example 5000">
+<textarea id="tiltRecent" rows="3" placeholder='Recent bets as JSON, oldest first: [{"stakeNaira":1000,"result":"lost"}]'></textarea>
+<button data-action="tiltTool">Check for tilt</button>
+<pre id="tiltOut"></pre></div>
+<div class="card"><h3>Bankroll guardrail</h3>
+<p><small>Give your bankroll and see your unit size, daily loss limit and whether a cool off is due after losses today or a losing run. Numbers are as supplied by you. Nothing is stored, no money is held and no bet is placed. 18+</small></p>
+<input id="guardBankroll" placeholder="Bankroll in naira, for example 100000">
+<input id="guardUnitPct" placeholder="Unit percent of bankroll (optional, assumed 1 if blank)">
+<input id="guardLimitPct" placeholder="Daily loss limit percent (optional, assumed 5 if blank)">
+<input id="guardTodayLoss" placeholder="Loss today in naira (optional)">
+<input id="guardLosingRun" placeholder="Losing run in a row (optional)">
+<input id="guardPlanned" placeholder="Planned stake in naira (optional)">
+<button data-action="guardrailTool">Show my guardrail</button>
+<pre id="guardOut"></pre></div>
 <div class="card"><h3>Most loaded codes today</h3>
 <p><small>Give the popular slips you found, with their load counts, and get them ranked most loaded first with a conversion pack for each. These are other players slips, not our picks. Load counts are as supplied by you, not verified, and nothing is fetched from a bookmaker list or stored. Popularity is not a sign a slip will win. 18+</small></p>
 <input id="popularDate" placeholder="Date, for example 2026-12-18 (optional)">
