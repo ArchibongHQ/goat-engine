@@ -1275,6 +1275,23 @@ def main(argv=None):
     except Exception as _exc:
         print("warning: calibration feed failed: %r" % (_exc,), file=sys.stderr)
 
+    # B25/A58/Q10 score-against-fingerprint record: bind today's
+    # scores.json to the pre-kickoff bundle commitment and write
+    # fingerprint_score.json. Loud on failure, never blocks scoring;
+    # an unsigned record says so and is not public proof.
+    if not args.dry_run:
+        try:
+            import daily_bundle_ledger as _ledger
+            _score_record = _ledger.score_against_fingerprint(
+                run_dir, date_iso)
+            print("Fingerprint score record: proof_status=%s "
+                  "commitment=%s" % (
+                      _score_record["proof_status"],
+                      _score_record["commitment_entry_hash"][:12]))
+        except Exception as _exc:
+            print("warning: fingerprint score record failed: %r"
+                  % (_exc,), file=sys.stderr)
+
     print(plain_summary(date_iso, weekday, strip, n_days, is_new, fetch_note))
     print(f"\nTracker: {args.tracker} ({n_days} days). "
           f"Strip: {run_dir}/postmortem_{date_iso}.html")
