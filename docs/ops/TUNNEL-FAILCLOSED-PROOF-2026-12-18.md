@@ -8,7 +8,8 @@ No secret value was read or written. This slice avoids the files held
 by the A11 and A13 branches, and its tests sit in a new file so the
 shared spec test file stays untouched.
 
-Mapping: ongoing 143, overall 183 (Q66 tunnel decision). Q66 was the
+Mapping: built 142, overall 182 (Q66 tunnel decision), checked with
+the checklist reconcile script after merge. Q66 was the
 last Q64 to Q83 item with no fail-closed slice merged. Q69 sits on the
 A13 branch and Q78 to Q83 sit on the A11 branch. Both stay untouched
 here, as ordered.
