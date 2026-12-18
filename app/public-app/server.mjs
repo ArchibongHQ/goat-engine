@@ -35,6 +35,7 @@ import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
+import { loadScoredRecords } from './challenge-settlement.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 import { createApiKeyStore, createIdempotencyStore, fingerprintBody,
   errorEnvelope, capabilitiesPayload, buildPublicApiOpenApi } from './public-api.mjs';
@@ -831,9 +832,39 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const result = challenge().submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }
-      if (path === '/api/challenge/leaderboard') {
+      if (path === '/api/challenge/leaderboard' && req.method === 'GET') {
         const period = url.searchParams.get('period') || 'day';
-        return json(res, 200, challenge().leaderboard({ period, category: url.searchParams.get('category') || null }));
+        const category = url.searchParams.get('category') || null;
+        // B51: score from scored records first, exact leg identity
+        // only. Unmatched legs stay pending and score 0. The run
+        // is idempotent, so a read can safely trigger it and the
+        // board never waits on a separate operator step.
+        const scored = loadScoredRecords({ runsDir: runsDir ?? findRunsDir(env) });
+        const store = challenge();
+        const run = store.settleFromScoredRecords(scored.records);
+        const board = store.leaderboard({ period, category });
+        return json(res, 200, { ...board, settlement: { ...board.settlement,
+          source: scored.source, scoredDays: scored.scoredDays,
+          latestScoredDate: scored.latestScoredDate,
+          recordCount: scored.recordCount, run } });
+      }
+      if (path === '/api/challenge/status' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const scored = loadScoredRecords({ runsDir: runsDir ?? findRunsDir(env) });
+        const store = challenge();
+        store.settleFromScoredRecords(scored.records);
+        const entries = store.list({ userId: user.id }).map((e) => ({
+          id: e.id, category: e.category, totalOdds: e.totalOdds,
+          status: e.status, points: e.points,
+          effectiveOdds: e.effectiveOdds, settledAt: e.settledAt,
+          submittedAt: e.submittedAt, practice: e.practice,
+          legResults: e.legResults, settlement: e.settlement ?? null,
+        }));
+        return json(res, 200, { entries,
+          source: scored.source, latestScoredDate: scored.latestScoredDate,
+          note: 'Pending means no exact scored record for a leg yet. '
+            + 'Pending entries score 0 and no winner is invented.' });
       }
       if (path === '/api/code-hub/categories') return json(res, 200, { categories: CODE_CATEGORIES });
       if (path === '/api/code-hub' && req.method === 'GET') {

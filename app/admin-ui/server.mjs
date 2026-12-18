@@ -446,6 +446,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       legs: (e.legs || []).map((l) => ({ ...l })),
       submittedAt: e.submittedAt, periods: e.periods || null,
       entryStatus: e.status, settledAt: e.settledAt ?? null,
+      points: e.points ?? 0, effectiveOdds: e.effectiveOdds ?? null,
+      legResults: e.legResults ?? null, settlement: e.settlement ?? null,
       moderationHistory: (e.moderationHistory || []).map((h) => ({ ...h })),
     },
   });

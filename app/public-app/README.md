@@ -35,7 +35,12 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Home: plans with decided prices, chat delays and quotas.
 - Challenge: all five categories daily, one per category, 30-minute
   lock, 5+ floor, daily, weekly and monthly leaderboards. Empty boards
-  stay empty, no invented winners.
+  stay empty, no invented winners. Settlement scores from the scored
+  record by exact market, specifier and outcome (B51): the
+  leaderboard reply carries settled and pending counts, own status
+  sits at `GET /api/challenge/status`, and a leg with no exact
+  scored record stays pending at 0 points with the reason named.
+  See docs/CHALLENGE-SETTLEMENT-B51-2026-12-18.md.
 - Code Hub: compulsory bookmaker, today-only Africa/Lagos, newest
   first, search, report.
 - Rewards: participation-only earn, streak ladder, redeem catalogue.
