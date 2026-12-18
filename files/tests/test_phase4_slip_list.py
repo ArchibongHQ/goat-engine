@@ -17,14 +17,14 @@ class TestStrategyList(unittest.TestCase):
 
     def test_approved_list(self):
         self.assertEqual(self.cfg["approved_slips"], [
-            "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
+            "three_odds", "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
             "ev_plus_six", "verified_three", "plus_line_away_five",
             "lottery_ticket", "xg_10", "nonsenior", "overnight"])
 
     def test_retired_not_built(self):
-        for name in ("three_odds", "top_5", "hundred_odds",
+        for name in ("top_5", "hundred_odds",
                      "thousand_odds", "twenty_thousand_odds",
                      "defensible_10", "match_result_10"):
             self.assertNotIn(name, self.cats)

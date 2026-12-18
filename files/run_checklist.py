@@ -174,10 +174,10 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
-    # Audit 18 Dec 2026: 3 new slips, 19 categories in total.
+    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds, 20 categories.
     "EV+ Six", "Verified Three", "Plus-Line Away Five",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }

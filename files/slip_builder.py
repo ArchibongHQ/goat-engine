@@ -5476,7 +5476,7 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 # Overlap cap priority (17 Dec 2026): smallest slips keep their
 # legs first, big band slips absorb the removals and ship short.
-OVERLAP_PRIORITY = ("banker_treble", "verified_three", "steady_2",
+OVERLAP_PRIORITY = ("three_odds", "banker_treble", "verified_three", "steady_2",
                     "value_picks", "steady_5", "goal_rush",
                     "corners_10", "halves_10", "clean_sheet",
                     "bold_10", "bold_20", "plus_line_away_five",

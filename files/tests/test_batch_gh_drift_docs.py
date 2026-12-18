@@ -99,7 +99,7 @@ class TestGeneratedTables(unittest.TestCase):
         config = gdt.slip_categories()
         # Audit 18 Dec 2026: 3 new slips take the board to 19
         # approved categories.
-        self.assertEqual(len(config["approved_slips"]), 19)
+        self.assertEqual(len(config["approved_slips"]), 20)
         text = gdt.render(today="2026-12-11")
         self.assertIn("22 keys", text)
         self.assertIn("[20000, 30000)", text)
