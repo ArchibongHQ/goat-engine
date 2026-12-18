@@ -257,6 +257,13 @@ def _stale_checkout(repo_dir):
         except (OSError, subprocess.TimeoutExpired):
             return None
         return proc.stdout.strip() if proc.returncode == 0 else None
+    # Only judge a repo dir that belongs to the git top-level read:
+    # a fixture nested inside a real checkout otherwise inherits
+    # that checkout's HEAD and fails clean-tree tests whenever the
+    # outer checkout is behind a fetched origin/main (F-371).
+    top = git("rev-parse", "--show-toplevel")
+    if not top or os.path.realpath(top) != os.path.realpath(root):
+        return None
     head = git("rev-parse", "HEAD")
     origin = git("rev-parse", "--verify", "-q", "refs/remotes/origin/main")
     if not head or not origin or head == origin:
