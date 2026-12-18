@@ -5,6 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createApp } from '../server.mjs';
+import { PUBLIC_ROUTES, buildOpenApi, openApiDrift } from '../openapi.mjs';
 
 let server, base;
 before(async () => {
@@ -37,4 +38,16 @@ test('B35 security.txt is read only and expires within a year', async () => {
   const expires = new Date(body.match(/^Expires: (.+)$/m)[1]);
   const days = (expires - Date.now()) / 86400000;
   assert.ok(days > 0 && days < 366, `expires in ${days} days`);
+});
+
+test('B57 security.txt is in the OpenAPI route table, public and drift free', () => {
+  const route = PUBLIC_ROUTES.find((r) => r.path === '/.well-known/security.txt');
+  assert.deepEqual(
+    { method: route?.method, auth: route?.auth },
+    { method: 'GET', auth: 'public' },
+  );
+  const doc = buildOpenApi();
+  assert.equal(doc.paths['/.well-known/security.txt'].get['x-auth'], 'public');
+  const source = readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
+  assert.deepEqual(openApiDrift(source), []);
 });
