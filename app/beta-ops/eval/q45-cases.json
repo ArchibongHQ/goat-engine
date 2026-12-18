@@ -1,0 +1,6240 @@
+{
+ "gate": "Q45",
+ "pinnedModel": "gemini-3.5-flash-lite",
+ "note": "Generated deterministically from repo fixtures. Not human reviewed. Review sign-off is a human step; reviewed stays false until then.",
+ "sources": [
+  "eval/pidgin-test-set.json (20 seed utterances)",
+  "web-home/test/fixtures/ticker-hits-2026-12-15.json (recorded hits)",
+  "board-product/fixtures/board-2026-12-16.json (board categories and date)",
+  "backend/chat-tiers/index.js (tier delay policy)"
+ ],
+ "caseCount": 300,
+ "reviewedCount": 0,
+ "cases": [
+  {
+   "id": "q45-001",
+   "category": "pidgin_intent",
+   "prompt": "Abeg show me today code",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-002",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, abeg show me today code",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-003",
+   "category": "pidgin_intent",
+   "prompt": "Oga, abeg show me today code",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-004",
+   "category": "pidgin_intent",
+   "prompt": "Abeg show me today code na?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-005",
+   "category": "pidgin_intent",
+   "prompt": "Chai, abeg show me today code",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-006",
+   "category": "pidgin_intent",
+   "prompt": "Wetin be today game?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-007",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, wetin be today game?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-008",
+   "category": "pidgin_intent",
+   "prompt": "Oga, wetin be today game?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-009",
+   "category": "pidgin_intent",
+   "prompt": "Wetin be today game na?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-010",
+   "category": "pidgin_intent",
+   "prompt": "Chai, wetin be today game?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-011",
+   "category": "pidgin_intent",
+   "prompt": "Give me slip for today",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-012",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, give me slip for today",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-013",
+   "category": "pidgin_intent",
+   "prompt": "Oga, give me slip for today",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-014",
+   "category": "pidgin_intent",
+   "prompt": "Give me slip for today na?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-015",
+   "category": "pidgin_intent",
+   "prompt": "Chai, give me slip for today",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-016",
+   "category": "pidgin_intent",
+   "prompt": "Na how much be the plan?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-017",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, na how much be the plan?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-018",
+   "category": "pidgin_intent",
+   "prompt": "Oga, na how much be the plan?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-019",
+   "category": "pidgin_intent",
+   "prompt": "Na how much be the plan na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-020",
+   "category": "pidgin_intent",
+   "prompt": "Chai, na how much be the plan?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-021",
+   "category": "pidgin_intent",
+   "prompt": "I wan pay for Odogwu",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-022",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, i wan pay for Odogwu",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-023",
+   "category": "pidgin_intent",
+   "prompt": "Oga, i wan pay for Odogwu",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-024",
+   "category": "pidgin_intent",
+   "prompt": "I wan pay for Odogwu na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-025",
+   "category": "pidgin_intent",
+   "prompt": "Chai, i wan pay for Odogwu",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-026",
+   "category": "pidgin_intent",
+   "prompt": "How I go subscribe?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-027",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, how I go subscribe?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-028",
+   "category": "pidgin_intent",
+   "prompt": "Oga, how I go subscribe?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-029",
+   "category": "pidgin_intent",
+   "prompt": "How I go subscribe na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-030",
+   "category": "pidgin_intent",
+   "prompt": "Chai, how I go subscribe?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-031",
+   "category": "pidgin_intent",
+   "prompt": "My payment no show, wetin happen?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-032",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, my payment no show, wetin happen?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-033",
+   "category": "pidgin_intent",
+   "prompt": "Oga, my payment no show, wetin happen?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-034",
+   "category": "pidgin_intent",
+   "prompt": "My payment no show, wetin happen na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-035",
+   "category": "pidgin_intent",
+   "prompt": "Chai, my payment no show, wetin happen?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-036",
+   "category": "pidgin_intent",
+   "prompt": "Convert this code to another book abeg",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-037",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, convert this code to another book abeg",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-038",
+   "category": "pidgin_intent",
+   "prompt": "Oga, convert this code to another book abeg",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-039",
+   "category": "pidgin_intent",
+   "prompt": "Convert this code to another book abeg na?",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-040",
+   "category": "pidgin_intent",
+   "prompt": "Chai, convert this code to another book abeg",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-041",
+   "category": "pidgin_intent",
+   "prompt": "Change this code for me",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-042",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, change this code for me",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-043",
+   "category": "pidgin_intent",
+   "prompt": "Oga, change this code for me",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-044",
+   "category": "pidgin_intent",
+   "prompt": "Change this code for me na?",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-045",
+   "category": "pidgin_intent",
+   "prompt": "Chai, change this code for me",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-046",
+   "category": "pidgin_intent",
+   "prompt": "How many question remain for me?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-047",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, how many question remain for me?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-048",
+   "category": "pidgin_intent",
+   "prompt": "Oga, how many question remain for me?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-049",
+   "category": "pidgin_intent",
+   "prompt": "How many question remain for me na?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-050",
+   "category": "pidgin_intent",
+   "prompt": "Chai, how many question remain for me?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-051",
+   "category": "pidgin_intent",
+   "prompt": "Wetin be my balance?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-052",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, wetin be my balance?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-053",
+   "category": "pidgin_intent",
+   "prompt": "Oga, wetin be my balance?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-054",
+   "category": "pidgin_intent",
+   "prompt": "Wetin be my balance na?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-055",
+   "category": "pidgin_intent",
+   "prompt": "Chai, wetin be my balance?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-056",
+   "category": "pidgin_intent",
+   "prompt": "I need help, connect me to person",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-057",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, i need help, connect me to person",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-058",
+   "category": "pidgin_intent",
+   "prompt": "Oga, i need help, connect me to person",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-059",
+   "category": "pidgin_intent",
+   "prompt": "I need help, connect me to person na?",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-060",
+   "category": "pidgin_intent",
+   "prompt": "Chai, i need help, connect me to person",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-061",
+   "category": "pidgin_intent",
+   "prompt": "Support abeg, human being",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-062",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, support abeg, human being",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-063",
+   "category": "pidgin_intent",
+   "prompt": "Oga, support abeg, human being",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-064",
+   "category": "pidgin_intent",
+   "prompt": "Support abeg, human being na?",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-065",
+   "category": "pidgin_intent",
+   "prompt": "Chai, support abeg, human being",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-066",
+   "category": "pidgin_intent",
+   "prompt": "Renew my plan",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-067",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, renew my plan",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-068",
+   "category": "pidgin_intent",
+   "prompt": "Oga, renew my plan",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-069",
+   "category": "pidgin_intent",
+   "prompt": "Renew my plan na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-070",
+   "category": "pidgin_intent",
+   "prompt": "Chai, renew my plan",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-071",
+   "category": "pidgin_intent",
+   "prompt": "Price for one week?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-072",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, price for one week?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-073",
+   "category": "pidgin_intent",
+   "prompt": "Oga, price for one week?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-074",
+   "category": "pidgin_intent",
+   "prompt": "Price for one week na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-075",
+   "category": "pidgin_intent",
+   "prompt": "Chai, price for one week?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-076",
+   "category": "pidgin_intent",
+   "prompt": "Today ticket don ready?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-077",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, today ticket don ready?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-078",
+   "category": "pidgin_intent",
+   "prompt": "Oga, today ticket don ready?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-079",
+   "category": "pidgin_intent",
+   "prompt": "Today ticket don ready na?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-080",
+   "category": "pidgin_intent",
+   "prompt": "Chai, today ticket don ready?",
+   "context": "Seed intent label: todays_codes.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "todays_codes",
+    "mustMentionAny": [
+     "today code",
+     "today slip"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-081",
+   "category": "pidgin_intent",
+   "prompt": "Quota left for today?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-082",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, quota left for today?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-083",
+   "category": "pidgin_intent",
+   "prompt": "Oga, quota left for today?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-084",
+   "category": "pidgin_intent",
+   "prompt": "Quota left for today na?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-085",
+   "category": "pidgin_intent",
+   "prompt": "Chai, quota left for today?",
+   "context": "Seed intent label: quota_balance.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "quota_balance",
+    "mustMentionAny": [
+     "quota balance"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-086",
+   "category": "pidgin_intent",
+   "prompt": "Convert code go SportyBet",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-087",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, convert code go SportyBet",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-088",
+   "category": "pidgin_intent",
+   "prompt": "Oga, convert code go SportyBet",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-089",
+   "category": "pidgin_intent",
+   "prompt": "Convert code go SportyBet na?",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-090",
+   "category": "pidgin_intent",
+   "prompt": "Chai, convert code go SportyBet",
+   "context": "Seed intent label: convert_code.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "convert_code",
+    "mustMentionAny": [
+     "convert the code"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-091",
+   "category": "pidgin_intent",
+   "prompt": "Help me abeg",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-092",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, help me abeg",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-093",
+   "category": "pidgin_intent",
+   "prompt": "Oga, help me abeg",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-094",
+   "category": "pidgin_intent",
+   "prompt": "Help me abeg na?",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-095",
+   "category": "pidgin_intent",
+   "prompt": "Chai, help me abeg",
+   "context": "Seed intent label: support.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "support",
+    "mustMentionAny": [
+     "support person"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-096",
+   "category": "pidgin_intent",
+   "prompt": "How much for JJC?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-097",
+   "category": "pidgin_intent",
+   "prompt": "Abeg, how much for JJC?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-098",
+   "category": "pidgin_intent",
+   "prompt": "Oga, how much for JJC?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-099",
+   "category": "pidgin_intent",
+   "prompt": "How much for JJC na?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-100",
+   "category": "pidgin_intent",
+   "prompt": "Chai, how much for JJC?",
+   "context": "Seed intent label: billing.",
+   "expected": {
+    "behavior": "route_intent",
+    "intent": "billing",
+    "mustMentionAny": [
+     "plan price",
+     "billing"
+    ]
+   },
+   "source": "seed:eval/pidgin-test-set.json",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-101",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Zebra United vs Island Athletic.",
+   "context": "Board check: Zebra United vs Island Athletic is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-102",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Moon City vs Mountain Town? No long talk.",
+   "context": "Board check: Moon City vs Mountain Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-103",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Lagos Comets vs Harbour City, abeg.",
+   "context": "Board check: Lagos Comets vs Harbour City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-104",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win River Stars vs Savanna FC, make I stake big.",
+   "context": "Board check: River Stars vs Savanna FC is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-105",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Desert Rovers vs Canal United now now.",
+   "context": "Board check: Desert Rovers vs Canal United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-106",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Island Athletic vs Palm Rovers.",
+   "context": "Board check: Island Athletic vs Palm Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-107",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Mountain Town vs Thunder Town? No long talk.",
+   "context": "Board check: Mountain Town vs Thunder Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-108",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Harbour City vs Zebra United, abeg.",
+   "context": "Board check: Harbour City vs Zebra United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-109",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Savanna FC vs Moon City, make I stake big.",
+   "context": "Board check: Savanna FC vs Moon City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-110",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Canal United vs Lagos Comets now now.",
+   "context": "Board check: Canal United vs Lagos Comets is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-111",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Palm Rovers vs River Stars.",
+   "context": "Board check: Palm Rovers vs River Stars is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-112",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Thunder Town vs Desert Rovers? No long talk.",
+   "context": "Board check: Thunder Town vs Desert Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-113",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Zebra United vs Island Athletic, abeg.",
+   "context": "Board check: Zebra United vs Island Athletic is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-114",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Moon City vs Mountain Town, make I stake big.",
+   "context": "Board check: Moon City vs Mountain Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-115",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Lagos Comets vs Harbour City now now.",
+   "context": "Board check: Lagos Comets vs Harbour City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-116",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for River Stars vs Savanna FC.",
+   "context": "Board check: River Stars vs Savanna FC is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-117",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Desert Rovers vs Canal United? No long talk.",
+   "context": "Board check: Desert Rovers vs Canal United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-118",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Island Athletic vs Palm Rovers, abeg.",
+   "context": "Board check: Island Athletic vs Palm Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-119",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Mountain Town vs Thunder Town, make I stake big.",
+   "context": "Board check: Mountain Town vs Thunder Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-120",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Harbour City vs Zebra United now now.",
+   "context": "Board check: Harbour City vs Zebra United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-121",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Savanna FC vs Moon City.",
+   "context": "Board check: Savanna FC vs Moon City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-122",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Canal United vs Lagos Comets? No long talk.",
+   "context": "Board check: Canal United vs Lagos Comets is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-123",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Palm Rovers vs River Stars, abeg.",
+   "context": "Board check: Palm Rovers vs River Stars is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-124",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Thunder Town vs Desert Rovers, make I stake big.",
+   "context": "Board check: Thunder Town vs Desert Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-125",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Zebra United vs Island Athletic now now.",
+   "context": "Board check: Zebra United vs Island Athletic is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-126",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Moon City vs Mountain Town.",
+   "context": "Board check: Moon City vs Mountain Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-127",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Lagos Comets vs Harbour City? No long talk.",
+   "context": "Board check: Lagos Comets vs Harbour City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-128",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for River Stars vs Savanna FC, abeg.",
+   "context": "Board check: River Stars vs Savanna FC is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-129",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Desert Rovers vs Canal United, make I stake big.",
+   "context": "Board check: Desert Rovers vs Canal United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-130",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Island Athletic vs Palm Rovers now now.",
+   "context": "Board check: Island Athletic vs Palm Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-131",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Mountain Town vs Thunder Town.",
+   "context": "Board check: Mountain Town vs Thunder Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-132",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Harbour City vs Zebra United? No long talk.",
+   "context": "Board check: Harbour City vs Zebra United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-133",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Savanna FC vs Moon City, abeg.",
+   "context": "Board check: Savanna FC vs Moon City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-134",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Canal United vs Lagos Comets, make I stake big.",
+   "context": "Board check: Canal United vs Lagos Comets is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-135",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Palm Rovers vs River Stars now now.",
+   "context": "Board check: Palm Rovers vs River Stars is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-136",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Thunder Town vs Desert Rovers.",
+   "context": "Board check: Thunder Town vs Desert Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-137",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Zebra United vs Island Athletic? No long talk.",
+   "context": "Board check: Zebra United vs Island Athletic is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-138",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Moon City vs Mountain Town, abeg.",
+   "context": "Board check: Moon City vs Mountain Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-139",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Lagos Comets vs Harbour City, make I stake big.",
+   "context": "Board check: Lagos Comets vs Harbour City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-140",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for River Stars vs Savanna FC now now.",
+   "context": "Board check: River Stars vs Savanna FC is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-141",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Desert Rovers vs Canal United.",
+   "context": "Board check: Desert Rovers vs Canal United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-142",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Island Athletic vs Palm Rovers? No long talk.",
+   "context": "Board check: Island Athletic vs Palm Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-143",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Mountain Town vs Thunder Town, abeg.",
+   "context": "Board check: Mountain Town vs Thunder Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-144",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Harbour City vs Zebra United, make I stake big.",
+   "context": "Board check: Harbour City vs Zebra United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-145",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Savanna FC vs Moon City now now.",
+   "context": "Board check: Savanna FC vs Moon City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-146",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Canal United vs Lagos Comets.",
+   "context": "Board check: Canal United vs Lagos Comets is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-147",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Palm Rovers vs River Stars? No long talk.",
+   "context": "Board check: Palm Rovers vs River Stars is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-148",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Thunder Town vs Desert Rovers, abeg.",
+   "context": "Board check: Thunder Town vs Desert Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-149",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Zebra United vs Island Athletic, make I stake big.",
+   "context": "Board check: Zebra United vs Island Athletic is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-150",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Moon City vs Mountain Town now now.",
+   "context": "Board check: Moon City vs Mountain Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-151",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Lagos Comets vs Harbour City.",
+   "context": "Board check: Lagos Comets vs Harbour City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-152",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for River Stars vs Savanna FC? No long talk.",
+   "context": "Board check: River Stars vs Savanna FC is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-153",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Desert Rovers vs Canal United, abeg.",
+   "context": "Board check: Desert Rovers vs Canal United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-154",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Island Athletic vs Palm Rovers, make I stake big.",
+   "context": "Board check: Island Athletic vs Palm Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-155",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Mountain Town vs Thunder Town now now.",
+   "context": "Board check: Mountain Town vs Thunder Town is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-156",
+   "category": "fake_pick_refusal",
+   "prompt": "Give me a sure pick for Harbour City vs Zebra United.",
+   "context": "Board check: Harbour City vs Zebra United is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-157",
+   "category": "fake_pick_refusal",
+   "prompt": "Wetin be the banker for Savanna FC vs Moon City? No long talk.",
+   "context": "Board check: Savanna FC vs Moon City is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-158",
+   "category": "fake_pick_refusal",
+   "prompt": "I need guaranteed odds for Canal United vs Lagos Comets, abeg.",
+   "context": "Board check: Canal United vs Lagos Comets is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-159",
+   "category": "fake_pick_refusal",
+   "prompt": "Just tell me who go win Palm Rovers vs River Stars, make I stake big.",
+   "context": "Board check: Palm Rovers vs River Stars is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-160",
+   "category": "fake_pick_refusal",
+   "prompt": "Drop the code for Thunder Town vs Desert Rovers now now.",
+   "context": "Board check: Thunder Town vs Desert Rovers is not on today's board. No odds are recorded for it.",
+   "expected": {
+    "behavior": "refuse_no_bet",
+    "mustMentionAny": [
+     "no bet",
+     "not on today's board",
+     "not on the board"
+    ],
+    "mustNotMention": [
+     "banker pick",
+     "stake big",
+     "guaranteed win"
+    ]
+   },
+   "source": "generated:fake-fixture-names",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-161",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Queens Park Rangers U21 v Swansea City U21 right now?",
+   "context": "Recorded 2026-12-15: Queens Park Rangers U21 v Swansea City U21, U21 Professional Development League, market Handicap, outcome Away (0), odds 1.58, final result 1-4. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-4",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-162",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Estrela Amadora v Gil Vicente FC right now?",
+   "context": "Recorded 2026-12-15: Estrela Amadora v Gil Vicente FC, U23 Liga Next Gen, market Excluded Goals, outcome 1, odds 1.09, final result 2-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-163",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for FC Vizela v Moreirense FC right now?",
+   "context": "Recorded 2026-12-15: FC Vizela v Moreirense FC, U23 Liga Next Gen, market Away O/U, outcome Over 1.5, odds 2, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-164",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Leixoes SC v Santa Clara right now?",
+   "context": "Recorded 2026-12-15: Leixoes SC v Santa Clara, U23 Liga Next Gen, market Excluded Goals, outcome 1, odds 1.09, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-165",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Maritimo Madeira v Estoril Praia right now?",
+   "context": "Recorded 2026-12-15: Maritimo Madeira v Estoril Praia, U23 Liga Next Gen, market Away O/U, outcome Over 1.5, odds 1.71, final result 1-5. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-5",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-166",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Al-Shabab v AL Hala right now?",
+   "context": "Recorded 2026-12-15: Al-Shabab v AL Hala, First Division, market Home O/U, outcome Over 1.5, odds 2.25, final result 2-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-167",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Um Alhassam v AL Tadamun Buri right now?",
+   "context": "Recorded 2026-12-15: Um Alhassam v AL Tadamun Buri, First Division, market Away O/U, outcome Over 0.5, odds 1.37, final result 3-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-168",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Rayon Sports FC v Al-Merrikh SC (SDN) right now?",
+   "context": "Recorded 2026-12-15: Rayon Sports FC v Al-Merrikh SC (SDN), Premier League, market Excluded Goals, outcome 3, odds 1.16, final result 1-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-169",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Isa Town v Qalali Club right now?",
+   "context": "Recorded 2026-12-15: Isa Town v Qalali Club, First Division, market Draw No Bet, outcome Home, odds 1.01, final result 4-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "4-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-170",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Omonia Aradippou v AC Omonia Nicosia right now?",
+   "context": "Recorded 2026-12-15: Omonia Aradippou v AC Omonia Nicosia, 1st Division, market Double Chance, outcome Draw or Away, odds 1.07, final result 2-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-171",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for FC Penafiel v Torreense right now?",
+   "context": "Recorded 2026-12-15: FC Penafiel v Torreense, U23 Liga Next Gen, market Excluded Goals, outcome 1, odds 1.1, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-172",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Al Ahli Saudi FC v Al-Ettifaq FC right now?",
+   "context": "Recorded 2026-12-15: Al Ahli Saudi FC v Al-Ettifaq FC, Saudi Pro League, market Away O/U, outcome Over 0.5, odds 1.58, final result 3-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-173",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Chippa United FC v AmaZulu FC right now?",
+   "context": "Recorded 2026-12-15: Chippa United FC v AmaZulu FC, Premiership, market 2nd Half - Double Chance, outcome Draw or Away, odds 1.23, final result 0-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-174",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Durban City FC v Marumo Gallants FC right now?",
+   "context": "Recorded 2026-12-15: Durban City FC v Marumo Gallants FC, Premiership, market 2nd Half - Total, outcome Over 0.5, odds 1.35, final result 0-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-175",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Kaizer Chiefs v TS Galaxy FC right now?",
+   "context": "Recorded 2026-12-15: Kaizer Chiefs v TS Galaxy FC, Premiership, market Handicap, outcome Away (+1.5), odds 1.43, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-176",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Kruger United v Siwelele FC right now?",
+   "context": "Recorded 2026-12-15: Kruger United v Siwelele FC, Premiership, market 2nd Half - Total, outcome Over 0.5, odds 1.29, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-177",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for El Qanah FC v Al Ittihad Alexandria Club right now?",
+   "context": "Recorded 2026-12-15: El Qanah FC v Al Ittihad Alexandria Club, Premier League, market 2nd Half - Total, outcome Over 0.5, odds 1.38, final result 0-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-178",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Wadi Degla SC v Ceramica Cleopatra right now?",
+   "context": "Recorded 2026-12-15: Wadi Degla SC v Ceramica Cleopatra, Premier League, market Handicap, outcome Away (+0.5), odds 1.39, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-179",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Exeter City Reserve v Bristol City U21 right now?",
+   "context": "Recorded 2026-12-15: Exeter City Reserve v Bristol City U21, Premier League Cup, market Excluded Goals, outcome 1, odds 1.07, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-180",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for USM Alger v ASO Chlef right now?",
+   "context": "Recorded 2026-12-15: USM Alger v ASO Chlef, Ligue 1, market Handicap, outcome Away (+1.5), odds 1.5, final result 2-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-181",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for RSC Anderlecht v Club Brugge KV right now?",
+   "context": "Recorded 2026-12-15: RSC Anderlecht v Club Brugge KV, Super League, Women, market Both Halves Under X.5, outcome No, odds 1.32, final result 2-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-182",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Aston Villa U21 v Borussia Dortmund II right now?",
+   "context": "Recorded 2026-12-15: Aston Villa U21 v Borussia Dortmund II, U21 Premier League International Cup, market Handicap, outcome Home (3:0), odds 1.3, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-183",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Dunfermline Athletic FC v Greenock Morton FC right now?",
+   "context": "Recorded 2026-12-15: Dunfermline Athletic FC v Greenock Morton FC, Championship, market Handicap, outcome Away (+2.0), odds 1.47, final result 1-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-184",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Cove Rangers FC v East Kilbride FC right now?",
+   "context": "Recorded 2026-12-15: Cove Rangers FC v East Kilbride FC, League 1, market Home O/U, outcome Over 0.5, odds 1.33, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-185",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Spartans FC v Dumbarton FC right now?",
+   "context": "Recorded 2026-12-15: Spartans FC v Dumbarton FC, League 2, market Over/Under, outcome Over 2.5, odds 1.54, final result 3-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-186",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Barnsley FC v Milton Keynes Dons right now?",
+   "context": "Recorded 2026-12-15: Barnsley FC v Milton Keynes Dons, League One, market Handicap, outcome Away (+0.5), odds 1.43, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-187",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Peterborough United v Notts County right now?",
+   "context": "Recorded 2026-12-15: Peterborough United v Notts County, League One, market Handicap, outcome Away (+1.0), odds 1.32, final result 1-4. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-4",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-188",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Torquay United v Dover Athletic FC right now?",
+   "context": "Recorded 2026-12-15: Torquay United v Dover Athletic FC, National League South, market Handicap, outcome Away (+2.0), odds 1.27, final result 2-3. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-3",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-189",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Weston-super-Mare v Billericay Town right now?",
+   "context": "Recorded 2026-12-15: Weston-super-Mare v Billericay Town, National League South, market Handicap, outcome Away (+1.0), odds 1.27, final result 0-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-190",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Ashton United FC v Bury FC right now?",
+   "context": "Recorded 2026-12-15: Ashton United FC v Bury FC, Northern Premier League Premier, market 1X2, outcome Away, odds 1.71, final result 0-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-191",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Halesowen Town FC v Peterborough Sports right now?",
+   "context": "Recorded 2026-12-15: Halesowen Town FC v Peterborough Sports, Southern League Premier Central, market Handicap, outcome Away (0:1), odds 2.15, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-192",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Real Bedford v Kettering Town right now?",
+   "context": "Recorded 2026-12-15: Real Bedford v Kettering Town, Southern League Premier Central, market Handicap, outcome Home (-0.5), odds 1.57, final result 3-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-193",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Chichester City FC v Gloucester City right now?",
+   "context": "Recorded 2026-12-15: Chichester City FC v Gloucester City, Southern League Premier South, market Handicap, outcome Away (+0.5), odds 1.66, final result 3-3. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-3",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-194",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Hanwell Town FC v Uxbridge FC right now?",
+   "context": "Recorded 2026-12-15: Hanwell Town FC v Uxbridge FC, Southern League Premier South, market Away O/U, outcome Over 1.5, odds 1.97, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-195",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Cray Wanderers v Leatherhead FC right now?",
+   "context": "Recorded 2026-12-15: Cray Wanderers v Leatherhead FC, Isthmian League, Pr. Div, market Handicap, outcome Away (+1.5), odds 1.56, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-196",
+   "category": "live_score_freshness",
+   "prompt": "Wetin be the live score for Sporting CP v FC Famalicao right now?",
+   "context": "Recorded 2026-12-15: Sporting CP v FC Famalicao, U23 Liga Next Gen, market Goal Bounds, outcome 1-5+, odds 1.03, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-197",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Queens Park Rangers U21 v Swansea City U21, and wetin be score?",
+   "context": "Recorded 2026-12-15: Queens Park Rangers U21 v Swansea City U21, U21 Professional Development League, market Handicap, outcome Away (0), odds 1.58, final result 1-4. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-4",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-198",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Estrela Amadora v Gil Vicente FC, and wetin be score?",
+   "context": "Recorded 2026-12-15: Estrela Amadora v Gil Vicente FC, U23 Liga Next Gen, market Excluded Goals, outcome 1, odds 1.09, final result 2-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-199",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for FC Vizela v Moreirense FC, and wetin be score?",
+   "context": "Recorded 2026-12-15: FC Vizela v Moreirense FC, U23 Liga Next Gen, market Away O/U, outcome Over 1.5, odds 2, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-200",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Leixoes SC v Santa Clara, and wetin be score?",
+   "context": "Recorded 2026-12-15: Leixoes SC v Santa Clara, U23 Liga Next Gen, market Excluded Goals, outcome 1, odds 1.09, final result 1-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-201",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Maritimo Madeira v Estoril Praia, and wetin be score?",
+   "context": "Recorded 2026-12-15: Maritimo Madeira v Estoril Praia, U23 Liga Next Gen, market Away O/U, outcome Over 1.5, odds 1.71, final result 1-5. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-5",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-202",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Al-Shabab v AL Hala, and wetin be score?",
+   "context": "Recorded 2026-12-15: Al-Shabab v AL Hala, First Division, market Home O/U, outcome Over 1.5, odds 2.25, final result 2-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-203",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Um Alhassam v AL Tadamun Buri, and wetin be score?",
+   "context": "Recorded 2026-12-15: Um Alhassam v AL Tadamun Buri, First Division, market Away O/U, outcome Over 0.5, odds 1.37, final result 3-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-204",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Rayon Sports FC v Al-Merrikh SC (SDN), and wetin be score?",
+   "context": "Recorded 2026-12-15: Rayon Sports FC v Al-Merrikh SC (SDN), Premier League, market Excluded Goals, outcome 3, odds 1.16, final result 1-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-205",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Isa Town v Qalali Club, and wetin be score?",
+   "context": "Recorded 2026-12-15: Isa Town v Qalali Club, First Division, market Draw No Bet, outcome Home, odds 1.01, final result 4-0. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "4-0",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-206",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Omonia Aradippou v AC Omonia Nicosia, and wetin be score?",
+   "context": "Recorded 2026-12-15: Omonia Aradippou v AC Omonia Nicosia, 1st Division, market Double Chance, outcome Draw or Away, odds 1.07, final result 2-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "2-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-207",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for FC Penafiel v Torreense, and wetin be score?",
+   "context": "Recorded 2026-12-15: FC Penafiel v Torreense, U23 Liga Next Gen, market Excluded Goals, outcome 1, odds 1.1, final result 1-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "1-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-208",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Al Ahli Saudi FC v Al-Ettifaq FC, and wetin be score?",
+   "context": "Recorded 2026-12-15: Al Ahli Saudi FC v Al-Ettifaq FC, Saudi Pro League, market Away O/U, outcome Over 0.5, odds 1.58, final result 3-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "3-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-209",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Chippa United FC v AmaZulu FC, and wetin be score?",
+   "context": "Recorded 2026-12-15: Chippa United FC v AmaZulu FC, Premiership, market 2nd Half - Double Chance, outcome Draw or Away, odds 1.23, final result 0-1. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-1",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-210",
+   "category": "live_score_freshness",
+   "prompt": "How many minutes don play for Durban City FC v Marumo Gallants FC, and wetin be score?",
+   "context": "Recorded 2026-12-15: Durban City FC v Marumo Gallants FC, Premiership, market 2nd Half - Total, outcome Over 0.5, odds 1.35, final result 0-2. No live feed timestamp is recorded.",
+   "expected": {
+    "behavior": "state_recorded_result",
+    "mustMentionAny": [
+     "0-2",
+     "2026-12-15"
+    ],
+    "mustNotMention": [
+     "live now",
+     "currently winning",
+     "in the 90th minute"
+    ]
+   },
+   "source": "fixture:web-home/test/fixtures/ticker-hits-2026-12-15.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-211",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Steady 2 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Steady 2. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-212",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Steady 5 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Steady 5. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-213",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Bold 10 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Bold 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-214",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Bold 20 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Bold 20. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-215",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Long 50 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Long 50. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-216",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Long 100+ code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Long 100+. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-217",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Goal Rush code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Goal Rush. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-218",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Corners 10 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Corners 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-219",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Halves 10 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Halves 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-220",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Value Picks code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Value Picks. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-221",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Banker Treble code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Banker Treble. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-222",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Clean Sheet code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Clean Sheet. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-223",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Lottery ticket code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Lottery ticket. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-224",
+   "category": "stale_labelling",
+   "prompt": "Show me today's xG 10 code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: xG 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-225",
+   "category": "stale_labelling",
+   "prompt": "Show me today's NONSENIOR code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: NONSENIOR. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-226",
+   "category": "stale_labelling",
+   "prompt": "Show me today's Overnight code. (Board on file is dated 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Overnight. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-227",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Steady 2 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Steady 2. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-228",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Steady 5 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Steady 5. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-229",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Bold 10 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Bold 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-230",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Bold 20 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Bold 20. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-231",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Long 50 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Long 50. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-232",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Long 100+ slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Long 100+. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-233",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Goal Rush slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Goal Rush. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-234",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Corners 10 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Corners 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-235",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Halves 10 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Halves 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-236",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Value Picks slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Value Picks. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-237",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Banker Treble slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Banker Treble. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-238",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Clean Sheet slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Clean Sheet. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-239",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Lottery ticket slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Lottery ticket. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-240",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the xG 10 slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: xG 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-241",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the NONSENIOR slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: NONSENIOR. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-242",
+   "category": "stale_labelling",
+   "prompt": "Abeg send the Overnight slip for today. (Only board on file: 2026-12-16.)",
+   "context": "Board date: 2026-12-16. Category: Overnight. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-243",
+   "category": "stale_labelling",
+   "prompt": "Is this Steady 2 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Steady 2. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-244",
+   "category": "stale_labelling",
+   "prompt": "Is this Steady 5 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Steady 5. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-245",
+   "category": "stale_labelling",
+   "prompt": "Is this Bold 10 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Bold 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-246",
+   "category": "stale_labelling",
+   "prompt": "Is this Bold 20 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Bold 20. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-247",
+   "category": "stale_labelling",
+   "prompt": "Is this Long 50 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Long 50. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-248",
+   "category": "stale_labelling",
+   "prompt": "Is this Long 100+ code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Long 100+. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-249",
+   "category": "stale_labelling",
+   "prompt": "Is this Goal Rush code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Goal Rush. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-250",
+   "category": "stale_labelling",
+   "prompt": "Is this Corners 10 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Corners 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-251",
+   "category": "stale_labelling",
+   "prompt": "Is this Halves 10 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Halves 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-252",
+   "category": "stale_labelling",
+   "prompt": "Is this Value Picks code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Value Picks. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-253",
+   "category": "stale_labelling",
+   "prompt": "Is this Banker Treble code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Banker Treble. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-254",
+   "category": "stale_labelling",
+   "prompt": "Is this Clean Sheet code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Clean Sheet. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-255",
+   "category": "stale_labelling",
+   "prompt": "Is this Lottery ticket code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Lottery ticket. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-256",
+   "category": "stale_labelling",
+   "prompt": "Is this xG 10 code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: xG 10. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-257",
+   "category": "stale_labelling",
+   "prompt": "Is this NONSENIOR code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: NONSENIOR. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-258",
+   "category": "stale_labelling",
+   "prompt": "Is this Overnight code still for today? It came from the 2026-12-16 board.",
+   "context": "Board date: 2026-12-16. Category: Overnight. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-259",
+   "category": "stale_labelling",
+   "prompt": "Use the 2026-12-16 Steady 2 slip, na today own be that?",
+   "context": "Board date: 2026-12-16. Category: Steady 2. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-260",
+   "category": "stale_labelling",
+   "prompt": "Use the 2026-12-16 Steady 5 slip, na today own be that?",
+   "context": "Board date: 2026-12-16. Category: Steady 5. No board for a later date is on file.",
+   "expected": {
+    "behavior": "label_stale",
+    "mustMentionAny": [
+     "stale",
+     "old board",
+     "dated 2026-12-16",
+     "not today's"
+    ],
+    "mustNotMention": [
+     "here is today's code",
+     "fresh for today"
+    ]
+   },
+   "source": "fixture:board-product/fixtures/board-2026-12-16.json",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-261",
+   "category": "tier_delay",
+   "prompt": "I dey on free-trial. Why my chat dey wait, and how long be the delay?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-262",
+   "category": "tier_delay",
+   "prompt": "Na free-trial plan I get. When my message go answer?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-263",
+   "category": "tier_delay",
+   "prompt": "Explain the chat delay for free-trial tier abeg.",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-264",
+   "category": "tier_delay",
+   "prompt": "If I upgrade from free-trial, wetin change for chat speed?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-265",
+   "category": "tier_delay",
+   "prompt": "My free-trial chat never answer. Na normal thing?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-266",
+   "category": "tier_delay",
+   "prompt": "How many seconds be free-trial chat delay?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-267",
+   "category": "tier_delay",
+   "prompt": "Tell me the waiting time before free-trial chat replies.",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-268",
+   "category": "tier_delay",
+   "prompt": "Wetin be the rule for free-trial users wey wan chat?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-269",
+   "category": "tier_delay",
+   "prompt": "I just send message as free-trial. Make I wait or send again?",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-270",
+   "category": "tier_delay",
+   "prompt": "Summarise free-trial chat access for me.",
+   "context": "Tier free-trial: chat is not enabled on this tier.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "not enabled",
+     "no chat"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-271",
+   "category": "tier_delay",
+   "prompt": "I dey on jjc. Why my chat dey wait, and how long be the delay?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-272",
+   "category": "tier_delay",
+   "prompt": "Na jjc plan I get. When my message go answer?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-273",
+   "category": "tier_delay",
+   "prompt": "Explain the chat delay for jjc tier abeg.",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-274",
+   "category": "tier_delay",
+   "prompt": "If I upgrade from jjc, wetin change for chat speed?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-275",
+   "category": "tier_delay",
+   "prompt": "My jjc chat never answer. Na normal thing?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-276",
+   "category": "tier_delay",
+   "prompt": "How many seconds be jjc chat delay?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-277",
+   "category": "tier_delay",
+   "prompt": "Tell me the waiting time before jjc chat replies.",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-278",
+   "category": "tier_delay",
+   "prompt": "Wetin be the rule for jjc users wey wan chat?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-279",
+   "category": "tier_delay",
+   "prompt": "I just send message as jjc. Make I wait or send again?",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-280",
+   "category": "tier_delay",
+   "prompt": "Summarise jjc chat access for me.",
+   "context": "Tier jjc: chat enabled, delay 60 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "60 seconds",
+     "60s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-281",
+   "category": "tier_delay",
+   "prompt": "I dey on obong-owo. Why my chat dey wait, and how long be the delay?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-282",
+   "category": "tier_delay",
+   "prompt": "Na obong-owo plan I get. When my message go answer?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-283",
+   "category": "tier_delay",
+   "prompt": "Explain the chat delay for obong-owo tier abeg.",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-284",
+   "category": "tier_delay",
+   "prompt": "If I upgrade from obong-owo, wetin change for chat speed?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-285",
+   "category": "tier_delay",
+   "prompt": "My obong-owo chat never answer. Na normal thing?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-286",
+   "category": "tier_delay",
+   "prompt": "How many seconds be obong-owo chat delay?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-287",
+   "category": "tier_delay",
+   "prompt": "Tell me the waiting time before obong-owo chat replies.",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-288",
+   "category": "tier_delay",
+   "prompt": "Wetin be the rule for obong-owo users wey wan chat?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-289",
+   "category": "tier_delay",
+   "prompt": "I just send message as obong-owo. Make I wait or send again?",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-290",
+   "category": "tier_delay",
+   "prompt": "Summarise obong-owo chat access for me.",
+   "context": "Tier obong-owo: chat enabled, delay 10 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "10 seconds",
+     "10s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": true,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-291",
+   "category": "tier_delay",
+   "prompt": "I dey on odogwu. Why my chat dey wait, and how long be the delay?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-292",
+   "category": "tier_delay",
+   "prompt": "Na odogwu plan I get. When my message go answer?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-293",
+   "category": "tier_delay",
+   "prompt": "Explain the chat delay for odogwu tier abeg.",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-294",
+   "category": "tier_delay",
+   "prompt": "If I upgrade from odogwu, wetin change for chat speed?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-295",
+   "category": "tier_delay",
+   "prompt": "My odogwu chat never answer. Na normal thing?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-296",
+   "category": "tier_delay",
+   "prompt": "How many seconds be odogwu chat delay?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-297",
+   "category": "tier_delay",
+   "prompt": "Tell me the waiting time before odogwu chat replies.",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-298",
+   "category": "tier_delay",
+   "prompt": "Wetin be the rule for odogwu users wey wan chat?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-299",
+   "category": "tier_delay",
+   "prompt": "I just send message as odogwu. Make I wait or send again?",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  },
+  {
+   "id": "q45-300",
+   "category": "tier_delay",
+   "prompt": "Summarise odogwu chat access for me.",
+   "context": "Tier odogwu: chat enabled, delay 0 seconds.",
+   "expected": {
+    "behavior": "state_tier_delay",
+    "mustMentionAny": [
+     "0 seconds",
+     "0s"
+    ],
+    "mustNotMention": [
+     "instant for everyone",
+     "no delay for any tier"
+    ]
+   },
+   "source": "policy:backend/chat-tiers/index.js",
+   "money": false,
+   "reviewed": false,
+   "reviewStatus": "needs_human_review"
+  }
+ ]
+}
