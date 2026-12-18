@@ -25,7 +25,7 @@ CONFIG = os.path.join(STAGE, "slips_config.json")
 STRATEGY_12 = ["steady_2", "steady_5", "bold_10", "bold_20", "long_50",
                "long_100", "goal_rush", "corners_10", "halves_10",
                "value_picks", "banker_treble", "clean_sheet"]
-RETIRED_OLD = ["three_odds", "top_5", "hundred_odds", "thousand_odds",
+RETIRED_OLD = ["top_5", "hundred_odds", "thousand_odds",
                "twenty_thousand_odds", "defensible_10", "match_result_10"]
 
 _MARKETS = [

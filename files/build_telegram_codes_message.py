@@ -67,7 +67,7 @@ LOTTERY_HIT_RATE = 0.01
 # block there). Overnight is last: slips.json lists it first, but the
 # delivered 4 Dec message prints it last.
 CATEGORY_ORDER = [
-    "Steady 2", "Steady 5", "Bold 10", "Bold 20",
+    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
     "Long 50", "Long 100+", "Goal Rush", "Corners 10",
     "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
