@@ -23,6 +23,6 @@ the yaml, html, uppercase-extension, OpenSSH, GitHub-token,
 dot-env and unknown-type cases plus an extra argument all exited
 0, and the new test file failed on the old code. Then green in
 `app/public-app/test/deploy-lint-failclosed.test.mjs`, 7 of 7, and
-the real app tree passes with 657 files scanned. Status is BUILT
+the real app tree passes with 658 files scanned. Status is BUILT
 until merged and rerun on main. Counts stay 34 DONE, 219 BUILT,
 20 BLOCKED of 273.
