@@ -21,12 +21,20 @@ no count moves on the strict ledger.
   and complete stays false. The board never claims every fixture
   was covered when it cannot prove it.
 
+## Universe write
+
+The daily merge now writes the universe it was given into
+verdicts.json as fixture_universe_event_ids: the batch assignment
+eventIds first, then the early overnight verdicts, deduplicated in
+order. A fixture with no verdict stays listed, so the audit names
+it missing instead of the board looking complete. Built locally in
+files/merge_main.py, covered by
+files/tests/test_merge_main_universe_cp19.py.
+
 ## Still owed
 
-- The daily run writing the fixture universe into verdicts.json,
-  so live boards carry the proof instead of the honest gap.
-- Live proof on a real board day. This audit proves the check,
-  not the day.
+- Live proof on a real board day. This proves the write and the
+  check, not the day.
 
 ## Tests
 
