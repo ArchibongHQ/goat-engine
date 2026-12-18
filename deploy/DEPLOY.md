@@ -195,6 +195,10 @@ the running process never holds the plaintext. ADMIN_UI_LOCAL_PASSWORD
 is accepted for local tests only. Set exactly one of the two: boot
 fails closed with neither, and refuses both at once. The value is
 Peter-held, never in repo, image, chat or logs.
+ADMIN_UI_LOCAL_PASSWORD_HASH_FILE is optional: it points at the
+state-dir hash file when the default path inside GOAT_ADMIN_STATE_DIR
+is not used. The file holds a hash only, at mode 0600, never a
+plaintext value, and a malformed file fails closed at boot.
 ADMIN_AUDIT_LOG_PATH is optional: set it to a private file path for
 the durable hash-chained audit log, leave it unset for in-memory
 only. A corrupt audit file also fails closed at boot.
