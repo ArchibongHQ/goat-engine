@@ -57,7 +57,7 @@ Proven wording rule: conversion is 8 bookies plus Betway by link until more rout
 
 ## Technical requirements, 10
 
-Specified with architecture and acceptance tests in docs/implementation-plan-final.md, section Technical milestones: CP-31 adapter architecture, CP-32 identity matching, CP-33 pair test fixtures, CP-34 credit metering, CP-35 public API, CP-36 queueing, CP-37 caching, CP-38 observability, CP-39 security and abuse control, CP-40 webhooks. They are PRD requirements, not optional engineering preferences. P0 technical items block launch the same way P0 product items do.
+Specified with architecture and acceptance tests in docs/implementation-plan-final.md, section Technical milestones: CP-31 adapter architecture, CP-32 identity matching, CP-33 pair test fixtures, CP-34 credit metering, CP-35 public API, CP-36 queueing, CP-37 caching, CP-38 observability, CP-39 security and abuse control, CP-40 webhooks. CP-35 public API design is built locally 18 Dec 2026 under /api/v1 (docs/PUBLIC-API-CP35-2026-12-18.md), live proof owed. They are PRD requirements, not optional engineering preferences. P0 technical items block launch the same way P0 product items do.
 
 ## Skip, 8, with reason
 
