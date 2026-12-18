@@ -2101,6 +2101,60 @@ def _load_existing_json(path):
         raise SystemExit(2)
 
 
+def fixture_universe(run_dir, existing_codes=None):
+    """The fixture universe for the board coverage audit (CP-19/B30).
+
+    Same definition merge_main.py writes into verdicts.json: the six
+    batch assignment eventIds, then the early overnight verdict ids,
+    deduplicated in order. The booker copies it into codes.json so
+    the audit still has a universe when a later writer rewrites
+    verdicts.json without the key. Order: verdicts.json, then the
+    existing codes.json, then the run folder assignments. Returns
+    None when no source supplies one: absent stays absent, and the
+    audit reports universe-not-supplied instead of guessing. A
+    partial assignment set also returns None, never a partial
+    universe that could read as complete.
+    """
+    def _clean(ids):
+        if not isinstance(ids, list):
+            return None
+        out = list(dict.fromkeys(
+            i for i in ids if isinstance(i, str) and i.strip()))
+        return out or None
+
+    def _read(path):
+        # Tolerant: a corrupt source supplies no universe. It must
+        # never abort the booker after codes are minted.
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            return doc if isinstance(doc, dict) else None
+        except Exception:
+            return None
+
+    verdicts_doc = _read(os.path.join(run_dir, "verdicts.json")) or {}
+    universe = _clean(verdicts_doc.get("fixture_universe_event_ids"))
+    if universe:
+        return universe
+    universe = _clean((existing_codes or {}).get(
+        "fixture_universe_event_ids"))
+    if universe:
+        return universe
+    ids = []
+    for i in range(1, 7):
+        doc = _read(os.path.join(
+            run_dir, "analysis_batches", "batch_%d.json" % i))
+        if not doc or not isinstance(doc.get("eventIds"), list):
+            return None
+        ids.extend(doc["eventIds"])
+    early = _read(os.path.join(run_dir, "early_verdicts.json"))
+    if not early or not isinstance(early.get("verdicts"), list):
+        return None
+    ids.extend(v.get("eventId") for v in early["verdicts"]
+               if isinstance(v, dict) and v.get("eventId"))
+    return _clean(ids)
+
+
 # --- single-owner lock (flock, held for the whole booking run) ---
 class BookingLock:
     def __init__(self, path):
@@ -3915,6 +3969,13 @@ def main():
                      "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                      "drop_summary": drop_summary(all_drop_instances),
                      "codes": merged_codes, "slips": slips_arr}
+        # CP-19/B30: carry the fixture universe in codes.json too, so
+        # the board coverage audit can prove every fixture was
+        # accounted for even if verdicts.json is later rewritten
+        # without the key. Absent universe stays absent.
+        _universe = fixture_universe(run_dir, existing_codes)
+        if _universe:
+            codes_doc["fixture_universe_event_ids"] = _universe
         atomic_write_json(codes_path, codes_doc)
         print(f"wrote {os.path.basename(booking_path)} and codes.json: "
               f"{sorted(merged['slips'])}")
