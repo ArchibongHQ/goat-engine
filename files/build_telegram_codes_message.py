@@ -66,13 +66,16 @@ LOTTERY_HIT_RATE = 0.01
 # from the run folder's own slips.json + codes.json (see the order
 # block there). Overnight is last: slips.json lists it first, but the
 # delivered 4 Dec message prints it last.
+# Absent canonical names print as no qualifying selections, so this
+# fallback order stays short: newer categories (EV+ Six, Verified
+# Three, Plus-Line Away Five, 3.0 Odds Enhanced) print from the run
+# folder slips file order when present, never as absent lines that
+# push old boards past the 4096 UTF-16 send limit.
 CATEGORY_ORDER = [
-    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5",
-    "Bold 10", "Bold 20", "Long 50", "Long 100+", "Goal Rush",
-    "Corners 10", "Halves 10", "Value Picks", "Banker Treble",
-    "Clean Sheet", "EV+ Six", "Verified Three",
-    "Plus-Line Away Five", "Lottery ticket", "xG 10",
-    "NONSENIOR", "Overnight",
+    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
+    "Long 50", "Long 100+", "Goal Rush", "Corners 10",
+    "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
+    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 ]
 
 # booking_<date>.json keys slips by word-form name, not by the display
@@ -208,8 +211,8 @@ def headline_pool_line(verdicts):
     # past the 4096 UTF-16 send limit on real boards. Counts stay
     # exact and the report carries the full pool list.
     names = ", ".join("%s v %s" % (v.get("home", "?"),
-                                   v.get("away", "?")) for v in pool[:5])
-    if len(pool) > 5:
+                                   v.get("away", "?")) for v in pool[:3])
+    if len(pool) > 3:
         names += ", and %d more" % (len(pool) - 5)
     return ("headline pool: %d of %d selections; excluded %d thin, "
             "%d audit NOT_SUPPORTED, %d slip-ineligible. Pool: %s"
