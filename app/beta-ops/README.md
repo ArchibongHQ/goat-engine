@@ -14,7 +14,14 @@ this folder proves a live service.
   fails a deploy missing any of them (Q56).
 - `src/eval.mjs` plus `eval/pidgin-test-set.json`: eval harness skeleton with
   intent scoring, the 95 percent money-intent bar and numeric grounding
-  checks (Q45). Seed set is 20 cases; target is 300+ reviewed cases.
+  checks (Q45). Seed set is 20 cases.
+- `src/q45-cases.mjs`, `src/eval-golden.mjs` plus `eval/q45-cases.json`:
+  300 Q45 cases generated deterministically from repo fixtures (Pidgin
+  intent, fake pick refusal, live score freshness, stale labelling, tier
+  delay) and an offline golden harness with the scoring rubric in code,
+  pinned to gemini-3.5-flash-lite. No case is human reviewed yet; the
+  gate also needs recorded answers from a live pinned run. Regenerate
+  with `node scripts/generate-q45-cases.mjs`.
 - `src/scorecard.mjs`: beta exit scorecard generator (Q12). Missing metrics
   are unknown and block exit.
 - `docs/INCIDENT-PACK.md`: severity levels, first-30-minutes steps, templates (Q62).
