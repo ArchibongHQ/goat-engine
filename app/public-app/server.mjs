@@ -953,7 +953,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // CP-23: tipster fan out. One supplied slip becomes a pack
       // with a share card payload per listed bookmaker plus
       // Telegram, WhatsApp and X text. No code is minted, the
-      // source code rides on its own bookmaker only, Betway by link.
+      // source code rides on its own bookmaker only, Betway refused, no link offered.
       if (path === '/api/slip/fan-out' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['code', 'bookmaker', 'title', 'legs', 'targets']);

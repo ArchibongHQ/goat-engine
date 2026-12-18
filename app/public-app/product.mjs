@@ -21,8 +21,10 @@ export const FOUNDING_CAP = 50;
 // the whole offer, so the cap is visible before and after the run.
 export const GUEST_DAILY_CAP = 1;
 const DAY = 24 * 3600e3;
-// Proven wording: 8 bookies plus Betway by link. Betway never gets
-// an adapter here, it stays a link-only direction in the fan-out.
+// Proven wording lives in PROVEN_WORDING (conversion spike):
+// SportyBet source, 6 local shape targets, Betway refused with
+// no link offered, 0 live routes proven. Betway never gets an
+// adapter here, it stays a refused direction in the fan-out.
 export const FANOUT_TARGETS = Object.freeze(BOOKMAKER_WALL.map((b) => b.name));
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
@@ -54,7 +56,7 @@ export function cancelPage() {
 // CP-15 and CP-16: what each listed route can really do today.
 // Flags follow the wiring, not the wish. Adapter targets run the
 // local conversion shape only, so book, view and track stay false
-// and no code is minted. Betway is by link. A market carries only
+// and no code is minted. Betway conversion is refused and no Betway link is offered. A market carries only
 // when the mapping table holds a row for it; every other market
 // family stays behind until a row and a pair fixture prove it.
 export const MARKETS_STAY = Object.freeze(['over-under', 'btts',
@@ -73,10 +75,10 @@ export function bookmakerCoverage(mappingTable) {
         note: 'Source bookmaker. Daily board slips book and view here.' };
     }
     if (name === 'Betway') {
-      return { name, role: 'link-only', codeMinted: false,
-        flags: { convert: 'link-only', book: false, view: false, track: false },
+      return { name, role: 'refused', codeMinted: false,
+        flags: { convert: 'refused', book: false, view: false, track: false },
         marketsCarry: [], marketsStay: [...MARKETS_STAY],
-        note: 'Betway is by link. No conversion runs to Betway here.' };
+        note: 'Betway conversion is refused and no Betway link is offered. No conversion runs to Betway here.' };
     }
     const marketsCarry = carryFor(name);
     return { name, role: 'conversion-target', codeMinted: false,
@@ -88,8 +90,7 @@ export function bookmakerCoverage(mappingTable) {
   return { ok: true, sourceBookmaker: 'SportyBet', bookmakers,
     counts: { listed: bookmakers.length, liveProvenRoutes: 0 },
     label: `Proven wording: ${PROVEN_WORDING}. The list shows what works today. `
-      + 'No route is live proven yet, so no count above the proven wording is claimed. '
-      + 'Betway is by link.' };
+      + 'No count above the proven wording is claimed.' };
 }
 
 export function bookmakersPage(mappingTable) {
@@ -259,7 +260,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   };
   const guestLabel = (cap, status) => `Guest conversion finished with status ${status}. No account was needed and no code is minted here, `
     + `the local adapters make no live bookmaker call. ${cap.used} of ${cap.dailyCap} free guest conversions used today, ${cap.remaining} left. `
-    + `Proven wording: ${PROVEN_WORDING}. Betway is by link.`;
+    + `Proven wording: ${PROVEN_WORDING}.`;
 
   return {
     trialStatus(userId) {
@@ -361,8 +362,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const wall = wallHealth(wallService, [], { now: now() });
       return { ok: true, ...wall,
         bookmakers: [...FANOUT_TARGETS],
-        linkOnly: ['Betway'], source: 'SportyBet',
-        label: `Proven wording: ${PROVEN_WORDING}. Health is unknown until a canary runs against a live route. Betway is by link.` };
+        refused: ['Betway'], source: 'SportyBet',
+        label: `Proven wording: ${PROVEN_WORDING}. Health is unknown until a canary runs against a live route.` };
     },
     // Promise 7 tracking: no provider wired means unavailable, legs
     // unknown, nothing invented.
@@ -378,7 +379,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     trackingUnwatch(userId, id) { return trackingAlerts.unwatch(userId, id); },
     trackingPoll(userId) { return trackingAlerts.poll(userId); },
     // Promise 18 as a pollable job. One quota charge, partial
-    // directions visible while it runs, Betway stays link only.
+    // directions visible while it runs, Betway stays refused.
     startFanOutJob(userId, tier, body = {}) {
       const policy = tierPolicy(tier);
       if (!policy?.capabilities?.convert) return { ok: false, reason: 'tier_cannot_convert' };
@@ -406,20 +407,20 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const job = jobsByUser.get(userId)?.get(jobId, userId);
       if (!job) return { ok: false, reason: 'job_not_found' };
       const directions = meta.targets.map((name) => {
-        if (name === 'Betway') return { targetBookmaker: name, status: 'link-only', code: null, flags: ['betway-by-link'], legs: [] };
+        if (name === 'Betway') return { targetBookmaker: name, status: 'refused', code: null, flags: ['betway-refused'], legs: [] };
         if (name === 'SportyBet') return { targetBookmaker: name, status: 'source', code: null, flags: [], legs: [] };
         return job.directions.find((d) => d.targetBookmaker === name)
           || { targetBookmaker: name, status: 'pending', code: null, flags: [], legs: [] };
       });
       return { ok: true, job: { ...job, directions,
-        label: `Local fan-out job. Stub adapters make no live bookmaker call and never mint a code. Betway is by link. Proven wording: ${PROVEN_WORDING}.` } };
+        label: `Local fan-out job. Stub adapters make no live bookmaker call and never mint a code. Proven wording: ${PROVEN_WORDING}.` } };
     },
 
     // CP-02 guest conversion. The visitor key arrives hashed from
     // the server and is hashed again with the Lagos day before it
     // is stored, so no address or browser string is ever kept and
     // yesterday rows cannot match today. Rows older than today are
-    // pruned on the next write. Bad input and the Betway link-only
+    // pruned on the next write. Bad input and the Betway refused
     // target are refused before any cap moves. A replay of the same
     // key and slip returns the stored result and burns nothing.
     guestStatus(visitorKey) {
@@ -427,8 +428,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       return { ok: true, guest: true, accountRequired: false, cap,
         sourceBookmaker: 'SportyBet',
         targetBookmakers: FANOUT_TARGETS.filter((n) => n !== 'SportyBet' && n !== 'Betway'),
-        linkOnly: ['Betway'],
-        label: `1 free guest conversion a day, no sign up. ${cap.remaining} left today. Proven wording: ${PROVEN_WORDING}. Betway is by link.` };
+        refused: ['Betway'],
+        label: `1 free guest conversion a day, no sign up. ${cap.remaining} left today. Proven wording: ${PROVEN_WORDING}.` };
     },
     async guestConvert(visitorKey, body = {}) {
       const capNow = () => guestCap(visitorKey);
@@ -448,7 +449,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const target = body.targetBookmaker;
       if (!FANOUT_TARGETS.includes(target)) return refuse('unknown_bookmaker');
       if (target === 'SportyBet') return refuse('target_is_source');
-      if (target === 'Betway') return refuse('target_link_only', { linkOnly: ['Betway'] });
+      if (target === 'Betway') return refuse('target_refused', { refused: ['Betway'] });
       const { day, storedKey } = guestDayKey(visitorKey);
       const fingerprint = createHash('sha256')
         .update(JSON.stringify({ target, legs: cleanLegs })).digest('hex');
@@ -514,8 +515,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       }
       const directions = targets.map((name) => {
         if (name === 'Betway') {
-          return { targetBookmaker: name, status: 'link-only', code: null,
-            flags: ['betway-by-link'], legs: [] };
+          return { targetBookmaker: name, status: 'refused', code: null,
+            flags: ['betway-refused'], legs: [] };
         }
         if (name === 'SportyBet') {
           return { targetBookmaker: name, status: 'source', code: null, flags: [], legs: [] };
@@ -526,7 +527,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       audit('conversion.fan_out', { userId, tier, targets, status: result.status });
       return { ok: true, status: result.status, quotaCharged: result.quotaCharged,
         code: null, directions,
-        label: 'Local fan-out shape. Stub adapters make no live bookmaker call and never mint a code. Betway is by link. Proven wording: 8 bookies plus Betway by link.' };
+        label: 'Local fan-out shape. Stub adapters make no live bookmaker call and never mint a code. Proven wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven.' };
     },
   };
 }

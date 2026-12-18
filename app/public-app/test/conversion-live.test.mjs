@@ -50,8 +50,9 @@ test('wall: health unknown until canaries run, proven wording kept', async () =>
   assert.equal(r.status, 200);
   assert.ok(r.body.directions.length >= 6);
   assert.ok(r.body.directions.every((d) => d.health === 'unknown'));
-  assert.deepEqual(r.body.linkOnly, ['Betway']);
-  assert.match(r.body.label, /8 bookies plus Betway by link/);
+  assert.deepEqual(r.body.refused, ['Betway']);
+  assert.match(r.body.label, /SportyBet is the source/);
+  assert.match(r.body.label, /0 live routes are proven/);
 });
 
 test('fan-out job: start, poll to done, other user sees nothing', async () => {
@@ -63,7 +64,7 @@ test('fan-out job: start, poll to done, other user sees nothing', async () => {
   assert.equal(started.status, 202, JSON.stringify(started.body));
   assert.equal(started.body.job.quotaCharged, 1);
   assert.equal(started.body.job.directions.length, 8);
-  assert.equal(started.body.job.directions.find((d) => d.targetBookmaker === 'Betway').status, 'link-only');
+  assert.equal(started.body.job.directions.find((d) => d.targetBookmaker === 'Betway').status, 'refused');
   await new Promise((r) => setTimeout(r, 80));
   const polled = await call(`/api/convert/fan-out/job?id=${started.body.job.id}`, { token });
   assert.equal(polled.status, 200);

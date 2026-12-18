@@ -151,6 +151,27 @@ class AnchorTest(unittest.TestCase):
         self.assertEqual(sorted(ids), ids)  # headings in filing order
         self.assertFalse(set(ids) & KNOWN_UNASSIGNED_IDS)
 
+    def test_colon_heading_parses_and_bad_heading_fails_closed(self):
+        # F-371: colon headings were swallowed into the previous
+        # entry and overwrote its evidence. They parse as entries
+        # now, and an unrecognised F- heading is an error.
+        text = ENTRY.format(ev="validate_board.py:1.").replace(
+            "### F-999 \u2014", "### F-999:")
+        p = write_register(text)
+        try:
+            entries, errors = acceptance.parse_register(p)
+            self.assertEqual(errors, [])
+            self.assertEqual([e["id"] for e in entries], ["F-999"])
+        finally:
+            os.unlink(p)
+        p = write_register("### F-999 Test finding\n\n"
+                           "- Date: 2026-12-01\n")
+        try:
+            _, errors = acceptance.parse_register(p)
+            self.assertTrue(any("unparsed" in e for e in errors), errors)
+        finally:
+            os.unlink(p)
+
     def test_accepts_file_line_anchor(self):
         p = write_register(ENTRY.format(ev="validate_board.py:87,145."))
         try:

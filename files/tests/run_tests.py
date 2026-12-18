@@ -129,12 +129,29 @@ def scratch_tmp():
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _module_weight(mod):
+    """Test-method count in the module file, min 1. Balancing shards
+    by weight instead of module count stops one shard carrying most
+    of the slow modules while the other idles (18 Dec 2026: suite
+    1739s against the 900s acceptance cap)."""
+    path = os.path.join(HERE, mod.rsplit(".", 1)[-1] + ".py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return max(1, f.read().count("def test_"))
+    except OSError:
+        return 1
+
+
 def shard_modules(modules, jobs):
-    """Round-robin partition: every module in exactly one shard."""
+    """Greedy weight-balanced partition: every module in exactly
+    one shard, heaviest module to the lightest shard first."""
     shards = [[] for _ in range(max(1, jobs))]
-    for i, mod in enumerate(sorted(modules)):
-        shards[i % len(shards)].append(mod)
-    return [s for s in shards if s]
+    loads = [0] * len(shards)
+    for mod in sorted(modules, key=lambda m: (-_module_weight(m), m)):
+        i = loads.index(min(loads))
+        shards[i].append(mod)
+        loads[i] += _module_weight(mod)
+    return [sorted(s) for s in shards if s]
 
 
 def _worker(modules, result_path):

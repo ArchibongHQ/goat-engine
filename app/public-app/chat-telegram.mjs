@@ -283,7 +283,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       : { linked: false, handle: null };
   }
 
-  // CP-05 Telegram converter. Bad input, an unknown or link-only
+  // CP-05 Telegram converter. Bad input, an unknown or refused
   // target and a bare pasted code are refused before quota moves.
   // A real attempt charges the shared conversion counter first, so
   // failed and partial attempts count the same as on web.
@@ -293,7 +293,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       const why = {
         usage: convertUsage(),
         unknown_bookmaker: 'That bookmaker is not on the supported list yet.\n' + convertUsage(),
-        target_link_only: 'Betway is by link, so there is no conversion to run for it.',
+        target_refused: 'Betway conversion is refused and no Betway link is offered, so there is no conversion to run for it.',
         target_is_source: 'SportyBet is the source slip. Pick a different target bookmaker.',
         code_resolution_owed: 'A pasted booking code cannot be read back into legs yet. '
           + 'Send the legs instead, one per line as fixture | market | selection.',

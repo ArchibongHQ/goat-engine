@@ -4,14 +4,14 @@
 // synthetic: they prove the mapping and skip logic per direction, not
 // that a real bookmaker route works. A route joins the proven count
 // only after saved real codes replay against it, which stays gated on
-// counsel and bookmaker terms. Proven wording stays 8 bookies plus
-// Betway by link until then.
+// counsel and bookmaker terms. Proven wording is the honest state
+// in PROVEN_WORDING below until then.
 import { randomUUID } from 'node:crypto';
 import { createMappingTable } from './mapping.js';
 import { createAdapterRegistry, createLocalStubAdapter } from './adapter.js';
 import { createConversionService, createQuotaLedger } from './service.js';
 
-export const PROVEN_WORDING = '8 bookies plus Betway by link';
+export const PROVEN_WORDING = 'SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven';
 export const SPIKE_TARGETS = Object.freeze(
   ['Bet9ja', '1xBet', 'BetKing', 'MSport', 'Betano', 'Premier Bet']);
 

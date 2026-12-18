@@ -97,7 +97,7 @@ export function capabilitiesPayload(rateLimit) {
       note: 'Every v1 error uses this envelope. Quote the request id in support.' },
     capabilities: [
       { name: 'convert', method: 'POST', path: '/api/v1/convert', auth: 'api-key',
-        note: 'Convert supplied legs across listed bookmakers. Local shape only today: no live bookmaker call, no code minted, Betway by link.' },
+        note: 'Convert supplied legs across listed bookmakers. Local shape only today: no live bookmaker call, no code minted, Betway refused, no link offered.' },
       { name: 'bookmakers', method: 'GET', path: '/api/v1/bookmakers', auth: 'public',
         note: 'Listed bookmakers with per route flags and market carry over.' },
       { name: 'capabilities', method: 'GET', path: '/api/v1/capabilities', auth: 'public',
@@ -107,7 +107,7 @@ export function capabilitiesPayload(rateLimit) {
       { name: 'keys', method: 'POST', path: '/api/v1/keys', auth: 'session',
         note: 'Mint, list and revoke own keys while signed in.' },
     ],
-    label: 'Proven wording: 8 bookies plus Betway by link. Built locally, live proof owed. 18+ only.',
+    label: 'Proven wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven. Built locally, live proof owed. 18+ only.',
   };
 }
 

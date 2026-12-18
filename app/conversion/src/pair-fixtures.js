@@ -10,8 +10,9 @@
 // Provenance is synthetic only. Saved real codes stay refused
 // until live route proof is ungated on counsel and bookmaker
 // terms; accepting one here would let a local stub pose as a
-// proven route. Proven wording stays 8 bookies plus Betway by
-// link until real codes replay against a live adapter.
+// proven route. Proven wording: SportyBet is the source, 6 local
+// shape targets, Betway refused with no link, 0 live routes proven,
+// until real codes replay against a live adapter.
 import { readFileSync } from 'node:fs';
 
 const SKIP_FLAGS = new Set(['not-equivalent', 'no-equivalent-market',

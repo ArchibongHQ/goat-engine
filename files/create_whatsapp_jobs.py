@@ -13,6 +13,9 @@ Usage (REVISED / FRESH board, supersedes this morning's board):
       --board-at <future> --fixtures-at <future> --feeling-lucky-at <future>
   (--old-code repeatable, one per superseded morning code, never the
   Feeling Lucky code; --revised and --corrected are mutually exclusive)
+Usage (Feeling Lucky only, after board delivery; B20):
+  python3 create_whatsapp_jobs.py --run-dir <run folder> \
+      --feeling-lucky-only --feeling-lucky-at <future>
 Usage (verify only, no writes):
   python3 create_whatsapp_jobs.py --run-dir <run folder> --verify-only
 
@@ -530,6 +533,74 @@ def build_feeling_lucky_body(run_dir, date_str):
         build_feeling_lucky_payload(run_dir, date_str))
 
 
+def feeling_lucky_spec(run_dir, date_str, at):
+    """Structured spec for the Feeling Lucky job (B20)."""
+    return {"id": f"goat-feeling-lucky-whatsapp-{date_str}",
+            "title": f"GOAT AI — Feeling Lucky on WhatsApp, {date_str}",
+            "at": at, "timezone": "Africa/Lagos",
+            "delivery_chat_id": WHATSAPP_CHAT_ID,
+            "body": build_feeling_lucky_body(run_dir, date_str),
+            **build_feeling_lucky_payload(run_dir, date_str)}
+
+
+def create_feeling_lucky_only(args):
+    """B20 (18 Dec 2026): Feeling Lucky runs after board delivery,
+    when the board jobs already exist, so the full create() route
+    refused on the board job and the cron hand-created a bare
+    runonce that never recorded a delivery receipt. This route
+    creates only the Feeling Lucky job, self-recording in the
+    delivery ledger, and merges its spec into
+    whatsapp_job_specs.json without dropping the board specs."""
+    run_dir = args.run_dir
+    date_str = args.date or os.path.basename(os.path.normpath(run_dir))
+    try:
+        y, m, d = map(int, date_str.split("-"))
+        date(y, m, d)
+    except (ValueError, AttributeError):
+        print(f"create_whatsapp_jobs: cannot determine a YYYY-MM-DD "
+              f"date from run dir {run_dir!r} (pass --date)",
+              file=sys.stderr)
+        return 1
+    msg_path = os.path.join(run_dir, "feeling_lucky_message.txt")
+    if not os.path.isfile(msg_path):
+        print("create_whatsapp_jobs: feeling_lucky_message.txt "
+              "missing; no Feeling Lucky job created", file=sys.stderr)
+        return 1
+    if feeling_lucky_job_exists(args.crons_dir, date_str) \
+            and not args.force:
+        print("create_whatsapp_jobs: Feeling Lucky job already "
+              "exists for " + date_str + "; refusing a second one "
+              "(--force only if it never fired)", file=sys.stderr)
+        return 1
+    at = getattr(args, "feeling_lucky_at", None) \
+        or f"{date_str}T06:12:00"
+    spec = feeling_lucky_spec(run_dir, date_str, at)
+    try:
+        job_path = write_job(args.crons_dir, spec["id"], at,
+                             spec["title"], spec["body"], args.force)
+    except (FileExistsError, OSError) as e:
+        print(f"create_whatsapp_jobs: feeling-lucky job: {e}",
+              file=sys.stderr)
+        return 1
+    print(f"create_whatsapp_jobs: wrote {job_path}")
+    jobs = []
+    specs_path = os.path.join(run_dir, "whatsapp_job_specs.json")
+    if os.path.isfile(specs_path):
+        try:
+            jobs = [j for j in load_json(specs_path).get("jobs") or []
+                    if j.get("id") != spec["id"]]
+        except (OSError, ValueError, AttributeError):
+            jobs = []
+    jobs.append(spec)
+    write_job_specs(run_dir, date_str, jobs)
+    print("create_whatsapp_jobs: Feeling Lucky spec merged into "
+          "whatsapp_job_specs.json but NOT registered with the "
+          "scheduler; register it with cron.add and confirm in "
+          "cron.list. The job self-records its delivery in the "
+          "ledger (artifact feeling_lucky) before its final reply.")
+    return 0
+
+
 def write_main_chat_package(run_dir, date_str, corrected,
                             old_code_specs=None):
     """F-354: the main-chat presentation package, written by the
@@ -765,6 +836,9 @@ def create(args):
                 fl_at, f"GOAT AI — Feeling Lucky on WhatsApp, {date_str}",
                 build_feeling_lucky_body(run_dir, date_str), args.force)
             print(f"create_whatsapp_jobs: wrote {fl_job}")
+            # B20: the job file alone never registers; the spec is
+            # what the coordinator registers from.
+            specs.append(feeling_lucky_spec(run_dir, date_str, fl_at))
         except (FileExistsError, OSError) as e:
             print(f"create_whatsapp_jobs: feeling-lucky job: {e}",
                   file=sys.stderr)
@@ -817,6 +891,10 @@ def main(argv=None):
                         "Feeling Lucky code")
     p.add_argument("--force", action="store_true",
                    help="overwrite an existing job file (only if it never fired)")
+    p.add_argument("--feeling-lucky-only", action="store_true",
+                   help="create only the self-recording Feeling "
+                        "Lucky WhatsApp job and merge its spec "
+                        "(board jobs already exist; B20)")
     p.add_argument("--verify-only", action="store_true",
                    help="check both jobs exist, create nothing")
     args = p.parse_args(argv)
@@ -826,6 +904,11 @@ def main(argv=None):
         print("create_whatsapp_jobs: --run-dir is required (or set GOAT_RUN_DIR)",
               file=sys.stderr)
         return 1
+    if args.feeling_lucky_only:
+        if args.corrected or args.revised or args.verify_only:
+            p.error("--feeling-lucky-only cannot combine with "
+                    "--corrected/--revised/--verify-only")
+        return create_feeling_lucky_only(args)
     if args.verify_only:
         date_str = args.date or os.path.basename(os.path.normpath(args.run_dir))
         board_ok, fx_ok = verify_jobs(args.crons_dir, date_str)

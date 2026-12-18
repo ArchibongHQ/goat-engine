@@ -42,10 +42,11 @@ test('guest sees the cap with no account', async () => {
   assert.equal(r.body.cap.day, '2026-12-17');
   assert.equal(r.body.cap.resetsAt, '2026-12-17T23:00:00.000Z');
   assert.match(r.body.label, /1 free guest conversion a day/);
-  assert.match(r.body.label, /8 bookies plus Betway by link/);
+  assert.match(r.body.label, /SportyBet is the source/);
+  assert.match(r.body.label, /0 live routes are proven/);
 });
 
-test('bad input and link-only target never burn the cap', async () => {
+test('bad input and refused target never burn the cap', async () => {
   const bad = await call('/api/convert/guest', { method: 'POST', ua: 'guest-b',
     body: { idempotencyKey: 'b1', targetBookmaker: 'Bet9ja', legs: [] } });
   assert.equal(bad.status, 422);
@@ -54,7 +55,7 @@ test('bad input and link-only target never burn the cap', async () => {
   const link = await call('/api/convert/guest', { method: 'POST', ua: 'guest-b',
     body: { idempotencyKey: 'b2', targetBookmaker: 'Betway', legs } });
   assert.equal(link.status, 422);
-  assert.equal(link.body.reason, 'target_link_only');
+  assert.equal(link.body.reason, 'target_refused');
   assert.equal(link.body.cap.remaining, 1);
   const smuggled = await call('/api/convert/guest', { method: 'POST', ua: 'guest-b',
     body: { idempotencyKey: 'b3', targetBookmaker: 'Bet9ja', legs, tier: 'odogwu' } });
