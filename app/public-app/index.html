@@ -73,6 +73,18 @@
 <textarea id="marginQuotes" rows="3" placeholder='Quotes as JSON: [{"bookmaker":"SportyBet","outcomes":[{"selection":"Home","odds":2.1},{"selection":"Draw","odds":3.3},{"selection":"Away","odds":3.4}]}]'></textarea>
 <button data-action="marginTool">Show the margin</button>
 <pre id="marginOut"></pre></div>
+<div class="card"><h3>Bonus real value</h3>
+<p><small>Give the bonus terms as the bookie states them and see what the bonus is really worth after wagering, minimum odds and stake limits, with the method shown. Terms are as supplied by you. Nothing is fetched from a bookmaker and nothing is stored. 18+</small></p>
+<input id="bonusAmount" placeholder="Bonus in naira, for example 10000">
+<input id="bonusDeposit" placeholder="Deposit in naira (only if wagering counts it)">
+<input id="bonusMultiple" placeholder="Wagering multiple, for example 5">
+<input id="bonusBase" placeholder="Wagering base: bonus or deposit-plus-bonus">
+<input id="bonusMinOdds" placeholder="Minimum odds, for example 1.8">
+<input id="bonusMaxStake" placeholder="Stake cap in naira (optional)">
+<input id="bonusExpiry" placeholder="Expiry in days (optional)">
+<input id="bonusMargin" placeholder="Margin percent (optional, assumed 5 if blank)">
+<button data-action="bonusTool">Show the real value</button>
+<pre id="bonusOut"></pre></div>
 <div class="card"><h3>Most loaded codes today</h3>
 <p><small>Give the popular slips you found, with their load counts, and get them ranked most loaded first with a conversion pack for each. These are other players slips, not our picks. Load counts are as supplied by you, not verified, and nothing is fetched from a bookmaker list or stored. Popularity is not a sign a slip will win. 18+</small></p>
 <input id="popularDate" placeholder="Date, for example 2026-12-18 (optional)">
