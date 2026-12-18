@@ -7,8 +7,17 @@
 // it never computes probabilities, odds or money (engine does).
 const FENCED = new Set(('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH').split(' '));
 const KNOWN = new Set([...FENCED, ...('NG GH KE ZA EG MA US CA BR IN AE SA TR JP AU NZ SG MX AR CO ID PH VN TH MY PK BD LK NP ET TZ UG CI CM SN AO ZM ZW BW MU RW').split(' ')]);
-const hasPII = (t) => /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+/i.test(t) ||
-  [...t.matchAll(/\+?\d[\d\s()./-]{7,}\d/g)].some(m => m[0].replace(/\D/g,'').length >= 10);
+// Same personal data bar as the geo guard and chat fallback strip:
+// email (incl. fullwidth and obfuscated), phone or identity numbers,
+// credential disclosure, and labelled name, account, BVN or NIN. A
+// label alone blocks, so a short account number cannot slip through.
+const hasPII = (raw) => {
+  const t = String(raw).replace(/＠/g, '@').replace(/[．。]/g, '.');
+  return /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+/i.test(t)
+    || /\b(password|pwd|otp|pin|bvn|nin)\b\s*(is|:|=)?\s*\S+/i.test(t)
+    || /\b(my name is|account( number| no\.?)?|acct)\b\s*(is|:|=)?\s*\S+/i.test(t)
+    || [...t.matchAll(/\+?\d[\d\s()./-]{7,}\d/g)].some(m => m[0].replace(/\D/g,'').length >= 10);
+};
 
 export function geminiAdapter({ apiKey, transport, model = 'gemini-3.5-flash-lite' } = {}) {
   return async ({ message }) => {

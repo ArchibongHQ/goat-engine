@@ -484,18 +484,31 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             if (reply) return { ok: true, mode: 'vendor', provider: 'gemini', model, reply };
             throw new Error('gemini_empty_reply');
           } catch (e) {
+            // Same contract as the helper route and every other
+            // adapter: settle as vendor-error, never throw. A client
+            // error or empty reply is not masked by the fallback.
             const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
-            if (status !== null && status < 500) throw e;
-            if (e?.message === 'gemini_empty_reply') throw e;
-            if (!env.DEEPSEEK_API_KEY) throw e;
+            const failure = { ok: false, mode: 'vendor-error', provider: 'gemini',
+              model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL, status, reply: null,
+              error: e?.message === 'gemini_empty_reply' ? 'gemini_empty_reply' : status ? `vendor_http_${status}` : 'vendor_unavailable' };
+            if (status !== null && status < 500) return failure;
+            if (e?.message === 'gemini_empty_reply') return failure;
+            if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
           }
         }
         if (env.DEEPSEEK_API_KEY) {
-          const data = await call('https://api.deepseek.com/chat/completions', {
-            timeoutKind: 'ai',
-            headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
-            body: { model: env.DEEPSEEK_MODEL || 'deepseek-chat', messages: [{ role: 'system', content: stripPersonalData(system) }, { role: 'user', content: stripPersonalData(prompt) }] },
-          });
+          let data;
+          try {
+            data = await call('https://api.deepseek.com/chat/completions', {
+              timeoutKind: 'ai',
+              headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
+              body: { model: env.DEEPSEEK_MODEL || 'deepseek-chat', messages: [{ role: 'system', content: stripPersonalData(system) }, { role: 'user', content: stripPersonalData(prompt) }] },
+            });
+          } catch (e) {
+            const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
+            return { ok: false, mode: 'vendor-error', provider: 'deepseek',
+              model: env.DEEPSEEK_MODEL || 'deepseek-chat', status, reply: null, error: status ? `vendor_http_${status}` : 'vendor_unavailable' };
+          }
           const reply = data.choices?.[0]?.message?.content || null;
           // Route log proves the fallback ran stripped, with no text kept.
           outbox.ai.push({ provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', stripped: true });
