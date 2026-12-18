@@ -6893,6 +6893,10 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
                 "elo_w": verdict.get("elo_w"),
                 "elo_w_basis": verdict.get("elo_w_basis"),
                 "previews_found": verdict.get("previews_found"),
+            "preview_status": verdict.get("preview_status"),
+            "preview_note": verdict.get("preview_note"),
+                "preview_status": verdict.get("preview_status"),
+                "preview_note": verdict.get("preview_note"),
                 "livescore_form_present": bool(
                     ((verdict.get("livescore") or {}).get("home")
                      or {}).get("form_rating") is not None

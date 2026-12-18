@@ -3222,7 +3222,9 @@ def xg_truth_line(verdicts, run_dir=None):
         cov = None
     if cov:
         line += ("; APWin shadow only: %s%% of teams (%s/%s), "
-                 "%s%% of fixtures with both teams (%s/%s); "
+                 "%s%% of prep fixtures with both teams (%s/%s prep "
+                 "fixtures, unique eventIds; verdict-population "
+                 "count in board honesty below); "
                  "affects selections: no" % (
                      cov.get("teams_pct"), cov.get("teams_covered"),
                      cov.get("teams"), cov.get("fixtures_both_pct"),

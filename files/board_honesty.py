@@ -418,7 +418,13 @@ def xg_found_rate(verdicts):
     16 Dec 2026 probe (real 0/152, APWin shadow 20/152) ruled out.
     Rate is None on an empty board, never a claimed 0%.
     """
-    verdicts = list(verdicts or [])
+    raw = [v for v in verdicts or [] if isinstance(v, dict)]
+    seen, verdicts = set(), []
+    for i, v in enumerate(raw):
+        key = v.get("eventId") or ("row", i)
+        if key not in seen:
+            seen.add(key)
+            verdicts.append(v)
     m = len(verdicts)
     bases = Counter(_found_basis(v) for v in verdicts)
 
@@ -428,6 +434,9 @@ def xg_found_rate(verdicts):
 
     return {
         "fixtures": m,
+        "raw_rows": len(raw),
+        "duplicate_rows": len(raw) - m,
+        "denominator_basis": "unique_event_id",
         "real": block(bases.get("real", 0)),
         "proxy_or_mirrored": block(bases.get("proxy_or_mirrored", 0)),
         "apwin_shadow": block(
@@ -438,6 +447,14 @@ def xg_found_rate(verdicts):
 
 
 def data_line_completeness(verdicts):
+    raw = [v for v in verdicts or [] if isinstance(v, dict)]
+    seen, unique = set(), []
+    for i, v in enumerate(raw):
+        key = v.get("eventId") or ("row", i)
+        if key not in seen:
+            seen.add(key)
+            unique.append(v)
+    verdicts = unique
     lines = [data_line(v) for v in verdicts]
     n = len(lines) or 1
     try:
@@ -446,6 +463,9 @@ def data_line_completeness(verdicts):
     except Exception:
         preview_cov = {}
     return {"fixtures": len(lines),
+            "raw_rows": len(raw),
+            "duplicate_rows": len(raw) - len(lines),
+            "denominator_basis": "unique_event_id",
             "with_data_score": sum(1 for l in lines if l["data_score"] is not None),
             "with_previews": sum(1 for l in lines if l["previews_found"] is not None),
             "previews_zero": preview_cov.get("zero"),

@@ -544,11 +544,20 @@ def coverage_summary(verdicts):
     Zero is only a searched zero when preview_status says searched;
     a zero with no status is unknown, never proof no previews exist.
     ge10 counts fixtures reaching the full 10-source treatment."""
-    vs = [v for v in verdicts or [] if isinstance(v, dict)]
+    raw = [v for v in verdicts or [] if isinstance(v, dict)]
+    seen, vs = set(), []
+    for i, v in enumerate(raw):
+        key = v.get("eventId") or ("row", i)
+        if key not in seen:
+            seen.add(key)
+            vs.append(v)
     counts = [_count(v) for v in vs]
     statuses = [str(v.get("preview_status") or "") for v in vs]
     return {
         "fixtures": len(vs),
+        "raw_rows": len(raw),
+        "duplicate_rows": len(raw) - len(vs),
+        "denominator_basis": "unique_event_id",
         "recorded": sum(1 for c in counts if c is not None),
         "missing": sum(1 for c in counts if c is None),
         "zero": sum(1 for c in counts if c == 0),

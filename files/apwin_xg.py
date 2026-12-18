@@ -362,7 +362,12 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         pass
     # per-fixture sidecar + would-be lambda (shadow only)
     fx_out, both, any_side = {}, 0, 0
+    _seen_fx = set()
     for f in fixtures:
+        _eid = f.get("eventId") or f"{f.get('home')} v {f.get('away')}"
+        if _eid in _seen_fx:
+            continue
+        _seen_fx.add(_eid)
         eid = f.get("eventId") or f"{f.get('home')} v {f.get('away')}"
         h, a = results.get(f.get("home")), results.get(f.get("away"))
         if h and a:
@@ -386,9 +391,13 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
     for m in misses + rejects:
         miss_by_league[m["league"]] = miss_by_league.get(m["league"], 0) + 1
     coverage = {
-        "fixtures": len(fixtures), "fixtures_both_teams": both,
+        "fixtures": len(fx_out), "fixtures_both_teams": both,
         "fixtures_any_team": any_side,
-        "fixtures_both_pct": round(100 * both / len(fixtures), 1) if fixtures else 0.0,
+        "raw_fixture_rows": len(fixtures),
+        "duplicate_fixture_rows": len(fixtures) - len(fx_out),
+        "denominator_basis": "unique_event_id",
+        "population": "prep_fixtures",
+        "fixtures_both_pct": round(100 * both / len(fx_out), 1) if fx_out else 0.0,
         "teams": len(teams), "teams_covered": len(results),
         "teams_pct": round(100 * len(results) / len(teams), 1) if teams else 0.0,
         "senior": cov(senior), "non_senior": cov(nonsenior),
@@ -401,6 +410,85 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
                misses=misses, rejections=rejects)
     json.dump(out, open(out_path, "w"), indent=1)
     return out
+
+
+def _valid_shadow_value(value):
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+
+
+def _shadow_both(row):
+    """Both teams carry valid APWin xG/xGA on this shadow row."""
+    if not isinstance(row, dict):
+        return False
+    for side in ("home", "away"):
+        block = row.get(side)
+        if not isinstance(block, dict) or not (
+                _valid_shadow_value(block.get("apwin_xg"))
+                and _valid_shadow_value(block.get("apwin_xga"))):
+            return False
+    return True
+
+
+def stamp_shadow_on_verdicts(verdicts, shadow):
+    """Stamp APWin shadow onto verdicts; return reconciliation.
+
+    B23: the shadow file counted prep fixtures (5/164) while board
+    honesty counted verdict fixtures with a stamp (0/158), because
+    nothing ever stamped the shadow onto a verdict. Stamping here,
+    shadow fields only, makes the honesty numerator count the same
+    fixtures the shadow file found. The returned block names both
+    populations on a unique-eventId basis so the prep denominator
+    and the verdict denominator reconcile instead of conflicting.
+    Selections, probabilities and confidence are never touched.
+    """
+    fixtures = shadow.get("fixtures") if isinstance(
+        shadow, dict) else None
+    fixtures = fixtures if isinstance(fixtures, dict) else {}
+    raw = [v for v in verdicts or [] if isinstance(v, dict)]
+    verdict_ids, seen = [], set()
+    for i, v in enumerate(raw):
+        key = v.get("eventId") or ("row", i)
+        if key not in seen:
+            seen.add(key)
+            verdict_ids.append(v.get("eventId"))
+    verdict_id_set = {e for e in verdict_ids if e}
+    prep_ids = set(fixtures)
+    prep_both = {e for e, r in fixtures.items() if _shadow_both(r)}
+    for v in raw:
+        row = fixtures.get(v.get("eventId"))
+        if _shadow_both(row):
+            v["apwin_xg"] = {
+                "home": row["home"]["apwin_xg"],
+                "away": row["away"]["apwin_xg"],
+                "home_xga": row["home"]["apwin_xga"],
+                "away_xga": row["away"]["apwin_xga"],
+                "source": SOURCE, "label": "shadow_only_unpromoted"}
+            for key in ("shadow_lambda_home", "shadow_lambda_away"):
+                if _valid_shadow_value(row.get(key)):
+                    v[key] = row[key]
+                else:
+                    v.pop(key, None)
+        else:
+            # No both-teams shadow for this fixture: a stale stamp
+            # would mint coverage the shadow file does not hold.
+            v.pop("apwin_xg", None)
+            v.pop("shadow_lambda_home", None)
+            v.pop("shadow_lambda_away", None)
+    return {
+        "denominator_basis": "unique_event_id",
+        "prep_fixtures": len(prep_ids),
+        "prep_both_teams": len(prep_both),
+        "verdict_fixtures": len(verdict_ids),
+        "verdict_rows_raw": len(raw),
+        "duplicate_verdict_rows": len(raw) - len(verdict_ids),
+        "verdict_both_teams": len(prep_both & verdict_id_set),
+        "prep_not_in_verdicts": len(prep_ids - verdict_id_set),
+        "both_not_in_verdicts": len(prep_both - verdict_id_set),
+        "label": "shadow_only_unpromoted",
+    }
+
 
 def _public(row):
     if not row:
