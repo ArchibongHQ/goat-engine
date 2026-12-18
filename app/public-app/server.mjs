@@ -472,6 +472,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!String(body.summary ?? '').trim()) return json(res, 422, { error: 'summary_required' });
         const item = ledger.openSupportThread(user.id, { tag: body.tag,
           summary: String(body.summary).trim().slice(0, 500) });
+        if (item.ok === false) return json(res, 429, item);
         return json(res, 201, { ok: true, item });
       }
       // CP-18: the support thread stays in the app under one
