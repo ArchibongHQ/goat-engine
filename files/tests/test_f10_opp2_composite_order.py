@@ -47,6 +47,12 @@ def leg(eid, score, odds, market="Over/Under", outcome="Over 1.5"):
             "confidence": 80.0, "implied_prob": 72.0,
             "story_pick": {"market": market, "outcome": outcome},
             "story_disagrees": False,
+            # Audit 18 Dec 2026: corners legs need SUPPORTED audit
+            # plus a sourced lambda to enter a clean composite.
+            "goal_verifier": {"action": "KEEP", "evidence_audit":
+                              {"verdict": "SUPPORTED"}},
+            "corners_lambda": {"home": 5.8, "away": 3.7, "total": 9.5,
+                               "source": "last-5, n=5, synthetic"},
             "kickoff_wat": "2026-12-05 16:00:00+01:00"}
 
 

@@ -3,6 +3,8 @@
 Test-change-reason: Top 5, 3 odds, 100/1000/20,000 odds, Defensible
 10 and Match result 10 are retired. The board is 12 strategy slips
 plus Lottery, xG 10 and NONSENIOR shadow, and Overnight.
+Audit 18 Dec 2026 adds EV+ Six, Verified Three and Plus-Line Away
+Five, for 19 categories in total.
 """
 import os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -18,6 +20,7 @@ class TestStrategyList(unittest.TestCase):
             "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
+            "ev_plus_six", "verified_three", "plus_line_away_five",
             "lottery_ticket", "xg_10", "nonsenior", "overnight"])
 
     def test_retired_not_built(self):
