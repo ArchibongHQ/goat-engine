@@ -106,6 +106,8 @@ class TestEmitWithheld(unittest.TestCase):
     def test_no_gate_failure_exits_2_and_writes_nothing(self):
         d = self._run_dir([_item("acq-count", "PASS"),
                            _item("slip-validate", "WARN")])
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 2)
         self.assertFalse(os.path.exists(
             os.path.join(d, "withheld_2026-12-02.json")))
@@ -115,6 +117,8 @@ class TestEmitWithheld(unittest.TestCase):
         d = self._run_dir([_item("an-dnb", "FAIL"),
                            _item("slip-validate", "PENDING"),
                            _item("an-previews", "FAIL", blocking=False)])
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
         self.assertEqual(ev["status"], "withheld")
@@ -131,9 +135,13 @@ class TestEmitWithheld(unittest.TestCase):
 
     def test_reemit_preserves_fix_attempts(self):
         d = self._run_dir([_item("an-dnb", "FAIL")])
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 0)
         self.assertEqual(self._main(d, "--record-attempt",
              "fixed the DNB fields"), 0)
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))
         self.assertEqual(len(ev["fix_attempts"]), 1)
@@ -141,6 +149,8 @@ class TestEmitWithheld(unittest.TestCase):
 
     def test_resolve_marks_fixed(self):
         d = self._run_dir([_item("an-dnb", "FAIL")])
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 0)
         self.assertEqual(self._main(d, "--resolve",
              "--superseded-by", "corrected board 06:40"), 0)
@@ -209,6 +219,16 @@ class TestWithheldCodeFree(unittest.TestCase):
             assert_code_free("slip code QV2EF0 is on this page")
 
 
+def _stamp_run_date(path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    if not os.path.exists(path):
+        return
+    ts = datetime(2026, 12, 18, 12, 0,
+                  tzinfo=ZoneInfo("Africa/Lagos")).timestamp()
+    os.utime(path, (ts, ts))
+
+
 class TestEmitWithheldPreflightOnly(unittest.TestCase):
     """18 Dec 2026 early pass: preflight refuse failed before any
     checklist existed, so emit_withheld exited 1 and the WITHHELD
@@ -232,6 +252,8 @@ class TestEmitWithheldPreflightOnly(unittest.TestCase):
                 "    - imports fine\n"
                 "[FAIL] (h) immutable-release SHA gate\n"
                 "    - immutable-release drift: live digest differs\n")
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-18.json")))
         self.assertEqual(ev["status"], "withheld")
@@ -245,12 +267,33 @@ class TestEmitWithheldPreflightOnly(unittest.TestCase):
         self.assertIn("run_checklist.py differs", page)
         self.assertNotIn("gate-module imports", page)
 
+    def test_stale_preflight_log_never_emits_withheld(self):
+        # 18 Dec 2026: a withheld record was generated from a
+        # preflight log written the previous evening, after the
+        # drifts it named were already fixed. Stale evidence must
+        # never create a current withheld event.
+        d = tempfile.mkdtemp(prefix="emit_withheld_stale_")
+        log = os.path.join(d, "preflight.log")
+        with open(log, "w") as f:
+            f.write("[FAIL] (b) live/repo drift (manifest set)\n"
+                    "PREFLIGHT: FAIL - 1 check(s) failed\n")
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        old = datetime(2026, 12, 17, 22, 6,
+                       tzinfo=ZoneInfo("Africa/Lagos")).timestamp()
+        os.utime(log, (old, old))
+        self.assertEqual(self._main(d), 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(d, "withheld_2026-12-18.json")))
+
     def test_preflight_pass_log_without_checklist_exits_2(self):
         d = tempfile.mkdtemp(prefix="emit_withheld_preflight_pass_")
         with open(os.path.join(
                 d, "early_preflight_2026-12-18.log"), "w") as f:
             f.write("[PASS] (b) live/repo drift (manifest set)\n"
                     "PREFLIGHT: PASS (10 checks)\n")
+        _stamp_run_date(os.path.join(
+            d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 2)
         self.assertFalse(os.path.exists(
             os.path.join(d, "withheld_2026-12-18.json")))

@@ -621,6 +621,16 @@ class TestR21(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("R21", out)
 
+    def test_odds_refresh_failed_code_fails(self):
+        # Provider refresh failure is not a fixture fact. It must
+        # never be laundered into a No bet verdict.
+        v = self._nobet(no_bet_reason_code="odds_refresh_failed",
+                        no_bet_reason="odds refresh failed")
+        code, out = run_validator([v])
+        self.assertEqual(code, 1, out)
+        self.assertIn("R21", out)
+        self.assertIn("odds_refresh_failed", out)
+
     def test_missing_code_fails(self):
         # From the 2 Dec run a missing code is a FAIL, not a WARN — the
         # 1 Dec board predates codes and was the last board the WARN

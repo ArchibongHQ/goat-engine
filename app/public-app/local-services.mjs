@@ -118,7 +118,8 @@ export function validateVendorEnv(env = process.env) {
 
 export const LEGAL_VERSION = '2026-12-draft';
 const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [],
-  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], usage: [], codeHubEntries: [] });
+  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], usage: [], codeHubEntries: [],
+  challengeEntries: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -132,9 +133,9 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // Unknown keys survive, so a backup from a newer build still restores.
 const DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
-  'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'referrals',
+  'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
-  'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trials',
+  'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
 const corruptDb = (detail) => {
   const e = new Error(`local_db_corrupt: ${detail}`);
@@ -168,6 +169,9 @@ export function createLocalDb({ path = null } = {}) {
   // on account delete stay deleted. The database adapter replaces
   // this file seam at deploy.
   const purgedThreadIds = new Set();
+  const purgedCodeHubIds = new Set();
+  const purgedReporterIds = new Set();
+  const purgedChallengeIds = new Set();
   const mergeSupportThreads = () => {
     if (!existsSync(path)) return;
     let disk;
@@ -198,11 +202,23 @@ export function createLocalDb({ path = null } = {}) {
     let disk;
     try { disk = JSON.parse(readFileSync(path, 'utf8')).codeHubEntries; } catch { return; }
     if (!Array.isArray(disk)) return;
+    // A deleted account reports must not resurrect from disk:
+    // strip them from both copies before scoring (B46).
+    const strip = (e) => {
+      if (!purgedReporterIds.size || !(e.reports || []).some((r) => purgedReporterIds.has(r.reporterId))) return e;
+      const reports = e.reports.filter((r) => !purgedReporterIds.has(r.reporterId));
+      return { ...e, reports, reportCount: reports.length,
+        activeReportCount: reports.filter((r) => r.active).length,
+        ...(e.status === 'reported' && !reports.some((r) => r.active)
+          ? { status: 'visible', moderation: 'unreviewed' } : {}) };
+    };
+    disk = disk.map(strip);
+    data.codeHubEntries = (data.codeHubEntries || []).map(strip);
     const score = (e) => [(e.moderationHistory || []).length, (e.reports || []).length];
     const byId = new Map();
-    for (const e of disk) if (e?.id) byId.set(e.id, e);
+    for (const e of disk) if (e?.id && !purgedCodeHubIds.has(e.id)) byId.set(e.id, e);
     for (const e of data.codeHubEntries || []) {
-      if (!e?.id) continue;
+      if (!e?.id || purgedCodeHubIds.has(e.id)) continue;
       const other = byId.get(e.id);
       if (!other) { byId.set(e.id, e); continue; }
       const [ah, ar] = score(e); const [bh, br] = score(other);
@@ -210,10 +226,32 @@ export function createLocalDb({ path = null } = {}) {
     }
     data.codeHubEntries = [...byId.values()];
   };
+  // Same join for Challenge entries (B39): admin moderation writes
+  // decisions into this file, so a save here must not clobber them
+  // with stale memory. Union by id; the copy with more moderation
+  // history wins, then a settled copy, then memory.
+  const mergeChallengeEntries = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')).challengeEntries; } catch { return; }
+    if (!Array.isArray(disk)) return;
+    const score = (e) => [(e.moderationHistory || []).length, e.settledAt ? 1 : 0];
+    const byId = new Map();
+    for (const e of disk) if (e?.id && !purgedChallengeIds.has(e.id)) byId.set(e.id, e);
+    for (const e of data.challengeEntries || []) {
+      if (!e?.id || purgedChallengeIds.has(e.id)) continue;
+      const other = byId.get(e.id);
+      if (!other) { byId.set(e.id, e); continue; }
+      const [ah, as] = score(e); const [bh, bs] = score(other);
+      if (ah > bh || (ah === bh && as >= bs)) byId.set(e.id, e);
+    }
+    data.challengeEntries = [...byId.values()];
+  };
   const save = () => {
     if (!path) return;
     mergeSupportThreads();
     mergeCodeHubEntries();
+    mergeChallengeEntries();
     mkdirSync(dirname(path), { recursive: true });
     // Atomic replace, owner only: the file holds password hashes and
     // session hashes. A crash mid save leaves the old or the new
@@ -240,9 +278,29 @@ export function createLocalDb({ path = null } = {}) {
     // Account delete: drop the user threads and remember the ids,
     // so the save merge cannot resurrect them from disk.
     purgeSupportThreads(userId) {
-      for (const t of data.supportThreads || [])
-        if (t.userId === userId && t.id) purgedThreadIds.add(t.id);
+      // Scan disk too: a thread only on disk must not resurrect.
+      let disk = [];
+      try { disk = JSON.parse(readFileSync(path, 'utf8')).supportThreads || []; } catch { /* memory only */ }
+      for (const t of [...(data.supportThreads || []), ...disk])
+        if (t?.userId === userId && t.id) purgedThreadIds.add(t.id);
       data.supportThreads = (data.supportThreads || []).filter((t) => t.userId !== userId);
+    },
+    purgeCodeHubEntries(userId) {
+      purgedReporterIds.add(userId);
+      let disk = [];
+      try { disk = JSON.parse(readFileSync(path, 'utf8')).codeHubEntries || []; } catch { /* memory only */ }
+      for (const e of [...(data.codeHubEntries || []), ...disk])
+        if (e?.submitterId === userId && e.id) purgedCodeHubIds.add(e.id);
+      data.codeHubEntries = (data.codeHubEntries || [])
+        .filter((e) => e.submitterId !== userId);
+    },
+    purgeChallengeEntries(userId) {
+      let disk = [];
+      try { disk = JSON.parse(readFileSync(path, 'utf8')).challengeEntries || []; } catch { /* memory only */ }
+      for (const e of [...(data.challengeEntries || []), ...disk])
+        if (e?.userId === userId && e.id) purgedChallengeIds.add(e.id);
+      data.challengeEntries = (data.challengeEntries || [])
+        .filter((e) => e.userId !== userId);
     },
     reloadCollection(name) {
       if (!path || !existsSync(path)) return false;

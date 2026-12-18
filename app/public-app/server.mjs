@@ -17,21 +17,25 @@ import { createDashboard } from './dashboard.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';
+import { flutterwaveSecondRail } from '../blocked-slice/index.mjs';
 import { assertEnv, validateEnv } from '../liveproof-publicapp/liveproof.mjs';
 import { createSessionAuthGuard } from '../liveproof-publicapp/session-auth.mjs';
 import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
+import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
 import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
 import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
+import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
+import { loadScoredRecords } from './challenge-settlement.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 import { createApiKeyStore, createIdempotencyStore, fingerprintBody,
   errorEnvelope, capabilitiesPayload, buildPublicApiOpenApi } from './public-api.mjs';
@@ -51,6 +55,10 @@ export const PRICES = Object.freeze({
 });
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+// B35: RFC 9116 security contact. The file carries an honest
+// placeholder on example.invalid until the domain is bought and a
+// real mailbox exists; replace it before public deploy.
+const securityTxt = readFileSync(new URL('./.well-known/security.txt', import.meta.url), 'utf8');
 
 // Graceful stop for redeploy and rollback. Node is PID 1 in the
 // image, and PID 1 only receives signals it has a handler for, so
@@ -118,7 +126,7 @@ const pricingPage = () => {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
 };
 
-export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined } = {}) {
+export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LOCAL_DB || null, env = process.env, boardDir = undefined, fetchImpl = undefined, boardChatDeps = null, boardChatEnabled = undefined, database = undefined, rateLimits = undefined, runsDir = undefined, liveScoreProvider = undefined } = {}) {
   // P0: production fails closed on missing or placeholder vendor env.
   assertEnv(env);
   const envMode = validateEnv(env).mode;
@@ -133,7 +141,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     webhookSecret: env.PAYSTACK_SECRET_KEY
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
-  const challenge = createChallengeStore({ now });
+  // B39 join: Challenge entries live in the shared local store, so
+  // they survive a restart and admin moderation decisions land here.
+  // Each use reloads the collection first, the same join Code Hub
+  // uses. Without a store path this stays in memory, as before.
+  const challenge = () => {
+    db.reloadCollection('challengeEntries');
+    return createChallengeStore({ now,
+      initial: db.data.challengeEntries || [],
+      onChange: (entries) => { db.data.challengeEntries = entries; db.save(); } });
+  };
   // Code Hub entries live in the shared local store, so they survive
   // a restart and admin moderation decisions land here. Each use
   // reloads the collection first, the same join the support queue
@@ -149,8 +166,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
     getBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
-    tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } } });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
+    tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
+    // Decision 58: live scores by Gemini grounded search. Null when
+    // no helper or key is configured, so tracking stays honestly
+    // unavailable. Tests may inject a provider.
+    liveScoreProvider: liveScoreProvider ?? createLiveScoreProvider({
+      env, now: () => now().getTime(),
+      ...(fetchImpl ? { fetchImpl } : {}) }) });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }), privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
@@ -169,6 +192,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     confirmSecret: deployed ? null
       : env.GOAT_LOCAL_CONFIRM_SECRET || 'local-placeholder-confirm-secret',
     bachs: { enabled: env.BACHS_STAGED_ENABLED === '1', apiUrl: env.BACHS_API_URL },
+    // Second naira rail: test key only, live key fails closed in
+    // the adapter. Webhook hash checked inside handleWebhook.
+    secondRail: flutterwaveSecondRail({ env }),
   });
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
@@ -177,6 +203,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // Free Trial conversion preview. In-memory until Neon
   // persistence lands at deploy; gated pieces say so.
   const pushStore = createPushStore({ env });
+  // B53 lifecycle alerts (Q32 plus Q86 gate): expiry from server
+  // state only, pass first then trial. Mock outbox, nothing sent.
+  const lifecycleAlerts = createLifecycleAlerts({
+    now: () => now().getTime(),
+    expiryFor: (userId) => payments.entitlementFor(userId)?.expiresAt
+      ?? product.trialStatus(userId).trial?.expiresAt ?? null,
+    pushConfig: () => pushStore.config(),
+  });
   const trialPreview = createTrialPreviewWiring({
     now: () => now().getTime(),
     trialWindow: (userId) => product.trialStatus(userId).trial,
@@ -312,6 +346,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       // Refill2: PWA shell (Q86), community read-only (Promise 20),
       // never list (Q17), OpenAPI behind auth (Q109).
+      if (path === '/.well-known/security.txt' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(securityTxt); }
       if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
       if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
       if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
@@ -457,6 +492,32 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           legs: body.legs, idempotencyKey: String(body.idempotencyKey),
         });
         return json(res, r.status === 'preview' ? 200 : 422, r);
+      }
+      // B53 lifecycle alerts: own consent, pending reminders and
+      // mock outbox only. Identity from the session; expiry from
+      // server state; unknown fields refused so no client can set
+      // another account or a fake expiry.
+      if (path === '/api/lifecycle-alerts' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, lifecycleAlerts.status(user.id));
+      }
+      if (path === '/api/lifecycle-alerts/consent' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['channel', 'consent', 'consentExpiresAt']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = lifecycleAlerts.consent(user.id, body);
+        return json(res, r.status === 'scheduled' ? 200 : 422, r);
+      }
+      if (path === '/api/lifecycle-alerts/unsubscribe' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, []);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        return json(res, 200, lifecycleAlerts.unsubscribe(user.id));
       }
       // Q31: help articles published from the one support source.
       if (path === '/api/help' && req.method === 'GET')
@@ -753,6 +814,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           const r = ticketTools.execute(body.tool, body.args,
             { card: body.card, idempotencyKey: body.idempotencyKey, userId: user.id, tier: entitlement.tier });
+          if (r.http === 200 && body.tool === 'importSlip') {
+            dashboard.recordImport(user.id, { source: 'ticket-tools', tool: 'importSlip',
+              legCount: Array.isArray(r.body?.result?.legs) ? r.body.result.legs.length : null });
+          }
           return json(res, r.http, r.body);
         }
         return json(res, 404, { error: 'not_found' });
@@ -764,12 +829,42 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
-        const result = challenge.submit(a.body);
+        const result = challenge().submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }
-      if (path === '/api/challenge/leaderboard') {
+      if (path === '/api/challenge/leaderboard' && req.method === 'GET') {
         const period = url.searchParams.get('period') || 'day';
-        return json(res, 200, challenge.leaderboard({ period, category: url.searchParams.get('category') || null }));
+        const category = url.searchParams.get('category') || null;
+        // B51: score from scored records first, exact leg identity
+        // only. Unmatched legs stay pending and score 0. The run
+        // is idempotent, so a read can safely trigger it and the
+        // board never waits on a separate operator step.
+        const scored = loadScoredRecords({ runsDir: runsDir ?? findRunsDir(env) });
+        const store = challenge();
+        const run = store.settleFromScoredRecords(scored.records);
+        const board = store.leaderboard({ period, category });
+        return json(res, 200, { ...board, settlement: { ...board.settlement,
+          source: scored.source, scoredDays: scored.scoredDays,
+          latestScoredDate: scored.latestScoredDate,
+          recordCount: scored.recordCount, run } });
+      }
+      if (path === '/api/challenge/status' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const scored = loadScoredRecords({ runsDir: runsDir ?? findRunsDir(env) });
+        const store = challenge();
+        store.settleFromScoredRecords(scored.records);
+        const entries = store.list({ userId: user.id }).map((e) => ({
+          id: e.id, category: e.category, totalOdds: e.totalOdds,
+          status: e.status, points: e.points,
+          effectiveOdds: e.effectiveOdds, settledAt: e.settledAt,
+          submittedAt: e.submittedAt, practice: e.practice,
+          legResults: e.legResults, settlement: e.settlement ?? null,
+        }));
+        return json(res, 200, { entries,
+          source: scored.source, latestScoredDate: scored.latestScoredDate,
+          note: 'Pending means no exact scored record for a leg yet. '
+            + 'Pending entries score 0 and no winner is invented.' });
       }
       if (path === '/api/code-hub/categories') return json(res, 200, { categories: CODE_CATEGORIES });
       if (path === '/api/code-hub' && req.method === 'GET') {
@@ -1059,12 +1154,20 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const entitlement = payments.entitlementFor(user.id);
           const r = product.startFanOutJob(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
+          if (r.ok) dashboard.recordUsage(user.id, 'conversion', { source: 'web',
+            mode: 'fan-out-job', jobId: r.job?.id || null,
+            targetBookmakers: Array.isArray(body.targetBookmakers) ? body.targetBookmakers : null,
+            legCount: Array.isArray(body.legs) ? body.legs.length : null });
           return json(res, r.ok ? 202 : 422, r);
         }
         if (path === '/api/convert/fan-out' && req.method === 'POST') {
           const entitlement = payments.entitlementFor(user.id);
           const r = await product.convertFanOut(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
+          if (r.ok) dashboard.recordUsage(user.id, 'conversion', { source: 'web',
+            mode: 'fan-out', status: r.status || null,
+            directions: (r.directions || []).map((d) => ({ targetBookmaker: d.targetBookmaker, status: d.status })),
+            legCount: Array.isArray(body.legs) ? body.legs.length : null });
           return json(res, r.ok ? 200 : 422, r);
         }
         return json(res, 404, { error: 'not_found' });
@@ -1127,8 +1230,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path.startsWith('/api/billing/webhook/') && req.method === 'POST') {
         const provider = path.split('/').pop();
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const signature = (provider === 'bachs'
-          ? req.headers['x-bachs-signature'] : req.headers['x-paystack-signature']) || '';
+        const signature = (provider === 'bachs' ? req.headers['x-bachs-signature']
+          : provider === 'second-ngn' ? req.headers['verif-hash']
+            : req.headers['x-paystack-signature']) || '';
         const r = billing.handleWebhook(req.rawBody, signature, { provider });
         return json(res, r.ok ? 200 : 422, r);
       }

@@ -320,7 +320,8 @@ class TestNonseniorSlip(unittest.TestCase):
             {k: len(v["legs"]) for k, v in women.items()
              if v["legs"]}, {"nonsenior": 3})
         senior = board("Premier League")
-        self.assertEqual(len(senior["steady_2"]["legs"]), 3)
+        # Steady 2 is exact 2 since the 18 Dec 2026 audit.
+        self.assertEqual(len(senior["steady_2"]["legs"]), 2)
         self.assertEqual(senior["nonsenior"]["legs"], [])
 
 
@@ -350,12 +351,17 @@ class TestEarlyPassSplit(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_nonsenior_is_fifteenth_of_sixteen_approved_slips(self):
+    def test_nonsenior_is_twentieth_of_twenty_one_approved_slips(self):
         # Test-change-reason: strategy slips (17 Dec 2026) made it
-        # 16 approved slips; nonsenior is 15th, overnight last.
+        # 16 approved slips; audit 18 Dec 2026 adds EV+ Six,
+        # Verified Three and Plus-Line Away Five, and three_odds
+        # was restored first and PR #719 added enhanced second,
+        # so 21 in total, nonsenior 20th,
+        # overnight last.
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 16)
-        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 14)
+        self.assertEqual(len(cfg["approved_slips"]), 21)
+        self.assertEqual(cfg["approved_slips"][0], "three_odds")
+        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 19)
         self.assertIn("nonsenior", cfg["approved_slips"])
         self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
         self.assertIn("nonsenior", cfg["global"]["build_order"])

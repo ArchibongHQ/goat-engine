@@ -25,7 +25,30 @@ export function lagosDayKey(nowMs) {
   return new Date(nowMs + 3600e3).toISOString().slice(0, 10);
 }
 
-export function createDashboard({ db, payments, now = () => Date.now(), boardFor = null, rawBoard = null } = {}) {
+// History detail rows for one account: newest first, capped, and
+// stripped of the owner id and any secret-shaped detail key. The
+// dashboard shows these rows, not counts alone (B38).
+const SECRET_KEY = /password|token|secret|apikey|linkcode|pendingcode|authorization/;
+export function cleanHistoryDetail(value) {
+  if (Array.isArray(value)) return value.slice(0, 50).map(cleanHistoryDetail);
+  if (!value || typeof value !== 'object') {
+    return typeof value === 'string' ? value.slice(0, 500) : value;
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (SECRET_KEY.test(k.toLowerCase().replace(/[^a-z]/g, ''))) continue;
+    out[k] = cleanHistoryDetail(v);
+  }
+  return out;
+}
+export function historyRows(events, userId, kind, cap = 50) {
+  return (events || [])
+    .filter((e) => e && e.userId === userId && e.kind === kind)
+    .slice(-cap).reverse()
+    .map((e) => ({ kind: e.kind, at: e.at || null, detail: cleanHistoryDetail(e.detail || {}) }));
+}
+
+export function createDashboard({ db, payments, now = () => Date.now(), boardFor = null, rawBoard = null, privacyStores = null } = {}) {
   const strategyBuilder = createStrategyBuilder({ db, payments, now,
     loadRawBoard: () => (rawBoard ? rawBoard() : loadBoard()), lagosDayKey, nextLagosMidnight });
   const findUser = (id) => db.data.users.find((u) => u.id === id) || null;
@@ -38,19 +61,19 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
   };
   return {
     recordUsage(userId, kind, detail = {}) {
-      if (!userId) return null;
+      if (!userId || !['query', 'conversion'].includes(kind)) return null;
       const row = usageFor(userId);
       if (kind === 'query') row.queries += 1;
       if (kind === 'conversion') row.conversions += 1;
       db.data.historyEvents = db.data.historyEvents || [];
-      db.data.historyEvents.push({ userId, kind, detail, at: new Date(now()).toISOString() });
+      db.data.historyEvents.push({ userId, kind, detail: cleanHistoryDetail(detail), at: new Date(now()).toISOString() });
       db.save();
       return row;
     },
     recordImport(userId, detail = {}) {
       if (!userId) return null;
       db.data.historyEvents = db.data.historyEvents || [];
-      const row = { userId, kind: 'import', detail, at: new Date(now()).toISOString() };
+      const row = { userId, kind: 'import', detail: cleanHistoryDetail(detail), at: new Date(now()).toISOString() };
       db.data.historyEvents.push(row); db.save(); return row;
     },
     get(userId) {
@@ -102,9 +125,9 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         feelingLucky: { status: 'whatsapp_only', available: false, code: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
         history: {
           checkouts: db.data.checkouts.filter((c) => c.userId === userId),
-          queries: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'query'),
-          conversions: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'conversion'),
-          imports: (db.data.historyEvents || []).filter((e) => e.userId === userId && e.kind === 'import'),
+          queries: historyRows(db.data.historyEvents, userId, 'query'),
+          conversions: historyRows(db.data.historyEvents, userId, 'conversion'),
+          imports: historyRows(db.data.historyEvents, userId, 'import'),
           strategyBuilds: (db.data.researchLedger || []).filter((r) => r.userId === userId),
           usage: (db.data.usage || []).filter((x) => x.userId === userId),
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
@@ -197,6 +220,13 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
     exportData(userId) {
       const user = findUser(userId);
       if (!user) return null;
+      // Staff replies and moderation land in the shared store file:
+      // reload those two collections so export is complete (B46).
+      db.reloadCollection?.('supportThreads');
+      db.reloadCollection?.('codeHubEntries');
+      db.reloadCollection?.('challengeEntries');
+      const stores = privacyStores ? privacyStores() : {};
+      const hub = db.data.codeHubEntries || [];
       const { password, ...safeUser } = user;
       return {
         exportedAt: new Date(now()).toISOString(),
@@ -204,6 +234,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         entitlement: payments.entitlementFor(userId),
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
+        historyEvents: ['query', 'conversion', 'import']
+          .flatMap((kind) => historyRows(db.data.historyEvents, userId, kind, 1000)),
         chatJobs: (db.data.chatJobs || []).filter((j) => j.userId === userId),
         telegramLinks: (db.data.telegramLinks || []).filter((l) => l.userId === userId).length
           ? (db.data.telegramLinks || []).filter((l) => l.userId === userId)
@@ -216,6 +248,23 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
         bankrollEntries: (db.data.bankrollEntries || []).filter((x) => x.userId === userId),
         supportThreads: (db.data.supportThreads || []).filter((x) => x.userId === userId),
+        // Own Code Hub rows without other reporters ids or staff
+        // moderation detail; own reports on other rows separately.
+        codeHubEntries: hub.filter((e) => e.submitterId === userId)
+          .map(({ reports, moderationHistory, moderatedBy, ...rest }) => rest),
+        codeHubReports: hub.flatMap((e) => (e.reports || [])
+          .filter((r) => r.reporterId === userId)
+          .map((r) => ({ entryId: e.id, code: e.code, reason: r.reason,
+            active: Boolean(r.active), reportedAt: r.reportedAt || null }))),
+        trackingWatches: (db.data.trackingWatches || []).filter((x) => x.userId === userId),
+        trials: (db.data.trials || []).filter((x) => x.userId === userId),
+        founding: (db.data.founding || []).filter((x) => x.userId === userId),
+        referrals: (db.data.referrals || []).filter((x) => x.userId === userId)
+          .map(({ claimedBy, ...rest }) => ({ ...rest, joined: (claimedBy || []).length })),
+        loyaltyEntries: stores.loyalty ? stores.loyalty.entries().filter((e) => e.userId === userId) : [],
+        challengeEntries: (db.data.challengeEntries || []).filter((x) => x.userId === userId),
+        apiKeys: stores.apiKeys ? stores.apiKeys.list(userId) : [],
+        pushSubscriptions: stores.pushStore ? stores.pushStore.list(userId) : [],
         dsrRequests: (db.data.dsrRequests || []).filter((x) => x.userId === userId),
         audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
       };
@@ -260,10 +309,41 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
       db.data.checkouts = db.data.checkouts.filter((c) => c.userId !== userId);
       db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
+      db.data.historyEvents = (db.data.historyEvents || []).filter((x) => x.userId !== userId);
       db.data.researchLedger = (db.data.researchLedger || []).filter((x) => x.userId !== userId);
       db.data.telegramLinkTokens = db.data.telegramLinkTokens.filter((x) => x.userId !== userId);
       db.data.chatJobs = (db.data.chatJobs || []).filter((j) => j.userId !== userId);
       db.data.bankrollEntries = (db.data.bankrollEntries || []).filter((e) => e.userId !== userId);
+      db.data.trackingWatches = (db.data.trackingWatches || []).filter((x) => x.userId !== userId);
+      db.data.trials = (db.data.trials || []).filter((x) => x.userId !== userId);
+      db.data.founding = (db.data.founding || []).filter((x) => x.userId !== userId);
+      db.data.referrals = (db.data.referrals || []).filter((x) => x.userId !== userId);
+      for (const row of db.data.referrals)
+        row.claimedBy = (row.claimedBy || []).filter((id) => id !== userId);
+      // Code Hub: own entries go, own reports come off other rows
+      // with counts kept honest. Purge remembers ids so the disk
+      // merge cannot resurrect them (B46).
+      if (db.purgeCodeHubEntries) db.purgeCodeHubEntries(userId);
+      else db.data.codeHubEntries = (db.data.codeHubEntries || [])
+        .filter((e) => e.submitterId !== userId);
+      for (const entry of db.data.codeHubEntries || []) {
+        const before = (entry.reports || []).length;
+        entry.reports = (entry.reports || []).filter((r) => r.reporterId !== userId);
+        if (entry.reports.length !== before) {
+          entry.reportCount = entry.reports.length;
+          entry.activeReportCount = entry.reports.filter((r) => r.active).length;
+          if (entry.status === 'reported' && entry.activeReportCount === 0) {
+            entry.status = 'visible'; entry.moderation = 'unreviewed';
+          }
+        }
+      }
+      const stores = privacyStores ? privacyStores() : {};
+      if (db.purgeChallengeEntries) db.purgeChallengeEntries(userId);
+      else db.data.challengeEntries = (db.data.challengeEntries || [])
+        .filter((x) => x.userId !== userId);
+      stores.loyalty?.eraseUser?.(userId);
+      stores.apiKeys?.eraseUser?.(userId);
+      stores.pushStore?.eraseUser?.(userId);
       if (db.purgeSupportThreads) db.purgeSupportThreads(userId);
       else db.data.supportThreads = (db.data.supportThreads || []).filter((t) => t.userId !== userId);
       db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);

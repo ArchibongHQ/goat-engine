@@ -526,19 +526,32 @@ export function createPayments({
     // event-id replay guard, redacted audit (no card or secret data
     // is ever stored from a webhook body).
     handleWebhook(rawBody, signature, { provider = 'paystack' } = {}) {
-      if (!['paystack', 'bachs'].includes(provider)) {
+      if (!['paystack', 'bachs', 'second-ngn'].includes(provider)) {
         return { ok: false, reason: 'unknown_provider', entitlementGranted: false };
       }
+      const raw = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
       // Each rail verifies with its own secret. A Paystack signature
       // must never satisfy the Bachs route, or the other way round.
-      const secret = provider === 'bachs' ? bachsWebhookSecret : webhookSecret;
-      if (!secret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
-      const raw = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
-      const algo = provider === 'bachs' ? 'sha256' : 'sha512';
-      const expected = createHmac(algo, secret).update(raw).digest('hex');
-      if (!constantTimeEqual(signature, expected)) {
-        audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(raw) });
-        return { ok: false, reason: 'bad_signature', entitlementGranted: false };
+      // The second naira rail (Flutterwave shape) sends a shared
+      // verif-hash header instead of a body HMAC, checked by the
+      // rail adapter in constant time. No adapter, no grant.
+      if (provider === 'second-ngn') {
+        if (typeof secondRail.verifyWebhookHash !== 'function') {
+          return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
+        }
+        if (!secondRail.verifyWebhookHash(signature)) {
+          audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(raw) });
+          return { ok: false, reason: 'bad_signature', entitlementGranted: false };
+        }
+      } else {
+        const secret = provider === 'bachs' ? bachsWebhookSecret : webhookSecret;
+        if (!secret) return { ok: false, reason: 'webhook_not_configured', entitlementGranted: false };
+        const algo = provider === 'bachs' ? 'sha256' : 'sha512';
+        const expected = createHmac(algo, secret).update(raw).digest('hex');
+        if (!constantTimeEqual(signature, expected)) {
+          audit(null, 'webhook.bad_signature', { provider, bodyHash: sha256(raw) });
+          return { ok: false, reason: 'bad_signature', entitlementGranted: false };
+        }
       }
       let event;
       try { event = JSON.parse(raw); } catch { return { ok: false, reason: 'invalid_json', entitlementGranted: false }; }
@@ -555,7 +568,8 @@ export function createPayments({
       if (seenEvents.has(`${provider}:${eventId}`)) return { ok: true, deduped: true, entitlementGranted: false };
       const type = event.event || event.type;
       const data = event.data || event;
-      const reference = data.reference;
+      // Flutterwave shape: tx_ref is our reference, amount is naira.
+      const reference = provider === 'second-ngn' ? data.tx_ref : data.reference;
       const checkout = checkouts.get(reference);
       if (!checkout) {
         mismatches.push({ reference: reference || null, reason: 'unknown_reference', atMs: now() });
@@ -574,21 +588,34 @@ export function createPayments({
         disputes.set(checkout.userId, (disputes.get(checkout.userId) || 0) + 1);
         return revokeForReference(reference, 'payment.disputed');
       }
-      if (type !== 'charge.success' || (data.status && data.status !== 'success')) {
+      const successType = provider === 'second-ngn' ? 'charge.completed' : 'charge.success';
+      const successStatus = provider === 'second-ngn' ? 'successful' : 'success';
+      if (type !== successType || (data.status && data.status !== successStatus)) {
         if (checkout.status === 'pending') checkout.status = 'failed';
         audit(checkout.userId, 'payment.failed', { reference, type });
         return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
       }
-      if (!Number.isInteger(data.amount) || data.amount <= 0) {
+      // Paystack and Bachs report integer kobo. Flutterwave reports
+      // naira, so convert and refuse anything that is not a whole
+      // kobo amount. Float money never grants.
+      let amountMinor = data.amount;
+      if (provider === 'second-ngn') {
+        amountMinor = typeof data.amount === 'number' ? Math.round(data.amount * 100) : NaN;
+        if (!Number.isFinite(data.amount) || Math.abs(data.amount * 100 - amountMinor) > 1e-6) amountMinor = NaN;
+      }
+      if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
         mismatches.push({ reference, reason: 'amount_not_integer_kobo', atMs: now() });
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
-      if (data.amount !== checkout.amountMinor && provider !== 'bachs') {
-        mismatches.push({ reference, reason: 'amount_mismatch', expectedMinor: checkout.amountMinor, gotMinor: data.amount, atMs: now() });
+      // Paystack must match to the kobo. Bachs and the second rail
+      // can underpay, so they top up cumulatively in settleSuccess
+      // and grant only when the full amount has arrived.
+      if (amountMinor !== checkout.amountMinor && provider === 'paystack') {
+        mismatches.push({ reference, reason: 'amount_mismatch', expectedMinor: checkout.amountMinor, gotMinor: amountMinor, atMs: now() });
         audit(checkout.userId, 'payment.amount_mismatch', { reference });
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
-      return settleSuccess(checkout, { amountMinor: data.amount, currency: data.currency || 'NGN', source: 'webhook' });
+      return settleSuccess(checkout, { amountMinor, currency: data.currency || 'NGN', source: 'webhook' });
     },
 
     // Q23: pending checkouts older than 10 minutes are verified with

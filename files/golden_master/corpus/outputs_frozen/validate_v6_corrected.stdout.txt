@@ -1,28 +1,39 @@
 R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123
 R31 top_10: 10 leg(s), priority classes {'0': 0, '1': 1, '2': 0, '3': 5, '4': 4}, resolved 5, unresolved 5, unknown country 1
 R31 top_40: 40 leg(s), priority classes {'0': 1, '1': 1, '2': 0, '3': 25, '4': 13}, resolved 15, unresolved 25, unknown country 4
-validate_board: 124 verdicts checked, 656 FAIL, 51 WARN
+validate_board: 124 verdicts checked, 657 FAIL, 62 WARN
   WARN R25 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R25 Turan Tovuz v FK Kapaz (sr:match:76420390): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 Turan Tovuz v FK Kapaz (sr:match:76420390): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R25 Germany v Norway (sr:match:73469160): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 Germany v Norway (sr:match:73469160): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R25 FC Bihor Oradea v ACS Champions FC Arges (sr:match:73932808): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 FC Bihor Oradea v ACS Champions FC Arges (sr:match:73932808): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R25 Hapoel Ironi Kiryat Shmona FC v Maccabi Tel Aviv FC (sr:match:72225448): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 Hapoel Ironi Kiryat Shmona FC v Maccabi Tel Aviv FC (sr:match:72225448): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R25 CR Belouizdad v AS Douanes Nouakchott (sr:match:77225118): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 CR Belouizdad v AS Douanes Nouakchott (sr:match:77225118): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R13 Almere City FC v VVSB Noordwijkerhout (sr:match:76341578): Win Either Half verdict lacks structured p_win_h1/p_win_h2
   WARN R25 Amsterdamsche FC v Vpv Purmersteijn (sr:match:76341594): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 Amsterdamsche FC v Vpv Purmersteijn (sr:match:76341594): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R13 NAC Breda v SC Genemuiden (sr:match:76341582): Win Either Half verdict lacks structured p_win_h1/p_win_h2
   WARN R25 South Africa v Ecuador (sr:match:76708016): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 South Africa v Ecuador (sr:match:76708016): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R24 South Africa v Ecuador (sr:match:76708016): missing bookAs fields (market_id='10', specifier=None, outcome='Home or Draw') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R24 Cdt Real Oruro v Academia del Balompie Boliviano (sr:match:75449122): missing bookAs fields (market_id='29', specifier=None, outcome='Yes') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R24 Manchester City U21 v GNK Dinamo Zagreb U21 (sr:match:73734952): missing bookAs fields (market_id='1', specifier=None, outcome='Home') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R25 FK Zeljeznicar Sarajevo v FK Sloga Doboj (sr:match:76161576): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 FK Zeljeznicar Sarajevo v FK Sloga Doboj (sr:match:76161576): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R24 FK Zeljeznicar Sarajevo v FK Sloga Doboj (sr:match:76161576): missing bookAs fields (market_id='10', specifier=None, outcome='Home or Draw') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R24 Bradford City FC v Milton Keynes Dons (sr:match:72341434): missing bookAs fields (market_id='51', specifier=None, outcome='Yes') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R24 Oldham Athletic v Bristol Rovers (sr:match:72342448): missing bookAs fields (market_id='11', specifier=None, outcome='Home') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R24 Warrington Town v Bury FC (sr:match:75603418): missing bookAs fields (market_id='29', specifier=None, outcome='Yes') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R25 Alvechurch v Hitchin Town (sr:match:77006592): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 Alvechurch v Hitchin Town (sr:match:77006592): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R24 Alvechurch v Hitchin Town (sr:match:77006592): missing bookAs fields (market_id='10', specifier=None, outcome='Home or Draw') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R25 Club Sando v Violette AC (sr:match:76244858): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  WARN R33 Club Sando v Violette AC (sr:match:76244858): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R31 top_10: league 'DFB Pokal' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   WARN R31 top_10: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   WARN R31 top_10: league '2. Division' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
@@ -636,6 +647,7 @@ validate_board: 124 verdicts checked, 656 FAIL, 51 WARN
   FAIL R22 FC Bihor Oradea v ACS Champions FC Arges (sr:match:73932808): combined_score 52.7 != recomputed 47.15
   FAIL R22 Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc (sr:match:73932810): combined_score 63.7 != recomputed 58.10
   FAIL R25 Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc (sr:match:73932810): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
+  FAIL R33 Fotbal Club FCSB v AFK Csikszereda Miercurea Ciuc (sr:match:73932810): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   FAIL R22 Hapoel Ironi Kiryat Shmona FC v Maccabi Tel Aviv FC (sr:match:72225448): combined_score 56.9 != recomputed 50.75
   FAIL R22 SD Huesca v Girona (sr:match:77107408): combined_score 67.4 != recomputed 65.25
   FAIL R21 Morocco v Venezuela (sr:match:76915646): no structured no_bet_reason_code (rule 21 requires one)

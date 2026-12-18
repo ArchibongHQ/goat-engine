@@ -367,8 +367,11 @@ class TestConfigAndCoverage(unittest.TestCase):
         self.assertEqual(cats["banker_treble"]["rank_key"],
                          "confidence")
         self.assertEqual(cats["long_100"]["rank_key"], "edge")
-        self.assertEqual(cfg["version"],
-                         "slips_config 3.0 (strategy slips, 17 Dec 2026)")
+        # Audit 18 Dec 2026: config 3.1 adds the section 5 slips.
+        self.assertEqual(
+            cfg["version"],
+            "slips_config 3.1 (strategy slips plus audit section 5 "
+            "slips, 18 Dec 2026)")
 
 
 @unittest.skipUnless(

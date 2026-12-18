@@ -489,8 +489,11 @@ def render_goal_verifier(v):
         au = gv["swap_target_audit"]
         audit_is_target = True
     if isinstance(au, dict):
-        audit_verdict = au.get("verdict")
-        audit_txt = str(audit_verdict) if audit_verdict else GV_NOT_AVAILABLE
+        _acc_audit, _accepted, _stale = _accepted_audit(v)
+        audit_txt = str(_accepted) if _accepted else GV_NOT_AVAILABLE
+        if _stale:
+            audit_txt += (" (stale: audit judged a different "
+                          "selection; label downgraded)")
         recomputed = (_gv_prob(au.get("recomputed_prob"))
                       if au.get("recomputed_prob") is not None
                       else GV_NOT_AVAILABLE)
@@ -2129,9 +2132,8 @@ def verifier_swaps_section(date):
         kinds[r.get("kind", "?")] = kinds.get(r.get("kind", "?"), 0) + 1
     head = (f"<h2 id=\"verifier-swaps\">Verifier swaps</h2>\n"
             f"<p class=\"sub\">Engine self-check (P1 rules + P2 independent re-derivation): "
-            f"result {esc(str(verdict.get('verdict', '?')))} — {n_legs} legs re-derived, "
-            f"{kinds.get('swap', 0)} swap(s), {kinds.get('correction', 0)} correction(s), "
-            f"{kinds.get('label', 0)} label(s). The engine never removes a leg: it swaps "
+            f"{esc(verifier_headline(verdict, kinds.get('swap', 0), kinds.get('correction', 0), kinds.get('label', 0)))} "
+            f"The engine never removes a leg: it swaps "
             f"a market, corrects numbers on the same market, or labels a leg.</p>\n")
     if not records:
         return head + ("<p class=\"sub\">No swaps, corrections or labels on this board — "
@@ -2200,7 +2202,8 @@ def _slip_code(codes, slip, display=None):
     return ""
 
 
-def slip_table(slips, codes, display=None, booked_names=None):
+def slip_table(slips, codes, display=None, booked_names=None,
+               verdicts=None):
     # D-21: when the caller does not pass the config display map
     # (e.g. a direct call), load it here so the achieved-name ->
     # config-display -> internal resolution still works. Fail open:
@@ -2212,6 +2215,8 @@ def slip_table(slips, codes, display=None, booked_names=None):
             display = {}
     rows = []
     codes_missing = codes is None
+    byid = {v.get("eventId"): v for v in verdicts or []
+            if isinstance(v, dict)}
     for i, s in enumerate(slips, 1):
         code = ""
         if codes:
@@ -2268,7 +2273,32 @@ def slip_table(slips, codes, display=None, booked_names=None):
             note += f"<br><span class='meta'>{esc(s['note'])}</span>"
         leg_list = ""
         if s["leg_summaries"]:
-            items = "".join(f"<li>{esc(x)}</li>" for x in s["leg_summaries"])
+            # B2: a family slip leg that differs from the board pick
+            # prints the board pick beside it on the slip card itself,
+            # not only on the fixture card.
+            items = ""
+            for leg, summary in zip(s.get("legs") or [],
+                                    s["leg_summaries"]):
+                v = byid.get((leg or {}).get("eventId")) \
+                    if isinstance(leg, dict) else None
+                suffix = ""
+                if v and v.get("verdict") == "SELECTION" and (
+                        leg.get("market"), leg.get("outcome"),
+                        leg.get("specifier")) != (
+                        v.get("market"), v.get("outcome"),
+                        v.get("specifier")):
+                    suffix = (
+                        f" Board pick: {v.get('market')} "
+                        f"{v.get('outcome')}"
+                        + (f" ({v.get('specifier')})"
+                           if v.get("specifier") else "")
+                        + f" @ {fmt_odds(v.get('odds'))}, different "
+                          "from this slip leg.")
+                items += f"<li>{esc(summary + suffix)}</li>"
+            if len(s["leg_summaries"]) > len(s.get("legs") or []):
+                items += "".join(
+                    f"<li>{esc(x)}</li>"
+                    for x in s["leg_summaries"][len(s.get("legs") or []):])
             leg_list = (f"<details><summary>Legs ({len(s['legs'])})</summary>"
                         f"<ol>{items}</ol></details>")
         # F-351: heading is the BOOKED (achieved-odds) name when
@@ -2293,7 +2323,512 @@ def slip_table(slips, codes, display=None, booked_names=None):
             + "".join(rows) + "</table>")
 
 
-def fixture_card(n, verdict, event, msport, story=None, enrich=None):
+# ------------------------------------------------- report honesty (A3 etc)
+# 18 Dec 2026 audit A3/A4/C1/C2/D4/D5: headlines, coverage, Notes and
+# pick cards must all read from the same pools and the same manifest.
+# Headlines come from the slip-eligible, non-thin, not-NOT_SUPPORTED
+# pool only. Value means EV (points per 100 staked), not edge.
+
+def _num_or_none(x):
+    return float(x) if isinstance(x, (int, float)) \
+        and not isinstance(x, bool) else None
+
+
+def _audit_bound(audit, v):
+    """Exact-key binding: stamped market/outcome/specifier/odds
+    must match the shipped selection. No stamp is unbound."""
+    if not isinstance(audit, dict) or not isinstance(v, dict):
+        return False
+    key = audit.get("evidence_key")
+    if not isinstance(key, dict):
+        if not audit.get("audited_market"):
+            return False
+        key = {"eventId": audit.get("audited_eventId"),
+               "market": audit.get("audited_market"),
+               "outcome": audit.get("audited_outcome"),
+               "specifier": audit.get("audited_specifier"),
+               "odds": audit.get("audited_odds")}
+    if not key.get("market") or not key.get("outcome") \
+            or _num_or_none(key.get("odds")) is None:
+        return False
+    if key.get("eventId") and key.get("eventId") != v.get("eventId"):
+        return False
+    return (str(key.get("market") or "").strip()
+            == str(v.get("market") or "").strip()
+            and str(key.get("outcome") or "").strip()
+            == str(v.get("outcome") or "").strip()
+            and str(key.get("specifier") or "").strip()
+            == str(v.get("specifier") or "").strip()
+            and _num_or_none(key.get("odds"))
+            == _num_or_none(v.get("odds")))
+
+
+def _accepted_audit(v):
+    """(audit, accepted label, stale) for the shipped selection.
+
+    The audit bound to the final pick judges it; a stale or
+    unbound SUPPORTED reads UNVERIFIABLE and never headlines or
+    counts as supported. NOT_SUPPORTED is kept."""
+    gv = v.get("goal_verifier") if isinstance(v, dict) else None
+    if not isinstance(gv, dict):
+        return None, None, False
+    audits = [gv.get(name) for name in
+              ("evidence_audit", "swap_target_audit")
+              if isinstance(gv.get(name), dict)]
+    if not audits:
+        return None, None, False
+    for audit in audits:
+        if _audit_bound(audit, v):
+            label = audit.get("verdict_before_downgrade") \
+                or audit.get("verdict")
+            return audit, str(label).upper() if label else None, False
+    preferred = gv.get("swap_target_audit") \
+        if gv.get("action") == "SWAP" else gv.get("evidence_audit")
+    audit = preferred if isinstance(preferred, dict) else audits[0]
+    original = str(audit.get("verdict_before_downgrade")
+                   or audit.get("verdict") or "").upper()
+    accepted = "NOT_SUPPORTED" if original == "NOT_SUPPORTED" \
+        else "UNVERIFIABLE"
+    return audit, accepted, True
+
+
+def _audit_verdict(v):
+    # A3 closeout: NOT_SUPPORTED can sit in the direct stamp or in
+    # engine_selfcheck, not only goal_verifier. Any location wins,
+    # fail closed, so a headline never crowns it.
+    labels = [str(v.get("evidence_verdict") or "").upper(),
+              str(v.get("evidence_audit_verdict") or "").upper()]
+    esc = v.get("engine_selfcheck") or {}
+    if isinstance(esc, dict):
+        labels.append(str((esc.get("evidence_audit") or {})
+                          .get("verdict") or "").upper())
+    if "NOT_SUPPORTED" in labels:
+        return "NOT_SUPPORTED"
+    _audit, accepted, _stale = _accepted_audit(v)
+    if accepted:
+        return accepted
+    return next((label for label in labels if label), None)
+
+
+def verifier_headline(result, swap_records=None,
+                      correction_records=None, label_records=None):
+    """One headline with proposed, shipped, reverted and labels.
+
+    Proposed swaps that were reverted never shipped, so they
+    cannot name the verdict: PASS_WITH_SWAPS with shipped 0
+    reads PASS_LABELLED (or PASS when nothing was labelled).
+    Counts come from verifier_counts, then summary, then the
+    swap log records, in that order."""
+    result = result if isinstance(result, dict) else {}
+    counts = result.get("verifier_counts") or {}
+    summary = result.get("summary") or {}
+    proposed = counts.get("swaps_proposed",
+                          summary.get("swaps_proposed",
+                                      summary.get("swaps",
+                                                  swap_records)))
+    reverted = counts.get(
+        "swaps_reverted",
+        summary.get("swaps_reverted",
+                    len(result.get("reverted_swaps") or [])))
+    shipped = counts.get("swaps_shipped",
+                         summary.get("swaps_shipped"))
+    if shipped is None and proposed is not None:
+        shipped = max(0, proposed - (reverted or 0))
+    corrections = counts.get("corrections",
+                             summary.get("corrections",
+                                         correction_records))
+    labels = counts.get("labels",
+                        summary.get("labels", label_records))
+    word = str(result.get("verdict") or "?")
+    if word == "PASS_WITH_SWAPS" and not shipped \
+            and not corrections:
+        word = "PASS_LABELLED" if labels else "PASS"
+    return ("Verifier: %s, swaps proposed %s, shipped %s, "
+            "reverted %s, corrections %s, labels %s, "
+            "%d legs re-derived."
+            % (word, proposed, shipped, reverted, corrections,
+               labels, len(result.get("legs") or [])))
+
+
+def _data_score(v):
+    for key in ("data_score_published", "story_data_100", "data_score"):
+        n = _num_or_none(v.get(key))
+        if n is not None:
+            return n
+    bd = v.get("score_breakdown")
+    return _num_or_none(bd.get("data")) if isinstance(bd, dict) else None
+
+
+def _is_thin(v):
+    if v.get("thin_data") or v.get("verdict_thin_data") \
+            or v.get("story_thin_data"):
+        return True
+    score = _data_score(v)
+    return score is not None and score < 40
+
+
+def _ev_pts(v):
+    """EV in points per 100 staked. Stamped ev_value first; else
+    win% x (odds - 1) - lose%, push refunded."""
+    ev = _num_or_none(v.get("ev_value"))
+    if ev is not None:
+        return ev
+    odds = _num_or_none(v.get("odds"))
+    win = _num_or_none(v.get("p_win_pct"))
+    if win is None:
+        win = _num_or_none(v.get("confidence"))
+    lose = _num_or_none(v.get("p_lose_pct"))
+    if odds is None or win is None:
+        return None
+    if lose is None:
+        push = _num_or_none(v.get("p_push_pct")) or 0.0
+        lose = max(0.0, 100.0 - win - push)
+    return win * (odds - 1.0) - lose
+
+
+def _lb_ev_pts(v):
+    """Lower-bound EV in points per 100 staked (lb_ev is a fraction:
+    lb_chance x odds - 1). The pessimistic twin of EV."""
+    lb = _num_or_none(v.get("lb_ev"))
+    return lb * 100.0 if lb is not None else None
+
+
+def _xg_missing(v):
+    kind = str(v.get("xg_kind") or "none").strip().lower()
+    source = str(v.get("xg_source") or "").strip().lower()
+    return kind not in ("real", "measured", "proxy", "proxy_shots",
+                        "shots-proxy", "mirrored", "copied") \
+        or source == "apwin"
+
+
+def headline_pool(verdicts):
+    """Selections fit to headline: slip-eligible (not explicitly
+    ineligible), non-thin, audit not NOT_SUPPORTED."""
+    return [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"
+            and v.get("slip_eligible") is not False
+            and not _is_thin(v)
+            and _audit_verdict(v) != "NOT_SUPPORTED"]
+
+
+def headline_picks(verdicts):
+    sels = [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
+    pool = headline_pool(sels)
+    by_conf = sorted(pool, key=lambda v: (
+        -(_num_or_none(v.get("confidence")) or 0),
+        -(_num_or_none(v.get("combined_score")) or 0),
+        str(v.get("kickoff_wat") or "")))
+    by_edge = sorted(pool, key=lambda v: (
+        -(_num_or_none(v.get("value_edge")) or 0),
+        -(_ev_pts(v) or 0)))
+    with_ev = [v for v in pool if _ev_pts(v) is not None]
+    return {
+        "pool": pool,
+        "strongest": by_conf[:5],
+        "top10": by_edge[:10],
+        "best_value": max(with_ev, key=_ev_pts) if with_ev else None,
+        "excluded": {
+            "thin": sum(1 for v in sels if _is_thin(v)),
+            "not_supported": sum(
+                1 for v in sels if _audit_verdict(v) == "NOT_SUPPORTED"),
+            "slip_ineligible": sum(
+                1 for v in sels if v.get("slip_eligible") is False),
+        },
+    }
+
+
+def _pick_row(i, v):
+    ev, lb = _ev_pts(v), _lb_ev_pts(v)
+    return (f"<tr><td>{i}. {esc(v.get('home'))} v {esc(v.get('away'))}</td>"
+            f"<td>{esc(v.get('market'))} {esc(v.get('outcome'))}</td>"
+            f"<td class='num'>{fmt_odds(v.get('odds'))}</td>"
+            f"<td class='num'>{v.get('confidence')}%</td>"
+            f"<td class='num'>{fmt_edge(v.get('value_edge'))}</td>"
+            f"<td class='num'>{fmt_edge(ev)}</td>"
+            f"<td class='num'>{fmt_edge(lb)}</td></tr>")
+
+
+def dashboard_honesty_html(verdicts):
+    """EV headline, edge-vs-EV line, Strongest 5, Best value, Top 10.
+    All from headline_pool, so the header cannot crown a pick the
+    slips exclude."""
+    sels = [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
+    h = headline_picks(sels)
+    ev_pos = sum(1 for v in sels if (_ev_pts(v) or 0) > 0)
+    edge_pos = sum(1 for v in sels
+                   if (_num_or_none(v.get("value_edge")) or 0) > 0)
+    both = sum(1 for v in sels if (_ev_pts(v) or 0) > 0
+               and (_num_or_none(v.get("value_edge")) or 0) > 0)
+    ex = h["excluded"]
+    parts = [
+        f"<p><b>EV-positive picks: {ev_pos} of {len(sels)}</b> "
+        f"selections. Positive value edge: {edge_pos} of {len(sels)}; "
+        f"only {both} of those are also EV-positive. Edge is the gap "
+        f"to the de-vigged fair price; EV is what the price pays. "
+        f"A positive edge with negative EV still loses on average: "
+        f"edge is not profit.</p>",
+        f"<p class='meta'>Headlines below use the slip-eligible, "
+        f"non-thin pool ({len(h['pool'])} of {len(sels)} selections; "
+        f"excluded from headlines: {ex['thin']} thin, "
+        f"{ex['not_supported']} audit NOT_SUPPORTED, "
+        f"{ex['slip_ineligible']} slip-ineligible). Thin picks are "
+        f"speculative, not suitable for slips.</p>",
+        "<p class='meta'>Headline pool: "
+        + esc(", ".join("%s v %s" % (v.get("home"), v.get("away"))
+                        for v in h["pool"]) or "none")
+        + ".</p>",
+    ]
+    bv = h["best_value"]
+    if bv is not None:
+        parts.append(
+            f"<p><b>Best value (by EV):</b> {esc(bv.get('home'))} v "
+            f"{esc(bv.get('away'))}, {esc(bv.get('market'))} "
+            f"{esc(bv.get('outcome'))} @ {fmt_odds(bv.get('odds'))}, "
+            f"confidence {bv.get('confidence')}%, edge "
+            f"{fmt_edge(bv.get('value_edge'))}, EV "
+            f"{fmt_edge(_ev_pts(bv))} points per 100 staked, "
+            f"lower-bound EV {fmt_edge(_lb_ev_pts(bv))}.</p>")
+    else:
+        parts.append("<p><b>Best value:</b> none (no EV recorded on "
+                     "the headline pool).</p>")
+    head = ("<table><tr><th>Fixture</th><th>Market</th><th>Odds</th>"
+            "<th>Conf.</th><th>Edge</th><th>EV</th>"
+            "<th>Lower-bound EV</th></tr>")
+    s5 = h["strongest"]
+    if s5:
+        combined = math.prod(float(v["odds"]) for v in s5
+                             if _num_or_none(v.get("odds")))
+        hit = math.prod(float(v["confidence"]) / 100 for v in s5
+                        if _num_or_none(v.get("confidence")) is not None)
+        parts.append(
+            f"<p><b>Strongest 5</b> (headline pool, by confidence; "
+            f"combined odds {fmt_combined(combined)}, est. hit rate "
+            f"{fmt_hitrate(hit)}):</p>" + head
+            + "".join(_pick_row(i, v) for i, v in enumerate(s5, 1))
+            + "</table>")
+    if h["top10"]:
+        parts.append(
+            "<p><b>Top 10</b> (headline pool, by value edge; EV and "
+            "lower-bound EV beside it, so a high edge at a short "
+            "price cannot hide a negative EV):</p>" + head
+            + "".join(_pick_row(i, v)
+                      for i, v in enumerate(h["top10"], 1))
+            + "</table>")
+    return "\n".join(parts)
+
+
+def coverage_manifest(coverage, census, verdicts):
+    """One coverage manifest for dashboard, fixture header and Notes.
+    Every share carries its denominator."""
+    cov = coverage or {}
+    fixtures = cov.get("events_after_filters") or len(verdicts or [])
+    m = {"fixtures": fixtures,
+         "leagues_total": cov.get("leagues_total"),
+         "per_source_failures": cov.get("per_source_failures") or {}}
+    for key in ("odds_present_share", "stats_present_share", "xg_share",
+                "weather_share", "elo_share"):
+        m[key] = _num_or_none(cov.get(key))
+    if isinstance(census, dict) and census.get("markets_offered"):
+        m["markets_scored"] = census.get("markets_scored")
+        m["markets_offered"] = census.get("markets_offered")
+        m["scored_share"] = _num_or_none(census.get("scored_share"))
+        if m["scored_share"] is None and m["markets_scored"] is not None:
+            m["scored_share"] = m["markets_scored"] / m["markets_offered"]
+        m["scored_floor"] = _num_or_none(census.get("floor"))
+    return m
+
+
+def _share_text(share, fixtures):
+    if share is None:
+        return "not recorded"
+    return f"{share * 100:.1f}% of {fixtures} fixtures"
+
+
+def coverage_manifest_text(m):
+    parts = []
+    if m.get("markets_offered"):
+        floor = m.get("scored_floor")
+        parts.append(
+            f"Markets scored {m['markets_scored']:,} of "
+            f"{m['markets_offered']:,} markets offered "
+            f"(markets scored / markets offered = "
+            f"{m['scored_share'] * 100:.1f}%"
+            + (f", floor {floor * 100:.0f}%" if floor else "")
+            + ")")
+    else:
+        parts.append("Markets scored: census unavailable, share not "
+                     "printed rather than guessed")
+    parts.append("odds + market inventory "
+                 + _share_text(m.get("odds_present_share"),
+                               m["fixtures"]))
+    parts.append("stats " + _share_text(m.get("stats_present_share"),
+                                        m["fixtures"]))
+    parts.append("xG " + _share_text(m.get("xg_share"), m["fixtures"]))
+    parts.append("weather " + _share_text(m.get("weather_share"),
+                                          m["fixtures"]))
+    parts.append("Elo " + _share_text(m.get("elo_share"), m["fixtures"]))
+    if m.get("leagues_total"):
+        parts.append(f"{m['leagues_total']} leagues")
+    fails = m.get("per_source_failures") or {}
+    parts.append("source failures " + (", ".join(
+        f"{k}: {n}" for k, n in sorted(fails.items()))
+        if isinstance(fails, dict) and fails else "none recorded"))
+    return "; ".join(parts) + "."
+
+
+def notes_html(manifest, verdicts, notes=None):
+    """Notes generated from the same manifest as the dashboard, with
+    the formulas the numbers actually use."""
+    sels = [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
+    no_bets = [v for v in verdicts or []
+               if isinstance(v, dict) and v.get("verdict") != "SELECTION"]
+    reasons = Counter(str(v.get("no_bet_reason_code") or "unrecorded")
+                      for v in no_bets)
+    below = sum(1 for v in sels
+                if _num_or_none(v.get("confidence")) is not None
+                and _num_or_none(v.get("implied_prob")) is not None
+                and v["confidence"] < v["implied_prob"])
+    goals_only = sum(1 for v in sels if _xg_missing(v))
+    lb = [_lb_ev_pts(v) for v in sels if _lb_ev_pts(v) is not None]
+    lb_neg = sum(1 for x in lb if x < 0)
+    lb_agree = sum(1 for v in sels if v.get("lb_agrees_with_pick"))
+    parts = [
+        f"<p><b>Coverage (one manifest, same numbers as the "
+        f"dashboard).</b> {esc(coverage_manifest_text(manifest))}</p>",
+        f"<p><b>xG basis.</b> goals-only on {goals_only} of "
+        f"{len(sels)} selections (no engine xG input; each such pick "
+        f"card carries a goals-only badge). A goals-only probability "
+        f"is built from goals and form, not expected goals, so read "
+        f"its edge with that limit.</p>",
+        "<p><b>Method, formulas as printed.</b> Value edge (points) "
+        "= confidence minus the de-vigged fair implied probability "
+        "printed on the card (the bookmaker margin removed; it is "
+        "not 100 / odds). EV (points per 100 staked) = win% x "
+        "(odds - 1) - lose%, with any push refunded; EV is the "
+        "number that decides profit at the printed price, so a "
+        "positive edge can still carry a negative EV once the "
+        "margin is paid. Lower-bound EV is the same EV recomputed "
+        "at a pessimistic lower-bound chance (lb_chance x odds - 1, "
+        "in points per 100 staked) and is printed beside EV on "
+        "every pick card: it answers how bad the pick looks if the "
+        "true chance sits at the low end of its range. The shipped "
+        "pick is ranked on the headline chance and story fit, not "
+        "on lower-bound EV, which is why the two can disagree"
+        + (f" (lower-bound EV negative on {lb_neg} of {len(lb)} "
+           f"selections; the lower-bound-best market matches the "
+           f"shipped pick on {lb_agree} selections)" if lb else "")
+        + ".</p>",
+        f"<p><b>No-bet rule, as shipped.</b> Confidence below the "
+        f"de-vigged fair implied probability is not by itself a "
+        f"no-bet rule on this board: {below} of {len(sels)} shipped "
+        f"selections sit below it and are labelled by their edge "
+        f"and EV. No bet rows carry their recorded reason "
+        f"({esc(', '.join(f'{k}: {n}' for k, n in sorted(reasons.items())) or 'none')}); "
+        f"a fixture with no priceable market, no usable data, a "
+        f"kicked-off start or a thin non-senior profile gets no "
+        f"bet. Simulated (SRL) fixtures are excluded from the "
+        f"sweep. Anything not acquired is marked Not publicly "
+        f"available; nothing was invented to fill a gap.</p>",
+    ]
+    if notes:
+        parts.append("<p><b>Analysis notes.</b> "
+                     + " ".join(esc(n) for n in notes) + "</p>")
+    return "\n".join(parts)
+
+
+def slip_membership(slips):
+    """eventId -> [{slip, market, outcome, specifier, odds}] from the
+    slips as built/booked, so a card can name its slips and show any
+    slip leg that differs from the board pick."""
+    out = {}
+    for slip in slips or []:
+        if not isinstance(slip, dict):
+            continue
+        for leg in slip.get("legs") or []:
+            if isinstance(leg, dict) and leg.get("eventId"):
+                out.setdefault(leg["eventId"], []).append({
+                    "slip": slip.get("name") or slip.get("category"),
+                    "market": leg.get("market"),
+                    "outcome": leg.get("outcome"),
+                    "specifier": leg.get("specifier"),
+                    "odds": leg.get("odds")})
+    return out
+
+
+def _membership_html(v, membership):
+    legs = (membership or {}).get(v.get("eventId")) or []
+    if v.get("verdict") != "SELECTION":
+        return ""
+    if not legs:
+        return ("<p class='meta'>In slips: none. This pick is on no "
+                "slip on this board.</p>")
+    names = ", ".join(str(l["slip"]) for l in legs)
+    parts = [f"<p class='meta'>In slips: {esc(names)}.</p>"]
+    for leg in legs:
+        if (leg.get("market"), leg.get("outcome"),
+                leg.get("specifier")) != (v.get("market"),
+                                          v.get("outcome"),
+                                          v.get("specifier")):
+            parts.append(
+                f"<p class='meta'>Board pick: {esc(v.get('market'))} "
+                f"{esc(v.get('outcome'))}"
+                + (f" ({esc(v.get('specifier'))})"
+                   if v.get("specifier") else "")
+                + f" @ {fmt_odds(v.get('odds'))}. Slip leg in "
+                f"{esc(leg['slip'])}: {esc(leg.get('market'))} "
+                f"{esc(leg.get('outcome'))}"
+                + (f" ({esc(leg.get('specifier'))})"
+                   if leg.get("specifier") else "")
+                + f" @ {fmt_odds(leg.get('odds'))}, different from "
+                f"the board pick.</p>")
+    return "".join(parts)
+
+
+def _parse_ts(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def odds_age_line(verdicts, events=None, now=None):
+    """Odds age at report build, from the oldest recorded retrieval.
+    Stale past 4h (board_honesty tolerance). Booking re-reads live
+    odds, so a stale board price is a disclosure, not a booked price."""
+    stamps = [t for t in (_parse_ts(v.get("odds_retrieved_at"))
+                          for v in verdicts or []
+                          if isinstance(v, dict)) if t]
+    if not stamps:
+        stamps = [t for t in (_parse_ts((e.get("odds") or {})
+                                        .get("retrieved_at"))
+                              for e in events or []
+                              if isinstance(e, dict)) if t]
+    if not stamps:
+        return ("Odds age: retrieval time not recorded for this "
+                "board, so no age is claimed. Booking re-reads "
+                "live odds.")
+    now = now or datetime.now(timezone.utc)
+    oldest, newest = min(stamps), max(stamps)
+    minutes = int(round((now - oldest).total_seconds() / 60))
+    hours, mins = divmod(abs(minutes), 60)
+    age = f"{hours}h {mins:02d}m" if hours else f"{mins}m"
+    stale = minutes > 240
+    return (f"Odds retrieved {oldest.strftime('%H:%M')} to "
+            f"{newest.strftime('%H:%M')} UTC; oldest price is {age} "
+            f"old at report build"
+            + (" (stale, past the 4h disclosure line)" if stale else "")
+            + ". Prices move after retrieval; booking re-reads "
+              "live odds and books at the live price.")
+
+
+def fixture_card(n, verdict, event, msport, story=None, enrich=None,
+                 membership=None):
     v = verdict
     hour = kickoff_hour(v)
     badge = "pick" if v["verdict"] == "SELECTION" else "nobet"
@@ -2306,6 +2841,9 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
         flags.append("<span class='badge flag'>Kicked off before delivery — record only, not in any slip</span>")
     if SRL_MARKER in (v.get("home") or "") or SRL_MARKER in (v.get("away") or ""):
         flags.append("<span class='badge reject'>Simulated fixture (SRL) — no bet</span>")
+    if v["verdict"] == "SELECTION" and _is_thin(v):
+        flags.append("<span class='badge flag'>thin data: speculative, "
+                     "not suitable for slips</span>")
     if v.get("flag_for_oddsportal"):
         flags.append("<span class='badge flag'>Flagged for odds comparison (|edge| &gt; 10)</span>")
     flag_html = " ".join(flags)
@@ -2331,9 +2869,12 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
         body = (f"<p class='market-line'>Selection: <b>{market_line}</b> @ "
                 f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> "
                 f"({esc(push_split_text(v))}) · "
-                f"Implied {v['implied_prob']:.1f}% · Value edge "
-                f"<span class='{edge_cls}'>{fmt_edge(v['value_edge'])}</span> "
-                f"({esc(v.get('edge_basis', 'implied'))})</p>")
+                f"Implied (de-vigged fair) {v['implied_prob']:.1f}% · "
+                f"Value edge <span class='{edge_cls}'>"
+                f"{fmt_edge(v['value_edge'])}</span> · "
+                f"EV {fmt_edge(_ev_pts(v))} points per 100 staked · "
+                f"lower-bound EV {fmt_edge(_lb_ev_pts(v))} "
+                f"(pessimistic chance; see Notes)</p>")
     # D-18 (10 Dec 2026): a Both Halves pick prints its measured rate
     # with its sample sizes — the rate is the pick's evidence, counted
     # from half-time scores, never a Poisson total. When the rate is
@@ -2363,8 +2904,11 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None):
                 if _kind == "real" else
                 "xG fallback: no engine xG input "
                 "(Not publicly available)")
+        if _xg_missing(v) and "goals-only" not in _xg_label:
+            _xg_label = "goals-only: " + _xg_label
         body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
+        body += _membership_html(v, membership)
     body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
     body += render_story_line(story)
     body += render_two_picks(v)
@@ -2718,12 +3262,10 @@ def evidence_direction_monitor_line(verdicts):
     for v in sels:
         # Finding 4: malformed audit/family shapes read as missing,
         # never crash the board face.
-        gv = v.get("goal_verifier")
-        audit = gv.get("evidence_audit") if isinstance(gv, dict) \
-            else None
-        if isinstance(audit, dict) and audit.get("verdict"):
+        _audit, _accepted, _stale = _accepted_audit(v)
+        if _accepted:
             audited += 1
-            if audit.get("verdict") == "SUPPORTED":
+            if _accepted == "SUPPORTED":
                 supported += 1
         fam_raw = v.get("market_family") or v.get("family")
         fam = fam_raw.strip().lower().replace(" ", "_") \
@@ -3962,7 +4504,6 @@ def main(argv=None):
 
     # Dashboard numbers
     bookable = [v for v in verdicts_sorted if v["verdict"] == "SELECTION"]
-    pos_edge = [v for v in bookable if float(v.get("value_edge") or 0) > 0]
     # Mean confidence is a selections statistic: no-bet verdicts carry
     # confidence=None (nothing was priced) and must neither drag the mean
     # toward 0 nor crash the build. Only selections with a recorded
@@ -3970,40 +4511,11 @@ def main(argv=None):
     confs = [v["confidence"] for v in bookable
              if isinstance(v.get("confidence"), (int, float))]
     mean_conf = sum(confs) / len(confs) if confs else 0.0
-    # Best value is a selection by definition: a no-bet's value_edge is None
-    # (key 0), so including no-bets could crown a fixture with no price and
-    # crash the dashboard line on float(None).
-    best_value = (max(bookable, key=lambda v: float(v.get("value_edge") or 0))
-                  if bookable else None)
-    _dash_key = (slip_builder.load_config(_slips_config())
-                 .get("global", {}).get("dashboard", {})
-                 .get("strongest_table_board_key"))
-    # NE14 fail-safe (ported from NE14's build_report.py): the regen
-    # driver writes the pool lists into the regen verdicts file after
-    # the verifier step, so _dash_key normally resolves. If it does not
-    # (the engine did not write pool lists), fall back to the top 5
-    # SELECTION verdicts by combined score rather than crashing the
-    # report on a missing key. The fallback is pre-verifier ranking and
-    # is labelled as such in the Strongest 5 heading below (s5_fallback).
-    if _dash_key and _dash_key in verdicts_data:
-        strongest = [byid[e] for e in verdicts_data[_dash_key] if e in byid]
-        s5_fallback = False
-    else:
-        strongest = sorted(
-            bookable,
-            key=lambda v: (-(v.get("combined_score") or 0),
-                           -(v.get("raw_prob") or 0),
-                           v["kickoff_wat"]))[:5]
-        s5_fallback = True
-
-    s5_rows = "".join(
-        f"<tr><td>{i}. {esc(v['home'])} v {esc(v['away'])}</td><td>{esc(v['market'])} {esc(v['outcome'])}</td>"
-        f"<td class='num'>{fmt_odds(v['odds'])}</td><td class='num'>{v['confidence']}%</td>"
-        f"<td class='num'><span class='{'pos' if float(v.get('value_edge') or 0) >= 0 else 'neg'}'>"
-        f"{fmt_edge(v['value_edge'])}</span></td></tr>"
-        for i, v in enumerate(strongest, 1))
-    s5_combined = math.prod(float(v["odds"]) for v in strongest)
-    s5_hit = math.prod(float(v["confidence"]) / 100 for v in strongest)
+    # A3/C2: headlines from the slip-eligible, non-thin,
+    # not-NOT_SUPPORTED pool; value means EV. See dashboard_honesty_html.
+    ev_pos = [v for v in bookable if (_ev_pts(v) or 0) > 0]
+    dashboard_html = dashboard_honesty_html(verdicts_sorted)
+    membership = slip_membership(slips)
 
     # Group fixtures by time block
     blocks = {}
@@ -4023,18 +4535,9 @@ def main(argv=None):
             fixture_html.append(fixture_card(
                 n, v, event, msport.get(v["eventId"]),
                 story=story_by_id.get(v["eventId"]),
-                enrich=(enrichment or {}).get(v["eventId"])))
+                enrich=(enrichment or {}).get(v["eventId"]),
+                membership=membership))
 
-    ndnb = sum(1 for v in verdicts if v["verdict"] == "SELECTION"
-                and v["market"] in ("Draw No Bet", "Handicap"))
-    cov = coverage
-    cov_line = (f"Odds + market inventory {cov.get('odds_present_share', 1) * 100:.0f}% · "
-                f"Stats {cov.get('stats_present_share', 1) * 100:.0f}% · "
-                f"xG {cov.get('xg_share', 0) * 100:.1f}% · Weather {cov.get('weather_share', 0) * 100:.1f}% · "
-                f"Elo {cov.get('elo_share', 0) * 100:.1f}% · {cov.get('leagues_total', '?')} leagues · "
-                f"{cov.get('per_source_failures', {})} source failures")
-    cov_line += (" \u00b7 Corners (both teams \u22655) 32/48 \u00b7 "
-                 "Goal-timing halves 145/180")  # enrichment v2 (coverage_v2.json)
     notes = verdicts_data.get("notes") or []
     run_date_str = verdicts_data.get("date", "2026-12-01")
     verifier_swaps_html = verifier_swaps_section(run_date_str)
@@ -4043,10 +4546,9 @@ def main(argv=None):
         _vk = {}
         for _r in ((load("verifier_swaps_%s.json" % run_date_str, None) or {}).get("records") or []):
             _vk[_r.get("kind", "?")] = _vk.get(_r.get("kind", "?"), 0) + 1
-        verifier_line = (f"<p><b>Verifier:</b> {esc(str(vdata.get('verdict', '?')))} — "
-                         f"{len(vdata.get('legs') or [])} legs re-derived, "
-                         f"{_vk.get('swap', 0)} swap(s), {_vk.get('correction', 0)} correction(s), "
-                         f"{_vk.get('label', 0)} label(s).</p>")
+        verifier_line = ("<p><b>%s</b></p>" % esc(verifier_headline(
+            vdata, _vk.get("swap", 0), _vk.get("correction", 0),
+            _vk.get("label", 0))))
     else:
         verifier_line = "<p><b>Verifier:</b> not run for this board.</p>"
     checklist_html = checklist_section()
@@ -4073,20 +4575,13 @@ def main(argv=None):
         revised_banner = _rb.revised_banner_html(
             report_date_long, _revised_pairs)
         revised_title = "REVISED / FRESH — "
-    if best_value is not None:
-        best_value_line = (f"<p><b>Best value:</b> {esc(best_value['home'])} v {esc(best_value['away'])} — "
-                           f"{esc(best_value['market'])} {esc(best_value['outcome'])} @ "
-                           f"{fmt_odds(best_value['odds'])}, confidence {best_value['confidence']}%, "
-                           f"edge <span class=\"pos\">+{float(best_value['value_edge']):.1f}</span>.</p>")
-    else:
-        best_value_line = "<p><b>Best value:</b> — (no selections on this board).</p>"
-
     # D-20 (10 Dec 2026): scored-share census in the board header.
     # Fail-open: a census that cannot be computed is printed as
     # unavailable, never a guessed zero, and never blocks the board.
     # The census is written to scored_share.json for the checklist.
     _ss_stat = ""
     _ss_note = ""
+    _ss_census = None
     try:
         import scored_share
         _ss_census = scored_share.compute_scored_share(
@@ -4130,6 +4625,12 @@ def main(argv=None):
     information_html = _information_test_html(BASE)
     ad_html = ad_wiring_section(verdicts_sorted, slips, events,
                                 coverage=coverage)
+    # A4/D4: one coverage manifest for dashboard, fixture header
+    # and Notes; Notes generated from it, never hand-quoted shares.
+    manifest = coverage_manifest(coverage, _ss_census, verdicts_sorted)
+    cov_line = coverage_manifest_text(manifest)
+    notes_section = notes_html(manifest, verdicts_sorted, notes=notes)
+    odds_line = odds_age_line(verdicts_sorted, events)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -4145,8 +4646,8 @@ def main(argv=None):
 <h1>GOAT AI</h1>
 {revised_banner}
 <p class="sub">Game Outcome AI Technologies — Daily report — {report_date_long}</p>
-<p class="sub">GOAT AI (Game Outcome AI Technologies), run 2. {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
-calibrated engine (true implied probability, half-level Both Halves data, combined-score ranking).
+<p class="sub">GOAT AI (Game Outcome AI Technologies), {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
+calibrated engine (de-vigged fair implied probability, half-level Both Halves data, combined-score ranking).
 Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}
 {calibration_html}
@@ -4157,21 +4658,17 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 <div class="stat"><b>{len(bookable)}</b>Selections</div>
 <div class="stat"><b>{tally.get('NO_BET', 0)}</b>No bets</div>
 <div class="stat"><b>{mean_conf:.1f}%</b>Mean confidence</div>
-<div class="stat"><b>{len(pos_edge)}</b>Positive value edge</div>
+<div class="stat"><b>{len(ev_pos)} of {len(bookable)}</b>EV-positive picks</div>
 {_ss_stat}
 </div>
-{best_value_line}
+{dashboard_html}
+<p>{esc(odds_line)}</p>
+<p><b>Coverage.</b> {esc(cov_line)}</p>
 {verifier_line}
 {_ss_note}
-<p><b>Strongest 5</b> (by confidence; combined odds {fmt_combined(s5_combined)}, est. hit rate "
-{fmt_hitrate(s5_hit)}):{' <i>Fallback ranking: pool lists absent — top 5 selections by combined score (pre-verifier ranking).</i>' if s5_fallback else ''}</p>
-<table><tr><th>Fixture</th><th>Market</th><th>Odds</th><th>Conf.</th><th>Edge</th></tr>{s5_rows}</table>
-<p class="meta">Three of the confidence top 10 carry a negative value edge (CR Belouizdad −1.2,
-Hull City U21 −0.6, Bul FC −4.7). The Top 10 singles slip is therefore ranked by value edge for
-staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="codes">Slip codes — SportyBet</h2>
-{slip_table(slips, codes, display, booked_names=booked_names)}
+{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted)}
 {ad_html}
 
 {market_diversity_section(verdicts, events)}
@@ -4188,30 +4685,7 @@ staking; the Strongest 5 and the treble are ranked by confidence.</p>
 
 <h2 id="notes">Notes, data quality and sources</h2>
 <footer>
-<p><b>Coverage.</b> {esc(cov_line)}. One gismo failure: event 77286138 has a non-numeric season id,
-so its season-level queries were skipped (match_info itself is present).</p>
-<p><b>Sources used.</b> Bookie Nigeria (fixtures, odds, market inventory), Sportradar gismo
-(stats, tables, form, H2H, goals, over/under, injuries), FotMob (xG, 26.7% of fixtures),
-Open-Meteo (weather, 58.9%), beyondELO (ratings, 28.9%), FootyMetrics (league rates, 13 of 55
-leagues), Sportradar gismo match_statistics + stats_match_timeline (last-5 corner/card/shot/foul/offside rates, goal timing), MSport Nigeria API (odds comparison on new/changed picks vs v1).</p>
-<p><b>What was not available, and why.</b> xG outside the leagues FotMob covers; Elo for teams
-beyondELO does not list; PPDA, field tilt, progressive passes/carries and set-piece xG (no free source covers
-them for these leagues); injuries and suspensions in lower leagues (no systematic free source); referee identity/averages (no source returned data in this run); pitch dimensions. Anything not acquired is marked
-them for these leagues); injuries and suspensions in lower leagues (no systematic free source);
-referee appointments outside the Premier League; pitch dimensions. Anything not acquired is marked
-“Not publicly available” in the raw-data dropdowns — nothing was invented to fill a gap.</p>
-<p><b>Worst-coverage leagues</b> (odds + stats only, no enrichment): Bangalore Super Division,
-CONCACAF Championship Women, Central League Cup, DBU Pokalen, Division Profesional.</p>
-<p><b>Analysis notes.</b> {' '.join(esc(n) for n in notes)}</p>
-<p><b>In play at build time.</b> Arnett Gardens v Chapelton Maroons kicked off at 02:00 WAT, before
-this report was built — its selection is recorded for the record only and it is in no slip. No other
-fixture had kicked off at build time.</p>
-<p><b>Method.</b> Value edge = confidence minus true implied probability (100 ÷ odds), except the
-{ndnb} DNB/handicap verdicts, which use expected value with the draw refund. A fixture gets no bet only
-when confidence sits at least 5 points below implied probability, the market does not exist, or
-there is no usable data. Both Halves Under 1.5 — No wins when at least one half has 2 or more goals; its rate is measured from counted half-time scores (the share of each team's past matches in which at least one half had 2 or more goals), printed with its sample size, and when no half-time rate exists the market is not offered (Not publicly available). Head-to-head needs a
-minimum 5 meetings; small samples are shrunk toward the league mean. Simulated (SRL) fixtures are
-excluded from the sweep.</p>
+{notes_section}
 </footer>
 
 {verifier_swaps_html}

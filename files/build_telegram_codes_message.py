@@ -66,8 +66,13 @@ LOTTERY_HIT_RATE = 0.01
 # from the run folder's own slips.json + codes.json (see the order
 # block there). Overnight is last: slips.json lists it first, but the
 # delivered 4 Dec message prints it last.
+# Absent canonical names print as no qualifying selections, so this
+# fallback order stays short: newer categories (EV+ Six, Verified
+# Three, Plus-Line Away Five, 3.0 Odds Enhanced) print from the run
+# folder slips file order when present, never as absent lines that
+# push old boards past the 4096 UTF-16 send limit.
 CATEGORY_ORDER = [
-    "Steady 2", "Steady 5", "Bold 10", "Bold 20",
+    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
     "Long 50", "Long 100+", "Goal Rush", "Corners 10",
     "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
@@ -81,6 +86,7 @@ CATEGORY_ORDER = [
 # map is explicit. Unknown names still fall back to _norm_key().
 BOOKING_KEYS = {
     "3 odds": "three_odds",
+    "3.0 Odds Enhanced": "three_odds_enhanced",
     "Goal Rush": "goal_rush",
     "100 odds": "hundred_odds",
     "1000 odds": "thousand_odds",
@@ -154,26 +160,90 @@ def verdicts_list(raw):
     raise ValueError("verdicts file has no verdict list")
 
 
+def _audit_not_supported(v):
+    """NOT_SUPPORTED in any label location wins, fail closed."""
+    labels = [str(v.get("evidence_verdict") or "").upper(),
+              str(v.get("evidence_audit_verdict") or "").upper()]
+    esc = v.get("engine_selfcheck") or {}
+    if isinstance(esc, dict):
+        labels.append(str((esc.get("evidence_audit") or {})
+                          .get("verdict") or "").upper())
+    gv = v.get("goal_verifier") or {}
+    if isinstance(gv, dict):
+        for name in ("evidence_audit", "swap_target_audit"):
+            audit = gv.get(name) or {}
+            if isinstance(audit, dict):
+                labels.append(str(audit.get("verdict_before_downgrade")
+                                  or audit.get("verdict") or "").upper())
+    return "NOT_SUPPORTED" in labels
+
+
+def _is_thin(v):
+    if v.get("thin_data") or v.get("verdict_thin_data") \
+            or v.get("story_thin_data"):
+        return True
+    for key in ("data_score_published", "story_data_100", "data_score"):
+        score = v.get(key)
+        if isinstance(score, (int, float)) \
+                and not isinstance(score, bool):
+            return score < 40
+    return False
+
+
+def headline_pool(verdicts):
+    """Selections fit to headline: slip-eligible, non-thin, audit not
+    NOT_SUPPORTED, never Under-direction. A3 closeout 18 Dec 2026:
+    the fallback ranking must draw from this pool only, so a thin or
+    NOT_SUPPORTED pick can never headline unlabelled."""
+    return [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"
+            and v.get("slip_eligible") is not False
+            and not _is_thin(v)
+            and not _audit_not_supported(v)
+            and not is_under_direction(v)]
+
+
+def headline_pool_line(verdicts):
+    sels = [v for v in verdicts or []
+            if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
+    pool = headline_pool(sels)
+    # Cap printed names: the full pool list pushed the codes message
+    # past the 4096 UTF-16 send limit on real boards. Counts stay
+    # exact and the report carries the full pool list.
+    names = ", ".join("%s v %s" % (v.get("home", "?"),
+                                   v.get("away", "?")) for v in pool[:3])
+    if len(pool) > 3:
+        names += ", and %d more" % (len(pool) - 5)
+    return ("headline pool: %d of %d selections; excluded %d thin, "
+            "%d audit NOT_SUPPORTED, %d slip-ineligible. Pool: %s"
+            % (len(pool), len(sels),
+               sum(1 for v in sels if _is_thin(v)),
+               sum(1 for v in sels if _audit_not_supported(v)),
+               sum(1 for v in sels if v.get("slip_eligible") is False),
+               names or "none"))
+
+
 def strongest_five(verdicts_data, verdicts):
-    """Strongest 5 eventIds from the run folder's own list if present,
-    else top 5 selections by combined_score (confidence fallback),
-    always with Under-direction legs filtered out and refilled."""
-    by_id = {v.get("eventId"): v for v in verdicts}
-    ranked = [v for v in verdicts if v.get("verdict") == "SELECTION"]
-    ranked.sort(key=lambda v: (v.get("combined_score") if isinstance(
-        v.get("combined_score"), (int, float)) else v.get("confidence", 0)),
-        reverse=True)
+    """Strongest 5 from the headline pool only. The run folder's own
+    list is honoured in order where its picks are pool members; any
+    other slot refills by combined_score from the pool. Pool lists
+    absent never widens the ranking to every selection."""
+    pool = headline_pool(verdicts)
+    by_id = {v.get("eventId"): v for v in pool}
+    ranked = sorted(pool, key=lambda v: (
+        v.get("combined_score") if isinstance(
+            v.get("combined_score"), (int, float))
+        else v.get("confidence", 0)), reverse=True)
     chosen = []
     if isinstance(verdicts_data, dict):
         for event_id in verdicts_data.get("strongest_5") or []:
             v = by_id.get(event_id)
-            if v is not None and v.get("verdict") == "SELECTION" \
-                    and not is_under_direction(v):
+            if v is not None and v not in chosen:
                 chosen.append(v)
     for v in ranked:
         if len(chosen) >= 5:
             break
-        if v not in chosen and not is_under_direction(v):
+        if v not in chosen:
             chosen.append(v)
     return chosen[:5]
 
@@ -308,6 +378,7 @@ def build(run_dir, date, old_code_specs=None):
                  % (len(selections), len(no_bets), len(verdicts)))
     lines.append("")
     lines.append("Strongest 5")
+    lines.append(headline_pool_line(verdicts))
     top5 = strongest_five(verdicts_data, verdicts)
     if not top5:
         lines.append("(none qualifying under the current rules)")

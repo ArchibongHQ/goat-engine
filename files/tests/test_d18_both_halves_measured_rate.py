@@ -297,10 +297,13 @@ class BoardCardCase(unittest.TestCase):
         self.assertEqual(row[0][4], "Not publicly available")
 
     def test_method_note_states_correct_definition(self):
+        # Audit 18 Dec 2026: the footer method note was rewritten
+        # from the manifest; the correct definition now rides on
+        # the pick card in this wording.
         src = _read("build_report.py")
         self.assertIn(
-            "Both Halves Under 1.5 — No wins when at least one half "
-            "has 2 or more goals", src)
+            '\\"No\\" wins when at least one half has 2 or '
+            'more goals', src)
         self.assertNotIn("Both Halves rates come from half-level data only",
                          src)
 

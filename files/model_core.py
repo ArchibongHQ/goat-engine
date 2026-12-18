@@ -738,6 +738,35 @@ def margin_remove_1x2(home_odds, draw_odds, away_odds):
     }
 
 
+def margin_remove_dc(odds_1x, odds_12, odds_x2):
+    """Margin-removed Double Chance cover probabilities (A5/C4).
+
+    DC covers overlap, so cover probabilities sum to 2, never 1.
+    With q = 1/odds per cover, sum(q) = 2 * (1X2 booksum), so the
+    fair cover is 2 * q_cover / sum(q). Pricing a DC pick from
+    1/odds alone keeps the full margin in the implied; when the
+    actual DC triple is unavailable the edge claim is suppressed
+    instead (goat_pricing.repair_verdict_pricing). Same formula as
+    goat_pricing.dc_margin_removed_implied; tests assert agreement.
+    """
+    for name, o in (("odds_1x", odds_1x), ("odds_12", odds_12),
+                    ("odds_x2", odds_x2)):
+        if not isinstance(o, (int, float)) or isinstance(o, bool):
+            raise ValueError("%s must be a number, got %r" % (name, o))
+        if not math.isfinite(o) or o <= 1.0:
+            raise ValueError("%s must be > 1.0, got %r" % (name, o))
+    q = [1.0 / odds_1x, 1.0 / odds_12, 1.0 / odds_x2]
+    total = sum(q)
+    p_1x, p_12, p_x2 = (2.0 * x / total for x in q)
+    return {
+        "p_1x": p_1x, "p_12": p_12, "p_x2": p_x2,
+        "p_home": (p_1x + p_12 - p_x2) / 2.0,
+        "p_draw": (p_1x + p_x2 - p_12) / 2.0,
+        "p_away": (p_12 + p_x2 - p_1x) / 2.0,
+        "margin": total / 2.0 - 1.0,
+    }
+
+
 def _model_1x2(lambda_home, lambda_away, max_goals=MAX_GOALS):
     grid = scoreline_grid(lambda_home, lambda_away, 0.0, 0.0, max_goals)
     p_home = p_draw = p_away = 0.0

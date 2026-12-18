@@ -7,7 +7,10 @@
 const norm = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 // legs: [{ fixtureId, home, away, market, selection }]
-// provider: async () => normalized scores, each with home, away,
+// provider: async (fixtures) => normalized scores, each with home, away,
+// where fixtures is team names only, [{ home, away }], so no user,
+// market or selection data reaches the search provider. Older
+// providers that take no argument keep working.
 // homeGoals, awayGoals, sourceUrl, observedAt and stale, as produced
 // by normalizeAiSearchScores in product.mjs.
 export async function trackSlip(legs, { provider = null } = {}) {
@@ -23,7 +26,7 @@ export async function trackSlip(legs, { provider = null } = {}) {
   }
   let scores;
   try {
-    scores = await provider();
+    scores = await provider(tracked.map((l) => ({ home: l.home, away: l.away })));
   } catch {
     return { ...base, status: 'unavailable', scores: [],
       label: 'Live scores are unavailable right now. The search provider failed, so no score is shown and no leg is guessed.' };

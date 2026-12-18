@@ -196,9 +196,12 @@ GISMO_BASE = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/"
 APPROVED_SLIP_CATEGORIES = (
     # Strategy slips, 17 Dec 2026: 12 categories plus Lottery,
     # xG/NONSENIOR shadow, Overnight early-pass only.
-    "steady2", "steady5", "bold10", "bold20", "long50", "long100",
+    "3odds", "30oddsenhanced", "steady2", "steady5", "bold10", "bold20", "long50", "long100",
     "goalrush", "corners10", "halves10", "valuepicks",
-    "bankertreble", "cleansheet", "lotteryticket", "xg10",
+    "bankertreble", "cleansheet",
+    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds and 3.0 Odds Enhanced, 21 categories.
+    "evplussix", "verifiedthree", "pluslineawayfive",
+    "lotteryticket", "xg10",
     "nonsenior", "overnight",
 )
 RETIRED_SLIP_CATEGORIES = (
@@ -215,8 +218,9 @@ RETIRED_SLIP_CATEGORIES = (
     "40best", "goals", "matchresult", "handicapdnb", "btts", "halves",
     "teamgoals", "corners", "cardsstats", "morning", "afternoon",
     "night", "highoddsacca",
-    # Retired 17 Dec 2026 by the strategy slips set.
-    "3odds", "top5", "100odds", "1000odds", "20000odds",
+    # Retired 17 Dec 2026 by the strategy slips set. "3odds"
+    # was restored 18 Dec 2026, so it is approved, not retired.
+    "top5", "100odds", "1000odds", "20000odds",
     "defensible10", "matchresult10",
 )
 SLIP_LEG_CAP = 50           # plan rule: 50-leg ceiling per slip

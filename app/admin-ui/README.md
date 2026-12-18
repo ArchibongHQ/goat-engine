@@ -31,6 +31,16 @@ read-only status check needs no password:
 node app/admin-ui/scripts/restart-local-admin.mjs --check
 ```
 
+Off-port proof, no operator credential needed: boots the real admin on an
+ephemeral loopback port with a throwaway in-process password (hash only
+reaches the app, nothing printed), then checks anonymous heartbeat and
+milestones refused with 401, hash-only login, authenticated milestones and
+the first heartbeat tick. It proves the code path only, never live proof.
+
+```bash
+node app/admin-ui/scripts/proof-off-port.mjs
+```
+
 Open http://127.0.0.1:8789. Set `PORT` to use another port. The server
 binds loopback only and is never public. Remote access, when Peter approves
 it, goes through Cloudflare Tunnel plus Access; see
@@ -104,6 +114,11 @@ articles, macros, tags, tier routes and the rota shape.
   nothing.
 - Community announcements are read-only with replies disabled. Challenge
   prize fulfilment is blocked until the prize budget gate opens.
+- Challenge queue join (B39): with `GOAT_LOCAL_DB` set, real Challenge
+  entries from the public app store reach the moderation queue with legs
+  and decision history. One decision only, a second returns 409, and a
+  rejected entry stops counting on the public leaderboard. Without the
+  store the queue says it is not joined, and a corrupt store returns 503.
 - The public app carries no admin route, import or credential. A test
   scans it. Locally the admin server binds loopback only.
 - Queue rehearsal: operator and admin can add a clearly labelled local

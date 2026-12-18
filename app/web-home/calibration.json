@@ -1,21 +1,136 @@
 {
-  "updated_at": "2026-12-17T01:39:55Z",
-  "latest_scored_date": "2026-12-16",
-  "scored_days": 16,
+  "updated_at": "2026-12-18T08:24:54Z",
+  "latest_scored_date": "2026-12-17",
+  "scored_days": 17,
+  "scored_shipped_days": 6,
+  "summary_fallback_days": 0,
   "target_days": 30,
   "status": "interim",
   "claim": "No proven edge yet. Confidence is interim judgement, checked against results daily. Fitted calibration after about 30 scored days.",
-  "decisive_picks": 2577,
-  "hit_rate_pct": 71.3,
-  "claimed_confidence_pct": 66.3,
-  "clv_coverage_pct": 17.5,
-  "mean_clv_pct": -0.11,
-  "source": "daily-runs scores.json, headline selections only",
+  "decisive_picks": 2620,
+  "wins": 1864,
+  "losses": 756,
+  "hit_rate_pct": 71.1,
+  "hit_rate_denominator": "decisive headline picks (win or loss; pushes and unsettled excluded)",
+  "claimed_confidence_pct": 66.2,
+  "claimed_confidence_n": 2620,
+  "claimed_confidence_denominator": "decisive headline picks with a recorded confidence (mean of per-pick confidence, not band midpoints)",
+  "denominators": {
+    "base": "headline picks as shipped",
+    "base_definition": "per day, in_slip legs on a stamped day (unstamped picks excluded), unlabelled rows on a legacy unstamped day",
+    "headline_picks": 2772,
+    "decisive_picks": 2620,
+    "decisive_definition": "headline picks graded win or loss; pushes and unsettled excluded",
+    "claimed_confidence_n": 2620,
+    "claimed_confidence_definition": "decisive headline picks with a recorded confidence",
+    "clv_denominator": 2772,
+    "clv_definition": "all headline picks, pushes and unsettled included, same denominator every tier",
+    "summary_fallback_days": 0,
+    "fallback": "summary only days keep summary win and loss counts and synthetic CLV rows; no per-pick confidence is claimed for them"
+  },
+  "clv_coverage_pct": 18.2,
+  "mean_clv_pct": -0.15,
+  "clv_record": {
+    "denominator": 2772,
+    "denominator_basis": "headline picks as shipped",
+    "sportybet": {
+      "status": "available",
+      "reason": null,
+      "n": 504,
+      "denominator": 2772,
+      "coverage_pct": 18.2,
+      "mean_clv_log": -0.0015,
+      "mean_clv_pct": -0.15
+    },
+    "consensus": {
+      "status": "not_available",
+      "reason": "no usable close recorded for this tier",
+      "n": 0,
+      "denominator": 2772,
+      "coverage_pct": 0.0,
+      "mean_clv_log": null,
+      "mean_clv_pct": null
+    },
+    "sharp": {
+      "status": "available",
+      "reason": null,
+      "n": 52,
+      "denominator": 2772,
+      "coverage_pct": 1.9,
+      "mean_clv_log": -0.0752,
+      "mean_clv_pct": -7.52
+    }
+  },
+  "clv_rolling": {
+    "last_7": {
+      "denominator": 416,
+      "denominator_basis": "headline picks as shipped",
+      "sportybet": {
+        "status": "available",
+        "reason": null,
+        "n": 250,
+        "denominator": 416,
+        "coverage_pct": 60.1,
+        "mean_clv_log": -0.0019,
+        "mean_clv_pct": -0.19
+      },
+      "consensus": {
+        "status": "not_available",
+        "reason": "no usable close recorded for this tier",
+        "n": 0,
+        "denominator": 416,
+        "coverage_pct": 0.0,
+        "mean_clv_log": null,
+        "mean_clv_pct": null
+      },
+      "sharp": {
+        "status": "not_available",
+        "reason": "no usable close recorded for this tier",
+        "n": 0,
+        "denominator": 416,
+        "coverage_pct": 0.0,
+        "mean_clv_log": null,
+        "mean_clv_pct": null
+      }
+    },
+    "last_30": {
+      "denominator": 2772,
+      "denominator_basis": "headline picks as shipped",
+      "sportybet": {
+        "status": "available",
+        "reason": null,
+        "n": 504,
+        "denominator": 2772,
+        "coverage_pct": 18.2,
+        "mean_clv_log": -0.0015,
+        "mean_clv_pct": -0.15
+      },
+      "consensus": {
+        "status": "not_available",
+        "reason": "no usable close recorded for this tier",
+        "n": 0,
+        "denominator": 2772,
+        "coverage_pct": 0.0,
+        "mean_clv_log": null,
+        "mean_clv_pct": null
+      },
+      "sharp": {
+        "status": "available",
+        "reason": null,
+        "n": 52,
+        "denominator": 2772,
+        "coverage_pct": 1.9,
+        "mean_clv_log": -0.0752,
+        "mean_clv_pct": -7.52
+      }
+    }
+  },
+  "source": "daily-runs scores.json, headline slip legs only; claimed confidence and CLV recomputed from per-pick rows, CLV tiers apart",
   "claims_policy": {
     "hit_rate_bar": "300 resolved per bin, 30 scored days, confidence interval printed",
-    "clv_bar": "80 percent coverage, labelled soft",
+    "clv_bar": "80 percent coverage, labelled SportyBet close",
     "publishable": false,
-    "reason": "16 scored days, per-bin sample and interval not published, CLV coverage 17.5 percent"
+    "reason": "17 scored days, per-bin sample and interval not published, CLV coverage 18.2 percent"
   },
   "per_bin_min_resolved": null,
   "hit_rate_ci": null

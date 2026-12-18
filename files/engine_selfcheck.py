@@ -91,6 +91,242 @@ def verdict_check_block(verdict):
     return verdict.get("goal_verifier")
 
 
+def verifier_reporting_counts(result):
+    """Swap, correction, label and revert counts side by side.
+
+    A headline of "0 corrections" must never ship without the revert
+    count beside it: on 18 Dec 2026 the summary read 11 swaps,
+    0 corrections, 75 labels while 67 legs had a swap reverted
+    (mostly CONF_FORMULA_MISMATCH on the swap target). Reverts are
+    counted from the leg reasons, which is where they are recorded;
+    ``reverted_swaps`` is a separate id list and is reported as its
+    own count, never merged into reverts."""
+    result = result if isinstance(result, dict) else {}
+    summary = result.get("summary") or {}
+    legs = [leg for leg in (result.get("legs") or [])
+            if isinstance(leg, dict)]
+    actions = {}
+    reverts = 0
+    audit_verdicts = {}
+    for leg in legs:
+        gv = leg.get("goal_verifier") or {}
+        action = gv.get("action")
+        if action:
+            actions[action] = actions.get(action, 0) + 1
+        if "swap reverted" in str(gv.get("reason") or ""):
+            reverts += 1
+        verdict = (gv.get("evidence_audit") or {}).get("verdict")
+        if verdict:
+            audit_verdicts[verdict] = audit_verdicts.get(verdict, 0) + 1
+    proposed = summary.get("swaps_proposed",
+                           summary.get("swaps",
+                                       actions.get("SWAP", 0)))
+    reverted = summary.get(
+        "swaps_reverted", len(result.get("reverted_swaps") or []))
+    shipped = summary.get("swaps_shipped",
+                          max(0, (proposed or 0) - (reverted or 0)))
+    return {
+        "swaps": proposed,
+        "swaps_proposed": proposed,
+        "swaps_shipped": shipped,
+        "swaps_reverted": reverted,
+        "corrections": summary.get("corrections", 0),
+        "labels": summary.get("labels", actions.get("KEEP_LABELLED", 0)),
+        "reverts": reverts,
+        "reverted_swap_ids": len(result.get("reverted_swaps") or []),
+        "keep": summary.get("keep", actions.get("KEEP", 0)),
+        "actions": actions,
+        "evidence_audit_verdicts": audit_verdicts,
+    }
+
+
+def verifier_verdict_word(swaps_proposed=0, swaps_shipped=0,
+                          corrections=0, labels=0,
+                          engine_mismatch=False,
+                          unrepaired_hard_legs=0):
+    """Board verdict word from shipped work, never proposed work.
+
+    18 Dec 2026: 11 swaps proposed, all 11 reverted, 0 shipped,
+    yet the result read PASS_WITH_SWAPS. A swap that did not
+    ship cannot name the verdict; labels then name it."""
+    if engine_mismatch:
+        return "PASS_LABELLED", "ENGINE_MISMATCH"
+    if swaps_shipped or corrections:
+        return "PASS_WITH_SWAPS", None
+    if labels or unrepaired_hard_legs:
+        return "PASS_LABELLED", "METHOD_DISAGREEMENT"
+    return "PASS", None
+
+
+def format_verifier_counts(counts):
+    """One line with every count, so none can be quoted alone."""
+    return ("verifier counts: swaps proposed=%s shipped=%s "
+            "reverted=%s corrections=%s labels=%s "
+            "target-audit reverts=%s keep=%s"
+            % (counts.get("swaps_proposed", counts.get("swaps")),
+               counts.get("swaps_shipped"),
+               counts.get("swaps_reverted",
+                          counts.get("reverted_swap_ids")),
+               counts.get("corrections"), counts.get("labels"),
+               counts.get("reverts"), counts.get("keep")))
+
+
+def evidence_key(event_id, market, specifier, outcome, odds=None):
+    """Exact identity an evidence audit is bound to.
+
+    Fixture, market, line (specifier), outcome and odds. A
+    different line or price is a different bet, so total=0.5
+    evidence never supports a total=1.5 pick."""
+    try:
+        odds = float(odds) if odds is not None else None
+    except (TypeError, ValueError):
+        odds = None
+    return {"eventId": event_id,
+            "market": str(market or "").strip(),
+            "specifier": str(specifier or "").strip(),
+            "outcome": str(outcome or "").strip(), "odds": odds}
+
+
+def bind_evidence_audit(audit, event_id, market, specifier, outcome,
+                        odds=None):
+    """Stamp an evidence audit with the key it was computed for.
+
+    Callers that run an evidence audit must bind it at creation;
+    an audit with no key is unbound and its label is not accepted
+    (see accepted_audit_label)."""
+    if isinstance(audit, dict):
+        key = evidence_key(event_id, market, specifier, outcome, odds)
+        audit["evidence_key"] = key
+        audit["audited_market"] = key["market"]
+        audit["audited_outcome"] = key["outcome"]
+        audit["audited_specifier"] = key["specifier"]
+        audit["audited_odds"] = key["odds"]
+    return audit
+
+
+def _evidence_audit_of(verdict):
+    # The folded engine_selfcheck block carries no evidence_audit;
+    # the audit lives on goal_verifier. Check both, in that order,
+    # or every live verdict reads as evidence missing.
+    if not isinstance(verdict, dict):
+        return None
+    for block in (verdict.get("engine_selfcheck"),
+                  verdict.get("goal_verifier")):
+        if isinstance(block, dict):
+            audit = block.get("evidence_audit")
+            if isinstance(audit, dict):
+                return audit
+    return None
+
+
+def evidence_binding_status(verdict):
+    """Is the evidence audit bound to the shipped selection?
+
+    Checked before any audit label is accepted. On 18 Dec 2026 the
+    Kasimpasa corners pick carried a SUPPORTED audit computed for
+    Away Team Or Over X.5 Yes (total=2.5) after the board gate
+    replaced the selection, with evidence_audit_stale still False.
+    A missing key is EVIDENCE_UNBOUND, a different key is
+    EVIDENCE_KEY_MISMATCH; neither may support the shipped pick."""
+    audit = _evidence_audit_of(verdict)
+    current = evidence_key(
+        verdict.get("eventId") if isinstance(verdict, dict) else None,
+        verdict.get("market") if isinstance(verdict, dict) else None,
+        verdict.get("specifier") if isinstance(verdict, dict) else None,
+        verdict.get("outcome") if isinstance(verdict, dict) else None,
+        verdict.get("odds") if isinstance(verdict, dict) else None)
+    if audit is None:
+        return {"bound": False, "status": "EVIDENCE_MISSING",
+                "current_key": current, "audited_key": None}
+    audited = audit.get("evidence_key")
+    if not isinstance(audited, dict):
+        if audit.get("audited_market"):
+            audited = {"eventId": audit.get("audited_eventId"),
+                       "market": audit.get("audited_market"),
+                       "specifier": audit.get("audited_specifier"),
+                       "outcome": audit.get("audited_outcome"),
+                       "odds": audit.get("audited_odds")}
+        else:
+            return {"bound": False, "status": "EVIDENCE_UNBOUND",
+                    "current_key": current, "audited_key": None}
+    audited = evidence_key(audited.get("eventId"), audited.get("market"),
+                           audited.get("specifier"),
+                           audited.get("outcome"),
+                           audited.get("odds"))
+    bound = audited == current
+    return {"bound": bound,
+            "status": "BOUND" if bound else "EVIDENCE_KEY_MISMATCH",
+            "current_key": current, "audited_key": audited}
+
+
+def accepted_audit_label(verdict):
+    """Audit label after the evidence key check, never before it.
+
+    Unbound or mismatched evidence cannot support a pick, so a
+    stale SUPPORTED reads UNVERIFIABLE and cannot travel with a
+    replacement pick. A stored NOT_SUPPORTED is kept: dropping a
+    negative warning because its key is missing would hide risk,
+    and audit_supported is False either way."""
+    stored = (_evidence_audit_of(verdict) or {}).get("verdict")
+    if not evidence_binding_status(verdict)["bound"]:
+        return "NOT_SUPPORTED" if stored == "NOT_SUPPORTED" \
+            else "UNVERIFIABLE"
+    return stored or "UNVERIFIABLE"
+
+
+def corners_slip_eligibility_data(verdict):
+    """Corners slip eligibility data, exposed for the slip builder.
+
+    This does not freeze corners and does not change slip_eligible.
+    It exposes the two facts a corners gate needs: whether the
+    accepted audit label is SUPPORTED, and whether the corners
+    lambda has a recorded source. lambda_sourced is False on a
+    LAMBDA_NO_SOURCE flag, True only when a lambda_source is
+    recorded, and None when neither is present (unknown, not
+    sourced). On 18 Dec 2026 Cardiff Met and Briton Ferry were
+    NOT_SUPPORTED, Cardiff Met also LAMBDA_NO_SOURCE, and Kasimpasa
+    was SUPPORTED only on evidence bound to a different market."""
+    verdict = verdict if isinstance(verdict, dict) else {}
+    market = str(verdict.get("market") or "")
+    is_corners = (verdict.get("market_family") == "corners"
+                  or "corner" in market.lower())
+    audit = _evidence_audit_of(verdict) or {}
+    flags = audit.get("flags") or []
+    lambda_source = (audit.get("lambda_source")
+                     or verdict.get("corners_lambda_source")
+                     or verdict.get("lambda_source"))
+    if "LAMBDA_NO_SOURCE" in flags:
+        lambda_sourced = False
+    elif lambda_source:
+        lambda_sourced = True
+    else:
+        lambda_sourced = None
+    binding = evidence_binding_status(verdict)
+    label = accepted_audit_label(verdict)
+    audit_supported = label == "SUPPORTED"
+    reasons = []
+    if not binding["bound"]:
+        reasons.append(binding["status"])
+    if not audit_supported:
+        reasons.append("audit_not_supported:%s" % label)
+    if lambda_sourced is not True:
+        reasons.append("lambda_not_sourced")
+    return {
+        "is_corners": is_corners,
+        "audit_label": label,
+        "stored_audit_label": audit.get("verdict"),
+        "audit_supported": audit_supported,
+        "lambda_sourced": lambda_sourced,
+        "lambda_source": lambda_source,
+        "evidence_bound": binding["bound"],
+        "evidence_status": binding["status"],
+        "slip_eligibility_data_complete": bool(
+            is_corners and audit_supported and lambda_sourced is True
+            and binding["bound"]),
+        "reasons": reasons,
+    }
+
+
 def _load_json(path):
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)

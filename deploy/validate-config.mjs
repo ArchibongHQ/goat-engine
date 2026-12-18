@@ -12,7 +12,8 @@ export function validateDeployConfig(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, problems: ["deploy config input must be an object"] };
   }
-  let { dockerfile = "", compose = "", dockerignore = "", manifest = null } = input;
+  let { dockerfile = "", compose = "", dockerignore = "", manifest = null,
+    target = undefined, securityTxt = undefined } = input;
   for (const [name, value] of [["dockerfile", dockerfile], ["compose", compose], ["dockerignore", dockerignore]]) {
     if (typeof value !== "string") problems.push(`${name} must be file text`);
   }
@@ -135,23 +136,69 @@ export function validateDeployConfig(input = {}) {
     if (manifest.currentDigest && manifest.currentDigest === manifest.previousDigest) problems.push("rollback digest must differ from current digest");
     if (manifest.image && !/@sha256:[0-9a-f]{64}$/.test(manifest.image)) problems.push("manifest image must be pinned by digest, never a floating tag");
   }
+  // Q101: security.txt still carries a placeholder contact on
+  // example.invalid until the domain is bought and a monitored
+  // mailbox exists. A public target (staging is public too) is
+  // refused while that is true. Local beta keeps the placeholder
+  // and the CLI labels it as not a public deploy. Callers that
+  // name no target keep the old shape only contract; the CLI
+  // always names one and defaults to public.
+  if (target !== undefined) {
+    if (target === "local-beta") {
+      // Placeholder allowed locally, never presented as public.
+    } else if (["public", "production", "staging"].includes(target)) {
+      const text = typeof securityTxt === "string" ? securityTxt : "";
+      const contacts = [...text.matchAll(/^Contact:\s*mailto:([^\s]+)\s*$/gmi)]
+        .map((m) => m[1]);
+      const placeholder = /placeholder/i.test(text)
+        || /example\.invalid/i.test(text)
+        || contacts.some((c) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)
+          || /^(placeholder|security)@(.*\.)?example\.(invalid|com|org|net)$/i.test(c)
+          || /^placeholder@/i.test(c)
+          || /@(.*\.)?example\.(invalid|com|org|net)$/i.test(c));
+      if (contacts.length === 0) {
+        problems.push("security.txt must carry a Contact mailto line with a real monitored mailbox before public deploy");
+      } else if (placeholder) {
+        problems.push("security.txt still carries the placeholder contact on example.invalid; replace it with a real monitored mailbox before public deploy");
+      }
+    } else {
+      problems.push("deploy target must be public, production, staging or local-beta");
+    }
+  }
   return { ok: problems.length === 0, problems };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  if (process.argv.length > 3) {
-    console.log("usage: node deploy/validate-config.mjs [manifest.json]");
+  const args = process.argv.slice(2);
+  let target = "public";
+  const positional = [];
+  for (const arg of args) {
+    if (arg === "--local-beta") target = "local-beta";
+    else if (arg.startsWith("--target=")) target = arg.slice("--target=".length);
+    else if (arg.startsWith("--")) positional.push(null);
+    else positional.push(arg);
+  }
+  if (positional.length > 1 || positional.includes(null)
+    || !["public", "production", "staging", "local-beta"].includes(target)) {
+    console.log("usage: node deploy/validate-config.mjs [--local-beta|--target=public|production|staging|local-beta] [manifest.json]");
     process.exit(2);
   }
   const root = new URL("..", import.meta.url).pathname;
   const read = (p) => readFileSync(root + p, "utf8");
-  const manifest = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], "utf8")) : null;
+  const manifest = positional[0] ? JSON.parse(readFileSync(positional[0], "utf8")) : null;
   const r = validateDeployConfig({
     dockerfile: read("deploy/Dockerfile"),
     compose: read("deploy/docker-compose.coolify.yml"),
     dockerignore: read(".dockerignore"),
+    securityTxt: read("app/public-app/.well-known/security.txt"),
+    target,
     manifest,
   });
-  console.log(r.ok ? "deploy config ok: non-root, staging, volume, healthcheck, no public admin, no secret values" : r.problems.join("\n"));
+  const shape = "non-root, staging, volume, healthcheck, no public admin, no secret values";
+  console.log(r.ok
+    ? (target === "local-beta"
+      ? `deploy config ok for local-beta only, not a public deploy: ${shape}; placeholder security.txt contact allowed locally`
+      : `deploy config ok for ${target}: ${shape}; security.txt contact is not a placeholder`)
+    : r.problems.join("\n"));
   process.exit(r.ok ? 0 : 1);
 }
