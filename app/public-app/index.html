@@ -200,7 +200,22 @@
 
 <section id="account"><h2>Account</h2>
 <p><small>Local beta account. Register, sign in, checkout in Paystack test mode, entitlement by signed webhook only. No real money moves in test mode. Remaining local placeholders are named in the vendor inventory with their removal gates.</small></p>
-<div class="card"><h3>Register or sign in</h3>
+<div class="card"><h3>Sign in with Clerk</h3>
+<p><small>Google, Apple, Facebook, X, phone or username. Password and email codes are off. No KYC at all. First sign-in starts your 1 day Free Trial: full board, no chat.</small></p>
+<label><input id="clerkLegal" type="checkbox" class="w-auto"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention.</label><br>
+<button data-action="clerkOAuth" data-arg="oauth_google" disabled>Continue with Google</button>
+<button data-action="clerkOAuth" data-arg="oauth_apple" disabled>Continue with Apple</button>
+<button data-action="clerkOAuth" data-arg="oauth_facebook" disabled>Continue with Facebook</button>
+<button data-action="clerkOAuth" data-arg="oauth_x" disabled>Continue with X</button>
+<input id="clerkPhone" type="tel" placeholder="Phone number with country code, for example +234...">
+<input id="clerkUsername" placeholder="Username (sign in, or pick one with phone sign up)">
+<button data-action="clerkPhoneStart" disabled>Text me a code</button>
+<input id="clerkCode" inputmode="numeric" placeholder="Code from the text message">
+<button data-action="clerkCodeVerify" disabled>Verify code</button>
+<button data-action="clerkComplete" disabled>Complete sign-in</button>
+<button data-action="clerkSignOut" disabled>Sign out</button>
+<pre id="clerkOut">Checking Clerk sign-in setup.</pre></div>
+<div class="card"><h3>Local beta test account (localhost only)</h3>
 <input id="email" type="email" placeholder="Email">
 <input id="password" type="password" placeholder="Password, 8+ characters">
 <label><input id="legalAccept" type="checkbox" class="w-auto"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention. Sign-in in production is through Clerk with Google, Apple, Facebook, X, phone or username; password and email codes are off; no KYC at all.</label><br>

@@ -26,11 +26,12 @@ import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
-import { CSP, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
+import { cspWithClerkHost, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
 import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
 import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
+import { clerkPageConfig } from './clerk-page.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
 import { bonusRealValue } from './bonus-tools.mjs';
@@ -140,6 +141,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // grant are localhost only, so both close in staging too.
   const deployed = production || envMode === 'staging';
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
+  // Clerk page wiring: publishable config for the browser, fail
+  // closed until the key and authorized parties are both wired.
+  // The CSP widens only in that configured state, to the exact
+  // Clerk frontend API host.
+  const clerkPage = clerkPageConfig(env);
+  const csp = cspWithClerkHost(clerkPage.frontendApi);
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
@@ -315,7 +322,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     // Security headers on every response. HSTS only in production,
     // where TLS is terminated at the edge; sending it from a plain
     // HTTP localhost would pin a broken scheme in the browser.
-    res.setHeader('content-security-policy', CSP);
+    res.setHeader('content-security-policy', csp);
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('x-frame-options', 'DENY');
     res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
@@ -618,6 +625,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // (full board, no chat), and the reply carries the app session
       // token every other route already accepts. Paid entitlement is
       // never granted here, whatever tier the claim carries.
+      if (path === '/api/auth/clerk-config' && req.method === 'GET')
+        return json(res, 200, { ...clerkPage, legalVersion: LEGAL_VERSION });
       if (path === '/api/auth/clerk-session' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['ageDeclared18', 'legalVersion']);
