@@ -610,6 +610,34 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = auth.login(body); return json(res, r.ok ? 200 : r.reason === 'login_locked' ? 423 : 401, r);
       }
+      // Clerk session route: the web app sends the Clerk session JWT
+      // as Bearer after Google, Apple, Facebook, X, phone or username
+      // sign-in. Password and email code sign-in stay off. The JWT is
+      // verified against Clerk JWKS (vendors.auth.clerkVerifyJwt),
+      // first sight provisions the app user plus the 1 day Free Trial
+      // (full board, no chat), and the reply carries the app session
+      // token every other route already accepts. Paid entitlement is
+      // never granted here, whatever tier the claim carries.
+      if (path === '/api/auth/clerk-session' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['ageDeclared18', 'legalVersion']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const token = bearer(req);
+        if (!token) return json(res, 401, { ok: false, error: 'clerk_session_rejected', reason: 'missing_token' });
+        const verified = await vendors.auth.clerkVerifyJwt(token);
+        if (!verified.ok) return json(res,
+          verified.reason === 'clerk_not_configured' ? 503 : 401,
+          { ok: false, error: 'clerk_session_rejected', reason: verified.reason });
+        const r = auth.provisionClerk(verified.principal, body);
+        if (!r.ok) return json(res, 422, r);
+        // Free Trial starts once, on first Clerk sign-in. A returning
+        // user gets trial_already_used and keeps the original window.
+        product.startTrial(r.user.id);
+        return json(res, r.provisioned ? 201 : 200, { ...r,
+          entitlement: payments.entitlementFor(r.user.id),
+          trial: product.trialStatus(r.user.id).trial,
+          note: 'Free Trial: 1 day, full board, no chat. Paid tiers come from checkout and the signed payment webhook only.' });
+      }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
       if (path === '/api/auth/legal-accept' && req.method === 'POST') {
         const user = auth.verify(bearer(req));
