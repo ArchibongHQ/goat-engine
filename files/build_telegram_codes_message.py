@@ -201,8 +201,13 @@ def headline_pool_line(verdicts):
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
     pool = headline_pool(sels)
+    # Cap printed names: the full pool list pushed the codes message
+    # past the 4096 UTF-16 send limit on real boards. Counts stay
+    # exact and the report carries the full pool list.
     names = ", ".join("%s v %s" % (v.get("home", "?"),
-                                   v.get("away", "?")) for v in pool)
+                                   v.get("away", "?")) for v in pool[:5])
+    if len(pool) > 5:
+        names += ", and %d more" % (len(pool) - 5)
     return ("headline pool: %d of %d selections; excluded %d thin, "
             "%d audit NOT_SUPPORTED, %d slip-ineligible. Pool: %s"
             % (len(pool), len(sels),

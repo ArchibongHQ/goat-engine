@@ -75,6 +75,13 @@ class TestHeadlinePoolFallback(unittest.TestCase):
         self.assertIn("CleanA", line)
         self.assertIn("CleanB", line)
 
+    def test_pool_line_bounded_for_telegram_limit(self):
+        board = [pick("Team%02d" % i, 90.0 - i) for i in range(60)]
+        line = bcm.headline_pool_line(board)
+        self.assertLess(len(line), 400)
+        self.assertIn("headline pool: 60 of 60 selections", line)
+        self.assertIn("and 55 more", line)
+
 
 if __name__ == "__main__":
     unittest.main()
