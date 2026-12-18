@@ -5,6 +5,7 @@ local gate script must run weaken-scan, writing-scan and the suites,
 recording proof bound to the exact head commit.
 """
 import os
+import subprocess
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -33,6 +34,33 @@ class LocalCiGateTests(unittest.TestCase):
     def test_docs_name_local_gate_as_merge_road(self):
         self.assertIn("local-ci-gate", read("AGENT-QA.md"))
         self.assertIn("local-ci-gate", read("docs/local-ci-gate.md"))
+
+
+class LocalCiGateFailClosedTests(unittest.TestCase):
+    def test_no_silent_diff_fallback_or_unlocked_run(self):
+        script = read("scripts/local-ci-gate.sh")
+        # Invalid BASE must not fall back to an empty diff that
+        # weaken-scan then passes.
+        self.assertNotIn('|| git diff HEAD', script)
+        self.assertIn('rev-parse --verify', script)
+        # Missing flock must stop the gate, not run unlocked.
+        self.assertNotIn('if command -v flock', script)
+        # Unknown mode is rejected before any scan runs.
+        self.assertLess(script.index('unknown mode'),
+                        script.index('run weaken-scan'))
+        # A failed proof write must fail the gate.
+        self.assertIn('proof write failed', script)
+
+    def test_invalid_base_and_mode_exit_nonzero_fast(self):
+        for env, args in (({"BASE": "no-such-ref-xyz"}, ["pr"]),
+                          ({}, ["bogus-mode"])):
+            run_env = dict(os.environ, **env)
+            proc = subprocess.run(
+                ["sh", "scripts/local-ci-gate.sh", *args],
+                cwd=ROOT, env=run_env, capture_output=True,
+                text=True, timeout=60)
+            self.assertNotEqual(proc.returncode, 0, proc.stdout)
+            self.assertNotIn("status=pass", proc.stdout)
 
 
 if __name__ == "__main__":
