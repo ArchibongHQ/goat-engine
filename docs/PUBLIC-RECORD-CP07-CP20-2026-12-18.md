@@ -42,3 +42,25 @@ claimed confidence, or calibration by band in the app.
 
 node --test app/public-app/test/public-record-cp07-cp20.test.mjs
 node app/scripts/check-openapi.mjs
+
+## Fail-closed hardening, 18 Dec 2026 WAT
+
+The record now refuses numbers that do not add up. A scored day is
+left out and counted in rejectedDays when its folder date is not a
+real calendar day, the file date disagrees with the folder, counts
+are negative, fractional or text, or wins plus losses plus pushes
+exceed graded picks. The page says how many days were left out.
+Calibration bands drop out when the claimed confidence falls
+outside the band label, counts are invalid or larger than the day,
+or the same band later claims a different confidence. Missing
+profit reads as not recorded, never as zero, and no page prints
+null. Thirty scored days sets calibrationReady only. The status
+stays interim and the no proven edge claim stays until a fitted
+calibration actually exists. Pick odds at or below 1 read as not
+recorded.
+
+Proof: node --test app/public-app/test/public-record-failclosed.test.mjs
+app/public-app/test/public-record-cp07-cp20.test.mjs, 8 of 8, seen
+red first at 0 of 5. Strict counts unchanged: DONE 34, BUILT 219,
+BLOCKED 20 of 273. This is BUILT, not DONE. Live proof still needs
+the deployed app on a surface a subscriber can open.

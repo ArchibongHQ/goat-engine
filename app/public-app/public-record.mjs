@@ -14,7 +14,13 @@ const CLAIM = 'No proven edge yet. Confidence is interim judgement, '
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g,
   (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const int = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+const realDate = (d) => {
+  const [y, m, day] = d.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, day));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1
+    && t.getUTCDate() === day;
+};
 const pct = (a, b) => (b > 0 ? Math.round((1000 * a) / b) / 10 : null);
 
 export function findRunsDir(env = process.env) {
@@ -26,25 +32,44 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
   const days = [];
   const bands = new Map();
   let wins = 0, losses = 0, graded = 0, profit = 0, latestDay = null;
+  let rejectedDays = 0, profitKnown = true;
+  const droppedBands = new Set();
   let names = [];
   try { names = readdirSync(runsDir).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort(); }
   catch { names = []; }
   for (const date of names) {
     let doc;
     try { doc = JSON.parse(readFileSync(join(runsDir, date, 'scores.json'), 'utf8')); }
-    catch { continue; }
+    catch { rejectedDays += 1; continue; }
     const o = doc?.summary?.overall || {};
-    if (!int(o.n_graded)) continue;
-    const w = int(o.n_win), l = int(o.n_loss);
-    wins += w; losses += l; graded += int(o.n_graded);
-    profit += num(o.profit_units) ?? 0;
-    days.push({ date, graded: int(o.n_graded), wins: w, losses: l,
-      pushes: int(o.n_push), hitRatePct: pct(w, w + l),
+    const g = count(o.n_graded), w = count(o.n_win);
+    const l = count(o.n_loss), push = count(o.n_push);
+    if (g === 0) continue; // not scored yet, not a rejection
+    if (!realDate(date) || doc?.date !== date || g === null || w === null
+      || l === null || push === null || w + l + push > g) {
+      rejectedDays += 1; continue;
+    }
+    wins += w; losses += l; graded += g;
+    if (num(o.profit_units) === null) profitKnown = false;
+    else profit += o.profit_units;
+    days.push({ date, graded: g, wins: w, losses: l,
+      pushes: push, hitRatePct: pct(w, w + l),
       profitUnits: num(o.profit_units) });
     for (const b of (Array.isArray(doc.by_confidence_band) ? doc.by_confidence_band : [])) {
-      if (typeof b?.band !== 'string' || num(b.claimed) === null) continue;
-      const row = bands.get(b.band) || { band: b.band, claimed: b.claimed, wins: 0, losses: 0 };
-      row.wins += int(b.n_win); row.losses += int(b.n_loss);
+      const label = typeof b?.band === 'string'
+        ? /^(\d+)-(\d+)%$/.exec(b.band) : null;
+      const bw = count(b?.n_win), bl = count(b?.n_loss);
+      if (!label || num(b.claimed) === null || bw === null || bl === null
+        || bw + bl > g
+        || b.claimed < Number(label[1]) / 100
+        || b.claimed > Number(label[2]) / 100) continue;
+      if (droppedBands.has(b.band)) continue;
+      const prior = bands.get(b.band);
+      if (prior && prior.claimed !== b.claimed) {
+        bands.delete(b.band); droppedBands.add(b.band); continue;
+      }
+      const row = prior || { band: b.band, claimed: b.claimed, wins: 0, losses: 0 };
+      row.wins += bw; row.losses += bl;
       bands.set(b.band, row);
     }
     const picks = (Array.isArray(doc.picks) ? doc.picks : [])
@@ -53,7 +78,9 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
       .slice(0, 200)
       .map((p) => ({ home: p.home ?? null, away: p.away ?? null,
         market: p.market ?? null, outcome: p.outcome ?? null,
-        odds: num(p.odds), result: p.result ?? null, grade: p.grade,
+        odds: num(p.odds) !== null && p.odds > 1 && p.odds <= 10000
+          ? p.odds : null,
+        result: p.result ?? null, grade: p.grade,
         profitUnits: num(p.profit_units) }));
     latestDay = { date, picks };
   }
@@ -68,7 +95,9 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
   const claimedN = bandRows.reduce((s, b) => s + b.n, 0);
   return {
     ok: true,
-    status: days.length === 0 ? 'empty' : (days.length < TARGET_DAYS ? 'interim' : 'fitted'),
+    status: days.length === 0 ? 'empty' : 'interim',
+    calibrationReady: days.length >= TARGET_DAYS,
+    rejectedDays,
     claim: CLAIM,
     scoredDays: days.length, targetDays: TARGET_DAYS,
     latestScoredDate: days.length ? days[days.length - 1].date : null,
@@ -77,8 +106,10 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
     claimedConfidencePct: claimedN
       ? Math.round(bandRows.reduce((s, b) => s + b.claimedPct * b.n, 0) / claimedN * 10) / 10
       : null,
-    profitUnits: days.length ? Math.round(profit * 100) / 100 : null,
-    roiPct: graded ? Math.round((profit / graded) * 1000) / 10 : null,
+    profitUnits: days.length && profitKnown
+      ? Math.round(profit * 100) / 100 : null,
+    roiPct: graded && profitKnown
+      ? Math.round((profit / graded) * 1000) / 10 : null,
     stakeNote: 'Flat 1 unit per pick, singles equivalent. The '
       + 'accumulator payout is not claimed here.',
     bands: bandRows,
@@ -120,10 +151,18 @@ export function recordPage(record) {
     + ' needed for fitted calibration. Latest scored day '
     + esc(record.latestScoredDate) + '. ' + record.wins + ' won and '
     + record.losses + ' lost from ' + record.decisivePicks
-    + ' decisive picks, hit rate ' + record.hitRatePct
-    + '% against claimed confidence ' + record.claimedConfidencePct + '%.</p>'
-    + '<p>Flat stake result: ' + record.profitUnits + ' units, ROI '
-    + record.roiPct + '%. ' + esc(record.stakeNote) + '</p>'
+    + ' decisive picks, hit rate '
+    + (record.hitRatePct === null ? 'not recorded' : record.hitRatePct + '%')
+    + ' against claimed confidence '
+    + (record.claimedConfidencePct === null
+      ? 'not recorded' : record.claimedConfidencePct + '%') + '.</p>'
+    + '<p>Flat stake result: '
+    + (record.profitUnits === null
+      ? 'not recorded' : record.profitUnits + ' units, ROI ' + record.roiPct + '%')
+    + '. ' + esc(record.stakeNote) + '</p>'
+    + (record.rejectedDays
+      ? '<p>' + record.rejectedDays + ' scored days were left out '
+        + 'because their records did not add up.</p>' : '')
     + '<h2>Confidence calibration by band</h2><table><thead><tr>'
     + '<th>Band</th><th>Picks</th><th>Claimed</th><th>Hit rate</th>'
     + '<th>Gap</th></tr></thead><tbody>' + bandRows + '</tbody></table>'
