@@ -36,6 +36,8 @@ class CalibrationWebsiteFeedTest(unittest.TestCase):
                          "closing_source_tier": "sportybet"}},
                 {"confidence": 50.0, "in_slip": True, "grade": {"outcome": "W"},
                  "clv": {"clv": "not_available"}},
+                # Unstamped decisive pick on a stamped day (B50): in
+                # no denominator, though the summary counts its loss.
                 {"confidence": 80.0, "grade": {"outcome": "L"}},
                 # Board-only labelled pick and a push: neither counts
                 # toward claimed confidence; the push is a headline
@@ -49,10 +51,13 @@ class CalibrationWebsiteFeedTest(unittest.TestCase):
             feed = f.build(d)
             self.assertEqual(feed["scored_days"], 1)
             self.assertEqual(feed["status"], "interim")
-            self.assertEqual(feed["hit_rate_pct"], 66.7)
-            self.assertEqual(feed["decisive_picks"], 3)
-            self.assertEqual(feed["claimed_confidence_pct"], 66.7)
-            self.assertEqual(feed["claimed_confidence_n"], 3)
+            # B50: headline rows only. The summary loss belongs to
+            # the unstamped pick, so decisive is 2, not 3.
+            self.assertEqual(feed["hit_rate_pct"], 100.0)
+            self.assertEqual(feed["decisive_picks"], 2)
+            self.assertEqual(feed["claimed_confidence_pct"], 60.0)
+            self.assertEqual(feed["claimed_confidence_n"], 2)
+            self.assertEqual(feed["denominators"]["clv_denominator"], 4)
             self.assertIn("decisive headline picks",
                           feed["claimed_confidence_denominator"])
             self.assertIn("band midpoint",
