@@ -1456,7 +1456,7 @@ for eid in ORDER:
         # eligibility (§2(e)) — the AH pool is every dominant-side AH
         # line, not only low-variance-set ones; the calibrated value
         # gate below is the qualifier.
-        ah_all = [c for c in cands if c['family'] == 'asian_handicap' and c['outcome'] == dom]
+        ah_all = [c for c in cands if c['family'] == 'asian_handicap' and c['outcome'].startswith(dom)]
         # FIX (review F2, 5 Dec 2026): the AH gate reads the CALIBRATED
         # value edge, not the raw edge. Same +3 bar, new basis.
         ah = [c for c in ah_all if gs.value_gate_passes(c['value_edge'])]

@@ -1691,7 +1691,7 @@ for eid in IDS:
                  "raw_edge": round(c["edge"], 1),
                  "raw_prob": round(c["not_lose"] * 100, 1)}
                 for c in scored
-                if c["family"] == "asian_handicap" and c["outcome"] == dom]
+                if c["family"] == "asian_handicap" and c["outcome"].startswith(dom)]
             if ah:
                 # Phase 7 (10 Dec 2026): the combined score is
                 # reporting-only — the pivot target is the
