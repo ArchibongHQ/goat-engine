@@ -24,3 +24,11 @@ export function activate(store,ev,now=new Date()){if(store.has(ev.reference))ret
  const a={userId:ev.userId,tier:p.tier,planId:ev.planId,provider:ev.provider,reference:ev.reference,
   activatedAt:now.toISOString(),expiresAt:new Date(now.getTime()+p.days*864e5).toISOString()};
  store.set(ev.reference,a);return a}
+// Q58: full webhook gate. Raw body is hashed, the signature is
+// compared in constant time, and the event timestamp must sit inside
+// the window, so a captured payload cannot be replayed later.
+export function verifyWebhookEvent({rawBody,signature,secret,timestamp,now=Math.floor(Date.now()/1000),windowSec=300,algo='sha512'}={}){
+ const bodyHash=crypto.createHash('sha256').update(rawBody??'').digest('hex');
+ if(!Number.isFinite(timestamp)||Math.abs(now-timestamp)>windowSec)return{ok:false,reason:'stale_timestamp',bodyHash};
+ if(!verify(algo,rawBody,signature,secret))return{ok:false,reason:'bad_signature',bodyHash};
+ return{ok:true,reason:'verified',bodyHash}}
