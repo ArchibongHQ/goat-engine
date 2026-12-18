@@ -192,8 +192,13 @@ run folder name).
 Admin, loopback only, never in the public compose file:
 ADMIN_UI_LOCAL_PASSWORD_HASH (scrypt) is the normal credential, so
 the running process never holds the plaintext. ADMIN_UI_LOCAL_PASSWORD
-is accepted for local tests only. Set exactly one of the two: boot
-fails closed with neither, and refuses both at once. The value is
+is accepted for local tests only, and boot refuses both at once.
+With neither set, the hash file is the credential:
+ADMIN_UI_LOCAL_PASSWORD_HASH_FILE overrides its path, default
+admin-password-hash inside GOAT_ADMIN_STATE_DIR. With no hash file
+either, boot serves the first-run setup panel only, on loopback,
+and the panel locks forever once the password is set. A malformed
+hash file fails closed at boot and never reopens setup. The value is
 Peter-held, never in repo, image, chat or logs.
 ADMIN_AUDIT_LOG_PATH is optional: set it to a private file path for
 the durable hash-chained audit log, leave it unset for in-memory
