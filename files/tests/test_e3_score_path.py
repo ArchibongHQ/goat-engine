@@ -446,7 +446,8 @@ class TestExtraVerdicts(unittest.TestCase):
         def capture_stub(verdicts, now, window_min=20.0, fetch=None,
                          deadline=None, on_event_rows=None, breaker=None,
                          fixtures=None, attempted_out=None,
-                         booking_check=None, deferred_out=None):
+                         booking_check=None, deferred_out=None,
+                         failures_out=None):
             # F1 (6 Dec 2026): main() passes deadline= (and, off dry-run,
             # on_event_rows=) kwargs; the stub ignores them -- the fake
             # fetch returns instantly so the deadline never trips, and
@@ -457,7 +458,10 @@ class TestExtraVerdicts(unittest.TestCase):
             # fixtures is None and the verdicts-only path runs as
             # before). Booking yield (16 Dec 2026) adds booking_check= /
             # deferred_out= (forwarded: no booking.lock in the run dir,
-            # so nothing defers). The signature stays explicit (no
+            # so nothing defers). Closing failure reasons (18 Dec
+            # 2026) add failures_out= (forwarded, so main() records
+            # per-event reasons from the fake capture too). The
+            # signature stays explicit (no
             # **kw) so a wrong kwarg name in main() fails loudly
             # instead of being swallowed.
             return orig_capture(verdicts, now, window_min,
@@ -465,7 +469,8 @@ class TestExtraVerdicts(unittest.TestCase):
                                 fixtures=fixtures,
                                 attempted_out=attempted_out,
                                 booking_check=booking_check,
-                                deferred_out=deferred_out)
+                                deferred_out=deferred_out,
+                                failures_out=failures_out)
 
         with mock.patch.object(co_mod, "capture_due", side_effect=capture_stub):
             with contextlib.redirect_stdout(buf):
