@@ -8,7 +8,7 @@ import {
   formatConvertReply, convertUsage,
 } from '../src/telegram-convert.js';
 
-test('targets match the proven wall minus source and link-only', () => {
+test('targets match the proven wall minus source and refused', () => {
   assert.deepEqual([...CONVERT_TARGETS],
     ['Bet9ja', '1xBet', 'BetKing', 'MSport', 'Betano', 'Premier Bet']);
 });
@@ -41,7 +41,7 @@ test('bare command and unknown bookmaker get usage, no attempt', () => {
 
 test('Betway is link only and SportyBet is the source, both refused', () => {
   assert.equal(parseConvertCommand('/convert Betway\nsr:match:1 | 1x2 | Home').reason,
-    'target_link_only');
+    'target_refused');
   assert.equal(parseConvertCommand('/convert SportyBet\nsr:match:1 | 1x2 | Home').reason,
     'target_is_source');
 });

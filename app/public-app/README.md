@@ -150,7 +150,7 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   the cap with no account, 1 free conversion a day on the Lagos
   day. `POST /api/convert/guest` converts one SportyBet slip, as
   legs, to one target bookmaker through the real conversion
-  service. No code is minted locally, Betway is link only and
+  service. No code is minted locally, Betway conversion is refused, with no link offered, and
   refused before the cap moves, replays are free, and a second
   run the same day is refused with a sign-up prompt. The visitor
   key is stored only as a day-scoped hash.
@@ -195,7 +195,7 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   the pack; a bookmaker the product does not list refuses the
   whole pack, so nothing drops in silence. No code is minted: the
   supplied source code rides on its own bookmaker only, every
-  other entry says code not minted yet, and Betway stays by link.
+  other entry says code not minted yet, and Betway conversion stays refused, with no link offered.
   Stateless, no account, nothing stored, no bookmaker call. The
   home page card runs the tool, in the guest rate bucket.
 - Margin transparency (CP-26): `POST /api/research/margin` takes
@@ -228,8 +228,8 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   book, view and track flags that match the wiring today, plus
   the markets that carry over per route, read from the same
   mapping table conversion uses. Only 1x2 carries today. No
-  route is live proven, Betway is by link, and the proven
-  wording stays 8 bookies plus Betway by link.
+  route is live proven, Betway conversion is refused and no Betway link is offered, and the proven
+  wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven.
 - Free Trial conversion preview (Q19): double opt-in
   (`/api/trial/preview/opt-in`, `/confirm`), then one preview at
   `POST /api/trial/conversion-preview`. Per-leg report, no code

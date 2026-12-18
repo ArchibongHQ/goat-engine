@@ -13,7 +13,8 @@ test('pair fixtures replay: converted and skipped reasons match per direction', 
   assert.equal(report.ok, true, JSON.stringify(report.pairs));
   assert.equal(report.pairs.length, PAIR_FIXTURES.length);
   assert.equal(report.liveCalls, false);
-  assert.match(report.provenWording, /8 bookies plus Betway by link/);
+  assert.match(report.provenWording, /SportyBet is the source/);
+  assert.match(report.provenWording, /0 live routes are proven/);
   for (const pair of report.pairs) {
     assert.equal(pair.synthetic, true);
     assert.equal(pair.converted, 2);

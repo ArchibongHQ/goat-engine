@@ -19,7 +19,7 @@ const checks = [
   ['no beta label', !/>\s*Beta\s*</.test(html) && !html.includes('Currently in beta')],
   ['no design examples label', !/design examples/i.test(html)],
   ['no preview label', !/preview only|Preview, no live|in this preview/i.test(html)],
-  ['bookmaker proven wording', html.includes('Convert between the bookies you actually use') && html.includes('Betway works by link')],
+  ['bookmaker proven wording', html.includes('Conversion routes, stated plainly') && html.includes('SportyBet is the source') && html.includes('0 live routes are proven') && !html.includes('Betway works by link')],
   ['no coming soon bookies', !html.includes('13+ coming soon')],
   ['pricing raw html', html.includes('id="planGrid"') && html.includes('Free Trial') && html.includes('₦200')],
   // Test-change-reason: strengthened, not weakened. The full honest phrase
@@ -33,7 +33,7 @@ const checks = [
   // feature-card assertions at equal strength. No new testimonials added.
   ['example testimonials labelled eight', html.includes('Example testimonials for investors.') && html.includes('Illustrative examples only, not real subscriber quotes.') && html.includes('data-testimonial-slot="filled"') && html.includes('Pause testimonials') && html.includes('>Example testimonial</span>') && !html.includes('id="voicesRow" hidden')],
   ['example testimonial names eight', ['Adaeze O.','Tunde B.','Chiamaka N.','Funmi A.','Emeka I.','Halima S.','Segun O.','Ibrahim M.'].every(h => html.includes('","' + h + '","'))],
-  ['betway tile visible name', html.includes('<b>Betway</b><small>Link only</small>')],
+  ['betway tile visible name', html.includes('<b>Betway</b><small>Conversion refused, no link offered</small>')],
   ['scored record beside example testimonials', html.includes('36 won, 15 lost, 1 push') && html.includes('300 resolved picks per confidence bin') && !html.includes('71.3%') && !html.includes('-0.11%')], // ref214: aggregate and CLV figures withheld until policy bars pass
   ['scroll progress restored', html.includes('motionProgress')],
   ['brand guide once', (html.match(/Brand Guide/g) || []).length === 1],
