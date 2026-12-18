@@ -5,7 +5,7 @@ Companion: docs/goat-prd-final.md. This plan folds in all 48 competitor parity m
 
 ## Sequence
 
-Phase 0 launch, P0: CP-01 to CP-20, CP-31, CP-32, CP-33, CP-34, CP-39. Longest pole is bookmaker coverage CP-15: terms check first per bookmaker, then adapter CP-31, identity proof CP-32 and pair fixtures CP-33 before any route is claimed. Public scored record CP-07 and calibration CP-20 ship with the board, not after it. CP-19 board coverage audit built locally 18 Dec 2026 in app/public-app/board-feed.mjs (docs/BOARD-COVERAGE-CP19-2026-12-18.md); daily run universe write and live proof owed.
+Phase 0 launch, P0: CP-01 to CP-20, CP-31, CP-32, CP-33, CP-34, CP-39. Longest pole is bookmaker coverage CP-15: terms check first per bookmaker, then adapter CP-31, identity proof CP-32 and pair fixtures CP-33 before any route is claimed. Public scored record CP-07 and calibration CP-20 ship with the board, not after it. CP-19 board coverage audit built locally 18 Dec 2026 in app/public-app/board-feed.mjs, and the daily merge writes the fixture universe into verdicts.json from files/merge_main.py (docs/BOARD-COVERAGE-CP19-2026-12-18.md); live proof owed.
 
 Phase 1 first release after launch, P1: CP-21 to CP-29, CP-35, CP-36, CP-37, CP-38, CP-40. Order inside the phase: best price and convert to all (CP-21, CP-22) on the Phase 0 adapter contract, then fan out, X and WhatsApp surfaces (CP-23, CP-24, CP-29), then public API, queue, cache, observability and webhooks (CP-35 to CP-38, CP-40) once internal routes are stable.
 

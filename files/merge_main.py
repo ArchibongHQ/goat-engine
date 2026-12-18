@@ -731,8 +731,18 @@ def main():
 
     # Date comes from the run folder (GOAT_RUN_DIR), never a hardcoded value.
     run_date = os.path.basename(os.path.normpath(RUN))
+    # CP-19: carry the fixture universe the merge was given, so the
+    # board coverage audit can prove every fixture was accounted for
+    # instead of reporting universe-not-supplied. Batch assignment
+    # ids first, then the early overnight verdicts, deduplicated in
+    # order. A fixture with no verdict stays listed, so the audit
+    # names it missing rather than the board looking complete.
+    _universe = list(dict.fromkeys(
+        list(want) + [v.get('eventId') for v in early
+                      if v.get('eventId')]))
     out = {"date": run_date, "run": "main",
            "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+           "fixture_universe_event_ids": _universe,
            "verdicts": verdicts,
            # Batch A (F-310): labelled, never slip legs (their verdicts
            # are NO_BET); quarantined maths errors stay visible.
