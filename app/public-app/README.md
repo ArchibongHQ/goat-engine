@@ -92,6 +92,22 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   fallback for vendor-side failures only, with personal data
   stripped. With neither helper nor key configured, chat stays a
   labelled local placeholder reply.
+- Live scores (Decision 58): day one is AI search, not a licensed
+  feed. `POST /api/live-scores/track` and the tracking poll ask
+  Gemini with Google Search grounding for the tracked fixtures,
+  team names only, and show a score only when the reply proves
+  search ran and the row carries an https source. The seen-at time
+  is stamped here, stale scores are labelled stale, and legs with
+  no sourced score stay unknown. With `GEMINI_HELPER_PATH` set, the
+  helper runs as `python3 <helper> grounded <model> <prompt>` and
+  prints one JSON line, `{status, model, text, sources}` where
+  sources are the grounding sources as `{url, title}` objects and
+  text is the model reply. Without a helper, `GEMINI_API_KEY` calls
+  generateContent with the `google_search` tool and reads the
+  grounding chunks. With neither configured, tracking returns
+  status unavailable and no score is shown. DeepSeek never scores:
+  it has no search grounding here, so a fallback score would come
+  from memory, and a Gemini failure stays honestly unavailable.
 - Telegram link: start from the web dashboard profile
   (`POST /api/telegram/link-start`, 6-digit code, 10 minutes, stored
   hashed, single use), bot confirms identity with `/link CODE`
