@@ -3,7 +3,7 @@ export function securityHeaders({ cspReportOnly = false } = {}) {
   const csp = [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self'",
     "img-src 'self' data: https:",
     "connect-src 'self'",
     "frame-ancestors 'none'",
@@ -29,6 +29,7 @@ export function validateHeaders(headers) {
   const csp = headers["Content-Security-Policy"] ?? "";
   const unsafe = [];
   if (csp.includes("'unsafe-eval'")) unsafe.push("unsafe-eval");
+  if (csp.includes("'unsafe-inline'")) unsafe.push("unsafe-inline");
   if (/script-src[^;]*\*/.test(csp)) unsafe.push("script-src wildcard");
   return { ok: missing.length === 0 && unsafe.length === 0, missing, unsafe };
 }

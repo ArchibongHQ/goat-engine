@@ -70,7 +70,7 @@ test('Q86 PWA: manifest, service worker and icon are served installable', async 
   const icon = await fetch(base + '/icon.svg');
   assert.equal(icon.status, 200);
   assert.match(icon.headers.get('content-type'), /svg/);
-  const page = await (await fetch(base + '/')).text();
+  const page = await (await fetch(base + '/')).text() + await (await fetch(base + '/app.js')).text();
   assert.ok(page.includes('rel="manifest"'));
   assert.ok(page.includes("serviceWorker.register('/service-worker.js')"));
 });
@@ -143,7 +143,7 @@ test('Q31 help: articles served and the page carries help plus report form', asy
   assert.equal(help.status, 200);
   assert.ok(help.body.articles.length >= 8);
   assert.ok(help.body.tags.includes('payment'));
-  const page = await (await fetch(base + '/')).text();
+  const page = await (await fetch(base + '/')).text() + await (await fetch(base + '/app.js')).text();
   for (const s of ['id="help"', 'Report a problem', 'loadHelp', 'reportProblem']) {
     assert.ok(page.includes(s), s);
   }

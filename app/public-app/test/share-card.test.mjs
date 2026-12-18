@@ -112,7 +112,7 @@ test('route refuses smuggled fields and bad slips as JSON', async () => {
 });
 
 test('home page has the one tap share card with honest copy', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(html, /Make share card/);
   assert.match(html, /\/api\/share-card/);
   assert.match(html, /navigator\.share/);

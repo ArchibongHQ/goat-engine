@@ -11,11 +11,11 @@ import { scanBundle, servedBundle } from "../../scripts/scan-client-bundle.mjs";
 
 const script = new URL("../../scripts/scan-client-bundle.mjs", import.meta.url).pathname;
 
-test("the served bundle still scans clean with all four assets", () => {
+test("the served bundle still scans clean with all six assets", () => {
   const clean = scanBundle(servedBundle());
   assert.deepEqual(clean.problems, []);
   assert.equal(clean.ok, true);
-  assert.equal(clean.assets, 4);
+  assert.equal(clean.assets, 6);
 });
 
 test("empty and partial bundles refuse instead of passing clean", () => {
@@ -59,5 +59,5 @@ test("CLI refuses extra arguments and still passes clean with none", () => {
   assert.match(bad.stderr || "", /usage/);
   const good = spawnSync(process.execPath, [script], { encoding: "utf8" });
   assert.equal(good.status, 0, good.stderr);
-  assert.match(good.stdout, /bundle-scan: ok assets=4/);
+  assert.match(good.stdout, /bundle-scan: ok assets=6/);
 });

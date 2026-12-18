@@ -69,7 +69,7 @@ test('Promise 22: free trial pick feed plus report preview, no codes leak', () =
 });
 
 test('Promise 14 UI: all categories rendered with copy buttons, escaped', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(html, /data-copy/);
   assert.match(html, /Copy code/);
   assert.ok(!html.includes("filter(s=>s.code)"), 'empty categories must stay visible');

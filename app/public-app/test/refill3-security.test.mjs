@@ -32,15 +32,40 @@ test('Q56 every response carries CSP and the security header set', async () => {
   }
 });
 
+test('Q56 CSP has no unsafe-inline and the page carries no inline code', async () => {
+  for (const path of ['/', '/health', '/app.js', '/app.css']) {
+    const r = await fetch(base + path);
+    await r.text();
+    const csp = r.headers.get('content-security-policy') || '';
+    assert.ok(!csp.includes('unsafe-inline'), `${path} CSP allows unsafe-inline: ${csp}`);
+    assert.ok(csp.includes("script-src 'self'"), `${path} script-src: ${csp}`);
+    assert.ok(csp.includes("style-src 'self'"), `${path} style-src: ${csp}`);
+  }
+  const page = await (await fetch(base + '/')).text();
+  assert.ok(!page.includes('onclick='), 'inline handler left in page');
+  assert.ok(!page.includes('<style'), 'inline style block left in page');
+  assert.ok(!/ style="/.test(page), 'style attribute left in page');
+  assert.match(page, /<script src="\/app\.js" defer><\/script>/);
+  assert.match(page, /<link rel="stylesheet" href="\/app\.css">/);
+  const js = await fetch(base + '/app.js');
+  assert.equal(js.status, 200);
+  assert.match(js.headers.get('content-type'), /javascript/);
+  assert.match(await js.text(), /data-action/);
+  const css = await fetch(base + '/app.css');
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get('content-type'), /text\/css/);
+  await css.text();
+});
+
 test('Q56 client page carries no secret-shaped strings', () => {
-  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   for (const re of [/sk_(live|test)_/, /AKIA[0-9A-Z]{16}/, /-----BEGIN [A-Z ]*PRIVATE KEY/,
     /xox[baprs]-/, /ghp_[A-Za-z0-9]{20,}/, /AIza[0-9A-Za-z_-]{20,}/])
     assert.ok(!re.test(page), `secret shape in client: ${re}`);
 });
 
 test('Q46 user data is escaped before innerHTML, never interpolated into handlers', () => {
-  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8') + readFileSync(new URL('../app.js', import.meta.url), 'utf8');
   assert.match(page, /const esc=/, 'escape helper present');
   // Code Hub entries and dashboard slips are user or board data.
   assert.match(page, /esc\(e\.bookmaker\)/);

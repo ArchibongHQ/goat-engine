@@ -1,0 +1,215 @@
+// Extracted from index.html so script-src needs no unsafe-inline (Q56).
+const $=id=>document.getElementById(id);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
+document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy);const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report);const d=e.target.closest('[data-redeem]');if(d)redeemPoints(d.dataset.redeem)});
+const api=async(p,o)=>{const r=await fetch(p,o);return{status:r.status,body:await r.json()}};
+function route(){const h=(location.hash||'#home').slice(1);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h))}
+addEventListener('hashchange',route);route();
+(async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${esc(t.displayName)}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button data-action="go-account">Subscribe</button></div>`).join('');
+const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${esc(x)}</option>`).join('');
+const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${esc(x.points)} points</p><button data-redeem="${esc(x.id)}">Redeem</button></div>`).join('');
+$('ladder').textContent=r.body.streakLadder.map(x=>x.days+' days: x'+x.multiplier).join('\n');loadCodes();})();
+async function submitChallenge(){let legs;try{legs=JSON.parse($('legs').value)}catch(e){$('challengeOut').textContent='Legs must be valid JSON';return}
+const r=await api('/api/challenge/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,tier:$('tier').value,legs})});
+$('challengeOut').textContent=JSON.stringify(r.body,null,2);loadBoard()}
+async function loadBoard(){const r=await api('/api/challenge/leaderboard?period='+$('period').value);
+$('boardOut').textContent=r.body.rows.length?JSON.stringify(r.body.rows,null,2):'No settled entries yet. Empty is honest: no invented winners.'}
+async function submitCode(){const r=await api('/api/code-hub',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({submitterId:$('user').value,bookmaker:$('chBookmaker').value,category:$('chCategory').value,code:$('chCode').value,legs:Number($('chLegs').value)||null,totalOdds:Number($('chOdds').value)||null})});
+$('codeOut').textContent=JSON.stringify(r.body,null,2);loadCodes()}
+async function loadCodes(){const r=await api('/api/code-hub?search='+encodeURIComponent($('chSearch').value));
+$('codes').innerHTML=r.body.entries.length?r.body.entries.map(e=>`<div class="card"><span class="badge">${esc(e.bookmaker)}</span> <b>${esc(e.code)}</b> <small>${esc(e.category)}${e.legs?' · '+esc(e.legs)+' legs':''}${e.totalOdds?' · '+esc(e.totalOdds)+' odds':''}</small> <button data-copy="${esc(e.code)}">Copy code</button> <button data-report="${esc(e.id)}">Report</button></div>`).join(''):'<p><small>No codes shared today yet.</small></p>'}
+async function reportCode(id){await api('/api/code-hub/report',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,reporterId:$('user').value})});loadCodes()}
+async function earn(){const r=await api('/api/rewards/earn',{method:'POST',headers:authHeaders(),body:JSON.stringify({action:'daily_checkin',idempotencyKey:'checkin-'+new Date().toISOString().slice(0,10)})});
+$('earnOut').textContent=JSON.stringify(r.body,null,2);if(r.status===201)loadRewards()}
+async function loadRewards(){const r=await api('/api/rewards/account',{headers:authHeaders()});
+$('earnOut').textContent=r.status===200?('Balance: '+r.body.availableBalance+' points. Streak: '+r.body.streak.days+' days. '+r.body.label):JSON.stringify(r.body,null,2)}
+async function redeemPoints(itemId){const r=await api('/api/rewards/redeem',{method:'POST',headers:authHeaders(),body:JSON.stringify({itemId,idempotencyKey:'redeem-'+itemId+'-'+Date.now()})});
+$('earnOut').textContent=r.body.ok?('Redeemed '+r.body.item.name+'. Balance: '+r.body.balanceAfter+' points. Fulfilment code: '+r.body.fulfilmentCode):JSON.stringify(r.body,null,2)}
+const explainerLink=s=>(s&&(s.combinedOdds>=10||s.lottery))?' <a href="/explainer/accumulator-variance">Why long accumulators rarely land</a>':'';
+let token=localStorage.getItem('goatToken')||'';
+const authHeaders=()=>({'content-type':'application/json',authorization:'Bearer '+token});
+async function register(){const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('legalAccept').checked,legalVersion:$('legalAccept').checked?'2026-12-draft':undefined})});
+if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
+async function login(){const r=await api('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})});
+if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
+async function me(){const r=await api('/api/auth/me',{headers:authHeaders()});$('accountOut').textContent=JSON.stringify(r.body,null,2)}
+async function checkout(){const r=await api('/api/payments/checkout',{method:'POST',headers:authHeaders(),body:JSON.stringify({tier:$('payTier').value,days:Number($('payDays').value),provider:$('payProvider').value,country:$('payCountry').value})});
+$('payOut').textContent=JSON.stringify(r.body,null,2);
+if(r.body.ok){const s=await api('/api/payments/simulate-success',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:r.body.checkout.reference})});
+$('payOut').textContent+='\nProvider webhook (local placeholder): '+JSON.stringify(s.body,null,2);me()}}
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function slipCards(slips){if(!slips||!slips.length)return '<p><small>No slip categories for your tier yet. Empty slips stay empty, never padded.</small></p>';
+return slips.map(s=>{const meta='<small>'+esc(s.legs||0)+' legs'+(s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small>';const coded=s.lottery&&s.code?'<button data-lottery-ack="'+esc(s.code)+'">I understand this is a lottery ticket. Show the code</button> <span data-lottery-code hidden></span> '+meta:s.code?'<span class="badge">'+esc(s.code)+'</span> <button data-copy="'+esc(s.code)+'">Copy code</button> '+meta:'<small>No code. Empty today, never padded.</small>';return '<div class="card"><b>'+esc(s.name||s.category||'Slip')+'</b> '+coded+(s.lottery?' <small>[Lottery, labelled. Long slip, honest hit rate is low.]</small>':'')+explainerLink(s)+'</div>'}).join('')}
+function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{b.textContent='Copy failed'}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>';slot.hidden=false;b.remove();bindCopy(scope)})}
+function pickCard(f,label){if(!f)return '';const e=f.explanation||{};
+return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away)+' - '+esc(f.pick||'No bet')+(f.odds?' @ '+esc(f.odds):'')+'</p><small>'
++(e.probabilityPct!=null?'Chance '+esc(e.probabilityPct)+'% (bundle confidence). ':'Chance: not publicly available. ')
++(e.lowerBoundEv!=null?'Value (lower-bound EV) '+esc(e.lowerBoundEv)+'. ':'Value: not publicly available. ')
++(e.story?'Story: '+esc(e.story):'Story: not publicly available.')
++(e.alternative?' Alternative: '+esc(e.alternative):'')+'</small></div>'}
+function historyLines(label,rows){if(!rows||!rows.length)return [label+' history: none yet.'];
+return rows.slice(0,10).map(r=>label+' '+(r.at||'time not recorded')+': '+JSON.stringify(r.detail||{}))}
+async function loadDashboard(){const r=await api('/api/dashboard',{headers:authHeaders()});
+if(r.status!==200){$('dashOut').textContent='Sign in under Account first.';return}
+const d=r.body,m=d.subscription.meters;
+$('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subscription.displayName,
+'Queries today: '+m.queries.used+' of '+m.queries.limit+' (resets '+m.queries.resetsAt+')',
+'Conversions today: '+m.conversions.used+' of '+m.conversions.limit,
+'Research balance: '+d.subscription.researchBalance.units+' of '+d.subscription.researchBalance.allowance+' units (resets '+d.subscription.researchBalance.resetsAt+'), leg cap '+d.subscription.researchBalance.maxLegs+', strategies: '+(d.subscription.researchBalance.strategies.join(', ')||'none on this tier'),
+'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
+'Feeling Lucky: WhatsApp only, sent once daily',
+'Telegram: '+(d.telegram&&d.telegram.linked?('linked'+(d.telegram.handle?' as '+d.telegram.handle:'')):'not linked'),
+'History detail (newest first, yours only):',
+...historyLines('Query',d.history.queries),...historyLines('Conversion',d.history.conversions),...historyLines('Import',d.history.imports)].join('\n');
+$('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
+$('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=d.settings.country||'';$('dashLanguage').value=d.settings.language||'en';
+$('dashLimit').value=d.settings.dailySpendLimitNaira??'';
+if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
+$('dashSlips').innerHTML=slipCards(d.slips)+pickCard(d.reports&&d.reports.freeTrialPick,'Free Trial pick');bindCopy($('dashSlips'))}
+async function buildStrategy(){const target=$('sbTarget').value;
+const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
+const b=r.body;
+if(!b.ok){$('sbOut').textContent=(b.reason==='insufficient_research_balance'?'Not enough research balance. Nothing was built and nothing was charged.':'Refused: '+b.reason+'. Nothing was charged.')+' Balance: '+(b.researchBalance?b.researchBalance.units:'unknown')+' units.';return}
+$('sbOut').textContent=['Built '+b.slip.legs.length+' of '+b.slip.requestedLegs+' legs at '+b.slip.combinedOdds+' total odds'+(b.slip.lottery?' [Lottery, labelled]':''),
+'Charged '+b.chargedUnits+' research unit(s). Balance left: '+b.researchBalance.units+' of '+b.researchBalance.allowance+'.',
+b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met':'not met, slip ships as built')):'',
+...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
+b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);loadDashboard()}
+async function saveSettings(){const limit=$('dashLimit').value;
+const country=$('dashCountry').value.trim().toUpperCase();const bookmaker=$('dashBookmaker').value.trim();
+const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value})});
+$('settingsOut').textContent=r.body.ok?'Saved. Your default bookmaker now fills the Code Hub form.':'Not saved: '+(r.body.reason||r.status)+'. Country must be a 2 letter code like NG.';
+if(r.body.ok&&bookmaker)$('chBookmaker').value=bookmaker}
+async function dashAction(p){const r=await api(p,{method:'POST',headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
+async function exportData(){const r=await api('/api/dashboard/export',{headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+async function exportConversations(){const r=await api('/api/dashboard/conversations/export',{headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+async function deleteConversations(){if(!confirm('Delete your stored conversations? Your account stays.'))return;
+const r=await api('/api/dashboard/conversations',{method:'DELETE',headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2)}
+async function deleteAccount(){if(!confirm('Delete your account for good?'))return;
+const r=await api('/api/dashboard/account',{method:'DELETE',headers:authHeaders()});
+$('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
+async function tgStart(){const r=await api('/api/telegram/link-start',{method:'POST',headers:authHeaders(),body:'{}'});
+$('tgOut').textContent=r.body.ok?('Send this to the GOAT AI bot within 10 minutes:\n/link '+r.body.linkCode+'\nThe bot will confirm your account, plan and quotas.'):JSON.stringify(r.body,null,2)}
+async function tgUnlink(){const r=await api('/api/telegram/unlink',{method:'POST',headers:authHeaders(),body:'{}'});
+$('tgOut').textContent=r.body.ok?'Telegram unlinked. You can relink any time.':JSON.stringify(r.body,null,2)}
+async function sendChat(){const r=await api('/api/chat',{method:'POST',headers:authHeaders(),body:JSON.stringify({message:$('msg').value})});
+const b=r.body;
+if(!b.ok){$('chatOut').textContent=b.reason==='tier_no_chat'?'Free Trial has no chat. Subscribe under Account to chat.':b.reason==='quota_exceeded'?'Daily quota reached. It resets at Lagos midnight.':JSON.stringify(b,null,2);return}
+if(b.status==='answered'){$('chatOut').textContent=b.reply;return}
+$('chatOut').textContent='Queued in the '+(b.queue?b.queue.lane:'standard')+' lane, position '+(b.queue?b.queue.position:'?')+'. Your plan delay is '+Math.ceil(b.waitMs/1000)+' seconds. Waiting for your answer...';
+const poll=async()=>{const s=await api('/api/chat/status?id='+b.jobId,{headers:authHeaders()});
+if(s.body.status==='answered'){$('chatOut').textContent=s.body.reply}else{setTimeout(poll,2000)}};
+setTimeout(poll,Math.min(b.waitMs+500,65000))}
+async function ticketRun(tool,args){const prev=await api('/api/ticket/preview',{method:'POST',headers:authHeaders(),body:JSON.stringify({tool,args})});
+if(prev.body.status!=='confirm-required'){$('ticketOut').textContent=prev.body.label||JSON.stringify(prev.body,null,2);return}
+if(!confirm('Run '+tool+'? One quota attempt is charged, including if it fails.')){$('ticketOut').textContent='Cancelled. Nothing was charged.';return}
+const r=await api('/api/ticket/execute',{method:'POST',headers:authHeaders(),body:JSON.stringify({tool,args:prev.body.groundedArgs,card:prev.body.card,idempotencyKey:'ui-'+Date.now()})});
+$('ticketOut').textContent=JSON.stringify(r.body.result||r.body,null,2)}
+async function buildTicket(){ticketRun('buildTicket',{request:$('ticketReq').value})}
+async function importPaste(){ticketRun('importSlip',{text:$('ticketPaste').value,source:'x-paste'})}
+async function findFixture(){const r=await api('/api/ticket/fixtures?q='+encodeURIComponent($('ticketFixture').value),{headers:authHeaders()});
+$('ticketOut').textContent=r.body.results&&r.body.results.length?r.body.results.map(f=>f.home+' v '+f.away+' ('+(f.league||'league not listed')+')').join('\n'):(r.body.label||'No match in today board.')}
+async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialPick)txt+='\nFree Trial pick: '+b.freeTrialPick.home+' v '+b.freeTrialPick.away+' - '+b.freeTrialPick.pick+' @ '+b.freeTrialPick.odds;if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;$('boardSlips').innerHTML=slipCards(b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=pickCard(b.freeTrialPick,'Free Trial pick')+((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
+async function loadOnboarding(){const t=localStorage.getItem('goatToken');const r=await api('/api/onboarding',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;
+$('onboardNote').textContent=b.budgetNote+' You are on '+(b.tier==='free-trial'?'Free Trial':b.tier)+'. '+b.progress.done+' of '+b.progress.total+' steps done.';
+$('onboardSteps').innerHTML=b.steps.map(s=>`<li>${s.done?'Done: ':''}<a href="${s.href}">${s.label}</a>${s.id===b.current&&!s.done?' (you are here)':''}</li>`).join('');
+$('onboardTrust').textContent=b.billingTrust.join('\n')}
+async function loadHelp(){const r=await api('/api/help');const b=r.body;
+$('helpArticles').innerHTML=b.articles.map(a=>`<div class="card"><h3>${a.title}</h3><p>${a.body}</p></div>`).join('');
+$('helpTag').innerHTML=b.tags.map(t=>`<option>${t}</option>`).join('')}
+async function reportProblem(){const r=await api('/api/support/report-problem',{method:'POST',headers:authHeaders(),body:JSON.stringify({tag:$('helpTag').value,summary:$('helpSummary').value})});
+$('helpOut').textContent=r.status===201?('Sent. Reference '+r.body.item.reference+'. Keep it. Support replies in this thread.'):JSON.stringify(r.body,null,2);if(r.status===201)loadSupportThreads()}
+
+async function loadBankroll(){const r=await api('/api/dashboard/bankroll',{headers:authHeaders()});
+if(r.status!==200){$('bankOut').textContent='Sign in under Account first.';return}
+const b=r.body,m=b.summary;
+$('bankOut').textContent=['Settled '+m.settled+' (won '+m.won+', lost '+m.lost+', void '+m.void+'), open '+m.open,
+'Staked NGN '+m.stakedNaira+', returned NGN '+m.returnedNaira+', profit NGN '+m.profitNaira,
+'ROI '+(m.roiPct==null?'not yet':m.roiPct+'%')+', win rate '+(m.winRatePct==null?'not yet':m.winRatePct+'%'),
+...b.entries.map(e=>e.code+' at '+e.bookmaker+': NGN '+e.stakeNaira+' @ '+e.combinedOdds+', '+e.status+(e.profitNaira==null?'':' (profit NGN '+e.profitNaira+')')),
+b.note].join('\n')}
+async function addBankroll(){const r=await api('/api/dashboard/bankroll',{method:'POST',headers:authHeaders(),body:JSON.stringify({code:$('bankCode').value,bookmaker:$('bankBookmaker').value,stakeNaira:Number($('bankStake').value),combinedOdds:Number($('bankOdds').value),idempotencyKey:'ui-'+Date.now()})});
+$('bankOut').textContent=r.status===201?('Logged '+r.body.entry.code+'. Potential return NGN '+r.body.entry.potentialReturnNaira+'. Record the result here after the games settle.'):('Refused: '+(r.body.reason||r.status)+'. Check the code, stake and odds.');if(r.status===201)loadBankroll()}
+async function loadSupportThreads(){const r=await api('/api/support/threads',{headers:authHeaders()});
+if(r.status!==200){$('supportOut').textContent='Sign in under Account first.';return}
+$('supportOut').textContent=r.body.threads.length?r.body.threads.map(t=>t.reference+' ['+t.tag+', '+t.status+'] '+t.summary+' ('+t.messages.length+' message(s))').join('\n'):'No support threads yet. Send a report above and it will stay here under its reference.'}
+async function guestConvert(){let legs;try{legs=JSON.parse($('guestLegs').value)}catch(e){$('guestOut').textContent='Legs must be valid JSON';return}
+const r=await api('/api/convert/guest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({legs,targetBookmaker:$('guestTarget').value,idempotencyKey:'ui-guest-'+Date.now()})});
+const b=r.body;
+if(b.cap)$('guestCap').textContent=b.cap.used+' of '+b.cap.dailyCap+' free guest conversions used today, '+b.cap.remaining+' left. No sign up needed.';
+$('guestOut').textContent=b.ok?b.direction.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'does not carry over')+' ['+l.flags.join(', ')+']').join('\n')+'\n'+b.label:(b.label||b.reason||JSON.stringify(b,null,2))}
+async function makeShareCard(){let legs;try{legs=JSON.parse($('shareLegs').value)}catch(e){$('shareOut').textContent='Legs must be valid JSON';return}
+const r=await fetch('/api/share-card',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:$('shareTitle').value,bookmaker:$('shareBookmaker').value,code:$('shareCode').value,legs})});
+if(!r.ok){const b=await r.json().catch(()=>({}));$('shareOut').textContent='Refused: '+(b.reason||b.error||r.status)+'. Check the code, games and odds.';return}
+const blob=await r.blob();const file=new File([blob],'defter-share-card.png',{type:'image/png'});
+const img=$('shareImg');img.src=URL.createObjectURL(blob);img.style.display='block';
+if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Shared slip'});$('shareOut').textContent='Share card sent. Code and odds as supplied, not verified here.';return}catch(e){if(e.name==='AbortError'){$('shareOut').textContent='Sharing cancelled. Your card is below.';return}}}
+const a=document.createElement('a');a.href=img.src;a.download='defter-share-card.png';a.click();
+$('shareOut').textContent='Share card downloaded. Send it on WhatsApp. Code and odds as supplied, not verified here.'}
+async function mergeSlipTool(){let slips;try{slips=JSON.parse($('mergeSlips').value)}catch(e){$('slipToolOut').textContent='Slips must be valid JSON';return}
+const r=await api('/api/slip/merge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({slips})});
+const b=r.body;
+$('slipToolOut').textContent=b.ok?['Merged '+b.legCount+' legs at '+b.totalOdds+' total odds. Duplicates removed: '+b.duplicatesRemoved+'.',
+...b.legs.map((l,i)=>(i+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds),
+...b.skipped.map(s=>'Skipped from slip '+(s.fromSlip+1)+': '+s.leg.game+' '+s.leg.selection+' ('+s.reason+'). '+s.note),
+b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the slips, games and odds.')}
+async function splitSlipTool(){let legs;try{legs=JSON.parse($('splitLegs').value)}catch(e){$('slipToolOut').textContent='Legs must be valid JSON';return}
+const mode=$('splitMode').value;
+const payload=mode==='count'?{legs,mode,parts:Number($('splitParts').value)}:{legs,mode,targetOdds:Number($('splitTarget').value)};
+const r=await api('/api/slip/split',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+const b=r.body;
+$('slipToolOut').textContent=b.ok?[...b.parts.flatMap((p,i)=>['Part '+(i+1)+': '+p.legCount+' legs at '+p.totalOdds+' total odds'+(p.targetOdds?' (target '+p.targetOdds+': '+(p.targetMet?'met':'not met')+')':''),
+...p.legs.map((l,j)=>(j+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds)]),b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, parts and target odds.')}
+async function viewSlipTool(){let legs;try{legs=JSON.parse($('viewLegs').value)}catch(e){$('viewCompareOut').textContent='Legs must be valid JSON';return}
+const r=await api('/api/slip/view',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs})});
+const b=r.body;
+$('viewCompareOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, kick off times and status words.')}
+async function compareOddsTool(){let sourceLegs,targetLegs;try{sourceLegs=JSON.parse($('viewLegs').value);targetLegs=JSON.parse($('compareTargetLegs').value)}catch(e){$('viewCompareOut').textContent='Both slips must be valid JSON';return}
+const r=await api('/api/slip/compare-odds',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:{code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs:sourceLegs},target:{legs:targetLegs}})});
+const b=r.body;
+$('viewCompareOut').textContent=b.ok?[...b.lines,'Return on 1,000 naira at these prices: source '+b.returnPer1000.source+', target '+b.returnPer1000.target+'.',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. The two slips need at least one game, market and selection in common.')}
+async function photoTextTool(){const r=await api('/api/slip/photo-text',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:$('photoText').value,bookmaker:$('photoBookmaker').value})});
+const b=r.body;
+$('photoOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Paste one leg per line with the price after @, for example Arsenal v Chelsea - 1x2: Home @ 2.10.')}
+async function fanOutTool(){let legs;try{legs=JSON.parse($('fanLegs').value)}catch(e){$('fanOut').textContent='Legs must be valid JSON';return}
+const r=await api('/api/slip/fan-out',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:$('fanTitle').value,bookmaker:$('fanBookmaker').value,code:$('fanCode').value,legs})});
+const b=r.body;
+$('fanOut').textContent=b.ok?['Pack for '+b.entryCount+' bookmakers, '+b.legCount+' legs at '+b.totalOdds+' total odds.',...b.entries.map(e=>e.bookmaker+': '+e.status+(e.code?' '+e.code:'')),'','Telegram text:',b.texts.telegram,'','WhatsApp text:',b.texts.whatsapp,'','X text:',b.texts.x,'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs and the source bookmaker name.')}
+async function marginTool(){let quotes;try{quotes=JSON.parse($('marginQuotes').value)}catch(e){$('marginOut').textContent='Quotes must be valid JSON';return}
+const r=await api('/api/research/margin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:$('marginGame').value,market:$('marginMarket').value,quotes})});
+const b=r.body;
+$('marginOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Every bookmaker must price the same selections, at a listed bookmaker name.')}
+async function popularTool(){let slips;try{slips=JSON.parse($('popularSlips').value)}catch(e){$('popularOut').textContent='Slips must be valid JSON';return}
+const payload={slips};if($('popularDate').value)payload.date=$('popularDate').value;
+const r=await api('/api/slip/popular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+const b=r.body;
+$('popularOut').textContent=b.ok?[...b.lines,'',...b.slips.flatMap(s=>[s.rank+'. '+s.sourceBookmaker+' '+s.sourceCode+' conversions:',...s.conversions.map(e=>'  '+e.bookmaker+': '+e.status+(e.code?' '+e.code:''))]),'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Each slip needs a listed bookmaker, a code, a load count and legs.')}
+async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
+const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
+if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}
+const conf=await api('/api/trial/preview/confirm',{method:'POST',headers:authHeaders(),body:JSON.stringify({token:opt.body.token})});
+if(conf.status!==200){$('trialOut').textContent=JSON.stringify(conf.body,null,2);return}
+const r=await api('/api/trial/conversion-preview',{method:'POST',headers:authHeaders(),body:JSON.stringify({legs,idempotencyKey:'ui-'+Date.now()})});
+const b=r.body;
+$('trialOut').textContent=b.status==='preview'
+?b.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'needs a fix')+' ['+l.flags.join(', ')+']').join('\n')+'\nNo code minted. No quota charged. '+b.upgrade
+:JSON.stringify(b,null,2)}
+async function enablePush(){const cfg=await api('/api/push/config');
+if(!cfg.body.configured){$('pushOut').textContent=cfg.body.gated;return}
+if(!('serviceWorker' in navigator)||!('PushManager' in window)){$('pushOut').textContent='Notifications are not supported in this browser.';return}
+const perm=await Notification.requestPermission();
+if(perm!=='granted'){$('pushOut').textContent='Notification permission was not granted. You can turn it on later in browser settings.';return}
+const reg=await navigator.serviceWorker.ready;
+const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:cfg.body.vapidPublicKey});
+const r=await api('/api/push/subscribe',{method:'POST',headers:authHeaders(),body:JSON.stringify({subscription:sub.toJSON()})});
+$('pushOut').textContent=r.body.ok?'Board notifications are on for this device.':'Sign in under Account first, then turn notifications on.'}
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/service-worker.js').catch(()=>{})}
+loadOnboarding();loadHelp();
+// CSP: no inline handlers. Buttons carry data-action and this one
+// delegated listener dispatches to the same functions by name.
+const ACTIONS={addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action;if(a==='go-account'){location.hash='#account';return}const f=ACTIONS[a];if(f)f(b.dataset.arg)});

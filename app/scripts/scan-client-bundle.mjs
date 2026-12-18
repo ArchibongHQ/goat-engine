@@ -1,5 +1,6 @@
 // Q56 CI gate: secret scan over the client bundle the public app
-// actually serves (page, service worker, manifest, icon), not only
+// actually serves (page, script, style, service worker, manifest,
+// icon), not only
 // source files. Anything in these bytes is public by definition, so
 // provider key shapes and the local placeholder secrets are banned
 // outright, with no fixture allowlist: a client bundle has no
@@ -20,7 +21,8 @@ const PLACEHOLDER_SECRETS = [
 // proves nothing, so a missing, blank, non-text or unknown asset
 // refuses instead of passing clean on a partial bundle (D16).
 export const EXPECTED_ASSETS = [
-  'index.html', 'service-worker.js', 'manifest.webmanifest', 'icon.svg',
+  'index.html', 'app.js', 'app.css',
+  'service-worker.js', 'manifest.webmanifest', 'icon.svg',
 ];
 
 export function scanBundle(assets) {
@@ -56,6 +58,8 @@ export function scanBundle(assets) {
 export function servedBundle() {
   return {
     'index.html': readFileSync(new URL('../public-app/index.html', import.meta.url), 'utf8'),
+    'app.js': readFileSync(new URL('../public-app/app.js', import.meta.url), 'utf8'),
+    'app.css': readFileSync(new URL('../public-app/app.css', import.meta.url), 'utf8'),
     'service-worker.js': SERVICE_WORKER,
     'manifest.webmanifest': JSON.stringify(MANIFEST),
     'icon.svg': ICON_SVG,

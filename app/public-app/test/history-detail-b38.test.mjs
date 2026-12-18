@@ -103,7 +103,10 @@ test('web query and conversion land as detail rows, second account sees none', a
 });
 
 test('dashboard page renders history detail lines, not counts alone', async () => {
-  const page = await (await fetch(base + '/dashboard')).text();
+  // B26: the page script is served from /app.js so CSP needs no
+  // unsafe-inline. Same assertions, read from page plus script.
+  const page = await (await fetch(base + '/dashboard')).text()
+    + await (await fetch(base + '/app.js')).text();
   assert.match(page, /History detail \(newest first, yours only\)/);
   assert.match(page, /historyLines\('Conversion',d\.history\.conversions\)/);
   assert.doesNotMatch(page, /querie\(s\)/);
