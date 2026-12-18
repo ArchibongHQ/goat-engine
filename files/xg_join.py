@@ -149,6 +149,22 @@ def _is_real_xg_block(block):
         ("apwin", "shadow", "proxy", "mirror", "not publicly"))
 
 
+def _unique_verdicts(verdicts):
+    """First row per eventId; rows with no eventId stay separate.
+
+    B23: xg_join counted 159 raw rows while board honesty counted
+    158 fixtures. One denominator basis everywhere: unique
+    eventIds, with raw and duplicate rows named beside it."""
+    raw = [v for v in verdicts or [] if isinstance(v, dict)]
+    seen, unique = set(), []
+    for i, v in enumerate(raw):
+        key = v.get("eventId") or ("row", i)
+        if key not in seen:
+            seen.add(key)
+            unique.append(v)
+    return raw, unique
+
+
 def _real_xg_union(verdicts):
     """Real xG found on either source, each fixture counted once.
 
@@ -158,7 +174,7 @@ def _real_xg_union(verdicts):
     a fixture covered by both is never double counted. APWin
     shadow and proxy/mirrored blocks never enter the union.
     """
-    verdicts = list(verdicts or [])
+    _raw, verdicts = _unique_verdicts(verdicts)
     found = selections = selections_found = 0
     for v in verdicts:
         has = (_is_real_xg_block(v.get("xg"))
@@ -193,11 +209,12 @@ def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
     ``key`` is the verdict field written ("xg" by default; D-26
     joins FotMob rows under "xg_fotmob" — own field, never mixed).
     """
-    with_xg = 0
-    selections_with_xg = 0
-    selections = 0
-    for v in verdicts:
-        xf.attach_xg(v, rows, source=source, n=n, key=key)
+    for v in verdicts or []:
+        if isinstance(v, dict):
+            xf.attach_xg(v, rows, source=source, n=n, key=key)
+    raw, unique = _unique_verdicts(verdicts)
+    with_xg = selections_with_xg = selections = 0
+    for v in unique:
         has = _valid_xg_block(v.get(key))
         if has:
             with_xg += 1
@@ -207,9 +224,12 @@ def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
                 selections_with_xg += 1
     # Per-board found-rate (Gap 3): N/M plus rate, None when the
     # denominator is 0 so an empty board never claims 0%.
-    return {"verdicts": len(verdicts), "verdicts_with_xg": with_xg,
-            "verdicts_with_xg_rate": (round(with_xg / len(verdicts), 4)
-                                      if verdicts else None),
+    return {"verdicts": len(unique), "verdicts_with_xg": with_xg,
+            "verdict_rows_raw": len(raw),
+            "duplicate_verdict_rows": len(raw) - len(unique),
+            "denominator_basis": "unique_event_id",
+            "verdicts_with_xg_rate": (round(with_xg / len(unique), 4)
+                                      if unique else None),
             "selections": selections,
             "selections_with_xg": selections_with_xg,
             "selections_with_xg_rate": (
@@ -217,7 +237,7 @@ def join_xg(verdicts, rows, source="footystats", n=5, key="xg"):
                 if selections else None)}
 
 
-def _apwin_shadow_block(run_dir):
+def _apwin_shadow_block(run_dir, verdicts=None, stamp=False):
     """APWin shadow coverage copied under its shadow label, or None.
 
     Shadow only: these counts are reported beside real xG found
@@ -243,8 +263,10 @@ def _apwin_shadow_block(run_dir):
         both = None
     if not _valid_count(any_team, fixtures):
         any_team = None
-    return {
+    block = {
         "label": "shadow_only_unpromoted",
+        "population": "prep_fixtures",
+        "denominator_basis": "unique_event_id",
         "fixtures": fixtures,
         "fixtures_both_teams": both,
         "fixtures_both_teams_rate": (
@@ -252,6 +274,22 @@ def _apwin_shadow_block(run_dir):
             if both is not None and fixtures else None),
         "fixtures_any_team": any_team,
     }
+    if verdicts is not None:
+        # Reconcile prep population against verdict population and,
+        # on the success path, stamp the shadow so board honesty
+        # counts the same fixtures (B23: audit 5/164 prep against
+        # honesty 0/158 verdicts). Failed gate: stamp=False, the
+        # verdicts file stays untouched and the block still names
+        # both populations.
+        try:
+            import apwin_xg as _apwin
+            rows = verdicts if stamp else [
+                dict(v) for v in verdicts if isinstance(v, dict)]
+            block["reconciliation"] = \
+                _apwin.stamp_shadow_on_verdicts(rows, shadow)
+        except Exception:
+            block["reconciliation"] = None
+    return block
 
 
 def _failed_coverage(run_dir, verdicts_path):
@@ -264,34 +302,51 @@ def _failed_coverage(run_dir, verdicts_path):
     APWin shadow file is present its coverage counts are copied
     in under a shadow label only: APWin is unpromoted, its
     values never enter verdict["xg"] here."""
-    total = 0
+    total = raw_total = 0
+    selections = 0
+    verdicts = []
     try:
         vdata = _load_json(verdicts_path)
         verdicts = vdata if isinstance(vdata, list) else \
             (vdata.get("verdicts", []) if isinstance(vdata, dict) else [])
-        total = len(verdicts)
+        _raw, _unique = _unique_verdicts(verdicts)
+        total, raw_total = len(_unique), len(_raw)
+        # Count selections too, on the same unique denominator:
+        # 18 Dec quoted 0 selections on a board with 147.
+        selections = sum(1 for v in _unique
+                         if isinstance(v, dict)
+                         and v.get("verdict") == "SELECTION")
     except (OSError, ValueError):
-        total = 0
+        total = raw_total = 0
+        selections = 0
     coverage = {
         "verdicts": total,
+        "verdict_rows_raw": raw_total,
+        "duplicate_verdict_rows": raw_total - total,
+        "denominator_basis": "unique_event_id",
         "verdicts_with_xg": 0,
         "verdicts_with_xg_rate": 0.0 if total else None,
-        "selections": 0,
+        "selections": selections,
         "selections_with_xg": 0,
-        "selections_with_xg_rate": None,
+        "selections_with_xg_rate": 0.0 if selections else None,
         "fotmob": {"verdicts": total, "verdicts_with_xg": 0,
                    "verdicts_with_xg_rate": 0.0 if total else None,
-                   "selections": 0, "selections_with_xg": 0,
-                   "selections_with_xg_rate": None},
+                   "selections": selections, "selections_with_xg": 0,
+                   "selections_with_xg_rate":
+                       0.0 if selections else None},
         "fotmob_rows": 0,
         "verdicts_with_real_xg": 0,
         "verdicts_with_real_xg_rate": 0.0 if total else None,
         "selections_with_real_xg": 0,
-        "selections_with_real_xg_rate": None,
+        "selections_with_real_xg_rate": 0.0 if selections else None,
         "coverage_mode": "unavailable_goals_only",
+        "disclosure": ("xG unavailable: the freshness gate refused "
+                       "the prep fetch, no stale xG was joined, and "
+                       "the board shipped goals-only; no pick carries "
+                       "an xG input"),
         "picks_unchanged": True,
     }
-    shadow = _apwin_shadow_block(run_dir)
+    shadow = _apwin_shadow_block(run_dir, verdicts=verdicts)
     if shadow is not None:
         coverage["apwin_shadow"] = shadow
     return coverage
@@ -422,7 +477,8 @@ def run(run_dir, run_date, source="footystats", n=5,
     coverage["teams_with_rows"] = (manifest or {}).get("teams_with_rows")
     coverage["rows_joined"] = len(rows)
     # APWin shadow beside real xG found, labelled, never pooled.
-    shadow = _apwin_shadow_block(run_dir)
+    shadow = _apwin_shadow_block(run_dir, verdicts=verdicts,
+                                 stamp=True)
     if shadow is not None:
         coverage["apwin_shadow"] = shadow
     report["coverage"] = coverage

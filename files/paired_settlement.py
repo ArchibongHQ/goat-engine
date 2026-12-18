@@ -63,6 +63,8 @@ PAIRED_NAME = "goals_rich_paired.jsonl"
 SHADOW_SLIPS_NAME = "goals_rich_shadow_slips.jsonl"
 SHADOW_SETTLED_NAME = "goals_rich_shadow_slips_settled.jsonl"
 RECONSTRUCTED_NAME = "goals_rich_paired_reconstructed.jsonl"
+DAILY_COUNT_NAME = "goals_rich_paired_daily_count.json"
+TARGET_PAIRED_UNITS = 30
 CATEGORIES = ("three_odds", "goal_rush")
 
 _GRADE_RESULT = {"W": "win", "V": "win", "L": "lose", "U": "lose",
@@ -102,11 +104,15 @@ def leg_record(leg):
         odds = leg.get("ft_over15_odds")
     if not isinstance(odds, (int, float)) or odds <= 1.0:
         return None
+    outcome = leg.get("outcome") or "Over 1.5"
+    specifier = leg.get("specifier")
+    if specifier is None:
+        specifier = "total=1.5" if outcome == "Over 1.5" else ""
     return {
         "eventId": str(leg["eventId"]),
         "market": leg.get("market") or "Over/Under",
-        "outcome": leg.get("outcome") or "Over 1.5",
-        "specifier": leg.get("specifier") or "total=1.5",
+        "outcome": outcome,
+        "specifier": specifier,
         "odds": float(odds),
     }
 
@@ -207,7 +213,12 @@ def record_pending(run_dir, date, category, with_legs, without_legs,
             pass
         kept.append(r)
     _write_jsonl(path, kept + rows)
+    try:
+        write_daily_count(run_dir, date)
+    except Exception:  # noqa: BLE001 count never blocks recording
+        pass
     return {"category": category, "paired": len(rows),
+            "informative": sum(1 for r in rows if r["informative"]),
             "quarantined_synthetic": quarantined,
             "unpaired_with": unpaired_with,
             "unpaired_without": unpaired_without, "path": path}
@@ -261,9 +272,18 @@ def _leg_profit(leg, lookup, scores_by_id):
             profit = {"W": leg["odds"] - 1.0, "V": (leg["odds"] - 1.0) / 2,
                       "L": -1.0, "U": -0.5, "P": 0.0}[grade]
         return _GRADE_RESULT[grade], float(profit)
-    # Totals fallback from the final score (paired legs are Over 1.5).
-    m = _TOTALS_RE.match(str(leg.get("outcome") or ""))
+    # Final-score fallback: totals legs, plus GG/NG (strategy Goal
+    # Rush ships GG-Yes beside Over legs; both settle exactly from
+    # the final score when no grade row exists for the leg).
     score = _SCORE_RE.match(str(scores_by_id.get(leg["eventId"]) or ""))
+    if score and str(leg.get("market") or "") in (
+            "GG/NG", "BTTS", "Both Teams To Score"):
+        both = int(score.group(1)) > 0 and int(score.group(2)) > 0
+        outcome = str(leg.get("outcome") or "")
+        if outcome in ("Yes", "No"):
+            won = both if outcome == "Yes" else not both
+            return ("win", leg["odds"] - 1.0) if won else ("lose", -1.0)
+    m = _TOTALS_RE.match(str(leg.get("outcome") or ""))
     if m and score:
         total = int(score.group(1)) + int(score.group(2))
         line = float(m.group(2))
@@ -359,6 +379,163 @@ def record_shadow_slip(run_dir, date, category, live_legs,
             "live_legs": len(record["live_legs"]),
             "shadow_legs": len(record["shadow_legs"]),
             "same_legs": record["same_legs"], "path": path}
+
+
+def write_daily_count(run_dir, date):
+    """Daily paired-sample count against the 30-unit harm gate.
+
+    Reads the pending feed, the cumulative settled feed and the
+    harm report in this run folder and writes DAILY_COUNT_NAME.
+    Settled informative units are counted by the harm monitor
+    itself (identical and duplicate pairs excluded there), so the
+    daily count can never disagree with the verdict count. No
+    pairs are created here; this only counts what was recorded.
+    """
+    pending = [r for r in _read_jsonl(os.path.join(run_dir,
+                                                    PENDING_NAME))
+               if r.get("date") == str(date)]
+    cumulative = _read_jsonl(os.path.join(run_dir, PAIRED_NAME))
+    if not cumulative:
+        # Today's folder before tonight's settlement: carry the
+        # latest earlier sibling cumulative feed, same rule
+        # settle_run uses, so the morning count is not a false 0.
+        parent = os.path.dirname(os.path.abspath(run_dir))
+        if os.path.isdir(parent):
+            for name in sorted(os.listdir(parent), reverse=True):
+                if name >= str(date):
+                    continue
+                cumulative = _read_jsonl(
+                    os.path.join(parent, name, PAIRED_NAME))
+                if cumulative:
+                    break
+    settled_live = settled_by_cat = None
+    status = None
+    try:
+        import goals_rich_harm_monitor as harm
+        report = harm.monitor(cumulative)
+        settled_live = report["n_live_paired_units"]
+        settled_by_cat = {c: report["by_category"][c]["n"]
+                          for c in CATEGORIES}
+        status = report["status"]
+    except Exception as exc:  # noqa: BLE001 count stays honest
+        status = "count_error: %r" % (exc,)
+        settled_live = sum(
+            1 for r in cumulative
+            if str(r.get("source") or "live") == "live"
+            and r.get("informative") is not False)
+        settled_by_cat = {
+            c: sum(1 for r in cumulative
+                   if r.get("category") == c
+                   and str(r.get("source") or "live") == "live"
+                   and r.get("informative") is not False)
+            for c in CATEGORIES}
+    by_category = {}
+    for cat in CATEGORIES:
+        rows = [r for r in pending if r.get("category") == cat]
+        by_category[cat] = {
+            "pending_paired": len(rows),
+            "pending_informative": sum(
+                1 for r in rows if r.get("informative")),
+            "pending_identical_excluded": sum(
+                1 for r in rows if not r.get("informative")),
+            "settled_informative_live": settled_by_cat.get(cat, 0),
+        }
+    count = {
+        "date": str(date), "decides": False,
+        "target_paired_units": TARGET_PAIRED_UNITS,
+        "pending_paired": len(pending),
+        "pending_informative": sum(
+            1 for r in pending if r.get("informative")),
+        "pending_identical_excluded": sum(
+            1 for r in pending if not r.get("informative")),
+        "settled_cumulative_rows": len(cumulative),
+        "settled_informative_live": settled_live,
+        "remaining_to_target": max(
+            0, TARGET_PAIRED_UNITS - settled_live),
+        "harm_status": status,
+        "by_category": by_category,
+        "note": "informative pairs only count toward the gate; "
+                "identical with/without legs and reconstructed "
+                "rows never count; no pair is invented to reach "
+                "the target",
+    }
+    path = os.path.join(run_dir, DAILY_COUNT_NAME)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(count, f, indent=2, sort_keys=True)
+    count["path"] = path
+    return count
+
+
+def _leg_key(rec):
+    return (rec["eventId"], rec["market"], rec["outcome"],
+            rec["specifier"])
+
+
+def record_from_shipped_board(run_dir, date, env=None):
+    """Fill a missing pending feed from the shipped board + shadow.
+
+    For each promoted category with shipped legs in slips.json and
+    no pending rows for this date, pair the shipped legs against
+    the recorded OFF shadow slip for the same date/category, but
+    only when the shipped legs are a subset of the shadow record's
+    live legs. That subset check is the correspondence proof: a
+    shadow recorded for a different slip is not a counterfactual
+    for these legs and is skipped, counted, never paired. Missing
+    shadow likewise records nothing. Existing pending rows are
+    preserved untouched. Record-only; never invents a pair.
+    """
+    out = {"recorded_categories": [], "missing_shadow": [],
+           "mismatched_shadow": [], "already_recorded": [],
+           "no_shipped_legs": []}
+    if not enabled(env) or not run_dir:
+        out["enabled"] = False
+        return out
+    slips_path = os.path.join(run_dir, "slips.json")
+    if not os.path.exists(slips_path):
+        out["reason"] = "no slips.json"
+        return out
+    with open(slips_path, encoding="utf-8") as f:
+        doc = json.load(f)
+    shipped = {}
+    for slip in doc.get("slips") or []:
+        if slip.get("category") in CATEGORIES:
+            shipped[slip["category"]] = slip.get("legs") or []
+    shadows = {}
+    for rec in _read_jsonl(os.path.join(run_dir, SHADOW_SLIPS_NAME)):
+        if rec.get("date") == str(date) and \
+                rec.get("category") in CATEGORIES:
+            shadows[rec["category"]] = rec
+    pending_cats = {r.get("category") for r in _read_jsonl(
+        os.path.join(run_dir, PENDING_NAME))
+        if r.get("date") == str(date)}
+    for cat in CATEGORIES:
+        legs = shipped.get(cat)
+        if not legs:
+            if cat in shipped:
+                out["no_shipped_legs"].append(cat)
+            continue
+        if cat in pending_cats:
+            out["already_recorded"].append(cat)
+            continue
+        shadow = shadows.get(cat)
+        if shadow is None:
+            out["missing_shadow"].append(cat)
+            continue
+        shipped_recs = [r for r in (leg_record(l) for l in legs) if r]
+        live_keys = {_leg_key(r) for r in shadow.get("live_legs")
+                     or []}
+        if not shipped_recs or not all(
+                _leg_key(r) in live_keys for r in shipped_recs):
+            out["mismatched_shadow"].append(cat)
+            continue
+        record_pending(run_dir, date, cat, legs,
+                       shadow.get("shadow_legs") or [], env=env)
+        out["recorded_categories"].append(cat)
+    try:
+        out["daily_count"] = write_daily_count(run_dir, date)
+    except Exception as exc:  # noqa: BLE001 record-only
+        out["daily_count_error"] = repr(exc)
+    return out
 
 
 def settle_shadow_slips(run_dir, lookup=None, scores_by_id=None):
@@ -592,6 +769,15 @@ def settle_run(run_dir, date, env=None, config_path=None,
     """
     if not enabled(env):
         return {"enabled": False}
+    # Scored-board recovery: a shipped board whose pending feed was
+    # never written (strategy Goal Rush, 17-18 Dec 2026) pairs its
+    # shipped legs against its recorded shadow before settling.
+    # Mismatched or missing shadows record nothing.
+    try:
+        shipped_recording = record_from_shipped_board(
+            run_dir, date, env=env)
+    except Exception as exc:  # noqa: BLE001 record-only
+        shipped_recording = {"error": repr(exc)}
     lookup, scores_by_id = _grade_lookup(run_dir)
     pending = _read_jsonl(os.path.join(run_dir, PENDING_NAME))
     settled, still_pending = settle_paired_rows(
@@ -691,7 +877,13 @@ def settle_run(run_dir, date, env=None, config_path=None,
                 1 for r in settled_shadow
                 if r.get("status") == "settled_unpaired"),
         }
+    try:
+        daily_count = write_daily_count(run_dir, date)
+    except Exception as exc:  # noqa: BLE001 record-only
+        daily_count = {"error": repr(exc)}
     return {"enabled": True, "date": str(date),
+            "shipped_board_recording": shipped_recording,
+            "daily_count": daily_count,
             "pending_found": len(pending),
             "settled_today": len(settled),
             "still_pending": still_pending,
@@ -713,10 +905,25 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--date", required=True)
+    ap.add_argument("--record-shipped-board", action="store_true",
+                    help="pair shipped slips.json legs against the "
+                         "recorded OFF shadow where the pending "
+                         "feed is missing (no invented pairs)")
+    ap.add_argument("--daily-count", action="store_true",
+                    help="write and print the daily paired count "
+                         "against the 30-unit gate")
     ap.add_argument("--reconstruct", action="store_true",
                     help="backfill reconstructed pairs from slips.json "
                          "goals-rich notes (labelled, separate file)")
     args = ap.parse_args(argv)
+    if args.record_shipped_board:
+        print(json.dumps(record_from_shipped_board(
+            args.run_dir, args.date), indent=2, sort_keys=True))
+        return 0
+    if args.daily_count:
+        print(json.dumps(write_daily_count(args.run_dir, args.date),
+                         indent=2, sort_keys=True))
+        return 0
     if args.reconstruct:
         print(json.dumps(reconstruct_pairs(args.run_dir, args.date),
                          indent=2, sort_keys=True))

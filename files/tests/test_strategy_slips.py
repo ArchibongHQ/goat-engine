@@ -25,7 +25,7 @@ CONFIG = os.path.join(STAGE, "slips_config.json")
 STRATEGY_12 = ["steady_2", "steady_5", "bold_10", "bold_20", "long_50",
                "long_100", "goal_rush", "corners_10", "halves_10",
                "value_picks", "banker_treble", "clean_sheet"]
-RETIRED_OLD = ["three_odds", "top_5", "hundred_odds", "thousand_odds",
+RETIRED_OLD = ["top_5", "hundred_odds", "thousand_odds",
                "twenty_thousand_odds", "defensible_10", "match_result_10"]
 
 _MARKETS = [
@@ -138,7 +138,9 @@ class TestStrategyConfig(unittest.TestCase):
     def test_band_definitions(self):
         cfg = slip_builder.load_config(CONFIG)
         cats = {c["name"]: c for c in cfg["categories"]}
-        want = {"steady_2": (2, 3, 3, 5), "steady_5": (5, 10, 5, 8),
+        # Test-change-reason: Steady 2 is exactly 2 legs (18 Dec
+        # 2026 audit), so min_legs and cap are both 2.
+        want = {"steady_2": (2, 3, 2, 2), "steady_5": (5, 10, 5, 8),
                 "bold_10": (10, 20, 8, 12), "bold_20": (20, 50, 10, 16),
                 "long_50": (50, 100, 14, 20),
                 "long_100": (100, None, 18, 30)}

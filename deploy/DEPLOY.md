@@ -30,6 +30,13 @@ waits for entity, counsel sign-off and Paystack compliance.
   non-root user, staging default, volume, healthcheck, no public
   admin and no secret values, with no server. A rollback manifest
   JSON can be passed as an argument; both digests must be pinned.
+  The CLI defaults to a public target and refuses while
+  security.txt still carries the placeholder contact on
+  example.invalid (Q101). `node deploy/validate-config.mjs
+  --local-beta` passes locally and labels the result as not a
+  public deploy. A real monitored mailbox on the bought domain
+  is what turns the public check green; no mailbox is invented
+  in the repo.
 - Fresh-boot proof: `node deploy/proof-local.mjs` boots the app on a
   spare port with a temp database, registers, signs in, reads the
   board, checks chat billing gate, backs up both state files

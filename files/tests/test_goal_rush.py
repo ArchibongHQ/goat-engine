@@ -11,7 +11,7 @@ class TestGoalRush(unittest.TestCase):
         self.cats = {c["name"]: c for c in self.cfg["categories"]}
 
     def test_total_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 16)
+        self.assertEqual(len(self.cfg["approved_slips"]), 21)  # PR #719 enhanced, 21 total
         self.assertIn("goal_rush", self.cfg["approved_slips"])
         self.assertEqual(self.cats["goal_rush"]["display"], "Goal Rush")
         self.assertEqual(self.cats["goal_rush"]["max_legs"], 8)
@@ -35,7 +35,8 @@ class TestGoalRush(unittest.TestCase):
     def test_steady_2_band(self):
         b = self.cats["steady_2"]["build"]
         self.assertEqual((b["target"], b["ceiling"]), (2.0, 3.0))
-        self.assertEqual((b["min_legs"], b["cap"]), (3, 5))
+        # Audit 18 Dec 2026: Steady 2 is exactly 2 legs.
+        self.assertEqual((b["min_legs"], b["cap"]), (2, 2))
 
 if __name__ == "__main__":
     unittest.main()

@@ -225,7 +225,10 @@ class TestMainNoBetNone(unittest.TestCase):
         self._write_board(selections=0)
         br.main([])  # explicit argv: None would parse the test runner's sys.argv
         report = open(os.path.join(self.dir, "report.html")).read()
-        self.assertIn("no selections on this board", report)
+        # Audit 18 Dec 2026: the dashboard honesty line replaced
+        # the old best-value line; zero selections render this.
+        self.assertIn("Best value:</b> none (no EV recorded on "
+                      "the headline pool)", report)
         self.assertNotIn("None%", report)
 
 

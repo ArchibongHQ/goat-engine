@@ -27,3 +27,9 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: history-secret-scan
+        name: Refuse secret shapes in the staged diff (values never printed)
+        entry: python3 scripts/history-secret-scan.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true

@@ -789,6 +789,12 @@ def gather(run_dir, flavour):
                              and preview else None)
     out["preview_search_source"] = (preview_name
                                     if out["preview_search"] else None)
+    # 3 odds enhanced shadow (18 Dec 2026): paired report written by
+    # three_odds_shadow.py. Missing renders as not yet run.
+    shadow = load_json(os.path.join(
+        run_dir, "three_odds_shadow_report.json"))
+    out["three_odds_shadow"] = (shadow if isinstance(shadow, dict)
+                                and shadow else None)
 
     return out
 
@@ -1750,6 +1756,36 @@ def _num(value, digits=4):
     return f"{value:.{digits}f}"
 
 
+def section_three_odds_shadow(data):
+    """Enhanced-method A-D shadow paired report. Record only."""
+    out = ['<h2 id="three-odds-shadow">3 odds enhanced shadow</h2>']
+    rep = data.get("three_odds_shadow")
+    if not rep:
+        out.append(
+            '<p class="note"><b>Not yet run.</b> No paired shadow '
+            "report in this run folder. Live three_odds parameters "
+            "stay untouched until the proof bar is met.</p>")
+        return "\n".join(out)
+    live, shadow = rep.get("live") or {}, rep.get("shadow") or {}
+    out.append(
+        "<p><b>Paired days %s.</b> Live legs %s, hit %s%%. Shadow "
+        "legs %s, hit %s%%. Edge %s points. Live slips won %s of "
+        "%s, shadow slips won %s of %s. Proof bar met: %s. %s.</p>"
+        % (esc(rep.get("days", "not recorded")),
+           esc(live.get("legs", "not recorded")),
+           esc(live.get("hit_pct", "not recorded")),
+           esc(shadow.get("legs", "not recorded")),
+           esc(shadow.get("hit_pct", "not recorded")),
+           esc(rep.get("edge_pts", "not recorded")),
+           esc((rep.get("live_slip") or {}).get("won", "not recorded")),
+           esc((rep.get("live_slip") or {}).get("slips", "not recorded")),
+           esc((rep.get("shadow_slip") or {}).get("won", "not recorded")),
+           esc((rep.get("shadow_slip") or {}).get("slips", "not recorded")),
+           esc(rep.get("proof_bar_met", "not recorded")),
+           esc(rep.get("promotion", ""))))
+    return "\n".join(out)
+
+
 def section_harm_coverage(data):
     """Goals-rich harm status and usable coverage, from the files the
     nightly settlement and acquisition already write. Record only:
@@ -2198,6 +2234,7 @@ decided legs only; pending legs are never counted as losses.</div>
 {section_s8(data, clv)}
 {section_s9(data, clv)}
 {section_harm_coverage(data)}
+{section_three_odds_shadow(data)}
 {section_scored_share(data)}
 {section_closing_sweep(data)}
 {section_preview_search(data)}

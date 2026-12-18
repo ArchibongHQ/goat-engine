@@ -329,6 +329,23 @@ def apply_live(verdicts, candidates_by_eid=None, run_dir=None,
     by_family = info.get("by_family") \
         if isinstance(info.get("by_family"), dict) else {}
     w_hat = info.get("w_hat", (info.get("overall") or {}).get("w_hat"))
+    # B23: stamp the APWin shadow onto every verdict (shadow fields
+    # only) so board honesty counts the fixtures the shadow file
+    # found, and record the prep-vs-verdict reconciliation. The
+    # audit quoted 5/164 prep fixtures while honesty quoted 0/158
+    # verdict fixtures because no stamp ever landed.
+    report["apwin_shadow"] = None
+    if run_dir:
+        try:
+            with open(os.path.join(run_dir, "apwin_xg_shadow.json"),
+                      encoding="utf-8") as fh:
+                _shadow = json.load(fh)
+            import apwin_xg as _apwin
+            report["apwin_shadow"] = \
+                _apwin.stamp_shadow_on_verdicts(verdicts, _shadow)
+        except Exception as exc:  # noqa: BLE001 shadow never blocks
+            report["errors"]["apwin_shadow"] = "%s: %s" % (
+                type(exc).__name__, exc)
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
     lb_evs, lb_agree, xg_counts, cal_rungs = [], [], {}, {}

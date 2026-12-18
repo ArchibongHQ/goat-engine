@@ -680,6 +680,80 @@ def markets_html(br, event, verdict):
         if isinstance(m, dict))
 
 
+
+# ------------------------------------------------- verdicts are the source
+_NO_BET_CODES = None
+
+
+def _no_bet_codes():
+    """Reason-code enum from no_bet_codes.py, the single source.
+
+    Searched beside this script, then in the live files dir, so a
+    copy of this builder in a run folder still finds the enum.
+    Returns an empty set if unavailable; the verifier then fails
+    any NO_BET code rather than the builder inventing one.
+    """
+    global _NO_BET_CODES
+    if _NO_BET_CODES is None:
+        _NO_BET_CODES = frozenset()
+        for d in (os.path.dirname(os.path.abspath(__file__)),
+                  LIVE_FILES_DIR):
+            path = os.path.join(d, "no_bet_codes.py")
+            if os.path.isfile(path):
+                spec = importlib.util.spec_from_file_location(
+                    "goat_no_bet_codes", path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _NO_BET_CODES = mod.NO_BET_CODES
+                break
+    return _NO_BET_CODES
+
+
+def is_no_bet(verdict):
+    """True when a verdict is a no-bet decision, not a selection."""
+    if not verdict:
+        return False
+    return (verdict.get("verdict") == "NO_BET"
+            or verdict.get("status") == "no_selection")
+
+
+def no_bet_code(verdict):
+    """Specific reason code recorded on a NO_BET verdict, or None."""
+    if not verdict:
+        return None
+    return (verdict.get("no_bet_reason_code")
+            or verdict.get("no_bet_bucket")
+            or verdict.get("no_bet_root_cause"))
+
+
+def verdict_fixtures(fixtures, verdicts_by_id):
+    """Fixture rows to render: exactly the verdicts, nothing else.
+
+    fixtures.json is an acquisition list and can hold fixtures the
+    board never judged (8 extra on 18 Dec 2026). Rendering those
+    made this file disagree with the board. Returns (kept, dropped)
+    where dropped lists acquisition ids with no verdict. A verdict
+    with no fixture row gets a row built from the verdict itself,
+    so section count always equals verdict count.
+    """
+    kept, dropped, seen = [], [], set()
+    for fx in fixtures or []:
+        eid = fx.get("eventId")
+        if eid in verdicts_by_id and eid not in seen:
+            kept.append(fx)
+            seen.add(eid)
+        elif eid not in verdicts_by_id:
+            dropped.append(eid)
+    for eid, v in verdicts_by_id.items():
+        if eid not in seen:
+            kept.append({
+                "eventId": eid, "home": v.get("home"),
+                "away": v.get("away"), "league": v.get("league"),
+                "ko": v.get("kickoff_wat") or v.get("ko") or "",
+            })
+            seen.add(eid)
+    return kept, dropped
+
 # ------------------------------------------------------------ fixture block
 def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
                   fd_block, derived, team_news_entry, fotmob_count):
@@ -702,7 +776,18 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     tlabel = br.time_block(hour)[1] if hour is not None else ""
 
     # Selection line + engine self-check label (D5 (a)).
-    if verdict:
+    # NO_BET is first-class: badge, specific reason code and reason,
+    # never a placeholder selection and never a KEEP self-check.
+    if is_no_bet(verdict) or (verdict and not verdict.get("market")):
+        code = no_bet_code(verdict)
+        reason = (verdict.get("no_bet_reason") or "").strip()
+        label = "No bet (%s)" % code if code else "No bet"
+        if code == "kicked_off":
+            label += " - kicked off before build"
+        sel = label + (": " + _strip_urls(reason) if reason
+                       else ": no reason recorded in verdict")
+        gv_txt = ""
+    elif verdict:
         sel = ("Selection: %s %s%s @ %s · confidence %s%% · value edge %s"
                % (verdict.get("market") or "?",
                   verdict.get("outcome") or "",
@@ -729,8 +814,10 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     head = ["<section class='card' id='%s'>" % esc(eid),
             "<div class='fixture-head'><span class='teams'>%d. %s v %s"
             "</span>" % (n, esc(home), esc(away))]
-    if verdict:
+    if verdict and not is_no_bet(verdict) and verdict.get("market"):
         head.append("<span class='badge pick'>Selection</span>")
+    elif verdict:
+        head.append("<span class='badge nobet'>No bet</span>")
     else:
         head.append("<span class='badge nobet'>No selection</span>")
     head.append("</div>")
@@ -745,7 +832,8 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     # Slice 8: two picks per fixture (first + story runner-up with
     # confidence, odds, EV and why the first won), rendered by the
     # shared board helper so both files say the same thing.
-    if verdict and hasattr(br, "render_two_picks"):
+    if (verdict and not is_no_bet(verdict) and verdict.get("market")
+            and hasattr(br, "render_two_picks")):
         head.append(br.render_two_picks(verdict))
 
     if event is None:
@@ -797,6 +885,7 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
     esc = br.esc
     blocks = []
     n_verdict = 0
+    n_no_bet = 0
     n_msport = 0
     n_xg = 0
     n_markets = 0
@@ -813,6 +902,8 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         blocks.append(blk)
         if verdict:
             n_verdict += 1
+            if is_no_bet(verdict) or not verdict.get("market"):
+                n_no_bet += 1
         ms = ctx["msport"].get(eid) or {}
         if (ms.get("msport_1x2") or {}).get("Home") is not None:
             n_msport += 1
@@ -824,6 +915,8 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
     stats = {
         "fixtures": len(fixtures),
         "with_verdict": n_verdict,
+        "selections": n_verdict - n_no_bet,
+        "no_bets": n_no_bet,
         "without_verdict": len(fixtures) - n_verdict,
         "msport_priced": n_msport,
         "xg_covered": n_xg,
@@ -834,7 +927,9 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "<div class='card'><h2>Coverage dashboard — %s%s</h2>"
         "<table>"
         "<tr><td>Fixtures</td><td>%d</td></tr>"
-        "<tr><td>With a verdict (selection)</td><td>%d</td></tr>"
+        "<tr><td>With a verdict</td><td>%d</td></tr>"
+        "<tr><td>Selections</td><td>%d</td></tr>"
+        "<tr><td>No bet</td><td>%d</td></tr>"
         "<tr><td>Without a verdict</td><td>%d</td></tr>"
         "<tr><td>MSport 1X2 priced</td><td>%d</td></tr>"
         "<tr><td>Football-data xG covered</td><td>%d</td></tr>"
@@ -849,7 +944,8 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "covered; "
         "FotMob xG is not presented as a live source.</p></div>"
         % (esc(date), esc(title_suffix), stats["fixtures"],
-           stats["with_verdict"], stats["without_verdict"],
+           stats["with_verdict"], stats["selections"],
+           stats["no_bets"], stats["without_verdict"],
            stats["msport_priced"], stats["xg_covered"], stats["markets"],
            stats["outcomes"], esc(generated_at)))
     doc = ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
@@ -1029,6 +1125,16 @@ def main(argv=None):
         if isinstance(verdicts_raw, dict) else verdicts_raw
     verdicts_by_id = {v["eventId"]: v for v in (verdicts_list or [])
                       if isinstance(v, dict) and v.get("eventId")}
+    if not verdicts_by_id:
+        print("ERROR: verdicts file has no verdicts; the all-fixtures "
+              "file renders verdicts only, so there is nothing to "
+              "render.", file=sys.stderr)
+        return 2
+    fixtures, dropped_ids = verdict_fixtures(fixtures, verdicts_by_id)
+    fixtures = sorted(fixtures, key=_ko_sort_key)
+    if dropped_ids:
+        print("Acquisition fixtures with no verdict, not rendered: "
+              "%d %s" % (len(dropped_ids), dropped_ids))
     enrich = data[EARLY_INPUT_MAP["enrichment_v2.json"] if args.early else "enrichment_v2.json"]
     if not isinstance(enrich, dict):
         enrich = {}

@@ -1811,9 +1811,18 @@ def propagate_preview_record(verdicts, story_by_eid):
         if str(status or "").startswith("not-attempted") \
                 or status == "search-error":
             new_count = None
-        elif count is not None:
+        elif count is not None and count > 0:
             new_count = count
-            status = status or ("searched" if count > 0 else None)
+            status = status or "searched"
+        elif count == 0 and status == "searched":
+            # searched_ok zero: a proven searched absence (B23).
+            new_count = 0
+        elif count == 0:
+            # Zero with no searched status proves nothing: ship
+            # None, never a searched zero the record cannot back.
+            new_count = None
+            if sv.get("preview_note") is None:
+                v["preview_note"] = "Not publicly available"
         else:
             # Status recorded, count not: keep the verdict count
             # rather than invent one, stamp the status only.

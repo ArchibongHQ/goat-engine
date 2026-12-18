@@ -96,6 +96,9 @@ def _corners_verdict(event_id="sr:match:72723370",
         "early_pass_done": None, "pivoted": False,
         "story_disagrees": story_disagrees,
         "story_pick": story_pick,
+        # Audit 18 Dec 2026: corners legs need a sourced lambda.
+        "corners_lambda": {"home": 5.8, "away": 3.7, "total": 9.5,
+                           "source": "last-5, n=5, synthetic"},
         "goal_verifier": {
             "action": action,
             "agreement": {"agree": False, "distance_pts": -34.0,

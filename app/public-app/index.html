@@ -20,7 +20,7 @@
 <button data-action="enablePush">Turn on board notifications</button>
 <pre id="pushOut"></pre></div>
 <div class="card"><h3>Free guest conversion, no sign up</h3>
-<p><small id="guestCap">1 free guest conversion a day. Convert one SportyBet slip to one bookmaker. No account needed. Betway conversion is refused and no Betway link is offered.</small></p>
+<p><small id="guestCap">1 free guest conversion a day. Convert one SportyBet slip to one bookmaker. No account needed. Betway is refused, no link route.</small></p>
 <label>Convert to <select id="guestTarget"><option>Bet9ja</option><option>1xBet</option><option>BetKing</option><option>MSport</option><option>Betano</option><option>Premier Bet</option></select></label>
 <textarea id="guestLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"1x2","selection":"home"}]'></textarea>
 <button data-action="guestConvert">Convert as guest</button>
@@ -59,7 +59,7 @@
 <button data-action="photoTextTool">Read my slip</button>
 <pre id="photoOut"></pre></div>
 <div class="card"><h3>Tipster fan out pack</h3>
-<p><small>One slip in, a pack out: a share card for every listed bookmaker, plus ready to paste Telegram, WhatsApp and X text. No booking code is minted here. Your source code rides on its own bookmaker only, and Betway stays by link. Legs and odds are as supplied by you and are not verified here. 18+</small></p>
+<p><small>One slip in, a pack out: a share card for every listed bookmaker, plus ready to paste Telegram, WhatsApp and X text. No booking code is minted here. Your source code rides on its own bookmaker only, and Betway stays refused, no link route. Legs and odds are as supplied by you and are not verified here. 18+</small></p>
 <input id="fanTitle" placeholder="Slip title, for example Saturday slip">
 <input id="fanBookmaker" placeholder="Source bookmaker, for example SportyBet">
 <input id="fanCode" placeholder="Source booking code (optional, never invented here)">
@@ -115,8 +115,12 @@
 <pre id="bankOut">Sign in, then load your ledger.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
 <input id="dashName" placeholder="Display name">
+<label>Default bookmaker <input id="dashBookmaker" placeholder="For example SportyBet" maxlength="40"></label>
+<label>Country code <input id="dashCountry" placeholder="NG" maxlength="2" class="w-5em"></label>
+<label>Language <select id="dashLanguage"><option value="en">English</option><option value="pidgin">Pidgin</option></select></label>
 <label><input id="dashNotify" type="checkbox" checked class="w-auto"> Notifications on</label>
 <input id="dashLimit" type="number" min="0" placeholder="Daily spend limit in naira (optional)">
+<pre id="settingsOut"></pre>
 <button data-action="saveSettings">Save settings</button></div>
 <div class="card"><h3>Responsible betting</h3>
 <p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p>

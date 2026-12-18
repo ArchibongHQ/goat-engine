@@ -14,8 +14,12 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture, requires_path
 from unittest import mock
+
+# Audit 18 Dec 2026: ci_skip sits beside this file; add the tests
+# dir so the import also works as tests.test_booking_driver.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ci_skip import requires_fixture, requires_path  # noqa: E402
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
@@ -214,12 +218,17 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertEqual(rc, 0)
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
+        # Audit 18 Dec 2026: 21 categories, 3 new slips, restored
+        # three_odds and PR #719 three_odds_enhanced.
         self.assertEqual(sorted(log["slips"]),
-                         sorted(["steady_2", "steady_5", "bold_10",
+                         sorted(["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
                                  "goal_rush", "corners_10", "halves_10",
                                  "value_picks", "banker_treble",
-                                 "clean_sheet", "lottery_ticket",
+                                 "clean_sheet", "ev_plus_six",
+                                 "verified_three",
+                                 "plus_line_away_five",
+                                 "lottery_ticket",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
@@ -392,14 +401,14 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             log = json.load(open(os.path.join(
                 out_dir, "booking_2026-12-02.json")))
             three = {b["eventId"]: b for b in
-                     log["slips"]["goal_rush"]["booked_legs"]}
+                     log["slips"]["three_odds"]["booked_legs"]}
             for booked in three.values():
                 self.assertEqual(booked["bound_market"], "Over/Under")
             defen = {b["eventId"]: b for b in
-                     log["slips"]["value_picks"]["booked_legs"]}
-            # F-342 keep-legs (C-plus): defensible_10 holds the same
-            # 3-leg set as hundred_odds and books it under its own
-            # category; the 1X2/Home assertions read hundred_odds.
+                     log["slips"]["banker_treble"]["booked_legs"]}
+            # Restored three_odds (18 Dec 2026) books the Tier 1 Over 1.5
+            # legs; banker_treble holds the 3 board picks and books
+            # fixture 1 under its own 1X2/Home market.
             self.assertEqual(defen["sr:match:90000001"]["bound_market"],
                              "1X2")
             self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
@@ -411,7 +420,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             # context). The fake binder binds everything to market
             # id 5 with outcome id 1; the Tier 1 legs carry
             # specifier "total=1.5", the 1X2 legs "".
-            for b in log["slips"]["goal_rush"]["booked_legs"]:
+            for b in log["slips"]["three_odds"]["booked_legs"]:
                 self.assertEqual(b["bound_market_id"], "5")
                 self.assertEqual(b["bound_specifier"], "total=1.5")
                 self.assertEqual(b["bound_outcome_id"], "1")
@@ -420,7 +429,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 defen["sr:match:90000001"]["bound_specifier"], "")
             self.assertEqual(
                 defen["sr:match:90000001"]["bound_outcome_id"], "1")
-            dup = log["slips"]["value_picks"]
+            dup = log["slips"]["banker_treble"]
             self.assertEqual(len(dup.get("booked_legs") or []), 3)
             self.assertEqual(dup["requested"], 3)
             self.assertEqual(dup["booked"], 3)
@@ -428,10 +437,9 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             built = booker.slip_builder.build_slips(
                 self._verdicts(), {"verdicts": self._verdicts()}, cfg,
                 regen_time=REGEN_TIME, events=self._events())
-            self.assertEqual(len(built["value_picks"]["legs"]), 3)
-            self.assertNotIn("duplicate_of", built["value_picks"])
-            self.assertEqual(built["banker_treble"].get("duplicate_of"),
-                             "value_picks")
+            self.assertEqual(len(built["banker_treble"]["legs"]), 3)
+            self.assertNotIn("duplicate_of", built["banker_treble"])
+            self.assertEqual(len(built["three_odds"]["legs"]), 3)
         finally:
             shutil.rmtree(parent, ignore_errors=True)
 

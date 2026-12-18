@@ -33,6 +33,19 @@ def _sel(**kw):
          "rationale": "Previews: 3 found. Form holds.",
          "goal_verifier": {"evidence_audit": {"verdict": "SUPPORTED"}}}
     v.update(kw)
+    # Evidence binding (18 Dec 2026): an unbound SUPPORTED audit
+    # downgrades to UNVERIFIABLE on the board face. Stamp the
+    # fixture audit to the final selection it describes, unless a
+    # test supplied a malformed or missing verifier on purpose.
+    gv = v.get("goal_verifier")
+    if isinstance(gv, dict):
+        audit = gv.get("evidence_audit")
+        if isinstance(audit, dict) and "audited_market" not in audit:
+            audit.update({
+                "audited_market": v.get("market"),
+                "audited_outcome": v.get("outcome"),
+                "audited_specifier": v.get("specifier") or "",
+                "audited_odds": v.get("odds")})
     return v
 
 

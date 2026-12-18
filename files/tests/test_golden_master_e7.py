@@ -137,7 +137,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v12")  # v12: 17 Dec coherence quarantine, see promotion_log
+        self.assertEqual(manifest["master_version"], "v13")  # v13: 18 Dec audit R33 DC pricing, see promotion_log
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -179,10 +179,10 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 656 FAIL, 51 WARN", validate_txt)  # v12: 17 Dec coherence quarantine, see promotion_log
+        self.assertIn("124 verdicts checked, 657 FAIL, 62 WARN", validate_txt)  # v13: 18 Dec audit R33 DC pricing, see promotion_log
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 656, fails)
+        self.assertEqual(len(fails), 657, fails)
         r27 = [f for f in fails if " FAIL R27 " in f]
         self.assertEqual(len(r27), 257, r27)  # v11: probability-truth findings moved R27 to R31 parity (100 R31)
         for known in KNOWN_FAILS:

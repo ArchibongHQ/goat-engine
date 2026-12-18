@@ -227,3 +227,55 @@ test('monthly no-loss: needs 12 settled, zero losses, at least one win', () => {
   // A different month is empty.
   assert.equal(store.monthlyNoLoss({ at: '2027-01-10T09:00:00Z' }).rows.length, 0);
 });
+
+test('B51 scored records: exact identity settles, eventId alone stays pending', () => {
+  const { store } = storeAt();
+  const exact = store.submit({ tier: 'jjc', userId: 'u1', legs: [
+    { eventId: 'e1', selection: 'Goals Over 1.5 Yes', market: 'Goals Over 1.5',
+      specifier: 'total=1.5', outcome: 'Yes', odds: 2.5, kickoffAt: kickoff(120) },
+    { eventId: 'e2', selection: 'Handicap Away (+2.5)', odds: 2, kickoffAt: kickoff(120) },
+  ] });
+  assert.equal(exact.ok, true, JSON.stringify(exact));
+  assert.equal(exact.entry.legs[0].market, 'Goals Over 1.5');
+  const run = store.settleFromScoredRecords([
+    { eventId: 'e1', market: 'Goals Over 1.5', specifier: 'total=1.5', outcome: 'Yes', grade: 'W' },
+    // Same event, different market: must not settle the e2 leg.
+    { eventId: 'e2', market: '1X2', specifier: '', outcome: 'Home', grade: 'W' },
+  ]);
+  assert.deepEqual(run, { settled: 0, stillPending: 1, matchedLegs: 1, pendingLegs: 1 });
+  const pending = store.get(exact.entry.id);
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.points, 0);
+  assert.deepEqual(pending.settlement.pendingLegs,
+    [{ eventId: 'e2', reason: 'no_exact_scored_record' }]);
+  const board = store.leaderboard({ period: 'day', at: T0 });
+  assert.equal(board.settlement.pending, 1);
+  assert.equal(board.rows[0].points, 0);
+  // Exact legacy selection text settles on the next run, once.
+  const done = store.settleFromScoredRecords([
+    { eventId: 'e1', market: 'Goals Over 1.5', specifier: 'total=1.5', outcome: 'Yes', grade: 'W' },
+    { eventId: 'e2', market: 'Handicap', specifier: 'hcp=2.5', outcome: 'Away (+2.5)', grade: 'W' },
+  ]);
+  assert.equal(done.settled, 1);
+  assert.equal(store.get(exact.entry.id).status, 'win');
+  assert.equal(store.get(exact.entry.id).points, 5);
+  assert.deepEqual(store.settleFromScoredRecords([]),
+    { settled: 0, stillPending: 0, matchedLegs: 0, pendingLegs: 0 });
+});
+
+test('B51 scored records: ungraded and conflicting records stay pending', () => {
+  const { store } = storeAt();
+  const a = store.submit({ tier: 'jjc', userId: 'u1', legs: [leg('e1', 6)] }).entry;
+  store.settleFromScoredRecords([
+    { eventId: 'e1', market: 'Home', specifier: '', outcome: 'win', grade: 'no_result' }]);
+  assert.equal(store.get(a.id).status, 'pending');
+  assert.equal(store.get(a.id).settlement.pendingLegs[0].reason, 'scored_record_ungraded');
+  store.settleFromScoredRecords([
+    { eventId: 'e1', market: 'Home', specifier: '', outcome: 'win', grade: 'W' },
+    { eventId: 'e1', market: 'Home', specifier: '', outcome: 'win', grade: 'L' }]);
+  assert.equal(store.get(a.id).status, 'pending');
+  assert.equal(store.get(a.id).settlement.pendingLegs[0].reason, 'scored_record_conflict');
+  const bad = validateSubmission({ tier: 'jjc', userId: 'u2', legs: [
+    { ...leg('e9', 6), market: 42 }] }, { submittedAt: T0 });
+  assert.ok(bad.errors.some((e) => e.code === 'invalid_leg_identity'));
+});

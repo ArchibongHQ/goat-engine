@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ci_skip import requires_fixture, requires_path
 
 STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -507,17 +508,31 @@ class TestTargetReaudit(unittest.TestCase):
         self.assertIn("TARGET_AUDIT_ERROR", audit["flags"])
 
     def test_final_audit_prefers_target_on_swap(self):
-        verdict = {"goal_verifier": {
+        # Audit 18 Dec 2026: the audit bound to the shipped
+        # selection judges it; an unbound label is downgraded.
+        shipped = {"eventId": "sr:match:9001", "market": "Over/Under",
+                   "outcome": "Over 1.5", "specifier": "total=1.5",
+                   "odds": 1.50}
+        verdict = dict(shipped, goal_verifier={
             "action": "SWAP",
-            "swap_target_audit": {"verdict": "WEAKLY_SUPPORTED"},
-            "evidence_audit": {"verdict": "NOT_SUPPORTED"}}}
-        self.assertEqual(gv.final_audit(verdict)["verdict"],
-                         "WEAKLY_SUPPORTED")
+            "swap_target_audit": gv.stamp_evidence_audit(
+                {"verdict": "WEAKLY_SUPPORTED"}, shipped),
+            "evidence_audit": gv.stamp_evidence_audit(
+                {"verdict": "NOT_SUPPORTED"},
+                dict(shipped, outcome="Over 2.5",
+                     specifier="total=2.5"))})
+        final = gv.final_audit(verdict)
+        self.assertEqual(final["verdict"], "WEAKLY_SUPPORTED")
+        self.assertFalse(final["evidence_stale"])
 
     def test_final_audit_uses_engine_audit_on_keep(self):
-        verdict = {"goal_verifier": {
+        shipped = {"eventId": "sr:match:9001", "market": "Over/Under",
+                   "outcome": "Over 2.5", "specifier": "total=2.5",
+                   "odds": 1.80}
+        verdict = dict(shipped, goal_verifier={
             "action": "KEEP",
-            "evidence_audit": {"verdict": "SUPPORTED"}}}
+            "evidence_audit": gv.stamp_evidence_audit(
+                {"verdict": "SUPPORTED"}, shipped)})
         self.assertEqual(gv.final_audit(verdict)["verdict"], "SUPPORTED")
         self.assertIsNone(gv.final_audit({}))
 

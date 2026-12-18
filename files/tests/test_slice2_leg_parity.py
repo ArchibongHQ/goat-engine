@@ -187,7 +187,7 @@ class TestCleanLbEv(unittest.TestCase):
             | lp.LABEL_ONLY_CATEGORIES, approved)
         self.assertEqual(
             lp.CLEAN_CATEGORIES - approved,
-            frozenset({"three_odds", "top_5", "hundred_odds",
+            frozenset({"top_5", "hundred_odds",
                        "thousand_odds", "twenty_thousand_odds",
                        "defensible_10", "match_result_10"}))
 

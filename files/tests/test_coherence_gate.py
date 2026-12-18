@@ -69,8 +69,12 @@ class TestCoherence(unittest.TestCase):
 
     def test_evidence_delta_labelled_not_blocked(self):
         # F-351 C-plus: evidence delta is a label + ranking
-        # penalty, not a block.
-        v = sel(goal_verifier={"evidence_audit": {"delta_pts": 12.0}})
+        # penalty, not a block. Audit 18 Dec 2026: the audit must
+        # be bound to the shipped pick, or its delta is ignored
+        # and the label downgrades to UNVERIFIABLE.
+        audit = {"delta_pts": 12.0, "verdict": "SUPPORTED"}
+        v = sel(goal_verifier={"evidence_audit": audit})
+        coherence_gate.stamp_evidence_audit(audit, v)
         self.assertIn("evidence_delta_gt_10",
                       coherence_gate.coherence_violations(v))
         board_gate.apply_board_gate([v])

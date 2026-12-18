@@ -1,6 +1,10 @@
 // GOAT AI local backend. Localhost only, no hosting, no money, no subscriber data.
 // Run: node server.mjs  (PORT env, default 8787)
 import { createServer } from 'node:http';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { decideReportAccess } from './reports/index.js';
+import { VIEW_ONLY_HEADERS, wrapViewOnly } from './reports/view-only.js';
 import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
@@ -26,6 +30,45 @@ export function createApp({ env = process.env } = {}) {
     return json(res, 200, enforceDelay({ tier, action: 'chat', enqueuedAtMs: now, nowMs: now }));
   }
   if (url.pathname === '/api/challenge/categories') return json(res, 200, { categories: CATEGORIES });
+
+  const reportMatch = url.pathname.match(/^\/api\/reports\/today\/(report|all-fixtures)$/);
+  if (url.pathname === '/api/reports/today' || reportMatch) {
+    // Local proof only: production refuses to start until real auth
+    // is wired above. Test users come from GOAT_TEST_USERS JSON:
+    // {"user-id": {"tier": "jjc", "active": true}}.
+    let users = {};
+    try { users = JSON.parse(env.GOAT_TEST_USERS || '{}'); } catch { users = {}; }
+    const userId = req.headers['x-goat-user-id'] || null;
+    const user = userId ? users[userId] : null;
+    const runDir = env.GOAT_REPORT_RUN_DIR || '';
+    // Publish time is the report file time on disk. No public
+    // publishing step exists (reversed 18 Dec 2026).
+    const date = env.GOAT_REPORT_DATE || basename(runDir);
+    let publishedAtMs = null;
+    try { publishedAtMs = statSync(join(runDir, 'report.html')).mtimeMs; }
+    catch { /* unpublished: metadata only */ }
+    const kind = reportMatch ? reportMatch[1] : 'report';
+    const decision = decideReportAccess({
+      userId, tier: user?.tier, subscriptionActive: Boolean(user?.active),
+      kind, early: url.searchParams.get('early') === '1',
+      publishedAtMs, nowMs: Date.now(),
+    });
+    if (!reportMatch) {
+      return json(res, decision.allowed ? 200 : decision.status, {
+        date, decision,
+        preview: decision.preview ? 'Free preview only. Full report is paid.' : undefined,
+      });
+    }
+    if (url.searchParams.has('download')) {
+      return json(res, 403, { error: 'download_not_allowed', note: 'Reports are view only inside the dashboard.' });
+    }
+    if (!decision.allowed) return json(res, decision.status, { error: decision.reason, decision });
+    const file = kind === 'report' ? join(runDir, 'report.html')
+      : join(runDir, `all_fixtures_${date}.html`);
+    if (!runDir || !existsSync(file)) return json(res, 404, { error: 'report_not_published' });
+    res.writeHead(200, VIEW_ONLY_HEADERS);
+    return res.end(wrapViewOnly(readFileSync(file, 'utf8')));
+  }
   if (url.pathname === '/api/loyalty') return json(res, 200, { streakLadder: STREAK_LADDER, redeem: REDEEM_CATALOGUE });
   if (url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });

@@ -28,6 +28,21 @@ test('milestones: auth gated, seeded deferred items, 360 phases', async () => {
   for (const item of ['audio', 'community', 'live scores', 'direct x', 'strategy search']) assert.ok(titles.includes(item), item);
   assert.ok(r.body.milestones.every((m) => m.id && m.phase && m.status && m.owner !== undefined));
   assert.ok(r.body.phases.length >= 3);
+  // Betting-gap features approved 18 Dec 2026: all six seeded, phased.
+  const byId = Object.fromEntries(r.body.milestones.map((m) => [m.id, m]));
+  const gapPhases = {
+    'bankroll-guardrail': 'launch',
+    'slip-trimmer-warning': 'launch',
+    'best-price-before-booking': 'launch',
+    'personal-records': 'beta-phase-2',
+    'bonus-real-value': 'later',
+    'tilt-warning': 'later',
+  };
+  for (const [id, phase] of Object.entries(gapPhases)) {
+    assert.ok(byId[id], `missing milestone ${id}`);
+    assert.equal(byId[id].phase, phase, `${id} phase`);
+    assert.equal(byId[id].status, 'planned', `${id} status`);
+  }
 });
 
 test('milestones: operator adds and edits, viewer cannot, audit written', async () => {

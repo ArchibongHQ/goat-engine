@@ -119,7 +119,7 @@ import os
 import re
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 LEDGER_VERSION = 1
 
@@ -478,6 +478,12 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         "artifact_label_derived": source_file is not None,
         "content_sha256": content.get("content_sha256") if content else None,
         "byte_length": content.get("byte_length") if content else None,
+        # B28: a disclosed cosmetic prefix makes the sent hash
+        # differ from the source file hash on purpose. Record both
+        # plus the disclosure, so the difference is explained in
+        # the receipt itself, not only in a side manifest.
+        "source_sha256": content.get("source_sha256") if content else None,
+        "disclosure": content.get("disclosure") if content else None,
         "attempts": [intent_attempt],
     }
     _save_ledger(path, ledger)
@@ -601,6 +607,10 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
     if content is not None:
         entry["content_sha256"] = content.get("content_sha256")
         entry["byte_length"] = content.get("byte_length")
+        if content.get("source_sha256") is not None:
+            entry["source_sha256"] = content.get("source_sha256")
+        if content.get("disclosure") is not None:
+            entry["disclosure"] = content.get("disclosure")
     _save_ledger(path, ledger)
     return status
 
@@ -964,6 +974,107 @@ def presentation_id_of(evidence):
     return match.group(1).strip() if match else None
 
 
+# B28 (18 Dec 2026) record consistency: structured clock and hash
+# fields beside the free-text note, so a receipt cannot disagree
+# with itself. WAT is UTC+1 year round (Africa/Lagos, no DST).
+_WAT = timezone(timedelta(hours=1))
+_EVIDENCE_SHA_RE = re.compile(r"artifact sha256:([0-9a-f]{64})")
+_PRESENTED_RE = re.compile(
+    r"presented[^0-9]*(\d{1,2}):(\d{2})\s*WAT", re.IGNORECASE)
+
+
+def _wat_iso(utc_iso):
+    parsed = _parse_time(utc_iso)
+    return parsed.astimezone(_WAT).isoformat() if parsed else None
+
+
+def evidence_sha256_of(evidence):
+    match = _EVIDENCE_SHA_RE.search(str(evidence or ""))
+    return match.group(1) if match else None
+
+
+def presented_at_wat_of(run_date, evidence):
+    """Structured presentation time from a main-chat note, or None.
+
+    The note names a WAT clock time; the entry stamps are UTC.
+    Reading one against the other looks like a clock conflict, so
+    the record carries both clocks explicitly (B28)."""
+    match = _PRESENTED_RE.search(str(evidence or ""))
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 23 or minute > 59:
+        raise ValueError(
+            "presentation time %02d:%02d WAT in evidence is not a "
+            "clock time; refusing to record" % (hour, minute))
+    return "%sT%02d:%02d:00+01:00" % (run_date, hour, minute)
+
+
+def _atomic_write_json(path, doc):
+    tmp = path + ".tmp-%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _mark_whatsapp_job_registered(source_file, artifact, recorded_wat):
+    """B28: a WhatsApp self-record proves its job was registered
+    and fired, so the specs file must not keep saying registered
+    false. Marks only the matching job; the top-level flag is true
+    only when every job is registered. Best effort: a missing or
+    unreadable specs file never blocks the ledger receipt."""
+    if not source_file:
+        return False
+    specs_path = os.path.join(os.path.dirname(
+        os.path.abspath(source_file)), "whatsapp_job_specs.json")
+    try:
+        with open(specs_path, encoding="utf-8") as f:
+            doc = json.load(f)
+        jobs = doc.get("jobs") or []
+        hit = False
+        for job in jobs:
+            if (job.get("ledger") or {}).get("artifact") == artifact:
+                job["registered"] = True
+                job["recorded_at_wat"] = recorded_wat
+                hit = True
+        if not hit:
+            return False
+        doc["registered"] = bool(jobs) and all(
+            job.get("registered") for job in jobs)
+        _atomic_write_json(specs_path, doc)
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _close_rep_deliver(run_dir, presentation_id):
+    """B28: the main presentation receipt closes the checklist
+    rep-deliver item, which otherwise stays PENDING after delivery
+    until a close-out re-run nobody may do. Only that item moves;
+    a missing or unreadable checklist never blocks the receipt."""
+    path = os.path.join(run_dir, "checklist.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        hit = False
+        for item in doc.get("items") or []:
+            if item.get("id") == "rep-deliver" \
+                    and item.get("status") != "PASS":
+                item["status"] = "PASS"
+                item["evidence"] = (
+                    "main presentation recorded in delivery ledger "
+                    "[presentation_id: %s]" % presentation_id)
+                hit = True
+        if hit:
+            _atomic_write_json(path, doc)
+        return hit
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def record_channel_delivery(path, run_date, channel, artifact, evidence,
                             source_file=None, content=None):
     """Record a WhatsApp/main-chat delivery from evidence (F-320).
@@ -992,6 +1103,28 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         raise ValueError("channel must be prefixed whatsapp:/main:/telegram:")
     if source_file is not None and content is None:
         content = proof_for_file(source_file)
+    # B28: the evidence note may carry the artifact hash from job
+    # creation. If the file changed since (18 Dec: report
+    # regenerated after the WhatsApp spec was written), that hash
+    # is stale and the receipt would disagree with itself. Refuse
+    # before writing; the caller re-records with fresh evidence.
+    evidence_sha = evidence_sha256_of(evidence)
+    content_sha = content.get("content_sha256") if content else None
+    if evidence_sha and content_sha and evidence_sha != content_sha:
+        raise ValueError(
+            "stale evidence hash for %s %s: note says artifact "
+            "sha256:%s but the file sent hashes to %s; refusing to "
+            "record an inconsistent receipt, re-record with fresh "
+            "evidence" % (channel, artifact, evidence_sha, content_sha))
+    presented_wat = presented_at_wat_of(run_date, evidence)
+    if presented_wat:
+        presented = _parse_time(presented_wat)
+        if presented > datetime.now(timezone.utc) + timedelta(
+                minutes=2):
+            raise ValueError(
+                "presentation time %s is in the future at recording "
+                "time; clock conflict, refusing to record"
+                % presented_wat)
     ledger = load_ledger(path)
     _k, latest = _latest_entry(ledger, run_date, artifact, channel)
     new_hash = content.get("content_sha256") if content else None
@@ -1010,6 +1143,9 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
             or (latest.get("evidence") == evidence
                 and (new_hash is None
                      or new_hash == latest.get("content_sha256")))):
+        if channel_kind(channel) == "whatsapp":
+            _mark_whatsapp_job_registered(
+                source_file, artifact, _wat_iso(_now_iso()))
         return {"key": _k, "status": SENT, "deduplicated": True}
     attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
     key = make_key(run_date, artifact, channel, attempt=attempt_number)
@@ -1019,6 +1155,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         "chat_id": str(channel), "channel": str(channel),
         "channel_kind": channel_kind(channel), "status": SENT,
         "message_id": None, "message_ids": [], "evidence": evidence,
+        "evidence_sha256": evidence_sha,
+        "recorded_at_wat": _wat_iso(now),
+        **({"presented_at_wat": presented_wat} if presented_wat
+           else {}),
         "created_at_utc": now, "updated_at_utc": now,
         "note": evidence, "attempt_number": attempt_number,
         "prior_key": _k,
@@ -1034,6 +1174,9 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
                       **({"content": content} if content else {})}],
     }
     _save_ledger(path, ledger)
+    if channel_kind(channel) == "whatsapp":
+        _mark_whatsapp_job_registered(
+            source_file, artifact, _wat_iso(now))
     return {"key": key, "status": SENT, "deduplicated": False}
 
 
@@ -1651,10 +1794,12 @@ def record_main_chat_presentation(path, run_date, chat_id,
     evidence = "%s [presentation_id: %s]" % (evidence, presentation_id)
     if message_ref:
         evidence = "%s [message_ref: %s]" % (evidence, message_ref)
-    return {artifact: record_channel_delivery(
+    results = {artifact: record_channel_delivery(
         path, run_date, "main:%s" % chat_id, artifact, evidence,
         source_file=sources[artifact], content=proofs[artifact])
         for artifact in artifacts}
+    _close_rep_deliver(run_dir, presentation_id)
+    return results
 
 def main(argv):
     parser = argparse.ArgumentParser(

@@ -97,3 +97,23 @@ test('GET /api/record and /record serve the same record in public', async () => 
   const home = await (await fetch(base + '/')).text();
   assert.match(home, /href="\/record"/);
 });
+
+test('claimed confidence is per-pick mean on headline denominator, not band midpoint', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-record-conf-'));
+  mkdirSync(join(dir, '2026-12-17'));
+  writeFileSync(join(dir, '2026-12-17', 'scores.json'), JSON.stringify({
+    date: '2026-12-17',
+    summary: { overall: { n_graded: 2, n_win: 2, n_loss: 0, n_push: 1, profit_units: 1 } },
+    by_confidence_band: [{ band: '80-90%', claimed: 0.85, n_win: 2, n_loss: 0 }],
+    picks: [
+      { confidence: 60, in_slip: true, grade: { outcome: 'W' } },
+      { confidence: 50, in_slip: true, grade: { outcome: 'W' } },
+      { confidence: 10, in_slip: false, grade: { outcome: 'W' } },
+      { confidence: 80, grade: { outcome: 'L' } },
+      { confidence: 10, in_slip: true, grade: { outcome: 'P' } },
+    ],
+  }));
+  const r = loadPublicRecord({ runsDir: dir });
+  assert.equal(r.claimedConfidencePct, 55);
+  assert.equal(r.claimedConfidenceN, 2);
+});

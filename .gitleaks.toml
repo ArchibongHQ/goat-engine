@@ -1,0 +1,21 @@
+# Gitleaks config for local runs: gitleaks detect --config .gitleaks.toml
+# The merge road does not depend on the gitleaks binary. The local
+# gate and the manual Security Scan workflow run
+# scripts/history-secret-scan.py, standard library only. This file
+# keeps an external scanner judging the same way when one is present.
+title = "goat-engine gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Reserved placeholder domains and obvious fixtures only"
+regexes = [
+  '''example\.invalid''',
+  '''example\.com''',
+  '''placeholder''',
+  '''changeme''',
+]
+paths = [
+  '''(^|/)\.env\.example$''',
+]

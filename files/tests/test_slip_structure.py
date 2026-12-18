@@ -61,7 +61,9 @@ class TestStructure(unittest.TestCase):
                          self.cfg["approved_slips"])
 
     def test_bands(self):
-        want = {"steady_2": (2.0, 3.0, 3, 5),
+        # Test-change-reason: Steady 2 is exactly 2 legs (18 Dec
+        # 2026 audit), so min_legs and cap are both 2.
+        want = {"steady_2": (2.0, 3.0, 2, 2),
                 "steady_5": (5.0, 10.0, 5, 8),
                 "bold_10": (10.0, 20.0, 8, 12),
                 "bold_20": (20.0, 50.0, 10, 16),
@@ -74,6 +76,8 @@ class TestStructure(unittest.TestCase):
             self.assertEqual(b["min_legs"], min_legs, name)
             self.assertEqual(b["cap"], cap, name)
             self.assertTrue(b["exclude_thin_data"], name)
+        self.assertEqual(self.cats["steady_2"]["build"]["exact_legs"], 2)
+        self.assertEqual(self.cats["steady_2"]["max_legs"], 2)
 
     def test_family_definitions(self):
         self.assertEqual(self.cats["corners_10"]["build"]["family"],

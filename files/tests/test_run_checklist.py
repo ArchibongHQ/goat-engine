@@ -107,6 +107,11 @@ class ChecklistCase(unittest.TestCase):
         self.slips = {"top_10": {"legs": [dict(self.vs[0])]}}
         self.booking = None
         self.codes = None
+        # Audit 18 Dec 2026: any FAIL blocks --final, so a clean
+        # board fixture must carry the scored-share census and the
+        # xG join report. Tests for those items opt out or
+        # overwrite the xG report with their own shape.
+        self.write_clean_artifacts = True
 
     def write(self):
         if self.vs is not None:
@@ -126,6 +131,24 @@ class ChecklistCase(unittest.TestCase):
         if self.codes is not None:
             with open(os.path.join(self.dir, "codes.json"), "w") as f:
                 json.dump(self.codes, f)
+        if getattr(self, "write_clean_artifacts", True):
+            n = len(self.vs) if isinstance(self.vs, list) and self.vs else 1
+            with open(os.path.join(self.dir, "scored_share.json"),
+                      "w") as f:
+                json.dump({"markets_scored": 95, "markets_offered": 100,
+                           "markets_logged_only": 5,
+                           "scored_share": 0.95, "floor": 0.95,
+                           "fixtures_analysed": n, "residue": []}, f)
+            with open(os.path.join(self.dir,
+                                   "xg_join_2026-12-02.json"), "w") as f:
+                json.dump({"date": "2026-12-02", "status": "ok",
+                           "freshness": {"failures": []},
+                           "coverage": {
+                               "verdicts": n, "verdicts_with_xg": n,
+                               "selections": n,
+                               "selections_with_xg": n,
+                               "teams_with_rows": 2,
+                               "teams_requested": 2}}, f)
 
     def check(self, extra=None):
         self.write()
@@ -1068,6 +1091,8 @@ GOOD_FIXTURES_HTML = (
     "<html><head><title>All fixtures 2026-12-02</title></head><body>"
     "<section class='card' id='sr:match:100'>"
     "<h2>Home FC v Away FC</h2><p>Premier League \u00b7 2026-12-02 18:00 WAT</p>"
+    "<p><span class='badge pick'>Selection</span> "
+    "Selection: Over/Under Over 1.5 @ 1.30</p>"
     "<details><summary>Fixture data</summary>"
     "<details><summary>(a) Enriched stats</summary>"
     "<table><tr><td>Corners \u2014 Home (last 5)</td>"
@@ -1176,6 +1201,7 @@ class TestXgFresh(ChecklistCase):
         self.dated = os.path.join(self.dir, "2026-12-02")
         os.makedirs(self.dated)
         self.dir = self.dated
+        self.write_clean_artifacts = False
 
     def _write_xg_join(self, status, failures=None, coverage=None):
         report = {"date": "2026-12-02", "status": status,
