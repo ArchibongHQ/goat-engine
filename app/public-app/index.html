@@ -153,12 +153,12 @@
 <button data-action="saveSettings">Save settings</button></div>
 <div class="card"><h3>Responsible betting</h3>
 <p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p>
-<button data-action="dashAction" data-arg="/api/dashboard/pause">Pause my account</button>
-<button data-action="dashAction" data-arg="/api/dashboard/self-exclude">Self-exclude</button>
+<button data-hold="900" data-action="dashAction" data-arg="/api/dashboard/pause">Pause my account</button>
+<button data-hold="900" data-action="dashAction" data-arg="/api/dashboard/self-exclude">Self-exclude</button>
 <button data-action="exportConversations">Export my conversations</button>
-<button data-action="deleteConversations">Delete my conversations</button>
+<button data-hold="900" data-action="deleteConversations">Delete my conversations</button>
 <button data-action="exportData">Export my data</button>
-<button data-action="deleteAccount">Delete my account</button>
+<button data-hold="900" data-action="deleteAccount">Delete my account</button>
 <pre id="dashActionOut"></pre></div>
 <div class="card"><h3>Telegram link</h3>
 <p><small>Same account, plan, quota and chat history on web and Telegram. Start here, then send the code to the GOAT AI bot as /link CODE within 10 minutes. Local beta: the bot is simulated locally until deploy.</small></p>

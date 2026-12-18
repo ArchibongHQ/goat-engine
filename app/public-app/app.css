@@ -8,3 +8,14 @@ button{background:#1d5c2e;cursor:pointer;width:auto}.badge{background:#1d5c2e;bo
 small{color:#a7c4ab}pre{white-space:pre-wrap}
 .share-img{max-width:100%;display:none}.w-auto{width:auto}.w-4em{width:4em}
 .w-5em{width:5em}
+
+/* Reel design layer app: skeleton, button progress, hold confirm, saved slip fill. */
+.skeleton{display:grid;gap:.6rem}.skeleton i{display:block;height:64px;border-radius:12px;background:linear-gradient(100deg,#0d1710 40%,rgba(46,150,255,.35) 50%,#0d1710 60%);background-size:200% 100%;animation:sk 1.2s linear infinite}
+@keyframes sk{to{background-position:-200% 0}}
+button.busy{position:relative;overflow:hidden;opacity:.85}button.busy::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:40%;background:#2E96FF;animation:bp 1s ease-in-out infinite alternate}
+@keyframes bp{from{transform:translateX(-60%)}to{transform:translateX(220%)}}
+button[data-hold]{position:relative;overflow:hidden;min-height:44px}button[data-hold]::before{content:"";position:absolute;inset:0;background:rgba(255,80,80,.45);transform:scaleX(var(--hold,0));transform-origin:left}
+button[data-hold]>*{position:relative}
+.save-slip{position:relative;overflow:hidden;min-height:44px}.save-slip::before{content:"";position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(46,150,255,.55);transition:height .5s cubic-bezier(.22,1,.36,1)}
+.save-slip[aria-pressed="true"]::before{height:100%}
+@media(prefers-reduced-motion:reduce){.skeleton i,button.busy::after{animation:none}.save-slip::before{transition:none}}
