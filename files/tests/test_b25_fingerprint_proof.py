@@ -48,13 +48,20 @@ class FingerprintProofTest(unittest.TestCase):
         self.run_dir = self.tmp.name
         self.ledger_path = os.path.join(self.run_dir, "bundle_ledger.jsonl")
         self.priv, self.pub = keypair()
-        self.key_file = os.path.join(self.run_dir, "signing-key.pem")
+        # The signer guard refuses key files inside the repo, and the
+        # suite runner points TMPDIR at tests/tmp inside the tree.
+        # The test key therefore lives in its own dir under /tmp,
+        # outside the repo, like the real Secure Vault route.
+        self.key_tmp = tempfile.TemporaryDirectory(
+            prefix="goat-test-key-", dir="/tmp")
+        self.key_file = os.path.join(self.key_tmp.name, "signing-key.pem")
         with open(self.key_file, "wb") as f:
             f.write(self.priv)
         os.chmod(self.key_file, 0o600)
         self.env = dict(ON, GOAT_BUNDLE_SIGNING_KEY_FILE=self.key_file)
 
     def tearDown(self):
+        self.key_tmp.cleanup()
         self.tmp.cleanup()
 
     def commit_signed(self):
