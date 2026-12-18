@@ -49,7 +49,10 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
 - Dashboard (PRD 8.2): profile, subscription meters with Lagos
   midnight reset, daily report and slip codes with copy from the local
   board feed (real bundle, tier-gated, codes withheld on Free Trial),
-  Feeling Lucky WhatsApp-only state, history, settings, help, and
+  Feeling Lucky WhatsApp-only state, history detail rows for queries,
+  conversions and imports (newest first, owner only, secret-shaped
+  detail stripped, export carries them, delete purges them), settings,
+  help, and
   responsible-betting controls (pause, self-exclude, spend limit, data
   export, delete account). Pause and self-exclude revoke all sessions
   (`/api/dashboard/*`, screen at `#dashboard`).
