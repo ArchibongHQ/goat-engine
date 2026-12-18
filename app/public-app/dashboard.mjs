@@ -68,6 +68,11 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       const telegram = link
         ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
         : { linked: false, handle: null, telegramId: null };
+      const whatsappLink = (db.data.whatsappLinks || []).find((x) => x.userId === userId);
+      const whatsapp = whatsappLink
+        ? { linked: true, phoneLast4: String(whatsappLink.whatsappId).slice(-4),
+          linkedAt: whatsappLink.linkedAt ? new Date(whatsappLink.linkedAt).toISOString() : null }
+        : { linked: false, phoneLast4: null };
       const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
       const board = boardFor ? boardFor(tier) : null;
       return {
@@ -76,6 +81,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           displayName: user.displayName || '', ageDeclared18: true,
           emailConfirmed: Boolean(user.emailConfirmedAt),
           telegram,
+          whatsapp,
           legal: { accepted: user.legalVersion === LEGAL_VERSION, version: user.legalVersion || null,
             currentVersion: LEGAL_VERSION },
         },
@@ -111,6 +117,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
         },
         telegram,
+        whatsapp,
         chatHistory: (db.data.chatJobs || []).filter((j) => j.userId === userId).slice(-20).map((j) => ({ jobId: j.id, channel: j.channel, message: j.message, status: j.status, reply: j.reply, at: new Date(j.enqueuedAt).toISOString() })),
         settings: { ...DEFAULT_SETTINGS, ...(user.settings || {}) },
         responsibleBetting: { paused: Boolean(user.paused), selfExcluded: Boolean(user.excluded) },
@@ -213,6 +220,9 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         // 6-digit code is guessable offline and helps nobody.
         telegramLinkCodes: (db.data.telegramLinkCodes || []).filter((c) => c.userId === userId)
           .map((c) => ({ userId: c.userId, expiresAt: new Date(c.expiresAt).toISOString(), attempts: c.attempts || 0 })),
+        whatsappLinks: (db.data.whatsappLinks || []).filter((l) => l.userId === userId),
+        whatsappLinkCodes: (db.data.whatsappLinkCodes || []).filter((c) => c.userId === userId)
+          .map((c) => ({ userId: c.userId, expiresAt: new Date(c.expiresAt).toISOString(), attempts: c.attempts || 0 })),
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
         bankrollEntries: (db.data.bankrollEntries || []).filter((x) => x.userId === userId),
         supportThreads: (db.data.supportThreads || []).filter((x) => x.userId === userId),
@@ -270,6 +280,12 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.telegramLinkCodes = (db.data.telegramLinkCodes || []).filter((c) => c.userId !== userId);
       db.data.telegramLinkAttempts = (db.data.telegramLinkAttempts || [])
         .filter((a) => a.telegramUserId !== String(user.telegramId));
+      const whatsappIds = (db.data.whatsappLinks || [])
+        .filter((l) => l.userId === userId).map((l) => l.whatsappId);
+      db.data.whatsappLinks = (db.data.whatsappLinks || []).filter((l) => l.userId !== userId);
+      db.data.whatsappLinkCodes = (db.data.whatsappLinkCodes || []).filter((c) => c.userId !== userId);
+      db.data.whatsappLinkAttempts = (db.data.whatsappLinkAttempts || [])
+        .filter((a) => !whatsappIds.includes(a.whatsappId));
       // Audit survives anonymised: action and time stay, identity goes.
       for (const row of db.data.audit) if (row.detail?.userId === userId) row.detail = {};
       db.audit('dashboard.account_deleted', {}, t);

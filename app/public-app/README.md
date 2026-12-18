@@ -97,6 +97,23 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   update_id, and a kill switch (`GOAT_TELEGRAM_BOT_DISABLED=1`)
   stops the bot without touching the web. Live still needs a bot
   token and webhook secret through Secure Vault plus a public URL.
+- WhatsApp parity (CP-29): start linking from the dashboard
+  (`POST /api/whatsapp/link-start`, 6-digit code, 10 minutes, stored
+  hashed, single use, five wrong codes lock that number for 10
+  minutes), then send `/link CODE` on WhatsApp. Status shows the
+  number last four only. Telegram and WhatsApp share one bot
+  dispatch, account, plan, quota, history and chat jobs. Commands
+  on both: `/board`, `/convert`, `/track`, `/account`, `/history`,
+  `/status`, `/unlink`, `/help`, plus plain chat. Board reads the
+  same tier fenced board as the web. Track watches supplied legs
+  for both channels and poll replies name delivery per channel.
+  `POST /api/whatsapp/webhook` checks the secret header, dedupes
+  the message id, and `GOAT_WHATSAPP_BOT_DISABLED=1` stops only
+  this bot. No sender is wired locally, so webhook replies ride
+  back marked not sent. Live needs the WhatsApp business account,
+  public URL, secret and sender through Secure Vault, template
+  approval where required, and a real phone check. See
+  `docs/WHATSAPP-PARITY-CP29-2026-12-18.md`.
 - Board-chat call site: `server.mjs` imports the board-chat local
   entry (`app/board-chat/src/local-entry.js`) behind the
   `GOAT_BOARD_CHAT_ENABLED` config flag, default off. Flag off, the

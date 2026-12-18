@@ -177,6 +177,11 @@ only. A corrupt audit file also fails closed at boot.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
+WhatsApp switches: GOAT_WHATSAPP_BOT_DISABLED,
+WHATSAPP_WEBHOOK_SECRET, GOAT_WHATSAPP_WEBHOOK_SECRET. The WhatsApp
+webhook reads WHATSAPP_WEBHOOK_SECRET first and the GOAT spelling as
+the alias. No sender is wired yet, so replies stay marked not sent
+until the business account and sender gate passes.
 Bachs staging: BACHS_STAGED_ENABLED.
 Second naira rail, test keys only, live keys refused in code:
 FLUTTERWAVE_SECRET_KEY, FLUTTERWAVE_WEBHOOK_HASH. Alert routes,
@@ -193,7 +198,7 @@ HTTPS origin and a sender holding the private key in Secure Vault.
 Fail-closed defaults: production without every required slot does
 not boot. Live vendor calls refuse unless GOAT_ALLOW_LIVE_VENDORS=1
 is set on purpose. Simulate flag in production is a boot error.
-Telegram webhook without its secret is refused in production.
+Telegram and WhatsApp webhooks without their secrets are refused in production.
 Unknown chat tier is refused. Chat checks billing before any AI
 call, tier comes from entitlement, never from the request.
 

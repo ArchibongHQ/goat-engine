@@ -19,8 +19,8 @@ const KNOWN = [...CONVERT_TARGETS, 'Betway', CONVERT_SOURCE]
   .sort((a, b) => b.length - a.length);
 const MAX_LEGS = 50;
 
-export function convertUsage() {
-  return 'Convert a SportyBet slip from Telegram. Send the target '
+export function convertUsage(channel = 'Telegram') {
+  return `Convert a SportyBet slip from ${channel}. Send the target `
     + 'bookmaker, then one leg per line as fixture | market | selection:\n'
     + '/convert Bet9ja\nsr:match:101 | 1x2 | Home\nsr:match:102 | 1x2 | Away\n'
     + `Targets: ${CONVERT_TARGETS.join(', ')}. Betway is by link. `

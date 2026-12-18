@@ -141,7 +141,22 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } } });
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
-    promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
+    promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message),
+    // CP-29: both bots read the same tier-fenced board and the same
+    // tracking watches as the web. Trial board access matches /api/board.
+    boardFor: (userId, tier) => {
+      const trialFull = tier === 'free-trial' && product.trialActive(userId);
+      const board = boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
+        trialFull ? 'obong-owo' : tier);
+      if (trialFull) board.tier = 'free-trial';
+      return board;
+    },
+    tracking: {
+      watch: (userId, body) => product.trackingWatch(userId, body),
+      list: (userId) => product.trackingWatches(userId),
+      unwatch: (userId, id) => product.trackingUnwatch(userId, id),
+      poll: (userId) => product.trackingPoll(userId),
+    } });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -590,6 +605,37 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const r = await chatTelegram.handleWebhookUpdate(body);
+        return json(res, r.status, r);
+      }
+      if (path === '/api/whatsapp/link-start' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        const r = chatTelegram.whatsappLinkStart(user.id);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      if (path === '/api/whatsapp/unlink' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, chatTelegram.whatsappUnlink(user.id));
+      }
+      if (path === '/api/whatsapp' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        return json(res, 200, { whatsapp: chatTelegram.whatsappStatus(user.id) });
+      }
+      if (path === '/api/whatsapp/webhook' && req.method === 'POST') {
+        // CP-29 local webhook: secret header, message dedupe, kill
+        // switch that spares the web. No sender is wired locally, so
+        // the reply rides back marked not sent. Live needs the
+        // WhatsApp business account, public URL and secret through
+        // Secure Vault.
+        if (env.GOAT_WHATSAPP_BOT_DISABLED === '1') return json(res, 503, { error: 'bot_disabled', note: 'WhatsApp bot kill switch is on. The web app is unaffected.' });
+        const expected = env.WHATSAPP_WEBHOOK_SECRET || env.GOAT_WHATSAPP_WEBHOOK_SECRET
+          || (deployed ? null : 'local-placeholder-webhook-secret');
+        if (!secretMatches(req.headers['x-whatsapp-webhook-secret'], expected)) return json(res, 401, { error: 'bad_webhook_secret' });
+        const body = await readBody(req);
+        if (!body) return json(res, 400, { error: 'invalid_json' });
+        const r = await chatTelegram.handleWhatsAppWebhook(body);
         return json(res, r.status, r);
       }
       if (path === '/api/board-chat' && req.method === 'POST' && boardChat) {
