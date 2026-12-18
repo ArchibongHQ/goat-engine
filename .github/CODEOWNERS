@@ -13,3 +13,7 @@ qa.toml @ArchibongHQ
 .github/pull_request_template.md @ArchibongHQ
 .github/workflows/ @ArchibongHQ
 .github/CODEOWNERS @ArchibongHQ
+app/db/ @ArchibongHQ
+app/backend/platform/src/billing.js @ArchibongHQ
+app/bundle-bridge/src/publisher.js @ArchibongHQ
+scripts/ci-gates.mjs @ArchibongHQ

@@ -1,0 +1,61 @@
+# U5 CI gates: Q57 Q58 Q71 Q97 Q100 Q104.
+# One cheap job on pull requests. No install step and no LFS fetch,
+# so a hosted run costs seconds, not a full suite. The full suites
+# stay manual-only in ci.yml, app-ci.yml and qa.yml while hosted
+# minutes are tight (docs/local-ci-gate.md). Code only, no deploy.
+name: CI gates (U5)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+concurrency:
+  group: ci-gates-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '26'
+      - name: Q57 CODEOWNERS crown-jewel paths
+        run: node scripts/ci-gates.mjs q57
+      - name: Q58 webhook replay, timestamp window, raw-body hash
+        run: node scripts/ci-gates.mjs q58
+      - name: Q71 actions pinned by SHA, dependabot, patch SLA
+        run: node scripts/ci-gates.mjs q71
+      - name: Q71 secret scan and SBOM, Q97 web and bot boundary
+        run: node app/beta-ops/scripts/security-scan.mjs --sbom-out /tmp/sbom.cdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom
+          path: /tmp/sbom.cdx.json
+      - name: Q71 vulnerability scan (arms when a lockfile lands)
+        run: |
+          if [ -f app/package-lock.json ]; then
+            cd app && npm audit --audit-level=high
+          else
+            echo 'no lockfile yet: zero installed dependencies to audit'
+          fi
+      - name: Q100 Definition of Done checklist in PR body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/ci-gates.mjs q100
+      - name: Q104 baseline file shape
+        run: node scripts/ci-gates.mjs q104
+      - name: Q104 baseline gate blocks a new failure, passes clean
+        run: |
+          printf 'FAIL: test_new_regression (tests.example)\n' > /tmp/new-failure.txt
+          if python3 files/tests/baseline_gate.py /tmp/new-failure.txt; then
+            echo 'baseline gate let a new failure through'
+            exit 1
+          fi
+          echo 'baseline gate blocked the new failure as required'
+          : > /tmp/clean.txt
+          python3 files/tests/baseline_gate.py /tmp/clean.txt
+      - name: U5 gate tests
+        run: node --test app/tests/ci-gates-u5.test.mjs
