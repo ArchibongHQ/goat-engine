@@ -170,7 +170,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     liveScoreProvider: liveScoreProvider ?? createLiveScoreProvider({
       env, now: () => now().getTime(),
       ...(fetchImpl ? { fetchImpl } : {}) }) });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }), privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail

@@ -42,6 +42,13 @@ export function createApiKeyStore({ now = () => Date.now(), maxPerUser = 5 } = {
       return row ? { userId: row.userId, keyId: row.id } : null;
     },
     list(userId) { return rows.filter((r) => r.userId === userId).map(view); },
+    // Account delete (B46): keys die with the account, hash and all.
+    eraseUser(userId) {
+      let removed = 0;
+      for (let i = rows.length - 1; i >= 0; i -= 1)
+        if (rows[i].userId === userId) { rows.splice(i, 1); removed += 1; }
+      return removed;
+    },
     revoke(userId, id) {
       const row = rows.find((r) => r.id === id && r.userId === userId && !r.revokedAt);
       if (!row) return false;
