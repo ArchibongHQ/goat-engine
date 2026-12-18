@@ -40,6 +40,7 @@ export function policyFor(method, path) {
   else if (['/api/convert/guest', '/api/share-card', '/api/slip/view',
     '/api/slip/compare-odds', '/api/slip/merge', '/api/slip/split',
     '/api/slip/photo-text', '/api/slip/fan-out', '/api/research/margin',
+    '/api/slip/popular',
     '/api/trial/preview/opt-in',
     '/api/trial/preview/confirm', '/api/trial/conversion-preview'].includes(path)) name = 'guest';
   else if (path === '/api/chat' || path === '/api/board-chat') name = 'chat';

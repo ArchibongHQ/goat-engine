@@ -128,6 +128,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/slip/photo-text', 'public', 'Read slip photo text back for confirmation, unread lines named, no code minted (CP-14)'],
   ['POST', '/api/slip/fan-out', 'public', 'Tipster fan out pack: share card per listed bookmaker plus Telegram, WhatsApp and X text, no code minted (CP-23)'],
   ['POST', '/api/research/margin', 'public', 'Margin transparency: supplied prices ranked by margin cost per 1,000 naira, method and source stated (CP-26)'],
+  ['POST', '/api/slip/popular', 'public', 'Most loaded codes of the day from supplied slips, ranked by supplied loads, labelled other players slips, no code minted (CP-25)'],
   ['GET', '/api/convert/fan-out/job', 'user', 'Conversion fan-out job status'],
   ['POST', '/api/convert/fan-out/job', 'user', 'Start conversion fan-out job'],
   ['POST', '/api/live-scores/track', 'user', 'Track a fixture for live scores'],
