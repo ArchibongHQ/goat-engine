@@ -590,7 +590,15 @@ def assert_eligibility_agreement(built, verdicts, cfg,
             if not ok:
                 problems.append("%s leg %s blocked: %s"
                                 % (name, eid, ",".join(reasons)))
-            elif eid not in pool_ids:
+            elif eid not in pool_ids and not (
+                    cat["build"].get("pool_source")
+                    == "tier1_calibrated_pool"
+                    and leg.get("sourced_from")
+                    == "tier1_calibrated_pool"):
+                # Tier 1 legs are evaluated Over 1.5 lines from all
+                # fixtures, not board selections, so they are not in
+                # the eligibility pool by design. Admission above
+                # still blocks thin and NOT_SUPPORTED legs.
                 problems.append(
                     "%s leg %s not in eligibility pool" % (name, eid))
     if problems:

@@ -29,3 +29,18 @@ class TestThreeOddsRestored(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTier1Agreement(unittest.TestCase):
+    def test_evaluated_leg_not_in_board_pool_agrees(self):
+        import slip_builder
+        import slip_eligibility
+        cfg = slip_builder.load_config(
+            os.path.join(FILES, "slips_config.json"))
+        leg = {"eventId": "sr:match:1", "market": "Over/Under",
+               "outcome": "Over 1.5", "odds": 1.40,
+               "sourced_from": "tier1_calibrated_pool",
+               "evaluated_not_selected": True}
+        built = {"three_odds": {"legs": [leg]}}
+        self.assertTrue(slip_eligibility.assert_eligibility_agreement(
+            built, [], cfg))
