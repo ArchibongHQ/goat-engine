@@ -16,6 +16,13 @@ const RESULTS = ['won', 'lost', 'void'];
 // whole, never cut down into a different key that could replay
 // the wrong entry.
 const MAX_ENTRIES_PER_USER = 1000;
+// B33: B19 capped messages per thread but not new threads, so
+// one account could open threads without limit. Cap open
+// threads per user at 10, the same per-user bound as push
+// subscriptions and tracking watches. Closed threads free a
+// slot. The cancellation thread is exempt from creation
+// blocking (hard wall, one reused thread) but counts as open.
+export const MAX_OPEN_SUPPORT_THREADS_PER_USER = 10;
 const MAX_MESSAGES_PER_THREAD = 200;
 const MAX_IDEMPOTENCY_KEY = 80;
 const MAX_MESSAGE = 1000;
@@ -125,6 +132,12 @@ export function createSubscriberLedger({ db, now = () => Date.now() }) {
     },
     openSupportThread(userId, { tag, summary }) {
       db.reloadCollection?.('supportThreads');
+      const openThreads = threadsFor(userId)
+        .filter((t) => t.reference && t.status !== 'closed').length;
+      if (openThreads >= MAX_OPEN_SUPPORT_THREADS_PER_USER)
+        return { ok: false, reason: 'too_many_open_threads',
+          limit: MAX_OPEN_SUPPORT_THREADS_PER_USER, openThreads,
+          note: 'Close a solved thread, or add to an open one, before opening a new thread.' };
       const at = new Date(now()).toISOString();
       const thread = { id: `support-user-${randomBytes(6).toString('hex')}`,
         reference: `SUP-${randomBytes(3).toString('hex').toUpperCase()}`,
