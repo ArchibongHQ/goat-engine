@@ -1275,6 +1275,20 @@ def main(argv=None):
     except Exception as _exc:
         print("warning: calibration feed failed: %r" % (_exc,), file=sys.stderr)
 
+    # Daily public record artifact (B48, Q09): build the dated record
+    # from the same scored records, gate stamped on it. Building is
+    # not publishing; nothing here writes a public surface.
+    try:
+        import public_record_artifact as _record
+        _art, _paths = _record.write(RUNS, os.path.join(FILES, "public-record"))
+        print("Public record artifact: publishable=%s scored_days=%s "
+              "gate_reasons=%s paths=%s" % (
+                  _art["publishable"], _art["scored_days"],
+                  _art["gate"]["reasons"], _paths))
+    except Exception as _exc:
+        print("warning: public record artifact failed: %r" % (_exc,),
+              file=sys.stderr)
+
     # B25/A58/Q10 score-against-fingerprint record: bind today's
     # scores.json to the pre-kickoff bundle commitment and write
     # fingerprint_score.json. Loud on failure, never blocks scoring;
