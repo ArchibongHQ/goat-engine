@@ -13,11 +13,12 @@ the calibrated edge, the confidence, and a one-line data-backed reason.
 If zero legs qualified, the message says so honestly (plan §3).
 If legs were dropped at booking, the message says which and why.
 
-SENDING: this script never sends anything itself. The WhatsApp send is
-done by the calling agent, via the established route (the same as the
-midday refresh): create a runonce cron job with delivery to the
-WhatsApp side chat (63900d8c-9e95-41f7-9cae-791f1141a763), whose body
-instructs the worker to send this message verbatim as its final reply.
+SENDING: this script never sends anything itself. The WhatsApp send
+goes through create_whatsapp_jobs.py --feeling-lucky-only, which
+writes the self-recording job spec: the job sends this message to
+the WhatsApp side chat and records the delivery in the delivery
+ledger (artifact feeling_lucky, source-file hash) before its final
+reply. A hand-created bare runonce never records a receipt.
 --dry-run is accepted for interface consistency and behaves the same
 (the message file is just a file; nothing is sent either way).
 
@@ -37,6 +38,16 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import booking_links
+
+# Gate approved by Peter 16 Dec 2026. Mirrors build_feeling_lucky
+# constants; a parity test ties the two so the printed gate can
+# never drift from the selecting gate again (B20, 18 Dec 2026:
+# the message still printed the retired +8/70/60 gate).
+EDGE_MIN = 5.0
+CONF_MIN = 65
+COMBINED_MIN = 55
+GATE_TEXT = (f"supported-only, calibrated edge ≥ +{EDGE_MIN:g}, "
+             f"confidence ≥ {CONF_MIN}, combined ≥ {COMBINED_MIN}")
 
 
 def _fmt_date(date_str):
@@ -62,9 +73,8 @@ def build_message(slip, code_rec, revised=False):
         lines = [f"Feeling Lucky — {date_label}", ""]
     legs = slip.get("legs") or []
     if not legs:
-        lines.append("No slip today — no fixture met the thresholds "
-                     "(supported-only, calibrated edge ≥ +8, confidence "
-                     "≥ 70, combined ≥ 60).")
+        lines.append("No slip today: no fixture met the "
+                     f"thresholds ({GATE_TEXT}).")
         exc = slip.get("excluded") or {}
         if exc:
             top = sorted(exc.items(), key=lambda kv: -kv[1])[:4]
@@ -85,9 +95,8 @@ def build_message(slip, code_rec, revised=False):
         lines.append(f"Slip built but NOT booked (no code) — "
                      f"{len(legs)} legs, total odds {total}.")
     lines.append("")
-    lines.append("Every leg below is a selection the analysis backs "
-                 "with a clear edge (calibrated edge ≥ +8, confidence "
-                 "≥ 70, combined ≥ 60, supported-only).")
+    lines.append("Every leg below is a selection the analysis "
+                 f"backs with a clear edge ({GATE_TEXT}).")
     lines.append("")
     for i, leg in enumerate(legs, 1):
         lines.append(
