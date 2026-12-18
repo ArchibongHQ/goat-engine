@@ -47,10 +47,12 @@ Safety (non-negotiable, enforced in code in safety_gates.py):
 
 Polling (Bot API 10.5, core.telegram.org/bots/api#getupdates, read
 1 Dec 2026 — see research_note.md):
-- Long polling: getUpdates with timeout=20 (positive; timeout 0 is
-  short polling, "for testing purposes only"). The client timeout is
-  55 s, longer than the server timeout, so a held request returns
-  normally instead of timing out client-side.
+- Long polling: getUpdates with timeout=10 (positive; timeout 0 is
+  short polling, "for testing purposes only"). The client timeout
+  is the hold plus the adaptive setup allowance measured by
+  send_telegram.py (45 to 90 s), capped by the remaining window
+  budget, so a held request returns normally instead of timing
+  out client-side even when egress setup spikes.
 - offset is the acknowledgement: an update is confirmed as soon as
   getUpdates is called with an offset higher than its update_id, and
   confirmation is IRREVOCABLE and CUMULATIVE — so the offset advances
@@ -98,15 +100,18 @@ import booking_links
 
 # ---------------------------------------------------------------- constants
 
-POLL_TIMEOUT = 20        # server-side long-poll hold, seconds (Bot API: >0)
-# Curl timeout: must exceed POLL_TIMEOUT by enough to absorb connection
-# setup through the egress proxy, where TLS alone has been measured at
-# 13.5 s (11 Dec 2026) and a tiny request took ~20 s end to end on
-# 18 Dec 2026, when the old 30 s hold plus 25 s slack died with curl
-# rc=28 three windows in a row. Hold 20 with client 55 keeps 35 s of
-# slack and the worst-case window overrun (240 + 55) inside the 300 s
-# cron cadence.
-POLL_CLIENT_TIMEOUT = 55
+POLL_TIMEOUT = 10        # server-side long-poll hold, seconds (Bot API: >0)
+# Nominal client cap: hold plus the maximum adaptive setup
+# allowance (90 s, send_telegram.setup_allowance_seconds). Fixed
+# slack failed twice on 18 Dec 2026: 25 s in the afternoon, then
+# 35 s in the evening, both curl rc=28 when proxy CONNECT plus TLS
+# setup spiked. The allowance now adapts from measured setup, the
+# hold shrinks near the deadline, and no call is planned past the
+# hard deadline (window + 45 s, inside the 300 s cron cadence).
+POLL_CLIENT_TIMEOUT = 100
+POLL_HARD_OVERRUN_SECONDS = 45
+POLL_MIN_BUDGET_SECONDS = 20
+POLL_MAX_TRANSPORT_RETRIES = 8
 POLL_LIMIT = 100         # Bot API max per getUpdates call
 POLL_WINDOW_SECONDS = 240  # bounded window per cron invocation (< 300 s cadence)
 MAX_TEXT = 4096          # Bot API sendMessage limit (UTF-16 units)
@@ -293,6 +298,26 @@ def reply_contains_codes(text):
     return bool(_CODE_RE.search(text or ""))
 
 
+def plan_poll_call(budget_seconds, setup_allowance,
+                   hold=POLL_TIMEOUT):
+    """Plan one getUpdates call inside a remaining time budget.
+
+    Returns hold, client_timeout and connect_timeout, or None when
+    the budget is too small to be worth a call. The client timeout
+    never exceeds the budget, so a call starting near the hard
+    deadline cannot overrun the cron cadence. Near the deadline
+    the server hold shrinks first; setup keeps its allowance.
+    """
+    if budget_seconds is None or budget_seconds < POLL_MIN_BUDGET_SECONDS:
+        return None
+    allowance = max(35, min(90, int(setup_allowance)))
+    planned_hold = min(int(hold),
+                       max(1, int(budget_seconds) - allowance))
+    client = min(int(budget_seconds), planned_hold + allowance)
+    return {"hold": planned_hold, "client_timeout": client,
+            "connect_timeout": min(allowance, client)}
+
+
 # ---------------------------------------------------------------- transport
 
 class LiveTransport:
@@ -322,14 +347,22 @@ class LiveTransport:
         return self._st
 
     def get_updates(self, offset=None, timeout=POLL_TIMEOUT,
-                    limit=POLL_LIMIT):
+                    limit=POLL_LIMIT, budget_seconds=None):
         st = self._load()
-        query = {"limit": limit, "timeout": timeout,
+        allowance = st.setup_allowance_seconds()
+        if budget_seconds is None:
+            budget_seconds = timeout + allowance
+        plan = plan_poll_call(budget_seconds, allowance, hold=timeout)
+        if plan is None:
+            raise RuntimeError(
+                "poll budget too small for a getUpdates call")
+        query = {"limit": limit, "timeout": plan["hold"],
                  "allowed_updates": json.dumps(["message"])}
         if offset is not None:
             query["offset"] = offset
-        result = st.api_get("getUpdates", timeout=POLL_CLIENT_TIMEOUT,
-                            query=query)
+        result = st.api_get(
+            "getUpdates", timeout=plan["client_timeout"], query=query,
+            connect_timeout=plan["connect_timeout"])
         if not isinstance(result, list):
             raise RuntimeError("getUpdates returned a non-list result")
         return result
@@ -342,9 +375,10 @@ class LiveTransport:
         as AMBIGUOUS by the caller, never as delivered.
         """
         st = self._load()
+        allowance = st.setup_allowance_seconds()
         result = st.api_post_json(
             "sendMessage", {"chat_id": chat_id, "text": text},
-            timeout=60)
+            timeout=allowance + 15, connect_timeout=allowance)
         message_id = result.get("message_id") if isinstance(result, dict) \
             else None
         if not isinstance(message_id, int) or message_id <= 0:
@@ -1217,7 +1251,7 @@ def process_update(ctx, transport, state, update):
     return (outcome.get("action", "handled"), True)
 
 
-def poll_once(transport, ctx):
+def poll_once(transport, ctx, budget_seconds=None):
     """One getUpdates call + handling of the returned batch.
 
     Returns {"updates": n, "handled": n, "duplicates": n, "actions": []}.
@@ -1231,7 +1265,7 @@ def poll_once(transport, ctx):
     state["last_poll_at_utc"] = _now_iso()
     updates = transport.get_updates(
         offset=state.get("next_offset"), timeout=POLL_TIMEOUT,
-        limit=POLL_LIMIT)
+        limit=POLL_LIMIT, budget_seconds=budget_seconds)
     summary = {"updates": len(updates), "handled": 0, "duplicates": 0,
                "actions": []}
     for update in updates:
@@ -1263,39 +1297,70 @@ def poll_once(transport, ctx):
 
 def poll_window(transport, ctx, window_seconds=POLL_WINDOW_SECONDS,
                 verbose=False):
-    """Bounded long-poll loop: repeated getUpdates(timeout=20) until
-    the window elapses. One cron invocation covers ~window_seconds of
-    wall time; the 5-minute cron cadence supervises the next window.
+    """Bounded long-poll loop until the window elapses.
+
+    The window is the coverage target; the hard deadline is the
+    window plus POLL_HARD_OVERRUN_SECONDS, inside the 300 s cron
+    cadence. Every call is planned inside the remaining hard
+    budget, and transport retries (bounded count, backoff) only
+    run while a useful budget remains. A window where no poll
+    ever succeeded raises the last transport error instead of
+    reporting a quiet success. Dedup on update_id makes every
+    retried getUpdates safe; no reply can be sent twice.
     Returns the merged summary."""
-    deadline = time.monotonic() + window_seconds
+    started = time.monotonic()
+    deadline = started + window_seconds
+    hard_deadline = deadline + POLL_HARD_OVERRUN_SECONDS
     total = {"updates": 0, "handled": 0, "duplicates": 0, "actions": [],
              "transport_errors": 0}
+    successes = 0
+    consecutive_errors = 0
+    last_transport_error = None
     while True:
+        budget = hard_deadline - time.monotonic()
+        if successes and time.monotonic() >= deadline:
+            break
+        if budget < POLL_MIN_BUDGET_SECONDS:
+            if successes:
+                break
+            if last_transport_error is not None:
+                raise last_transport_error
+            break
         try:
-            summary = poll_once(transport, ctx)
+            summary = poll_once(transport, ctx, budget_seconds=budget)
         except Exception as exc:
-            # 17 Dec 2026: curl rc=23/rc=28 transport failures killed
-            # whole windows with no retry. Retry transport errors with
-            # backoff inside the window (bounded); terminal errors
-            # (401/403/409) and anything else fail at once. Dedup on
-            # update_id makes a retried getUpdates safe.
-            if getattr(exc, "kind", None) != "transport" \
-                    or total["transport_errors"] >= 3:
+            # Curl rc=23/rc=28 transport failures must not kill the
+            # window (17 Dec 2026), but retries are a budget, not a
+            # loop: bounded count, backoff, hard deadline. Terminal
+            # errors (401/403/409) fail at once.
+            if getattr(exc, "kind", None) != "transport":
                 raise
+            last_transport_error = exc
             total["transport_errors"] += 1
-            print("telegram-agent poll: transport error %d/3 (%s); "
+            consecutive_errors += 1
+            remaining = hard_deadline - time.monotonic()
+            if consecutive_errors > POLL_MAX_TRANSPORT_RETRIES \
+                    or remaining < POLL_MIN_BUDGET_SECONDS:
+                if successes:
+                    break
+                raise
+            backoff = min(2 ** consecutive_errors, 10,
+                          max(0, remaining - POLL_MIN_BUDGET_SECONDS))
+            print("telegram-agent poll: transport error %d (%s); "
                   "retrying" % (total["transport_errors"], exc),
                   file=sys.stderr, flush=True)
-            time.sleep(min(2 ** total["transport_errors"], 10))
+            if backoff > 0:
+                time.sleep(backoff)
             continue
+        successes += 1
+        consecutive_errors = 0
         total["updates"] += summary["updates"]
         total["handled"] += summary["handled"]
         total["duplicates"] += summary["duplicates"]
         total["actions"].extend(summary["actions"])
         if verbose and summary["updates"]:
             print("poll: %s" % summary, flush=True)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if time.monotonic() >= deadline:
             break
         # getUpdates already held up to POLL_TIMEOUT; loop at once.
     return total
