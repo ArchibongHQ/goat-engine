@@ -2,7 +2,7 @@
 
 > **DRAFT LEGAL TEXT, LAWYER LATER. NOT LEGAL ADVICE. NO LAWYER OPINION EXISTS.**
 > Bracketed placeholders are completed from verified records before live money scale.
-> Provider: [COMPANY LEGAL NAME - CAC registration pending, proposed "Games Outcome AI Technologies"] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
+> Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
 
 
 ## 1. No refunds, credit only
@@ -27,7 +27,7 @@ Please contact us first so we can fix errors quickly. [DRAFT, lawyer later: char
 
 ## 6. Legal rights
 
-Nothing in this policy removes rights you have under applicable law. Provider: [COMPANY LEGAL NAME], effective [DATE], version [VERSION].
+Nothing in this policy removes rights you have under applicable law. Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft], effective [DATE], version [VERSION].
 
 ## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
 
