@@ -173,6 +173,9 @@ paths = [
   # Alert fail-closed proof (18 Dec 2026): new doc, zero banned
   # patterns at landing, joins the scan per expansion rule.
   "docs/ops/ALERT-FAILCLOSED-PROOF-2026-12-18.md",
+  # Margin transparency proof (18 Dec 2026): new doc, zero banned
+  # patterns at landing, joins the scan per expansion rule.
+  "docs/MARGIN-TRANSPARENCY-CP26-2026-12-18.md",
   # Deploy validator fail-closed proof (18 Dec 2026): new doc, zero
   # banned patterns at landing, joins the scan per expansion rule.
   "docs/ops/DEPLOY-VALIDATOR-FAILCLOSED-PROOF-2026-12-18.md",

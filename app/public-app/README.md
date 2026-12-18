@@ -188,6 +188,18 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   other entry says code not minted yet, and Betway stays by link.
   Stateless, no account, nothing stored, no bookmaker call. The
   home page card runs the tool, in the guest rate bucket.
+- Margin transparency (CP-26): `POST /api/research/margin` takes
+  one market priced at listed bookmakers, as supplied by the
+  reader, and ranks the quotes by what the margin costs per
+  1,000 naira. Each quote shows its overround, margin percent,
+  cost and return per 1,000 naira, and fair probability and fair
+  odds per outcome. The method and the source ride in every
+  result, and the lines read as a publishable data story. Every
+  bookmaker must price the same selections or the pack refuses,
+  so margins stay like for like. Stateless, no account, nothing
+  stored, no bookmaker call, prices labelled as supplied and not
+  verified. The home page card runs the tool, in the guest rate
+  bucket.
 - Supported bookmakers (CP-15, CP-16): `GET /bookmakers` and
   `GET /api/bookmakers/coverage` list every route with convert,
   book, view and track flags that match the wiring today, plus

@@ -29,7 +29,7 @@ import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
-import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut } from './slip-tools.mjs';
+import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency } from './slip-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
@@ -824,6 +824,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const extra = unknownFields(body, ['code', 'bookmaker', 'title', 'legs', 'targets']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = tipsterFanOut(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
+      // CP-26: margin transparency. Supplied prices for one market
+      // at listed bookmakers, ranked by margin cost per 1,000
+      // naira, method and source stated. Nothing stored, no
+      // bookmaker call, prices labelled as supplied.
+      if (path === '/api/research/margin' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['game', 'market', 'quotes']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = marginTransparency(body);
         return json(res, r.ok ? 200 : 422, r);
       }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
