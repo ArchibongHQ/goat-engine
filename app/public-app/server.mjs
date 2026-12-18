@@ -51,6 +51,10 @@ export const PRICES = Object.freeze({
 });
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+// B35: RFC 9116 security contact. The file carries an honest
+// placeholder on example.invalid until the domain is bought and a
+// real mailbox exists; replace it before public deploy.
+const securityTxt = readFileSync(new URL('./.well-known/security.txt', import.meta.url), 'utf8');
 
 // Graceful stop for redeploy and rollback. Node is PID 1 in the
 // image, and PID 1 only receives signals it has a handler for, so
@@ -312,6 +316,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       // Refill2: PWA shell (Q86), community read-only (Promise 20),
       // never list (Q17), OpenAPI behind auth (Q109).
+      if (path === '/.well-known/security.txt' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(securityTxt); }
       if (path === '/manifest.webmanifest' && req.method === 'GET') return json(res, 200, MANIFEST);
       if (path === '/icon.svg' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'image/svg+xml' }); return res.end(ICON_SVG); }
       if (path === '/service-worker.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'service-worker-allowed': '/' }); return res.end(SERVICE_WORKER); }
@@ -753,6 +758,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
           const r = ticketTools.execute(body.tool, body.args,
             { card: body.card, idempotencyKey: body.idempotencyKey, userId: user.id, tier: entitlement.tier });
+          if (r.http === 200 && body.tool === 'importSlip') {
+            dashboard.recordImport(user.id, { source: 'ticket-tools', tool: 'importSlip',
+              legCount: Array.isArray(r.body?.result?.legs) ? r.body.result.legs.length : null });
+          }
           return json(res, r.http, r.body);
         }
         return json(res, 404, { error: 'not_found' });
@@ -1059,12 +1068,20 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           const entitlement = payments.entitlementFor(user.id);
           const r = product.startFanOutJob(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
+          if (r.ok) dashboard.recordUsage(user.id, 'conversion', { source: 'web',
+            mode: 'fan-out-job', jobId: r.job?.id || null,
+            targetBookmakers: Array.isArray(body.targetBookmakers) ? body.targetBookmakers : null,
+            legCount: Array.isArray(body.legs) ? body.legs.length : null });
           return json(res, r.ok ? 202 : 422, r);
         }
         if (path === '/api/convert/fan-out' && req.method === 'POST') {
           const entitlement = payments.entitlementFor(user.id);
           const r = await product.convertFanOut(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
+          if (r.ok) dashboard.recordUsage(user.id, 'conversion', { source: 'web',
+            mode: 'fan-out', status: r.status || null,
+            directions: (r.directions || []).map((d) => ({ targetBookmaker: d.targetBookmaker, status: d.status })),
+            legCount: Array.isArray(body.legs) ? body.legs.length : null });
           return json(res, r.ok ? 200 : 422, r);
         }
         return json(res, 404, { error: 'not_found' });

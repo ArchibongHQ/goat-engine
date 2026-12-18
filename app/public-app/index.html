@@ -266,6 +266,8 @@ return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away
 +(e.lowerBoundEv!=null?'Value (lower-bound EV) '+esc(e.lowerBoundEv)+'. ':'Value: not publicly available. ')
 +(e.story?'Story: '+esc(e.story):'Story: not publicly available.')
 +(e.alternative?' Alternative: '+esc(e.alternative):'')+'</small></div>'}
+function historyLines(label,rows){if(!rows||!rows.length)return [label+' history: none yet.'];
+return rows.slice(0,10).map(r=>label+' '+(r.at||'time not recorded')+': '+JSON.stringify(r.detail||{}))}
 async function loadDashboard(){const r=await api('/api/dashboard',{headers:authHeaders()});
 if(r.status!==200){$('dashOut').textContent='Sign in under Account first.';return}
 const d=r.body,m=d.subscription.meters;
@@ -276,7 +278,8 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 'Board: '+(d.reports.date||'none')+' '+d.reports.status+' ('+d.reports.counts.fixtures+' fixtures, '+d.reports.counts.selections+' selections)',
 'Feeling Lucky: WhatsApp only, sent once daily',
 'Telegram: '+(d.telegram&&d.telegram.linked?('linked'+(d.telegram.handle?' as '+d.telegram.handle:'')):'not linked'),
-'History: '+d.history.checkouts.length+' checkout(s), '+d.history.queries.length+' querie(s), '+d.history.conversions.length+' conversion(s), '+d.history.imports.length+' import(s)'].join('\n');
+'History detail (newest first, yours only):',
+...historyLines('Query',d.history.queries),...historyLines('Conversion',d.history.conversions),...historyLines('Import',d.history.imports)].join('\n');
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 $('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=d.settings.country||'';$('dashLanguage').value=d.settings.language||'en';
 $('dashLimit').value=d.settings.dailySpendLimitNaira??'';

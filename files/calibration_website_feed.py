@@ -14,6 +14,10 @@ the same per-pick rows over calendar windows ending at the latest
 scored date, so feed, rolling reader and scorecard cannot contradict
 each other. Days whose scores.json carries no picks fall back to the
 summary counts and are counted in summary_fallback_days.
+
+Claimed confidence is the mean of the per-pick confidence recorded
+on each decisive headline pick, never a confidence-band midpoint
+(B27: the midpoint overstated the claim).
 """
 import glob
 import json
@@ -76,13 +80,19 @@ def build(runs_dir):
         days.append(day)
         wins += o.get("n_win", 0)
         losses += o.get("n_loss", 0)
-        for b in (d.get("by_confidence_band") or []):
-            n = b.get("n_win", 0) + b.get("n_loss", 0)
-            claimed = b.get("claimed")
-            if claimed is None or not n:
+        for pick in (d.get("picks") or []):
+            if not isinstance(pick, dict) or pick.get("in_slip") is False:
                 continue
-            conf_sum += claimed * 100 * n
-            conf_n += n
+            grade = pick.get("grade")
+            if not isinstance(grade, dict) or grade.get("outcome") not in ("W", "L"):
+                continue
+            conf = pick.get("confidence")
+            if isinstance(conf, bool) or not isinstance(conf, (int, float)):
+                continue
+            if not 0 <= conf <= 100:
+                continue
+            conf_sum += conf
+            conf_n += 1
         picks = d.get("picks")
         if isinstance(picks, list) and picks:
             head = _clv.headline_picks(picks)
@@ -122,15 +132,41 @@ def build(runs_dir):
                  "checked against results daily. Fitted calibration "
                  "after about 30 scored days.",
         "decisive_picks": decisive,
+        "wins": wins,
+        "losses": losses,
         "hit_rate_pct": round(100 * wins / decisive, 1) if decisive else None,
+        "hit_rate_denominator": "decisive headline picks (win or loss; "
+                                "pushes and unsettled excluded)",
         "claimed_confidence_pct": round(conf_sum / conf_n, 1) if conf_n else None,
+        "claimed_confidence_n": conf_n,
+        "claimed_confidence_denominator": "decisive headline picks with a "
+                                          "recorded confidence (mean of "
+                                          "per-pick confidence, not band "
+                                          "midpoints)",
         # Legacy keys, now the SportyBet tier of the one record.
         "clv_coverage_pct": sportybet["coverage_pct"],
         "mean_clv_pct": sportybet["mean_clv_pct"],
         "clv_record": record,
         "clv_rolling": rolling,
-        "source": "daily-runs scores.json, headline selections only; "
-                  "CLV recomputed from per-pick rows, tiers apart",
+        "source": "daily-runs scores.json, headline slip legs only; "
+                  "claimed confidence and CLV recomputed from per-pick "
+                  "rows, CLV tiers apart",
+        # The site gates printing on these fields, so the generator owns
+        # them. Regeneration must never drop the gate back to raw numbers.
+        "claims_policy": {
+            "hit_rate_bar": "300 resolved per bin, 30 scored days, "
+                            "confidence interval printed",
+            "clv_bar": "80 percent coverage, labelled SportyBet close",
+            "publishable": False,
+            "reason": "%d scored day%s, per-bin sample and interval not "
+                      "published, CLV coverage %s" % (
+                          len(days), "" if len(days) == 1 else "s",
+                          "%s percent" % sportybet["coverage_pct"]
+                          if sportybet["coverage_pct"] is not None
+                          else "not published"),
+        },
+        "per_bin_min_resolved": None,
+        "hit_rate_ci": None,
     }
 
 
@@ -140,6 +176,7 @@ def write(runs_dir, *out_paths):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w") as f:
             json.dump(feed, f, indent=2)
+            f.write("\n")
     return feed
 
 

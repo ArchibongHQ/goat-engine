@@ -251,5 +251,9 @@ paths = [
   "app/qqueue/ux-eng-legal/docs/counsel-brief.md",
   "app/qqueue/ux-eng-legal/docs/privacy-package.md",
   "app/qqueue/ux-eng-legal/docs/terms-specifics.md",
+  # Security surface B35 (18 Dec 2026): new docs, zero banned
+  # patterns at landing, join the scan per the expansion rule.
+  "SECURITY.md",
+  "docs/ops/SECURITY-SURFACE-B35-2026-12-18.md",
 ]
 exclude = []

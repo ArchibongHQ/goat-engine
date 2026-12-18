@@ -1,0 +1,7 @@
+# Security contact for this service (RFC 9116).
+# Placeholder: the domain is not bought yet and this mailbox does
+# not exist. Replace the contact with a real monitored mailbox on
+# the real domain before public deploy, and refresh Expires then.
+Contact: mailto:security@example.invalid
+Expires: 2027-06-17T00:00:00.000Z
+Preferred-Languages: en
