@@ -33,6 +33,7 @@ import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
+import { bonusRealValue } from './bonus-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { loadScoredRecords } from './challenge-settlement.mjs';
@@ -198,6 +199,24 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     // the adapter. Webhook hash checked inside handleWebhook.
     secondRail: flutterwaveSecondRail({ env }),
   });
+  // One entitlement truth for every gate. Two checkout routes exist
+  // (local payments and billing) with separate stores, so a signed
+  // billing webhook used to grant a pass the board, dashboard and
+  // chat gates never saw. Reads now take the stronger active pass
+  // from either store; a refund or expiry in the granting store
+  // removes it again. Holders of the payments object see this too,
+  // because they call entitlementFor at request time.
+  const localEntitlementFor = payments.entitlementFor.bind(payments);
+  const TIER_RANK = { 'free-trial': 0, jjc: 1, 'obong-owo': 2, odogwu: 3 };
+  payments.entitlementFor = (userId) => {
+    const local = localEntitlementFor(userId);
+    const billed = billing.entitlementFor(userId);
+    if (!local) return billed;
+    if (!billed) return local;
+    const rank = (e) => TIER_RANK[e.tier] ?? 0;
+    if (rank(billed) !== rank(local)) return rank(billed) > rank(local) ? billed : local;
+    return (billed.expiresAt || 0) > (local.expiresAt || 0) ? billed : local;
+  };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
   const ticketTools = createTicketTools({ boardFor: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
@@ -1094,6 +1113,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = popularCodes(body);
         return json(res, r.ok ? 200 : 422, r);
       }
+      // BG-05: bonus real value calculator. Terms as supplied,
+      // stateless, no account, nothing stored, no bookmaker call.
+      if (path === '/api/bonus/real-value' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['bonusNaira', 'depositNaira', 'wageringMultiple', 'wageringBase', 'minOdds', 'maxStakeNaira', 'expiryDays', 'marginPct']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = bonusRealValue(body);
+        return json(res, r.ok ? 200 : 422, r);
+      }
       if (path === '/api/bookmakers/wall' && req.method === 'GET') return json(res, 200, product.bookmakerWall());
       // CP-15 and CP-16: supported list with per route flags and
       // market carry over, read from the same mapping table the
@@ -1267,7 +1295,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     }
   });
   server.draining = false;
-  server.goat = { db, auth, payments, vendors, dashboard, chatTelegram, product, ledger };
+  server.goat = { db, auth, payments, billing, vendors, dashboard, chatTelegram, product, ledger };
   return server;
 }
 
