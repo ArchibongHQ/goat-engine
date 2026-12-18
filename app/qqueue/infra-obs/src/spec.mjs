@@ -75,19 +75,48 @@ export function validateCiImages(images = CI_IMAGES) {
 // Q66 tunnel decision (placeholder decision, pending owner approval and a host).
 // Outbound-only tunnel so the host opens no inbound ports. Revisit if
 // latency from Nigeria or provider terms make it the wrong trade.
-export const TUNNEL_DECISION = {
+// Frozen: betaBlockers() reads this record, so a caller must not be
+// able to approve the tunnel or clear its placeholders in place.
+export const TUNNEL_DECISION = Object.freeze({
   status: "placeholder-pending-approval",
   choice: "cloudflare-tunnel-plus-access (Q66 recommended, reversal of headscale choice)",
-  rejected: ["open inbound ports on the host", "public admin panel", "headscale unless non-HTTP shell access is needed"],
-  rationale: [
+  rejected: Object.freeze(["open inbound ports on the host", "public admin panel", "headscale unless non-HTTP shell access is needed"]),
+  rationale: Object.freeze([
     "no inbound attack surface on a single beta host",
     "works behind NAT and on a home or office line for local beta",
     "TLS terminates at the edge; origin stays private",
-  ],
-  revisitTriggers: ["p95 added latency over 150ms from Lagos", "provider terms change", "multi-host deploy"],
+  ]),
+  revisitTriggers: Object.freeze(["p95 added latency over 150ms from Lagos", "provider terms change", "multi-host deploy"]),
   tunnelToken: PLACEHOLDER, // secret: Secure Vault only, never in this repo
   publicHostname: PLACEHOLDER,
-};
+});
+
+const TUNNEL_STATUSES = new Set(["placeholder-pending-approval", "approved"]);
+const PUBLIC_HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+
+export function validateTunnelDecision(decision = TUNNEL_DECISION) {
+  const errors = [];
+  const placeholders = [];
+  if (!decision || typeof decision !== "object" || Array.isArray(decision)) {
+    return { ok: false, errors: ["tunnel decision missing"], placeholders };
+  }
+  if (!TUNNEL_STATUSES.has(decision.status)) {
+    errors.push("status must be placeholder-pending-approval or approved");
+  }
+  if (typeof decision.choice !== "string" || !decision.choice.includes("tunnel-plus-access")) {
+    errors.push("choice must keep tunnel plus access; open inbound ports stay rejected (Q66)");
+  }
+  // The token is a secret. Only the placeholder may sit in this repo,
+  // and a real value is refused without ever being echoed back.
+  if (decision.tunnelToken === PLACEHOLDER) placeholders.push("tunnelToken");
+  else errors.push("tunnelToken must stay PLACEHOLDER in the repo; the secret lives in Secure Vault");
+  if (decision.publicHostname === PLACEHOLDER) placeholders.push("publicHostname");
+  else if (typeof decision.publicHostname !== "string" || !PUBLIC_HOSTNAME.test(decision.publicHostname)
+    || decision.publicHostname.toLowerCase().endsWith(".local")) {
+    errors.push("publicHostname must be a bare public hostname, no scheme, port or path");
+  }
+  return { ok: errors.length === 0, errors, placeholders };
+}
 
 // Q70 preview environments. One per branch, synthetic data only, short TTL.
 export const PREVIEW_POLICY = {
@@ -179,12 +208,15 @@ export function checkEdgeChecklist(items = EDGE_CHECKLIST) {
 // One gate that names every placeholder blocking a real beta deploy.
 // Local work is done when this list is the only thing left, and every
 // item on it needs the owner (hosting, money or secrets), not code.
-export function betaBlockers() {
+export function betaBlockers(tunnelDecision = TUNNEL_DECISION) {
   const blockers = [];
   if (HOST_SPEC.hostAddress === PLACEHOLDER) blockers.push("Q64 host not provisioned (hosting decision and spend)");
   for (const name of validateCiImages().placeholders) blockers.push(`Q65 CI image digest not pinned: ${name}`);
-  if (TUNNEL_DECISION.status !== "approved") blockers.push("Q66 tunnel decision not approved");
-  if (TUNNEL_DECISION.tunnelToken === PLACEHOLDER) blockers.push("Q66 tunnel token not in Secure Vault (secret)");
+  const tunnel = validateTunnelDecision(tunnelDecision);
+  for (const error of tunnel.errors) blockers.push(`Q66 tunnel decision invalid: ${error}`);
+  if (tunnelDecision?.status !== "approved") blockers.push("Q66 tunnel decision not approved");
+  if (tunnel.placeholders.includes("tunnelToken")) blockers.push("Q66 tunnel token not in Secure Vault (secret)");
+  if (tunnel.placeholders.includes("publicHostname")) blockers.push("Q66 tunnel public hostname not set");
   const edge = checkEdgeChecklist();
   if (!edge.ok) blockers.push(`Q72 edge checklist open: ${edge.open.length} items, ${edge.unowned.length} unowned`);
   return blockers;
