@@ -14,7 +14,8 @@ NO_BET, coded no_markets -- odds_check_gate is not a C-plus
 exception and is never created (14 Dec 2026 board withheld).
 
 The verdicts write is atomic (temp file in the same directory,
-fsync, os.replace). Fetching uses urllib with a browser User-Agent;
+fsync, os.replace). Fetching uses curl --compressed with a browser
+User-Agent (urllib truncates large bodies on this egress path);
 bizCode 19411 (rate limited) is retried with capped backoff.
 
 find_price / mark_gone / refresh are pure apart from the injected
@@ -52,6 +53,7 @@ import http.client
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -898,8 +900,66 @@ def _cache_path(cache_dir, event_id):
     return os.path.join(cache_dir, name + ".json")
 
 
-def _fetch_once(event_id, urlopen_fn):
+class TransportError(Exception):
+    """One failed read; cause names it for logs and retry policy."""
+
+    def __init__(self, cause, http_status=None):
+        super().__init__(cause)
+        self.cause = cause
+        self.http_status = http_status
+
+
+def _curl_get_json(url, timeout, headers=None, run_fn=None):
+    """GET JSON through curl; return (http_status, payload).
+
+    Curl is the proven transport on this egress path: booking,
+    acquire and sweep all read the book through curl because
+    urllib truncates/drops large bodies here (book_slips_api
+    transport note). Refresh was the last urllib reader and its
+    1.74MB listing pages died with IncompleteRead on 18 Dec 2026
+    while curl paths kept working. --compressed also shrinks the
+    wire body; urllib sent no Accept-Encoding at all, so every
+    listing page crossed identity-encoded at full size. A
+    truncated transfer is curl exit 18, raised as a named cause
+    instead of a silent partial read."""
+    args = ["curl", "-s", "--compressed", "-m", str(timeout),
+            "-A", USER_AGENT, "-H", "Accept: application/json"]
+    for key, value in (headers or {}).items():
+        args += ["-H", "%s: %s" % (key, value)]
+    args += ["-w", "\n%{http_code}", url]
+    run = run_fn or subprocess.run
+    try:
+        out = run(args, capture_output=True, timeout=timeout + 10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TransportError("curl_spawn: %s" % exc)
+    body, _, status_text = (out.stdout or b"").rpartition(b"\n")
+    try:
+        status = int(status_text)
+    except ValueError:
+        status = None
+    if out.returncode != 0:
+        raise TransportError("curl_rc_%d" % out.returncode, status)
+    if status is not None and status >= 400:
+        raise TransportError("http_%d" % status, status)
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise TransportError("bad_json: %s" % exc, status)
+    return status, payload
+
+
+def _fetch_once(event_id, urlopen_fn=None, run_fn=None):
     url = EVENT_URL.format(urllib.parse.quote(str(event_id), safe=""))
+    if urlopen_fn is None:
+        try:
+            _status, payload = _curl_get_json(
+                url, FETCH_TIMEOUT, run_fn=run_fn)
+        except TransportError as exc:
+            if exc.http_status == 429:
+                return {"http_status": 429,
+                        "bizCode": RATE_LIMIT_BIZ_CODE}
+            return None
+        return payload if isinstance(payload, dict) else None
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
         "Accept": "application/json",
@@ -920,7 +980,7 @@ def _fetch_once(event_id, urlopen_fn):
 
 
 def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
-                *, dry_run=False, urlopen_fn=urllib.request.urlopen,
+                *, dry_run=False, urlopen_fn=None, run_fn=None,
                 sleep_fn=time.sleep, max_attempts=MAX_ATTEMPTS,
                 backoff_base=RETRY_BACKOFF_BASE,
                 backoff_cap=RETRY_BACKOFF_CAP, now_fn=time.time):
@@ -945,7 +1005,7 @@ def fetch_event(event_id, cache_dir, cache_max_age=DEFAULT_CACHE_MAX_AGE,
         pass
     payload = None
     for attempt in range(max_attempts):
-        payload = _fetch_once(event_id, urlopen_fn)
+        payload = _fetch_once(event_id, urlopen_fn, run_fn=run_fn)
         if payload and payload.get("http_status") == 429:
             return payload, _now_iso()
         if payload and payload.get("bizCode") == RATE_LIMIT_BIZ_CODE:
@@ -970,7 +1030,7 @@ def _listing_events(payload):
     return [e for e in events if isinstance(e, dict)], data.get("totalNum")
 
 
-def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
+def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
                         sleep_fn=time.sleep, pace=LISTING_PACE,
                         chunk=LISTING_MARKET_CHUNK,
                         page_size=LISTING_PAGE_SIZE, now_fn=_now_iso,
@@ -1000,8 +1060,20 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=urllib.request.urlopen,
                 requests += 1
                 cause = None
                 try:
-                    with urlopen_fn(request, timeout=60) as response:
-                        payload = json.loads(response.read())
+                    if urlopen_fn is None:
+                        _status, payload = _curl_get_json(
+                            url, 60, run_fn=run_fn, headers={
+                                "Origin": "https://www.sportybet.com",
+                                "Referer":
+                                    "https://www.sportybet.com/ng/"})
+                    else:
+                        with urlopen_fn(request, timeout=60) as response:
+                            payload = json.loads(response.read())
+                except TransportError as exc:
+                    payload, cause = None, exc.cause
+                    retryable = exc.http_status in (408, 425, 429) \
+                        or (exc.http_status or 0) >= 500 \
+                        or exc.cause.startswith("curl_rc_")
                 except urllib.error.HTTPError as exc:
                     payload, cause = None, "http_%d" % exc.code
                     retryable = exc.code in (408, 425, 429) \
