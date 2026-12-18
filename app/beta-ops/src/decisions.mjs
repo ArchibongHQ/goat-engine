@@ -27,16 +27,22 @@ export const BETA_SCOPE = Object.freeze({
 });
 
 export function basketballTrigger(m = {}) {
+  const evidence = m && typeof m === "object" && !Array.isArray(m) ? m : {};
   const checks = {
-    scoredDays30: Number(m.scoredDays) >= 30,
-    clvPositive: m.clvPositive === true,
-    calibrationFitted: m.calibrationFitted === true,
-    licensedSource: m.licensedSource === true,
+    // A count of scored days is a whole number or it is not evidence.
+    // Text, fractions and Infinity must not open a new sport.
+    scoredDays30: Number.isInteger(evidence.scoredDays) && evidence.scoredDays >= 30,
+    clvPositive: evidence.clvPositive === true,
+    calibrationFitted: evidence.calibrationFitted === true,
+    licensedSource: evidence.licensedSource === true,
   };
   return { met: Object.values(checks).every(Boolean), checks };
 }
 
 export function xgLabel(covered, total) {
+  const measured = Number.isInteger(covered) && Number.isInteger(total)
+    && total > 0 && covered >= 0 && covered <= total;
+  if (!measured) return "xG coverage not measured: Not publicly available for these fixtures. APWin shadow only, no xG slip ships on absent data.";
   if (!covered) return `xG coverage 0 of ${total}: Not publicly available for these fixtures. APWin shadow only, no xG slip ships on absent data.`;
   return `xG coverage ${covered} of ${total} fixtures (APWin shadow, labelled, not on live slips).`;
 }
