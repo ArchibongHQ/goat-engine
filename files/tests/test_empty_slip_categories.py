@@ -188,7 +188,7 @@ class TestFamilyPools(unittest.TestCase):
         self.addCleanup(self._corners_env.stop)
 
     def test_family_categories_fill_from_best_lines(self):
-        # Audit 18 Dec 2026: 19 slips share the overlap cap, so the
+        # Audit 18 Dec 2026: 20 slips share the overlap cap, so the
         # board needs enough fixtures for every family to fill.
         out = build(family_board(30))
         for name, market, want in (

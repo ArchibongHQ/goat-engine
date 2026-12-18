@@ -1068,6 +1068,6 @@
    "tier": 5
   }
  ],
- "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. Retired: three_odds, top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe.",
+ "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. 3 odds restored 18 Dec 2026 after Peter noticed removal, 20 categories. Retired: top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe.",
  "version": "slips_config 3.1 (strategy slips plus audit section 5 slips, 18 Dec 2026)"
 }

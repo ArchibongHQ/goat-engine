@@ -242,9 +242,9 @@ class TestFix2VerifyBoardD12(unittest.TestCase):
 
 
 class TestFix2RederiveD12(unittest.TestCase):
-    def test_approved_set_is_exactly_the_sixteen_display_names(self):
+    def test_approved_set_is_exactly_the_twenty_display_names(self):
         self.assertEqual(rd.APPROVED_CATEGORIES,
-                         set(APPROVED_16_DISPLAY))
+                         set(APPROVED_20_DISPLAY))
 
     def test_no_approved_22_wording_left(self):
         # Phase 5: the rederive module moved into engine/.
@@ -256,7 +256,7 @@ class TestFix2RederiveD12(unittest.TestCase):
     @requires_fixture("runs_2026_12_02")
     def test_each_approved_name_passes_the_name_check(self):
         _slips, by_id = _regen_slips_and_verdicts()
-        for name in APPROVED_16_DISPLAY:
+        for name in APPROVED_20_DISPLAY:
             findings = rd.check_slip_arithmetic(name, [], by_id)
             self.assertEqual(
                 [f for f in findings if "approved" in f], [], name)
@@ -269,7 +269,7 @@ class TestFix2RederiveD12(unittest.TestCase):
                 slip["name"], slip.get("legs", []), by_id)
             approved_findings = [f for f in findings
                                  if "approved" in f]
-            if slip["name"] in APPROVED_16_DISPLAY:
+            if slip["name"] in APPROVED_20_DISPLAY:
                 self.assertEqual(approved_findings, [], slip["name"])
             else:
                 self.assertTrue(approved_findings, slip["name"])
@@ -278,7 +278,7 @@ class TestFix2RederiveD12(unittest.TestCase):
     def test_retired_name_is_a_finding(self):
         _slips, by_id = _regen_slips_and_verdicts()
         findings = rd.check_slip_arithmetic("Strongest 5", [], by_id)
-        self.assertTrue(any("not in the approved 19" in f
+        self.assertTrue(any("not in the approved 20" in f
                             for f in findings))
 
     @requires_fixture("runs_2026_12_02")

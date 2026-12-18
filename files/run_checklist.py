@@ -49,7 +49,7 @@ Fail-closed design (every hole the 1 Dec review found, closed):
     previews) for the top 20, the near-gate fixtures (|raw_edge| <= 3) and
     the thin-data fixtures — the template used to say >=5 with no decision
     behind it (B16).
-  - slip-build checks the category names against the approved 19,
+  - slip-build checks the category names against the approved 20,
     FAILs on banned category names, and verifies each slip's legs are
     ranked by the category's effective rank_key from slips_config.json
     (Phase 4: edge / story_conviction / calibrated_p c_hat; flag OFF:
@@ -184,7 +184,7 @@ APPROVED_CATEGORIES = {
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
 # Display name -> normalized (config) name. The map covers the
-# approved 19 slips plus retired names, so old boards still resolve.
+# approved 20 slips plus retired names, so old boards still resolve.
 # slips_config.json is the source of truth (categories[].display /
 # categories[].name); this map mirrors it so the book items can resolve
 # DISPLAY names (slips.json slip names, codes.json "codes" dict) against

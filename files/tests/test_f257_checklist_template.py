@@ -47,8 +47,8 @@ def _template_item(items, item_id):
 
 
 class TestChecklistTemplateThirteenSlips(unittest.TestCase):
-    def test_template_says_nineteen(self):
-        # Audit 18 Dec 2026: 3 new slips take the set to 19.
+    def test_template_says_twenty(self):
+        # Audit 18 Dec 2026: 3 new slips plus restored 3 odds take set to 20.
         template = _load_json("run_checklist.json")
         slip_build = _template_item(template["items"], "slip-build")
         self.assertIn("20 categories", slip_build["title"])
@@ -56,7 +56,7 @@ class TestChecklistTemplateThirteenSlips(unittest.TestCase):
         self.assertNotIn("approved 11", slip_build["verify"])
         self.assertNotIn("11 categories", slip_build["title"])
 
-    def test_code_config_template_agree_on_nineteen(self):
+    def test_code_config_template_agree_on_twenty(self):
         # run_checklist.py code list (display names) -> normalized names
         # must equal slips_config.json approved_slips exactly, in order.
         cfg = _load_json("slips_config.json")
@@ -77,7 +77,7 @@ class TestChecklistTemplateThirteenSlips(unittest.TestCase):
                                 "xG 10", "NONSENIOR", "Overnight")]
         self.assertEqual(normalized, cfg["approved_slips"])
 
-    def test_approved_internal_is_exactly_the_approved_nineteen(self):
+    def test_approved_internal_is_exactly_the_approved_twenty(self):
         # The display map also carries retired names so old boards can
         # be resolved. Resolving a name must not approve it: the
         # internal approved set is the approved 20 and nothing else.
