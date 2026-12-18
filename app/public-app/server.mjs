@@ -4,7 +4,7 @@
 // database (Neon) and payments (Paystack, Bachs) plug in at deploy time,
 // after the rebrand name is chosen. Run: node server.mjs (PORT, default 8788)
 import { createServer } from 'node:http';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { TIERS, getTierPolicy } from '../backend/chat-tiers/index.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS, createChallengeStore } from '../backend/challenge/index.js';
@@ -33,6 +33,8 @@ import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipst
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
+import { createApiKeyStore, createIdempotencyStore, fingerprintBody,
+  errorEnvelope, capabilitiesPayload, buildPublicApiOpenApi } from './public-api.mjs';
 
 // Board-chat call site flag. Default off: the app is unchanged and no
 // sequence is consumed. On ('1' or 'true'), the composing caller must
@@ -238,6 +240,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // tighten a policy through rateLimits; a bad override fails
   // closed inside the limiter, never open.
   const rateLimiter = createRateLimiter({ now: () => now().getTime() });
+  // CP-35: API keys hashed at rest, idempotent convert replays.
+  // Local memory until durable storage lands at deploy.
+  const apiKeys = createApiKeyStore({ now: () => now().getTime() });
+  const apiIdempotency = createIdempotencyStore({ now: () => now().getTime() });
 
   const server = createServer(async (req, res) => {
     // Security headers on every response. HSTS only in production,
@@ -252,6 +258,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     if (production) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    // CP-35: every v1 reply carries a request id the caller can
+    // quote, in the header and in any error envelope.
+    const requestId = path.startsWith('/api/v1/')
+      ? `req_${randomBytes(8).toString('hex')}` : null;
+    if (requestId) res.setHeader('x-request-id', requestId);
+    const v1Error = (code, status, message) =>
+      json(res, status, errorEnvelope(code, message, requestId));
     try {
       // Draining for a redeploy stop: no new work starts, health
       // included, so the edge stops routing here. Requests already
@@ -277,6 +290,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         res.setHeader('ratelimit-reset', String(Math.ceil(verdict.resetAt / 1000)));
         if (!verdict.allowed) {
           res.setHeader('retry-after', String(verdict.retryAfterSec));
+          if (requestId) return v1Error('rate_limited', 429,
+            'Too many requests. Wait for the retry-after time, then try again.');
           return json(res, 429, { error: 'rate_limited',
             retryAfterSec: verdict.retryAfterSec,
             note: 'Too many requests. Wait a moment, then try again.' });
@@ -304,6 +319,89 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const user = auth.verify(bearer(req));
         if (!user) return json(res, 401, { error: 'auth_required' });
         return json(res, 200, buildOpenApi());
+      }
+
+      // CP-35 public API. Catalogs are public, keys are minted by a
+      // signed-in user, convert needs a key plus an idempotency
+      // key. One error envelope, rate headers from the gate above.
+      if (path.startsWith('/api/v1/')) {
+        const apiPolicy = rateLimits?.api ?? policyFor('GET', path);
+        if (path === '/api/v1/capabilities' && req.method === 'GET')
+          return json(res, 200, { ...capabilitiesPayload(apiPolicy), requestId });
+        if (path === '/api/v1/bookmakers' && req.method === 'GET')
+          return json(res, 200, { ...product.bookmakerCoverage(), requestId });
+        if (path === '/api/v1/openapi.json' && req.method === 'GET')
+          return json(res, 200, buildPublicApiOpenApi());
+        if (path === '/api/v1/keys') {
+          const user = auth.verify(bearer(req));
+          if (!user) return v1Error('auth_required', 401,
+            'Sign in first. Keys are minted by a signed-in user and shown once.');
+          if (req.method === 'GET')
+            return json(res, 200, { keys: apiKeys.list(user.id), requestId });
+          const body = await readBody(req);
+          if (!body) return v1Error('invalid_json', 400, 'Send a JSON body.');
+          if (req.method === 'POST') {
+            const extra = unknownFields(body, ['label']);
+            if (extra.length) return v1Error('unknown_fields', 422,
+              `Unknown fields: ${extra.join(', ')}. Send only label.`);
+            const minted = apiKeys.mint(user.id, body.label);
+            if (!minted.ok) return v1Error(minted.reason, 422, minted.note);
+            return json(res, 201, { ...minted, requestId });
+          }
+          if (req.method === 'DELETE') {
+            if (!apiKeys.revoke(user.id, String(body.id || '')))
+              return v1Error('api_key_not_found', 404, 'No live key with that id on your account.');
+            return json(res, 200, { ok: true, revoked: true, requestId });
+          }
+          return v1Error('method_not_allowed', 405, 'Use GET, POST or DELETE on /api/v1/keys.');
+        }
+        if (path === '/api/v1/convert') {
+          if (req.method !== 'POST')
+            return v1Error('method_not_allowed', 405, 'Use POST on /api/v1/convert.');
+          if (url.searchParams.has('api_key') || url.searchParams.has('apiKey')
+              || url.searchParams.has('key'))
+            return v1Error('api_key_in_url_refused', 422,
+              'Send the key in the x-api-key header from your backend. URLs are logged, so a key there is refused.');
+          const presented = req.headers['x-api-key'];
+          if (!presented) return v1Error('api_key_required', 401,
+            'Send your key in the x-api-key header. Mint one while signed in at POST /api/v1/keys.');
+          const owner = apiKeys.verify(String(presented));
+          if (!owner) return v1Error('api_key_invalid', 401,
+            'That key is unknown or revoked. Mint a fresh key while signed in.');
+          const idem = String(req.headers['idempotency-key'] || '').trim();
+          if (!idem || idem.length > 128) return v1Error('idempotency_key_required', 422,
+            'Send an idempotency-key header, up to 128 characters, so a retry never charges twice.');
+          const body = await readBody(req);
+          if (!body) return v1Error('invalid_json', 400, 'Send a JSON body.');
+          const extra = unknownFields(body, ['legs', 'targetBookmakers']);
+          if (extra.length) return v1Error('unknown_fields', 422,
+            `Unknown fields: ${extra.join(', ')}. Send only legs and targetBookmakers.`);
+          const scope = `${owner.keyId}:${idem}`;
+          const fingerprint = fingerprintBody(body);
+          const prior = apiIdempotency.lookup(scope, fingerprint);
+          if (prior.state === 'reused') return v1Error('idempotency_key_reused', 409,
+            'That idempotency key already carried a different body. Use a fresh key for a new conversion.');
+          if (prior.state === 'replay')
+            return json(res, prior.status, { ...prior.body, requestId, idempotentReplay: true });
+          const entitlement = payments.entitlementFor(owner.userId);
+          const r = await product.convertFanOut(owner.userId,
+            entitlement ? entitlement.tier : 'free-trial',
+            { legs: body.legs, targetBookmakers: body.targetBookmakers,
+              idempotencyKey: `v1:${scope}` });
+          if (!r.ok) return v1Error(r.reason || 'conversion_refused',
+            r.reason === 'tier_cannot_convert' ? 403 : 422,
+            r.reason === 'tier_cannot_convert'
+              ? 'Your current pass cannot convert through the API. A paid pass with conversion is required.'
+              : 'The conversion was refused. Check the legs and target bookmakers, then retry with a fresh idempotency key.');
+          const payload = { ...r, idempotentReplay: false };
+          apiIdempotency.store(scope, fingerprint, 200, payload);
+          return json(res, 200, { ...payload, requestId });
+        }
+        const known = ['/api/v1/capabilities', '/api/v1/bookmakers', '/api/v1/openapi.json'];
+        if (known.includes(path))
+          return v1Error('method_not_allowed', 405, `Use GET on ${path}.`);
+        return v1Error('not_found', 404,
+          'No such v1 route. See GET /api/v1/capabilities for the catalog.');
       }
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', envMode, money: false, subscriberData: false, app: 'public', buildId, database: db.mode, counts: db.counts() });
       // Q84: first ten minutes. Progress from server account state.

@@ -22,6 +22,9 @@ export const RATE_LIMIT_POLICIES = Object.freeze({
   chat: Object.freeze({ limit: 600, windowMs: 60_000 }),
   support: Object.freeze({ limit: 20, windowMs: 60_000 }),
   money: Object.freeze({ limit: 30, windowMs: 60_000 }),
+  // CP-35 public API: reads and writes both count, per address,
+  // account and key, so catalogs cannot be scraped without limit.
+  api: Object.freeze({ limit: 120, windowMs: 60_000 }),
   // Every other API write.
   write: Object.freeze({ limit: 180, windowMs: 60_000 }),
 });
@@ -33,6 +36,7 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // must never drop a payment event, so they stay out. Reads stay
 // open; the board and tiers are the public shop window.
 export function policyFor(method, path) {
+  if (path.startsWith('/api/v1/')) return { name: 'api', ...RATE_LIMIT_POLICIES.api };
   if (!WRITE_METHODS.has(method) || !path.startsWith('/api/')) return null;
   if (path.includes('/webhook')) return null;
   let name = 'write';

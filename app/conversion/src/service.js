@@ -51,7 +51,7 @@ export function createKillSwitches() {
   };
 }
 
-export function createConversionService({ mappingTable, registry, quotaLedger, sleeper, minDelayMs = 800, killSwitches = createKillSwitches(), now = Date.now, onAlert = null, cache = createConversionCache({ now }), telemetry = createPairTelemetry({ now, onAlert }) }) {
+export function createConversionService({ mappingTable, registry, quotaLedger, sleeper, minDelayMs = 800, killSwitches = createKillSwitches(), creditLedger = null, now = Date.now, onAlert = null, cache = createConversionCache({ now }), telemetry = createPairTelemetry({ now, onAlert }) }) {
   if (!mappingTable || !registry || !quotaLedger) throw new Error('mappingTable, registry, quotaLedger required');
   const sleep = sleeper ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   if (!Number.isFinite(minDelayMs) || minDelayMs < 0) throw new Error('minDelayMs must be >= 0');
@@ -65,6 +65,15 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
     if (!userId || !idempotencyKey) throw new Error('userId and idempotencyKey required');
     if (!Array.isArray(legs) || legs.length === 0) throw new Error('at least one leg required');
   };
+
+  // CP-34: optional credit metering beside tier quota. Reserve one
+  // credit per target in listed order before any attempt; settle
+  // after, so a failed target is refunded and costs nothing. Every
+  // result carries the receipt with charge, refund and balance.
+  const noChargeReceipt = (userId, flag) => creditLedger ? {
+    status: 'not-charged', charged: 0, refunded: 0,
+    balance: creditLedger.balance(userId), lines: [], flags: [flag] } : null;
+  const withCredits = (out, receipt) => receipt ? { ...out, credits: receipt } : out;
 
   // One direction, no quota movement. Callers charge once per attempt,
   // whether the attempt fans out to one bookmaker or many.
@@ -153,7 +162,7 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
       const { userId, idempotencyKey, sourceBookmaker, targetBookmaker, legs } = request;
       if (killSwitches.isOff(targetBookmaker)) {
         const killed = await attempt({ sourceBookmaker, targetBookmaker, legs });
-        return { ...killed, quotaCharged: 0 };
+        return withCredits({ ...killed, quotaCharged: 0 }, noChargeReceipt(userId, 'adapter-killed'));
       }
       // CP-37: a hit inside 30 minutes books nothing and charges
       // nothing, because no attempt is made. Odds age rides along so
@@ -164,17 +173,30 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
         telemetry.record({ requestId: randomUUID(), pair: `${sourceBookmaker}->${targetBookmaker}`,
           status: hit.value.status, legsTotal: legs.length, legsOk: legs.length,
           skippedReasons: [], latencyMs: 0, failureClass: 'none', cached: true });
-        return { ...hit.value, cached: true, oddsAgeMs: hit.oddsAgeMs, quotaCharged: 0,
+        return withCredits({ ...hit.value, cached: true, oddsAgeMs: hit.oddsAgeMs, quotaCharged: 0,
           idempotentReplay: quotaLedger.hasCharged?.(userId, idempotencyKey) ?? false,
-          flags: [...new Set([...hit.value.flags, 'served-from-cache'])] };
+          flags: [...new Set([...hit.value.flags, 'served-from-cache'])] },
+          noChargeReceipt(userId, 'served-from-cache'));
+      }
+      const reservation = creditLedger?.reserve({ userId, idempotencyKey,
+        targets: [{ targetBookmaker, cost: 1 }] });
+      if (reservation?.status === 'insufficient-credits') {
+        return { status: 'insufficient-credits', quotaCharged: 0, code: null,
+          legs: [], flags: ['insufficient-credits'], credits: reservation };
       }
       const charge = quotaLedger.chargeAttempt(userId, idempotencyKey);
       if (charge === 'exhausted') {
-        return { status: 'quota-exhausted', quotaCharged: 0, code: null, legs: [], flags: ['quota-exhausted'] };
+        const receipt = reservation && creditLedger.settle(reservation.reservationId,
+          [{ targetBookmaker, status: 'failed' }]);
+        return withCredits({ status: 'quota-exhausted', quotaCharged: 0, code: null,
+          legs: [], flags: ['quota-exhausted'] }, receipt);
       }
       const out = await attempt({ sourceBookmaker, targetBookmaker, legs });
       if (out.status === 'complete') cache.set(key, out);
-      return { ...out, quotaCharged: charge === 'charged' ? 1 : 0, idempotentReplay: charge === 'replay' };
+      const receipt = reservation && creditLedger.settle(reservation.reservationId,
+        [{ targetBookmaker, status: out.status }]);
+      return withCredits({ ...out, quotaCharged: charge === 'charged' ? 1 : 0,
+        idempotentReplay: charge === 'replay' }, receipt);
     },
     // Promise 18: one request, many target bookmakers. Sequential fan-out
     // at human pace, duplicates collapsed, one quota charge for the whole
@@ -190,22 +212,33 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
       if (targets.every((t) => killSwitches.isOff(t))) {
         const directions = [];
         for (const targetBookmaker of targets) directions.push(await attempt({ sourceBookmaker, targetBookmaker, legs }));
-        return { status: 'adapter-killed', quotaCharged: 0, code: null, directions, flags: ['adapter-killed'] };
+        return withCredits({ status: 'adapter-killed', quotaCharged: 0, code: null, directions, flags: ['adapter-killed'] }, noChargeReceipt(userId, 'adapter-killed'));
+      }
+      const reservation = creditLedger?.reserve({ userId, idempotencyKey,
+        targets: targets.map((targetBookmaker) => ({ targetBookmaker, cost: 1 })) });
+      if (reservation?.status === 'insufficient-credits') {
+        return { status: 'insufficient-credits', quotaCharged: 0, code: null,
+          directions: [], flags: ['insufficient-credits'], credits: reservation };
       }
       const charge = quotaLedger.chargeAttempt(userId, idempotencyKey);
       if (charge === 'exhausted') {
-        return { status: 'quota-exhausted', quotaCharged: 0, code: null, directions: [], flags: ['quota-exhausted'] };
+        const receipt = reservation && creditLedger.settle(reservation.reservationId,
+          targets.map((targetBookmaker) => ({ targetBookmaker, status: 'failed' })));
+        return withCredits({ status: 'quota-exhausted', quotaCharged: 0, code: null,
+          directions: [], flags: ['quota-exhausted'] }, receipt);
       }
       const directions = [];
       for (const targetBookmaker of targets) directions.push(await attempt({ sourceBookmaker, targetBookmaker, legs }));
       const complete = directions.filter((d) => d.status === 'complete').length;
       const anyOk = directions.some((d) => d.legs.some((l) => l.ok));
-      return {
+      const receipt = reservation && creditLedger.settle(reservation.reservationId,
+        directions.map((d) => ({ targetBookmaker: d.targetBookmaker, status: d.status })));
+      return withCredits({
         status: complete === directions.length ? 'complete' : anyOk ? 'partial' : 'failed',
         quotaCharged: charge === 'charged' ? 1 : 0, idempotentReplay: charge === 'replay',
         code: null, directions,
         flags: [...new Set(directions.flatMap((d) => d.flags))],
-      };
+      }, receipt);
     },
   };
 }
