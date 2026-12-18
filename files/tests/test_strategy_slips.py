@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strategy slips (17 Dec 2026, Option B): 6 odds bands + 6 strategy
+"""Strategy slips (17 Dec 2026, Option C): 6 odds bands + 6 strategy
 categories + Lottery, guardrails on every clean slip.
 
 Run from files/: PYTHONPATH=.:tests python3 -m unittest \
@@ -152,6 +152,26 @@ class TestStrategyConfig(unittest.TestCase):
     def test_clean_categories_cover_strategy_set(self):
         for name in STRATEGY_12:
             self.assertIn(name, leg_parity.CLEAN_CATEGORIES)
+
+    def test_option_c_label_and_kill_thresholds(self):
+        # Peter approved Option C 17 Dec 2026: 12 categories plus the
+        # user builder, deploy from that day board. The config must not
+        # keep calling it Option B, and every shipped category carries
+        # a trial window and kill threshold fed by the daily scorecard.
+        cfg = slip_builder.load_config(CONFIG)
+        self.assertIn("Option C", cfg["source"])
+        self.assertNotIn("Option B", cfg["source"])
+        cats = {c["name"]: c for c in cfg["categories"]}
+        for name in STRATEGY_12 + ["lottery_ticket"]:
+            self.assertNotIn("Option B", cats[name]["note"], name)
+            trial = cats[name]["trial"]
+            self.assertGreaterEqual(trial["scored_days"], 7, name)
+            self.assertTrue(trial["kill_if"], name)
+            self.assertIn("booked_slips", trial["feed"], name)
+            self.assertIn("weekly review", trial["review"], name)
+            # Thresholds are a draft until Peter sets the bar.
+            self.assertEqual(trial["status"],
+                             "draft-pending-owner-approval", name)
 
 
 class TestStrategyBuild(unittest.TestCase):

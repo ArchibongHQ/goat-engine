@@ -32,10 +32,17 @@
    "display": "Steady 2",
    "max_legs": 5,
    "name": "steady_2",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 2.00 to 2.99 odds, 3 to 5 legs, highest confidence first.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 2.00 to 2.99 odds, 3 to 5 legs, highest confidence first.",
    "rank_key": "confidence",
    "source": "accumulate",
-   "tier": 1
+   "tier": 1,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -51,10 +58,17 @@
    "display": "Steady 5",
    "max_legs": 8,
    "name": "steady_5",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 5.00 to 9.99 odds, 5 to 8 legs, highest confidence first.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 5.00 to 9.99 odds, 5 to 8 legs, highest confidence first.",
    "rank_key": "confidence",
    "source": "accumulate",
-   "tier": 1
+   "tier": 1,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -70,10 +84,17 @@
    "display": "Bold 10",
    "max_legs": 12,
    "name": "bold_10",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 10 to 19.99 odds, 8 to 12 legs.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 10 to 19.99 odds, 8 to 12 legs.",
    "rank_key": "edge",
    "source": "accumulate",
-   "tier": 2
+   "tier": 2,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -89,10 +110,17 @@
    "display": "Bold 20",
    "max_legs": 16,
    "name": "bold_20",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 20 to 49.99 odds, 10 to 16 legs.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 20 to 49.99 odds, 10 to 16 legs.",
    "rank_key": "edge",
    "source": "accumulate",
-   "tier": 2
+   "tier": 2,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -108,10 +136,17 @@
    "display": "Long 50",
    "max_legs": 20,
    "name": "long_50",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 50 to 99.99 odds, 14 to 20 legs, long shot.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Band 50 to 99.99 odds, 14 to 20 legs, long shot.",
    "rank_key": "edge",
    "source": "accumulate",
-   "tier": 3
+   "tier": 3,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -127,10 +162,17 @@
    "display": "Long 100+",
    "max_legs": 30,
    "name": "long_100",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. 100 plus odds, 18 to 30 legs, labelled long shot. Folds in the retired 1000 and 20,000 odds slips.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. 100 plus odds, 18 to 30 legs, labelled long shot. Folds in the retired 1000 and 20,000 odds slips.",
    "rank_key": "edge",
    "source": "accumulate",
-   "tier": 3
+   "tier": 3,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -152,10 +194,17 @@
    "display": "Goal Rush",
    "max_legs": 8,
    "name": "goal_rush",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Goals markets only: Over and GG-Yes, 8 legs, goals-rich leagues first.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Goals markets only: Over and GG-Yes, 8 legs, goals-rich leagues first.",
    "rank_key": "edge",
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -173,11 +222,18 @@
    "display": "Corners 10",
    "max_legs": 10,
    "name": "corners_10",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Top 10 from the corners family, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. Provisional: verdict after Phase 2 lands + 7 scored days; retire if the pool stays under 3 legs. The verdict comes at the weekly review.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Top 10 from the corners family, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. Provisional: verdict after Phase 2 lands + 7 scored days; retire if the pool stays under 3 legs. The verdict comes at the weekly review.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "pool stays under 3 legs, or cumulative singles-equivalent profit below -3.5 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 7,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -198,11 +254,18 @@
    "display": "Halves 10",
    "max_legs": 10,
    "name": "halves_10",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Top 10 from the halves family including win either half, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. First and second half goals only.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Top 10 from the halves family including win either half, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), supported only, cap 10. First and second half goals only.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "pool stays under 3 legs on most days, or cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -216,10 +279,17 @@
    "display": "Value Picks",
    "max_legs": 6,
    "name": "value_picks",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Best value edge first, any story market, 6 legs, edge printed per leg.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Best value edge first, any story market, 6 legs, edge printed per leg.",
    "rank_key": "edge",
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -233,10 +303,17 @@
    "display": "Banker Treble",
    "max_legs": 3,
    "name": "banker_treble",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Three highest confidence legs only, any odds, joint chance printed. Replaces Top 5.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Three highest confidence legs only, any odds, joint chance printed. Replaces Top 5.",
    "rank_key": "confidence",
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -255,17 +332,24 @@
    "display": "Clean Sheet",
    "max_legs": 5,
    "name": "clean_sheet",
-   "note": "Strategy slips Option B, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Clean sheet and win to nil only when the story supports it, 5 legs, GG-No still banned. Ships short or empty honest.",
+   "note": "Strategy slips Option C, 17 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Clean sheet and win to nil only when the story supports it, 5 legs, GG-No still banned. Ships short or empty honest.",
    "rank_key": "edge",
    "source": "top_n",
-   "tier": 5
+   "tier": 5,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "pool stays under 3 legs on most days, or cumulative singles-equivalent profit below -7 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
+    "exclude_thin_data": true,
     "kind": "top_n",
     "n": 40,
     "pool": "eligible",
-    "exclude_thin_data": true,
     "shortfall_when_short": true
    },
    "display": "Lottery ticket",
@@ -275,7 +359,14 @@
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
-   "tier": 4
+   "tier": 4,
+   "trial": {
+    "feed": "daily scores.json booked_slips singles-equivalent profit units",
+    "kill_if": "label honesty fails, or cumulative singles-equivalent profit below -14 units over the trial",
+    "review": "verdict at the weekly review after the trial window",
+    "scored_days": 14,
+    "status": "draft-pending-owner-approval"
+   }
   },
   {
    "build": {
@@ -773,6 +864,6 @@
    "tier": 5
   }
  ],
- "source": "Strategy slips Option B approved for build 17 Dec 2026: 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. Retired: three_odds, top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe.",
+ "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. Retired: three_odds, top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe.",
  "version": "slips_config 3.0 (strategy slips, 17 Dec 2026)"
 }
