@@ -53,7 +53,7 @@ Proven wording rule: conversion is 8 bookies plus Betway by link until more rout
 | CP-27 | P1 | Bookmaker finder and help guides | AT-CP-27: filter bookmakers by USSD, minimum stake, app and licence, with withdrawal and customer care guides. | missing. |
 | CP-28 | P1 | Challenge, Code Hub and loyalty live | AT-CP-28: user submits a code, leaderboard updates after settlement, loyalty points earn and redeem by published rules. | built locally, live proof owed. No rival in this audit has this bundle. |
 | CP-29 | P1 | WhatsApp parity with Telegram | AT-CP-29: every Telegram bot action also works on WhatsApp, board, convert, track alerts. | board to WhatsApp exists, tools missing. Rivals are Telegram first, WhatsApp is the Nigeria edge. |
-| CP-30 | P2 | API, SDKs and MCP for developers and agents | AT-CP-30: outside developer converts a code with a key in under 10 minutes from docs, credits and limits clear, failed targets not charged. | missing. Manage Bet Codes is the bar. |
+| CP-30 | P2 | API, SDKs and MCP for developers and agents | AT-CP-30: outside developer converts a code with a key in under 10 minutes from docs, credits and limits clear, failed targets not charged. | JavaScript SDK and MCP handler built locally 18 Dec 2026 over CP-35, header only key, idempotency on convert, typed error envelope, not published and not sellable while CP-35 keys and idempotency stay in local memory, durable storage and outside developer proof owed. See docs/DEVELOPER-SDK-MCP-CP30-2026-12-18.md. |
 
 ## Technical requirements, 10
 
