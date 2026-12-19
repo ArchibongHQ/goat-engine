@@ -91,14 +91,24 @@ def _labels(v):
 
 
 def _audit_label(v):
-    for key in ("evidence_audit_accepted_verdict", "evidence_audit_verdict",
+    v = v or {}
+    # NOT_SUPPORTED in any recorded location blocks, fail closed.
+    labels = []
+    for key in ("evidence_audit_accepted_verdict",
+                "evidence_audit_verdict", "evidence_verdict",
                 "audit_label"):
-        if (v or {}).get(key):
-            return str(v[key])
-    audit = (v or {}).get("evidence_audit")
-    if isinstance(audit, dict) and audit.get("verdict"):
-        return str(audit["verdict"])
-    return None
+        if v.get(key):
+            labels.append(str(v[key]))
+    for holder in (v, v.get("goal_verifier") or {},
+                   v.get("engine_selfcheck") or {}):
+        if isinstance(holder, dict):
+            audit = holder.get("evidence_audit")
+            if isinstance(audit, dict) and audit.get("verdict"):
+                labels.append(str(audit["verdict"]))
+    for label in labels:
+        if label.upper() in ("NOT_SUPPORTED", "UNVERIFIABLE"):
+            return label
+    return labels[0] if labels else None
 
 
 def audit_blocked(v):
@@ -137,17 +147,29 @@ def gate_pass(v, booking_time=None):
     if v.get("thin_data") or v.get("verdict_thin_data") \
             or v.get("story_thin_data"):
         return False
+    for key in ("data_score_published", "story_data_100", "data_score"):
+        score = _num(v.get(key))
+        if score is not None and score < 40:
+            return False
     if audit_blocked(v):
         return False
     labels = _labels(v)
     if "story_unaligned" in labels and not v.get("pivot_exception"):
         return False
+    ev = headline_ev(v)
+    # A negative_ev label is the expected stamp on a stamped
+    # clean-band pick, not an extra blocker on that path (Q11).
+    lb = _num(v.get("lb_ev"))
+    clean_band = (v.get("slip_eligible") is True and ev is not None
+                  and ev <= 0 and lb is not None
+                  and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS)
     blocking = {"negative_ev", "negative_value_edge", "data_thin",
                 "raw_edge_quarantine", "below_confidence_floor",
                 "raw_edge_nonpositive"}
+    if clean_band:
+        blocking.discard("negative_ev")
     if blocking & set(labels):
         return False
-    ev = headline_ev(v)
     if v.get("slip_eligible") is True:
         if ev is not None and ev <= 0:
             lb = _num(v.get("lb_ev"))
@@ -499,23 +521,47 @@ def scrub_rationale(text):
     return ". ".join(keep).strip()
 
 
+def _fmt_signed(value):
+    num = _num(value)
+    return "%+.1f" % num if num is not None else "n/a"
+
+
 def card_text(v, booking_time=None):
-    """The printed card line as plain text, copied exactly into
-    structured board data so a checker never scrapes HTML."""
+    """The printed card line as plain text. build_report renders
+    this exact string as the market line, and structured board
+    data copies it, so a checker never scrapes HTML."""
     v = v or {}
     label = pick_label(v, booking_time)
     if v.get("verdict") != "SELECTION":
         reason = no_bet_reason(v, booking_time)
         return "No bet (%s): %s." % (reason["code"], reason["text"])
     ev = headline_ev(v)
-    return ("%s: %s %s%s @ %s, confidence %s%%, headline EV %s "
-            "points per 100 staked (%s)."
-            % (label, v.get("market"), v.get("outcome") or "",
+    push = _num(v.get("p_push_pct")) or 0.0
+    split = ""
+    if push > 0:
+        win = _num(v.get("p_win_pct"))
+        if win is None:
+            win = _num(v.get("confidence")) or 0.0
+        lose = _num(v.get("p_lose_pct"))
+        if lose is None:
+            lose = max(0.0, 100.0 - win - push)
+        split = " (win %.1f%%, push %.1f%%, lose %.1f%%)" % (
+            win, push, lose)
+    implied = _num(v.get("implied_prob"))
+    lb = _num(v.get("lb_ev"))
+    return ("%s: %s%s \u2014 %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
+            "Implied (de-vigged fair) %s \u00b7 Value edge %s \u00b7 "
+            "Headline EV %s points per 100 staked (%s) \u00b7 "
+            "lower-bound EV %s (pessimistic chance; see Notes)"
+            % (label, v.get("market"),
                " (%s)" % v["specifier"] if v.get("specifier") else "",
+               v.get("outcome") or "",
                ("%.2f" % v["odds"]) if _num(v.get("odds")) else "n/a",
-               v.get("confidence"),
-               ("%+.1f" % ev) if ev is not None else "n/a",
-               value_wording(ev)))
+               v.get("confidence"), split,
+               ("%.1f%%" % implied) if implied is not None else "n/a",
+               _fmt_signed(v.get("value_edge")), _fmt_signed(ev),
+               value_wording(ev),
+               _fmt_signed(lb * 100.0 if lb is not None else None)))
 
 
 def board_data(verdicts, build_time, delivery_time=None,

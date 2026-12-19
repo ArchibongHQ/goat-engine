@@ -201,7 +201,7 @@ def test_slip_eligible_needs_positive_proof():
     neg = v(confidence=40.0, odds=2.0)
     assert bp.pick_label(neg, NOW) == "Analysis pick (watchlist)"
     stamped_neg = v(confidence=40.0, odds=2.0, slip_eligible=True,
-                    lb_ev=-0.10)
+                    lb_ev=-0.10, gate_labels=["negative_ev"])
     assert bp.pick_label(stamped_neg, NOW) == "Slip-eligible"
     assert "positive value" not in bp.value_wording(bp.headline_ev(stamped_neg))
     stamped_out = v(confidence=40.0, odds=2.0, slip_eligible=True,
