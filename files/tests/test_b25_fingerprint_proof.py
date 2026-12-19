@@ -50,10 +50,15 @@ class FingerprintProofTest(unittest.TestCase):
         self.priv, self.pub = keypair()
         # The signer guard refuses key files inside the repo, and the
         # suite runner points TMPDIR at tests/tmp inside the tree.
-        # The test key therefore lives in its own dir under /tmp,
-        # outside the repo, like the real Secure Vault route.
+        # The test key therefore lives outside the repo, like the
+        # real Secure Vault route, but not on /tmp: that tmpfs is
+        # 512MB and other work fills it (19 Dec 2026 ENOSPC, 7
+        # errors). A private cache dir on home disk serves instead.
+        key_base = os.path.join(os.path.expanduser("~"), ".cache",
+                                "goat-test-keys")
+        os.makedirs(key_base, mode=0o700, exist_ok=True)
         self.key_tmp = tempfile.TemporaryDirectory(
-            prefix="goat-test-key-", dir="/tmp")
+            prefix="goat-test-key-", dir=key_base)
         self.key_file = os.path.join(self.key_tmp.name, "signing-key.pem")
         with open(self.key_file, "wb") as f:
             f.write(self.priv)
