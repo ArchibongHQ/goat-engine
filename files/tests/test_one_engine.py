@@ -129,6 +129,60 @@ def test_pivot_recorded_never_under_or_gg_no():
         "to": "Asian Handicap Home -0.5"}
 
 
+def test_board_record_no_legacy_verdict_field():
+    verdict = {
+        "eventId": "sr:match:3", "story": "GOALS_HIGH", "no_bet": False,
+        "central": {"mu_total": 3.2}, "story_scores": {},
+        "arbitration_order": [], "pivoted": False,
+        "selection": {"market": "Over/Under", "outcome": "Over 2.5",
+                      "line": 2.5, "odds": 1.8, "p_stats": 0.7,
+                      "p_fair": 0.6, "final_p": 0.62, "ev": 0.1,
+                      "eligible": True},
+        "story_verdict": {"market": "Over/Under", "outcome": "Over 2.5",
+                          "confidence": 62.0, "findings": [],
+                          "disagrees": False, "ev_value": 0.1},
+    }
+    rec = oe.board_record(verdict)
+    assert "story_verdict" not in rec
+    assert rec["market"] == "Over/Under"
+    assert rec["confidence"] == 62.0
+    assert rec["one_engine"]["blend"]["live_arm"] == "20/80"
+    assert rec["one_engine"]["blend"]["logged_arm"] == "35/65"
+    assert rec["published_score"]["version"] == oe.PUBLISHED_SCORE_VERSION
+    assert rec["slip_eligible"] is True
+    # Idempotent: merging an already one-engine record changes nothing.
+    assert oe.board_record(rec) == rec
+
+
+def test_board_record_gate_failed_never_slip_eligible():
+    verdict = {"eventId": "sr:match:4", "no_bet": False,
+               "selection": {"market": "Over/Under",
+                             "outcome": "Over 2.5", "eligible": False,
+                             "final_p": 0.9, "ev": 0.5},
+               "story_verdict": {"market": "Over/Under",
+                                 "outcome": "Over 2.5"}}
+    rec = oe.board_record(verdict)
+    assert rec["slip_eligible"] is False
+    assert oe.rank_slip_eligible([rec]) == []
+
+
+def test_live_callers_use_one_engine_entry():
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    for rel in ("crons/daily/daily-oracle-early-pass__daily@22:00:00.md",
+                "crons/daily/daily-oracle-midday-refresh__daily@12:00:00.md",
+                "crons/daily/daily-oracle-pipeline__daily@01:00:00.md",
+                "files/regenerate_board.py"):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            body = f.read()
+        assert "one_engine.py" in body, rel
+        assert "files/story_selector.py" not in body, rel
+        assert '"story_selector.py"' not in body, rel
+    assert callable(oe.main)
+    with open(os.path.join(root, "files", "story_selector.py"),
+              encoding="utf-8") as f:
+        assert "Run files/one_engine.py" in f.read()
+
+
 class OneEngineTests(unittest.TestCase):
     def test_blend_arms_both_built_live_is_20_80_with_reason(self):
         test_blend_arms_both_built_live_is_20_80_with_reason()
@@ -148,6 +202,12 @@ class OneEngineTests(unittest.TestCase):
         test_one_engine_entry_stamps_coherent_record()
     def test_pivot_recorded_never_under_or_gg_no(self):
         test_pivot_recorded_never_under_or_gg_no()
+    def test_board_record_no_legacy_verdict_field(self):
+        test_board_record_no_legacy_verdict_field()
+    def test_board_record_gate_failed_never_slip_eligible(self):
+        test_board_record_gate_failed_never_slip_eligible()
+    def test_live_callers_use_one_engine_entry(self):
+        test_live_callers_use_one_engine_entry()
 
 
 if __name__ == '__main__':

@@ -169,7 +169,12 @@ def simulate_binding(candidates_by_id, story_by_id):
     try:
         for eid, rec in (candidates_by_id or {}).items():
             sv = (story_by_id or {}).get(eid) or {}
-            handoff = sv.get("story_verdict") if isinstance(sv, dict) else None
+            # One-engine records carry the handoff fields at top
+            # level; older records nest them under story_verdict.
+            handoff = None
+            if isinstance(sv, dict):
+                handoff = sv.get("story_verdict") or (
+                    sv if sv.get("market") else None)
             inner = rec.get("candidates") if isinstance(rec, dict) else None
             if not handoff or not inner:
                 continue

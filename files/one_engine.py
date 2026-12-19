@@ -26,6 +26,8 @@ It adds what was missing, and nothing else:
 Free data only. No booking, no stakes, codes load only elsewhere.
 """
 import math
+import os
+import sys
 
 ONE_ENGINE_VERSION = "one-engine-v1-2026-12-19"
 PUBLISHED_SCORE_VERSION = "published-score-v1"
@@ -69,6 +71,35 @@ LAYERS = [
                                   "arbitration"],
      "weight": None, "weight_source": "arbitration lead 0.10"},
 ]
+
+_SS = None
+
+
+def _ss():
+    """Internal maths library from this tree, by explicit file path,
+    so a poisoned sys.path cannot swap in another tree's copy."""
+    global _SS
+    if _SS is not None:
+        return _SS
+    here = os.path.realpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "story_selector.py"))
+    mod = sys.modules.get("story_selector")
+    if mod is not None and os.path.realpath(
+            getattr(mod, "__file__", "")) == here:
+        _SS = mod
+        return mod
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "one_engine_story_selector", here)
+    mod = importlib.util.module_from_spec(spec)
+    # Register under the plain name too: story_selector imports
+    # one_engine back (blend arms, board record), and one_engine
+    # must resolve to this module, not a second copy.
+    sys.modules.setdefault("story_selector", mod)
+    spec.loader.exec_module(mod)
+    _SS = mod
+    return mod
+
 
 _COVERAGE_KEYS = [
     ("xg", "xg_present"), ("football_data", "fd_covered"),
@@ -245,7 +276,7 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=False,
 
 
 def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
-                    slip_eligible=False, odds_age_hours=None, **kwargs):
+                    slip_eligible=None, odds_age_hours=None, **kwargs):
     """One-engine entry point for one fixture.
 
     The engine itself finds the story, analyses and selects the
@@ -255,10 +286,13 @@ def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
     standalone story selector entry points are deprecated; new code
     calls this. Extra kwargs pass to the internal pipeline.
     """
-    import story_selector as _ss
-    verdict = _ss.select_fixture(event, fd_row=fd_row, last5=last5,
+    verdict = _ss().select_fixture(event, fd_row=fd_row, last5=last5,
                                  enrichment=enrichment, **kwargs)
-    feats = _ss.build_features(event, fd_row, last5, enrichment)
+    feats = _ss().build_features(event, fd_row, last5, enrichment)
+    if slip_eligible is None:
+        sel = verdict.get("selection") or {}
+        slip_eligible = bool(not verdict.get("no_bet")
+                             and sel.get("eligible", True))
     return stamp_one_engine(verdict, feats=feats,
                             slip_eligible=slip_eligible,
                             odds_age_hours=odds_age_hours)
@@ -274,3 +308,91 @@ def analyse_board(events, fd_by_id=None, last5_by_id=None,
         last5=last5_by_id.get(event.get("eventId")),
         enrichment=enrichment_by_id.get(event.get("eventId")), **kwargs)
         for event in events or []]
+
+
+_HANDOFF_KEYS = (
+    "market", "outcome", "confidence", "findings", "disagrees",
+    "disagrees_basis", "story_market", "line", "final_p", "odds",
+    "book_odds", "odds_source", "story_markets", "ev_value",
+    "arbitration_score", "data_citations", "elo_w", "elo_w_basis",
+    "previews_found", "preview_status", "preview_note",
+    "livescore_form_present",
+)
+
+
+def board_record(verdict):
+    """One-engine board record for story_verdicts.json.
+
+    The file name stays because verifier, merge, checklist and report
+    consumers read it by that name. The record itself is the
+    one-engine record: handoff fields promoted to the top level, the
+    one_engine stamp and published score present, and no legacy
+    story_verdict field. Consumers that read the inner handoff fall
+    back to the outer record, which now carries the same fields.
+    Idempotent on records already in this shape, including early
+    records merged in from an older run folder.
+    """
+    rec = dict(verdict or {})
+    handoff = rec.pop("story_verdict", None)
+    if isinstance(handoff, dict):
+        for key in _HANDOFF_KEYS:
+            if rec.get(key) is None and handoff.get(key) is not None:
+                rec[key] = handoff[key]
+        if rec.get("runner_up") is None and handoff.get("runner_up"):
+            rec["runner_up"] = handoff["runner_up"]
+    if not isinstance(rec.get("one_engine"), dict):
+        sel = rec.get("selection") or {}
+        eligible = rec.get("slip_eligible")
+        if eligible is None:
+            eligible = bool(not rec.get("no_bet")
+                            and sel.get("eligible", True))
+        stamp_one_engine(rec, slip_eligible=bool(eligible))
+    return rec
+
+
+def pick_from_record(event_id, verdict):
+    """Verifier pick from a one-engine board record."""
+    return _ss().leg_to_pick(event_id, board_record(verdict))
+
+
+def get_pick(event_id, fixture_data, **kwargs):
+    """Verifier live pick through the one-engine entry. Never raises:
+    a failure returns the no-bet pick shape, as before."""
+    try:
+        if isinstance(fixture_data, dict) and "event" in fixture_data:
+            event = fixture_data.get("event") or {}
+            kwargs.setdefault("fd_row", fixture_data.get("fd_row"))
+            kwargs.setdefault("last5", fixture_data.get("last5"))
+            kwargs.setdefault("enrichment",
+                              fixture_data.get("enrichment"))
+        else:
+            event = fixture_data or {}
+        verdict = analyse_fixture(event, **kwargs)
+        return _ss().leg_to_pick(event_id or event.get("eventId"),
+                               verdict)
+    except Exception as exc:
+        return {"eventId": event_id, "market": None, "outcome": None,
+                "odds": None, "specifier": "", "story_scores": {},
+                "confidence": 0.0,
+                "evidence": "One engine error (%s: %s) -- no pick."
+                % (type(exc).__name__, exc),
+                "story": None, "story_market": None, "line": None,
+                "final_p": None, "mode": "shadow", "fallback": False,
+                "no_bet": True, "no_bet_reason_code": "data_void"}
+
+
+def main(argv=None):
+    """Live board CLI. Same arguments, inputs, outputs and failure
+    behaviour as the standalone selector CLI it replaces: events
+    file in, story_picks, story_verdicts, benchmark and shadow rows
+    out, early merge after, non-zero exit on merge failure. The
+    difference is the path: every fixture goes through
+    analyse_fixture, so story, analysis and selection are one
+    pipeline and every written record carries the one-engine stamp,
+    both blend arms and the one published score."""
+    return _ss().main(argv)
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

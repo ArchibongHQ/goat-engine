@@ -3,11 +3,12 @@
 DEPRECATED as a standalone entry point, 19 Dec 2026 (Q8 one-engine):
 new code calls files/one_engine.py analyse_fixture / analyse_board,
 where the engine itself finds the story, analyses and selects in one
-pipeline and stamps the one published score. This module stays as the
-internal maths library that pipeline uses. It is not deleted in this
-slice: live cron bodies and the verifier still consume its output
-files, so deletion waits on the replay proof and cron rewiring named
-in docs/one-engine-model-inventory.md.
+pipeline and stamps the one published score. Live cron bodies, the
+regen driver and the verifier now call that entry. Running this file
+directly refuses and names the one-engine CLI. This module stays as
+the internal maths library that pipeline uses, undeleted until the
+targeted tests and replay proof named in
+docs/one-engine-model-inventory.md pass clean under load control.
 
 Port (not vendored copy) of ORACLE's live stats-v1 story engine + story-market
 selector, merged with GOAT AI rules 17-22. Design doc:
@@ -6101,6 +6102,8 @@ def write_story_verdicts(path, verdicts, run_date=None, mode="shadow",
     """Write story_verdicts.json into a run folder. ``summary`` is the
     board runner's summary when given (it carries run-level provenance
     such as the packet-adapter flags); otherwise it is recomputed here."""
+    from one_engine import board_record
+    verdicts = [board_record(v) for v in verdicts or []]
     doc = {"generated_at": datetime.now(timezone.utc).isoformat(),
            "selector_version": SELECTOR_VERSION, "mode": mode,
            "run_date": run_date,
@@ -7222,7 +7225,8 @@ def leg_to_pick(event_id, verdict):
                 "odds_source"),
             "story_fair_odds": (verdict.get("odds_check") or {}).get(
                 "story_fair_odds"),
-            "story_verdict": verdict.get("story_verdict")}
+            "one_engine": verdict.get("one_engine"),
+            "published_score": verdict.get("published_score")}
     sel = verdict.get("selection")
     if verdict.get("no_bet") or not isinstance(sel, dict):
         reason = verdict.get("no_bet_reason_code") or "no selection"
@@ -7458,7 +7462,8 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
         else:
             added.append(v)
             main_ids.add(v["eventId"])
-    merged = list(main_verdicts) + added
+    from one_engine import board_record
+    merged = [board_record(v) for v in list(main_verdicts) + added]
     date_tag = run_date or main_doc.get("run_date") or "undated"
     out = out_dir or os.path.dirname(os.path.abspath(main_path))
     summary = summarise_board(merged)
@@ -7599,10 +7604,11 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
             "explicit mode %r invalid -- fail-closed to shadow" % (mode,)]
     else:
         problems = []
+    from one_engine import analyse_fixture
     verdicts, picks = [], []
     for event in events or []:
         eid = event.get("eventId")
-        v = select_fixture(
+        v = analyse_fixture(
             event, fd_row=fd_by_id.get(eid), last5=last5_by_id.get(eid),
             enrichment=enrichment_by_id.get(eid), devig_hook=devig_hook,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
@@ -7663,10 +7669,11 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
+    from one_engine import analyse_fixture
     verdicts = []
     for event in events:
         eid = event.get("eventId")
-        v = select_fixture(
+        v = analyse_fixture(
             event, fd_row=fd_by_id.get(eid), last5=last5_by_id.get(eid),
             enrichment=enrichment_by_id.get(eid), devig_hook=devig_hook,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
@@ -8108,4 +8115,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Standalone selector entry deleted 19 Dec 2026 (Q8 one-engine).
+    # Fail loudly, never silently: a stale cron body must surface.
+    print("story_selector.py is internal maths only. "
+          "Run files/one_engine.py with the same arguments.",
+          file=sys.stderr)
+    sys.exit(2)

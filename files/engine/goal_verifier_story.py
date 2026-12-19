@@ -59,35 +59,36 @@ if HERE not in sys.path:
 from .goat_verifier_rederive import infer_family, parse_line  # noqa: E402
 
 
-_STORY_SELECTOR = None
+_ONE_ENGINE = None
 
 
-def _load_story_selector():
-    """NE2's story_selector from THIS tree, by explicit file path.
+def _load_one_engine():
+    """The one-engine entry from THIS tree, by explicit file path.
 
     INTEGRATION (sys.path poisoning fix): several unrelated test
     modules put the live pipeline files dir on sys.path, so a plain
-    ``import story_selector`` could resolve to the LIVE (shadow-mode)
-    module instead of the integrated one -- in the full suite that
-    made get_story_pick return None for every fixture. The adapter
-    loads the sibling file directly and caches it. An already-imported
-    ``story_selector`` is reused only when it IS this file.
+    import could resolve to the LIVE module instead of the integrated
+    one. The adapter loads the sibling file directly and caches it.
+    An already-imported ``one_engine`` is reused only when it IS this
+    file. The standalone story selector is never loaded here.
     """
-    global _STORY_SELECTOR
-    if _STORY_SELECTOR is not None:
-        return _STORY_SELECTOR
-    here_file = os.path.realpath(os.path.join(HERE, "story_selector.py"))
-    mod = sys.modules.get("story_selector")
+    global _ONE_ENGINE
+    if _ONE_ENGINE is not None:
+        return _ONE_ENGINE
+    here_file = os.path.realpath(os.path.join(HERE, "one_engine.py"))
+    mod = sys.modules.get("one_engine")
     if mod is not None and os.path.realpath(
             getattr(mod, "__file__", "")) == here_file:
-        _STORY_SELECTOR = mod
+        _ONE_ENGINE = mod
         return mod
     spec = importlib.util.spec_from_file_location(
-        "goal_verifier_story_selector", here_file)
+        "goal_verifier_one_engine", here_file)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("one_engine", mod)
     spec.loader.exec_module(mod)
-    _STORY_SELECTOR = mod
+    _ONE_ENGINE = mod
     return mod
+
 
 _TEAM_OUTCOME = {"home": "Home", "away": "Away", "draw": "Draw"}
 _DC_BY_TEAM = {"home": "Home or Draw", "away": "Draw or Away"}
@@ -181,7 +182,7 @@ def _pick_from_story_verdict(verdict, event_id):
     if not selection.get("eligible", True):
         return None
     try:
-        leg_to_pick = _load_story_selector().leg_to_pick
+        leg_to_pick = _load_one_engine().pick_from_record
     except Exception:
         return None
     try:
@@ -204,13 +205,13 @@ def _lookup_story_verdict(doc, event_id):
 
 
 def _live_story_pick(event_id, fixture_data):
-    """Live pick via NE2's get_story_pick (never raises)."""
+    """Live pick via the one-engine entry (never raises)."""
     try:
-        story_selector = _load_story_selector()
+        one_engine = _load_one_engine()
     except Exception:
         return None
     try:
-        pick = story_selector.get_story_pick(event_id, fixture_data)
+        pick = one_engine.get_pick(event_id, fixture_data)
     except Exception:
         return None
     if not isinstance(pick, dict) or pick.get("no_bet"):

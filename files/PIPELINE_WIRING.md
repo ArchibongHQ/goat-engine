@@ -22,7 +22,7 @@ this section and are now stated (B1).
 ### 1a. Story engine — `run_board` (new step, first)
 
 ```bash
-python3 <pipeline-dir>/story_selector.py events.json \
+python3 <pipeline-dir>/one_engine.py events.json \
     --football-data football_data.json \
     --last5 last5.json \
     --enrichment enrichment_v2.json \
