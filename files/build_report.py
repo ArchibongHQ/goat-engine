@@ -42,13 +42,10 @@ except ImportError:
 import board_presentation  # DS19: labels/EV/age/reasons/coverage
 # No silent fallback: a missing presentation module withholds the
 # board by failing the build, never renders pre-DS19 Selection
-# labels. Slice D wiring: release_gates is guarded below until D
-# merges first; rebase step is to drop the guard and call
-# release_gates.release_gate(...) at checklist time, fail-closed.
-try:
-    import release_gates
-except ImportError:
-    release_gates = None
+# labels. Slice D merged first in the D, A, B, C sequence, so the
+# release gate is mandatory: a missing release_gates.py is a
+# broken run folder and fails the build at import, fail closed.
+import release_gates  # Slice D: release gate caller below
 try:
     import coherence_gate
 except Exception:
@@ -4287,6 +4284,43 @@ def run_checklist_closeout(run_dir, delivered_evidence,
     return subprocess.run(cmd).returncode
 
 
+def _run_release_gate(verdicts_sorted, slips):
+    """Slice D release gate, fail closed (19 Dec 2026 wiring).
+
+    Runs on the full render path only, before slips.json is
+    rewritten and before report.html renders. On failure it
+    writes withheld_release_gate.txt, leaves slips.json bytes
+    untouched and raises SystemExit naming the failed checks, so
+    the caller exit is nonzero and the booker must key off that
+    exit and the withheld file, never off slips.json presence
+    (a stale slips.json may sit in the folder). On pass it clears
+    a withheld file left by an earlier failed run, so a fixed
+    rerun is not blocked forever. release_gate.json is written
+    either way: the artefact the gate judged."""
+    _gate_cfg = release_gates.load_config()
+    _gate = release_gates.release_gate(
+        {"cards": verdicts_sorted, "slips": slips,
+         "booking_time": datetime.now(timezone.utc).isoformat()},
+        cfg=_gate_cfg)
+    with open(os.path.join(BASE, "release_gate.json"), "w",
+              encoding="utf-8") as _fh:
+        json.dump(_gate, _fh, indent=2)
+    if not _gate["passed"]:
+        with open(os.path.join(BASE, "withheld_release_gate.txt"),
+                  "w", encoding="utf-8") as _fh:
+            _fh.write((_gate.get("withheld_page") or "WITHHELD")
+                      + "\n")
+        raise SystemExit(
+            "release gate failed, board withheld: "
+            + ", ".join(name for name, check
+                        in _gate["checks"].items()
+                        if not check["passed"]))
+    _stale = os.path.join(BASE, "withheld_release_gate.txt")
+    if os.path.exists(_stale):
+        os.remove(_stale)
+    return _gate
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -4493,6 +4527,12 @@ def main(argv=None):
             "hit_rate": ns_hit,
             "standing_code": True,
         })
+    # Release gate before booking and delivery (19 Dec 2026):
+    # full render path only. --slips-only is a pre-checklist
+    # rebuild and skips the gate by design; the cron step 7B
+    # full build is the gating build before the booker runs.
+    if not args.slips_only:
+        _run_release_gate(verdicts_sorted, slips)
     # --use-existing-slips: the gated file on disk IS the board of
     # record -- do not rewrite it (re-serialising would change its
     # bytes and make the checklist's recorded board fingerprint read
@@ -4732,18 +4772,12 @@ def main(argv=None):
     verdicts_data["graded_sample_size"] = _sample
     interim_line = board_presentation.interim_confidence_line(
         _scored_days, _sample)
-    _config_line = ""
-    if release_gates is not None:
-        try:
-            _config_line = release_gates.board_config_line()
-        except Exception as exc:
-            raise RuntimeError(
-                "release_gates board_config_line failed, board "
-                "withheld: %s" % exc)
-    else:
-        _config_line = ("Config line unavailable: release_gates "
-                        "not merged yet, rebase on Slice D and "
-                        "print its board_config_line here.")
+    try:
+        _config_line = release_gates.board_config_line()
+    except Exception as exc:
+        raise RuntimeError(
+            "release_gates board_config_line failed, board "
+            "withheld: %s" % exc)
     # Structured data first: the doc below prints its counts, so
     # assignment must precede rendering (High A).
     _board_data = board_presentation.board_data(
