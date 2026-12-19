@@ -26,6 +26,9 @@ const checks = [
   ['no sneaker copy', !/sneaker/i.test(html)],
   ['no provider names homepage', !/paystack|bachs/i.test(html)],
   ['no example testimonials', !html.includes('Example testimonials')],
+  ['dead testimonial JS hooks deleted', !html.includes('var VOICES=') && !html.includes('voicesTrack') && !html.includes('voicesRow') && !html.includes('Example testimonial') && !html.includes('Pause testimonials')],
+  ['pause pill hero note gutter mobile', html.includes('.hero-note{max-width:min(520px,calc(100vw - 184px))}')],
+  ['bottom safe padding', html.includes('scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))') && html.includes('body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}') && html.includes('.hero{padding-bottom:calc(112px + env(safe-area-inset-bottom,0px))}')],
   ['no banned dash', !html.includes('\u2014')],
 ];
 let failed = 0;
