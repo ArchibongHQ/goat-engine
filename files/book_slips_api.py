@@ -1927,7 +1927,7 @@ def codes_slip_entry(entry, internal, disp):
     report table is built from booked truth, not stored totals."""
     recorded = entry.get("totalOdds")
     stamp_booking_integrity(entry, disp)
-    return {"category": internal, "display_name": disp,
+    out = {"category": internal, "display_name": disp,
             "title": disp,
             "code": entry["code"],
             "status": ("alias" if entry.get("code_claim") is False
@@ -1971,6 +1971,12 @@ def codes_slip_entry(entry, internal, disp):
             "generation_conflict": (
                 board_generation.find_generation_conflict(entry)
                 or entry.get("generation_conflict"))}
+    # codeIssuedAt origin: carry the per-slip mint stamp verbatim.
+    # Legacy entries without it stay without it; the document
+    # generated_at_utc never stands in for a slip stamp.
+    if entry.get("booked_at_utc"):
+        out["booked_at_utc"] = entry["booked_at_utc"]
+    return out
 
 
 def slip_target(category, slip, cfg):
@@ -4831,6 +4837,8 @@ def main():
                             e["code"], e.get("loadUrl"))
                          if e and e.get("code") else None),
                         "requested": 0, "booked": 0, "totalOdds": None,
+                        **({"booked_at_utc": e["booked_at_utc"]}
+                           if (e or {}).get("booked_at_utc") else {}),
                         "booked_legs": [], "unmatched": [],
                         "error": "skipped: pool empty — early fixtures "
                                  "kicked off; delivered Overnight code "
@@ -4862,6 +4870,8 @@ def main():
                 # no early booking record exists, keep the error shape
                 # so the checklist fails honestly.
                 eb = early_booking_by_cat.get(name) or {}
+                _stamp = (eb.get("booked_at_utc")
+                          or e.get("booked_at_utc"))
                 eb_legs = eb.get("booked_legs") or []
                 eb_unmatched = eb.get("unmatched") or []
                 if eb_legs:
@@ -4911,6 +4921,8 @@ def main():
                                       else len(eb_legs)),
                         "booked": len(eb_legs),
                         "totalOdds": e.get("combined_odds"),
+                        **({"booked_at_utc": _stamp}
+                           if _stamp else {}),
                         "booked_legs": eb_legs, "unmatched": eb_unmatched,
                         "backfill_added": eb.get("backfill_added") or [],
                         "backfill_candidates_dropped":
@@ -4931,6 +4943,8 @@ def main():
                         "requested": e.get("legs") or len(legs),
                         "booked": e.get("legs") or len(legs),
                         "totalOdds": e.get("combined_odds"),
+                        **({"booked_at_utc": _stamp}
+                           if _stamp else {}),
                         "booked_legs": [], "unmatched": [],
                         "error": "already booked by early pass — not re-booked"}
                 print(f"{name}: {e['code']} (early pass, not re-booked)")
@@ -5005,6 +5019,23 @@ def main():
                      "reasons": ["production caller failed: %s; "
                                  "nothing booked by this route"
                                  % type(_prod_exc).__name__]}
+        # Per-slip mint stamps live in the journal the production
+        # caller just wrote. Read them back so each log entry (and
+        # therefore codes.json) carries the original stamp verbatim;
+        # legacy records without stamp stay without one.
+        _journal_stamps = {}
+        _stamp_by_code = {}
+        if not _prod.get("refused"):
+            try:
+                _jdoc = load_journal(journal_path)
+                for _jk, _jv in (_jdoc.get("slips") or {}).items():
+                    if isinstance(_jv, dict) and _jv.get("booked_at_utc"):
+                        _journal_stamps[_jk] = _jv["booked_at_utc"]
+                        if _jv.get("code"):
+                            _stamp_by_code.setdefault(
+                                _jv["code"], _jv["booked_at_utc"])
+            except Exception:  # noqa: BLE001 - absent stamp stays absent
+                _journal_stamps, _stamp_by_code = {}, {}
         if _prod.get("refused"):
             for _reason in _prod.get("reasons") or []:
                 print("booking refused by name: %s" % _reason)
@@ -5077,6 +5108,10 @@ def main():
                     for _l, _sel in _meta["final"]:
                         _total *= float(_sel["odds"])
                     _total = round(_total, 2)
+                _stamp = (
+                    _journal_stamps.get(_meta["category"])
+                    or _journal_stamps.get(_name)
+                    or _stamp_by_code.get(_row.get("code")))
                 log["slips"][_name] = {
                     "code": _row.get("code") if _booked else None,
                     "loadUrl": _row.get("loadUrl")
@@ -5085,6 +5120,8 @@ def main():
                     "booked": len(_meta["final"]) if _booked
                               else 0,
                     "totalOdds": _total,
+                    **({"booked_at_utc": _stamp}
+                       if _stamp else {}),
                     "booked_legs": (
                         _prev.get("booked_legs") if _keep_prev
                         else _booked_leg_records(
@@ -5141,12 +5178,18 @@ def main():
                 if not _nrow.get("code"):
                     continue
                 _nname = _nrow.get("name") or _nrow.get("category")
+                _nstamp = (
+                    _journal_stamps.get(_nrow.get("category"))
+                    or _journal_stamps.get(_nname)
+                    or _stamp_by_code.get(_nrow.get("code")))
                 log["slips"][_nname] = {
                     "code": _nrow["code"],
                     "loadUrl": _nrow.get("loadUrl"),
                     "requested": _nrow.get("legs") or 0,
                     "booked": _nrow.get("legs") or 0,
                     "totalOdds": None,
+                    **({"booked_at_utc": _nstamp}
+                       if _nstamp else {}),
                     "booked_legs": _nrow.get("booked_legs") or [],
                     "unmatched": [],
                     "verified": bool(_nrow.get("reload_verified")),

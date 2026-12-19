@@ -811,6 +811,10 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
                  "loadUrl": s.get("loadUrl"),
                  "legs": s.get("booked"),
                  "combined_odds": s.get("totalOdds"),
+                 # codeIssuedAt origin: per-slip mint stamp verbatim,
+                 # legacy absent stays absent.
+                 **({"booked_at_utc": s["booked_at_utc"]}
+                    if s.get("booked_at_utc") else {}),
                  "alias_of": s.get("alias_of"),
                  "canonical_category": s.get("canonical_category"),
                  "alias_categories": s.get("alias_categories") or [],
@@ -1937,6 +1941,7 @@ def _main():
                 booked_legs, category=category)
         journal["slips"][name] = entry
         atomic_write_json(JOURNAL, journal)
+        return entry["booked_at_utc"]
 
     def book_slip(name, legs):
         if name == "singles_basket":
@@ -2015,6 +2020,10 @@ def _main():
                                           j["code"], j.get("loadUrl")),
                                       "requested": len(legs), "booked": j["booked"],
                                       "totalOdds": j["totalOdds"],
+                                      **({"booked_at_utc":
+                                          j["booked_at_utc"]}
+                                         if j.get("booked_at_utc")
+                                         else {}),
                                       "verified": bool(_proof),
                                       # D-21: re-derive from the journaled
                                       # booked odds (old journals carry no
@@ -2040,6 +2049,10 @@ def _main():
                                       j["code"], j.get("loadUrl")),
                                   "requested": len(legs), "booked": j["booked"],
                                   "totalOdds": j["totalOdds"],
+                                  **({"booked_at_utc":
+                                      j["booked_at_utc"]}
+                                     if j.get("booked_at_utc")
+                                     else {}),
                                   # D-21: re-derive from the journaled
                                   # booked odds (old journals carry no
                                   # display_name) so the code still
@@ -2268,7 +2281,7 @@ def _main():
         jkey = display.get(name, name)
         _cat = ("singles_basket" if name.startswith(
             "singles_basket_") else name)
-        journal_code(
+        _issued = journal_code(
             jkey, code_info, len(sels), total, disp_name,
             category=_cat,
             booked_legs=[{"eventId": s["eventId"],
@@ -2279,6 +2292,7 @@ def _main():
         _idx = _require_contract()._singles_index_of(name) \
             if _cat == "singles_basket" else None
         log["slips"][name] = {
+            "booked_at_utc": _issued,
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
             "category": _cat,
             "slip_id": _require_contract().stable_slip_id(
@@ -2350,6 +2364,8 @@ def _main():
                         e["code"], e.get("loadUrl"))
                      if e and e.get("code") else None),
                     "requested": 0, "booked": 0, "totalOdds": None,
+                    **({"booked_at_utc": e["booked_at_utc"]}
+                       if (e or {}).get("booked_at_utc") else {}),
                     "display_name": _display_name_for(name, None),
                     "booked_legs": [], "unmatched": [],
                     "error": "skipped: pool empty — early fixtures kicked "
@@ -2379,6 +2395,8 @@ def _main():
             eb = (early_booking_by_cat.get(display.get(name))
                   or early_booking_by_cat.get(name)
                   or early_booking_by_cat.get("all_early"))
+            _stamp = ((eb or {}).get("booked_at_utc")
+                      or e.get("booked_at_utc"))
             eb_legs = (eb or {}).get("booked_legs") or []
             eb_unmatched = (eb or {}).get("unmatched") or []
             if eb_legs:
@@ -2393,6 +2411,8 @@ def _main():
                                       "requested": len(eb_legs),
                                       "booked": len(eb_legs),
                                       "totalOdds": e.get("combined_odds"),
+                                      **({"booked_at_utc": _stamp}
+                                         if _stamp else {}),
                                       "display_name": _display_name_for(
                                           name, e.get("combined_odds")),
                                       "booked_legs": eb_legs,
@@ -2410,6 +2430,8 @@ def _main():
                                       "requested": e.get("legs") or len(cats[name]),
                                       "booked": e.get("legs") or len(cats[name]),
                                       "totalOdds": e.get("combined_odds"),
+                                      **({"booked_at_utc": _stamp}
+                                         if _stamp else {}),
                                       "display_name": _display_name_for(
                                           name, e.get("combined_odds")),
                                       "booked_legs": [], "unmatched": [],

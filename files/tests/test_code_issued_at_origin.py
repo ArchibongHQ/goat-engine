@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""codeIssuedAt origin: the per-slip booked_at_utc mint stamp must
+survive journal -> log -> codes.json, verbatim.
+
+Merge and never-rebook paths keep the original stamp. A legacy
+entry without the stamp stays without it. Document level times
+never stand in for a slip stamp.
+
+Run: python3 -m unittest tests.test_code_issued_at_origin -v
+"""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, FILES)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(
+        name, os.path.join(FILES, name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+BSA = load("book_slips_api")
+BMS = load("book_main_slips")
+STAMP = "2026-12-19T04:00:00+00:00"
+OLD_STAMP = "2026-12-18T22:00:00+00:00"
+
+
+def log_entry(**kw):
+    entry = {"code": "TESTCODE", "loadUrl": None, "booked": 2,
+             "requested": 2, "totalOdds": 2.4,
+             "booked_legs": [{"bound_odds": 1.5},
+                             {"bound_odds": 1.6}],
+             "unmatched": [], "error": None}
+    entry.update(kw)
+    return entry
+
+
+class CodesSlipEntryStamp(unittest.TestCase):
+    def test_carries_booked_at_utc(self):
+        out = BSA.codes_slip_entry(
+            log_entry(booked_at_utc=STAMP), "steady_2", "Steady 2")
+        self.assertEqual(out["booked_at_utc"], STAMP)
+
+    def test_legacy_absent_stays_absent(self):
+        out = BSA.codes_slip_entry(
+            log_entry(), "steady_2", "Steady 2")
+        self.assertNotIn("booked_at_utc", out)
+
+
+class MergeCodesDocStamp(unittest.TestCase):
+    def _merge(self, log, existing_slips):
+        tmp = tempfile.mkdtemp()
+        with open(os.path.join(tmp, "codes.json"), "w") as f:
+            json.dump({"date": "2026-12-19",
+                       "generated_at_utc": STAMP,
+                       "codes": {}, "slips": existing_slips}, f)
+        doc, _path, _had = BMS.merge_codes_doc(
+            log, list(log["slips"]),
+            {"steady_2": "Steady 2", "overnight": "Overnight"},
+            {}, None, [], "2026-12-19", tmp, tmp, {"overnight"})
+        return {s["category"]: s for s in doc["slips"]}
+
+    def test_new_entry_carries_stamp(self):
+        slips = self._merge(
+            {"slips": {"steady_2": log_entry(booked_at_utc=STAMP)}},
+            [])
+        self.assertEqual(slips["steady_2"]["booked_at_utc"], STAMP)
+
+    def test_legacy_entry_stays_absent(self):
+        slips = self._merge({"slips": {"steady_2": log_entry()}}, [])
+        self.assertNotIn("booked_at_utc", slips["steady_2"])
+
+    def test_never_rebook_keeps_original_stamp(self):
+        existing = [{"category": "overnight",
+                     "display_name": "Overnight", "code": "OLDCODE",
+                     "status": "booked", "legs": 3,
+                     "combined_odds": 3.1,
+                     "booked_at_utc": OLD_STAMP}]
+        log = {"slips": {"overnight": log_entry(
+            code="OLDCODE", booked_at_utc=STAMP)}}
+        slips = self._merge(log, existing)
+        self.assertEqual(slips["overnight"]["booked_at_utc"],
+                         OLD_STAMP)
+
+
+if __name__ == "__main__":
+    unittest.main()
