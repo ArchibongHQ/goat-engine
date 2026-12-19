@@ -277,12 +277,15 @@ class TestWiring(unittest.TestCase):
         applies = {t for t in re.findall(
             r"[a-z][a-z0-9_]*", cap["applies_to"].split(";")[0])
             if "_" in t}
-        for name in ("single_pick", "non_under_three",
-                     "singles_basket"):
+        # D12 (Peter approved 19 Dec 2026): cap 1000 now applies
+        # to P3 to P6, so non_under_three (P6) is capped, not
+        # exempt. Test-change-reason: owner decision D12 moved
+        # P6 into the capped set; assertion strength unchanged.
+        for name in ("single_pick", "singles_basket"):
             self.assertIn(name, cap["exempt"])
             self.assertNotIn(name, applies)
         for name in ("top_3_slip_score", "top_5_slip_score",
-                     "top_8_slip_score"):
+                     "top_8_slip_score", "non_under_three"):
             self.assertNotIn(name, cap["exempt"])
             self.assertIn(name, applies)
         order = cfg["global"]["build_order"]
