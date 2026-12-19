@@ -5,6 +5,7 @@
 // allowlist, so account data cannot ride inside free text.
 import { normalizeShareCard } from './share-card.mjs';
 import { BOOKMAKER_WALL } from '../board-product/src/index.js';
+import { stateCopy, codeFreshness } from '../qqueue/ux-eng-legal/src/states.mjs';
 
 export const MERGE_MAX_SLIPS = 5;
 export const MERGE_MAX_LEGS = 50;
@@ -116,7 +117,7 @@ export function splitSlip(input = {}) {
 // CP-03 view and CP-06 odds comparison, on the same supplied-leg
 // footing as merge and split. A code cannot be resolved here yet,
 // so the user supplies the legs and the result says so plainly.
-const STATUSES = ['scheduled', 'live', 'finished', 'postponed', 'cancelled'];
+const STATUSES = ['scheduled', 'live', 'finished', 'postponed', 'cancelled', 'void'];
 const VIEW_LEG_FIELDS = ['game', 'market', 'selection', 'odds', 'kickoff',
   'status', 'confidencePct'];
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -145,8 +146,24 @@ function cleanViewSlip(slip) {
   if (!slip || typeof slip !== 'object' || Array.isArray(slip)) {
     return { ok: false, reason: 'slip_required' };
   }
-  if (Object.keys(slip).some((k) => !['code', 'bookmaker', 'legs'].includes(k))) {
+  if (Object.keys(slip).some((k) => !['code', 'bookmaker', 'legs', 'referenceId', 'codeIssuedAt'].includes(k))) {
     return { ok: false, reason: 'unknown_slip_fields' };
+  }
+  let referenceId = null;
+  if (slip.referenceId !== undefined && slip.referenceId !== null && slip.referenceId !== '') {
+    if (typeof slip.referenceId !== 'string'
+      || !/^[A-Za-z0-9-]{3,32}$/.test(slip.referenceId.trim())) {
+      return { ok: false, reason: 'reference_invalid' };
+    }
+    referenceId = slip.referenceId.trim();
+  }
+  let codeIssuedAt = null;
+  if (slip.codeIssuedAt !== undefined && slip.codeIssuedAt !== null && slip.codeIssuedAt !== '') {
+    const when = new Date(slip.codeIssuedAt);
+    if (typeof slip.codeIssuedAt !== 'string' || Number.isNaN(when.getTime())) {
+      return { ok: false, reason: 'code_issued_at_invalid' };
+    }
+    codeIssuedAt = when.toISOString();
   }
   const legsIn = Array.isArray(slip.legs) ? slip.legs : [];
   const extras = [];
@@ -186,7 +203,7 @@ function cleanViewSlip(slip) {
       ({ game, market, selection, odds })) });
   if (!r.ok) return r;
   const legs = r.card.legs.map((leg, i) => ({ ...leg, ...extras[i] }));
-  return { ok: true, code: r.card.code, bookmaker: r.card.bookmaker, legs };
+  return { ok: true, code: r.card.code, bookmaker: r.card.bookmaker, legs, referenceId, codeIssuedAt };
 }
 
 const kickoffLine = (leg) => {
@@ -198,6 +215,24 @@ const kickoffLine = (leg) => {
   // reader outside Nigeria is not misled.
   return `Kick off ${when} WAT. Status: ${leg.status}.`;
 };
+
+// Q92: one catalogue state as subscriber copy. Unknown states fail
+// closed to a plain message with the same reference slot and next
+// action shape, never a blank and never a thrown page.
+export function renderStateNotice(key, reference = null, extra = {}) {
+  let copy;
+  try {
+    copy = stateCopy(key, reference);
+  } catch {
+    copy = { title: 'Something needs attention.',
+      next: 'Refresh to see the current board. If this stays, quote your reference ID for help.',
+      reference: reference ?? null, footer: reference ? `Reference: ${reference}` : '' };
+  }
+  return { state: key, title: copy.title, next: copy.next,
+    reference: copy.reference ?? null,
+    footer: copy.footer || 'Reference: not supplied yet.',
+    ...extra };
+}
 
 export function viewSlip(input = {}) {
   const slip = cleanViewSlip(input);
@@ -232,12 +267,22 @@ export function viewSlip(input = {}) {
       ? 'Trimmed version keeps the strongest half of the legs. '
         + 'It is a shorter slip, not a safe slip. No code is minted here.'
       : 'No trim suggested for this slip.' };
+  const stateNotices = slip.legs.flatMap((l) => {
+    const state = l.status === 'postponed' ? 'postponed'
+      : ['void', 'cancelled'].includes(l.status) ? 'void_leg' : null;
+    return state ? [renderStateNotice(state, slip.referenceId, { game: l.game })] : [];
+  });
+  if (slip.code && slip.codeIssuedAt
+    && codeFreshness(Date.parse(slip.codeIssuedAt), Date.now()).expired) {
+    stateNotices.push(renderStateNotice('code_expired', slip.referenceId));
+  }
   const lines = [codeLine,
     ...slip.legs.flatMap((l, i) => [`${i + 1}. ${l.game}`,
       `${l.market}: ${l.selection} @ ${l.odds.toFixed(2)}`
         + (l.confidencePct !== null
           ? ` (${fmtPct(l.confidencePct)}% confidence)` : ''),
       kickoffLine(l)]),
+    ...stateNotices.map((n) => `${n.title}${n.game ? ` (${n.game})` : ''} ${n.next} ${n.footer}`),
     `Total odds ${total.toFixed(2)}`,
     hasChance
       ? `Full slip win chance: ${fmtPct(fullSlipWinChancePct)}%. ${CHANCE_LABEL}`
@@ -256,7 +301,7 @@ export function viewSlip(input = {}) {
     ] : [])];
   return { ok: true, code: slip.code, bookmaker: slip.bookmaker,
     legs: slip.legs, legCount: slip.legs.length, totalOdds: total,
-    fullSlipWinChancePct, chanceLabel: CHANCE_LABEL, trimmer,
+    fullSlipWinChancePct, chanceLabel: CHANCE_LABEL, trimmer, stateNotices,
     lines, label: LABEL };
 }
 
