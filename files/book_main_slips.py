@@ -224,6 +224,35 @@ SLIPS_JSON_MD5 = "a62cfdd3655f07fd761569d894a5c951"
 
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.
+def codes_leg_count(entry):
+    """Booked leg count from a codes entry in either shape.
+
+    New entries carry leg detail in legs and leg_detail, with the
+    count in leg_count and booked_legs. Legacy entries carry the
+    count in legs and may have no count fields. Order: leg_count
+    int, booked_legs int, legs int, then the length of leg_detail
+    or legs when either is an array. Booleans are not ints. The
+    detail itself is never returned, so it cannot leak into a
+    message, a scorecard cell or a log line. Local copy in each
+    script: these files also run copied into a run folder, where
+    a new shared import could be missing.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in ("leg_count", "booked_legs", "legs"):
+        value = entry.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    for key in ("leg_detail", "legs"):
+        value = entry.get(key)
+        if isinstance(value, list) and value:
+            return len(value)
+    if isinstance(entry.get("leg_detail"), list) \
+            or isinstance(entry.get("legs"), list):
+        return 0
+    return None
+
+
 def atomic_write_json(path, obj):
     """Shared durable writer: unique staging, owner-only
     permissions, file and folder sync (booking_journal)."""
@@ -810,6 +839,8 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
                             else "booked"),
                  "loadUrl": s.get("loadUrl"),
                  "legs": s.get("booked"),
+                 "leg_count": s.get("booked"),
+                 "booked_legs": s.get("booked"), "leg_detail": [],
                  "combined_odds": s.get("totalOdds"),
                  # codeIssuedAt origin: per-slip mint stamp verbatim,
                  # legacy absent stays absent.
@@ -2427,8 +2458,8 @@ def _main():
                 log["slips"][name] = {"code": e["code"],
                                       "loadUrl": booking_links.load_url(
                                           e["code"], e.get("loadUrl")),
-                                      "requested": e.get("legs") or len(cats[name]),
-                                      "booked": e.get("legs") or len(cats[name]),
+                                      "requested": codes_leg_count(e) or len(cats[name]),
+                                      "booked": codes_leg_count(e) or len(cats[name]),
                                       "totalOdds": e.get("combined_odds"),
                                       **({"booked_at_utc": _stamp}
                                          if _stamp else {}),
