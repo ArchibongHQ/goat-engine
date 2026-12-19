@@ -568,6 +568,10 @@ def main():
                              "generation_id":
                                  _journaled.get("generation_id"),
                              "code": journal["slips"][name].get("code"),
+                             **({"booked_at_utc":
+                                 _journaled["booked_at_utc"]}
+                                if _journaled.get("booked_at_utc")
+                                else {}),
                              "note": ("%s journal entry; not retried without Peter's decision"
                                       % _journaled.get("status")
                                       if _journaled.get("status") in (
@@ -678,7 +682,9 @@ def main():
                                  r["generation_id"]
                                  if "generation_id" in r
                                  else generation_id),
-                             "combined_odds": r.get("totalOdds")}
+                             "combined_odds": r.get("totalOdds"),
+                             **({"booked_at_utc": r["booked_at_utc"]}
+                                if r.get("booked_at_utc") else {})}
                             for n, r in results.items()]}
     if _stale:
         _codes_doc["generation_conflict"] = \

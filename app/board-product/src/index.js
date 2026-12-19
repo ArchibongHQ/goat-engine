@@ -746,6 +746,11 @@ function cleanCodesDoc(doc) {
     if (seen.has(def[0])) continue;
     seen.add(def[0]);
     const row = cleanServedRow(slip, { category: def[0], name: def[1] });
+    // Per-slip mint stamp survives the signed bundle allowlist so
+    // the feed can derive codeIssuedAt from it. Bounded timestamp
+    // only; absent or hostile stays absent.
+    const booked = boundTimestamp(readField(slip, 'booked_at_utc'));
+    if (booked) row.booked_at_utc = booked;
     const tuples = cleanLegTuples(readField(slip, 'legs'));
     slips.push(tuples ? { ...row, legs: tuples } : row);
   }
