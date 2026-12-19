@@ -310,19 +310,23 @@ class TestWiring(unittest.TestCase):
                     dict(entry), "Top 3 by Slip Score")
 
     def test_booker_reprice_reason_uses_contract(self):
-        one = leg(0, conf=92.0, odds=2.00)
+        # Test-change-reason: armed release gate quarantines a
+        # 92 percent claim at 2.00 before drift is judged, so
+        # the fixture uses a gate-clean claim. Assertion
+        # strength unchanged.
+        one = leg(0, conf=70.0, odds=1.60)
         # Adverse drift above 25 percent drops through reprice.
         self.assertEqual(
-            BSA._reprice_reason("single_pick", one, 1.40),
+            BSA._reprice_reason("single_pick", one, 1.15),
             "bind_drift")
         self.assertIsNone(
-            BSA._reprice_reason("single_pick", one, 1.90))
+            BSA._reprice_reason("single_pick", one, 1.55))
         self.assertEqual(
-            BMS._reprice_reason("single_pick", one, 1.40),
+            BMS._reprice_reason("single_pick", one, 1.15),
             "bind_drift")
         with mock.patch.object(BSA, "_contract_mod", None):
             self.assertEqual(
-                BSA._reprice_reason("single_pick", one, 1.90),
+                BSA._reprice_reason("single_pick", one, 1.55),
                 "gate_unavailable")
 
 
