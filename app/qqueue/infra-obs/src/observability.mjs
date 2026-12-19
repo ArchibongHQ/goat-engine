@@ -1,6 +1,7 @@
 // Q78-Q83: tracing, LLM observability, SLOs, status page, alerting and
 // game days, FinOps. Local models and evaluators; no vendor SDK, no live
 // calls, no personal data in telemetry by construction.
+import { randomBytes } from "node:crypto";
 
 const SECRET_KEY = /(token|secret|password|authorization|cookie|api[-_]?key)/i;
 
@@ -9,6 +10,21 @@ export function parseTraceparent(header) {
   const m = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/.exec(String(header ?? ""));
   if (!m) return null;
   return { version: m[1], traceId: m[2], spanId: m[3], flags: m[4], sampled: (parseInt(m[4], 16) & 1) === 1 };
+}
+
+// Q78 producer: accept a valid traceparent trace ID, otherwise mint a
+// fresh one. Malformed, all-zero and version-ff headers never pass
+// through, so nothing a caller plants in the header can become the
+// reference ID or reach a log record.
+export function requestTraceId(header) {
+  const parsed = parseTraceparent(header);
+  if (parsed && parsed.version !== "ff"
+    && !/^0+$/.test(parsed.traceId) && !/^0+$/.test(parsed.spanId)) {
+    return parsed.traceId;
+  }
+  let traceId = randomBytes(16).toString("hex");
+  while (/^0+$/.test(traceId)) traceId = randomBytes(16).toString("hex");
+  return traceId;
 }
 
 export function makeSpan({ name, traceId, spanId, parentSpanId = null, startedAtMs, endedAtMs, attributes = {}, status = "ok" }) {
