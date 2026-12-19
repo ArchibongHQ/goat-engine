@@ -25,7 +25,10 @@ if (liveDbVars.length) {
 const sql = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const m1 = sql('migrations/0001_schema_v1.sql');
 const m2 = sql('migrations/0002_auth_data_expand.sql');
+const m3 = sql('migrations/0003_durable_collections.sql');
 const down = sql('migrations/compensating/0002_auth_data_expand.down.sql');
+const down3 = sql('migrations/compensating/0003_durable_collections.down.sql');
+const down1 = sql('migrations/compensating/0001_schema_v1.down.sql');
 const seed = sql('seeds/local_seed.sql');
 
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -76,7 +79,20 @@ const ver = await one(`SELECT current_setting('server_version') AS v`);
 console.log(`INFO postgres ${ver.v} pglite disposable in-memory`);
 
 await db.exec(m1); check('0001 applies as non-superuser owner', true);
+// bundle_embeddings stand-in: pgvector is absent in PGlite, so 0001
+// deferred the table. Pre-create it with a text embedding column
+// before 0002, so the exact 0002 code that runs on Neon adds the
+// forced RLS, the service-only policy and the grants, and the
+// per-table matrix below can refuse a user session on it. The real
+// vector(1536) column still needs the branch-database CI run.
+await db.exec(`CREATE TABLE bundle_embeddings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  bundle_id uuid NOT NULL REFERENCES bundles(id) ON DELETE CASCADE,
+  chunk text NOT NULL,
+  embedding text NOT NULL)`);
+check('bundle_embeddings stand-in created for 0002 policy path', true);
 await db.exec(m2); check('0002 applies as non-superuser owner', true);
+await db.exec(m3); check('0003 applies as non-superuser owner', true);
 await db.exec(seed); check('seed applies with service context', true);
 await db.exec(seed); check('seed re-run applies again', true);
 const ownerBlind = Number((await one(`SELECT count(*) AS n FROM users`)).n);
@@ -93,7 +109,7 @@ await q(`SELECT set_config('app.role', '', false)`);
 const tables = (await q(`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1`))
   .map((r) => r.tablename);
 console.log(`INFO tables ${tables.join(',')}`);
-check('at least 9 tables created', tables.length >= 9, tables.join(','));
+check('all 15 tables created', tables.length === 15, tables.join(','));
 const rls = await q(`SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
   WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'`);
 check('RLS enabled and forced on every table',
@@ -102,11 +118,15 @@ check('RLS enabled and forced on every table',
 check('goat_app owns no tables',
   Number((await one(`SELECT count(*) AS n FROM pg_tables
     WHERE schemaname='public' AND tableowner='goat_app'`)).n) === 0);
-check('goat_app has no DELETE grant on any table',
+check('goat_app DELETE grant only on the four 0003 collections',
   Number((await one(`SELECT count(*) AS n FROM information_schema.role_table_grants
-    WHERE grantee='goat_app' AND privilege_type='DELETE'`)).n) === 0);
-check('pgvector absent in PGlite, bundle_embeddings deferred (known gap)',
-  !tables.includes('bundle_embeddings'));
+    WHERE grantee='goat_app' AND privilege_type='DELETE'
+      AND table_name NOT IN ('lifecycle_alerts','code_hub_entries',
+        'challenge_entries','support_threads')`)).n) === 0 &&
+  Number((await one(`SELECT count(*) AS n FROM information_schema.role_table_grants
+    WHERE grantee='goat_app' AND privilege_type='DELETE'`)).n) === 4);
+check('bundle_embeddings present via stand-in, policy path under test',
+  tables.includes('bundle_embeddings'));
 
 // Cross-user RLS as goat_app.
 check('user1 sees only own users row',
@@ -256,6 +276,54 @@ const lookLeague = await asApp(U1, 'user', () =>
   q(`SELECT * FROM fixture_lookup('Rovers','No Such League')`));
 check('fixture_lookup league filter excludes mismatch', lookLeague.length === 0);
 
+// Per-table cross-user matrix: every table, one row owned by user1
+// or service-only, read as user2 and with no context. Shared-read
+// tables (bundles, fixtures, fixture_aliases) are readable by any
+// user session by design and must still refuse no-context reads.
+for (const t of ['lifecycle_alerts', 'code_hub_entries',
+  'challenge_entries', 'support_threads'])
+  await asApp(null, 'service', () => q(
+    `INSERT INTO ${t}(id, owner_id, doc) VALUES ($1, $2, '{}'::jsonb)`,
+    [`dh-${t}-1`, U1]));
+const bundleId = (await asApp(null, 'service', () =>
+  one(`SELECT id FROM bundles LIMIT 1`))).id;
+await asApp(null, 'service', () => q(
+  `INSERT INTO bundle_embeddings(bundle_id, chunk, embedding)
+   VALUES ($1, 'chunk', 'stand-in')`, [bundleId]));
+check('service inserts bundle_embeddings row', true);
+await expectErr('user insert bundle_embeddings denied', U1, 'user',
+  `INSERT INTO bundle_embeddings(bundle_id, chunk, embedding)
+   VALUES ($1, 'evil', 'x')`, [bundleId], /row-level security/);
+const PER_TABLE = [
+  // [table, cross-user count sql as user2, params, expected]
+  ['users', `SELECT count(*) AS n FROM users WHERE id=$1`, [U1], 0],
+  ['subscriptions', `SELECT count(*) AS n FROM subscriptions WHERE user_id=$1`, [U1], 0],
+  ['bundles', `SELECT count(*) AS n FROM bundles`, null, 1],
+  ['audit_log', `SELECT count(*) AS n FROM audit_log`, null, 0],
+  ['bundle_embeddings', `SELECT count(*) AS n FROM bundle_embeddings`, null, 0],
+  ['quota_ledger', `SELECT count(*) AS n FROM quota_ledger WHERE user_id=$1`, [U1], 0],
+  ['fixtures', `SELECT count(*) AS n FROM fixtures`, null, 2],
+  ['fixture_aliases', `SELECT count(*) AS n FROM fixture_aliases`, null, 1],
+  ['telegram_link_tokens', `SELECT count(*) AS n FROM telegram_link_tokens`, null, 0],
+  ['dsr_requests', `SELECT count(*) AS n FROM dsr_requests WHERE user_id=$1`, [U1], 0],
+  ['exclusion_hashes', `SELECT count(*) AS n FROM exclusion_hashes`, null, 0],
+  ['lifecycle_alerts', `SELECT count(*) AS n FROM lifecycle_alerts WHERE owner_id=$1`, [U1], 0],
+  ['code_hub_entries', `SELECT count(*) AS n FROM code_hub_entries WHERE owner_id=$1`, [U1], 0],
+  ['challenge_entries', `SELECT count(*) AS n FROM challenge_entries WHERE owner_id=$1`, [U1], 0],
+  ['support_threads', `SELECT count(*) AS n FROM support_threads WHERE owner_id=$1`, [U1], 0],
+];
+for (const [t, text, params, want] of PER_TABLE) {
+  const cross = await countAs(U2, 'user', text, params);
+  const anon = await countAs(null, null, `SELECT count(*) AS n FROM ${t}`);
+  check(`per-table cross-user ${t}: user2 sees ${want}, no context sees 0`,
+    cross === want && anon === 0, `cross=${cross} anon=${anon}`);
+}
+for (const t of ['lifecycle_alerts', 'code_hub_entries',
+  'challenge_entries', 'support_threads'])
+  check(`per-table owner read ${t}: user1 sees own row`,
+    await countAs(U1, 'user',
+      `SELECT count(*) AS n FROM ${t} WHERE owner_id=$1`, [U1]) === 1);
+
 // Rollback and re-apply, still as non-superuser owner.
 await db.exec(down); check('compensating rollback applies', true);
 check('rollback drops quota_ledger and users.role',
@@ -275,6 +343,29 @@ check('quota_spend works after rollback and re-apply, balance 60',
 const look2 = await asApp(U1, 'user', () => q(`SELECT * FROM fixture_lookup('Rovers')`));
 check('fixture_lookup works after rollback and re-apply',
   look2.some((x) => x.event_id === 'seed-fixture-1'));
+
+// Full compensating chain in reverse order, then re-apply all.
+// Owner session needs service context cleared first: forced RLS
+// binds the owner, and DDL must not depend on a stale setting.
+await q(`SELECT set_config('app.role', '', false)`);
+await db.exec(down3); check('0003 compensating rollback applies', true);
+await db.exec(down); check('0002 compensating rollback applies again', true);
+await db.exec(down1); check('0001 compensating rollback applies', true);
+check('compensating chain leaves no public tables',
+  Number((await one(`SELECT count(*) AS n FROM pg_tables
+    WHERE schemaname='public'`)).n) === 0);
+await db.exec(m1); check('0001 re-applies after full teardown', true);
+await db.exec(`CREATE TABLE bundle_embeddings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  bundle_id uuid NOT NULL REFERENCES bundles(id) ON DELETE CASCADE,
+  chunk text NOT NULL,
+  embedding text NOT NULL)`);
+await db.exec(m2); check('0002 re-applies after full teardown', true);
+await db.exec(m3); check('0003 re-applies after full teardown', true);
+await db.exec(seed); check('seed re-applies after full teardown', true);
+check('per-table cross-user users after teardown re-apply',
+  await countAs(U2, 'user',
+    `SELECT count(*) AS n FROM users WHERE id=$1`, [U1]) === 0);
 
 console.log(`SUMMARY ${pass}/${pass + fail} checks pass, ${fail} fail`);
 await db.close();
