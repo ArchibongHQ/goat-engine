@@ -872,7 +872,7 @@
    "overnight",
    "lottery_ticket"
   ],
-  "build_order_note": "Existing trials keep legs first (PR #829 review ruling): small slips first (Banker Treble, Verified Three, Double Pick as steady_2), then the short accuracy family P1 and P3 to P7 smallest first, then strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances. OVERLAP_PRIORITY in slip_builder.py says the same order.",
+  "build_order_note": "Existing trials keep legs first (PR #829 review ruling): small slips first (Banker Treble, Verified Three, Double Pick as steady_2), then the short accuracy family P1 and P3 to P7 smallest first, then strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances. OVERLAP_PRIORITY in slip_builder.py keeps the same existing-trials-first ruling but interleaves strategy slips (value_picks and steady_5 before top_5, goal_rush before top_8), so the two orders are not identical.",
   "combined_odds_cap": {
    "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10, top_3_slip_score, top_5_slip_score, top_8_slip_score); band slips, Lottery, shadow/early slips, single_pick, non_under_three and singles_basket exempt (19 Dec 2026)",
    "cap": 1000.0,
@@ -897,7 +897,7 @@
    "kickoff_time": "naive kickoff_wat and booking times are WAT (Africa/Lagos, UTC+1); aware times keep their offset",
    "manifest_hash": "booking manifest carries an unkeyed SHA-256 hash; it catches edits that left the old hash in place and is not tamper proof",
    "p2_double_pick": "Double Pick reuses steady_2, display name only; no second category is built",
-   "probability": "confidence, c_hat and raw_prob are percent-or-fraction: above 1 is a percent, at or below 1 is a fraction",
+   "probability": "confidence, c_hat and raw_prob are percent-or-fraction: above 1 is a percent, at or below 1 is a fraction; exactly 1.0 or 100 claims certainty and slip_contract rejects it as unusable",
    "slip_id_scope": "slip_id is a within-day join key; join history on date plus slip_id"
   },
   "dashboard": {

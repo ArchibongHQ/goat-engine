@@ -1574,9 +1574,9 @@ def stamp_booking_integrity(entry, display_name=None):
             category, legs)
         entry["metrics_line"] = _contract_mod.metrics_line(
             category, legs, metrics)
-        # Never overwrite slip copy in text: metrics_line is its
-        # own field for the checker.
-        entry.setdefault("text", entry["metrics_line"])
+        # Never write slip copy in text: metrics_line is its
+        # own field for the checker, and filling absent text
+        # with metrics lets a consumer read figures as copy.
     return entry
 
 

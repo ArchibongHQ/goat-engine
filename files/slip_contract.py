@@ -473,6 +473,14 @@ def contract_violations(category, legs, requested=None,
     """Every hard assertion failure on one slip (Q12)."""
     legs = list(legs or [])
     violations = []
+    if category == "singles_basket" and len(legs) > 1:
+        # One-leg basket assertion (PR #829 re-review High A):
+        # both bookers inherit it at mint, so a combined basket
+        # slip can never assert clean and book as one code.
+        violations.append(
+            "singles_basket_combined: %d legs on one basket "
+            "slip; the basket books as separate 1-leg codes"
+            % len(legs))
     if len(legs) > MAX_LEGS:
         violations.append(
             "over_50_legs: %d legs exceeds the 50 leg cap"

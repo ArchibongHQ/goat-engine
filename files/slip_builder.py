@@ -5882,10 +5882,20 @@ def apply_slip_contract(built, cfg=None, eligible=None,
         if legs and not carried:
             # Hard assertion on the shipped composition. Short
             # slips already renamed above; requested is judged
-            # in build_short_slips and the rename pass.
-            _contract.assert_slip_contract(
-                name, legs, booking_time=booking_time,
-                display_name=info.get("display_name"), cfg=cfg)
+            # in build_short_slips and the rename pass. The
+            # basket asserts per single: its combined legs list
+            # is only the booker expansion source, and the
+            # contract refuses a combined basket slip.
+            if name == "singles_basket":
+                for _leg in legs:
+                    _contract.assert_slip_contract(
+                        name, [_leg], booking_time=booking_time,
+                        display_name=info.get("display_name"),
+                        cfg=cfg)
+            else:
+                _contract.assert_slip_contract(
+                    name, legs, booking_time=booking_time,
+                    display_name=info.get("display_name"), cfg=cfg)
         metrics = _contract.slip_metrics(legs)
         info["label_class"] = _contract.label_class(name, legs, cfg)
         if name == "singles_basket":
