@@ -8,6 +8,13 @@ repo's files/ tree by relative path + sha256 and reports:
   identical / differ / only_live / only_repo counts, with the differing
   and one-sided paths listed. `drift` = differ + only_live + only_repo.
 
+Root surfaces (19 Dec 2026): suite tests also read repo-root files
+the live goal tree mirrors (crons/, docs/, scripts/, .github/,
+SECURITY.md, .gitleaks.toml). Those sat outside this report, so
+stale or missing live copies failed 11 suite tests while drift
+looked clean. Every repo root surface below must exist in the live
+root byte-identical; missing or differing is drift.
+
 Excluded (never read): __pycache__, *.pyc, databases (*.db*), .env*
 (secrets are never opened by this tool), golden-master LFS payloads
 (the repo copy is an LFS pointer where git-lfs is absent, so a hash
@@ -22,6 +29,7 @@ Exit 0 always (it is a report, not a gate); --fail-on-drift exits 1
 when drift > 0 for callers that want a gate.
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -32,6 +40,35 @@ SKIP_DIRS = {"__pycache__", ".git", ".venv", "node_modules",
              ".pytest_cache", "bank", "cache"}
 SKIP_PATHS = (os.path.join("tests", "tmp"),)
 SKIP_SUFFIXES = (".pyc", ".db", ".db-wal", ".db-shm", ".db-journal")
+
+
+ROOT_SURFACES = (
+    ".gitleaks.toml",
+    "SECURITY.md",
+    "AGENT-QA.md",
+    ".github/workflows/*.yml",
+    "scripts/history-secret-scan.py",
+    "scripts/history-secret-baseline.txt",
+    "scripts/local-ci-gate.sh",
+    "docs/local-ci-gate.md",
+    "docs/audit-reconciliation-2026-12-16.md",
+    "crons/daily/*.md",
+    "crons/minutely/goat-feeling-lucky__interval@30m.md",
+)
+
+
+def root_surface_drift(live_root, repo_root):
+    """Repo root surfaces missing or differing in the live root."""
+    out = []
+    for pattern in ROOT_SURFACES:
+        for full in sorted(glob.glob(os.path.join(repo_root, pattern))):
+            rel = os.path.relpath(full, repo_root)
+            live_path = os.path.join(live_root, rel)
+            if not os.path.exists(live_path):
+                out.append(rel + " (missing live)")
+            elif _hash(full) != _hash(live_path):
+                out.append(rel + " (differs)")
+    return out
 
 
 def _skip(rel):
@@ -82,12 +119,17 @@ def drift(live, repo):
     differ = sorted(p for p in both if live_t[p] != repo_t[p])
     only_live = sorted(set(live_t) - set(repo_t))
     only_repo = sorted(set(repo_t) - set(live_t))
+    root_drift = root_surface_drift(
+        os.path.dirname(os.path.abspath(live)),
+        os.path.dirname(os.path.abspath(repo)))
     return {
         "identical": len(both) - len(differ),
         "differ": differ,
         "only_live": only_live,
         "only_repo": only_repo,
-        "drift": len(differ) + len(only_live) + len(only_repo),
+        "root_drift": root_drift,
+        "drift": (len(differ) + len(only_live) + len(only_repo)
+                  + len(root_drift)),
     }
 
 
@@ -110,6 +152,8 @@ def main(argv=None):
             result["identical"], len(result["differ"]),
             len(result["only_live"]), len(result["only_repo"]),
             result["drift"]))
+        for path in result["root_drift"]:
+            print("  %-10s %s" % ("root", path))
         for label in ("differ", "only_live", "only_repo"):
             for path in result[label]:
                 print("  %-10s %s" % (label, path))

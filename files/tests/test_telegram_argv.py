@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -290,8 +291,11 @@ class PsWatchIntegration(unittest.TestCase):
             self.assertEqual(json.loads(received["body"])["text"],
                              SECRET_TEXT)
             # Multipart: form/form-string config lines must really work.
-            doc = "/tmp/argv-test-doc.txt"
-            with open(doc, "w") as f:
+            # Suite TMPDIR is workspace scratch; /tmp is a small
+            # tmpfs that other work can fill (19 Dec 2026 ENOSPC).
+            fd, doc = tempfile.mkstemp(prefix="argv-test-doc-",
+                                       suffix=".txt")
+            with os.fdopen(fd, "w") as f:
                 f.write("document-bytes")
             try:
                 st.api_post_multipart(
