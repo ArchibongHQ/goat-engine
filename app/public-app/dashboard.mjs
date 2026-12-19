@@ -48,6 +48,58 @@ export function historyRows(events, userId, kind, cap = 50) {
     .map((e) => ({ kind: e.kind, at: e.at || null, detail: cleanHistoryDetail(e.detail || {}) }));
 }
 
+// Pure settings validation, shared by the local store path and the
+// Neon path so field rules and tier gates cannot drift. Returns
+// { ok, displayName, settingsPatch } where displayName is undefined
+// when absent, or the same refusal shapes updateSettings returns.
+export function validateSettings(input = {}, tier = 'free-trial') {
+  const unknown = Object.keys(input).filter((k) => !SETTINGS_FIELDS.includes(k));
+  if (unknown.length) return { ok: false, reason: 'unknown_setting_field', fields: unknown };
+  const { displayName, notifications, dailySpendLimitNaira, country,
+    defaultBookmaker, language, thinkingDepth, mode } = input;
+  if ((thinkingDepth !== undefined && thinkingDepth !== 'standard')
+    || (mode !== undefined && mode !== 'standard')) {
+    if (tier !== 'odogwu') return { ok: false, reason: 'top_tier_only' };
+  }
+  const settingsPatch = {};
+  let name;
+  if (displayName !== undefined) {
+    if (typeof displayName !== 'string' || displayName.length > 80) return { ok: false, reason: 'invalid_display_name' };
+    name = displayName.trim();
+  }
+  if (notifications !== undefined) {
+    if (typeof notifications !== 'boolean') return { ok: false, reason: 'invalid_notifications' };
+    settingsPatch.notifications = notifications;
+  }
+  if (dailySpendLimitNaira !== undefined) {
+    if (dailySpendLimitNaira !== null && (!Number.isFinite(dailySpendLimitNaira) || dailySpendLimitNaira < 0))
+      return { ok: false, reason: 'invalid_limit' };
+    settingsPatch.dailySpendLimitNaira = dailySpendLimitNaira;
+  }
+  if (country !== undefined) {
+    if (country !== null && !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'invalid_country' };
+    settingsPatch.country = country;
+  }
+  if (defaultBookmaker !== undefined) {
+    if (defaultBookmaker !== null && (typeof defaultBookmaker !== 'string' || !defaultBookmaker.trim() || defaultBookmaker.length > 40))
+      return { ok: false, reason: 'invalid_bookmaker' };
+    settingsPatch.defaultBookmaker = defaultBookmaker?.trim() ?? null;
+  }
+  if (language !== undefined) {
+    if (!['en', 'pidgin'].includes(language)) return { ok: false, reason: 'invalid_language' };
+    settingsPatch.language = language;
+  }
+  if (thinkingDepth !== undefined) {
+    if (!['standard', 'deep'].includes(thinkingDepth)) return { ok: false, reason: 'invalid_thinking_depth' };
+    settingsPatch.thinkingDepth = thinkingDepth;
+  }
+  if (mode !== undefined) {
+    if (!['standard', 'pro'].includes(mode)) return { ok: false, reason: 'invalid_mode' };
+    settingsPatch.mode = mode;
+  }
+  return { ok: true, displayName: name, settingsPatch };
+}
+
 export function createDashboard({ db, payments, now = () => Date.now(), boardFor = null, rawBoard = null, privacyStores = null } = {}) {
   const strategyBuilder = createStrategyBuilder({ db, payments, now,
     loadRawBoard: () => (rawBoard ? rawBoard() : loadBoard()), lagosDayKey, nextLagosMidnight });
@@ -151,50 +203,11 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
     updateSettings(userId, input = {}) {
       const user = findUser(userId);
       if (!user) return { ok: false, reason: 'user_not_found' };
-      const unknown = Object.keys(input).filter((k) => !SETTINGS_FIELDS.includes(k));
-      if (unknown.length) return { ok: false, reason: 'unknown_setting_field', fields: unknown };
-      const { displayName, notifications, dailySpendLimitNaira, country,
-        defaultBookmaker, language, thinkingDepth, mode } = input;
       const tier = payments.entitlementFor(userId)?.tier || 'free-trial';
-      if ((thinkingDepth !== undefined && thinkingDepth !== 'standard')
-        || (mode !== undefined && mode !== 'standard')) {
-        if (tier !== 'odogwu') return { ok: false, reason: 'top_tier_only' };
-      }
-      if (displayName !== undefined) {
-        if (typeof displayName !== 'string' || displayName.length > 80) return { ok: false, reason: 'invalid_display_name' };
-        user.displayName = displayName.trim();
-      }
-      user.settings = { ...DEFAULT_SETTINGS, ...(user.settings || {}) };
-      if (notifications !== undefined) {
-        if (typeof notifications !== 'boolean') return { ok: false, reason: 'invalid_notifications' };
-        user.settings.notifications = notifications;
-      }
-      if (dailySpendLimitNaira !== undefined) {
-        if (dailySpendLimitNaira !== null && (!Number.isFinite(dailySpendLimitNaira) || dailySpendLimitNaira < 0))
-          return { ok: false, reason: 'invalid_limit' };
-        user.settings.dailySpendLimitNaira = dailySpendLimitNaira;
-      }
-      if (country !== undefined) {
-        if (country !== null && !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'invalid_country' };
-        user.settings.country = country;
-      }
-      if (defaultBookmaker !== undefined) {
-        if (defaultBookmaker !== null && (typeof defaultBookmaker !== 'string' || !defaultBookmaker.trim() || defaultBookmaker.length > 40))
-          return { ok: false, reason: 'invalid_bookmaker' };
-        user.settings.defaultBookmaker = defaultBookmaker?.trim() ?? null;
-      }
-      if (language !== undefined) {
-        if (!['en', 'pidgin'].includes(language)) return { ok: false, reason: 'invalid_language' };
-        user.settings.language = language;
-      }
-      if (thinkingDepth !== undefined) {
-        if (!['standard', 'deep'].includes(thinkingDepth)) return { ok: false, reason: 'invalid_thinking_depth' };
-        user.settings.thinkingDepth = thinkingDepth;
-      }
-      if (mode !== undefined) {
-        if (!['standard', 'pro'].includes(mode)) return { ok: false, reason: 'invalid_mode' };
-        user.settings.mode = mode;
-      }
+      const v = validateSettings(input, tier);
+      if (!v.ok) return v;
+      if (v.displayName !== undefined) user.displayName = v.displayName;
+      user.settings = { ...DEFAULT_SETTINGS, ...(user.settings || {}), ...v.settingsPatch };
       db.audit('dashboard.settings_updated', { userId }, now());
       db.save();
       return { ok: true, settings: user.settings, displayName: user.displayName || '' };
