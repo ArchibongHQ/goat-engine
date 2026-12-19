@@ -47,6 +47,9 @@ const password = 'proof-password-123';
 // the staging shape and temp state paths the proof itself sets.
 const proofEnv = (db, payments) => ({
   PATH: process.env.PATH,
+  // Temp space only, never a credential or a mode: a full
+  // system temp must not fail a proof boot.
+  ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
   HOST: '127.0.0.1', PORT: String(port),
   GOAT_ENV: 'staging', GOAT_LOCAL_DB: db,
   GOAT_PAYMENTS_STORE_PATH: payments,
@@ -70,7 +73,10 @@ async function boot(db, payments = paymentsPath) {
   let exited = null;
   child.stderr.on('data', (d) => { err += d; });
   child.on('exit', (code) => { exited = code; });
-  for (let i = 0; i < 50; i++) {
+  // About 30 seconds of polling. On a loaded box a cold node
+  // boot can pass 10 seconds, and a short poll then reports a
+  // healthy child as a boot failure with empty stderr.
+  for (let i = 0; i < 150; i++) {
     if (exited !== null) break;
     try {
       const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) });
@@ -89,7 +95,7 @@ async function boot(db, payments = paymentsPath) {
     await new Promise((r) => setTimeout(r, 200));
   }
   child.kill();
-  throw new Error(`boot failed: ${err.slice(0, 400)}`);
+  throw new Error(`boot failed: exit=${exited} ${err.slice(0, 400)}`);
 }
 
 // A corrupt restored copy must exit, never serve an empty database.
@@ -103,7 +109,10 @@ async function bootRefused(db, payments) {
   child.stderr.on('data', (d) => { err += d; });
   const code = await Promise.race([
     new Promise((r) => child.on('exit', r)),
-    new Promise((r) => setTimeout(() => { child.kill(); r('still-running'); }, 5000)),
+    // 20 seconds: under load the child may not even reach the
+    // corrupt check inside 5 seconds, which read as still
+    // running and failed a refusal that was on its way.
+    new Promise((r) => setTimeout(() => { child.kill(); r('still-running'); }, 20000)),
   ]);
   return { code, err };
 }
