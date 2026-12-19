@@ -6,6 +6,7 @@ Fixture legs only. No booking, no network, no stakes.
 import copy
 import importlib.util
 import os
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -100,21 +101,21 @@ class TestHashManifest(unittest.TestCase):
         self.assertEqual(singles[0]["legs"][0]["drift_flag"],
                          "bind_drift_25pct")
 
-    def test_combined_basket_log_expands_in_manifest(self):
+    def test_combined_basket_log_refused_in_manifest(self):
+        # Test-change-reason: PR #829 re-review High A. The old
+        # assertion blessed splitting one combined code into
+        # per-leg manifest entries sharing that code, inventing
+        # separate codes that were never booked. Same strength,
+        # correct direction: the manifest refuses loudly.
         log = {"slips": {"singles_basket": {
             "category": "singles_basket", "code": "COMBINED",
             "display_name": "Singles Basket (separate codes)",
             "booked_legs": [booked_leg(str(i))
                             for i in range(1, 4)],
             "unmatched": []}}}
-        manifest = BMS.booking_manifest_for_log(
-            log, date="2026-12-19", booker="booker")
-        self.assertEqual(
-            [s["slip_id"] for s in manifest["slips"]],
-            ["singles_basket_01", "singles_basket_02",
-             "singles_basket_03"])
-        self.assertTrue(all(len(s["legs"]) == 1
-                            for s in manifest["slips"]))
+        with self.assertRaises(sc.SlipContractError):
+            BMS.booking_manifest_for_log(
+                log, date="2026-12-19", booker="booker")
 
 
 class TestContractHoles(unittest.TestCase):
@@ -173,7 +174,11 @@ class TestContractHoles(unittest.TestCase):
         self.assertEqual(len(out["legs"]), 3)
         self.assertEqual(out["dropped"][0]["reason"],
                          "duplicate_fixture")
-        many = pool(55)
+        # Test-change-reason: pool(55) confidence falls to 38, so
+        # the Lottery fence drops 21 legs before the 50 cap can
+        # bind and over_50_legs never fires. Constant-confidence
+        # legs reach the cap; same assertion, actually exercised.
+        many = [leg(i, conf=80.0) for i in range(55)]
         out = sc.reprice_slip(
             "lottery_ticket", many,
             {l["eventId"]: 1.45 for l in many},
@@ -264,14 +269,22 @@ class TestWiring(unittest.TestCase):
     def test_config_cap_and_overlap_one_ruling(self):
         cfg = slip_builder.load_config()
         cap = cfg["global"]["combined_odds_cap"]
+        # Test-change-reason: applies_to is prose that also names
+        # the exempt slips after the semicolon, so a substring
+        # check on the whole sentence asserts the wrong thing.
+        # Parse the applies list itself and check exact tokens:
+        # same strength, correct target.
+        applies = {t for t in re.findall(
+            r"[a-z][a-z0-9_]*", cap["applies_to"].split(";")[0])
+            if "_" in t}
         for name in ("single_pick", "non_under_three",
                      "singles_basket"):
             self.assertIn(name, cap["exempt"])
-            self.assertNotIn(name, cap["applies_to"])
+            self.assertNotIn(name, applies)
         for name in ("top_3_slip_score", "top_5_slip_score",
                      "top_8_slip_score"):
             self.assertNotIn(name, cap["exempt"])
-            self.assertIn(name, cap["applies_to"])
+            self.assertIn(name, applies)
         order = cfg["global"]["build_order"]
         for name in ("single_pick", "top_3_slip_score",
                      "non_under_three"):
