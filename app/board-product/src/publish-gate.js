@@ -8,28 +8,35 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
-  boardFromCodes, signBundle, createBundleConsumer, CATEGORY_DEFS, CATEGORIES_13,
+  boardFromCodes, signBundle, createBundleConsumer, resolveDef,
 } from './index.js';
 
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
 const legCount = (slip) => Array.isArray(slip?.legs) ? slip.legs.length
   : Number.isInteger(slip?.legs) ? slip.legs : null;
-const APPROVED_IDS = new Set([...CATEGORY_DEFS.map((c) => c.category), 'overnight']);
-const APPROVED_NAMES = new Set([...CATEGORIES_13, 'Overnight']);
 
 // Raw slip pre-check, before boardFromCodes can turn a slip with
 // legs and an empty code into an honest empty row and hide the
-// fault. Shadow and retired slips are stripped by the payload
-// builder, so they never block a publish here.
+// fault. Slips classify through the builder resolver, so spelling
+// variants (steady2, STEADY_2, over-night) land on the same row
+// here as in the builder. Shadow and retired slips are stripped
+// by the builder, so they never block a publish here. The codes
+// map resolves the same way, key as category first, then as name.
 function rawSlipProblems(codesJson) {
   const problems = [];
-  const codeMap = codesJson?.codes ?? {};
+  const codeById = new Map();
+  for (const [key, code] of Object.entries(codesJson?.codes ?? {})) {
+    const def = resolveDef({ category: key }) ?? resolveDef({ name: key });
+    if (def && code && !codeById.has(def[0])) codeById.set(def[0], code);
+  }
   for (const slip of codesJson?.slips ?? []) {
-    const name = slip?.display_name ?? slip?.name ?? slip?.category ?? 'unnamed slip';
-    if (!APPROVED_IDS.has(slip?.category) && !APPROVED_NAMES.has(name)) continue;
+    const def = resolveDef(slip);
+    if (!def || (def[2] !== 'user' && def[2] !== 'early')) continue;
+    const name = def[1];
     const legs = legCount(slip);
-    const code = text(slip?.code) ? slip.code
-      : codeMap[slip?.category] ?? codeMap[name] ?? slip?.code;
+    // Builder precedence: a truthy slip code wins, so a whitespace
+    // code rejects here even when the map holds a good code.
+    const code = slip?.code || codeById.get(def[0]);
     if (legs === null) problems.push(`${name}: legs missing or not a count`);
     else if (legs > 0 && !text(code))
       problems.push(`${name}: ${legs} legs with empty code`);
@@ -51,8 +58,11 @@ export function publishBoardBundle({
   issuedAt, expiresAt, killSwitch = { enabled: false },
   envelopePath, recordPath, now = () => new Date(),
 } = {}) {
+  // One gate instant for the record, the signing and the consumer
+  // self-check, so the three reads can never drift apart.
+  const gateNow = now();
   const record = {
-    attempted_at_wat: new Date(now().getTime() + 3600e3)
+    attempted_at_wat: new Date(gateNow.getTime() + 3600e3)
       .toISOString().replace('Z', '+01:00'),
     sequence: null, key_id: text(keyId) ? keyId : null,
     issued_at: issuedAt ?? null, expires_at: expiresAt ?? null,
@@ -90,10 +100,12 @@ export function publishBoardBundle({
   try {
     const sequence = sequenceStore.readLastSequence() + 1;
     envelope = signBundle({ payload, privateKeyPem, keyId, sequence,
-      issuedAt, expiresAt, now: now().toISOString() });
-    // Self-check through the real consumer before anything is
-    // written. A bundle our own consumer rejects never publishes.
-    createBundleConsumer({ keyring }).consume(envelope, { now: issuedAt });
+      issuedAt, expiresAt, now: gateNow.toISOString() });
+    // Self-check through the real consumer at the gate now, before
+    // anything is written. A bundle the consumer rejects at publish
+    // time never publishes and never claims a sequence.
+    createBundleConsumer({ keyring }).consume(envelope,
+      { now: gateNow.toISOString() });
     record.sequence = sequence;
     record.fingerprint = envelope.fingerprint;
     if (!sequenceStore.claimSequence(sequence))

@@ -37,7 +37,7 @@ const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 // Internal category id wins first, so a renamed thin slip still lands on
 // its row and its display name is what the user sees. Old input with no
 // id falls back to the display name.
-function resolveDef(entry) {
+export function resolveDef(entry) {
   if (!entry || typeof entry !== 'object') return null;
   const byId = ALL_DEFS.find(([id]) => entry.category && norm(entry.category) === norm(id));
   if (byId) return byId;
