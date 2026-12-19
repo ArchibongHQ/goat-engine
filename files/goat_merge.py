@@ -1593,6 +1593,15 @@ def _with_odds_check(sv, rec):
                 "news_rows_verified"):
         if out.get(key) is None and (rec or {}).get(key) is not None:
             out[key] = (rec or {}).get(key)
+    # Line 46: the outer record carries the preview stamp read from
+    # the preview file; the handoff may carry no status and a stale
+    # count (19 Dec 2026: 10 searched zeros shipped unknown, one
+    # searched 3 shipped as 0). Where the outer record has a
+    # status, its preview record wins as a set.
+    if (rec or {}).get("preview_status"):
+        for key in ("previews_found", "preview_status",
+                    "preview_note"):
+            out[key] = (rec or {}).get(key)
     return out
 
 

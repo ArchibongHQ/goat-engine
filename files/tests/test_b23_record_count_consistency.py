@@ -63,6 +63,25 @@ class PreviewZeroTest(unittest.TestCase):
         self.assertEqual(out["preview_note"],
                          "no further previews exist")
 
+    def test_selection_projection_carries_searched_zero_status(self):
+        # 19 Dec 2026 shipped board: 11/549 verdicts had unknown
+        # preview_status. Every one was a searched zero (or a stale
+        # zero) whose status the selection handoff dropped, while
+        # the no-bet handoff carried it. Both paths must carry it.
+        verdict = {"eventId": "sr:match:1", "no_bet": False,
+                   "previews_found": 0, "preview_status": "searched",
+                   "preview_note": "no further previews exist",
+                   "selection": {"story": "GOALS",
+                                 "market": "Over/Under", "line": 2.5,
+                                 "odds": 1.9, "p_fair": 0.55,
+                                 "eligible": True},
+                   "runner_up": None, "odds_check": {}}
+        out = ss.emit_story_verdict(verdict)
+        self.assertEqual(out["previews_found"], 0)
+        self.assertEqual(out["preview_status"], "searched")
+        self.assertEqual(out["preview_note"],
+                         "no further previews exist")
+
     def test_unproven_zero_never_ships_as_searched_zero(self):
         vs = [_verdict("sr:match:1", preview_status=None)]
         story = {"sr:match:1": {"eventId": "sr:match:1",

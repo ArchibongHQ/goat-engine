@@ -6938,6 +6938,11 @@ def emit_story_verdict(verdict, engine_candidates=None, engine_pick=None):
             "elo_w": verdict.get("elo_w"),
             "elo_w_basis": verdict.get("elo_w_basis"),
             "previews_found": verdict.get("previews_found"),
+            # Line 46: status and note ride the selection handoff
+            # too, not only the no-selection one. Without them a
+            # searched zero ships unknown (11/549 on 19 Dec 2026).
+            "preview_status": verdict.get("preview_status"),
+            "preview_note": verdict.get("preview_note"),
             "livescore_form_present": bool(
                 ((verdict.get("livescore") or {}).get("home")
                  or {}).get("form_rating") is not None
