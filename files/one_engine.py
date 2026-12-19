@@ -90,12 +90,18 @@ def _alias_name(stem, path):
 
 
 def _register_self_alias():
+    # Isolated loaders may exec this file without registering it in
+    # sys.modules first; then there is no module object to alias and
+    # skipping beats a KeyError at import.
+    self_mod = sys.modules.get(__name__)
+    if self_mod is None:
+        return
     alias = _alias_name("one_engine", __file__)
     existing = sys.modules.get(alias)
     if existing is None or os.path.realpath(
             getattr(existing, "__file__", "")) != os.path.realpath(
             __file__):
-        sys.modules[alias] = sys.modules[__name__]
+        sys.modules[alias] = self_mod
 
 
 _register_self_alias()
@@ -292,8 +298,52 @@ def fit_blend_weight(scored_rows, min_n=300):
                 brier(BLEND_ARMS[LOGGED_BLEND_ARM]), 6)}
 
 
+_MANIFEST = None
+
+
+def _market_manifest_summary(event, verdict):
+    """Raw disposition reconciliation for one fixture, by explicit
+    sibling path. Every raw outcome gets one disposition; unmodeled
+    rows are named in full. Register or reconciliation failure is a
+    problem list, never clean coverage."""
+    global _MANIFEST
+    try:
+        if _MANIFEST is None:
+            import importlib.util
+            here = os.path.realpath(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "market_manifest.py"))
+            alias = _alias_name("market_manifest", here)
+            mod = sys.modules.get(alias)
+            if mod is None or os.path.realpath(
+                    getattr(mod, "__file__", "")) != here:
+                spec = importlib.util.spec_from_file_location(alias, here)
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[alias] = mod
+                try:
+                    spec.loader.exec_module(mod)
+                except BaseException:
+                    if sys.modules.get(alias) is mod:
+                        del sys.modules[alias]
+                    raise
+            _MANIFEST = mod
+        priced = list(verdict.get("legs") or [])
+        if isinstance(verdict.get("selection"), dict):
+            priced.append(verdict["selection"])
+        manifest = _MANIFEST.build_manifest(
+            event, priced_legs=priced,
+            evaluated_legs=verdict.get("evaluated_not_selected"))
+        return _MANIFEST.manifest_summary(manifest)
+    except Exception as exc:
+        return {"eventId": (event or {}).get("eventId"),
+                "raw_markets": None, "raw_outcomes": None,
+                "counts": None, "sha256": None, "unmodeled": [],
+                "problems": ["market manifest failed: %s: %s"
+                             % (type(exc).__name__, exc)]}
+
+
 def stamp_one_engine(verdict, feats=None, slip_eligible=None,
-                     odds_age_hours=None):
+                     odds_age_hours=None, market_manifest=None):
     """Stamp the one-engine record on a verdict, in place.
 
     The verdict comes from the engine pipeline (story_selector
@@ -323,8 +373,17 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=None,
     # set_slip_eligible or the top-level flag rank reads first.
     # An explicit bool from a caller who ran the gates stands, and
     # a gate value already on the verdict is never overwritten.
+    if market_manifest is None:
+        market_manifest = verdict.get("market_manifest")
+    manifest_problems = ((market_manifest or {}).get("problems")
+                         if isinstance(market_manifest, dict) else None)
     existing = verdict.get("slip_eligible")
-    if isinstance(existing, bool):
+    if manifest_problems:
+        # Fail closed: unreconciled raw markets or a broken register
+        # withhold eligibility. Unmodeled rows alone do not; they
+        # are named in the summary beside the pick.
+        slip_eligible, elig_state = False, "manifest_gate_failed"
+    elif isinstance(existing, bool):
         slip_eligible, elig_state = existing, "gate_set"
     elif isinstance(slip_eligible, bool):
         elig_state = "gate_set"
@@ -367,6 +426,7 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=None,
         "pivot": pivot,
         "blend": blend,
         "coverage": coverage,
+        "market_manifest": market_manifest,
         "layers": LAYERS,
         "published_score": published_score(
             sel, story_strength=story_strength,
@@ -377,6 +437,8 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=None,
     }
     verdict["published_score"] = verdict["one_engine"]["published_score"]
     verdict["slip_eligible"] = slip_eligible
+    if market_manifest is not None:
+        verdict["market_manifest"] = market_manifest
     return verdict
 
 
@@ -396,9 +458,10 @@ def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
     feats = _ss().build_features(event, fd_row, last5, enrichment)
     # No default True: without a gate decision the stamp records
     # unknown, and the later gates set the real value.
-    return stamp_one_engine(verdict, feats=feats,
-                            slip_eligible=slip_eligible,
-                            odds_age_hours=odds_age_hours)
+    return stamp_one_engine(
+        verdict, feats=feats, slip_eligible=slip_eligible,
+        odds_age_hours=odds_age_hours,
+        market_manifest=_market_manifest_summary(event, verdict))
 
 
 def analyse_board(events, fd_by_id=None, last5_by_id=None,
@@ -453,7 +516,11 @@ def board_record(verdict):
         stamp_one_engine(
             rec, slip_eligible=eligible
             if isinstance(eligible, bool) else None)
-    elif isinstance(rec.get("slip_eligible"), bool) and (
+    elif rec.get("market_manifest") is not None and (
+            rec["one_engine"].get("market_manifest") is None):
+        rec["one_engine"]["market_manifest"] = rec["market_manifest"]
+    if isinstance(rec.get("one_engine"), dict) and isinstance(
+            rec.get("slip_eligible"), bool) and (
             rec["one_engine"].get("slip_eligible")
             is not rec["slip_eligible"]):
         # A later gate set the top-level flag after stamping; sync

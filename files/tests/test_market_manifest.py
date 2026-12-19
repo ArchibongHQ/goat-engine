@@ -1,0 +1,154 @@
+"""Seeded silent vanish gate tests for the market manifest.
+
+Every raw offered outcome gets exactly one disposition. A new
+family, a renamed known market, a variant masked by a priced
+sibling, a duplicate offer and a removed row must all stay visible
+and reconciled. Isolated explicit-path loading of the engine
+modules must not raise KeyError on alias registration.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import one_engine as oe  # noqa: E402
+from market_manifest import (  # noqa: E402
+    board_manifest, build_manifest, manifest_summary,
+    validate_manifest)
+
+
+def _event(markets):
+    return {"eventId": "sr:match:1", "odds": {"markets": markets}}
+
+
+def _mkt(name, outcomes, specifier=None, status=0, desc=None):
+    return {"name": name, "desc": desc or name,
+            "specifier": specifier, "status": status,
+            "outcomes": outcomes}
+
+
+class TestSilentVanish(unittest.TestCase):
+    def test_seeded_new_family_is_market_unmodeled_and_reconciles(self):
+        ev = _event([
+            _mkt("1X2", {"Home": 2.0, "Draw": 3.2, "Away": 3.8}),
+            _mkt("Quantum Corners Deluxe", {"Over 9.5": 1.9,
+                                            "Under 9.5": 1.9}),
+        ])
+        mf = build_manifest(ev, priced_legs=[
+            {"market": "1X2", "specifier": "", "outcome": "Home"}])
+        self.assertEqual(validate_manifest(mf), [])
+        self.assertEqual(mf["raw_outcomes"], 5)
+        self.assertEqual(sum(mf["counts"].values()), 5)
+        self.assertEqual(mf["counts"]["priced_selectable"], 1)
+        self.assertGreaterEqual(mf["counts"]["market_unmodeled"], 1)
+        board = board_manifest([mf])
+        self.assertEqual(board["gate"], "PASS")
+        self.assertIn("Quantum Corners Deluxe",
+                      str(board["unmodeled_by_family_market"]))
+        # Removing a row must turn the gate red.
+        mf2 = dict(mf, rows=mf["rows"][:-1])
+        self.assertTrue(validate_manifest(mf2))
+
+    def test_unmapped_and_renamed_known_market_named_unmodeled(self):
+        for name in ("Winning Method", "Over/Under Deluxe"):
+            mf = build_manifest(_event([_mkt(name, {"Home": 2.0})]))
+            self.assertEqual(mf["rows"][0]["disposition"],
+                             "market_unmodeled", name)
+            self.assertEqual(mf["rows"][0]["reason"],
+                             "new_family_unmapped", name)
+            self.assertIn(name, str(board_manifest([mf])
+                                    ["unmodeled_by_family_market"]))
+
+    def test_variant_not_masked_by_priced_sibling(self):
+        ev = _event([
+            _mkt("Corners - Over/Under", {"Over 9.5": 1.9,
+                                          "Under 9.5": 1.9},
+                 specifier="total=9.5"),
+            _mkt("Corner Handicap", {"Home": 1.9, "Away": 1.9}),
+            _mkt("1st Half - Total Corners", {"Over 4.5": 1.9,
+                                              "Under 4.5": 1.9},
+                 specifier="total=4.5"),
+        ])
+        mf = build_manifest(ev, priced_legs=[
+            {"market": "Corners - Over/Under",
+             "specifier": "total=9.5", "outcome": "Over 9.5"}])
+        self.assertEqual(validate_manifest(mf), [])
+        self.assertEqual(mf["counts"]["priced_shadow"], 1)
+        self.assertGreaterEqual(mf["counts"]["market_unmodeled"], 2)
+        self.assertEqual(mf["counts"]["banned_direction"], 2)
+        self.assertEqual(sum(mf["counts"].values()),
+                         mf["raw_outcomes"])
+
+    def test_duplicate_and_invalid_rows_reconcile(self):
+        ev = _event([
+            _mkt("GG/NG", {"Yes": 1.8, "No": 2.0}),
+            _mkt("GG/NG", {"Yes": 1.85, "No": 1.95}),
+            _mkt("1X2", {"Home": 0.5}, status=2),
+            _mkt("Double Chance", {}),
+        ])
+        mf = build_manifest(ev, priced_legs=[
+            {"market": "GG/NG", "specifier": "", "outcome": "Yes"}])
+        self.assertEqual(validate_manifest(mf), [])
+        self.assertEqual(mf["counts"]["duplicate_offer"], 2)
+        self.assertEqual(mf["counts"]["invalid_offer"], 2)
+        self.assertEqual(mf["counts"]["banned_direction"], 1)
+        self.assertEqual(mf["counts"]["priced_selectable"], 1)
+
+    def test_record_only_named_not_silent(self):
+        mf = build_manifest(_event([
+            _mkt("Anytime Goalscorer", {"Player A": 2.5})]))
+        self.assertEqual(mf["rows"][0]["disposition"], "record_only")
+        self.assertTrue(mf["rows"][0]["reason"])
+
+    def test_summary_hash_unmodeled_rows_and_stamp_gate(self):
+        ev = _event([_mkt("Winning Method", {"Home": 2.0})])
+        summary = manifest_summary(build_manifest(ev))
+        self.assertEqual(len(summary["sha256"]), 64)
+        self.assertEqual(len(summary["unmodeled"]), 1)
+        self.assertEqual(summary["problems"], [])
+        verdict = {"eventId": "sr:match:1", "no_bet": False,
+                   "selection": {"market": "1X2", "outcome": "Home",
+                                 "eligible": True, "final_p": 0.6,
+                                 "ev": 0.1}}
+        out = oe.stamp_one_engine(dict(verdict),
+                                  market_manifest=summary)
+        self.assertEqual(out["one_engine"]["market_manifest"],
+                         summary)
+        self.assertEqual(out["market_manifest"], summary)
+        # Unmodeled alone does not withhold; problems fail closed.
+        self.assertIsNone(out["slip_eligible"])
+        bad = dict(summary, problems=["reconciliation broken"])
+        out = oe.stamp_one_engine(dict(verdict), market_manifest=bad)
+        self.assertFalse(out["slip_eligible"])
+        self.assertEqual(out["one_engine"]["slip_eligible_state"],
+                         "manifest_gate_failed")
+
+
+class TestIsolatedAliasCollect(unittest.TestCase):
+    def test_explicit_path_load_without_sys_modules_registration(self):
+        # Test collection by explicit path may exec a module without
+        # registering it first; alias registration must not KeyError.
+        import subprocess
+        files_dir = os.path.realpath(os.path.join(
+            os.path.dirname(__file__), ".."))
+        script = (
+            "import importlib.util, os, sys\n"
+            "files = %r\n"
+            "sys.path.insert(0, files)\n"
+            "for stem in ('story_selector', 'one_engine'):\n"
+            "    path = os.path.join(files, stem + '.py')\n"
+            "    spec = importlib.util.spec_from_file_location(\n"
+            "        'isolated_' + stem, path)\n"
+            "    mod = importlib.util.module_from_spec(spec)\n"
+            "    assert spec.name not in sys.modules\n"
+            "    spec.loader.exec_module(mod)\n"
+            "print('isolated-ok')\n" % files_dir)
+        out = subprocess.run([sys.executable, "-c", script],
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("isolated-ok", out.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -149,12 +149,19 @@ def _path_alias(stem, path):
 
 
 def _register_self_alias():
+    # Isolated loaders (test collection by explicit path) may exec
+    # this file without registering it in sys.modules first. There
+    # is then no module object to alias; skipping beats a KeyError
+    # at import. Loaders that want alias reuse register first.
+    self_mod = sys.modules.get(__name__)
+    if self_mod is None:
+        return
     alias = _path_alias("story_selector", __file__)
     existing = sys.modules.get(alias)
     if existing is None or os.path.realpath(
             getattr(existing, "__file__", "")) != os.path.realpath(
             __file__):
-        sys.modules[alias] = sys.modules[__name__]
+        sys.modules[alias] = self_mod
 
 
 _register_self_alias()
