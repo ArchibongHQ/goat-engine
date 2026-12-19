@@ -88,6 +88,19 @@ class TestBasketNeverCombined(unittest.TestCase):
         self.assertEqual(sorted(kept), sorted(api_existing))
 
 
+    def test_contract_violations_refuse_combined_basket(self):
+        violations = sc.contract_violations(
+            "singles_basket", pool(3), booking_time=BOOKING)
+        self.assertTrue(any(
+            v.startswith("singles_basket_combined")
+            for v in violations), violations)
+        with self.assertRaises(sc.SlipContractError):
+            sc.assert_slip_contract(
+                "singles_basket", pool(2), booking_time=BOOKING)
+        self.assertTrue(sc.assert_slip_contract(
+            "singles_basket", pool(1), booking_time=BOOKING))
+
+
 class TestKickoffNaiveWat(unittest.TestCase):
     def test_api_naive_kickoff_is_wat_not_utc(self):
         now = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
@@ -132,6 +145,14 @@ class TestLows(unittest.TestCase):
         self.assertIsNone(sc.leg_probability({"confidence": 100.0}))
         self.assertEqual(sc.leg_probability({"confidence": 0.99}),
                          0.99)
+
+    def test_stamp_never_fills_text_with_metrics(self):
+        entry = {"category": "top_3_slip_score", "code": "ABC",
+                 "requested": 1, "booked": 1,
+                 "booked_legs": [booked_leg("1")], "unmatched": []}
+        BSA.stamp_booking_integrity(entry, "Top 3 by Slip Score")
+        self.assertNotIn("text", entry)
+        self.assertIn("1-in-", entry["metrics_line"])
 
     def test_gate_manifest_syncs_ds19_modules(self):
         with open(os.path.join(
