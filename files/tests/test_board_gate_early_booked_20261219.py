@@ -84,12 +84,11 @@ class TestEarlyBookedExemption(unittest.TestCase):
                             "reason": "Priced. Selected: Goal Bounds 1-3."}})
         real_stamp = bg.stamp_two_picks
 
-        def flip_after_labelling(verdicts):
-            for row in verdicts:
-                if isinstance(row, dict) and row.get("goal_verifier"):
-                    row["goal_verifier"]["swap_target_audit"] = {
-                        "verdict": "UNVERIFIABLE"}
-            return real_stamp(verdicts)
+        def flip_after_labelling(row):
+            if isinstance(row, dict) and row.get("goal_verifier"):
+                row["goal_verifier"]["swap_target_audit"] = {
+                    "verdict": "UNVERIFIABLE"}
+            return real_stamp(row)
 
         bg.stamp_two_picks = flip_after_labelling
         try:
