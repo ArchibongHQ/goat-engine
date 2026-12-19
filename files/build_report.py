@@ -39,10 +39,16 @@ try:
     import board_honesty  # Batch D: coherence/odds-age/data-line/contents
 except ImportError:
     board_honesty = None
+import board_presentation  # DS19: labels/EV/age/reasons/coverage
+# No silent fallback: a missing presentation module withholds the
+# board by failing the build, never renders pre-DS19 Selection
+# labels. Slice D wiring: release_gates is guarded below until D
+# merges first; rebase step is to drop the guard and call
+# release_gates.release_gate(...) at checklist time, fail-closed.
 try:
-    import board_presentation  # DS19: labels/EV/age/reasons/coverage
+    import release_gates
 except ImportError:
-    board_presentation = None
+    release_gates = None
 try:
     import coherence_gate
 except Exception:
@@ -2473,22 +2479,10 @@ def _is_thin(v):
 
 
 def _ev_pts(v):
-    """EV in points per 100 staked. Stamped ev_value first; else
-    win% x (odds - 1) - lose%, push refunded."""
-    ev = _num_or_none(v.get("ev_value"))
-    if ev is not None:
-        return ev
-    odds = _num_or_none(v.get("odds"))
-    win = _num_or_none(v.get("p_win_pct"))
-    if win is None:
-        win = _num_or_none(v.get("confidence"))
-    lose = _num_or_none(v.get("p_lose_pct"))
-    if odds is None or win is None:
-        return None
-    if lose is None:
-        push = _num_or_none(v.get("p_push_pct")) or 0.0
-        lose = max(0.0, 100.0 - win - push)
-    return win * (odds - 1.0) - lose
+    """The one headline EV everywhere: recomputed from the GOAT
+    probability and printed odds. Stamped ev_value on another
+    basis never drives dashboard counts, Best value or rows."""
+    return board_presentation.headline_ev(v)
 
 
 def _lb_ev_pts(v):
@@ -2807,7 +2801,7 @@ def odds_age_line(verdicts, events=None, now=None):
     from per-fixture retrieval stamps. Event stamps fill fixtures
     whose verdict carries none."""
     now = now or datetime.now(timezone.utc)
-    if board_presentation is not None:
+    if True:
         rows = []
         ev_stamps = {}
         for e in events or []:
@@ -2831,9 +2825,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
     v = verdict
     hour = kickoff_hour(v)
     badge = "pick" if v["verdict"] == "SELECTION" else "nobet"
-    pick_label = (board_presentation.pick_label(v, now)
-                  if board_presentation is not None
-                  else ("Selection" if badge == "pick" else "No bet"))
+    pick_label = board_presentation.pick_label(v, now)
     market_line = (f"{esc(v['market'])}"
                    + (f" ({esc(v['specifier'])})" if v.get("specifier") else "")
                    + f" — {esc(v['outcome'])}")
@@ -2853,7 +2845,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         flag_html = f"<div style='margin:6px 0'>{flag_html}</div>"
 
     if v["verdict"] == "NO_BET":
-        if board_presentation is not None:
+        if True:
             reason = board_presentation.no_bet_reason(v, now)
             body = ("<p class='market-line'>No bet (%s): %s.</p>"
                     % (esc(reason["code"]), esc(reason["text"])))
@@ -2864,9 +2856,9 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
             body = "<p class='market-line'>No bet.</p>"
     else:
         _hev = (board_presentation.headline_ev(v)
-                if board_presentation is not None else _ev_pts(v))
+                if True else _ev_pts(v))
         _vword = (board_presentation.value_wording(_hev)
-                  if board_presentation is not None else "")
+                  if True else "")
         body = (f"<p class='market-line'>{esc(pick_label)}: "
                 f"<b>{market_line}</b> @ "
                 f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> "
@@ -2878,7 +2870,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
                 f"staked ({esc(_vword)}) · "
                 f"lower-bound EV {fmt_edge(_lb_ev_pts(v))} "
                 f"(pessimistic chance; see Notes)</p>")
-        if board_presentation is not None:
+        if True:
             _diag = board_presentation.raw_edge_diagnostic(v)
             if _diag:
                 body += f"<p class='meta'>{esc(_diag)}</p>"
@@ -2924,7 +2916,8 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
         body += _membership_html(v, membership)
-    body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
+    body += ("<p class='rationale'>%s</p>" % esc(
+        board_presentation.scrub_rationale(v.get('rationale', ''))))
     body += render_story_line(story)
     body += render_two_picks(v)
     body += render_goal_verifier(v)
@@ -3389,7 +3382,7 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             comp = report.get("data_completeness") or {}
             parts.append(
                 f"<p>Data lines: coverage tiers "
-                f"{esc(str(board_presentation.coverage_counts(verdicts)['tiers']) if board_presentation is not None else 'not recorded')}, "
+                f"{esc(str(board_presentation.coverage_counts(verdicts)['tiers']) if True else 'not recorded')}, "
                 f"{comp.get('with_data_score')}/"
                 f"{comp.get('fixtures')} fixtures with a quality score, "
                 f"{comp.get('with_previews')} with preview count "
@@ -4529,16 +4522,15 @@ def main(argv=None):
     # bookable rule, started split and header times; printed counts
     # assert against parsed totals before anything renders.
     build_time = datetime.now(timezone.utc)
-    if board_presentation is not None:
+    if True:
         board_presentation.assert_board_counts(
             {"fixtures": len(verdicts_sorted),
              "selections": tally.get("SELECTION", 0),
              "no_bets": tally.get("NO_BET", 0)}, verdicts_sorted)
     bookable = [v for v in verdicts_sorted if v["verdict"] == "SELECTION"
-                and (board_presentation is None
-                     or board_presentation.bookable(v, build_time))]
+                and (board_presentation.bookable(v, build_time))]
     started_fixtures = [v for v in verdicts_sorted
-                        if board_presentation is not None
+                        if True
                         and board_presentation.started(v, build_time)]
     # Mean confidence is a selections statistic: no-bet verdicts carry
     # confidence=None (nothing was priced) and must neither drag the mean
@@ -4557,7 +4549,7 @@ def main(argv=None):
     blocks = {}
     started_items = []
     for i, v in enumerate(verdicts_sorted, 1):
-        if board_presentation is not None and \
+        if True and \
                 board_presentation.started(v, build_time):
             started_items.append((i, v))
             continue
@@ -4664,7 +4656,7 @@ def main(argv=None):
     _prev_day = (run_date - _td(days=1)).strftime("%Y-%m-%d")
     _pm_path = os.path.join(os.path.dirname(BASE), _prev_day, "post_mortem_strip.md")
     _pm_label = (board_presentation.postmortem_label(run_date_str)
-                 if board_presentation is not None else "Yesterday")
+                 if True else "Yesterday")
     if os.path.exists(_pm_path):
         _pm_items = []
         for _ln in open(_pm_path, encoding="utf-8").read().splitlines():
@@ -4697,12 +4689,40 @@ def main(argv=None):
         f"delivery {_delivery}; booking cutoff: kickoff more than "
         f"10 minutes after booking (build {_cutoff} is the "
         f"reference until booking re-checks).")
-    interim_line = (
-        board_presentation.interim_confidence_line(
-            verdicts_data.get("scored_days"),
-            verdicts_data.get("graded_sample_size")
-            or verdicts_data.get("sample_size"))
-        if board_presentation is not None else "")
+    _scored_days = verdicts_data.get("scored_days")
+    _sample = (verdicts_data.get("graded_sample_size")
+               or verdicts_data.get("sample_size"))
+    if _sample is None:
+        try:
+            import glob as _glob
+            for _f in sorted(_glob.glob(os.path.join(
+                    BASE, "calibration_frozen_*.json"))):
+                with open(_f, encoding="utf-8") as _fh:
+                    _sample = (json.load(_fh).get("fit") or {}).get("fit_n")
+                if _sample:
+                    break
+        except Exception:
+            _sample = None
+    if _scored_days is None:
+        _it = load("information_test.json", None)
+        if isinstance(_it, dict):
+            _scored_days = _it.get("scored_days") or _it.get("days")
+    verdicts_data["scored_days"] = _scored_days
+    verdicts_data["graded_sample_size"] = _sample
+    interim_line = board_presentation.interim_confidence_line(
+        _scored_days, _sample)
+    _config_line = ""
+    if release_gates is not None:
+        try:
+            _config_line = release_gates.board_config_line()
+        except Exception as exc:
+            raise RuntimeError(
+                "release_gates board_config_line failed, board "
+                "withheld: %s" % exc)
+    else:
+        _config_line = ("Config line unavailable: release_gates "
+                        "not merged yet, rebase on Slice D and "
+                        "print its board_config_line here.")
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -4722,6 +4742,7 @@ def main(argv=None):
 engine (de-vigged fair implied probability, half-level Both Halves data, combined-score ranking).
 {esc(interim_line)}
 {esc(header_times)}
+{esc(_config_line)}
 Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}
 {calibration_html}
@@ -4729,9 +4750,10 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 
 <h2 id="dashboard">Dashboard</h2>
 <div class="statgrid">
-<div class="stat"><b>{len(bookable)}</b>Bookable selections</div>
-<div class="stat"><b>{len(started_fixtures)}</b>Started, not bookable</div>
-<div class="stat"><b>{tally.get('NO_BET', 0)}</b>No bets</div>
+<div class="stat"><b>{_board_data['header']['counts']['slip_eligible']}</b>Slip-eligible</div>
+<div class="stat"><b>{_board_data['header']['counts']['watchlist']}</b>Analysis pick (watchlist)</div>
+<div class="stat"><b>{_board_data['header']['counts']['started']}</b>Started, not bookable</div>
+<div class="stat"><b>{_board_data['header']['counts']['no_bets']}</b>No bets</div>
 <div class="stat"><b>{mean_conf:.1f}%</b>Mean confidence</div>
 <div class="stat"><b>{len(ev_pos)} of {len(bookable)}</b>EV-positive picks</div>
 {_ss_stat}
@@ -4767,6 +4789,14 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 {checklist_html}
 </main></body></html>"""
 
+    _board_data = board_presentation.board_data(
+        verdicts_sorted, build_time,
+        delivery_time=verdicts_data.get("delivered_at"),
+        cutoff_time=build_time, scored_days=_scored_days,
+        sample_size=_sample)
+    with open(os.path.join(BASE, "board_data.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(_board_data, f, indent=2)
     out = os.path.join(BASE, "report.html")
     with open(out, "w", encoding="utf-8") as f:
         f.write(doc)

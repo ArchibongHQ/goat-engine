@@ -15,7 +15,9 @@ def v(**kw):
             "odds": 1.80, "confidence": 65.0, "implied_prob": 52.0,
             "value_edge": 13.0, "raw_edge": 15.0, "raw_prob": 67.0,
             "kickoff_wat": "2026-12-19T15:00:00+01:00",
-            "odds_retrieved_at": "2026-12-19T05:30:00+00:00"}
+            "odds_retrieved_at": "2026-12-19T05:30:00+00:00",
+            "evidence_audit_accepted_verdict": "SUPPORTED",
+            "story_aligned": True}
     base.update(kw)
     return base
 
@@ -93,7 +95,7 @@ def test_no_bet_reason_codes_match_state():
         (v(verdict="NO_BET", kickoff_wat="2026-12-19T06:00:00+01:00"),
          "kicked_off"),
         (v(verdict="NO_BET", market=None, odds=None), "no_odds"),
-        (v(verdict="NO_BET", pivot_failed=True), "pivot_failed"),
+        (v(verdict="NO_BET", pivot_failed=True, pivot_attempted=True), "pivot_failed"),
         (v(verdict="NO_BET",
            evidence_audit_accepted_verdict="NOT_SUPPORTED"),
          "audit_blocked"),
@@ -190,3 +192,51 @@ def test_story_pick_shown_only_if_gate_pass():
                              "slip_eligible": True})
     assert "BTTS" in bp.story_conflict_line(conflict)
     assert bp.story_conflict_line(v()) == ""
+
+
+def test_slip_eligible_needs_positive_proof():
+    bare = v()
+    del bare["evidence_audit_accepted_verdict"], bare["story_aligned"]
+    assert bp.pick_label(bare, NOW) == "Analysis pick (watchlist)"
+    neg = v(confidence=40.0, odds=2.0)
+    assert bp.pick_label(neg, NOW) == "Analysis pick (watchlist)"
+    stamped_neg = v(confidence=40.0, odds=2.0, slip_eligible=True,
+                    lb_ev=-0.10)
+    assert bp.pick_label(stamped_neg, NOW) == "Slip-eligible"
+    assert "positive value" not in bp.value_wording(bp.headline_ev(stamped_neg))
+    stamped_out = v(confidence=40.0, odds=2.0, slip_eligible=True,
+                    lb_ev=-0.30)
+    assert bp.pick_label(stamped_out, NOW) == "Analysis pick (watchlist)"
+
+
+def test_board_data_structured_fields_and_counts_sum():
+    vs = [v(), v(eventId="e2", verdict="NO_BET", thin_data=True),
+          v(eventId="e3", kickoff_wat="2026-12-19T06:30:00+01:00")]
+    data = bp.board_data(vs, NOW, delivery_time="2026-12-19T06:05:00Z",
+                         cutoff_time=NOW, scored_days=12, sample_size=340)
+    card = data["cards"][0]
+    assert card["card_label"] == "Slip-eligible"
+    assert "Slip-eligible:" in card["card_text"]
+    assert card["data_tier"] in ("full", "partial", "thin")
+    assert set(card["coverage_vector"]) == {
+        "xG", "Elo", "availability", "weather", "news", "odds age"}
+    assert data["cards"][1]["reason_code"] == "thin_data"
+    assert card["confidence_pct"] == 65.0
+    assert card["confidence_fraction"] == 0.65
+    assert card["headline_ev_fraction"] == card["headline_ev_pts"] / 100
+    h = data["header"]
+    assert h["build_time"] and h["delivery_time"] and h["cutoff_time"]
+    assert h["scored_days"] == 12 and h["sample_size"] == 340
+    c = h["counts"]
+    assert c["slip_eligible"] + c["watchlist"] + c["no_bets"] \
+        + c["started"] == c["fixtures"] == 3
+
+
+def test_scrub_rationale_and_future_stamp():
+    txt = bp.scrub_rationale(
+        "Assigned market: X Home. Real reason here. "
+        "This ships under the every-fixture doctrine: stuff.")
+    assert "Assigned market" not in txt and "doctrine" not in txt
+    assert "Real reason here" in txt
+    future = v(odds_retrieved_at="2026-12-19T07:00:00+00:00")
+    assert "stamp error" in bp.leg_odds_age(future, NOW)["text"]

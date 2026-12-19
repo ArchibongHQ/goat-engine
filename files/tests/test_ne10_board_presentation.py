@@ -103,7 +103,7 @@ class FullVerifierCase(unittest.TestCase):
         plain = card(verdict())
         with_gv = card(verdict(goal_verifier=full_gv()))
         # The selection line itself is identical with and without the block.
-        sel_line = ("Slip-eligible: <b>Over/Under (total=2.5) — Over 2.5</b> @ "
+        sel_line = ("Analysis pick (watchlist): <b>Over/Under (total=2.5) — Over 2.5</b> @ "
                     "<b>1.85</b> · Confidence <b>68%</b>")
         self.assertIn(sel_line, plain)
         self.assertIn(sel_line, with_gv)

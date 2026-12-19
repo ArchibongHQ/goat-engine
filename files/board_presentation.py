@@ -107,11 +107,21 @@ def audit_blocked(v):
         or bool((v or {}).get("evidence_audit_stale"))
 
 
+CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
+
+
 def gate_pass(v, booking_time=None):
-    """Slip gates as presentation sees them. An explicit
-    slip_eligible=False always fails; absent stamps are derived from
-    the recorded state, never assumed clean when a blocker is on
-    record."""
+    """Slip-eligible needs positive proof, never absence of blockers.
+
+    Proof is either an explicit slip_eligible=True stamp from the
+    gate owner, or every gate input present on the card (odds,
+    confidence, implied probability, a SUPPORTED audit label, a
+    fresh odds stamp, story alignment recorded) with headline EV
+    above zero. Negative headline EV handling, stated plainly: a
+    negative-EV pick is watchlist unless it carries the explicit
+    stamp and its lower-bound EV stays inside the clean band
+    (-21.8 pts, Q11); even then its wording stays not value (Q2).
+    """
     v = v or {}
     if v.get("verdict") != "SELECTION":
         return False
@@ -136,6 +146,25 @@ def gate_pass(v, booking_time=None):
                 "raw_edge_quarantine", "below_confidence_floor",
                 "raw_edge_nonpositive"}
     if blocking & set(labels):
+        return False
+    ev = headline_ev(v)
+    if v.get("slip_eligible") is True:
+        if ev is not None and ev <= 0:
+            lb = _num(v.get("lb_ev"))
+            lb_pts = lb * 100.0 if lb is not None else None
+            return lb_pts is not None and lb_pts >= CLEAN_BAND_LB_EV_PTS
+        return ev is not None
+    # No stamp: every gate input must be present and EV positive.
+    if ev is None or ev <= 0:
+        return False
+    if _num(v.get("implied_prob")) is None:
+        return False
+    if (_audit_label(v) or "").upper() != "SUPPORTED":
+        return False
+    if not v.get("odds_retrieved_at"):
+        return False
+    if v.get("story_aligned") is not True and \
+            "story_aligned" not in labels:
         return False
     return True
 
@@ -207,6 +236,10 @@ def leg_odds_age(v, now):
     hours, mins = divmod(abs(minutes), 60)
     label = "%dh %02dm" % (hours, mins) if hours else "%dm" % mins
     over = minutes > ODDS_REPRICE_MINUTES
+    if minutes < 0:
+        return {"minutes": minutes, "over_4h": False,
+                "text": "odds stamp is in the future (stamp error, "
+                        "age not claimed)"}
     text = "odds age %s" % label
     if over and not (v or {}).get("repriced_at_booking"):
         text += " (over 4h: live reprice needed before slip use)"
@@ -263,11 +296,13 @@ def no_bet_reason(v, booking_time=None):
     v = v or {}
     if booking_time is not None and started(v, booking_time):
         code = "kicked_off"
-    elif v.get("market") is None or _num(v.get("odds")) is None \
-            or v.get("no_bet_reason_code") in ("no_markets", "no_odds") \
-            and v.get("market") is None:
+    elif v.get("market") is None or _num(v.get("odds")) is None:
         code = "no_odds"
-    elif v.get("pivot_failed") or v.get("no_bet_reason_code") == "pivot_failed":
+    elif v.get("pivot_failed") is True and (
+            v.get("pivot_attempted") or v.get("original_under_market")
+            or v.get("pivot_record")):
+        # Actual pivot state only; a stale recorded code alone
+        # never outranks audit or thin state below.
         code = "pivot_failed"
     elif audit_blocked(v):
         code = "audit_blocked"
@@ -276,10 +311,9 @@ def no_bet_reason(v, booking_time=None):
         # Explicit thin flag only: a thin coverage tier alone must
         # not swallow gate_blocked or market_unmodeled reasons.
         code = "thin_data"
-    elif v.get("market_unmodeled") \
-            or v.get("no_bet_reason_code") in ("market_unmodeled",
-                                               "data_void") \
-            and not v.get("market_family"):
+    elif v.get("market_unmodeled") is True \
+            or (v.get("no_bet_reason_code") == "market_unmodeled"
+                and not v.get("market_family")):
         code = "market_unmodeled"
     else:
         code = "gate_blocked"
@@ -448,3 +482,107 @@ def story_conflict_line(v):
         parts.append("Story pick (passes slip gates): %s %s."
                      % (sp.get("market"), sp.get("outcome") or ""))
     return " ".join(parts)
+
+
+def scrub_rationale(text):
+    """Drop stored doctrine or Assigned-market sentences at render
+    time, so an unregenerated rationale cannot print old claims."""
+    if not text:
+        return ""
+    keep = []
+    for sentence in str(text).replace("\n", " ").split(". "):
+        low = sentence.lower()
+        if "every-fixture doctrine" in low or "assigned market" in low \
+                or "every fixture" in low and "doctrine" in low:
+            continue
+        keep.append(sentence)
+    return ". ".join(keep).strip()
+
+
+def card_text(v, booking_time=None):
+    """The printed card line as plain text, copied exactly into
+    structured board data so a checker never scrapes HTML."""
+    v = v or {}
+    label = pick_label(v, booking_time)
+    if v.get("verdict") != "SELECTION":
+        reason = no_bet_reason(v, booking_time)
+        return "No bet (%s): %s." % (reason["code"], reason["text"])
+    ev = headline_ev(v)
+    return ("%s: %s %s%s @ %s, confidence %s%%, headline EV %s "
+            "points per 100 staked (%s)."
+            % (label, v.get("market"), v.get("outcome") or "",
+               " (%s)" % v["specifier"] if v.get("specifier") else "",
+               ("%.2f" % v["odds"]) if _num(v.get("odds")) else "n/a",
+               v.get("confidence"),
+               ("%+.1f" % ev) if ev is not None else "n/a",
+               value_wording(ev)))
+
+
+def board_data(verdicts, build_time, delivery_time=None,
+               cutoff_time=None, scored_days=None, sample_size=None):
+    """Structured board data beside the HTML (checker wiring).
+
+    Percent fields stay percent in *_pct names and are divided by
+    100 only into *_fraction names, stated here, never silently.
+    Printed values (label, card text, headline EV) are copied from
+    the same helpers the card renders.
+    """
+    cards = []
+    for v in verdicts or []:
+        if not isinstance(v, dict):
+            continue
+        cov = coverage_vector(v, build_time)
+        ev = headline_ev(v)
+        conf = _num(v.get("confidence"))
+        reason = (no_bet_reason(v, build_time)
+                  if v.get("verdict") != "SELECTION" else None)
+        cards.append({
+            "fixture_id": v.get("eventId"),
+            "card_label": pick_label(v, build_time),
+            "card_text": card_text(v, build_time),
+            "coverage_vector": cov["vector"],
+            "data_tier": cov["tier"],
+            "reason_code": reason["code"] if reason else None,
+            "slip_eligible": gate_pass(v, build_time),
+            "started": started(v, build_time),
+            "story_status": ("story_unaligned"
+                             if "story_unaligned" in _labels(v)
+                             else "story_aligned"),
+            "conflict_note": story_conflict_line(v) or None,
+            "headline_ev_pts": ev,
+            "headline_ev_fraction": (ev / 100.0
+                                     if ev is not None else None),
+            "confidence_pct": conf,
+            "confidence_fraction": (conf / 100.0
+                                    if conf is not None else None),
+            "odds_age_hours": (
+                round(_age_minutes(v, build_time) / 60.0, 3)
+                if _age_minutes(v, build_time) is not None else None),
+        })
+    counts = {"fixtures": len(cards),
+              "slip_eligible": sum(1 for c in cards
+                                   if c["card_label"] == "Slip-eligible"),
+              "watchlist": sum(1 for c in cards if c["card_label"]
+                               == "Analysis pick (watchlist)"),
+              "no_bets": sum(1 for c in cards
+                             if c["card_label"] == "No bet"),
+              "started": sum(1 for c in cards if c["card_label"]
+                             == "Started, not bookable")}
+    assert counts["slip_eligible"] + counts["watchlist"] \
+        + counts["no_bets"] + counts["started"] == counts["fixtures"], \
+        "dashboard counts do not sum to fixtures: %r" % counts
+    return {
+        "header": {
+            "build_time": str(build_time),
+            "delivery_time": str(delivery_time)
+                             if delivery_time else None,
+            "cutoff_time": str(cutoff_time) if cutoff_time else None,
+            "bookable_rule": "kickoff more than %d minutes after "
+                             "booking" % BOOKABLE_BUFFER_MINUTES,
+            "scored_days": scored_days,
+            "sample_size": sample_size,
+            "counts": counts,
+            "odds_age": odds_age_stats(verdicts, build_time),
+        },
+        "cards": cards,
+    }
