@@ -1,0 +1,234 @@
+"""Seeded fault tests for the shadow arbiter core."""
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import arbiter_core as arb
+
+NOW, BOOK, KICK = 1_000_000, 1_000_000, 1_000_000 + 7200
+LEG_A = {"market": "Over/Under", "specifier": "2.5", "outcome": "Over"}
+LEG_B = {"market": "1X2", "specifier": "", "outcome": "Home"}
+
+
+def bucket():
+    return {"event_id": "sr:1", "home": "Home FC", "away": "Away FC",
+            "kickoff_ts": KICK, "bucket_hash": "hash1",
+            "legs": [LEG_A, LEG_B,
+                     {"market": "Over/Under", "specifier": "2.5", "outcome": "Under"},
+                     {"market": "Both Teams To Score", "specifier": "", "outcome": "No"}],
+            "evidence_ids": ["ev1", "ev2"]}
+
+
+def card(engine="goat", leg=None, **over):
+    leg = leg or LEG_A
+    c = {"engine": engine, "engine_version": "1", "event_id": "sr:1",
+         "home": "Home FC", "away": "Away FC", "kickoff_ts": KICK,
+         "bucket_hash": "hash1", "verdict": "pick", "leg": leg,
+         "odds": 1.9, "odds_age_s": 60, "raw_probability": 0.62,
+         "interim_probability": 0.60, "fair_probability": 0.58,
+         "story_code": "goals", "story_alignment": 0.9, "coherence": 0.9,
+         "honesty_prior": 0.9, "pick_stable": True,
+         "coverage": {"form": "fresh", "venue": "fresh", "lineups": "proxy"},
+         "evidence_ids": ["ev1"],
+         "audit": {"status": "SUPPORTED", "leg": leg, "ts": NOW - 60}}
+    c.update(over)
+    return c
+
+
+def run(a, b, checker=None, bk=None, booking=BOOK, **kw):
+    return arb.arbitrate(bk or bucket(), a, b, NOW, booking, checker, **kw)
+
+
+class Gates(unittest.TestCase):
+    def test_agreement_fast_path_badge_confidence_not_raised(self):
+        r = run(card(), card("oracle"))
+        self.assertEqual((r["path"], r["badge"]), ("agreement", "agreement"))
+        self.assertEqual(r["confidence"], 0.60)
+        self.assertFalse(r["booking_allowed"])
+
+    def test_bucket_hash_mismatch_rejects_that_card(self):
+        r = run(card(), card("oracle", bucket_hash="other"))
+        self.assertEqual(r["chosen"], "a")
+        self.assertIn("bucket_hash_mismatch", r["gate_failures"]["b"])
+
+    def test_identity_and_exact_leg_faults(self):
+        bad = card("oracle", event_id="sr:2")
+        self.assertTrue(any("event_id" in f for f in run(card(), bad)["gate_failures"]["b"]))
+        invented = card("oracle", leg={"market": "Corners", "specifier": "9.5", "outcome": "Over"})
+        invented["audit"] = {"status": "SUPPORTED", "leg": invented["leg"], "ts": NOW}
+        r = run(card(), invented)
+        self.assertIn("exact_leg_not_offered", r["gate_failures"]["b"])
+        self.assertEqual(r["chosen_leg"], LEG_A)  # never a third pick
+
+    def test_kickoff_exactly_600_refused_601_bookable(self):
+        r = run(card(), card("oracle"), booking=KICK - 600)
+        self.assertIsNone(r["chosen"])
+        self.assertIn("kickoff_cutoff", r["gate_failures"]["a"])
+        r = run(card(), card("oracle"), booking=KICK - 601)
+        self.assertEqual(r["path"], "agreement")
+
+    def test_never_under_or_gg_no_and_pivot_record(self):
+        under = {"market": "Over/Under", "specifier": "2.5", "outcome": "Under"}
+        ggno = {"market": "Both Teams To Score", "specifier": "", "outcome": "No"}
+        for leg in (under, ggno):
+            c = card("oracle", leg=leg)
+            c["audit"] = {"status": "SUPPORTED", "leg": leg, "ts": NOW}
+            self.assertIn("banned_direction", run(card(), c)["gate_failures"]["b"])
+        pivoted = card("oracle", pivot_from="under")
+        self.assertIn("pivot_record_missing", run(card(), pivoted)["gate_failures"]["b"])
+        pivoted["pivot_record"] = "under pivoted to over 1.5"
+        self.assertEqual(run(card(), pivoted)["path"], "agreement")
+
+    def test_fresh_audit_exact_leg_and_quarantine(self):
+        stale = card("oracle")
+        stale["audit"] = {"status": "SUPPORTED", "leg": LEG_B, "ts": NOW - 99999}
+        fails = run(card(), stale)["gate_failures"]["b"]
+        self.assertIn("audit_leg_mismatch", fails)
+        self.assertIn("stale_input:audit", fails)
+        loud = card("oracle", ev_pct=150, raw_edge_points=40)
+        fails = run(card(), loud)["gate_failures"]["b"]
+        self.assertIn("quarantine:ev_over_100", fails)
+        self.assertIn("quarantine:raw_edge_over_25", fails)
+
+    def test_unsupported_evidence_id_fails(self):
+        c = card("oracle", evidence_ids=["made_up"])
+        self.assertTrue(any("unsupported_premise" in f
+                            for f in run(card(), c)["gate_failures"]["b"]))
+
+
+class ScoreAndPaths(unittest.TestCase):
+    def test_weights_and_missing_named(self):
+        s = arb.score_card(card())
+        self.assertLessEqual(s["total"], 100)
+        bare = card()
+        for k in ("honesty_prior", "coverage", "story_alignment", "coherence"):
+            bare.pop(k)
+        s = arb.score_card(bare)
+        self.assertEqual(set(s["missing"]), {"honesty", "coverage", "story", "coherence"})
+
+    def test_clear_margin_deterministic_no_checker(self):
+        weak = card("oracle", leg=LEG_B, honesty_prior=0.1, story_alignment=0.1,
+                    coherence=0.1, coverage={"form": "missing"})
+        weak["audit"] = {"status": "SUPPORTED", "leg": LEG_B, "ts": NOW}
+        r = run(card(), weak)
+        self.assertEqual((r["chosen"], r["path"]), ("a", "deterministic"))
+        self.assertIsNone(r["factcheck"])
+
+    def test_low_evidence_floor_rejects_both(self):
+        thin = dict(honesty_prior=0.0, story_alignment=0.0, coherence=0.0,
+                    coverage={"form": "missing"}, odds_age_s=14000)
+        r = run(card(**thin), card("oracle", **thin))
+        self.assertIsNone(r["chosen"])
+        self.assertEqual(r["reason"], "arbiter_low_evidence")
+
+    def test_taxonomy_codes(self):
+        b = card("oracle", leg=LEG_B, story_code="home_win")
+        b["audit"] = {"status": "SUPPORTED", "leg": LEG_B, "ts": NOW}
+        self.assertEqual(arb.taxonomy(card(), b), "different_story")
+        nb = card("oracle", verdict="no_bet", no_bet_reason="thin_data")
+        self.assertEqual(arb.taxonomy(card(), nb), "no_bet_vs_pick")
+
+
+class Factcheck(unittest.TestCase):
+    def split(self):
+        b = card("oracle", leg=LEG_B, story_code="home_win")
+        b["audit"] = {"status": "SUPPORTED", "leg": LEG_B, "ts": NOW}
+        return card(), b
+
+    def test_low_margin_checker_down_rejects_both(self):
+        a, b = self.split()
+        r = run(a, b, checker=None)
+        self.assertIsNone(r["chosen"])
+        self.assertEqual(r["reason"], "factcheck_unavailable")
+
+        def down(packet, feedback=None, route=None):
+            raise TimeoutError("down")
+        self.assertEqual(run(a, b, checker=down)["reason"], "factcheck_unavailable")
+
+    def test_abstain_twice_rejects_both(self):
+        a, b = self.split()
+        calls = []
+
+        def abstain(packet, feedback=None, route=None):
+            calls.append(1)
+            return {"verdict": "abstain", "killed_premises": [],
+                    "unsupported_claims": [], "checker_confidence": 0.4,
+                    "reason": "Cannot tell from the packet."}
+        r = run(a, b, checker=abstain)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(r["reason"], "factcheck_abstain_twice")
+
+    def test_blinded_packet_and_stands_mapping_cost_logged(self):
+        a, b = self.split()
+        a["api_key"] = "must-not-leak"
+        seen = {}
+
+        def checker(packet, feedback=None, route=None):
+            seen.update(packet)
+            return {"verdict": "A_stands",
+                    "killed_premises": [{"candidate": "B", "claim": "x",
+                                         "evidence_id": "ev1",
+                                         "taxonomy": "contradicted_premise"}],
+                    "unsupported_claims": [], "checker_confidence": 0.8,
+                    "reason": "One premise is contradicted by ev1.",
+                    "_meta": {"model": "checker-1", "cost": 0.01,
+                              "tokens_in": 100, "tokens_out": 20}}
+        r = run(a, b, checker=checker, seed="seed1")
+        self.assertNotIn("must-not-leak", str(seen))
+        self.assertNotIn("goat", str(seen["candidates"]).lower())
+        self.assertIn(r["chosen_leg"], (LEG_A, LEG_B))
+        self.assertEqual(r["path"], "factcheck")
+        self.assertEqual(r["factcheck"]["cost"], 0.01)
+        self.assertEqual(r["factcheck"]["model"], "checker-1")
+
+    def test_uncited_kill_and_third_leg_output_invalid(self):
+        packet, _ = arb.build_factcheck_packet(bucket(), card(), card("oracle"), "s")
+        bad = {"verdict": "both_killed",
+               "killed_premises": [{"candidate": "A", "claim": "x",
+                                    "evidence_id": "nope",
+                                    "taxonomy": "contradicted_premise"}],
+               "unsupported_claims": [], "checker_confidence": 0.9,
+               "reason": "Killed.", "leg": LEG_B}
+        errors = arb.validate_checker_output(bad, packet)
+        self.assertIn("uncited_kill", errors)
+        self.assertIn("unexpected_key:leg", errors)
+
+    def test_no_bet_vs_pick_always_checks(self):
+        nb = card("oracle", verdict="no_bet", no_bet_reason="thin_data")
+        r = run(card(), nb, checker=None)
+        self.assertIsNone(r["chosen"])
+        self.assertEqual(r["taxonomy"], "no_bet_vs_pick")
+
+    def test_model_routing_cheapest_clearing_bar(self):
+        routes = [{"model": "cheap", "cost_per_check": 0.001, "bar": 0.8,
+                   "accuracy": {"different_story": 0.7}},
+                  {"model": "mid", "cost_per_check": 0.005, "bar": 0.8,
+                   "accuracy": {"different_story": 0.85}}]
+        self.assertEqual(arb.choose_model("different_story", routes)["model"], "mid")
+
+    def test_sampled_agreement_audit_hook_deterministic(self):
+        due = [run(card(), card("oracle"), seed="s%d" % i)["agreement_audit_due"]
+               for i in range(200)]
+        self.assertTrue(0 < sum(due) < 40)  # about 5 percent
+
+    def test_systemic_failure_withholds_board_zero_codes(self):
+        fixtures = []
+        for i in range(5):
+            a, b = self.split()
+            fixtures.append({"bucket": bucket(), "a": a, "b": b,
+                             "now_ts": NOW, "booking_ts": BOOK, "seed": str(i)})
+        board = arb.arbitrate_board(fixtures, checker=None)
+        self.assertTrue(board["withheld"])
+        self.assertEqual(board["codes_minted"], 0)
+        self.assertFalse(board["booking_allowed"])
+
+    def test_shadow_mode_enforced(self):
+        cfg = dict(arb.DEFAULT_CONFIG, mode="live")
+        with self.assertRaises(AssertionError):
+            arb.arbitrate(bucket(), card(), card("oracle"), NOW, BOOK, config=cfg)
+
+
+if __name__ == "__main__":
+    unittest.main()
