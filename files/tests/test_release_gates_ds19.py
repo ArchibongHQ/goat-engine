@@ -213,5 +213,77 @@ class TestMetrics(unittest.TestCase):
         self.assertIn("sample_sizes", saved)
 
 
+class TestCoordinatorRulings(unittest.TestCase):
+    def test_provisional_and_numeric_keys(self):
+        cfg = rg.load_config()
+        t = cfg["thresholds"]
+        self.assertEqual(t["quarantine_max_headline_ev_fraction"],
+                         1.0)
+        self.assertEqual(t["quarantine_max_raw_edge_points"], 25)
+        self.assertEqual(
+            t["quarantine_rederivation_tolerance_points"], 5)
+        self.assertEqual(t["surface_probability_tolerance_points"],
+                         0.1)
+        self.assertEqual(t["swap_probability_gain_points"], 2)
+        self.assertIn("swap_pmm_gain_fraction", t)
+        self.assertEqual(t["category_max_legs"]["lottery_ticket"],
+                         40)
+        self.assertEqual(t["max_legs_per_slip"], 50)
+        self.assertEqual(t["audit_ineligible_verdicts"],
+                         ["NOT_SUPPORTED", "UNVERIFIABLE"])
+        self.assertIn("quarantine_max_raw_edge_points",
+                      cfg["provisional"])
+        self.assertIn("provisional",
+                      cfg["changelog"][-1]["note"])
+
+    def test_slip_score_in_hash(self):
+        cfg = rg.load_config()
+        self.assertEqual(cfg["slip_score"]["version"],
+                         "slip_score_v1.0")
+        self.assertTrue(cfg["slip_score"]["provisional"])
+        changed = json.loads(json.dumps(cfg))
+        changed["slip_score"]["weights"]["probability"] = 39
+        self.assertNotEqual(rg.config_hash(changed),
+                            rg.config_hash(cfg))
+        changed = json.loads(json.dumps(cfg))
+        changed["slip_score"]["tie_breaks"].reverse()
+        self.assertNotEqual(rg.config_hash(changed),
+                            rg.config_hash(cfg))
+
+    def test_bind_drift_boundary_and_favourable(self):
+        leg = card(odds=2.0, bound_odds=2.5)
+        leg["goal_verifier"]["evidence_audit"]["audited_odds"] = 2.0
+        self.assertNotIn("bind_drift",
+                         rg.slip_leg_violations("steady_2", leg))
+        flag = rg.bind_drift_flag(leg)
+        self.assertTrue(flag["at_boundary"])
+        worse = card(odds=2.0, bound_odds=1.4)
+        worse["goal_verifier"]["evidence_audit"][
+            "audited_odds"] = 2.0
+        self.assertIn("bind_drift",
+                      rg.slip_leg_violations("steady_2", worse))
+
+    def test_structured_artefact_and_strict_config(self):
+        cfg = rg.load_config()
+        c = card()
+        art = rg.structured_artefact(
+            board([c], {"steady_2": {"legs": [c]}}), cfg,
+            picks=[{"date": "2026-12-18", "market": "Over/Under",
+                    "raw_prob": 62.0, "confidence": 60.0,
+                    "odds": 1.8, "outcome": "W"}])
+        self.assertFalse(art["withheld"])
+        self.assertEqual(set(art["release_gates"]), {
+            "reconciliation", "cutoff", "freshness",
+            "audit_completeness", "threshold_violations"})
+        self.assertEqual(art["cards"][0]["audit_status"],
+                         "SUPPORTED")
+        self.assertEqual(art["metrics"]["n_graded"], 1)
+        self.assertIn("diagnostics", art)
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            rg.structured_artefact(board([], {}), None)
+        with self.assertRaises(FileNotFoundError):
+            rg.load_config_strict("/nonexistent/gate_config.json")
+
+
 if __name__ == "__main__":
     unittest.main()

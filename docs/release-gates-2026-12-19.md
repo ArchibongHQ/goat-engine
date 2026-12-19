@@ -13,6 +13,22 @@ needs a version bump and a changelog entry in the same file.
 The board prints `board_config_line()` so a reader can see
 which config judged the board, by version and hash.
 
+Bind drift of exactly 25.0 percent passes and is flagged.
+Above that the leg drops, unless the drift is favourable
+and the category band still passes at the bound price. The
+50 leg maximum is global. Category caps are separate keys.
+A swap is governed by probability gain over 2 points, and
+the other gain keys name their own metric. UNVERIFIABLE is
+audit-ineligible for every slip.
+
+Outlier bounds, surface tolerances and Slip Score weights
+in the config are provisional coordinator defaults and a
+provisional design choice. They are not Peter approved
+values. The config lists them under provisional, the
+changelog says so, and Slip Score carries version
+slip_score_v1.0. The config hash covers the weights and
+tie breaks, so a silent change changes the hash.
+
 ## What the module does
 
 - `reconcile_leg(card, other)` checks exact leg identity,
@@ -54,7 +70,14 @@ which config judged the board, by version and hash.
 4. Scoring: store `graded_pick_record(pick)` per graded
    pick, then write the metrics artifact with
    `write_metrics_artifact` where the board reads it.
-5. Run folder sync already covers the module and config
+5. Checker replay: load the config with
+   `load_config_strict(path)` and pass it to
+   `structured_artefact(board, cfg, picks)`. There is no
+   fallback to the default config in a real replay. The
+   artefact carries config version and hash, audit status
+   and age per card, diagnostics, metrics, the five
+   release gates and a withheld boolean.
+6. Run folder sync already covers the module and config
    through `files/gate_modules_manifest.json`.
 
 Existing gates stay in place. This module sits above them
