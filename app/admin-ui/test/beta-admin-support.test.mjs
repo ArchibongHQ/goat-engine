@@ -6,14 +6,14 @@
 // read-only announcements, and private admin separation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
 
-async function start(seed = {}, now) {
-  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...(now ? { now } : {}) });
+async function start(seed = {}, now, env = {}) {
+  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, ...env }, ...(now ? { now } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {
@@ -307,14 +307,17 @@ test('FinOps feed shape drives warn and breach alerts, unknown stays unknown', a
     assert.equal(byVendor.DeepSeek.status, 'warn');
     assert.equal(byVendor.Resend.status, 'breach');
     assert.equal(byVendor.Clerk.spent, null);
-    assert.equal(byVendor.Clerk.status, 'not_configured');
+    assert.equal(byVendor.Clerk.status, 'unknown');
     assert.deepEqual(r.body.alerts.map((a) => a.vendor).sort(), ['DeepSeek', 'Resend']);
     assert.equal(r.body.invalidFeedLines.length, 1);
-    assert.equal(r.body.costPerPaidUser.USD, 279);
+    // Not joined: paid users are unknown, never the seeded count.
+    assert.equal(r.body.paidUsers, null);
+    assert.equal(r.body.costPerPaidUser.USD, null);
     const vendors = await app.call('/api/vendors', { token: viewer });
     const gemini = vendors.body.vendors.find((v) => v.name === 'Gemini');
     assert.equal(gemini.lastSuccessfulCall, null);
-    assert.equal(gemini.capHeadroom, 21);
+    // Not joined: vendor cap headroom is unknown, not the seeded feed.
+    assert.equal(gemini.capHeadroom, null);
   } finally { app.close(); }
 });
 
@@ -533,7 +536,10 @@ test('login lockout after repeated failures, and FinOps feed ingest is gated', a
     const locked = await app.call('/api/auth/login', { method: 'POST', body: { username: 'admin', password: PASSWORD } });
     assert.equal(locked.status, 429);
   } finally { app.close(); }
-  const app2 = await start();
+  const feedDir = mkdtempSync(join(process.env.TMPDIR || process.cwd(), 'admin-feed-'));
+  const feedDb = join(feedDir, 'local-db.json');
+  writeFileSync(feedDb, JSON.stringify({ users: [], entitlements: [] }));
+  const app2 = await start({}, null, { GOAT_LOCAL_DB: feedDb });
   try {
     const operator = await app2.token('operator');
     const denied = await app2.call('/api/costs/feed', {

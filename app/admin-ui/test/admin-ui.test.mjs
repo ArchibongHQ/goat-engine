@@ -44,8 +44,10 @@ test('honest empty state: no invented users, payments or wins', async () => {
   const token = await login('viewer');
   const overview = await call('/api/overview', { token });
   assert.equal(overview.status, 200);
-  assert.equal(overview.body.counts.users, 0);
-  assert.equal(overview.body.counts.payments, 0);
+  // Not joined: real counts are unknown (null), never zero.
+  assert.equal(overview.body.joined, false);
+  assert.equal(overview.body.counts.users, null);
+  assert.equal(overview.body.counts.payments, null);
   assert.equal(overview.body.counts.boardRuns, 0);
   const users = await call('/api/users', { token });
   assert.deepEqual(users.body.users, []);
@@ -158,11 +160,11 @@ test('feature flag toggle needs admin plus step-up and audits', async () => {
   await call('/api/feature-flags/conversion', { method: 'POST', token, body: { enabled: false, reason: 'restore default off' } });
 });
 
-test('vendor status is placeholder only and carries no secret values', async () => {
+test('vendor status is env visibility only and carries no secret values', async () => {
   const token = await login('viewer');
   const r = await call('/api/vendors', { token });
   assert.ok(r.body.vendors.length >= 10);
-  assert.ok(r.body.vendors.every((v) => v.status === 'placeholder_not_configured'));
+  assert.ok(r.body.vendors.every((v) => v.status === 'not_visible_to_admin' && v.configuredVisible === false && v.health === 'unknown'));
   assert.ok(!JSON.stringify(r.body).includes(PASSWORD));
 });
 

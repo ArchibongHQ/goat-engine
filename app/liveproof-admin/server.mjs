@@ -115,7 +115,12 @@ export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), p
         }
         if (path === '/liveproof/reconciliation') {
           const f = await forward(req, '/api/payments', '');
-          const payments = JSON.parse(f.text).payments || [];
+          const body = JSON.parse(f.text);
+          // Joined: real rows plus labelled seeded rehearsal rows.
+          // Not joined: payments already is the seeded list.
+          const payments = body.joined
+            ? [...(body.payments || []), ...(body.seededPayments || [])]
+            : (body.payments || []);
           return json(res, 200, { ok: true, ...reconciliationQueue(payments, { now: now() }) });
         }
         if (path === '/liveproof/vendors') {

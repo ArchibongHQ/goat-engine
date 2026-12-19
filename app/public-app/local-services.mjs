@@ -149,6 +149,7 @@ const DB_COLLECTIONS = Object.freeze([
   'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
+  'costFeed', 'vendorCalls',
 ]);
 const corruptDb = (detail) => {
   const e = new Error(`local_db_corrupt: ${detail}`);
@@ -260,8 +261,28 @@ export function createLocalDb({ path = null } = {}) {
     }
     data.challengeEntries = [...byId.values()];
   };
+  // Admin-owned collections in the same file: the cost feed is
+  // posted through admin and read back there, and vendorCalls
+  // records land from vendor paths. A save here must not clobber
+  // a newer disk copy with stale memory. Newer timestamp wins;
+  // with no timestamp, a non-empty disk copy fills empty memory.
+  const mergeAdminCollections = () => {
+    if (!existsSync(path)) return;
+    let disk;
+    try { disk = JSON.parse(readFileSync(path, 'utf8')); } catch { return; }
+    for (const name of ['costFeed', 'vendorCalls']) {
+      if (!Array.isArray(disk[name])) continue;
+      const diskAt = String(disk[`${name}UpdatedAt`] || '');
+      const memAt = String(data[`${name}UpdatedAt`] || '');
+      if (diskAt > memAt || (!(data[name] || []).length && disk[name].length)) {
+        data[name] = disk[name];
+        if (diskAt) data[`${name}UpdatedAt`] = diskAt;
+      }
+    }
+  };
   const save = () => {
     if (!path) return;
+    mergeAdminCollections();
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();

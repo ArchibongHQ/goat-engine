@@ -173,12 +173,14 @@ export function enrichFlag(flag, meta = {}, now = new Date()) {
 // Health, last successful call and cap headroom are unknown until a vendor
 // is configured and called. Unknown is null, never zero or a guess.
 export function enrichVendor(vendor) {
-  const configured = vendor.status !== 'placeholder_not_configured';
   return {
     ...vendor,
-    health: configured ? (vendor.health ?? 'unknown') : 'not_configured',
+    // Env visibility in the admin process only. Health stays
+    // unknown until a vendorCalls record exists, never green.
+    health: vendor.health ?? 'unknown',
     lastSuccessfulCall: vendor.lastSuccessfulCall ?? null,
-    capHeadroom: vendor.cap != null && vendor.used != null ? vendor.cap - vendor.used : null,
+    capHeadroom: vendor.capHeadroom
+      ?? (vendor.cap != null && vendor.used != null ? vendor.cap - vendor.used : null),
   };
 }
 

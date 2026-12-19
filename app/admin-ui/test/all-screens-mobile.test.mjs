@@ -23,7 +23,7 @@ const MARKERS = {
   overview: 'Free Trial', users: LONG, entitlements: LONG, payments: LONG,
   board: LONG, challenge: 'Seeded challenge entry', codehub: 'Seeded Code Hub post',
   support: 'draft_prepared', costs: 'Paystack', kill: 'bundle:publish',
-  audit: LONG, vendors: 'placeholder_not_configured', flags: 'conversion',
+  audit: LONG, vendors: 'not_visible_to_admin', flags: 'conversion',
   abuse: 'Trial farming', harm: LONG, announcements: 'Seeded announcement',
   stepup: 'local-admin',
 };

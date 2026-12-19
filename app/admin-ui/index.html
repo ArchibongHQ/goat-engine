@@ -28,9 +28,9 @@
   h2 { margin:0 0 6px; font-size:22px; }
   .sub { color:var(--muted); margin:0 0 18px; }
   .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; margin-bottom:18px; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
-  .card b { font-size:26px; display:block; }
-  .card span { color:var(--muted); font-size:13px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+  .card b { font-size:26px; display:block; overflow-wrap:anywhere; }
+  .card span { color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
   table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:18px; }
   th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
@@ -129,18 +129,18 @@ const SCREENS = [
   ['stepup', 'Step-up MFA', '/api/auth/me'],
 ];
 const SUBS = {
-  overview: 'Counts from the local store. Empty is honest: no users, wins or money are invented.',
-  users: 'Tier catalogue as decided, with local user records below. Tier changes and suspension need admin, step-up and a reason.',
+  overview: 'Tiles derive from their source screens on the local store. Not joined shows unknown, never zero.',
+  users: 'Real user records from the local store when joined. Real rows are read-only here. Seeded rehearsal rows stay labelled.',
   entitlements: 'What each account may access. Entitlement comes from a signed payment webhook at deploy, never from this screen alone.',
-  payments: 'Payment records and reconciliation state. No money moves in this local UI.',
+  payments: 'Checkout records and reconciliation from the local store. Local placeholder checkouts move no money.',
   board: 'Daily board runs and withheld incidents. A withheld board is an incident to acknowledge, never a silent fallback.',
   challenge: 'Moderate Challenge entries and fulfil prizes. Prize fulfilment needs admin, step-up and a reason.',
   codehub: 'Moderate real shared codes from the public app, with report and decision history. Bookmaker is compulsory on every post.',
   support: 'Real user threads join this queue when admin shares the local store. Operator drafts, owner approves, send delivers into the user thread. Placeholder items stay queued-not-sent.',
-  costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
+  costs: 'Spend against caps per vendor, from the stored cost feed. No feed line means unknown, never zero.',
   kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
   audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
-  vendors: 'Every vendor is a placeholder until its key is wired through the secure vault at deploy.',
+  vendors: 'Env visibility in the admin process, call records from the store, and cost headroom. Absent here is not proof a vendor is unconfigured.',
   flags: 'Local feature flags with owner, expiry and rollout cohort. Toggling needs admin, step-up and a reason.',
   abuse: 'Threshold, action and owner per rule. Applying a rule needs the threshold met, a reason and an audit entry.',
   harm: 'Lower-variance first, Lottery tap gate, cooling-off. A self-exclusion cannot be reversed early by anyone.',
@@ -174,31 +174,38 @@ const seedBtn = (kind, label) => '<button class="act ghost" data-seed="' + kind 
 
 const RENDER = {
   overview(d) {
-    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + v + '</b><span>' + esc(k) + '</span></div>').join('');
-    return '<div class="cards">' + cards + '</div>' +
-      table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users])) +
+    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + (v === null ? 'not joined' : v) + '</b><span>' + esc(k) + '</span></div>').join('');
+    const tiles = (d.tiles || []).map((t) => '<div class="card"><b>' + (t.count === null ? 'not joined' : t.count) + '</b><span>' + esc(t.label) + ' (' + esc(t.screen) + ', ' + esc(t.asOfWAT) + ')</span></div>').join('');
+    return '<p class="sub">' + esc(d.note || '') + '</p><div class="cards">' + tiles + cards + '</div>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users === null ? 'not joined' : t.users])) +
       table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
   },
   users(d) {
-    return table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
-      '<p class="sub">Beta cohort: ' + d.betaCohort.founding + ' founding of ' + d.betaCohort.target + ' target. Consent records: ' + d.consentRecords.length + '.</p>' +
-      table(['User', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Actions'], d.users.map((u) => [esc(u.id), esc(u.tier), esc(u.status || 'active'),
-        esc(u.betaCohort || 'none'), u.foundingBadge ? badge('founding', 'ok') : 'no',
-        '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>']));
+    const userRows = (rows) => table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Actions'], rows.map((u) => [esc(u.id) + (u.seededLocal ? ' ' + badge('seeded rehearsal') : ''), esc(u.email || 'not recorded'), esc(u.tier || 'none'), esc(u.accountState || u.status || 'active'),
+        esc(u.betaCohort || 'none'), u.foundingBadge === true ? badge('founding', 'ok') : esc(u.foundingBadge || 'no'),
+        u.seededLocal ? '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>' : badge('read-only join')]));
+    return '<p class="sub">' + esc(d.note || '') + ' As of ' + esc(d.asOfWAT || '') + '.</p>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
+      '<p class="sub">Beta target: ' + d.betaCohort.target + ' (a target, not a measurement). Founding on real rows: ' + esc(d.betaCohort.foundingNote || 'not recorded') + ' Seeded founding rehearsal rows: ' + d.betaCohort.seededFounding + '. Consent records: ' + d.consentRecords.length + '.</p>' +
+      userRows(d.users) +
+      (d.joined && d.seededUsers && d.seededUsers.length ? '<h3>Seeded rehearsal users (uncounted)</h3>' + userRows(d.seededUsers) : '');
   },
   entitlements(d) {
-    return '<p class="sub">Grant, extend and revoke need admin, step-up and a reason. An active self-exclusion blocks grants.</p>' +
+    return '<p class="sub">' + esc(d.note || '') + ' Grant, extend and revoke need admin, step-up and a reason, and act on seeded rehearsal rows only. Real rows are read-only here.</p>' +
       table(['Entitlement', 'User', 'Tier', 'Status', 'Expires', 'Actions'], d.entitlements.map((e) => [esc(e.id), esc(e.userId), esc(e.tier), esc(e.status), esc(e.expiresAt || 'unknown'),
-      e.status === 'revoked' ? '' : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>']));
+      !e.seededLocal || e.status === 'revoked' ? '' : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>']));
   },
   payments(d) {
     const r = d.reconciliation;
-    return '<div class="cards"><div class="card"><b>' + r.total + '</b><span>payments</span></div>' +
-      '<div class="card"><b>' + r.mismatches + '</b><span>unreconciled</span></div></div><p class="sub">' + esc(r.rule) + '</p>' +
-      table(['Payment', 'User', 'Amount', 'Status', 'Reconciled', 'Actions'], d.payments.map((p) => [esc(p.id), esc(p.userId), esc(p.amount ?? 'unknown'), esc(p.status),
-        p.reconciled ? badge('yes', 'ok') : badge('no', 'bad'),
-        (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
-        (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record refund</button>' : '')]));
+    const payRows = (rows) => table(['Payment', 'User', 'Amount (naira)', 'Status', 'Entitlement', 'Actions'], rows.map((p) => [esc(p.reference || p.id) + (p.seededLocal ? ' ' + badge('seeded rehearsal') : ''), esc(p.userId), esc(p.amountNaira ?? p.amount ?? 'unknown'), esc(p.status),
+        p.seededLocal ? (p.reconciled ? badge('yes', 'ok') : badge('no', 'bad')) : (p.entitlementLinked ? badge('linked', 'ok') : badge('none', 'bad')),
+        p.seededLocal ? ((p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
+        (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record credit</button>' : '')) : badge('read-only join')]));
+    return '<p class="sub">' + esc(d.note || '') + ' As of ' + esc(d.asOfWAT || '') + '.</p>' +
+      '<div class="cards"><div class="card"><b>' + (r.total === null ? 'not joined' : r.total) + '</b><span>payments</span></div>' +
+      '<div class="card"><b>' + (r.mismatches === null ? 'not joined' : r.mismatches) + '</b><span>mismatches</span></div></div><p class="sub">' + esc(r.rule) + ' Amount mismatch: ' + esc(r.amountMismatch || 'not recorded locally') + '.</p>' +
+      payRows(d.payments) +
+      (d.joined && d.seededPayments && d.seededPayments.length ? '<h3>Seeded rehearsal payments (uncounted)</h3>' + payRows(d.seededPayments) : '');
   },
   board(d) {
     return '<h3>Runs</h3>' + table(['Run', 'Date', 'Status', 'Fixtures'], d.runs.map((r) => [esc(r.id), esc(r.date), esc(r.status), esc(r.fixtures ?? 'unknown')])) +
@@ -249,11 +256,11 @@ const RENDER = {
       table(['Tier', 'Window', 'Route', 'Staffed by'], d.routes.map((r, i) => [esc(r.tier), esc(r.window), esc(r.route), esc(d.rota[i].staffedBy || 'unassigned until beta')]));
   },
   costs(d) {
-    return '<p class="sub">' + esc(d.note) + '</p>' +
+    return '<p class="sub">' + esc(d.note) + ' Paid users: ' + (d.paidUsers === null ? 'not joined' : d.paidUsers) + '.</p>' +
       (d.alerts.length ? '<p class="sub">Alerts: ' + d.alerts.map((a) => esc(a.vendor) + ' ' + esc(a.kind) + ' at ' + a.pctOfCap + '%').join('; ') + '</p>' : '') +
       table(['Vendor', 'Spent', 'Cap', 'Currency', 'Percent of cap', 'Status'], d.rows.map((r) => [esc(r.vendor),
         r.spent === null ? 'unknown' : r.spent, r.cap === null ? 'not set' : r.cap, esc(r.currency || 'unknown'),
-        r.pctOfCap === undefined ? 'unknown' : r.pctOfCap + '%', badge(r.status, r.status === 'breach' ? 'bad' : r.status === 'warn' ? '' : 'ok')]));
+        r.pctOfCap === undefined ? 'unknown' : r.pctOfCap + '%', badge(r.status, r.status === 'breach' ? 'bad' : r.status === 'ok' ? 'ok' : '')]));
   },
   kill(d) {
     return table(['Switch', 'State', 'Actions'], d.switches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok'),
@@ -264,7 +271,8 @@ const RENDER = {
       table(['When', 'Actor', 'Role', 'Action', 'Reference', 'Reason', 'Hash'], d.entries.map((e) => [esc(e.at), esc(e.actor), esc(e.role), esc(e.action), esc(e.reference), esc(e.reason), esc(String(e.hash || '').slice(0, 12))]));
   },
   vendors(d) {
-    return table(['Vendor', 'Purpose', 'Env var', 'Status', 'Health', 'Last successful call', 'Cap headroom'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', badge(v.status), esc(v.health), esc(v.lastSuccessfulCall || 'unknown'), v.capHeadroom === null ? 'unknown' : v.capHeadroom]));
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      table(['Vendor', 'Purpose', 'Env var', 'Status', 'Health', 'Last successful call', 'Last failure', 'Cap headroom'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', badge(v.status, v.configuredVisible ? 'ok' : ''), badge(v.health, v.health === 'success_recorded' ? 'ok' : v.health === 'failure_recorded' ? 'bad' : ''), esc(v.lastSuccessfulCall || v.callNote || 'unknown'), esc(v.lastFailureClass || 'none recorded'), v.capHeadroom === null ? 'unknown' : v.capHeadroom]));
   },
   flags(d) {
     return '<p class="sub">' + esc(d.note) + '</p>' +

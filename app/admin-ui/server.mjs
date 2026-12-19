@@ -290,10 +290,7 @@ const VENDORS = [
   ['DeepSeek', 'Subscriber AI, fallback, no personal data', 'DEEPSEEK_API_KEY'],
   ['Cloudflare R2', 'Backup and bundle store', 'R2_BUCKET'],
   ['Hetzner', 'Hosting at deploy', 'HETZNER_API_TOKEN'],
-].map(([name, purpose, envVar]) => ({
-  name, purpose, envVar, status: 'placeholder_not_configured',
-  note: 'Key plugs in through the secure vault at deploy. No key is read or shown here.',
-}));
+].map(([name, purpose, envVar]) => ({ name, purpose, envVar }));
 
 export function createState(seed = {}) {
   // Seeded records are labelled seededLocal so rehearsal data can never be
@@ -566,6 +563,85 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   const realChallengeItems = () => readChallengeEntries().entries
     .filter((e) => e?.id && e?.category).map(challengeItem).reverse();
+  // EH join: overview, users, payments, costs and vendors read the
+  // same shared store the three queues already read. One reader,
+  // re-read per request, never writes on a read screen. A missing
+  // file is a joined empty store. A corrupt file or a collection
+  // of the wrong shape throws, and each screen answers its own
+  // 503 code. Corrupt never renders as empty.
+  const readLocalStore = (collections = []) => {
+    if (!supportStorePath) return null;
+    if (!existsSync(supportStorePath)) return {};
+    let data;
+    try { data = JSON.parse(readFileSync(supportStorePath, 'utf8')); }
+    catch { throw new SupportStoreCorrupt('local store is not readable JSON'); }
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new SupportStoreCorrupt('local store shape is wrong');
+    for (const name of collections) {
+      if (data[name] !== undefined && !Array.isArray(data[name]))
+        throw new SupportStoreCorrupt(`local store collection ${name} is not an array`);
+    }
+    return data;
+  };
+  const coll = (data, name) => (data && Array.isArray(data[name]) ? data[name] : []);
+  const wat = (value) => {
+    const ms = typeof value === 'number' ? value : new Date(value ?? '').getTime();
+    if (!Number.isFinite(ms)) return null;
+    return `${new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(new Date(ms))} WAT`;
+  };
+  const isoTime = (value) => {
+    const ms = typeof value === 'number' ? value : new Date(value ?? '').getTime();
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  };
+  const lagosDay = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
+  const screenMeta = (data, note) => ({
+    joined: Boolean(data),
+    source: data ? 'local store' : null,
+    asOf: now().toISOString(),
+    asOfWAT: wat(now().getTime()),
+    note,
+  });
+  const notJoinedNote = (what) =>
+    `Not joined: GOAT_LOCAL_DB is not set for admin, so real ${what} are not in this screen. Counts are unknown, not zero. Seeded rehearsal rows stay labelled and uncounted.`;
+  const maskEmail = (email, role) => {
+    if (!email || typeof email !== 'string') return null;
+    if (RANK[role] >= RANK.operator) return email;
+    const [local, domain] = email.split('@');
+    return domain ? `${(local || '?').slice(0, 1)}***@${domain}` : '***';
+  };
+  const maskReference = (reference, role) => {
+    if (!reference || typeof reference !== 'string') return null;
+    if (RANK[role] >= RANK.operator) return reference;
+    return `...${reference.slice(-6)}`;
+  };
+  // Entitlement state from the record alone: active inside the
+  // paid window, grace for 7 days past expiry, then expired.
+  const entitlementState = (ent) => {
+    if (!ent) return { status: 'none', grace: false, expiresAt: null };
+    const expiresMs = typeof ent.expiresAt === 'number'
+      ? ent.expiresAt : new Date(ent.expiresAt ?? '').getTime();
+    if (ent.status === 'revoked')
+      return { status: 'revoked', grace: false, expiresAt: isoTime(ent.expiresAt) };
+    if (!Number.isFinite(expiresMs))
+      return { status: 'unknown', grace: false, expiresAt: null };
+    const t = now().getTime();
+    if (t < expiresMs) return { status: 'active', grace: false, expiresAt: isoTime(expiresMs) };
+    if (t < expiresMs + 7 * 24 * 3600e3)
+      return { status: 'grace', grace: true, expiresAt: isoTime(expiresMs) };
+    return { status: 'expired', grace: false, expiresAt: isoTime(expiresMs) };
+  };
+  const paidUserCount = (data) => {
+    if (!data) return null;
+    const ids = new Set();
+    for (const ent of coll(data, 'entitlements')) {
+      if (!ent?.userId || !ent.tier || ent.tier === 'free-trial') continue;
+      if (entitlementState(ent).status === 'active') ids.add(ent.userId);
+    }
+    return ids.size;
+  };
   // Resolve a queue id to a mutable item plus a persist step.
   // Placeholder items live in memory; real threads persist to the
   // shared store. Returns null after sending 404 or 503.
@@ -606,10 +682,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     };
     return { item, thread, persist };
   };
-  const counts = () => ({
-    users: state.users.length,
-    entitlements: state.entitlements.length,
-    payments: state.payments.length,
+  // Counts for overview. Joined counts come from the real store.
+  // Not joined, users, entitlements and payments are null, never
+  // zero and never the seeded rehearsal count. Health and the
+  // heartbeat call this with no store argument and keep the local
+  // placeholder counts they already had.
+  const counts = (data) => ({
+    users: data === undefined ? state.users.length
+      : data ? coll(data, 'users').length : null,
+    entitlements: data === undefined ? state.entitlements.length
+      : data ? coll(data, 'entitlements').length : null,
+    payments: data === undefined ? state.payments.length
+      : data ? coll(data, 'checkouts').length : null,
     boardRuns: state.boardRuns.length,
     openIncidents: state.incidents.filter((x) => x.status === 'open').length,
     challengePending: (() => { try {
@@ -633,31 +717,238 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     selfExclusionsActive: state.selfExclusions.filter((x) => x.status === 'active').length,
     abuseRules: state.abuseRules.length,
   });
+  // Seeded rehearsal user, allowlist field by field. The old
+  // spread sent every stored field to the browser. Real users
+  // carry a password hash object, a telegram id and a clerk id,
+  // so no projection in this file spreads a user record again.
   const userView = (u) => ({
-    ...u,
+    id: u.id ?? null,
+    email: u.email ?? null,
+    displayName: u.displayName ?? null,
+    tier: u.tier ?? null,
+    status: u.status ?? 'active',
+    role: u.role ?? null,
     betaCohort: u.betaCohort ?? null,
     foundingBadge: u.betaCohort === 'founding' || u.foundingBadge === true,
+    seededLocal: true,
   });
+  // Real user, allowlist only. Email is masked for viewer and
+  // whole for operator and above. Telegram is a boolean. Clerk
+  // shows last 4 characters at most. Password hash, salt, session
+  // token hashes, raw telegram id and exclusion hashes never
+  // leave. The sessions collection is never read here.
+  const realUserView = (u, ent, usageRow, role) => {
+    const stateOf = entitlementState(ent);
+    const accountState = u.excluded ? 'excluded' : u.paused ? 'paused' : 'active';
+    return {
+      id: u.id ?? null,
+      displayName: u.displayName || null,
+      email: maskEmail(u.email, role),
+      tier: ent?.tier ?? 'none',
+      entitlementStatus: stateOf.status,
+      entitlementExpiresAt: stateOf.expiresAt,
+      entitlementGrace: stateOf.grace,
+      accountState,
+      status: accountState,
+      telegramLinked: Boolean(u.telegramId),
+      clerkIdLast4: typeof u.clerkId === 'string' && u.clerkId
+        ? u.clerkId.slice(-4) : null,
+      legalVersion: u.legalVersion ?? null,
+      legalAcceptedAt: isoTime(u.legalAcceptedAt),
+      createdAt: isoTime(u.createdAt),
+      createdAtWAT: wat(u.createdAt),
+      queriesToday: usageRow ? usageRow.queries ?? null : null,
+      conversionsToday: usageRow ? usageRow.conversions ?? null : null,
+      betaCohort: 'not recorded',
+      foundingBadge: 'not recorded',
+      source: 'local store',
+    };
+  };
+  const usersProjection = (data, role) => {
+    const seededUsers = state.users.map(userView);
+    const betaCohort = {
+      target: 50,
+      targetNote: 'Beta target, not a measurement.',
+      founding: null,
+      foundingNote: 'Founding is not recorded on real rows yet.',
+      seededFounding: state.users.filter((u) => u.betaCohort === 'founding').length,
+    };
+    if (!data) {
+      return {
+        ...screenMeta(null, notJoinedNote('users')),
+        tiers: TIERS, users: seededUsers, seededUsers,
+        counts: { users: null, seededUsers: seededUsers.length },
+        consentRecords: state.consentRecords, betaCohort,
+      };
+    }
+    const ents = new Map(coll(data, 'entitlements')
+      .filter((e) => e?.userId).map((e) => [e.userId, e]));
+    const today = lagosDay(now().getTime());
+    const usage = new Map(coll(data, 'usage')
+      .filter((x) => x?.userId && x.day === today).map((x) => [x.userId, x]));
+    const users = coll(data, 'users').filter((u) => u?.id)
+      .map((u) => realUserView(u, ents.get(u.id), usage.get(u.id), role));
+    return {
+      ...screenMeta(data, users.length
+        ? 'Real user records from the local store, joined to entitlements and today usage. Seeded rehearsal rows are listed apart and uncounted.'
+        : 'Joined to the local store. It holds no user records yet.'),
+      tiers: TIERS, users, seededUsers,
+      counts: { users: users.length, seededUsers: seededUsers.length },
+      consentRecords: state.consentRecords, betaCohort,
+    };
+  };
+  const paymentsProjection = (data, role) => {
+    const seededPayments = state.payments.map((p) => ({
+      id: p.id ?? null, userId: p.userId ?? null, amount: p.amount ?? null,
+      reference: p.reference ?? null, status: p.status ?? null,
+      reconciled: p.reconciled ?? null, entitled: p.entitled ?? null,
+      amountKobo: p.amountKobo ?? null,
+      expectedAmountKobo: p.expectedAmountKobo ?? null,
+      createdAt: isoTime(p.createdAt),
+      seededLocal: true,
+    }));
+    if (!data) {
+      const byStatus = {};
+      for (const p of state.payments)
+        byStatus[p.status || 'unknown'] = (byStatus[p.status || 'unknown'] || 0) + 1;
+      return {
+        ...screenMeta(null, notJoinedNote('payments')),
+        payments: seededPayments, seededPayments,
+        reconciliation: {
+          total: null, seededTotal: seededPayments.length, byStatus: {},
+          seededByStatus: byStatus, mismatches: null,
+          paidWithoutEntitlement: null,
+          entitlementsWithoutPaidCheckout: null, stalePending: null,
+          amountMismatch: 'not recorded locally', webhookEventCount: null,
+          rule: 'Entitlement only by signed webhook. Reconciliation poller plugs in with the payment vendors at deploy.',
+        },
+      };
+    }
+    const checkouts = coll(data, 'checkouts').filter((c) => c?.reference);
+    const ents = coll(data, 'entitlements').filter((e) => e?.userId);
+    const entRefs = new Set(ents.map((e) => e.reference).filter(Boolean));
+    const paidRefs = new Set(checkouts
+      .filter((c) => c.status === 'paid').map((c) => c.reference));
+    const payments = checkouts.map((c) => ({
+      id: maskReference(c.reference, role),
+      reference: maskReference(c.reference, role),
+      userId: c.userId ?? null,
+      provider: c.provider ?? null,
+      rail: c.provider ?? null,
+      tier: c.tier ?? null,
+      days: c.days ?? null,
+      amountMinor: Number.isFinite(c.amountMinor) ? c.amountMinor : null,
+      amountNaira: Number.isFinite(c.amountMinor) ? c.amountMinor / 100 : null,
+      currency: c.currency ?? null,
+      status: c.status ?? 'unknown',
+      createdAt: isoTime(c.createdAt),
+      createdAtWAT: wat(c.createdAt),
+      entitlementLinked: entRefs.has(c.reference),
+      localPlaceholder: true,
+      source: 'local store',
+    }));
+    const byStatus = {};
+    for (const c of checkouts)
+      byStatus[c.status || 'unknown'] = (byStatus[c.status || 'unknown'] || 0) + 1;
+    const staleBefore = now().getTime() - 10 * 60e3;
+    const paidWithoutEntitlement = checkouts
+      .filter((c) => c.status === 'paid' && !entRefs.has(c.reference))
+      .map((c) => maskReference(c.reference, role));
+    const entitlementsWithoutPaidCheckout = ents
+      .filter((e) => !e.reference || !paidRefs.has(e.reference))
+      .map((e) => ({
+        userId: e.userId, tier: e.tier ?? null,
+        reference: maskReference(e.reference, role),
+      }));
+    const stalePending = checkouts
+      .filter((c) => c.status === 'pending'
+        && Number.isFinite(c.createdAt) && c.createdAt < staleBefore)
+      .map((c) => maskReference(c.reference, role));
+    return {
+      ...screenMeta(data, payments.length
+        ? 'Real checkout records from the local store. Local placeholder checkout rows: no money moves on the local rail, so a paid local checkout is never revenue.'
+        : 'Joined to the local store. It holds no payment records yet. Local placeholder checkout rows: no money moves on the local rail.'),
+      payments, seededPayments,
+      reconciliation: {
+        total: payments.length, seededTotal: seededPayments.length, byStatus,
+        mismatches: paidWithoutEntitlement.length
+          + entitlementsWithoutPaidCheckout.length + stalePending.length,
+        paidWithoutEntitlement, entitlementsWithoutPaidCheckout, stalePending,
+        stalePendingWindowMinutes: 10,
+        amountMismatch: 'not recorded locally',
+        underpaid: 'not recorded locally',
+        webhookEventCount: coll(data, 'webhookEvents').length,
+        rule: 'Entitlement only by signed webhook. Pending checkouts older than the 10 minute poll window are stale. Credit only, no refunds, except where law requires one.',
+      },
+    };
+  };
+  const entitlementsProjection = (data, role) => {
+    const seededEntitlements = state.entitlements.map((e) => ({
+      id: e.id ?? null, userId: e.userId ?? null, tier: e.tier ?? null,
+      status: e.status ?? null, expiresAt: isoTime(e.expiresAt),
+      seededLocal: true,
+    }));
+    if (!data) {
+      return {
+        ...screenMeta(null, notJoinedNote('entitlements')),
+        entitlements: seededEntitlements, seededEntitlements,
+        counts: { entitlements: null, seededEntitlements: seededEntitlements.length },
+      };
+    }
+    const entitlements = coll(data, 'entitlements')
+      .filter((e) => e?.userId).map((e) => {
+        const stateOf = entitlementState(e);
+        return {
+          id: maskReference(e.reference, role) ?? e.userId,
+          reference: maskReference(e.reference, role),
+          userId: e.userId, tier: e.tier ?? null,
+          provider: e.provider ?? null, status: stateOf.status,
+          grace: stateOf.grace, grantedAt: isoTime(e.grantedAt),
+          expiresAt: stateOf.expiresAt, expiresAtWAT: wat(e.expiresAt),
+          source: 'local store',
+        };
+      });
+    return {
+      ...screenMeta(data, entitlements.length
+        ? 'Real entitlement records from the local store. Seeded rehearsal rows are listed apart and uncounted.'
+        : 'Joined to the local store. It holds no entitlement records yet.'),
+      entitlements, seededEntitlements,
+      counts: { entitlements: entitlements.length,
+        seededEntitlements: seededEntitlements.length },
+    };
+  };
   const activeExclusion = (userId) => state.selfExclusions.find(
     (x) => x.userId === userId && x.status === 'active' && new Date(x.endsAt).getTime() > now().getTime(),
   );
   // Q83 FinOps feed shape: one line per vendor with spent, cap, currency,
-  // period, source and asOf. Invalid lines are reported, never guessed.
-  // Warn at 80 percent of cap, breach at 100 percent.
-  const costReport = () => {
+  // period, source and asOf. Invalid lines are reported with capped
+  // fields only, never guessed and never echoed whole. Warn at 80
+  // percent of cap, breach at 100 percent. Paid users count real
+  // active entitlements when joined, and are null when not joined,
+  // so cost per paid user is never a division by rehearsal data.
+  const costReport = (feedLines, paidUsers) => {
     const valid = []; const invalidFeedLines = [];
-    for (const line of state.costFeed) {
+    for (const line of feedLines || []) {
       const ok = line && typeof line.vendor === 'string' && line.vendor
         && Number.isFinite(line.spent) && line.spent >= 0
         && Number.isFinite(line.cap) && line.cap > 0
         && /^[A-Z]{3}$/.test(line.currency ?? '');
-      if (ok) valid.push(line); else invalidFeedLines.push({ line, why: 'vendor, spent >= 0, cap > 0 and a 3-letter currency are required' });
+      if (ok) valid.push(line);
+      else invalidFeedLines.push({
+        line: {
+          vendor: typeof line?.vendor === 'string' ? line.vendor.slice(0, 80) : null,
+          spent: Number.isFinite(line?.spent) ? line.spent : null,
+          cap: Number.isFinite(line?.cap) ? line.cap : null,
+          currency: typeof line?.currency === 'string' ? line.currency.slice(0, 8) : null,
+        },
+        why: 'vendor, spent >= 0, cap > 0 and a 3-letter currency are required',
+      });
     }
     const byVendor = new Map(valid.map((l) => [l.vendor, l]));
     const rows = VENDORS.map((v) => {
       const line = byVendor.get(v.name);
       if (!line) {
-        return { vendor: v.name, spent: null, cap: null, currency: null, status: 'not_configured', warnAtPercent: 80, breachAtPercent: 100, source: null, asOf: null };
+        return { vendor: v.name, spent: null, cap: null, currency: null, status: 'unknown', warnAtPercent: 80, breachAtPercent: 100, source: null, asOf: null, period: null };
       }
       const pctOfCap = Math.round((line.spent / line.cap) * 1000) / 10;
       return {
@@ -670,14 +961,120 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     });
     const alerts = rows.filter((r) => ['warn', 'breach'].includes(r.status))
       .map((r) => ({ vendor: r.vendor, kind: r.status, pctOfCap: r.pctOfCap, currency: r.currency }));
-    const paidUsers = state.users.filter((u) => u.tier && u.tier !== 'free-trial').length;
     const totalsByCurrency = {};
-    for (const line of valid) totalsByCurrency[line.currency] = (totalsByCurrency[line.currency] ?? 0) + line.spent;
+    const totalsMap = new Map();
+    for (const line of valid) {
+      totalsByCurrency[line.currency] = (totalsByCurrency[line.currency] ?? 0) + line.spent;
+      const key = `${line.currency}|${line.period ?? ''}|${line.source ?? 'unlabelled'}`;
+      const row = totalsMap.get(key) || {
+        currency: line.currency, period: line.period ?? null,
+        source: line.source ?? 'unlabelled', total: 0,
+      };
+      row.total += line.spent;
+      totalsMap.set(key, row);
+    }
     const costPerPaidUser = {};
     for (const [currency, total] of Object.entries(totalsByCurrency)) {
       costPerPaidUser[currency] = paidUsers > 0 ? Math.round((total / paidUsers) * 100) / 100 : null;
     }
-    return { rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency, costPerPaidUser, feedShape: 'vendor, spent, cap, currency, period, source, asOf' };
+    return {
+      rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency,
+      totals: [...totalsMap.values()], costPerPaidUser,
+      feedShape: 'vendor, spent, cap, currency, period, source, asOf',
+    };
+  };
+  const costsProjection = (data) => {
+    const feed = data ? coll(data, 'costFeed') : state.costFeed;
+    const report = costReport(feed, paidUserCount(data));
+    return {
+      ...screenMeta(data, data
+        ? (feed.length
+          ? 'Cost feed read from the local store, so it survives an admin restart. No feed line means spend unknown, never zero. Warn at 80 percent of cap, breach at 100 percent.'
+          : 'Joined to the local store. It holds no cost feed lines yet, so spend is unknown, never zero.')
+        : `${notJoinedNote('costs')} Seeded rehearsal feed lines may show below and are never counted as paid users.`),
+      ...report,
+      seededFeedLines: data ? state.costFeed.length : 0,
+    };
+  };
+  // Vendor catalogue rows with derived status only. Configured is
+  // env presence in this process, boolean only, value never read
+  // into the response. Absent means not visible to admin, not
+  // proof the vendor is unconfigured. Health comes from
+  // vendorCalls records when a writer lands one. Until then every
+  // vendor is never called or not recorded, health unknown, and
+  // unknown never renders green. No ping is invented here.
+  const vendorsProjection = (data) => {
+    // Cap headroom comes from the joined cost report only. A
+    // seeded rehearsal feed never fills a vendor row.
+    const costs = data ? Object.fromEntries(costsProjection(data).rows
+      .map((r) => [r.vendor, r])) : {};
+    const calls = new Map(coll(data, 'vendorCalls')
+      .filter((c) => c?.vendor || c?.name)
+      .map((c) => [c.vendor || c.name, c]));
+    const vendors = VENDORS.map((v) => {
+      const configuredVisible = Boolean(env[v.envVar]);
+      const call = calls.get(v.name);
+      const lastSuccessfulCall = call
+        ? isoTime(call.lastSuccessfulCall ?? call.lastSuccessAt) : null;
+      const lastFailureAt = call ? isoTime(call.lastFailureAt) : null;
+      const lastFailureClass = call
+        ? (call.lastFailureClass ?? call.errorClass ?? call.failureClass ?? null)
+        : null;
+      const health = !call ? 'unknown'
+        : lastFailureAt && (!lastSuccessfulCall || lastFailureAt > lastSuccessfulCall)
+          ? 'failure_recorded'
+          : lastSuccessfulCall ? 'success_recorded' : 'unknown';
+      return {
+        name: v.name, purpose: v.purpose, envVar: v.envVar,
+        configuredVisible,
+        status: configuredVisible ? 'visible_to_admin' : 'not_visible_to_admin',
+        note: configuredVisible
+          ? 'Env var present in the admin process. The value is never shown or logged here.'
+          : 'Not visible to admin: the env var is absent in the admin process. That is not proof the vendor is unconfigured, because keys may live in the secure vault.',
+        health, lastSuccessfulCall, lastFailureAt, lastFailureClass,
+        callNote: call
+          ? 'Call state from the local store vendorCalls record.'
+          : 'Never called or not recorded. No call writer has landed for this vendor yet.',
+        capHeadroom: costs[v.name]?.headroom ?? null,
+        costStatus: costs[v.name]?.status ?? 'unknown',
+      };
+    });
+    return {
+      ...screenMeta(data, data
+        ? 'Vendor status derived from admin-process env visibility, vendorCalls records and the joined cost feed.'
+        : `${notJoinedNote('vendor call records')} Env visibility below is admin-process only.`),
+      vendors,
+      counts: {
+        vendors: vendors.length,
+        notVisibleToAdmin: vendors.filter((v) => !v.configuredVisible).length,
+        withRecordedFailure: vendors.filter((v) => v.health === 'failure_recorded').length,
+      },
+    };
+  };
+  // Mutation fence. Read screens join real records, so a mutation
+  // against a real id refuses with 409 instead of editing a
+  // memory copy and reporting success. Seeded rehearsal ids keep
+  // working. Wiring real mutations is the entitlement lane.
+  const fenceReal = (res, kind, id) => {
+    if (!supportStorePath || id === undefined || id === null) return false;
+    let data;
+    try {
+      data = readLocalStore(['users', 'checkouts', 'entitlements']);
+    } catch {
+      fail(res, 503, `${kind}_store_corrupt`);
+      return true;
+    }
+    const hit = kind === 'payments'
+      ? coll(data, 'checkouts').some((c) => c?.reference === id)
+      : kind === 'entitlements'
+        ? coll(data, 'entitlements').some((e) => e
+          && (e.id === id || e.reference === id || e.userId === id))
+        : coll(data, 'users').some((u) => u?.id === id);
+    if (!hit) return false;
+    fail(res, 409, 'read_only_join', {
+      hint: 'This is a real record from the local store. The admin join is read-only and the mutation path is not wired, so nothing was changed.',
+    });
+    return true;
   };
   const flagReport = () => {
     const flags = [...state.featureFlags.values()].map((f) => ({ ...f }));
@@ -785,36 +1182,109 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/overview' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        let data;
+        try {
+          data = readLocalStore(['users', 'entitlements', 'usage', 'checkouts',
+            'webhookEvents', 'costFeed', 'vendorCalls', 'supportThreads',
+            'challengeEntries', 'codeHubEntries']);
+        } catch { return fail(res, 503, 'overview_store_corrupt'); }
+        const role = session.account.role;
+        const users = usersProjection(data, role);
+        const payments = paymentsProjection(data, role);
+        const costs = costsProjection(data);
+        const vendors = vendorsProjection(data);
+        const today = lagosDay(now().getTime());
+        const paymentsToday = data
+          ? coll(data, 'checkouts').filter((c) => Number.isFinite(c?.createdAt)
+            && lagosDay(c.createdAt) === today).length
+          : null;
+        const queuePending = (real, seeded, statuses) => (data
+          ? [...seeded, ...real].filter((x) => statuses.includes(x.status)).length
+          : null);
+        const tile = (id, label, count, source, screen) => ({
+          id, label, count: data ? count : null, source, screen,
+          asOf: now().toISOString(), asOfWAT: wat(now().getTime()),
+          note: data ? null : 'Not joined: GOAT_LOCAL_DB is not set for admin.',
+        });
+        const tiles = [
+          tile('users', 'Users', users.counts.users, 'local store users', 'users'),
+          tile('payments-today', 'Payments today', paymentsToday,
+            'local store checkouts', 'payments'),
+          tile('payment-mismatches', 'Payment mismatches',
+            payments.reconciliation.mismatches,
+            'local store checkouts and entitlements', 'payments'),
+          tile('cost-alerts', 'Cost warn or breach', costs.alerts.length,
+            'local store costFeed', 'costs'),
+          tile('vendors-not-visible', 'Vendors not visible to admin',
+            vendors.counts.notVisibleToAdmin,
+            'admin process env visibility', 'vendors'),
+          tile('vendors-failed', 'Vendors with a recorded failure',
+            vendors.counts.withRecordedFailure,
+            'local store vendorCalls', 'vendors'),
+          tile('support-pending', 'Open support',
+            queuePending(coll(data, 'supportThreads').filter(isQueueThread)
+              .map(threadItem), state.supportQueue, ['pending', 'draft_prepared']),
+            'local store supportThreads', 'support'),
+          tile('challenge-pending', 'Challenge pending',
+            queuePending(coll(data, 'challengeEntries')
+              .filter((e) => e?.id && e?.category).map(challengeItem),
+            state.challengeQueue, ['pending']),
+            'local store challengeEntries', 'challenge'),
+          tile('code-hub-pending', 'Code Hub pending',
+            queuePending(coll(data, 'codeHubEntries')
+              .filter((e) => e?.id && e?.code).map(codeHubItem),
+            state.codeHubQueue, ['pending']),
+            'local store codeHubEntries', 'codehub'),
+        ];
+        const tierUsers = (code) => (data
+          ? users.users.filter((u) => u.tier === code).length : null);
         return json(res, 200, {
-          ok: true, mode: 'local placeholder', note: emptyNote, counts: counts(),
-          tiers: TIERS.map((t) => ({ ...t, users: state.users.filter((u) => u.tier === t.code).length })),
-          killSwitches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })),
-          vendorsNotConfigured: VENDORS.length,
+          ok: true,
+          mode: data ? 'local store join' : 'local placeholder',
+          ...screenMeta(data, data
+            ? 'Every tile derives from its source screen on the same local store read. Kill switch and flag tiles stay local.'
+            : notJoinedNote('overview records')),
+          counts: {
+            ...counts(data),
+            paymentsToday,
+            paymentMismatches: data ? payments.reconciliation.mismatches : null,
+            costAlerts: data ? costs.alerts.length : null,
+            vendorsNotVisibleToAdmin: data ? vendors.counts.notVisibleToAdmin : null,
+            vendorsWithRecordedFailure: data
+              ? vendors.counts.withRecordedFailure : null,
+          },
+          tiles,
+          tiers: TIERS.map((t) => ({ ...t, users: tierUsers(t.code) })),
+          killSwitches: [...state.killSwitches]
+            .map(([name, engaged]) => ({ name, engaged })),
         });
       }
       if (path === '/api/users' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        let data;
+        try { data = readLocalStore(['users', 'entitlements', 'usage']); }
+        catch { return fail(res, 503, 'users_store_corrupt'); }
         return json(res, 200, {
-          ok: true, note: emptyNote, tiers: TIERS,
-          users: state.users.map(userView), consentRecords: state.consentRecords,
-          betaCohort: { target: 50, founding: state.users.filter((u) => u.betaCohort === 'founding').length },
+          ok: true, ...usersProjection(data, session.account.role),
         });
       }
       if (path === '/api/entitlements' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: emptyNote, entitlements: state.entitlements });
+        let data;
+        try { data = readLocalStore(['entitlements']); }
+        catch { return fail(res, 503, 'entitlements_store_corrupt'); }
+        return json(res, 200, {
+          ok: true, ...entitlementsProjection(data, session.account.role),
+        });
       }
       if (path === '/api/payments' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        const byStatus = {};
-        for (const p of state.payments) byStatus[p.status || 'unknown'] = (byStatus[p.status || 'unknown'] || 0) + 1;
+        let data;
+        try {
+          data = readLocalStore(['checkouts', 'entitlements', 'webhookEvents']);
+        } catch { return fail(res, 503, 'payments_store_corrupt'); }
         return json(res, 200, {
-          ok: true, note: emptyNote, payments: state.payments,
-          reconciliation: {
-            total: state.payments.length, byStatus,
-            mismatches: state.payments.filter((p) => p.reconciled === false).length,
-            rule: 'Entitlement only by signed webhook. Reconciliation poller plugs in with the payment vendors at deploy.',
-          },
+          ok: true, ...paymentsProjection(data, session.account.role),
         });
       }
       if (path === '/api/board-runs' && req.method === 'GET') {
@@ -876,11 +1346,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/costs' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, {
-          ok: true,
-          note: 'Spend comes only from the labelled FinOps feed shape. No feed line means unknown, never guessed. Warn at 80 percent of cap, breach at 100 percent.',
-          ...costReport(),
-        });
+        let data;
+        try { data = readLocalStore(['costFeed', 'entitlements']); }
+        catch { return fail(res, 503, 'costs_store_corrupt'); }
+        return json(res, 200, { ok: true, ...costsProjection(data) });
       }
       if (path === '/api/kill-switches' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
@@ -915,15 +1384,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/vendors' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        const costs = Object.fromEntries(costReport().rows.map((r) => [r.vendor, r]));
-        return json(res, 200, {
-          ok: true,
-          vendors: VENDORS.map((v) => ({
-            ...v, health: 'unknown', lastSuccessfulCall: null,
-            capHeadroom: costs[v.name]?.headroom ?? null,
-            costStatus: costs[v.name]?.status ?? 'not_configured',
-          })),
-        });
+        let data;
+        try {
+          data = readLocalStore(['vendorCalls', 'costFeed', 'entitlements']);
+        } catch { return fail(res, 503, 'vendors_store_corrupt'); }
+        return json(res, 200, { ok: true, ...vendorsProjection(data) });
       }
       if (path === '/api/feature-flags' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -1056,21 +1521,24 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'tier') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', seg[2])) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!TIERS.some((t) => t.code === body.tier)) return fail(res, 422, 'unknown_tier');
           const before = user.tier; user.tier = body.tier;
           const entry = audit(session, 'user.tier_change', user.id, reason, { before, after: body.tier });
-          return json(res, 200, { ok: true, user, auditId: entry.id });
+          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'suspend') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', seg[2])) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           user.status = body.suspended ? 'suspended' : 'active';
           const entry = audit(session, 'user.suspend_toggle', user.id, reason, { status: user.status });
-          return json(res, 200, { ok: true, user, auditId: entry.id });
+          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'role') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', seg[2])) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!ROLES.includes(body.role)) return fail(res, 422, 'unknown_role', { roles: ROLES });
           const before = user.role ?? null; user.role = body.role;
@@ -1079,6 +1547,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-cohort') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', seg[2])) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!['founding', 'beta', 'none'].includes(body.cohort)) return fail(res, 422, 'unknown_cohort');
           const before = user.betaCohort ?? null;
@@ -1089,6 +1558,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'founding-badge') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', seg[2])) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (typeof body.granted !== 'boolean') return fail(res, 422, 'granted_must_be_boolean');
           user.foundingBadge = body.granted;
@@ -1097,6 +1567,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-consent') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', seg[2])) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           // One tick box for all consent, ticked by the user, plus a
           // consent version. Anything else records nothing.
@@ -1114,6 +1585,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'entitlements' && seg[2] === 'grant' && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', String(body.userId ?? ''))) return;
           const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
           if (!TIERS.some((t) => t.code === body.tier)) return fail(res, 422, 'unknown_tier');
           if (!Number.isInteger(body.days) || body.days < 1 || body.days > 366) return fail(res, 422, 'days_1_to_366');
@@ -1133,6 +1605,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'extend') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'entitlements', seg[2])) return;
           const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
           if (ent.status === 'revoked') return fail(res, 409, 'entitlement_revoked');
           if (!Number.isInteger(body.days) || body.days < 1 || body.days > 366) return fail(res, 422, 'days_1_to_366');
@@ -1144,6 +1617,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'revoke') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'entitlements', seg[2])) return;
           const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
           ent.status = 'revoked';
           const entry = audit(session, 'entitlement.revoke', ent.id, reason, {});
@@ -1151,6 +1625,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'payments' && seg[2] && seg[3] === 'reconcile') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'payments', seg[2])) return;
           const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
           pay.reconciled = true; pay.reconciledAt = now().toISOString();
           const entry = audit(session, 'payment.reconcile', pay.id, reason, {});
@@ -1158,6 +1633,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'payments' && seg[2] && seg[3] === 'refund') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'payments', seg[2])) return;
           const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
           if (pay.status !== 'paid') return fail(res, 409, 'payment_not_creditable', { status: pay.status });
           // No refunds, credit only, except where law requires a
@@ -1317,6 +1793,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const suspend = rule?.action === 'suspend';
           const session = gate(req, res, { minRole: suspend ? 'admin' : 'operator', stepUp: suspend, mutation: true, reason }); if (!session) return;
           if (!rule) return fail(res, 404, 'unknown_rule');
+          if (fenceReal(res, 'users', String(body.userId ?? ''))) return;
           const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
           if (!Number.isFinite(body.observed) || body.observed < rule.threshold) {
             return fail(res, 422, 'threshold_not_met', { threshold: rule.threshold, unit: rule.unit });
@@ -1361,6 +1838,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'harm' && seg[2] === 'self-exclusions' && !seg[3]) {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          if (fenceReal(res, 'users', String(body.userId ?? ''))) return;
           const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
           const endsAt = new Date(body.endsAt ?? '');
           if (Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= now().getTime()) return fail(res, 422, 'ends_at_must_be_future');
@@ -1390,8 +1868,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'costs' && seg[2] === 'feed' && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           if (!Array.isArray(body.lines)) return fail(res, 422, 'lines_must_be_array');
-          state.costFeed = structuredClone(body.lines);
-          const report = costReport();
+          // One feed, and it is the stored one. Without the shared
+          // store there is nowhere durable to put it, so refuse
+          // instead of keeping a memory copy that dies on restart.
+          if (!supportStorePath) {
+            return fail(res, 409, 'cost_feed_not_joined', {
+              hint: 'Not joined: GOAT_LOCAL_DB is not set for admin, so the cost feed cannot persist. Nothing was stored.',
+            });
+          }
+          let data;
+          try { data = readLocalStore(['costFeed', 'entitlements']); }
+          catch { return fail(res, 503, 'costs_store_corrupt'); }
+          data.costFeed = structuredClone(body.lines);
+          data.costFeedUpdatedAt = now().toISOString();
+          writeSupportStore(data);
+          const report = costsProjection(data);
           const entry = audit(session, 'costs.feed_ingest', 'cost-feed', reason, {
             lines: body.lines.length, invalid: report.invalidFeedLines.length,
             alerts: report.alerts.map((a) => `${a.vendor}:${a.kind}`),

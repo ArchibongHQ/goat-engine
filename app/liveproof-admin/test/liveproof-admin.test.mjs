@@ -1,4 +1,6 @@
 import { test, before, after } from 'node:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { startLiveproofAdmin } from '../server.mjs';
 import {
@@ -52,7 +54,13 @@ const seed = {
 };
 
 before(async () => {
-  app = await startLiveproofAdmin({ seed, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  // Joined to an empty local store: seeded rows stay rehearsal,
+  // and the cost feed post persists to the store.
+  const dir = mkdtempSync(join(process.env.TMPDIR || process.cwd(), 'liveproof-admin-'));
+  const dbPath = join(dir, 'local-db.json');
+  writeFileSync(dbPath, JSON.stringify({ users: [], checkouts: [], entitlements: [] }));
+  app = await startLiveproofAdmin({ seed, now: () => NOW,
+    env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_LOCAL_DB: dbPath } });
   base = app.base;
 });
 after(() => app.close());
@@ -255,7 +263,7 @@ test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async 
   const viewer = await login('viewer');
   const vendors = await call('/liveproof/vendors', { token: viewer });
   assert.ok(vendors.body.vendors.length >= 10);
-  assert.ok(vendors.body.vendors.every((v) => v.health === 'not_configured'
+  assert.ok(vendors.body.vendors.every((v) => v.health === 'unknown'
     && v.lastSuccessfulCall === null && v.capHeadroom === null), 'unknown vendor facts stay null');
   assert.ok(!vendors.text.includes(PASSWORD));
   assert.equal(enrichVendor({ name: 'x', status: 'configured', cap: 100, used: 30 }).capHeadroom, 70);
@@ -298,9 +306,9 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
   }
   // State actually changed, not just reported.
   const ent = await call('/api/entitlements', { token: admin });
-  assert.equal(ent.body.entitlements[0].status, 'revoked');
+  assert.equal(ent.body.seededEntitlements[0].status, 'revoked');
   const payments = await call('/api/payments', { token: admin });
-  assert.equal(payments.body.payments.find((p) => p.id === 'p-reconcile').reconciled, true);
+  assert.equal(payments.body.seededPayments.find((p) => p.id === 'p-reconcile').reconciled, true);
   const support = await call('/api/support', { token: admin });
   assert.equal(support.body.queue.find((s) => s.id === 's1').status, 'draft_approved');
   assert.equal(support.body.queue.find((s) => s.id === 's2').status, 'draft_rejected');
@@ -336,8 +344,9 @@ test('honest empty states and step-up expiry on a fresh empty instance', async (
   try {
     const viewer = await login('viewer', empty.base);
     const overview = await call('/api/overview', { token: viewer, baseUrl: empty.base });
-    assert.equal(overview.body.counts.users, 0);
-    assert.equal(overview.body.counts.payments, 0);
+    // Not joined: real counts are unknown (null), never zero.
+    assert.equal(overview.body.counts.users, null);
+    assert.equal(overview.body.counts.payments, null);
     const operator = await login('operator', empty.base);
     const queue = await call('/liveproof/reconciliation', { token: operator, baseUrl: empty.base });
     assert.equal(queue.body.mismatchCount, 0);
