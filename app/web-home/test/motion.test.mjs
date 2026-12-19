@@ -35,7 +35,11 @@ const checks = [
   ['challenge particles run', !html.includes('function running(){ return false; }')],
   ['ambient orbs', html.includes('ambient-orb')],
   ['script-off reveal visible', html.includes('html.motion-js .reveal')],
-  ['no reduced-motion gate added', !/@media\(prefers-reduced-motion/.test(html)],
+  // Test-change-reason: approved reel plan 19 Dec 2026 requires reduced
+  // motion handling for reel patterns. The hero phone stays animated and
+  // its markup pin above still guards it, so the gate may exist only for
+  // reel layer selectors.
+  ['reduced-motion gate only in reel layer', html.includes('@media(prefers-reduced-motion:reduce){.reel-skeleton') && !html.includes('@media(prefers-reduced-motion:reduce){.phone')],
   // Links.
   ['desktop challenge link', (html.match(/href="#challenge"/g) || []).length >= 11],
   ['desktop rewards link', (html.match(/href="#rewards"/g) || []).length >= 3],
