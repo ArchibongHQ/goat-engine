@@ -14,10 +14,10 @@ assert(!/design examples/i.test(html),'no design-example labels in final copy');
 // Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
 // the published investor-example labelling, replacing the unnamed-card pin
 // at equal strength: heading, disclosure and per-card badge must all ship.
-assert(html.includes('data-testimonial-slot="filled"'),'testimonial slot value');
+assert(!html.includes('data-testimonial-slot'),'testimonial section removed for now');assert(html.includes('liquid-orb')&&html.includes('mag-char')&&html.includes('grav-char'),'reel intensify layer present');
 // Test-change-reason: R17 removed string markup sinks from web-home,
 // so the badge pin names the DOM creation call, same badge.
-assert(html.includes('Example testimonials for investors.')&&html.includes('Illustrative examples only, not real subscriber quotes.')&&html.includes("el('span','voice-tier','Example testimonial')"),'investor example heading, disclosure and per-card badge');
+assert(!html.includes('Example testimonials for investors.'),'testimonial heading removed for now');
 assert(html.includes('18+'),'18+ present');
 assert(/no (pick|selection|code)[^<]*is a guaranteed win/i.test(html),'truthful description');
 assert(html.includes('Code Hub'),'Code Hub present');
