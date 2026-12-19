@@ -49,6 +49,37 @@ class FixtureStreamTest(unittest.TestCase):
         self.assertEqual([r["eventId"] for r in rows],
                          ["sr:match:1001", "sr:match:1002"])
 
+    def test_slim_index_fast_path_skips_source_scan(self):
+        # 19 Dec 2026 T-30 timeout: scanning the 740 MB events file
+        # every tick (twice, with maybe_finalize) ate the tick window
+        # under load. A fresh slim index must serve the rows without
+        # scanning the source: corrupt the source at the same size
+        # with an older mtime and the index rows still come back.
+        path = self._write([_fixture(1), _fixture(2)])
+        fixture_stream.write_slim_index(path)
+        self.addCleanup(os.unlink, path + ".slim.json")
+        size = os.path.getsize(path)
+        with open(path, "r+") as f:
+            f.write("x" * size)
+        old = os.path.getmtime(path + ".slim.json") - 10
+        os.utime(path, (old, old))
+        rows = fixture_stream.load_slim_fixtures(path)
+        self.assertEqual([r["eventId"] for r in rows],
+                         ["sr:match:1001", "sr:match:1002"])
+
+    def test_stale_slim_index_falls_back_to_scan(self):
+        # Source rewritten after the index (newer mtime): the index
+        # must not serve stale rows.
+        path = self._write([_fixture(1)])
+        fixture_stream.write_slim_index(path)
+        self.addCleanup(os.unlink, path + ".slim.json")
+        with open(path, "w") as f:
+            json.dump([_fixture(7)], f)
+        newer = os.path.getmtime(path + ".slim.json") + 10
+        os.utime(path, (newer, newer))
+        rows = fixture_stream.load_slim_fixtures(path)
+        self.assertEqual([r["eventId"] for r in rows], ["sr:match:1007"])
+
     def test_missing_and_corrupt(self):
         self.assertEqual(
             fixture_stream.load_slim_fixtures("/nonexistent/x.json"), [])

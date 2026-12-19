@@ -844,6 +844,25 @@ def main(argv=None):
             state = "blocked" if breaker.is_blocked() else "resumed"
             summary += f" [breaker tripped, {state}, skipped {breaker.skipped}]"
         print(summary)
+        # 19 Dec 2026: write the prices BEFORE the tick record, so a
+        # tick record proves the write landed. The old order recorded
+        # the tick first and a kill in the write/finalize tail left
+        # a tick claiming captures that were not yet on disk.
+        if not args.dry_run and (n_entries or n_absorbed):
+            write_start = time.monotonic()
+            _write_prices_doc(out_path, doc)
+            print(f"snapshot driver: write took "
+                  f"{time.monotonic() - write_start:.1f}s "
+                  f"(fetch budget was {co_mod.TICK_DEADLINE_S:.0f}s)")
+            print(f"-> {out_path}")
+            # H3: the final doc now holds everything the checkpoint
+            # held; the checkpoint is stale -- delete it.
+            checkpoint_path = out_path + ".checkpoint"
+            if os.path.exists(checkpoint_path):
+                try:
+                    os.remove(checkpoint_path)
+                except OSError:
+                    pass
         if not args.dry_run:
             # D-14: every tick records its coverage -- a tick that
             # captured nothing still records its misses, so a missing
@@ -854,34 +873,12 @@ def main(argv=None):
                 "window_max": args.window_max,
                 **tick_summary,
             })
-        if args.dry_run or (not n_entries and not n_absorbed):
-            # H3: no final write -- the checkpoint (if any) stays in
-            # place so the next tick absorbs it. F1: a tick that
-            # absorbed entries but captured 0 new ones DOES write
-            # (n_absorbed > 0), so the absorbed entries are not lost
-            # with the checkpoint file.
-            if not args.dry_run:
+            # maybe_finalize reloads the fixture lists; skip it when
+            # the tick is already old and let the next tick finalize.
+            # The summary is end-of-day bookkeeping, never worth
+            # pushing a tick into the worker cap.
+            if time.monotonic() - tick_start < 210:
                 sweep_summary.maybe_finalize(args.run_dir, now=now)
-            return 0
-        write_start = time.monotonic()
-        _write_prices_doc(out_path, doc)
-        print(f"snapshot driver: write took "
-              f"{time.monotonic() - write_start:.1f}s "
-              f"(fetch budget was {co_mod.TICK_DEADLINE_S:.0f}s)")
-        print(f"-> {out_path}")
-        # H3: the final doc now holds everything the checkpoint held;
-        # the checkpoint is stale -- delete it.
-        checkpoint_path = out_path + ".checkpoint"
-        if os.path.exists(checkpoint_path):
-            try:
-                os.remove(checkpoint_path)
-            except OSError:
-                pass
-        if not args.dry_run:
-            # D-14: once the day's kickoffs have all passed, the
-            # per-run summary is finalized with an explicit missing
-            # count (zero is a real number).
-            sweep_summary.maybe_finalize(args.run_dir, now=now)
         return 0
     finally:
         try:

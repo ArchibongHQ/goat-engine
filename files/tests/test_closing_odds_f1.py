@@ -521,10 +521,14 @@ class TestDriverOrdering(unittest.TestCase):
 
 
 class TestTickDeadlinePin(unittest.TestCase):
-    """The 240s tick deadline (300s window minus ~60s for write+exit)."""
+    """The 180s tick deadline. The cron window is 300s, but the
+    worker exec cap observed 19 Dec 2026 is 265s and load/write/
+    finalize sit outside the fetch deadline, so 240s left too
+    little headroom and the tick was killed after its tick record
+    but before the prices write was proven."""
 
-    def test_tick_deadline_is_240_seconds(self):
-        self.assertEqual(co.TICK_DEADLINE_S, 240.0)
+    def test_tick_deadline_is_180_seconds(self):
+        self.assertEqual(co.TICK_DEADLINE_S, 180.0)
 
 
 class TestAdversarialFixes(unittest.TestCase):
