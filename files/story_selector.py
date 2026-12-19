@@ -132,6 +132,63 @@ except ImportError:  # pragma: no cover - register lands with this file
 import xg_provenance
 import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
 
+# One-engine sibling, loaded by explicit path only. A plain
+# "from one_engine import ..." can resolve to another tree's copy
+# when a shared process has a foreign files dir on sys.path, and
+# registering this module under its plain name would let a foreign
+# one_engine be kept by setdefault. Both modules therefore register
+# only under a path-derived alias, and a cached module is reused
+# only when its __file__ is the exact sibling file.
+import hashlib as _hashlib
+
+
+def _path_alias(stem, path):
+    digest = _hashlib.sha1(
+        os.path.realpath(path).encode("utf-8")).hexdigest()[:12]
+    return "%s__%s" % (stem, digest)
+
+
+def _register_self_alias():
+    alias = _path_alias("story_selector", __file__)
+    existing = sys.modules.get(alias)
+    if existing is None or os.path.realpath(
+            getattr(existing, "__file__", "")) != os.path.realpath(
+            __file__):
+        sys.modules[alias] = sys.modules[__name__]
+
+
+_register_self_alias()
+
+_ONE_ENGINE = None
+
+
+def _one_engine():
+    global _ONE_ENGINE
+    if _ONE_ENGINE is not None:
+        return _ONE_ENGINE
+    here = os.path.realpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "one_engine.py"))
+    for name in (_path_alias("one_engine", here), "one_engine"):
+        mod = sys.modules.get(name)
+        if mod is not None and os.path.realpath(
+                getattr(mod, "__file__", "")) == here:
+            _ONE_ENGINE = mod
+            return mod
+    import importlib.util
+    alias = _path_alias("one_engine", here)
+    spec = importlib.util.spec_from_file_location(alias, here)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[alias] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        if sys.modules.get(alias) is mod:
+            del sys.modules[alias]
+        raise
+    _ONE_ENGINE = mod
+    return mod
+
+
 # --- Phase 1 Slice C (D4/D17/D18/D19, 3 Dec 2026) -------------------------
 # New modules land alongside this file; the import is guarded so the
 # selector still runs standalone where they are absent (the adjustments
@@ -2870,7 +2927,7 @@ def leg_probabilities(p_win, p_push, odds, p_fair, story=None):
     final_p = BLEND_W * p_stats + (1.0 - BLEND_W) * p_fair
     delta_p = p_stats - p_fair
     ev = odds * p_win + p_push - 1.0
-    from one_engine import blend_arms as _blend_arms
+    _blend_arms = _one_engine().blend_arms
     return {
         "blend_arms": _blend_arms(clip(p_stats, 0.0, 1.0), p_fair),
         "p_stats": clip(p_stats, 0.0, 1.0),
@@ -6102,7 +6159,7 @@ def write_story_verdicts(path, verdicts, run_date=None, mode="shadow",
     """Write story_verdicts.json into a run folder. ``summary`` is the
     board runner's summary when given (it carries run-level provenance
     such as the packet-adapter flags); otherwise it is recomputed here."""
-    from one_engine import board_record
+    board_record = _one_engine().board_record
     verdicts = [board_record(v) for v in verdicts or []]
     doc = {"generated_at": datetime.now(timezone.utc).isoformat(),
            "selector_version": SELECTOR_VERSION, "mode": mode,
@@ -7462,7 +7519,7 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
         else:
             added.append(v)
             main_ids.add(v["eventId"])
-    from one_engine import board_record
+    board_record = _one_engine().board_record
     merged = [board_record(v) for v in list(main_verdicts) + added]
     date_tag = run_date or main_doc.get("run_date") or "undated"
     out = out_dir or os.path.dirname(os.path.abspath(main_path))
@@ -7604,7 +7661,7 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
             "explicit mode %r invalid -- fail-closed to shadow" % (mode,)]
     else:
         problems = []
-    from one_engine import analyse_fixture
+    analyse_fixture = _one_engine().analyse_fixture
     verdicts, picks = [], []
     for event in events or []:
         eid = event.get("eventId")
@@ -7669,7 +7726,7 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
-    from one_engine import analyse_fixture
+    analyse_fixture = _one_engine().analyse_fixture
     verdicts = []
     for event in events:
         eid = event.get("eventId")

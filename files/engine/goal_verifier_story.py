@@ -43,6 +43,7 @@ raw normalised (market, specifier, outcome) triple and are flagged
 "unmapped_market" by the caller.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -76,16 +77,26 @@ def _load_one_engine():
     if _ONE_ENGINE is not None:
         return _ONE_ENGINE
     here_file = os.path.realpath(os.path.join(HERE, "one_engine.py"))
-    mod = sys.modules.get("one_engine")
-    if mod is not None and os.path.realpath(
-            getattr(mod, "__file__", "")) == here_file:
-        _ONE_ENGINE = mod
-        return mod
-    spec = importlib.util.spec_from_file_location(
-        "goal_verifier_one_engine", here_file)
+    # Path-derived alias only, never the plain name: a plain-name
+    # setdefault would keep a wrong-tree one_engine for every later
+    # plain import in this process. Reuse only on exact file match.
+    alias = "one_engine__%s" % hashlib.sha1(
+        here_file.encode("utf-8")).hexdigest()[:12]
+    for name in (alias, "one_engine"):
+        mod = sys.modules.get(name)
+        if mod is not None and os.path.realpath(
+                getattr(mod, "__file__", "")) == here_file:
+            _ONE_ENGINE = mod
+            return mod
+    spec = importlib.util.spec_from_file_location(alias, here_file)
     mod = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("one_engine", mod)
-    spec.loader.exec_module(mod)
+    sys.modules[alias] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        if sys.modules.get(alias) is mod:
+            del sys.modules[alias]
+        raise
     _ONE_ENGINE = mod
     return mod
 

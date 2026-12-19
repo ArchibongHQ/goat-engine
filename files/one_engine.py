@@ -8,8 +8,11 @@ central estimate, never Under or GG-No pivot recorded there). This
 module is the one coherent surface over it:
 
   central estimate -> story scores -> arbitration -> line by
-  distance from central -> blend arms -> one published score ->
-  slip ranking inside eligibility only.
+  distance from central -> blend arms -> one published score.
+  Ranking by that score inside slip eligibility is built
+  (rank_slip_eligible) but is not live in slip building yet; the
+  exact C merge step that wires it is named in
+  docs/one-engine-model-inventory.md.
 
 It adds what was missing, and nothing else:
 
@@ -25,6 +28,7 @@ It adds what was missing, and nothing else:
 
 Free data only. No booking, no stakes, codes load only elsewhere.
 """
+import hashlib
 import math
 import os
 import sys
@@ -72,6 +76,30 @@ LAYERS = [
      "weight": None, "weight_source": "arbitration lead 0.10"},
 ]
 
+def _alias_name(stem, path):
+    """Registry name tied to one exact file, never the plain name.
+
+    Plain names (one_engine, story_selector) can already hold another
+    tree's module in a shared process. Registering or trusting them
+    mixes trees silently, so both modules register only under a
+    path-derived alias and loaders reuse a module only when its
+    __file__ is the sibling file they asked for."""
+    digest = hashlib.sha1(
+        os.path.realpath(path).encode("utf-8")).hexdigest()[:12]
+    return "%s__%s" % (stem, digest)
+
+
+def _register_self_alias():
+    alias = _alias_name("one_engine", __file__)
+    existing = sys.modules.get(alias)
+    if existing is None or os.path.realpath(
+            getattr(existing, "__file__", "")) != os.path.realpath(
+            __file__):
+        sys.modules[alias] = sys.modules[__name__]
+
+
+_register_self_alias()
+
 _SS = None
 
 
@@ -83,20 +111,23 @@ def _ss():
         return _SS
     here = os.path.realpath(os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "story_selector.py"))
-    mod = sys.modules.get("story_selector")
-    if mod is not None and os.path.realpath(
-            getattr(mod, "__file__", "")) == here:
-        _SS = mod
-        return mod
+    for name in (_alias_name("story_selector", here), "story_selector"):
+        mod = sys.modules.get(name)
+        if mod is not None and os.path.realpath(
+                getattr(mod, "__file__", "")) == here:
+            _SS = mod
+            return mod
     import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "one_engine_story_selector", here)
+    alias = _alias_name("story_selector", here)
+    spec = importlib.util.spec_from_file_location(alias, here)
     mod = importlib.util.module_from_spec(spec)
-    # Register under the plain name too: story_selector imports
-    # one_engine back (blend arms, board record), and one_engine
-    # must resolve to this module, not a second copy.
-    sys.modules.setdefault("story_selector", mod)
-    spec.loader.exec_module(mod)
+    sys.modules[alias] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        if sys.modules.get(alias) is mod:
+            del sys.modules[alias]
+        raise
     _SS = mod
     return mod
 
@@ -128,7 +159,20 @@ def blend_arms(p_stats, p_fair):
 def coverage_vector(feats, odds_age_hours=None):
     """Coverage and missingness for card use. Present means the input
     was in the packet; missing is recorded, never filled."""
-    feats = feats or {}
+    # No feature packet at all (early record merged from an older
+    # folder) is missing coverage, not thin coverage: thin is a
+    # measured low tier, missing means nobody measured it here.
+    if feats is None:
+        present = {name: False for name, _key in _COVERAGE_KEYS}
+        present.update({"venue": False, "h2h": False, "weather": False,
+                        "news": False, "availability": False})
+        return {"present": present, "missing": sorted(present),
+                "tier": "missing", "feats_present": False,
+                "odds_age_hours": odds_age_hours,
+                "present_count": 0, "total": len(present)}
+    # Present rule: a truthy flag or value counts present.
+    # Availability is the one exception: the key being present at
+    # all (even an empty injuries list) means it was checked.
     present = {name: bool(feats.get(key)) for name, key in _COVERAGE_KEYS}
     present["venue"] = (feats.get("venue_n") or 0) >= 5
     present["h2h"] = bool(feats.get("h2h"))
@@ -142,6 +186,7 @@ def coverage_vector(feats, odds_age_hours=None):
     tier = "full" if core_present == len(core) else (
         "partial" if core_present >= 2 else "thin")
     return {"present": present, "missing": missing, "tier": tier,
+            "feats_present": True,
             "odds_age_hours": odds_age_hours,
             "present_count": sum(present.values()),
             "total": len(present)}
@@ -159,8 +204,10 @@ def published_score(leg, story_strength=0.0, coverage_tier="thin",
     chance = 40.0 * _clip(leg.get("final_p") or 0.0)
     ev = 25.0 * _clip(((leg.get("ev") or 0.0) + 0.10) / 0.30)
     story = 20.0 * _clip(story_strength or 0.0)
-    coverage = {"full": 10.0, "partial": 6.0, "thin": 2.0}.get(
-        coverage_tier, 2.0)
+    # Missing coverage scores a neutral midpoint, not the thin
+    # value: unmeasured must not read as measured-low in ranking.
+    coverage = {"full": 10.0, "partial": 6.0, "thin": 2.0,
+                "missing": 5.0}.get(coverage_tier, 5.0)
     if odds_age_hours is None:
         freshness = 2.5
     else:
@@ -175,10 +222,37 @@ def published_score(leg, story_strength=0.0, coverage_tier="thin",
             "role": "rank inside slip eligibility only"}
 
 
+def _gate_eligibility(record):
+    """Gate truth for one record: the top-level flag the later gates
+    set wins over the stamp; unknown (None) is not eligible."""
+    top = (record or {}).get("slip_eligible")
+    if isinstance(top, bool):
+        return top
+    nested = ((record or {}).get("one_engine") or {}).get(
+        "slip_eligible")
+    return nested if isinstance(nested, bool) else None
+
+
+def set_slip_eligible(record, value, basis="gate"):
+    """Record a gate decision on both the record and its stamp, so
+    the nested chain never disagrees with the gate that decided."""
+    record["slip_eligible"] = bool(value)
+    block = record.get("one_engine")
+    if isinstance(block, dict):
+        block["slip_eligible"] = bool(value)
+        block["slip_eligible_state"] = "gate_set"
+        block["slip_eligible_basis"] = basis
+    return record
+
+
 def rank_slip_eligible(records):
     """Rank by the one published score, inside slip eligibility only.
-    A gate-failed record never enters, whatever its score."""
-    eligible = [r for r in records or [] if r.get("slip_eligible")]
+    A gate-failed or not-yet-gated record never enters, whatever its
+    score. Built and tested here; not yet called by live slip
+    building. The C merge step in the inventory doc wires the call
+    after the board gates have set eligibility."""
+    eligible = [r for r in records or []
+                if _gate_eligibility(r) is True]
     return sorted(
         eligible,
         key=lambda r: -((r.get("published_score") or {}).get("score")
@@ -218,7 +292,7 @@ def fit_blend_weight(scored_rows, min_n=300):
                 brier(BLEND_ARMS[LOGGED_BLEND_ARM]), 6)}
 
 
-def stamp_one_engine(verdict, feats=None, slip_eligible=False,
+def stamp_one_engine(verdict, feats=None, slip_eligible=None,
                      odds_age_hours=None):
     """Stamp the one-engine record on a verdict, in place.
 
@@ -242,17 +316,46 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=False,
     blend = None
     if sel.get("p_stats") is not None and sel.get("p_fair") is not None:
         blend = blend_arms(sel["p_stats"], sel["p_fair"])
+    # Eligibility is gate truth, not a stamp-time guess. A known
+    # failure (no bet, or the selection itself ineligible) stamps
+    # False. Anything else is unknown (None) until the later board
+    # and pricing gates decide; they update it through
+    # set_slip_eligible or the top-level flag rank reads first.
+    # An explicit bool from a caller who ran the gates stands, and
+    # a gate value already on the verdict is never overwritten.
+    existing = verdict.get("slip_eligible")
+    if isinstance(existing, bool):
+        slip_eligible, elig_state = existing, "gate_set"
+    elif isinstance(slip_eligible, bool):
+        elig_state = "gate_set"
+    elif verdict.get("no_bet") or sel.get("eligible") is False:
+        slip_eligible, elig_state = False, "known_ineligible"
+    else:
+        slip_eligible, elig_state = None, "unknown_until_gates"
     line = sel.get("line")
     mu_total = central.get("mu_total")
-    distance = None
-    if isinstance(line, (int, float)) and isinstance(mu_total,
-                                                     (int, float)):
+    # Distance from the central total only means something for a
+    # full-match goal-total line. An Asian Handicap or corners line
+    # against expected total goals is a nonsense number, so those
+    # record not applicable instead of a figure.
+    market = str(sel.get("market") or "")
+    goal_total = market == "Over/Under" or (
+        "over/under" in market.lower()
+        and not any(t in market.lower() for t in
+                    ("half", "team", "corner", "card", "&")))
+    distance, distance_basis = None, "not_applicable"
+    if goal_total and isinstance(line, (int, float)) and isinstance(
+            mu_total, (int, float)):
         distance = round(abs(mu_total - line), 4)
+        distance_basis = "mu_total"
     pivot = {"pivoted": bool(verdict.get("pivoted"))}
     if pivot["pivoted"]:
-        pivot["from"] = verdict.get("pivot_from")
+        record = verdict.get("pivot_record") or {}
+        pivot["from"] = (record.get("original_market")
+                         or record.get("original_story"))
         pivot["to"] = ("%s %s" % (sel.get("market"), sel.get("outcome"))
                        ).strip()
+        pivot["record"] = record or None
     verdict["one_engine"] = {
         "version": ONE_ENGINE_VERSION,
         "central": central or None,
@@ -260,6 +363,7 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=False,
         "story_scores": scores,
         "arbitration_order": verdict.get("arbitration_order"),
         "line_distance_from_central": distance,
+        "line_distance_basis": distance_basis,
         "pivot": pivot,
         "blend": blend,
         "coverage": coverage,
@@ -268,10 +372,11 @@ def stamp_one_engine(verdict, feats=None, slip_eligible=False,
             sel, story_strength=story_strength,
             coverage_tier=coverage["tier"],
             odds_age_hours=odds_age_hours),
-        "slip_eligible": bool(slip_eligible),
+        "slip_eligible": slip_eligible,
+        "slip_eligible_state": elig_state,
     }
     verdict["published_score"] = verdict["one_engine"]["published_score"]
-    verdict["slip_eligible"] = bool(slip_eligible)
+    verdict["slip_eligible"] = slip_eligible
     return verdict
 
 
@@ -289,10 +394,8 @@ def analyse_fixture(event, fd_row=None, last5=None, enrichment=None,
     verdict = _ss().select_fixture(event, fd_row=fd_row, last5=last5,
                                  enrichment=enrichment, **kwargs)
     feats = _ss().build_features(event, fd_row, last5, enrichment)
-    if slip_eligible is None:
-        sel = verdict.get("selection") or {}
-        slip_eligible = bool(not verdict.get("no_bet")
-                             and sel.get("eligible", True))
+    # No default True: without a gate decision the stamp records
+    # unknown, and the later gates set the real value.
     return stamp_one_engine(verdict, feats=feats,
                             slip_eligible=slip_eligible,
                             odds_age_hours=odds_age_hours)
@@ -317,6 +420,9 @@ _HANDOFF_KEYS = (
     "arbitration_score", "data_citations", "elo_w", "elo_w_basis",
     "previews_found", "preview_status", "preview_note",
     "livescore_form_present",
+    # Emitted by emit_story_verdict; a handoff-only record must not
+    # lose them in promotion.
+    "story", "eventId", "odds_check",
 )
 
 
@@ -341,12 +447,20 @@ def board_record(verdict):
         if rec.get("runner_up") is None and handoff.get("runner_up"):
             rec["runner_up"] = handoff["runner_up"]
     if not isinstance(rec.get("one_engine"), dict):
-        sel = rec.get("selection") or {}
+        # No feats at merge time: coverage stamps missing, not thin,
+        # and eligibility stays unknown unless a gate already set it.
         eligible = rec.get("slip_eligible")
-        if eligible is None:
-            eligible = bool(not rec.get("no_bet")
-                            and sel.get("eligible", True))
-        stamp_one_engine(rec, slip_eligible=bool(eligible))
+        stamp_one_engine(
+            rec, slip_eligible=eligible
+            if isinstance(eligible, bool) else None)
+    elif isinstance(rec.get("slip_eligible"), bool) and (
+            rec["one_engine"].get("slip_eligible")
+            is not rec["slip_eligible"]):
+        # A later gate set the top-level flag after stamping; sync
+        # the nested chain to that gate truth. Already in sync
+        # stays untouched, so board_record is idempotent.
+        set_slip_eligible(rec, rec["slip_eligible"],
+                          basis="gate_top_level")
     return rec
 
 
@@ -378,6 +492,8 @@ def get_pick(event_id, fixture_data, **kwargs):
                 % (type(exc).__name__, exc),
                 "story": None, "story_market": None, "line": None,
                 "final_p": None, "mode": "shadow", "fallback": False,
+                "one_engine": None, "published_score": None,
+                "slip_eligible": False,
                 "no_bet": True, "no_bet_reason_code": "data_void"}
 
 
