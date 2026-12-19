@@ -977,7 +977,8 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 deadline=None, on_event_rows=None, breaker=None,
                 fixtures=None, attempted_out=None,
                 pace_seconds=0.0, sleep=None, booking_check=None,
-                deferred_out=None, failures_out=None):
+                deferred_out=None, failures_out=None,
+                captured_ids=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
 
     fixtures (D-14): when given, the due universe is the fixture
@@ -1071,8 +1072,16 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
     def _shipped(picks):
         return any(isinstance(v, dict) and v.get("verdict") == "SELECTION"
                    for v, _ko, _mins in picks)
+    # 19 Dec 2026: a first capture outranks refreshing an existing
+    # close. The 13:16 WAT tick had 36 due, hit the deadline after
+    # 21 attempts and left 13 never attempted, while later ticks
+    # spent their budget re-fetching events already captured. The
+    # refresh still runs, after every uncaptured event, so the
+    # close stays the latest pre-kickoff price when time allows.
+    _captured = captured_ids or set()
     ordered = sorted(by_event.items(),
-                     key=lambda kv: (0 if _shipped(kv[1]) else 1,
+                     key=lambda kv: (1 if kv[0] in _captured else 0,
+                                     0 if _shipped(kv[1]) else 1,
                                      kv[1][0][2], kv[0]))
     if failures_out is None:
         failures_out = {}
@@ -1533,7 +1542,8 @@ def _main_locked(argv=None):
                                attempted_out=attempted, **pace_kw,
                                booking_check=lambda: booking_active(args.run_dir),
                                deferred_out=deferred_booking,
-                               failures_out=failures)
+                               failures_out=failures,
+                               captured_ids={k[0] for k in seen})
             display_rows = [r for r in rows if _row_key(r) not in seen]
         else:
             rows = capture_due(verdicts, now, window_min=args.window_min,
@@ -1543,6 +1553,7 @@ def _main_locked(argv=None):
                                booking_check=lambda: booking_active(args.run_dir),
                                deferred_out=deferred_booking,
                                failures_out=failures,
+                               captured_ids={k[0] for k in seen},
                                on_event_rows=_append_event_rows)
             # Safety net: the callback above is what makes the write
             # incremental (kill-safe), but the returned rows are still
