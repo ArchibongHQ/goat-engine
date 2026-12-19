@@ -30,6 +30,7 @@ class TestD30AppendOnlyLedger(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ledger = os.path.join(self.tmp.name, "ledger.json")
+        dl.init_ledger(self.ledger)
         self.chat = "1115144531"
         self.date = "2026-12-10"
 

@@ -13,6 +13,7 @@ class T(unittest.TestCase):
         self.tmp=tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.path=os.path.join(self.tmp,"ledger.json")
+        dl.init_ledger(self.path)
     def test_record_requires_evidence_and_prefix(self):
         with self.assertRaises(ValueError):
             dl.record_channel_delivery(self.path,"2026-12-11",WA,"whatsapp_board","")

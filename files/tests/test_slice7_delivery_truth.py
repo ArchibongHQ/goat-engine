@@ -126,7 +126,8 @@ class ImmediateRecordingTest(unittest.TestCase):
                 "--ledger", path, "record-delivery",
                 "--run-date", DATE, "--channel", "whatsapp:1",
                 "--artifact", "whatsapp_board",
-                "--evidence", "job fired", "--source-file", src])
+                "--evidence", "job fired", "--source-file", src,
+                "--init"])
             self.assertEqual(rc, 0)
             doc = json.load(open(path))
             only = next(iter(doc["entries"].values()))

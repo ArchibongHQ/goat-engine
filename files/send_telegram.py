@@ -836,8 +836,11 @@ def cmd_send_text(args):
     # needed for the read-back resolve) and classifies AMBIGUOUS when
     # any chunk is missing its id. The exit code agrees with the ledger
     # (E4 patch 01 / ruling 8: AMBIGUOUS exits 1, never 0).
-    status = dl.record_result(args.ledger, key, ok=True, message_id=message_ids,
-                              content=proof)
+    status = dl.record_result(
+        args.ledger, key, ok=True, message_id=message_ids,
+        content=proof,
+        run_dir=getattr(args, "run_dir", None) or os.path.dirname(
+            os.path.abspath(args.file)))
     if status == dl.AMBIGUOUS:
         print("ERROR: Telegram answered ok but returned no usable "
               "message_id; delivery is AMBIGUOUS, not SENT. Verify via "
@@ -924,8 +927,11 @@ def cmd_send_document(args):
                          content=proof)
         raise
     message_id = _result_message_id(result)
-    status = dl.record_result(args.ledger, key, ok=True,
-                              message_id=message_id, content=proof)
+    status = dl.record_result(
+        args.ledger, key, ok=True, message_id=message_id,
+        content=proof,
+        run_dir=getattr(args, "run_dir", None) or os.path.dirname(
+            os.path.abspath(args.file)))
     print("sent document %s (%d bytes) as message_id %s"
           % (os.path.basename(args.file), size, message_id))
     if status == dl.AMBIGUOUS:

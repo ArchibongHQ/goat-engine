@@ -56,6 +56,14 @@ def _repo_bcm():
     return m
 
 
+def _init_ledger(path):
+    """Explicitly start the test ledger (19 Dec 2026: a missing
+    ledger is refused, never read as empty). Seeded as a file so
+    this live-importing test also passes before live-sync."""
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "entries": {}, "notices": []}, f)
+
+
 def _passing_checklist(tmp):
     # Hard gate: board delivery needs a passing checklist beside
     # the file, validator_exit 0 recorded, or exit 3 WITHHELD.
@@ -103,6 +111,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 1)
                 # One bounded retry: a transient 404 is retried once
@@ -131,6 +140,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 1)
                 entries = dl.load_ledger(ledger)
@@ -155,6 +165,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 1)
                 self.assertEqual(len(calls), 1,
@@ -186,6 +197,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 0)
                 self.assertEqual(len(calls), 2)
@@ -207,6 +219,7 @@ class TestFakeTokenDryRun(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 1)
                 entries = dl.load_ledger(ledger)
@@ -238,6 +251,7 @@ class TestMessageIdZero(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 code = st.main(_send_text_args(tmp, ledger))
                 self.assertEqual(code, 1,
                                  "an unproven delivery must not exit 0")
@@ -256,6 +270,7 @@ class TestMessageIdZero(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger = os.path.join(tmp, "ledger.json")
+                _init_ledger(ledger)
                 _passing_checklist(tmp)
                 doc = os.path.join(tmp, "report.html")
                 with open(doc, "w", encoding="utf-8") as f:

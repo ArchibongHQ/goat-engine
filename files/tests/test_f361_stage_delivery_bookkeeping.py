@@ -205,7 +205,8 @@ class TestMainPresentationCli(unittest.TestCase):
                 "--run-date", DATE, "--chat-id", "mainchat",
                 "--run-dir", root,
                 "--evidence", "presented in main chat; reconciled "
-                              "2026-12-14T07:55+01:00 from package"])
+                              "2026-12-14T07:55+01:00 from package",
+                "--init"])
             self.assertEqual(rc, 0)
             report = delivery_ledger.delivery_completeness(
                 ledger, DATE, expected_channel_kinds=["main"])

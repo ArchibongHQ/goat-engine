@@ -22,6 +22,7 @@ class TestNoticeDedup(unittest.TestCase):
         # withheld event, the rest distinct dates/events.
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             dup = 0
             for _ in range(1245):
                 n = dl.record_notice(
@@ -43,6 +44,7 @@ class TestNoticeDedup(unittest.TestCase):
     def test_business_id_is_date_channel_artifact_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             page = os.path.join(tmp, "withheld.html")
             with open(page, "w") as f:
                 f.write("<html>withheld</html>")
@@ -71,6 +73,7 @@ class TestNoticeDedup(unittest.TestCase):
     def test_legacy_duplicates_counted_not_rewritten(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             legacy = {"run_date": "2026-12-02", "artifact": "withheld.html",
                       "chat_id": "chat", "kind": "notice",
                       "recorded_at_utc": "2026-12-01T18:51:02+00:00",
@@ -91,6 +94,7 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
     def test_record_intent_derives_label_from_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             page = os.path.join(tmp, "all_fixtures.html")
             with open(page, "w") as f:
                 f.write("fixtures")
@@ -111,6 +115,7 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
     def test_ambiguous_escalation_append_only_never_resend(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = self._ambiguous(ledger)
             with self.assertRaises(ValueError):
                 dl.escalate_ambiguous(ledger, key, "")
@@ -130,6 +135,7 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
     def test_integrity_fails_without_written_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = dl.record_intent(ledger, "2026-12-08", "codes_text",
                                    "123")
             # Force AMBIGUOUS with no reason anywhere (legacy shape).
@@ -146,6 +152,7 @@ class TestArtifactLabelAndIntegrity(unittest.TestCase):
     def test_correction_append_only_keeps_label(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = dl.record_intent(ledger, "2026-12-07", "report.html",
                                    "123")
             dl.record_result(ledger, key, ok=True, message_id=15)

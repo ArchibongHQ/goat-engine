@@ -67,6 +67,7 @@ class TestSendDocumentArtifact(unittest.TestCase):
     def test_withheld_page_keys_withheld_not_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             self.assertEqual(self._send(tmp, ledger, "withheld.html"), 0)
             entries = dl.load_ledger(ledger)["entries"]
             self.assertIn(dl.make_key("2026-12-10", "withheld.html", "123"),
@@ -82,6 +83,7 @@ class TestSendDocumentArtifact(unittest.TestCase):
         # the main board's report.html must still send without override.
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             self.assertEqual(self._send(tmp, ledger, "withheld.html"), 0)
             self.assertEqual(self._send(tmp, ledger, "report.html"), 0)
             self.assertEqual(len(self.calls), 2)
@@ -93,6 +95,7 @@ class TestSendDocumentArtifact(unittest.TestCase):
     def test_same_document_twice_still_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             self.assertEqual(self._send(tmp, ledger, "report.html"), 0)
             self.assertEqual(self._send(tmp, ledger, "report.html"), 1)
             self.assertEqual(len(self.calls), 1,
