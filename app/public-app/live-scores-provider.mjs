@@ -24,8 +24,9 @@
 import { execFile } from 'node:child_process';
 import { normalizeAiSearchScores } from './product.mjs';
 import { stripPersonalData } from './vendors.mjs';
+import { resolveGeminiLiveScoresModel }
+  from '../llm-adapters/src/gemini-models.js';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const MAX_FIXTURES = 50;
 
 function runHelper(helperPath, args, timeoutMs) {
@@ -80,7 +81,8 @@ export function createLiveScoreProvider({ env = process.env,
   fetchImpl = globalThis.fetch, now = () => Date.now(),
   runHelperImpl = runHelper } = {}) {
   if (!env.GEMINI_HELPER_PATH && !env.GEMINI_API_KEY) return null;
-  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  // Live scores keep Flash-Lite. GEMINI_CHAT_MODEL never moves this.
+  const model = resolveGeminiLiveScoresModel(env);
 
   const finish = (text, sources) => {
     // No grounding proof, no scores. This is the anti-invention gate.

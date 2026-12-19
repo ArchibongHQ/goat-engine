@@ -322,8 +322,11 @@ Each plugs into the routes already wired and tested here.
 
 Adapters for Clerk, Neon SQL-over-HTTP, Paystack initialize and verify,
 Bachs checkout, Resend, Upstash rate limits, Sentry, R2, Umami, and
-Gemini primary with DeepSeek fallback (personal data stripped before
-fallback). Configured mode calls the vendor API; unconfigured mode is a
+Gemini Helium default for user chat at medium thinking, Flash-Lite
+labelled fallback only on 429, 503 or timeout, DeepSeek last
+(personal data stripped before that fallback). The chat receipt
+names the actual model, thinking level, token usage and estimated
+cost. Live scores keep Flash-Lite on their own env slot. Configured mode calls the vendor API; unconfigured mode is a
 local placeholder with no network call. Tests inject a mock fetch, so
 no test touches a vendor. Welcome email sends on register and chat
 calls the AI adapter only after billing and tier-delay gates pass;
