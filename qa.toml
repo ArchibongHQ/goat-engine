@@ -54,6 +54,7 @@ paths = [
   "docs/qa-writing-scope-plan.md",
   "docs/qa-gates-slice-c.md",
   "docs/delivery-truth-slice7.md",
+  "docs/release-gates-2026-12-19.md",
   "app/admin-ui/README.md",
   "app/apps/admin/README.md",
   "app/apps/bot/README.md",
