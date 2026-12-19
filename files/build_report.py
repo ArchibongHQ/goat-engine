@@ -2848,7 +2848,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
     if v["eventId"] == ARNETT_ID:
         flags.append("<span class='badge flag'>Kicked off before delivery — record only, not in any slip</span>")
     if SRL_MARKER in (v.get("home") or "") or SRL_MARKER in (v.get("away") or ""):
-        flags.append("<span class='badge bad'>Simulated fixture (SRL) — no bet</span>")
+        flags.append("<span class='badge bad'>Simulated fixture (SRL): no bet</span>")
     if v["verdict"] == "SELECTION" and _is_thin(v):
         flags.append("<span class='badge flag'>thin data: speculative, "
                      "not suitable for slips</span>")
