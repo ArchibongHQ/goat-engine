@@ -59,7 +59,7 @@ const checks = [
   // the published investor-example labelling, same 8 example cards.
   // Test-change-reason: R17 removed string markup sinks from web-home,
   // so the badge pin names the DOM creation call, same badge.
-  ['example testimonials eight labelled', (html.match(/","(Adaeze O\.|Tunde B\.|Chiamaka N\.|Funmi A\.|Emeka I\.|Halima S\.|Segun O\.|Ibrahim M\.)","/g) || []).length === 8 && html.includes('Pause testimonials') && html.includes("el('span','voice-tier','Example testimonial')")],
+  ['testimonials removed for now', !html.includes('id="voicesRow"') && !html.includes('Example testimonials')],
   ['dynamic statement type', html.includes('clamp(52px,8.2vw,118px)')],
   ['frosted hero stats', html.includes('backdrop-filter:blur(16px)')],
   ['segment tabs motion', html.includes('.seg .thumb{transition:transform')],
