@@ -363,7 +363,7 @@ class TestSwap(unittest.TestCase):
                 self.assertEqual(rep["counts"]["story_first_binds"], 1)
                 self.assertIn("story selector assigns",
                               v["decision_reason"])
-                self.assertIn("Analysis pick: Over/Under Over 2.5",
+                self.assertIn("Assigned market: Over/Under Over 2.5",
                               v["rationale"])
                 self.assertIn("Story selector assigns this market",
                               v["rationale"])

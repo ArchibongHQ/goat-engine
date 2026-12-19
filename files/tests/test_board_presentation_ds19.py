@@ -303,7 +303,17 @@ def test_board_slip_table_prints_approved_labels():
 
 
 def test_telegram_booking_keys_use_approved_names():
-    import build_telegram_codes_message as bcm
+    # Load the repo copy by path: test_e4_telegram imports the live
+    # copy at collection and caches it in sys.modules, so a plain
+    # import here would assert against live, not this branch.
+    import importlib.util
+    path = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..",
+        "build_telegram_codes_message.py"))
+    spec = importlib.util.spec_from_file_location(
+        "build_telegram_codes_message_repo_ds19", path)
+    bcm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bcm)
     assert bcm.BOOKING_KEYS[
         "Short 5 by Slip Score (provisional)"] == "top_5_slip_score"
     assert bcm.BOOKING_KEYS[
