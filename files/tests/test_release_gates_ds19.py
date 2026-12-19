@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Slice D (19 Dec 2026): versioned gate config, exact leg
+reconciliation, audit hard-block, implausible-claim quarantine,
+release gates with a WITHHELD page, and calibration metrics.
+
+Q4 note: stale and NOT_SUPPORTED hard-block everywhere, Lottery
+included. UNVERIFIABLE is watchlist only and never enters a slip.
+This agrees with test_b3_not_supported_lottery.py, which already
+blocks NOT_SUPPORTED on the Lottery ticket; nothing there is
+superseded. These tests add the stale and UNVERIFIABLE halves.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, STAGE)
+
+import release_gates as rg  # noqa: E402
+
+
+def card(i=1, **kw):
+    v = {
+        "eventId": "sr:match:940000%02d" % i,
+        "market": "Over/Under", "specifier": "total=2.5",
+        "outcome": "Over 2.5", "odds": 1.80,
+        "raw_prob": 62.0, "confidence": 60.0,
+        "implied_prob": 55.6, "lb_ev": 0.02, "p_push": 0.0,
+        "kickoff_wat": "2026-12-19 20:00:00+01:00",
+        "odds_age_hours": 1.0, "thin_data": False,
+        "goal_verifier": {"action": "KEEP", "evidence_audit": {
+            "verdict": "SUPPORTED",
+            "audited_market": "Over/Under",
+            "audited_specifier": "total=2.5",
+            "audited_outcome": "Over 2.5", "audited_odds": 1.80}},
+    }
+    v.update(kw)
+    return v
+
+
+def board(cards, slips):
+    return {"cards": cards, "slips": slips,
+            "booking_time": "2026-12-19 12:00:00+01:00"}
+
+
+class TestConfig(unittest.TestCase):
+    def test_approved_values_and_hash(self):
+        cfg = rg.load_config()
+        t = cfg["thresholds"]
+        self.assertEqual(t["bookable_buffer_minutes"], 10)
+        self.assertEqual(t["odds_age_slip_reprice_hours"], 4)
+        self.assertEqual(t["clean_lb_ev_floor"], -0.218)
+        self.assertTrue(t["lottery_below_clean_floor"])
+        self.assertEqual(t["bind_drift_max_fraction"], 0.25)
+        self.assertEqual(t["coherence_max_points"], 25)
+        self.assertEqual(t["max_legs_per_slip"], 50)
+        self.assertTrue(t["never_under"] and t["never_gg_no"])
+        self.assertTrue(cfg["changelog"])
+        h = rg.config_hash(cfg)
+        self.assertEqual(len(h), 64)
+        self.assertIn(h[:12], rg.board_config_line(cfg))
+        changed = json.loads(json.dumps(cfg))
+        changed["thresholds"]["max_legs_per_slip"] = 49
+        self.assertNotEqual(rg.config_hash(changed), h)
+
+
+class TestReconciliation(unittest.TestCase):
+    def test_exact_match_passes(self):
+        c = card()
+        self.assertEqual(rg.reconcile_leg(c, dict(c)), [])
+
+    def test_specifier_or_odds_or_prob_mismatch_withholds(self):
+        c = card()
+        for bad in (card(specifier="total=3.5"), card(odds=1.90),
+                    card(confidence=55.0),
+                    card(outcome="Over 3.5")):
+            self.assertTrue(rg.reconcile_leg(c, bad), bad)
+
+
+class TestAuditDisposition(unittest.TestCase):
+    def test_fresh_supported_ok(self):
+        self.assertEqual(rg.audit_disposition(card())["status"], "ok")
+
+    def test_not_supported_hard_block_including_lottery(self):
+        c = card()
+        c["goal_verifier"]["evidence_audit"]["verdict"] = \
+            "NOT_SUPPORTED"
+        self.assertEqual(rg.audit_disposition(c)["status"],
+                         "hard_block")
+        self.assertIn("audit_not_supported",
+                      rg.slip_leg_violations("lottery_ticket", c))
+
+    def test_stale_hard_block(self):
+        c = card()
+        c["goal_verifier"]["evidence_audit"]["audited_odds"] = 1.70
+        d = rg.audit_disposition(c)
+        self.assertEqual(d["status"], "hard_block")
+        self.assertIn("audit_stale", d["reasons"])
+        self.assertIn("audit_stale",
+                      rg.slip_leg_violations("lottery_ticket", c))
+
+    def test_unverifiable_watchlist_never_slips(self):
+        c = card()
+        c["goal_verifier"]["evidence_audit"]["verdict"] = \
+            "UNVERIFIABLE"
+        self.assertEqual(rg.audit_disposition(c)["status"],
+                         "watchlist")
+        self.assertTrue(rg.slip_leg_violations("steady_2", c))
+        self.assertTrue(rg.slip_leg_violations("lottery_ticket", c))
+
+    def test_missing_audit_watchlist(self):
+        c = card(goal_verifier={})
+        self.assertEqual(rg.audit_disposition(c)["status"],
+                         "watchlist")
+
+
+class TestQuarantine(unittest.TestCase):
+    def test_implausible_edge_quarantined(self):
+        c = card(odds=250.0, confidence=60.0, raw_prob=62.0,
+                 implied_prob=0.4)
+        q = rg.quarantine_check(c)
+        self.assertTrue(q["quarantined"])
+        self.assertFalse(q["publishable"])
+        self.assertIn("quarantined",
+                      rg.slip_leg_violations("lottery_ticket", c))
+
+    def test_long_odds_alone_not_quarantined(self):
+        # No odds ceiling: a consistent long price is fine.
+        c = card(odds=20.0, confidence=6.0, raw_prob=6.5,
+                 implied_prob=5.0, lb_ev=-0.1)
+        self.assertFalse(rg.quarantine_check(c)["quarantined"])
+
+    def test_rederivation_mismatch_and_manual_review(self):
+        c = card(recomputed_prob=40.0)
+        q = rg.quarantine_check(c)
+        self.assertTrue(q["quarantined"])
+        c["manual_review_approved"] = True
+        self.assertTrue(rg.quarantine_check(c)["publishable"])
+
+
+class TestReleaseGate(unittest.TestCase):
+    def test_clean_board_passes(self):
+        c = card()
+        r = rg.release_gate(board([c], {"steady_2": {"legs": [c]}}))
+        self.assertTrue(r["passed"], r)
+        self.assertIn("config_hash", r)
+
+    def test_gate_failure_withheld_page_names_checks(self):
+        c = card(kickoff_wat="2026-12-19 12:05:00+01:00",
+                 odds_age_hours=9.0)
+        leg = card(specifier="total=3.5",
+                   kickoff_wat="2026-12-19 12:05:00+01:00",
+                   odds_age_hours=9.0)
+        r = rg.release_gate(board([c], {"steady_2": {"legs": [leg]}}))
+        self.assertFalse(r["passed"])
+        page = r["withheld_page"]
+        self.assertIn("WITHHELD", page)
+        for name in ("reconciliation", "cutoff", "freshness"):
+            self.assertIn(name, page)
+            self.assertFalse(r["checks"][name]["passed"])
+
+    def test_threshold_violations_zero_required(self):
+        under = card(outcome="Under 2.5")
+        under["goal_verifier"]["evidence_audit"][
+            "audited_outcome"] = "Under 2.5"
+        r = rg.release_gate(
+            board([under], {"steady_2": {"legs": [under]}}))
+        self.assertFalse(
+            r["checks"]["zero_threshold_violating_slip_legs"]
+            ["passed"])
+        many = [card(i) for i in range(1, 52)]
+        r = rg.release_gate(
+            board(many, {"lottery_ticket": {"legs": many}}))
+        self.assertFalse(r["passed"])
+
+
+class TestMetrics(unittest.TestCase):
+    def picks(self):
+        return [
+            {"date": "2026-12-18", "market": "Over/Under",
+             "raw_prob": 62.0, "confidence": 60.0, "odds": 1.8,
+             "closing_odds": 1.7, "outcome": "W"},
+            {"date": "2026-12-18", "market": "1X2",
+             "raw_prob": 55.0, "confidence": 50.0, "odds": 2.0,
+             "closing_odds": 2.1, "outcome": "L"},
+            {"date": "2026-12-19", "market": "Over/Under",
+             "raw_prob": 70.0, "confidence": 80.0, "odds": 1.4,
+             "outcome": "P"},
+        ]
+
+    def test_persist_raw_and_interim(self):
+        rows = [rg.graded_pick_record(p) for p in self.picks()]
+        self.assertEqual(rows[0]["raw_probability"], 0.62)
+        self.assertEqual(rows[0]["interim_probability"], 0.60)
+
+    def test_metrics_artifact(self):
+        m = rg.calibration_metrics(self.picks())
+        self.assertEqual(m["n_graded"], 2)
+        self.assertEqual(m["n_push_or_void"], 1)
+        self.assertIsNotNone(m["brier"])
+        self.assertIsNotNone(m["log_loss"])
+        self.assertTrue(m["reliability_by_band"])
+        self.assertIn("Over/Under", m["by_market"])
+        self.assertEqual(m["clv"]["n"], 2)
+        self.assertEqual(m["scored_days"], 2)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "metrics.json")
+            rg.write_metrics_artifact(self.picks(), path)
+            saved = json.load(open(path))
+        self.assertEqual(saved["n_graded"], 2)
+        self.assertIn("sample_sizes", saved)
+
+
+if __name__ == "__main__":
+    unittest.main()
