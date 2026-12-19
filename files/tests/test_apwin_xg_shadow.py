@@ -74,6 +74,10 @@ class ShadowRun(unittest.TestCase):
             cov = out["coverage"]
             self.assertEqual(cov["teams_covered"], 2)
             self.assertEqual(cov["fixtures_both_teams"], 1)
+            # Denominator is every fixture handed in (full fixtures
+            # list), not a prep subset: label must say so.
+            self.assertEqual(cov["fixtures"], 2)
+            self.assertEqual(cov["population"], "full_fixtures")
             row = out["fixtures"]["sr:match:1"]
             self.assertEqual(row["home"]["apwin_xg"], 1.61)
             self.assertIn("shadow_lambda_home", row)

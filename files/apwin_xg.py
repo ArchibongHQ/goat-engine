@@ -429,7 +429,7 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         "raw_fixture_rows": len(fixtures),
         "duplicate_fixture_rows": len(fixtures) - len(fx_out),
         "denominator_basis": "unique_event_id",
-        "population": "prep_fixtures",
+        "population": "full_fixtures",
         "fixtures_both_pct": round(100 * both / len(fx_out), 1) if fx_out else 0.0,
         "teams": len(teams), "teams_covered": len(results),
         "teams_pct": round(100 * len(results) / len(teams), 1) if teams else 0.0,
@@ -467,12 +467,12 @@ def _shadow_both(row):
 def stamp_shadow_on_verdicts(verdicts, shadow):
     """Stamp APWin shadow onto verdicts; return reconciliation.
 
-    B23: the shadow file counted prep fixtures (5/164) while board
+    B23: the shadow file counted full fixtures (5/164) while board
     honesty counted verdict fixtures with a stamp (0/158), because
     nothing ever stamped the shadow onto a verdict. Stamping here,
     shadow fields only, makes the honesty numerator count the same
     fixtures the shadow file found. The returned block names both
-    populations on a unique-eventId basis so the prep denominator
+    populations on a unique-eventId basis so the full-fixtures denominator
     and the verdict denominator reconcile instead of conflicting.
     Selections, probabilities and confidence are never touched.
     """
@@ -487,8 +487,8 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             seen.add(key)
             verdict_ids.append(v.get("eventId"))
     verdict_id_set = {e for e in verdict_ids if e}
-    prep_ids = set(fixtures)
-    prep_both = {e for e, r in fixtures.items() if _shadow_both(r)}
+    full_ids = set(fixtures)
+    full_both = {e for e, r in fixtures.items() if _shadow_both(r)}
     for v in raw:
         row = fixtures.get(v.get("eventId"))
         if _shadow_both(row):
@@ -511,14 +511,14 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             v.pop("shadow_lambda_away", None)
     return {
         "denominator_basis": "unique_event_id",
-        "prep_fixtures": len(prep_ids),
-        "prep_both_teams": len(prep_both),
+        "full_fixtures": len(full_ids),
+        "full_both_teams": len(full_both),
         "verdict_fixtures": len(verdict_ids),
         "verdict_rows_raw": len(raw),
         "duplicate_verdict_rows": len(raw) - len(verdict_ids),
-        "verdict_both_teams": len(prep_both & verdict_id_set),
-        "prep_not_in_verdicts": len(prep_ids - verdict_id_set),
-        "both_not_in_verdicts": len(prep_both - verdict_id_set),
+        "verdict_both_teams": len(full_both & verdict_id_set),
+        "full_not_in_verdicts": len(full_ids - verdict_id_set),
+        "both_not_in_verdicts": len(full_both - verdict_id_set),
         "label": "shadow_only_unpromoted",
     }
 
