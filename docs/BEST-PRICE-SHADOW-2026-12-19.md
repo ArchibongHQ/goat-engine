@@ -1,7 +1,11 @@
 # Best price shadow comparison, 19 December 2026 WAT
 
-Status: built and tested locally in shadow. Not live, not wired to
-any route, and no public claim is allowed yet. It changes no pick.
+Status: merged into main as shadow only, by owner decision on
+19 December 2026 WAT, over a red infrastructure gate check that
+failed with no runner assigned and no failed step. Not wired to any
+route, and no public claim is allowed yet. Every result carries
+`shadow: true`, `pickChanges: 0`, `affectsSelection: false` and
+`claimAllowed: false`. It changes no pick.
 
 ## What this is
 
