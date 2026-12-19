@@ -100,12 +100,12 @@ Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
 - `src/betpawa.js`, `src/sportradar-family.js`,
   `src/phase1-live-transport.js`, `src/betking-betway-transport.js` -
   Phase 1 live-capture adapters (19 Dec 2026). betPawa load and
-  create proven logged out (6H5TFRN reload 2 of 2, load 153EKJD
+  create proven logged out (reload 2 of 2, load
   20 of 20), shadow day still owed. MSport and Bangbet proven
-  20 of 20 both directions logged out: MSport created B2TXC8Z,
-  Bangbet created M838c5, each reloaded exact event, market,
+  20 of 20 both directions logged out: MSport created code,
+  Bangbet created code, each reloaded exact event, market,
   specifier and outcome, odds current and outside identity.
-  Football.com loads NDMN4P and KSVSS0 exact 2 of 2 repriced
+  Football.com loads exact 2 of 2 repriced
   through the adapter. Its create shape is now wired from the
   full public bundle closure fetched 19 Dec 2026: POST
   /api/ng/orders/share with OperId 8, Platform wap and ClientId
@@ -117,11 +117,11 @@ Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
   that one create path for the future proof, but the adapter
   keeps canCreate false and create stays refused and unproven
   until a logged-out live create reloads 20 of 20 exact.
-  BetKing RN1VRC and
-  Bet9ja 66BCFRL and 66BDRFN browser codes only, exact 2 of 2 in
+  BetKing and
+  Bet9ja browser codes only, exact 2 of 2 in
   the UI, Cloudflare and Akamai block curl, endpoint shapes
   uncaptured, transports refuse, no bypass. Betway create needs
-  login, link and load only; load BW8AC9AAC5 exact 8 of 8 through
+  login, link and load only; load exact 8 of 8 through
   the adapter, no public 20 outcome code, so Betway load is not
   20 of 20 proven.
   Honest count, unchanged by the Football.com create shape:
