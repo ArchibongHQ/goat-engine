@@ -28,6 +28,16 @@ $('earnOut').textContent=r.body.ok?('Redeemed '+r.body.item.name+'. Balance: '+r
 const explainerLink=s=>(s&&(s.combinedOdds>=10||s.lottery))?' <a href="/explainer/accumulator-variance">Why long accumulators rarely land</a>':'';
 let token=localStorage.getItem('goatToken')||'';
 const authHeaders=()=>({'content-type':'application/json',authorization:'Bearer '+token});
+// Hiding is manners, the server refusal is the gate. Nav entries
+// and buy buttons hide when their flag is off for this caller, and
+// a direct visit shows a plain off note instead of a dead form.
+async function applyFlags(){try{const{body}=await api('/api/flags',{headers:authHeaders()});const f=body.flags||{};
+for(const[name,hash,label]of[['challenge','#challenge','Weekly Challenge'],['code-hub','#code-hub','Code Hub'],['loyalty','#rewards','Rewards']]){
+if(f[name]===false){document.querySelectorAll('nav a[href="'+hash+'"]').forEach(x=>x.hidden=true);
+const sec=$(hash.slice(1));if(sec)sec.innerHTML='<h2>'+label+'</h2><p>This is off right now. Check back soon.</p>'}}
+if(f.payments===false)document.querySelectorAll('[data-action="checkout"],[data-action="go-account"]').forEach(x=>x.hidden=true);
+}catch{}}
+applyFlags();
 async function register(){const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('legalAccept').checked,legalVersion:$('legalAccept').checked?'2026-12-draft':undefined})});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
 async function login(){const r=await api('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})});
