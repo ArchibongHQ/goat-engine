@@ -14,13 +14,13 @@ import { getTierPolicy, enforceDelay, normalizeTier } from '../../backend/chat-t
 import { stripPersonalData } from '../../public-app/vendors.mjs';
 import { scanForInjection, wrapUntrusted } from '../../assistant-guardrails/src/injection.js';
 import { checkNumericGrounding } from '../../beta-ops/src/eval.mjs';
-import { geminiAdapter, deepseekAdapter } from '../../llm-adapters/src/index.js';
+import { geminiAdapter, deepseekAdapter, resolveGeminiChatModel } from '../../llm-adapters/src/index.js';
 
 export const DISCLOSURE = 'You are chatting with an AI assistant. Picks come from a deterministic analysis engine; the assistant explains them. Nothing here is a guarantee of winning. 18+ only.';
 export const MODEL_CARD = Object.freeze({
   name: 'GOAT AI chat assistant',
   providers: ['gemini', 'deepseek'],
-  primary: 'Gemini free tier, Nigeria. Fallback: DeepSeek, personal data stripped before sending.',
+  primary: 'Gemini Helium at medium thinking for user chat. Flash-Lite only as a labelled fallback on 429, 503 or timeout. DeepSeek last, personal data stripped before sending.',
   purpose: 'Explain bundle picks and reshape slips. The model never computes probability, odds or money.',
   limits: [
     'The assistant can be wrong; the rationale under each pick is the source of truth.',
@@ -427,10 +427,12 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       return base({ ok: false, route: 'blocked', reason: 'quota_exceeded', banners: [{ kind: 'quota', text: 'Daily query quota reached. It resets at midnight WAT.' }], reply: 'Chat is not available on this tier or quota.' });
     addUsage(userId, 1);
     const prompt = `${wrapUntrusted(text, 'user_message')}\nBundle facts only: ${bundle.picks.map(pickLine).join(' ')}`;
-    let provider = 'gemini'; let fellBack = false;
+    let provider = 'gemini'; let fellBack = false; let modelReceipt = null;
     try {
       const r = await providers.gemini?.({ message: prompt });
       if (r?.ok !== true || !r.text) throw new Error(r?.reason || 'gemini_unavailable');
+      fellBack = Boolean(r.fallback);
+      modelReceipt = r.receipt || (r.model ? { model: r.model, fallback: fellBack } : null);
       return finishModel(r.text);
     } catch {
       const stripped = stripForFallback(text);
@@ -454,7 +456,7 @@ export function createChatAgent({ billing, bundle, providers = {}, now = () => D
       }
       return done({
         route: 'model', provider, fallbackStripped: fellBack, reply: replyText,
-        receipt: { tokensInEst: estTokens(prompt), tokensOutEst: estTokens(replyText), queriesCharged: 1 },
+        receipt: { tokensInEst: estTokens(prompt), tokensOutEst: estTokens(replyText), queriesCharged: 1, ...(modelReceipt ? { model: modelReceipt.model, thinkingLevel: modelReceipt.thinkingLevel ?? null, fallback: Boolean(modelReceipt.fallback), usage: modelReceipt.usage ?? null, estimatedCostUsd: modelReceipt.estimatedCostUsd ?? null } : {}) },
       });
     }
   }
@@ -545,7 +547,7 @@ export function createProvidersFromEnv({ env = process.env, transport } = {}) {
   });
   const wrap = (fn) => async ({ message }) => fn({ message });
   return {
-    gemini: wrap(geminiAdapter({ apiKey: env.GEMINI_API_KEY, transport: fetchTransport, model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite' })),
+    gemini: wrap(geminiAdapter({ apiKey: env.GEMINI_API_KEY, transport: fetchTransport, model: resolveGeminiChatModel(env) })),
     deepseek: wrap(deepseekAdapter({ apiKey: env.DEEPSEEK_API_KEY, transport: fetchTransport, model: env.DEEPSEEK_MODEL || 'deepseek-chat' })),
     configured: { gemini: Boolean(env.GEMINI_API_KEY), deepseek: Boolean(env.DEEPSEEK_API_KEY) },
   };

@@ -13,7 +13,7 @@ is made and template answers still work.
   typed pricing answer from the daily bundle with no model call.
   Route log records every route without raw personal data.
 - Numbers from the bundle only. Ungrounded model numbers are refused.
-- Gemini free Nigeria primary, DeepSeek fallback (Q05, section F).
+- Gemini Helium default for user chat at medium thinking, Flash-Lite labelled fallback only on 429, 503 or timeout, DeepSeek last with personal data stripped.
   Personal data is stripped before fallback: email plain and
   obfuscated, Nigerian and international phone, name introductions,
   account, BVN, NIN and credential shapes. Fallback route is logged.

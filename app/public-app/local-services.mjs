@@ -107,7 +107,7 @@ export function validateVendorEnv(env = process.env) {
     add('payments', 'live_money_gated');
   else if (env.PAYSTACK_SECRET_KEY && !env.PAYSTACK_SECRET_KEY.startsWith('sk_test_'))
     add('payments', 'malformed_configuration');
-  for (const [vendor, name] of [['ai', 'GEMINI_MODEL'], ['ai', 'DEEPSEEK_MODEL']]) {
+  for (const [vendor, name] of [['ai', 'GEMINI_CHAT_MODEL'], ['ai', 'GEMINI_LIVE_SCORES_MODEL'], ['ai', 'GEMINI_MODEL'], ['ai', 'DEEPSEEK_MODEL']]) {
     if (env[name] && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(env[name]))
       add(vendor, 'malformed_configuration');
   }

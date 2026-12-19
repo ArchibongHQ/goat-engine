@@ -42,14 +42,16 @@ test('Gemini primary, DeepSeek fallback strips personal data', async () => {
   let n = 0;
   const failingThenOk = async (url, opts) => {
     calls.push({ url, opts }); n += 1;
-    if (n === 1) return { ok: false, status: 500, json: async () => ({}), text: async () => 'err' };
+    if (n <= 2) return { ok: false, status: 503, json: async () => ({}), text: async () => 'err' };
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'answer' } }] }), text: async () => '' };
   };
   const v = createVendorClients({ env: { GEMINI_API_KEY: 'g', DEEPSEEK_API_KEY: 'd' }, fetchImpl: failingThenOk });
   const r = await v.ai.chat({ prompt: 'hi a@b.ng' });
   assert.equal(r.provider, 'deepseek');
   assert.equal(r.reply, 'answer');
-  assert.doesNotMatch(calls[1].opts.body, /a@b\.ng/);
+  // Helium 503, then Flash-Lite, then DeepSeek stripped.
+  assert.match(calls[1].url, /gemini-3\.5-flash-lite/);
+  assert.doesNotMatch(calls[2].opts.body, /a@b\.ng/);
 });
 
 test('Clerk configured shape, secrets never in status', async () => {
@@ -104,8 +106,8 @@ const mockHelper = () => {
     'if "FAIL400" in prompt:',
     '    print(json.dumps({"status": 400, "model": model, "text": "", "error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}))',
     '    sys.exit(1)',
-    'if "FAIL500" in prompt:',
-    '    print(json.dumps({"status": 500, "model": model, "text": "", "error": {"code": 500, "message": "internal error"}}))',
+    'if "FAIL503" in prompt:',
+    '    print(json.dumps({"status": 503, "model": model, "text": "", "error": {"code": 503, "message": "unavailable"}}))',
     '    sys.exit(1)',
     'print(json.dumps({"status": 200, "model": model, "text": "helper reply via " + model, "error": None}))',
   ].join('\n'));
@@ -115,7 +117,7 @@ const mockHelper = () => {
 test('Gemini helper route returns vendor reply, no key, no fetch', async () => {
   const calls = [];
   const v = createVendorClients({
-    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_MODEL: 'gemini-test-model' },
+    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_CHAT_MODEL: 'gemini-test-model' },
     fetchImpl: mockFetch(calls),
   });
   const r = await v.ai.chat({ prompt: 'who wins tonight?' });
@@ -147,13 +149,13 @@ test('Gemini helper 400 surfaces as vendor-error, never placeholder or masked fa
   assert.equal(calls.length, 0);
 });
 
-test('Gemini helper 500 falls back to DeepSeek with personal data stripped', async () => {
+test('Gemini helper failure falls through Flash-Lite to DeepSeek stripped', async () => {
   const calls = [];
   const v = createVendorClients({
     env: { GEMINI_HELPER_PATH: mockHelper(), DEEPSEEK_API_KEY: 'd' },
     fetchImpl: mockFetch(calls, { choices: [{ message: { content: 'fallback answer' } }] }),
   });
-  const r = await v.ai.chat({ prompt: 'FAIL500 mail a@b.ng' });
+  const r = await v.ai.chat({ prompt: 'FAIL503 mail a@b.ng' });
   assert.equal(r.provider, 'deepseek');
   assert.equal(r.reply, 'fallback answer');
   assert.doesNotMatch(calls[0].opts.body, /a@b\.ng/);
@@ -176,24 +178,27 @@ test('placeholder only when neither helper nor key configured, and labelled', as
   assert.match(r.note, /placeholder/i);
 });
 
-test('Gemini default model is pinned in code, env override still wins', async () => {
-  // Helper route, GEMINI_MODEL unset: a restart must not revert the pin.
+// Test-change-reason: Peter 19 Dec 2026, Helium default user chat,
+// medium thinking, Flash-Lite labelled fallback only. Chat env slot
+// is GEMINI_CHAT_MODEL so live scores keep GEMINI_MODEL.
+test('Gemini chat default is Helium in code, chat env override still wins', async () => {
+  // Helper route, chat env unset: a restart must not revert the pin.
   const helper = createVendorClients({ env: { GEMINI_HELPER_PATH: mockHelper() }, fetchImpl: mockFetch([]) });
   const viaHelper = await helper.ai.chat({ prompt: 'who wins tonight?' });
-  assert.equal(viaHelper.model, 'gemini-3.5-flash-lite');
-  assert.equal(viaHelper.reply, 'helper reply via gemini-3.5-flash-lite');
-  // Direct API route, GEMINI_MODEL unset: same default, model reported.
+  assert.equal(viaHelper.model, 'gemini-helium');
+  assert.equal(viaHelper.reply, 'helper reply via gemini-helium');
+  // Direct API route, chat env unset: same default, model reported.
   const calls = [];
   const direct = createVendorClients({
     env: { GEMINI_API_KEY: 'g' },
     fetchImpl: mockFetch(calls, { candidates: [{ content: { parts: [{ text: 'direct reply' }] } }] }),
   });
   const viaDirect = await direct.ai.chat({ prompt: 'who wins tonight?' });
-  assert.match(calls[0].url, /models\/gemini-3\.5-flash-lite:generateContent/);
-  assert.equal(viaDirect.model, 'gemini-3.5-flash-lite');
+  assert.match(calls[0].url, /models\/gemini-helium:generateContent/);
+  assert.equal(viaDirect.model, 'gemini-helium');
   // Env override wins on both routes.
   const override = createVendorClients({
-    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_MODEL: 'gemini-override-model' },
+    env: { GEMINI_HELPER_PATH: mockHelper(), GEMINI_CHAT_MODEL: 'gemini-override-model' },
     fetchImpl: mockFetch([]),
   });
   assert.equal((await override.ai.chat({ prompt: 'hi' })).model, 'gemini-override-model');
