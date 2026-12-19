@@ -163,6 +163,14 @@ except ImportError:
     except ImportError:
         _parity_mod = None
 try:
+    import slip_contract as _contract_mod
+except ImportError:
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import slip_contract as _contract_mod
+    except ImportError:
+        _contract_mod = None
+try:
     import slip_eligibility as _slip_eligibility_mod
 except ImportError:
     try:
@@ -234,7 +242,104 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
+    "Single Pick": "single_pick", "Double Pick": "steady_2",
+    "Steady 2": "steady_2",
+    "Top 3 by Slip Score": "top_3_slip_score",
+    "Top 5 by Slip Score": "top_5_slip_score",
+    "Top 8 by Slip Score (step-up only)": "top_8_slip_score",
+    "Non-Under Three": "non_under_three",
+    "Singles Basket (separate codes)": "singles_basket",
+    "Verified Three": "verified_three",
+    "EV +6": "ev_plus_six",
 }
+
+# P1 to P7 category labels for the checker. P8 No Bet List is
+# presentation only and never books.
+P_CATEGORY = {"single_pick": "P1", "steady_2": "P2",
+              "top_3_slip_score": "P3", "top_5_slip_score": "P4",
+              "top_8_slip_score": "P5", "non_under_three": "P6",
+              "singles_basket": "P7"}
+
+
+def stable_slip_id(category, singles_index=None):
+    """One stable id used by slips, codes, booking and the
+    per-slip booking manifest alike."""
+    if singles_index:
+        return f"singles_basket_{int(singles_index):02d}"
+    return str(category or "")
+
+
+def expand_singles_basket(slips):
+    """Singles Basket books as separate 1-leg codes, never one
+    combined slip. Each single keeps category singles_basket
+    for gate and target rules, with its own stable slip id."""
+    out = []
+    for slip in slips or []:
+        if not isinstance(slip, dict) or \
+                slip.get("category") != "singles_basket":
+            out.append(slip)
+            continue
+        legs = slip.get("legs") or []
+        if not legs:
+            empty = dict(slip)
+            empty["slip_id"] = stable_slip_id("singles_basket")
+            empty["p_category"] = "P7"
+            out.append(empty)
+            continue
+        for i, leg in enumerate(legs, 1):
+            one = dict(slip)
+            one["name"] = (f"Singles Basket (separate codes) "
+                           f"{i:02d}")
+            one["display_name"] = one["name"]
+            one["legs"] = [leg]
+            one["singles_index"] = i
+            one["slip_id"] = stable_slip_id("singles_basket", i)
+            one["p_category"] = "P7"
+            one["is_default"] = True
+            out.append(one)
+    return out
+
+
+def booking_manifest_for_log(log, date=None, booker=None):
+    """Per-slip booking manifest, distinct from the run
+    manifest: keyed by stable slip id, booked legs with
+    analysed and bound odds, drops with reasons, printed
+    joint, implied, EV and 1-in-N from bound odds, hash
+    signed with no secret key."""
+    if _contract_mod is None:
+        raise RuntimeError(
+            "slip_contract module absent, booking manifest "
+            "cannot be signed; sync modules and re-run")
+    entries = []
+    for name, entry in ((log or {}).get("slips") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        category = entry.get("category") or \
+            SLIP_DISPLAY_TO_NORMALIZED.get(name, name)
+        slip_id = entry.get("slip_id") or stable_slip_id(
+            category, entry.get("singles_index"))
+        legs = []
+        for leg in entry.get("booked_legs") or []:
+            row = dict(leg)
+            row.setdefault("market", leg.get("bound_market"))
+            row.setdefault("outcome", leg.get("bound_outcome"))
+            row.setdefault("specifier",
+                           leg.get("bound_specifier"))
+            row.setdefault("odds", leg.get("analysed_odds"))
+            legs.append(row)
+        bound = {str(l.get("eventId")): l.get("bound_odds")
+                 for l in legs if l.get("bound_odds")}
+        entries.append({
+            "category": category, "slip_id": slip_id,
+            "p_category": P_CATEGORY.get(category),
+            "display_name": entry.get("display_name") or name,
+            "code": entry.get("code"), "legs": legs,
+            "bound_odds": bound,
+            "dropped": entry.get("dropped_legs")
+            or entry.get("unmatched") or []})
+    manifest = _contract_mod.booking_manifest(
+        date=date, booker=booker, slips=entries)
+    return manifest
 
 
 def _canonical_slip_key_by_display(name):
@@ -1451,6 +1556,37 @@ def stamp_booking_integrity(entry, display_name=None):
         entry["shortfall"] = (
             f"shortfall: ships {entry['booked']}/{requested} legs "
             "after booking drops; see dropped_legs")
+    # Q11/Q17 printed figures from bound odds, fractions, on
+    # the booked legs (codes and booking are the truth, not
+    # the pre-booking slips file).
+    category = entry.get("category") or \
+        SLIP_DISPLAY_TO_NORMALIZED.get(display_name, display_name)
+    entry.setdefault("slip_id", stable_slip_id(
+        category, entry.get("singles_index")))
+    entry["p_category"] = P_CATEGORY.get(category)
+    entry.setdefault("is_default",
+                     category != "top_8_slip_score")
+    if _contract_mod is not None and isinstance(booked_legs, list):
+        legs = []
+        for leg in booked_legs:
+            row = dict(leg)
+            row.setdefault("market", leg.get("bound_market"))
+            row.setdefault("outcome", leg.get("bound_outcome"))
+            row.setdefault("odds", leg.get("analysed_odds"))
+            legs.append(row)
+        bound = {str(l.get("eventId")): l.get("bound_odds")
+                 for l in legs if l.get("bound_odds")}
+        metrics = _contract_mod.slip_metrics(legs, bound)
+        entry["slip_metrics"] = metrics
+        entry["joint_p"] = metrics["joint_hit_probability"]
+        entry["implied_p"] = metrics["implied_probability"]
+        entry["ev"] = metrics["ev"]
+        entry["one_in_n"] = metrics["one_in_n"]
+        entry["label_class"] = _contract_mod.label_class(
+            category, legs)
+        entry["metrics_line"] = _contract_mod.metrics_line(
+            category, legs, metrics)
+        entry["text"] = entry["metrics_line"]
     return entry
 
 
@@ -1478,7 +1614,20 @@ def codes_slip_entry(entry, internal, disp):
             "odds_recomputable": entry.get("odds_recomputable"),
             "combined_odds": entry.get("achieved_odds"),
             "recorded_total_odds": recorded,
-            "dropped_legs": entry.get("dropped_legs") or []}
+            "dropped_legs": entry.get("dropped_legs") or [],
+            "slip_id": entry.get("slip_id"),
+            "p_category": entry.get("p_category"),
+            "is_default": entry.get("is_default"),
+            "label_class": entry.get("label_class"),
+            "joint_p": entry.get("joint_p"),
+            "implied_p": entry.get("implied_p"),
+            "ev": entry.get("ev"),
+            "one_in_n": entry.get("one_in_n"),
+            "slip_metrics": entry.get("slip_metrics"),
+            "metrics_line": entry.get("metrics_line"),
+            "text": entry.get("text"),
+            "booked_leg_records":
+                entry.get("booked_legs") or []}
 
 
 def slip_target(category, slip, cfg):
@@ -1658,9 +1807,11 @@ def backfill_pool_for_category(category, verdicts, cfg,
 
 def require_slip_gate():
     """Refuse booking when the post-backfill gate is absent."""
-    if _slip_gate_mod is None or _parity_mod is None:
+    if _slip_gate_mod is None or _parity_mod is None \
+            or _contract_mod is None:
         raise RuntimeError(
-            "slip_gate module absent -- booking refused; sync the "
+            "slip gate or contract module absent, booking "
+            "refused; sync the "
             "gate modules (gate_modules_manifest.json) into the run "
             "folder and re-run preflight before booking")
     return _slip_gate_mod
@@ -2090,6 +2241,9 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
         "_outcome": want_out,
         "_market_id": bound_mid,
         "_analysed_odds": leg.get("odds"),
+        "_confidence": leg.get("confidence"),
+        "_drift_flag": (_parity_mod.drift_flag(leg, odds)
+                        if _parity_mod is not None else None),
         "_market_family": leg.get("market_family"),
         # F-351: mint re-check uses the LIVE start when known, so a
         # fixture whose live estimate moved inside the buffer drops
@@ -3051,6 +3205,7 @@ def main():
             print("TEST: lock released, exiting without minting")
             return 0
         _, slips = load_slips(run_dir)
+        slips = expand_singles_basket(slips)
         # D-21 (F-286): the booked display names come from the slips
         # config (same defaulting as book_main_slips.py). The
         # internal name per slips.json entry: the entry's own
@@ -4043,6 +4198,11 @@ def main():
                                      "bound_outcome_id": s["outcomeId"],
                                      "bound_odds": s["odds"],
                                      "analysed_odds": s["_analysed_odds"],
+                                     "confidence": s.get("_confidence"),
+                                     "drift_flag": s.get("_drift_flag"),
+                                     "kickoff_wat": s.get("_kickoff_wat"),
+                                     "kickoff_minutes_from_booking":
+                                         s.get("_minutes_to_kickoff"),
                                      "market_family":
                                          s.get("_market_family"),
                                      # F5c: keep/reprice record when the
@@ -4214,6 +4374,21 @@ def main():
             if name in NEVER_REBOOK and name in merged["slips"]:
                 continue
             merged["slips"][name] = entry
+        for _name, _entry in log["slips"].items():
+            if isinstance(_entry, dict):
+                _cat = _entry.get("category") or \
+                    _internal_name_for(_name, internal_by_name)
+                _entry.setdefault("category", _cat)
+                if _cat == "singles_basket" and \
+                        not _entry.get("singles_index"):
+                    _tail = str(_name).rsplit(" ", 1)[-1]
+                    if _tail.isdigit():
+                        _entry["singles_index"] = int(_tail)
+                stamp_booking_integrity(
+                    _entry, _entry.get("display_name"))
+        merged["booking_manifest"] = booking_manifest_for_log(
+            {"slips": merged["slips"]}, date=date,
+            booker="book_slips_api.py")
         atomic_write_json(booking_path, merged)
         codes_path = os.path.join(out_dir, "codes.json")
         existing_codes = _load_existing_json(codes_path)
@@ -4238,6 +4413,11 @@ def main():
                 name, entry.get("totalOdds"), cfg, internal_by_name)
             internal = entry.get("category") or _internal_name_for(
                 name, internal_by_name)
+            if internal == "singles_basket" and \
+                    entry.get("slip_id"):
+                # Each single is its own code record; the set
+                # label stays on display_name and p_category.
+                internal = entry["slip_id"]
             code = entry.get("code") or ""
             _drop_stale_code_keys(merged_codes, internal, disp,
                                   display_by_internal,
@@ -4285,6 +4465,8 @@ def main():
         # the board coverage audit can prove every fixture was
         # accounted for even if verdicts.json is later rewritten
         # without the key. Absent universe stays absent.
+        codes_doc["booking_manifest"] = \
+            merged["booking_manifest"]
         _universe = fixture_universe(run_dir, existing_codes)
         if _universe:
             codes_doc["fixture_universe_event_ids"] = _universe

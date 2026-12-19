@@ -109,8 +109,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
 try:
     import leg_parity as _parity_mod
+    import slip_contract as _contract_mod
 except Exception:  # noqa: BLE001 - fence fails closed below
     _parity_mod = None
+    _contract_mod = None
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-04"  # default; see --run-dir
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
@@ -1663,11 +1665,41 @@ def main():
     merged_log, booking_path, had_booking = merge_booking_log(
         log, DATE, OUT_DIR, RUN, never_rebook,
         internal_by_name=internal_by_name)
+    if _contract_mod is None:
+        raise RuntimeError(
+            "slip_contract module absent, per-slip booking "
+            "manifest cannot be signed; sync modules first")
+    _manifest_entries = []
+    for _name, _entry in (merged_log.get("slips") or {}).items():
+        if not isinstance(_entry, dict):
+            continue
+        _legs = []
+        for _leg in _entry.get("booked_legs") or []:
+            _row = dict(_leg)
+            _row.setdefault("market", _leg.get("bound_market"))
+            _row.setdefault("outcome", _leg.get("bound_outcome"))
+            _row.setdefault("odds", _leg.get("analysed_odds"))
+            _legs.append(_row)
+        _manifest_entries.append({
+            "category": _entry.get("category") or _name,
+            "slip_id": _entry.get("slip_id") or _name,
+            "display_name": _entry.get("display_name") or _name,
+            "code": _entry.get("code"), "legs": _legs,
+            "bound_odds": {str(l.get("eventId")):
+                           l.get("bound_odds") for l in _legs
+                           if l.get("bound_odds")},
+            "dropped": _entry.get("dropped_legs")
+            or _entry.get("unmatched") or []})
+    _manifest = _contract_mod.booking_manifest(
+        date=DATE, booker="book_main_slips.py",
+        slips=_manifest_entries)
+    merged_log["booking_manifest"] = _manifest
     atomic_write_json(booking_path, merged_log)
     # codes.json in display-name map form (what build_report.py reads).
     codes, codes_path, had_codes = merge_codes_doc(
         log, order, display, early_codes, singles_label, top10,
         DATE, OUT_DIR, RUN, never_rebook)
+    codes["booking_manifest"] = _manifest
     atomic_write_json(codes_path, codes)
     print(f"wrote {os.path.basename(booking_path)} "
           f"({'merged with existing Overnight entry' if had_booking else 'fresh'}) "

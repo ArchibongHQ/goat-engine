@@ -508,6 +508,14 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "category": name, "display_name": disp,
             "requested_legs": n, "legs": kept,
             "metrics": metrics,
+        "joint_p": metrics.get("joint_hit_probability"),
+        "implied_p": metrics.get("implied_probability"),
+        "ev": metrics.get("ev"),
+        "one_in_n": metrics.get("one_in_n"),
+            "joint_p": metrics["joint_hit_probability"],
+            "implied_p": metrics["implied_probability"],
+            "ev": metrics["ev"],
+            "one_in_n": metrics["one_in_n"],
             "metrics_line": metrics_line(name, kept, metrics, cfg),
             "label_class": label_class(name, kept, cfg),
             "exclusions": exclusions + dropped,
@@ -758,6 +766,14 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
     metrics = slip_metrics(kept, bound_odds=bound_map)
     return {"category": category, "legs": kept, "dropped": dropped,
             "metrics": metrics,
+        "joint_p": metrics.get("joint_hit_probability"),
+        "implied_p": metrics.get("implied_probability"),
+        "ev": metrics.get("ev"),
+        "one_in_n": metrics.get("one_in_n"),
+            "joint_p": metrics["joint_hit_probability"],
+            "implied_p": metrics["implied_probability"],
+            "ev": metrics["ev"],
+            "one_in_n": metrics["one_in_n"],
             "metrics_line": metrics_line(category, kept, metrics),
             "label_class": label_class(category, kept),
             "bound_odds": bound_map}
@@ -770,12 +786,18 @@ def _manifest_slip(entry):
     metrics = entry.get("metrics") or slip_metrics(
         legs, bound_odds=bound or None)
     return {
+        "slip_id": entry.get("slip_id") or category,
+        "p_category": entry.get("p_category"),
         "category": category,
         "display_name": entry.get("display_name"),
         "code": entry.get("code"),
         "label_class": entry.get("label_class")
         or label_class(category, legs),
         "metrics": metrics,
+        "joint_p": metrics.get("joint_hit_probability"),
+        "implied_p": metrics.get("implied_probability"),
+        "ev": metrics.get("ev"),
+        "one_in_n": metrics.get("one_in_n"),
         "metrics_line": entry.get("metrics_line")
         or metrics_line(category, legs, metrics),
         "legs": [{
@@ -790,9 +812,11 @@ def _manifest_slip(entry):
             "analysed_odds": _num(leg.get("analysed_odds"))
             if leg.get("analysed_odds") is not None
             else _num(leg.get("odds")),
-            "bound_odds": _num(bound.get(leg.get("eventId")))
+            "bound_odds": _num(
+                bound.get(leg.get("eventId"),
+                          bound.get(str(leg.get("eventId")))))
             if isinstance(bound, dict)
-            and bound.get(leg.get("eventId")) is not None
+            and bound.get(str(leg.get("eventId"))) is not None
             else _num(leg.get("bound_odds")),
             "confidence": _num(leg.get("confidence")),
             "lb_ev_bound": _num(leg.get("lb_ev")),
@@ -820,6 +844,8 @@ def booking_manifest(date=None, booker=None, slips=None,
         "coherence_max_pts": COHERENCE_MAX_PTS,
         "signature_algorithm": "sha256",
     }
+    manifest["by_slip_id"] = {e["slip_id"]: e
+                              for e in manifest["slips"]}
     manifest["signature"] = hashlib.sha256(
         _canonical(manifest).encode("utf-8")).hexdigest()
     return manifest
