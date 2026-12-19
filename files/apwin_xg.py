@@ -138,9 +138,30 @@ def candidate_slugs(team, slug_index, aliases=None, limit=3):
                     out.append(slug)
     return out[:limit]
 
+_CUP = re.compile(r"\b(cup|coupe|copa|pokal|trophy|champions league|europa league|conference league|libertadores|sudamericana|caf |afc champions)\b")
+_LEAGUE_ALIASES = [
+    {"super lig", "turkish super league", "turkiye super lig"},
+    {"liga 1", "super league", "romanian super league"},
+    {"la liga", "laliga", "primera division"},
+    {"premier league", "english premier league", "epl"},
+]
+def _league_key(x):
+    x = re.sub(r"20\d\d(/\d\d)?", "", str(x or ""))
+    return norm(x.split(",")[0]).strip()
+def title_ok(team, title):
+    if not title:
+        return True
+    tt = set(norm(title).split()); tk = [t for t in norm(team).split() if len(t) > 2 and t not in ("fc","cf","sc","afc","women")]
+    return bool(tk) and all(t in tt for t in tk)
 def league_ok(performance, league):
     if not performance or not league:
         return True  # no page league shown: identity slug already gated
+    if _CUP.search(norm(league)):
+        return True  # cup/continental: performance league is domestic league; title+seniority gate identity
+    pk, lk = _league_key(performance), _league_key(league)
+    for group in _LEAGUE_ALIASES:
+        if pk in group and lk in group:
+            return True
     perf = re.sub(r"20\d\d(/\d\d)?", "", str(performance))
     a = re.sub(r"[^a-z0-9]", "", norm(perf))
     b = re.sub(r"[^a-z0-9]", "", norm(str(league).split(",")[0]))
@@ -153,12 +174,12 @@ def league_ok(performance, league):
 
 def parse_team_page(md):
     md = md or ""
-    xg = re.search(r"Expected goals \(xG\):\**\s*([0-9.]+)", md)
-    xga = re.search(r"Expected goals against \(xGA\):\**\s*([0-9.]+)", md)
-    mp = re.search(r"Matches played:\**\s*(\d+)", md)
-    perf = re.search(r"### Performance in (.+?)\n", md)
-    seas = re.search(r"(20\d\d/\d\d|20\d\d) Season", md)
-    title = re.search(r"^# (.+)$", md, re.M)
+    xg = re.search(r"Expected goals \(xG\):(?:</strong>)?\**\s*([0-9.]+)", md)
+    xga = re.search(r"Expected goals against \(xGA\):(?:</strong>)?\**\s*([0-9.]+)", md)
+    mp = re.search(r"Matches played:(?:</strong>)?\**\s*(\d+)", md)
+    perf = re.search(r"Performance in ([^<\n]{3,80}?)(?:</h\d>|\n|$)", md)
+    seas = re.search(r"(20\d\d/\d\d|20\d\d) Season", md) or (re.search(r"Performance in [^<\n]*?\b(20\d\d/\d\d|20\d\d)\b", md))
+    title = re.search(r"^# (.+)$", md, re.M) or re.search(r"<title>([^<]+)</title>", md)
     return {
         "apwin_xg": float(xg.group(1)) if xg else None,
         "apwin_xga": float(xga.group(1)) if xga else None,
@@ -213,7 +234,7 @@ def fetch_slug(slug, timeout=75):
                             "-A", "Mozilla/5.0", url],
                            capture_output=True, text=True, timeout=timeout + 10, env=env)
         if p.returncode == 0 and len(p.stdout) > 1000:
-            return _html_to_text(p.stdout)
+            return p.stdout  # direct HTML, parser handles it; text conversion lost headings
     except Exception:
         pass
     return None
@@ -334,6 +355,9 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
             if row.get("apwin_xg") is None or row.get("apwin_xga") is None:
                 last_status = "page_no_xg"
                 continue
+            if not title_ok(name, row.get("page_title")):
+                last_status = "identity_title_mismatch"
+                continue
             if not league_ok(row.get("performance"), league):
                 last_status = "identity_league_mismatch"
                 continue
@@ -406,7 +430,7 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         "misses_by_league_top": dict(sorted(miss_by_league.items(),
                                             key=lambda kv: -kv[1])[:20]),
     }
-    out = dict(base, status="ok", coverage=coverage, fixtures=fx_out,
+    out = dict(base, status="ok", coverage=coverage, shadow_clock=shadow_day_report(run_date, coverage), fixtures=fx_out,
                misses=misses, rejections=rejects)
     json.dump(out, open(out_path, "w"), indent=1)
     return out
@@ -518,3 +542,23 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+SHADOW_CLOCK_START = "2026-12-19"
+def shadow_day_report(run_date, coverage, clock_start=SHADOW_CLOCK_START):
+    """Daily shadow coverage record. Promotion needs 7 days, senior
+    coverage at least 40 percent, both-teams at least 25 percent, and
+    Peter decision. Nothing auto-promotes, selections never change."""
+    senior = (coverage or {}).get("senior") or {}
+    pct = senior.get("pct", 0.0)
+    try:
+        day = (datetime.date.fromisoformat(str(run_date)[:10]) -
+               datetime.date.fromisoformat(clock_start)).days + 1
+    except Exception:
+        day = None
+    bar = pct >= 40.0 and (coverage or {}).get("fixtures_both_pct", 0.0) >= 25.0
+    return {"run_date": str(run_date), "clock_start": clock_start,
+            "clock_day": day, "shadow": True, "affects_selections": False,
+            "senior_pct": pct, "senior_bar_met": bar,
+            "promotion_ready": bool(day and day >= 7 and bar),
+            "promotion": "Peter decision after 7 shadow days, never auto"}
