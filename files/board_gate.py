@@ -820,6 +820,90 @@ def reconcile_reasons(v):
         rec["reason"] = reason
 
 
+def _early_booked(v):
+    """True only on a booked signal, never on early_pass_done.
+
+    19 Dec 2026: the early booking journal held 0 booked legs,
+    yet 8 early picks were exempted as if booked and the board
+    withheld at promote. early_pass_done says the fixture was
+    analysed early. It does not say a leg was booked.
+    """
+    return bool(v.get("early_booked") is True
+                or v.get("booked_early") is True
+                or v.get("early_booking_code"))
+
+
+def _early_exempt_pick(v, early_exempt=True):
+    """One exemption predicate for every caller.
+
+    apply_board_gate, remaining_violations and reason_findings
+    all judge the exemption through here, so the halves cannot
+    split again the way they did on 19 Dec 2026.
+    """
+    return bool(early_exempt and v.get("early_pass_done")
+                and _early_booked(v))
+
+
+def _prob_truth_names(violations):
+    if coherence_gate is None:
+        return []
+    return [x for x in violations
+            if x in coherence_gate.PROBABILITY_TRUTH_VIOLATIONS]
+
+
+def stamp_early_booked(verdicts, run_dir):
+    """Stamp early_booked from the early booking record.
+
+    Reads early_booking.json and early_booking_journal.json in
+    the run folder. A leg counts only when its slip entry is
+    booked (status booked or a code present) and the leg matches
+    the verdict event, and the bound market and outcome where
+    the record names them. Anything unreadable stamps nothing:
+    an unproven booking gates like a main pick, never exempt.
+    Returns the number stamped.
+    """
+    legs = []
+    for name in ("early_booking.json",
+                 "early_booking_journal.json"):
+        try:
+            with open(os.path.join(run_dir, name),
+                      encoding="utf-8") as f:
+                doc = json.load(f)
+        except Exception:
+            continue
+        slips = doc.get("slips") if isinstance(doc, dict) else None
+        entries = (slips.values() if isinstance(slips, dict)
+                   else slips if isinstance(slips, list) else [])
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("status") != "booked" \
+                    and not entry.get("code"):
+                continue
+            for leg in entry.get("booked_legs") or []:
+                if isinstance(leg, dict) and leg.get("eventId"):
+                    legs.append((leg, entry.get("code")))
+    stamped = 0
+    for v in verdicts:
+        if not isinstance(v, dict) or not v.get("early_pass_done"):
+            continue
+        for leg, code in legs:
+            if leg.get("eventId") != v.get("eventId"):
+                continue
+            market = leg.get("bound_market") or leg.get("market")
+            outcome = leg.get("bound_outcome") or leg.get("outcome")
+            if market and market != v.get("market"):
+                continue
+            if outcome and outcome != v.get("outcome"):
+                continue
+            v["early_booked"] = True
+            if code:
+                v["early_booking_code"] = code
+            stamped += 1
+            break
+    return stamped
+
+
 def reason_findings(verdicts):
     """Board-level R27 findings as (severity, message) pairs.
 
@@ -855,7 +939,14 @@ def reason_findings(verdicts):
                                 "selected market' text in %s with "
                                 "nothing selected" % (tag, fam)))
         elif v.get("verdict") == "SELECTION":
-            labels = v.get("gate_labels") or []
+            labels = list(v.get("gate_labels") or [])
+            if _early_exempt_pick(v):
+                # Same predicate as remaining_violations: a booked
+                # early pick's recorded violations are labelled.
+                # Probability truth still FAILs below, booked or not.
+                for _x in v.get("board_gate_early_exempt") or []:
+                    if _x not in labels:
+                        labels.append(_x)
             for viol in selection_violations(v):
                 msg = ("%s: shipped selection violates %s "
                        "(%s %s conf %s value_edge %s raw_edge %s)"
@@ -1914,8 +2005,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                      early_exempt=True, defer_odds_refresh=True):
     """Apply Batch A in place; return the gate report.
 
-    early_exempt=True (main merge): early-pass picks already booked
-    overnight are recorded, never rewritten. early_exempt=False
+    early_exempt=True (main merge): early-pass picks with a
+    booked signal (early_booked, stamped from the early booking
+    record by stamp_early_booked) are recorded, never rewritten.
+    early_pass_done alone never exempts (19 Dec 2026 withheld:
+    0 booked legs, 8 picks treated as booked), and probability
+    truth is never exempt. early_exempt=False
     (early merge, before booking): early-pass selections are gated
     exactly like main-board selections -- the D-63 cohort audit found
     early picks the worst cohort (-66.1% ROI) precisely because they
@@ -1977,13 +2072,13 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             counts["equal_lambda_flagged"] += 1
         if v.get("verdict") == "SELECTION":
             counts["selections_before"] += 1
-            if not (early_exempt and v.get("early_pass_done")):
+            if not _early_exempt_pick(v, early_exempt):
                 _replace_or_shadow_corners(v, cand_record, counts)
             elif _is_corners_verdict(v) and not _corners_flag_on():
                 # Booked early pick: never rewritten, but labelled.
                 v["corners_shadow"] = True
-            if coherence_gate is not None and not (
-                    early_exempt and v.get("early_pass_done")):
+            if coherence_gate is not None and not \
+                    _early_exempt_pick(v, early_exempt):
                 coherence_gate.normalise(v)
             violations = selection_violations(v)
             _exc = _no_market_or_data(v, cand_record)
@@ -1991,7 +2086,10 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                         "buffer") and \
                     "data_thin" not in violations:
                 violations = violations + ["data_thin"]
-            if violations and early_exempt and v.get("early_pass_done"):
+            if violations and _early_exempt_pick(v, early_exempt) \
+                    and not _prob_truth_names(violations):
+                # Probability truth is never exempt, booked or
+                # not: it falls through to repair or NO_BET below.
                 # Already booked in the overnight early pass: the merge
                 # must not rewrite a booked pick. Recorded, not gated.
                 v["board_gate_early_exempt"] = violations
@@ -2232,7 +2330,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                                         event, keep_prefix=False)
                     counts["no_bet_reasons_written"] += 1
             if v.get("verdict") == "SELECTION" \
-                    and not (early_exempt and v.get("early_pass_done")):
+                    and not _early_exempt_pick(v, early_exempt):
                 # D-63 C1 short-odds preference (not a floor): swap a
                 # <=1.10 pick only to a story-aligned candidate priced
                 # above 1.10 with positive value edge at >=40%
@@ -2257,7 +2355,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             if v.get("verdict") == "SELECTION":
                 # F-349: refresh labels/eligibility on every selection
                 # (self-check swaps included), except booked early picks.
-                if not (early_exempt and v.get("early_pass_done")):
+                if not _early_exempt_pick(v, early_exempt):
                     _label_selection(v, selection_violations(v))
                 counts["selections_after"] += 1
         if v.get("verdict") == "NO_BET" and \
@@ -2359,8 +2457,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 if isinstance(v, dict) \
                         and v.get("verdict") == "SELECTION" \
                         and v.get("eventId") in _changed \
-                        and not (early_exempt
-                                 and v.get("early_pass_done")):
+                        and not _early_exempt_pick(v, early_exempt):
                     if coherence_gate is not None:
                         coherence_gate.normalise(v)
                     _label_selection(v, selection_violations(v))
@@ -2384,6 +2481,17 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
     for v in verdicts:
         if isinstance(v, dict):
             stamp_two_picks(v)
+    # Final relabel (19 Dec 2026, Vonds): an audit or price can
+    # flip after the per-selection labelling above. Stamp every
+    # selection once more, booked early picks included, so the
+    # labels describe the board that actually leaves the gate.
+    # Labelling never rewrites the pick itself.
+    for v in verdicts:
+        if isinstance(v, dict) and v.get("verdict") == "SELECTION":
+            _final = selection_violations(v)
+            _label_selection(v, _final)
+            if _early_exempt_pick(v, early_exempt) and _final:
+                v["board_gate_early_exempt"] = _final
     # F-351: count and named list always agree in the artefact.
     counts["fallthroughs"] = len(report["fallthroughs"])
     return report
@@ -2417,8 +2525,9 @@ def remaining_violations(verdicts):
         tag = "%s v %s (%s)" % (v.get("home"), v.get("away"),
                                 v.get("eventId"))
         if v.get("verdict") == "SELECTION":
-            if v.get("early_pass_done") \
-                    and v.get("board_gate_early_exempt"):
+            if _early_exempt_pick(v) \
+                    and v.get("board_gate_early_exempt") \
+                    and not _prob_truth_violations(v):
                 continue
             _labels = set(v.get("gate_labels") or [])
             for violation in selection_violations(v):
@@ -2489,6 +2598,7 @@ def gate_board_file(verdicts_path, run_dir=None, report_path=None):
     before = {v.get("eventId"): tuple(v.get(k)
                                       for k in _changed_fields)
               for v in verdicts if isinstance(v, dict)}
+    stamp_early_booked(verdicts, run_dir)
     report = apply_board_gate(verdicts, _load_candidates(run_dir),
                               _load_events(run_dir))
     report["changed"] = any(
@@ -2562,6 +2672,7 @@ def main(argv=None):
               "below_50": sum(1 for v in verdicts
                               if v.get("verdict") == "SELECTION"
                               and (_num(v.get("confidence")) or 0) < 50)}
+    stamp_early_booked(verdicts, run_dir)
     report = apply_board_gate(verdicts, _load_candidates(run_dir),
                               _load_events(run_dir))
     report["before"] = before
