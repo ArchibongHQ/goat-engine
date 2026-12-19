@@ -45,7 +45,8 @@ tie breaks, so a silent change changes the hash.
   ceiling. A consistent long price passes. A quarantined
   pick publishes only with a fresh audit and a manual
   review flag, and never enters a slip before that.
-- `release_gate(board)` runs five checks: reconciliation,
+- `release_gate(board)` runs six checks: board content,
+  reconciliation,
   cutoff, freshness, audit completeness, and zero
   threshold-violating slip legs. On failure it returns a
   WITHHELD page naming each failing check and its failures.
@@ -56,29 +57,81 @@ tie breaks, so a silent change changes the hash.
   and CLV, with sample sizes and scored days. The basis
   line says interim confidence, not yet fitted calibration.
 
-## Integration points for the coordinator
+## Wiring contract, owner slices and failure behaviour
 
-1. Board build: print `release_gates.board_config_line()`
-   in the board header, beside build and delivery times.
-2. Merge or checklist step: call
-   `release_gates.release_gate(board)` with cards, slips
-   and booking time. On failure, send the returned
-   withheld page and do not send the board.
-3. Slip builders: call `slip_leg_violations(category, leg,
-   verdict=card)` before a leg enters any slip, Lottery
-   included. An empty list means the leg may sit there.
-4. Scoring: store `graded_pick_record(pick)` per graded
-   pick, then write the metrics artifact with
-   `write_metrics_artifact` where the board reads it.
-5. Checker replay: load the config with
+Nothing here is live until the named caller lands. Merging
+this module alone does not make the gates live.
+
+1. Slice B, board header: print
+   `release_gates.board_config_line(cfg)` in the board
+   header, beside build and delivery times. The line carries
+   version, hash and a provisional marker while provisional
+   values remain. Failure: a missing or mistyped config key
+   raises naming the key, and the board must not ship.
+2. Slice B, release step: call
+   `release_gates.release_gate(board, cfg)` with cards,
+   slips and booking time before delivery. Failure: send
+   the returned WITHHELD page naming each failing check,
+   including an empty board, and do not send the board.
+   A quarantined card fails unless diagnostics only. An
+   UNVERIFIABLE card passes only labelled Watchlist and
+   never enters a slip. Missing odds age fails freshness.
+3. Slice C, slip builders: call
+   `slip_leg_violations(category, leg, verdict=card, cfg=cfg)`
+   before a leg enters any slip, Lottery included. An empty
+   list means the leg may sit there. Failure: the leg is
+   excluded with the named reasons, never padded around.
+   This enforces audit ineligible verdicts, stale audit,
+   the Lottery floor, confidence minimum and odds band, and
+   never Under or GG-No, all read from config.
+4. Slice D scoring follow-up: store
+   `graded_pick_record(pick)` per graded pick, then write
+   the metrics artifact with
+   `write_metrics_artifact(picks, path, cfg=cfg)` where the
+   board reads it. The artifact carries config version and
+   hash. Failure: a bad config raises naming the key and no
+   artifact is written from a guessed config.
+5. Slice AN, checker replay: load the config with
    `load_config_strict(path)` and pass it to
    `structured_artefact(board, cfg, picks)`. There is no
-   fallback to the default config in a real replay. The
-   artefact carries config version and hash, audit status
-   and age per card, diagnostics, metrics, the five
-   release gates and a withheld boolean.
+   fallback to the default config in a real replay. A
+   missing or mistyped key, checker keys included, is a
+   hard stop naming the key, so replay reports NOT RUN.
+   Slice AN must include the checker section in its
+   canonical hash and accept checker provisional names, to
+   match `config_hash` here, or Q18 fails on hash mismatch.
 6. Run folder sync already covers the module and config
    through `files/gate_modules_manifest.json`.
+
+## Config key owners
+
+No key is silently unread. Each key is enforced here or
+owned by a named slice, and the hash covers all of them.
+
+- Enforced in this module: audit ineligible verdicts, stale
+  audit, bookable buffer, category and global leg caps,
+  clean floor, coherence gap, Lottery band keys, never
+  Under, never GG-No, odds age reprice, quarantine bounds,
+  probability consistency tolerance, bind drift.
+- Slice A, one-engine swap: swap_probability_gain_points
+  governs, swap_pmm_gain_fraction and
+  swap_score_gain_points name their own metrics. Failure
+  there: no swap below the governing gain.
+- Slice AN, checker surface: surface probability, EV and
+  joint tolerances and surface odds decimal places, plus
+  the checker section. Failure there: Q3 or Q18 fails, or
+  NOT RUN naming the missing key. Checker values listed
+  provisional are coordinator defaults, not Peter approved.
+  allow_stale_date_copy false restates Q14.
+- Slice C, Slip Score ranking: the slip_score weights, tie
+  breaks and spans, version slip_score_v1.0, provisional.
+  Failure there: ranking must not fall back to invented
+  weights when the config is missing or mistyped.
+
+Times must carry an offset. A naive datetime is rejected,
+never read as UTC. A date-only value reads as that UTC
+date, for metrics. Category lottery gets the Lottery
+40 leg cap, same as lottery_ticket.
 
 Existing gates stay in place. This module sits above them
 as the release check and does not replace board_gate,
