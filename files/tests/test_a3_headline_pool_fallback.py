@@ -80,7 +80,7 @@ class TestHeadlinePoolFallback(unittest.TestCase):
         line = bcm.headline_pool_line(board)
         self.assertLess(len(line), 400)
         self.assertIn("headline pool: 60 of 60 selections", line)
-        self.assertIn("and 55 more", line)
+        self.assertIn("and 57 more", line)
 
 
 if __name__ == "__main__":

@@ -1002,7 +1002,7 @@ def regenerate_rationale(v, labels=None):
     the caller under rationale_pre_assignment."""
     split = push_split(v)
     odds = _num(v.get("odds"))
-    parts = ["Assigned market: %s %s%s." % (
+    parts = ["Analysis pick: %s %s%s." % (
         v.get("market") or "Not publicly available",
         v.get("outcome") or "",
         (" @ %.2f" % odds) if odds else "")]
@@ -1012,12 +1012,14 @@ def regenerate_rationale(v, labels=None):
     split_known = split is not None and split.get("known", True)
     if conf is not None:
         if split_known:
-            parts.append("Confidence (c_hat) %.1f%% is the calibrated "
-                         "unconditional win probability." % conf)
+            parts.append("Confidence (c_hat) %.1f%% is interim "
+                         "confidence, not yet fitted calibration, "
+                         "on the unconditional win basis." % conf)
         else:
-            parts.append("Confidence (c_hat) %.1f%% is on the calibrated "
-                         "value-probability basis (win/push/lose "
-                         "split not recorded; not a true win "
+            parts.append("Confidence (c_hat) %.1f%% is interim "
+                         "confidence, not yet fitted calibration, "
+                         "on the value-probability basis (win/push/"
+                         "lose split not recorded; not a true win "
                          "probability)." % conf)
     if split is not None and split_known:
         # Printed split reconciles with c_hat: win is c_hat, push is
@@ -1056,11 +1058,11 @@ def regenerate_rationale(v, labels=None):
         # sentence reconciles: c_hat_value_prob - implied = edge.
         value_prob = _num(v.get("c_hat_value_prob"))
         ev = _num(v.get("ev_value"))
-        basis = ("calibrated conditional win probability"
+        basis = ("interim conditional win probability"
                  if is_dnb(v) else
-                 "calibrated win + half push" if split_known
+                 "interim win + half push" if split_known
                  and split["push"] else
-                 "calibrated win probability")
+                 "interim win probability")
         parts.append(
             "Value probability %.1f%% (%s); implied %.1f%% "
             "(de-vigged, same basis); value edge %+.1f pts "
@@ -1077,10 +1079,10 @@ def regenerate_rationale(v, labels=None):
     if (_ev is not None and _ev < 0) or (conf is not None
                                          and conf < 50.0) or \
             "story_unaligned" in (labels or []):
-        parts.append("This selection ships under the every-fixture "
-                     "doctrine: negative EV / low confidence / "
-                     "story disagreement is a ranking penalty, "
-                     "not a value claim.")
+        parts.append("This is an analysis pick: negative EV, low "
+                     "confidence or story disagreement keeps it "
+                     "on the watchlist, out of slips, unless the "
+                     "slip gates pass. It is not a value claim.")
     _src = v.get("rationale_pre_assignment") or v.get("rationale") or ""
     _lam = re.search(r"lambda H (\d+(?:\.\d+)?) / A (\d+(?:\.\d+)?)",
                      _src) or re.search(
@@ -1090,9 +1092,12 @@ def regenerate_rationale(v, labels=None):
         parts.append("Model lambda H %s / A %s."
                      % (_lam.group(1), _lam.group(2)))
     sp = v.get("story_pick") or {}
-    if isinstance(sp, dict) and sp.get("market"):
-        parts.append("Story pick: %s %s." % (sp.get("market"),
-                                             sp.get("outcome") or ""))
+    if isinstance(sp, dict) and sp.get("market") and (
+            sp.get("slip_eligible") is True
+            or sp.get("gate_pass") is True):
+        # Q16: story pick shown only when it passes the slip gates.
+        parts.append("Story pick (passes slip gates): %s %s."
+                     % (sp.get("market"), sp.get("outcome") or ""))
     if is_thin(v):
         parts.append("THIN DATA: thin-data flag is set for this fixture.")
     narrative = fixture_narrative(v)

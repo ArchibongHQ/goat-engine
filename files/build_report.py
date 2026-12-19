@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build report.html for the daily GOAT AI run, 1 Dec 2026.
+"""Build report.html for the daily GOAT AI run.
 
 Reads verdicts.json, events.json, msport_comparison.json, coverage.json and
 optionally codes.json from this directory. Writes report.html and slips.json
@@ -39,6 +39,13 @@ try:
     import board_honesty  # Batch D: coherence/odds-age/data-line/contents
 except ImportError:
     board_honesty = None
+import board_presentation  # DS19: labels/EV/age/reasons/coverage
+# No silent fallback: a missing presentation module withholds the
+# board by failing the build, never renders pre-DS19 Selection
+# labels. Slice D merged first in the D, A, B, C sequence, so the
+# release gate is mandatory: a missing release_gates.py is a
+# broken run folder and fails the build at import, fail closed.
+import release_gates  # Slice D: release gate caller below
 try:
     import coherence_gate
 except Exception:
@@ -70,6 +77,14 @@ except ImportError:  # run folder without the module synced yet — the
     calibration_freeze = None  # board falls back to reading the file directly
 
 
+def _newest_frozen_path(run_dir):
+    """Newest frozen calibration file by its dated filename."""
+    import glob
+    found = glob.glob(os.path.join(run_dir,
+                                   "calibration_frozen_*.json"))
+    return max(found, key=os.path.basename) if found else None
+
+
 def _calibration_line_html(run_dir):
     """D-19 calibration line for the board header.
 
@@ -88,12 +103,10 @@ def _calibration_line_html(run_dir):
         except Exception:
             line = None
     if line is None:
-        import glob
-        found = sorted(glob.glob(os.path.join(run_dir,
-                                               "calibration_frozen_*.json")))
-        if len(found) == 1:
+        newest = _newest_frozen_path(run_dir)
+        if newest:
             try:
-                with open(found[0], encoding="utf-8") as f:
+                with open(newest, encoding="utf-8") as f:
                     snap = json.load(f)
                 fit = snap.get("fit") or {}
                 n = fit.get("fit_n")
@@ -351,7 +364,7 @@ def render_two_picks(v):
                    ("%.1f" % pick["confidence"]
                     if isinstance(pick.get("confidence"),
                                   (int, float)) else "—"),
-                   fmt_edge(pick.get("ev_value"))))
+                   fmt_edge(board_presentation.headline_ev(pick))))
 
     parts = [_line("First pick", tp.get("first"))]
     runner = tp.get("runner_up")
@@ -460,23 +473,23 @@ def render_goal_verifier(v):
             + (f"; story/board views disagree (C2)"
                if sc.get("c2_disagreement") else "")
             + ".</p>")
-    # (a) Story agreement: the story pick, agree/disagree,
+    # (a) Story match: the story pick, match or not,
     # the distance in points, and the evidence string.
     ag = gv.get("agreement")
     if isinstance(ag, dict):
         if isinstance(ag.get("agree"), bool):
-            agree_txt = "agrees" if ag["agree"] else "disagrees"
+            agree_txt = "matches" if ag["agree"] else "does not match"
         else:
             agree_txt = GV_NOT_AVAILABLE
         dist = (_gv_pts(ag.get("distance_pts"))
                 if ag.get("distance_pts") is not None else GV_NOT_AVAILABLE)
         lines.append(
-            f"<p><b>Story agreement:</b> story pick "
+            f"<p><b>Story match:</b> story pick "
             f"{esc(_gv_pick(ag.get('story_pick')))} — {esc(agree_txt)} "
             f"(distance {esc(dist)}). "
             f"Evidence: {esc(_gv_text(ag.get('evidence')))}</p>")
     else:
-        lines.append("<p><b>Story agreement:</b> not available.</p>")
+        lines.append("<p><b>Story match:</b> not available.</p>")
     # (b) Evidence audit: verdict, recomputed probability vs claimed,
     # delta, flags, and the evidence string.
     # INTEGRATION (target re-audit): on a SWAP leg the audit that judges
@@ -569,7 +582,7 @@ def render_goal_verifier(v):
 # configured, timed out, unavailable, unusable, budget exhausted)
 # renders "LLM check did not run" + the reason — the board never
 # silently pretends the check ran. A check that ran renders keep /
-# modify-taken / modify-declined with the reason.
+# change-taken / change-declined with the reason.
 def render_llm_check_line(v):
     rec = v.get("llm_check")
     if not isinstance(rec, dict):
@@ -590,10 +603,10 @@ def render_llm_check_line(v):
                             rec.get("recommended_outcome") or "")
         target = target.strip()
         if rec.get("taken"):
-            return ("<p class='llm-check-line'>LLM check: modify to %s "
+            return ("<p class='llm-check-line'>LLM check: change to %s "
                     "&mdash; taken</p>" % esc(target))
         reason = rec.get("decline_reason") or rec.get("reason") or ""
-        text = ("LLM check: modify to %s &mdash; declined" % esc(target))
+        text = ("LLM check: change to %s &mdash; declined" % esc(target))
         if reason:
             text += " (%s)" % esc(reason)
         return "<p class='llm-check-line'>%s</p>" % text
@@ -873,7 +886,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
 
     def add(name, legs, note="", combined_override=_NA, hit_override=_NA,
             mark_ladder=False, category=None, empty_reason=None,
-            pool_counts=None, info_extra=None):
+            pool_counts=None, info_extra=None, metrics_line=None):
         # D-21: ``name`` is the user-facing display name (the achieved
         # name when an odds-target slip fell short); ``category`` is
         # the stable internal name, carried so slips.json can record
@@ -902,6 +915,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                     "combined_odds": None,
                     "hit_rate": None,
                     "standing_code": True,
+                    "metrics_line": metrics_line,
                     "empty_reason": empty_reason,
                     "pool_counts": pool_counts,
                 })
@@ -915,6 +929,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 "note": (note + " " + (empty_reason or "")).strip(),
                 "legs": [], "leg_summaries": [],
                 "combined_odds": None, "hit_rate": None,
+                "metrics_line": metrics_line,
                 "empty_reason": empty_reason,
                 "pool_counts": pool_counts,
             })
@@ -928,7 +943,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 add(f"{name} — Part {pi + 1} (legs {start}–{end})", chunk,
                     note + f" Part {pi + 1} of {nparts}.",
                     category=(f"{category}_part{pi + 1}"
-                              if category else None))
+                              if category else None),
+                    metrics_line=metrics_line)
             return
         combined = 1.0
         hit = 1.0
@@ -966,6 +982,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             "overlap": (info_extra or {}).get("overlap"),
             "honesty": (info_extra or {}).get("honesty"),
             "joint_rates": (info_extra or {}).get("joint_rates"),
+            "metrics_line": metrics_line or (info_extra or {}).get(
+                "metrics_line"),
         })
 
     def fam(name, info, note="", category=None):
@@ -978,7 +996,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             mark_ladder=bool(info["category"].get("mark_ladder")),
             category=category,
             empty_reason=info.get("empty_reason"),
-            pool_counts=info.get("pool_counts"), info_extra=info)
+            pool_counts=info.get("pool_counts"), info_extra=info,
+            metrics_line=info.get("metrics_line"))
 
     # Categories in config order. Singles categories are rendered as one
     # slip entry (10 legs) with no combined odds / hit rate — the booker
@@ -997,14 +1016,17 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         # D-21: the table shows the ACHIEVED display name (renamed
         # when the slip fell short); the internal name rides along
         # as "category" so slips.json records both.
-        disp = info.get("display_name") or display[name]
+        # D1/D4: approved name wins over any stale display name.
+        disp = board_presentation.slip_display_name(
+            name, info.get("display_name") or display[name])
         if cat["source"] == "filter":
             fam(disp, info, note, category=name)
         elif cat.get("singles"):
             add(disp, legs, note,
                 combined_override=None, hit_override=None, category=name,
                 empty_reason=info.get("empty_reason"),
-                pool_counts=info.get("pool_counts"), info_extra=info)
+                pool_counts=info.get("pool_counts"), info_extra=info,
+                metrics_line=info.get("metrics_line"))
         else:
             # Shortfall/notes ride in the note so a short slip shows
             # its reason on the board, not just its legs.
@@ -1013,7 +1035,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                                   if info.get("shortfall") else []) if s])
             add(disp, legs, (note + " " + extra).strip(), category=name,
                 empty_reason=info.get("empty_reason"),
-                pool_counts=info.get("pool_counts"), info_extra=info)
+                pool_counts=info.get("pool_counts"), info_extra=info,
+                metrics_line=info.get("metrics_line"))
     return slips
 
 
@@ -1991,11 +2014,11 @@ def inventory_rows(event, verdict):
 # ---------------------------------------------------------------- HTML
 CSS = """
 :root{--bg:#f7f7f5;--card:#fff;--text:#1a1a1a;--muted:#5c5c5c;--border:#ddd;
---agree:#1d7a3d;--agree-bg:#e2f3e8;--modify:#8a6100;--modify-bg:#fdf3d7;
---reject:#a12020;--reject-bg:#fbe4e4;--accent:#0b5cad;--accent-bg:#e3eefb}
+--good:#1d7a3d;--good-bg:#e2f3e8;--caution:#8a6100;--caution-bg:#fdf3d7;
+--bad:#a12020;--bad-bg:#fbe4e4;--accent:#0b5cad;--accent-bg:#e3eefb}
 @media(prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--text:#ececec;
---muted:#a8a8a8;--border:#3a3a3a;--agree:#5fd08a;--agree-bg:#173a24;--modify:#e8b93e;
---modify-bg:#3d2f08;--reject:#f08a8a;--reject-bg:#3d1a1a;--accent:#7ab8f5;--accent-bg:#16283d}}
+--muted:#a8a8a8;--border:#3a3a3a;--good:#5fd08a;--good-bg:#173a24;--caution:#e8b93e;
+--caution-bg:#3d2f08;--bad:#f08a8a;--bad-bg:#3d1a1a;--accent:#7ab8f5;--accent-bg:#16283d}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 main{max-width:920px;margin:0 auto;padding:0 14px 40px}
@@ -2009,9 +2032,9 @@ h3{font-size:17px;margin:22px 0 8px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;
 padding:14px 16px;margin:12px 0}
 .badge{display:inline-block;padding:2px 10px;border-radius:20px;font-weight:700;font-size:13px}
-.badge.pick{background:var(--agree-bg);color:var(--agree)}
-.badge.nobet{background:var(--reject-bg);color:var(--reject)}
-.badge.reject{background:var(--reject-bg);color:var(--reject)}
+.badge.pick{background:var(--good-bg);color:var(--good)}
+.badge.nobet{background:var(--bad-bg);color:var(--bad)}
+.badge.bad{background:var(--bad-bg);color:var(--bad)}
 .badge.flag{background:var(--accent-bg);color:var(--accent)}
 .statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
 .stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center}
@@ -2019,9 +2042,9 @@ padding:14px 16px;margin:12px 0}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
 th{background:var(--accent-bg);color:var(--text)}
-tr.sel td{background:var(--agree-bg);font-weight:600}
+tr.sel td{background:var(--good-bg);font-weight:600}
 .num{font-variant-numeric:tabular-nums}
-.pos{color:var(--agree);font-weight:700}.neg{color:var(--reject);font-weight:700}
+.pos{color:var(--good);font-weight:700}.neg{color:var(--bad);font-weight:700}
 details{margin-top:10px}
 details summary{cursor:pointer;font-weight:600;color:var(--accent);padding:4px 0}
 details table{margin-top:6px}
@@ -2030,8 +2053,8 @@ details table{margin-top:6px}
 .meta{color:var(--muted);font-size:13px}
 .market-line{font-size:15px;margin:8px 0}
 .rationale{margin:8px 0}
-.note{background:var(--modify-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
-.warn{background:var(--reject-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.note{background:var(--caution-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.warn{background:var(--bad-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
 .verifier{margin:10px 0 2px;padding:8px 12px;border:1px dashed var(--border);border-radius:8px;font-size:13px;color:var(--muted)}
 .verifier p{margin:4px 0}
 .verifier .verifier-title{font-weight:700;color:var(--text)}
@@ -2270,6 +2293,16 @@ def slip_table(slips, codes, display=None, booked_names=None,
                                                    "three_odds") else ""):
                 if _line and _line not in (s["note"] or ""):
                     note += f"<br><span class='meta'>{esc(_line)}</span>"
+        if s.get("metrics_line"):
+            note += (f"<br><span class='meta'>"
+                     f"{esc(s['metrics_line'])}</span>")
+        # D1/D2: provisional explanation and trial label print on
+        # the row itself, even when the config note is stale.
+        for _label in board_presentation.slip_label_lines(
+                s.get("category"), s.get("name"),
+                existing=(s.get("note") or "") + " "
+                + (s.get("metrics_line") or "")):
+            note += f"<br><span class='meta'>{esc(_label)}</span>"
         if s["note"]:
             note += f"<br><span class='meta'>{esc(s['note'])}</span>"
         leg_list = ""
@@ -2305,7 +2338,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # F-351: heading is the BOOKED (achieved-odds) name when
         # booking renamed the slip -- never the target name over a
         # sub-band slip ("1000 odds" over 462.66 booked).
-        heading = (booked_names or {}).get(s.get("category")) or s["name"]
+        heading = board_presentation.slip_display_name(
+            s.get("category"),
+            (booked_names or {}).get(s.get("category")) or s["name"])
         rows.append(
             f"<tr><td>{i}. {esc(heading)}{note}{leg_list}</td>"
             f"<td class='num'>{len(s['legs'])}</td>"
@@ -2469,22 +2504,10 @@ def _is_thin(v):
 
 
 def _ev_pts(v):
-    """EV in points per 100 staked. Stamped ev_value first; else
-    win% x (odds - 1) - lose%, push refunded."""
-    ev = _num_or_none(v.get("ev_value"))
-    if ev is not None:
-        return ev
-    odds = _num_or_none(v.get("odds"))
-    win = _num_or_none(v.get("p_win_pct"))
-    if win is None:
-        win = _num_or_none(v.get("confidence"))
-    lose = _num_or_none(v.get("p_lose_pct"))
-    if odds is None or win is None:
-        return None
-    if lose is None:
-        push = _num_or_none(v.get("p_push_pct")) or 0.0
-        lose = max(0.0, 100.0 - win - push)
-    return win * (odds - 1.0) - lose
+    """The one headline EV everywhere: recomputed from the GOAT
+    probability and printed odds. Stamped ev_value on another
+    basis never drives dashboard counts, Best value or rows."""
+    return board_presentation.headline_ev(v)
 
 
 def _lb_ev_pts(v):
@@ -2502,20 +2525,20 @@ def _xg_missing(v):
         or source == "apwin"
 
 
-def headline_pool(verdicts):
-    """Selections fit to headline: slip-eligible (not explicitly
-    ineligible), non-thin, audit not NOT_SUPPORTED."""
+def headline_pool(verdicts, now=None):
+    """Selections fit to headline: positive gate proof only, the
+    same gate_pass that labels a card Slip-eligible. A watchlist
+    pick, stamped or not, never headlines Strongest, Best value
+    or Top 10."""
     return [v for v in verdicts or []
-            if isinstance(v, dict) and v.get("verdict") == "SELECTION"
-            and v.get("slip_eligible") is not False
-            and not _is_thin(v)
-            and _audit_verdict(v) != "NOT_SUPPORTED"]
+            if isinstance(v, dict)
+            and board_presentation.gate_pass(v, now)]
 
 
-def headline_picks(verdicts):
+def headline_picks(verdicts, now=None):
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    pool = headline_pool(sels)
+    pool = headline_pool(sels, now)
     by_conf = sorted(pool, key=lambda v: (
         -(_num_or_none(v.get("confidence")) or 0),
         -(_num_or_none(v.get("combined_score")) or 0),
@@ -2524,18 +2547,28 @@ def headline_picks(verdicts):
         -(_num_or_none(v.get("value_edge")) or 0),
         -(_ev_pts(v) or 0)))
     with_ev = [v for v in pool if _ev_pts(v) is not None]
+    # Excluded reasons are mutually exclusive, in this order, so
+    # they sum to every selection outside the pool exactly once.
+    excluded = {"thin": 0, "not_supported": 0, "slip_ineligible": 0,
+                "no_gate_proof": 0}
+    pool_ids = {id(v) for v in pool}
+    for v in sels:
+        if id(v) in pool_ids:
+            continue
+        if _is_thin(v):
+            excluded["thin"] += 1
+        elif _audit_verdict(v) == "NOT_SUPPORTED":
+            excluded["not_supported"] += 1
+        elif v.get("slip_eligible") is False:
+            excluded["slip_ineligible"] += 1
+        else:
+            excluded["no_gate_proof"] += 1
     return {
         "pool": pool,
         "strongest": by_conf[:5],
         "top10": by_edge[:10],
         "best_value": max(with_ev, key=_ev_pts) if with_ev else None,
-        "excluded": {
-            "thin": sum(1 for v in sels if _is_thin(v)),
-            "not_supported": sum(
-                1 for v in sels if _audit_verdict(v) == "NOT_SUPPORTED"),
-            "slip_ineligible": sum(
-                1 for v in sels if v.get("slip_eligible") is False),
-        },
+        "excluded": excluded,
     }
 
 
@@ -2550,13 +2583,13 @@ def _pick_row(i, v):
             f"<td class='num'>{fmt_edge(lb)}</td></tr>")
 
 
-def dashboard_honesty_html(verdicts):
+def dashboard_honesty_html(verdicts, now=None):
     """EV headline, edge-vs-EV line, Strongest 5, Best value, Top 10.
     All from headline_pool, so the header cannot crown a pick the
     slips exclude."""
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    h = headline_picks(sels)
+    h = headline_picks(sels, now)
     ev_pos = sum(1 for v in sels if (_ev_pts(v) or 0) > 0)
     edge_pos = sum(1 for v in sels
                    if (_num_or_none(v.get("value_edge")) or 0) > 0)
@@ -2570,12 +2603,14 @@ def dashboard_honesty_html(verdicts):
         f"to the de-vigged fair price; EV is what the price pays. "
         f"A positive edge with negative EV still loses on average: "
         f"edge is not profit.</p>",
-        f"<p class='meta'>Headlines below use the slip-eligible, "
-        f"non-thin pool ({len(h['pool'])} of {len(sels)} selections; "
-        f"excluded from headlines: {ex['thin']} thin, "
+        f"<p class='meta'>Headlines below use the slip-eligible pool "
+        f"with positive gate proof ({len(h['pool'])} of {len(sels)} "
+        f"selections; excluded from headlines: {ex['thin']} thin, "
         f"{ex['not_supported']} audit NOT_SUPPORTED, "
-        f"{ex['slip_ineligible']} slip-ineligible). Thin picks are "
-        f"speculative, not suitable for slips.</p>",
+        f"{ex['slip_ineligible']} slip-ineligible, "
+        f"{ex['no_gate_proof']} watchlist with no positive gate "
+        f"proof). Thin picks are speculative, not suitable for "
+        f"slips.</p>",
         "<p class='meta'>Headline pool: "
         + esc(", ".join("%s v %s" % (v.get("home"), v.get("away"))
                         for v in h["pool"]) or "none")
@@ -2799,49 +2834,40 @@ def _parse_ts(value):
 
 
 def odds_age_line(verdicts, events=None, now=None):
-    """Odds age at report build, from the oldest recorded retrieval.
-    Stale past 4h (board_honesty tolerance). Booking re-reads live
-    odds, so a stale board price is a disclosure, not a booked price."""
-    stamps = [t for t in (_parse_ts(v.get("odds_retrieved_at"))
-                          for v in verdicts or []
-                          if isinstance(v, dict)) if t]
-    if not stamps:
-        stamps = [t for t in (_parse_ts((e.get("odds") or {})
-                                        .get("retrieved_at"))
-                              for e in events or []
-                              if isinstance(e, dict)) if t]
-    if not stamps:
-        return ("Odds age: retrieval time not recorded for this "
-                "board, so no age is claimed. Booking re-reads "
-                "live odds.")
+    """Q5 truthful odds-age header: median, p90, max, share over 4h,
+    from per-fixture retrieval stamps. Event stamps fill fixtures
+    whose verdict carries none."""
     now = now or datetime.now(timezone.utc)
-    oldest, newest = min(stamps), max(stamps)
-    minutes = int(round((now - oldest).total_seconds() / 60))
-    hours, mins = divmod(abs(minutes), 60)
-    age = f"{hours}h {mins:02d}m" if hours else f"{mins}m"
-    stale = minutes > 240
-    return (f"Odds retrieved {oldest.strftime('%H:%M')} to "
-            f"{newest.strftime('%H:%M')} UTC; oldest price is {age} "
-            f"old at report build"
-            + (" (stale, past the 4h disclosure line)" if stale else "")
-            + ". Prices move after retrieval; booking re-reads "
-              "live odds and books at the live price.")
+    if True:
+        rows = []
+        ev_stamps = {}
+        for e in events or []:
+            if isinstance(e, dict):
+                ev_stamps[e.get("eventId")] = (
+                    (e.get("odds") or {}).get("retrieved_at"))
+        for v in verdicts or []:
+            if isinstance(v, dict):
+                row = dict(v)
+                if not row.get("odds_retrieved_at"):
+                    row["odds_retrieved_at"] = ev_stamps.get(
+                        v.get("eventId"))
+                rows.append(row)
+        return board_presentation.odds_age_header(rows, now)
+    return ("Odds age: retrieval time not recorded for this board, "
+            "so no age is claimed. Booking re-reads live odds.")
 
 
 def fixture_card(n, verdict, event, msport, story=None, enrich=None,
-                 membership=None):
+                 membership=None, now=None):
     v = verdict
     hour = kickoff_hour(v)
     badge = "pick" if v["verdict"] == "SELECTION" else "nobet"
-    market_line = (f"{esc(v['market'])}"
-                   + (f" ({esc(v['specifier'])})" if v.get("specifier") else "")
-                   + f" — {esc(v['outcome'])}")
-    edge_cls = "pos" if float(v.get("value_edge") or 0) >= 0 else "neg"
+    pick_label = board_presentation.pick_label(v, now)
     flags = []
     if v["eventId"] == ARNETT_ID:
         flags.append("<span class='badge flag'>Kicked off before delivery — record only, not in any slip</span>")
     if SRL_MARKER in (v.get("home") or "") or SRL_MARKER in (v.get("away") or ""):
-        flags.append("<span class='badge reject'>Simulated fixture (SRL) — no bet</span>")
+        flags.append("<span class='badge bad'>Simulated fixture (SRL): no bet</span>")
     if v["verdict"] == "SELECTION" and _is_thin(v):
         flags.append("<span class='badge flag'>thin data: speculative, "
                      "not suitable for slips</span>")
@@ -2851,31 +2877,23 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
     if flag_html:
         flag_html = f"<div style='margin:6px 0'>{flag_html}</div>"
 
-    if v["verdict"] == "NO_BET":
-        if v.get("market") is None:
-            # A data-void no-bet prices nothing: confidence/odds/value_edge/
-            # implied_prob are all None. Say so plainly instead of rendering
-            # "None%" or crashing on the implied-probability format.
-            body = ("<p class='market-line'>No bet — no market could be priced "
-                    "for this fixture.</p>")
-        else:
-            conf = v.get("confidence")
-            imp = v.get("implied_prob")
-            body = (f"<p class='market-line'>No bet. Best available market was "
-                    f"{market_line} @ {fmt_odds(v.get('odds'))} — confidence "
-                    f"{conf if conf is not None else '—'}% "
-                    f"against {f'{imp:.1f}' if imp is not None else '—'}% implied (edge "
-                    f"<span class='{edge_cls}'>{fmt_edge(v.get('value_edge'))}</span>).</p>")
-    else:
-        body = (f"<p class='market-line'>Selection: <b>{market_line}</b> @ "
-                f"<b>{fmt_odds(v['odds'])}</b> · Confidence <b>{v['confidence']}%</b> "
-                f"({esc(push_split_text(v))}) · "
-                f"Implied (de-vigged fair) {v['implied_prob']:.1f}% · "
-                f"Value edge <span class='{edge_cls}'>"
-                f"{fmt_edge(v['value_edge'])}</span> · "
-                f"EV {fmt_edge(_ev_pts(v))} points per 100 staked · "
-                f"lower-bound EV {fmt_edge(_lb_ev_pts(v))} "
-                f"(pessimistic chance; see Notes)</p>")
+    # The market line is card_text verbatim, so structured board
+    # data copies the exact printed line.
+    body = ("<p class='market-line'>%s</p>"
+            % esc(board_presentation.card_text(v, now)))
+    if v["verdict"] != "NO_BET":
+        if True:
+            _diag = board_presentation.raw_edge_diagnostic(v)
+            if _diag:
+                body += f"<p class='meta'>{esc(_diag)}</p>"
+            _age = board_presentation.leg_odds_age(v, now or datetime.now(timezone.utc))
+            body += f"<p class='meta'>{esc(_age['text'])}.</p>"
+            _cov = board_presentation.coverage_vector(
+                v, now or datetime.now(timezone.utc))
+            body += f"<p class='meta'>{esc(_cov['text'])}</p>"
+            _conflict = board_presentation.story_conflict_line(v)
+            if _conflict:
+                body += f"<p class='meta'>{esc(_conflict)}</p>"
     # D-18 (10 Dec 2026): a Both Halves pick prints its measured rate
     # with its sample sizes — the rate is the pick's evidence, counted
     # from half-time scores, never a Poisson total. When the rate is
@@ -2910,7 +2928,8 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
         body += _membership_html(v, membership)
-    body += f"<p class='rationale'>{esc(v.get('rationale', ''))}</p>"
+    body += ("<p class='rationale'>%s</p>" % esc(
+        board_presentation.scrub_rationale(v.get('rationale', ''))))
     body += render_story_line(story)
     body += render_two_picks(v)
     body += render_goal_verifier(v)
@@ -2943,7 +2962,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
 
     return (f"<section class='card' id='f{n}'><div class='fixture-head'>"
             f"<span class='teams'>{n}. {esc(v['home'])} v {esc(v['away'])}</span>"
-            f"<span class='badge {badge}'>{'Selection' if badge == 'pick' else 'No bet'}</span></div>"
+            f"<span class='badge {badge}'>{esc(pick_label)}</span></div>"
             f"<div class='meta'>{esc(v['league'])} · Kickoff {esc(kickoff_short(v))} WAT · "
             f"{esc(v['eventId'])}</div>{flag_html}{body}{raw_html}{inv_html}</section>")
 
@@ -3135,7 +3154,7 @@ def market_diversity_section(verdicts, events=None):
         "catalogue-only: player props and other markets with no "
         "player/event model or data behind them are not priced, "
         "because an edge invented without data is worse than no "
-        "price. Each fixture's pick is the max calibrated edge "
+        "price. Each fixture's analysis pick is the max interim-confidence edge "
         "among its story-aligned gated markets (F-308).</p>\n"
         "<table><tr><th>Family</th><th>Selections</th><th>Share</th>"
         "<th>Fixtures priced</th></tr>%s</table>\n%s"
@@ -3374,8 +3393,10 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
                          + esc(board_honesty.render_text(report)) + "</pre>")
             comp = report.get("data_completeness") or {}
             parts.append(
-                f"<p>Data lines: {comp.get('with_data_score')}/"
-                f"{comp.get('fixtures')} fixtures with data score, "
+                f"<p>Data lines: coverage tiers "
+                f"{esc(str(board_presentation.coverage_counts(verdicts)['tiers']) if True else 'not recorded')}, "
+                f"{comp.get('with_data_score')}/"
+                f"{comp.get('fixtures')} fixtures with a quality score, "
                 f"{comp.get('with_previews')} with preview count "
                 f"({comp.get('previews_zero')} zero, "
                 f"{comp.get('previews_ge10')} reached 10 sources, "
@@ -4263,6 +4284,43 @@ def run_checklist_closeout(run_dir, delivered_evidence,
     return subprocess.run(cmd).returncode
 
 
+def _run_release_gate(verdicts_sorted, slips):
+    """Slice D release gate, fail closed (19 Dec 2026 wiring).
+
+    Runs on the full render path only, before slips.json is
+    rewritten and before report.html renders. On failure it
+    writes withheld_release_gate.txt, leaves slips.json bytes
+    untouched and raises SystemExit naming the failed checks, so
+    the caller exit is nonzero and the booker must key off that
+    exit and the withheld file, never off slips.json presence
+    (a stale slips.json may sit in the folder). On pass it clears
+    a withheld file left by an earlier failed run, so a fixed
+    rerun is not blocked forever. release_gate.json is written
+    either way: the artefact the gate judged."""
+    _gate_cfg = release_gates.load_config()
+    _gate = release_gates.release_gate(
+        {"cards": verdicts_sorted, "slips": slips,
+         "booking_time": datetime.now(timezone.utc).isoformat()},
+        cfg=_gate_cfg)
+    with open(os.path.join(BASE, "release_gate.json"), "w",
+              encoding="utf-8") as _fh:
+        json.dump(_gate, _fh, indent=2)
+    if not _gate["passed"]:
+        with open(os.path.join(BASE, "withheld_release_gate.txt"),
+                  "w", encoding="utf-8") as _fh:
+            _fh.write((_gate.get("withheld_page") or "WITHHELD")
+                      + "\n")
+        raise SystemExit(
+            "release gate failed, board withheld: "
+            + ", ".join(name for name, check
+                        in _gate["checks"].items()
+                        if not check["passed"]))
+    _stale = os.path.join(BASE, "withheld_release_gate.txt")
+    if os.path.exists(_stale):
+        os.remove(_stale)
+    return _gate
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -4469,6 +4527,12 @@ def main(argv=None):
             "hit_rate": ns_hit,
             "standing_code": True,
         })
+    # Release gate before booking and delivery (19 Dec 2026):
+    # full render path only. --slips-only is a pre-checklist
+    # rebuild and skips the gate by design; the cron step 7B
+    # full build is the gating build before the booker runs.
+    if not args.slips_only:
+        _run_release_gate(verdicts_sorted, slips)
     # --use-existing-slips: the gated file on disk IS the board of
     # record -- do not rewrite it (re-serialising would change its
     # bytes and make the checklist's recorded board fingerprint read
@@ -4502,15 +4566,27 @@ def main(argv=None):
                        "ranking_flags": slip_builder.ranking_flags(),
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
+                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")
         return 0
 
-    # Dashboard numbers
-    bookable = [v for v in verdicts_sorted if v["verdict"] == "SELECTION"]
+    # Dashboard numbers. DS19 Q6/Q14: one build time drives the
+    # bookable rule, started split and header times; printed counts
+    # assert against parsed totals before anything renders.
+    build_time = datetime.now(timezone.utc)
+    if True:
+        board_presentation.assert_board_counts(
+            {"fixtures": len(verdicts_sorted),
+             "selections": tally.get("SELECTION", 0),
+             "no_bets": tally.get("NO_BET", 0)}, verdicts_sorted)
+    bookable = [v for v in verdicts_sorted if v["verdict"] == "SELECTION"
+                and (board_presentation.bookable(v, build_time))]
+    started_fixtures = [v for v in verdicts_sorted
+                        if True
+                        and board_presentation.started(v, build_time)]
     # Mean confidence is a selections statistic: no-bet verdicts carry
     # confidence=None (nothing was priced) and must neither drag the mean
     # toward 0 nor crash the build. Only selections with a recorded
@@ -4521,12 +4597,17 @@ def main(argv=None):
     # A3/C2: headlines from the slip-eligible, non-thin,
     # not-NOT_SUPPORTED pool; value means EV. See dashboard_honesty_html.
     ev_pos = [v for v in bookable if (_ev_pts(v) or 0) > 0]
-    dashboard_html = dashboard_honesty_html(verdicts_sorted)
+    dashboard_html = dashboard_honesty_html(verdicts_sorted, build_time)
     membership = slip_membership(slips)
 
     # Group fixtures by time block
     blocks = {}
+    started_items = []
     for i, v in enumerate(verdicts_sorted, 1):
+        if True and \
+                board_presentation.started(v, build_time):
+            started_items.append((i, v))
+            continue
         key, label = time_block(kickoff_hour(v))
         blocks.setdefault(key, (label, []))[1].append((i, v))
 
@@ -4543,7 +4624,21 @@ def main(argv=None):
                 n, v, event, msport.get(v["eventId"]),
                 story=story_by_id.get(v["eventId"]),
                 enrich=(enrichment or {}).get(v["eventId"]),
-                membership=membership))
+                membership=membership, now=build_time))
+    if started_items:
+        fixture_html.append(
+            f"<h2 id='block-started'>Started, not bookable "
+            f"({len(started_items)} fixtures)</h2>"
+            "<p class='sub'>Kickoff is inside the 10 minute booking "
+            "buffer or already past. Analysis only: never counted "
+            "as selections and never in slips.</p>")
+        for n, v in started_items:
+            event = ev_by_id.get(v["eventId"]) or {}
+            fixture_html.append(fixture_card(
+                n, v, event, msport.get(v["eventId"]),
+                story=story_by_id.get(v["eventId"]),
+                enrich=(enrichment or {}).get(v["eventId"]),
+                membership=membership, now=build_time))
 
     notes = verdicts_data.get("notes") or []
     run_date_str = verdicts_data.get("date", "2026-12-01")
@@ -4612,19 +4707,23 @@ def main(argv=None):
             out.append(f"<b>{seg}</b>" if i % 2 == 1 else seg)
         return "".join(out)
 
-    _pm_path = os.path.join(os.path.dirname(BASE), "2026-12-01", "post_mortem_strip.md")
+    from datetime import timedelta as _td
+    _prev_day = (run_date - _td(days=1)).strftime("%Y-%m-%d")
+    _pm_path = os.path.join(os.path.dirname(BASE), _prev_day, "post_mortem_strip.md")
+    _pm_label = (board_presentation.postmortem_label(run_date_str)
+                 if True else "Yesterday")
     if os.path.exists(_pm_path):
         _pm_items = []
         for _ln in open(_pm_path, encoding="utf-8").read().splitlines():
             _ln = _ln.strip()
             if _ln.startswith("- "):
                 _pm_items.append(f"<li>{_md_bold(esc(_ln[2:]))}</li>")
-        postmortem_html = ("<div class='postmortem'><h3>Yesterday (1 Dec) — post-mortem</h3><ul>"
+        postmortem_html = ("<div class='postmortem'><h3>%s post-mortem</h3><ul>" % esc(_pm_label)
                            + "".join(_pm_items) + "</ul></div>") if _pm_items else ""
     else:
-        postmortem_html = ("<p class='note'><b>Day 1 — no yesterday post-mortem strip.</b> This is the first run, so there is no "
+        postmortem_html = ("<p class='note'><b>No %s post-mortem strip.</b> There is no "
                            "previous day to score against. From tomorrow, this header carries yesterday's results, hit rate, "
-                           "ROI and calibration by odds band.</p>")
+                           "ROI and calibration by odds band.</p>" % esc(_pm_label))
 
     # D-19 (10 Dec 2026): publish the frozen calibration (fit sample
     # size + Brier score) in the board header.
@@ -4637,7 +4736,55 @@ def main(argv=None):
     manifest = coverage_manifest(coverage, _ss_census, verdicts_sorted)
     cov_line = coverage_manifest_text(manifest)
     notes_section = notes_html(manifest, verdicts_sorted, notes=notes)
-    odds_line = odds_age_line(verdicts_sorted, events)
+    odds_line = odds_age_line(verdicts_sorted, events, now=build_time)
+    _delivery = verdicts_data.get("delivered_at") or "not yet delivered"
+    # Real cutoff: a recorded booking cutoff when present, else the
+    # earliest bookable kickoff at build (build + buffer). Never a
+    # repeat of build time dressed as a cutoff.
+    _cutoff_time = board_presentation.parse_time(
+        verdicts_data.get("booking_cutoff")
+        or verdicts_data.get("cutoff_time"))
+    if _cutoff_time is None:
+        from datetime import timedelta as _buffer_td
+        _cutoff_time = build_time + _buffer_td(
+            minutes=board_presentation.BOOKABLE_BUFFER_MINUTES)
+    header_times = (
+        f"Built {build_time.strftime('%Y-%m-%d %H:%M UTC')}; "
+        f"delivery {_delivery}; booking cutoff: kickoff after "
+        f"{_cutoff_time.strftime('%H:%M UTC')} at build (more than "
+        f"10 minutes after booking; booking re-checks).")
+    _scored_days = verdicts_data.get("scored_days")
+    _sample = (verdicts_data.get("graded_sample_size")
+               or verdicts_data.get("sample_size"))
+    if _sample is None:
+        try:
+            _newest = _newest_frozen_path(BASE)
+            if _newest:
+                with open(_newest, encoding="utf-8") as _fh:
+                    _sample = (json.load(_fh).get("fit") or {}).get("fit_n")
+        except Exception:
+            _sample = None
+    if _scored_days is None:
+        _it = load("information_test.json", None)
+        if isinstance(_it, dict):
+            _scored_days = _it.get("scored_days") or _it.get("days")
+    verdicts_data["scored_days"] = _scored_days
+    verdicts_data["graded_sample_size"] = _sample
+    interim_line = board_presentation.interim_confidence_line(
+        _scored_days, _sample)
+    try:
+        _config_line = release_gates.board_config_line()
+    except Exception as exc:
+        raise RuntimeError(
+            "release_gates board_config_line failed, board "
+            "withheld: %s" % exc)
+    # Structured data first: the doc below prints its counts, so
+    # assignment must precede rendering (High A).
+    _board_data = board_presentation.board_data(
+        verdicts_sorted, build_time,
+        delivery_time=verdicts_data.get("delivered_at"),
+        cutoff_time=_cutoff_time, scored_days=_scored_days,
+        sample_size=_sample)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -4654,7 +4801,10 @@ def main(argv=None):
 {revised_banner}
 <p class="sub">Game Outcome AI Technologies — Daily report — {report_date_long}</p>
 <p class="sub">GOAT AI (Game Outcome AI Technologies), {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
-calibrated engine (de-vigged fair implied probability, half-level Both Halves data, combined-score ranking).
+engine (de-vigged fair implied probability, half-level Both Halves data, combined-score ranking).
+{esc(interim_line)}
+{esc(header_times)}
+{esc(_config_line)}
 Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
 {postmortem_html}
 {calibration_html}
@@ -4662,8 +4812,10 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 
 <h2 id="dashboard">Dashboard</h2>
 <div class="statgrid">
-<div class="stat"><b>{len(bookable)}</b>Selections</div>
-<div class="stat"><b>{tally.get('NO_BET', 0)}</b>No bets</div>
+<div class="stat"><b>{_board_data['header']['counts']['slip_eligible']}</b>Slip-eligible</div>
+<div class="stat"><b>{_board_data['header']['counts']['watchlist']}</b>Analysis pick (watchlist)</div>
+<div class="stat"><b>{_board_data['header']['counts']['started']}</b>Started, not bookable</div>
+<div class="stat"><b>{_board_data['header']['counts']['no_bets']}</b>No bets</div>
 <div class="stat"><b>{mean_conf:.1f}%</b>Mean confidence</div>
 <div class="stat"><b>{len(ev_pos)} of {len(bookable)}</b>EV-positive picks</div>
 {_ss_stat}
@@ -4699,6 +4851,9 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 {checklist_html}
 </main></body></html>"""
 
+    with open(os.path.join(BASE, "board_data.json"), "w",
+              encoding="utf-8") as f:
+        json.dump(_board_data, f, indent=2)
     out = os.path.join(BASE, "report.html")
     with open(out, "w", encoding="utf-8") as f:
         f.write(doc)

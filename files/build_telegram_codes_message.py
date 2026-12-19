@@ -14,6 +14,9 @@ file first, but no script did it — the 1 Dec measurement was a one-off
 Rules, all deliberate:
   * Plain text, no parse mode. No markup, so nothing counts toward the
     4,096 UTF-16-unit limit except the visible text.
+  * Strongest 5 draws from the headline pool only: positive gate
+    proof (board_presentation.gate_pass at build time, so started
+    and stale-odds picks are out), same pool as the report.
   * NEVER an Under-direction selection in the Strongest 5 (plan rule 17).
     The run folder's own strongest_5 list is the ranking, but any
     Under-direction leg in it is filtered out and refilled from the
@@ -44,10 +47,11 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import board_presentation
 import booking_links
 import tomorrow_close
 
@@ -104,6 +108,14 @@ BOOKING_KEYS = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
+    # D1/D4 approved names (19 Dec 2026); P4 is Short 5.
+    "Single Pick": "single_pick",
+    "Top 3 by Slip Score (provisional)": "top_3_slip_score",
+    "Short 5 by Slip Score (provisional)": "top_5_slip_score",
+    "Top 8 by Slip Score (provisional, step-up only)":
+        "top_8_slip_score",
+    "Non-Under Three": "non_under_three",
+    "Singles Basket (separate codes)": "singles_basket",
 }
 
 
@@ -191,45 +203,75 @@ def _is_thin(v):
     return False
 
 
-def headline_pool(verdicts):
-    """Selections fit to headline: slip-eligible, non-thin, audit not
-    NOT_SUPPORTED, never Under-direction. A3 closeout 18 Dec 2026:
-    the fallback ranking must draw from this pool only, so a thin or
-    NOT_SUPPORTED pick can never headline unlabelled."""
+def headline_pool(verdicts, now=None):
+    """Selections fit to headline: positive gate proof only, the
+    same board_presentation.gate_pass that labels a card
+    Slip-eligible in the report, and never Under-direction
+    (rule 17). Slice AZ parity with build_report.headline_pool:
+    a watchlist pick, stamped or not, never headlines Strongest 5
+    here while the report excludes it. With now given, started,
+    inside-buffer and stale-odds picks drop out in gate_pass."""
     return [v for v in verdicts or []
-            if isinstance(v, dict) and v.get("verdict") == "SELECTION"
-            and v.get("slip_eligible") is not False
-            and not _is_thin(v)
-            and not _audit_not_supported(v)
+            if isinstance(v, dict)
+            and board_presentation.gate_pass(v, now)
             and not is_under_direction(v)]
 
 
-def headline_pool_line(verdicts):
+def _excluded_reason(v, now):
+    """One headline exclusion bucket per selection, in this order,
+    so the printed counts sum to every selection outside the pool
+    exactly once. Classification only: gate_pass decides the pool."""
+    if _is_thin(v):
+        return "thin"
+    if _audit_not_supported(v):
+        return "not_supported"
+    if v.get("slip_eligible") is False:
+        return "slip_ineligible"
+    if is_under_direction(v):
+        return "under"
+    if now is not None and (
+            not board_presentation.bookable(v, now)
+            or (board_presentation.leg_odds_age(v, now)["over_4h"]
+                and not v.get("repriced_at_booking"))):
+        return "not_bookable_or_stale"
+    return "watchlist"
+
+
+def headline_pool_line(verdicts, now=None):
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    pool = headline_pool(sels)
+    pool = headline_pool(sels, now)
+    pool_ids = {id(v) for v in pool}
+    excluded = {"thin": 0, "not_supported": 0, "slip_ineligible": 0,
+                "under": 0, "not_bookable_or_stale": 0,
+                "watchlist": 0}
+    for v in sels:
+        if id(v) not in pool_ids:
+            excluded[_excluded_reason(v, now)] += 1
     # Cap printed names: the full pool list pushed the codes message
     # past the 4096 UTF-16 send limit on real boards. Counts stay
     # exact and the report carries the full pool list.
     names = ", ".join("%s v %s" % (v.get("home", "?"),
                                    v.get("away", "?")) for v in pool[:3])
     if len(pool) > 3:
-        names += ", and %d more" % (len(pool) - 5)
-    return ("headline pool: %d of %d selections; excluded %d thin, "
-            "%d audit NOT_SUPPORTED, %d slip-ineligible. Pool: %s"
-            % (len(pool), len(sels),
-               sum(1 for v in sels if _is_thin(v)),
-               sum(1 for v in sels if _audit_not_supported(v)),
-               sum(1 for v in sels if v.get("slip_eligible") is False),
-               names or "none"))
+        names += ", and %d more" % (len(pool) - 3)
+    return ("headline pool: %d of %d selections (positive gate "
+            "proof only); excluded %d thin, %d audit NOT_SUPPORTED, "
+            "%d slip-ineligible, %d Under-direction, %d not bookable "
+            "at build or stale odds, %d watchlist with no positive "
+            "gate proof. Pool: %s"
+            % (len(pool), len(sels), excluded["thin"],
+               excluded["not_supported"], excluded["slip_ineligible"],
+               excluded["under"], excluded["not_bookable_or_stale"],
+               excluded["watchlist"], names or "none"))
 
 
-def strongest_five(verdicts_data, verdicts):
+def strongest_five(verdicts_data, verdicts, now=None):
     """Strongest 5 from the headline pool only. The run folder's own
     list is honoured in order where its picks are pool members; any
     other slot refills by combined_score from the pool. Pool lists
     absent never widens the ranking to every selection."""
-    pool = headline_pool(verdicts)
+    pool = headline_pool(verdicts, now)
     by_id = {v.get("eventId"): v for v in pool}
     ranked = sorted(pool, key=lambda v: (
         v.get("combined_score") if isinstance(
@@ -277,7 +319,11 @@ def _revised(old_code_specs, date_label, new_codes):
     return revised_board.revised_note(date_label, pairs)
 
 
-def build(run_dir, date, old_code_specs=None):
+def build(run_dir, date, old_code_specs=None, now=None):
+    # Build time judges started and stale odds, as in build_report:
+    # a message built now never headlines a pick that has kicked
+    # off or whose odds are over 4h old without a live reprice.
+    build_time = now if now is not None else datetime.now(timezone.utc)
     codes_path = os.path.join(run_dir, "codes.json")
     slips_path = os.path.join(run_dir, "slips.json")
     verdicts_path = os.path.join(run_dir, "verdicts.json")
@@ -379,8 +425,8 @@ def build(run_dir, date, old_code_specs=None):
                  % (len(selections), len(no_bets), len(verdicts)))
     lines.append("")
     lines.append("Strongest 5")
-    lines.append(headline_pool_line(verdicts))
-    top5 = strongest_five(verdicts_data, verdicts)
+    lines.append(headline_pool_line(verdicts, build_time))
+    top5 = strongest_five(verdicts_data, verdicts, build_time)
     if not top5:
         lines.append("(none qualifying under the current rules)")
     for i, v in enumerate(top5, 1):
@@ -398,6 +444,7 @@ def build(run_dir, date, old_code_specs=None):
     lines.append("Slip codes — SportyBet (load link beside each code)")
 
     lottery_names = []
+    seen_slip_score = False
     # Category order (defect 1 fix, re-point 4 Dec 2026): the run
     # folder's own slips drive which slips are emitted, in board order
     # — the hardcoded list can never go stale again. Order is: the
@@ -534,7 +581,12 @@ def build(run_dir, date, old_code_specs=None):
         # F-351: heading is the booked achieved-odds name, never
         # the target name over a sub-band slip.
         _entry = booked_entry_by_cat.get(slip_cat) or {}
-        heading = _entry.get("display_name") or name
+        # D1/D4: a stale booked name never drops the provisional
+        # label, and P4 prints as Short 5, never Top 5.
+        heading = board_presentation.slip_display_name(
+            slip_cat, _entry.get("display_name") or name)
+        if "Slip Score" in heading:
+            seen_slip_score = True
         # One name, one code, one line: a code already emitted is
         # never emitted again, whatever name carries it second.
         if code and code in _emitted_codes:
@@ -548,14 +600,19 @@ def build(run_dir, date, old_code_specs=None):
             # instead of refusing — checked before the no-legs branch,
             # because an unbooked slip HAD qualifying selections; it
             # was deliberately not booked.
+            _labels = board_presentation.slip_label_lines(
+                slip_cat, heading)
+            _label_text = "".join(" — " + _l for _l in _labels
+                                  if _l.startswith("Trial slip"))
             if name in unbooked:
-                lines.append("%s — unbooked — no code (%s)"
-                             % (name, unbooked[name]))
+                lines.append("%s — unbooked — no code (%s)%s"
+                             % (heading, unbooked[name], _label_text))
             elif n_legs == 0:
                 reason = slip.get("empty_reason") or slip.get("note")
-                lines.append("%s — %s" % (name, reason)
+                lines.append(("%s — %s%s" % (heading, reason, _label_text))
                              if reason else
-                             "%s — no qualifying selections" % name)
+                             "%s — no qualifying selections%s"
+                             % (heading, _label_text))
             else:
                 raise SystemExit(
                     "%s has %d legs but no code in codes.json; refusing "
@@ -589,6 +646,11 @@ def build(run_dir, date, old_code_specs=None):
             else None)
         if _short:
             line += " — %s" % _short
+        # D2: trial label on the slip line itself.
+        for _label in board_presentation.slip_label_lines(
+                slip_cat, heading):
+            if _label.startswith("Trial slip"):
+                line += " — " + _label
         lines.append(line)
         if slip and id(slip) in _bg02_fields:
             for _bg_line in tomorrow_close.bg02_lines(
@@ -599,6 +661,10 @@ def build(run_dir, date, old_code_specs=None):
 
     lines.append("")
     lines.append("Notes")
+    if seen_slip_score:
+        # D1: provisional label explained wherever Slip Score shows.
+        lines.append("- " + board_presentation
+                     .SLIP_SCORE_PROVISIONAL_LINE)
     if lottery_names:
         lines.append("- Lottery tickets (hit rate below 1%%): %s."
                      % ", ".join(lottery_names))

@@ -185,7 +185,10 @@ class TestMainNoBetNone(unittest.TestCase):
         nobet = {"eventId": "sr:match:200", "home": "Morocco",
                  "away": "Venezuela", "league": "Women's International",
                  "level": "Women's",
-                 "kickoff_wat": "2026-12-01 19:00:00+01:00",
+                 # Far-future kickoff: the DS19 no-bet reason is
+                 # state-derived, so a past kickoff would flip the
+                 # printed code to kicked_off as real time passes.
+                 "kickoff_wat": "2099-12-01 19:00:00+01:00",
                  "verdict": "NO_BET", "market": None, "market_family": None,
                  "market_id": None, "specifier": None, "outcome": None,
                  "odds": None, "raw_prob": None, "raw_edge": None,
@@ -209,7 +212,9 @@ class TestMainNoBetNone(unittest.TestCase):
         self._write_board()
         br.main([])  # explicit argv: None would parse the test runner's sys.argv
         report = open(os.path.join(self.dir, "report.html")).read()
-        self.assertIn("No bet — no market could be priced", report)
+        self.assertIn(
+            "No bet (no_odds): no odds were available to price "
+            "a market.", report)
         self.assertNotIn("None%", report)
         # Mean confidence is over selections only: the single selection
         # carries 70, so the dashboard shows 70.0 — not 35.0 (the value
@@ -372,6 +377,20 @@ class TestUseExistingSlips(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             br.main(["--use-existing-slips", "--slips-only"])
         self.assertEqual(cm.exception.code, 2)
+
+
+class TestSrlBadge(unittest.TestCase):
+    def test_srl_badge_uses_colon_not_em_dash(self):
+        v = verdict()
+        v.update({"home": "Home Srl", "verdict": "NO_BET", "market": None,
+                  "outcome": None, "odds": None, "confidence": None,
+                  "league": "Test League",
+                  "kickoff_wat": "2026-12-02 13:00:00+01:00",
+                  "rationale": "Simulated fixture."})
+        html = br.fixture_card(
+            1, v, {"home": v["home"], "away": v["away"]}, None)
+        self.assertIn("Simulated fixture (SRL): no bet", html)
+        self.assertNotIn("Simulated fixture (SRL) \u2014 no bet", html)
 
 
 if __name__ == "__main__":
