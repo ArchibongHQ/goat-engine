@@ -629,12 +629,63 @@ def final_gate(out_items, final, closeout=False,
     # Its FAIL ships only with the disclosure banner and the
     # final_gate record naming it; every other non-blocking FAIL
     # blocks --final unless a ship-with-fail reason is recorded.
+    # The bundle-publish item is the same shape (slice DD, 19 Dec
+    # 2026): an unsigned bundle fails closed for bundle proof, but
+    # the board itself may still ship labelled ungated, so its FAIL
+    # is disclosed here and never silently passed.
     blocking_fails = [i for i in nonblocking_fails
-                      if i != "rep-fixtures"]
+                      if i not in ("rep-fixtures", "bundle-publish")]
     if final and blocking_fails and not (
             ship_with_fail_reason or "").strip():
         return True, nonblocking_fails
     return False, nonblocking_fails
+
+
+def bundle_publish_status(run):
+    """(status, evidence) for bundle-publish from the run folder.
+
+    Slice DD, 19 Dec 2026. Reads bundle_publish_record.json beside
+    bundle_envelope.json. PASS only on a published record with a
+    key ID, a sequence and a fingerprint matching a signed Ed25519
+    envelope under the same key ID. Missing, rejected, unsigned or
+    no key ID fails closed for bundle proof. Evidence never carries
+    a booking code or key material.
+    """
+    record, rec_err = safe_load(
+        os.path.join(run, "bundle_publish_record.json"))
+    if rec_err or not isinstance(record, dict):
+        return "FAIL", ("bundle_publish_record.json missing or unreadable; "
+                        "bundle ungated, no signed proof")
+    if record.get("gate_result") != "published":
+        reasons = record.get("reasons") or ["no reason recorded"]
+        return "FAIL", ("bundle publish rejected: %s; board ships "
+                        "labelled ungated, no signed proof"
+                        % "; ".join(str(r) for r in reasons))
+    key_id = record.get("key_id")
+    if not isinstance(key_id, str) or not key_id.strip():
+        return "FAIL", ("published record carries no key ID; "
+                        "unsigned for proof, failing closed")
+    sequence = record.get("sequence")
+    if not isinstance(sequence, int) or sequence < 1:
+        return "FAIL", "published record carries no valid sequence"
+    envelope, env_err = safe_load(
+        os.path.join(run, "bundle_envelope.json"))
+    if env_err or not isinstance(envelope, dict):
+        return "FAIL", "bundle_envelope.json missing or unreadable"
+    if envelope.get("algorithm") != "Ed25519" \
+            or not str(envelope.get("signature") or "").strip():
+        return "FAIL", "envelope unsigned; failing closed"
+    if envelope.get("keyId") != key_id:
+        return "FAIL", "envelope key ID does not match publish record"
+    if envelope.get("sequence") != sequence:
+        return "FAIL", "envelope sequence does not match publish record"
+    if not record.get("fingerprint") \
+            or envelope.get("fingerprint") != record.get("fingerprint"):
+        return "FAIL", "envelope fingerprint does not match publish record"
+    return "PASS", ("signed bundle published: key %s, sequence %d, "
+                    "expires %s, empty categories %s"
+                    % (key_id, sequence, record.get("expires_at"),
+                       record.get("empty_categories") or []))
 
 
 def scored_share_status(census, board_fixtures=None):
@@ -3427,6 +3478,13 @@ def main():
         _prev = items.get("rep-calib", {}).get("evidence", "")
         set_("rep-calib", "WARN",
              (_prev + "; " if _prev else "") + f"manifest not written: {e}")
+
+    # Bundle publish gate record (slice DD, 19 Dec 2026): the shipped
+    # run reads the publish record here. Unsigned or no key ID FAILs
+    # closed for bundle proof; the board may still ship labelled
+    # ungated, disclosed through final_gate.
+    _bundle_status, _bundle_evidence = bundle_publish_status(run)
+    set_("bundle-publish", _bundle_status, _bundle_evidence)
 
     # OD9/OD10 demotion, narrowed 11 Dec 2026: report-only applies to
     # a PASS (labels included). A hard-integrity FAIL — WITHHELD
