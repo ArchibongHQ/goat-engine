@@ -138,6 +138,7 @@ tier1_stakes.label_board output, or the board is labelled here from
 ``stakes_parsed_path`` + ``stakes_as_of`` (+ ``team_mapping``). With
 neither, the stakes gates fail open and the notes say so.
 """
+import hashlib
 import json
 import copy
 import math
@@ -5677,7 +5678,8 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     by_id = {str(v.get("eventId")): v for v in verdicts or []
              if isinstance(v, dict)}
-    order = [n for n in OVERLAP_PRIORITY if n in built]
+    priority = spec.get("priority") or OVERLAP_PRIORITY
+    order = [n for n in priority if n in built]
     order += [n for n in built
               if n not in order and n not in OVERLAP_EXEMPT]
     counts = {}
@@ -5872,6 +5874,25 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                     info["empty_reason"] = (
                         "slip contract excluded every leg; ships "
                         "empty, never padded")
+        if legs and not carried and name != "singles_basket":
+            kept, cap_dropped = _contract.apply_combined_odds_cap(
+                name, legs, cfg)
+            if cap_dropped:
+                exclusions = exclusions + cap_dropped
+                info["legs"] = kept
+                legs = kept
+                info["combined_odds"] = (
+                    combined_odds(kept) if kept else None)
+                disp, renamed, rnote = achieved_display_name(
+                    name, info["combined_odds"], cfg,
+                    n_legs=len(kept))
+                info["display_name"] = disp
+                info["renamed"] = renamed
+                info.setdefault("notes", []).append(
+                    "combined-odds cap 1000 (D12): dropped %d "
+                    "lowest-ranked leg(s)" % len(cap_dropped))
+                if rnote:
+                    info["notes"].append(rnote)
         info["exclusions"] = exclusions
         if name in short_built:
             info["contract_short_slip"] = {
@@ -5927,7 +5948,9 @@ def apply_slip_contract(built, cfg=None, eligible=None,
             line = ("Singles Basket: %d separate 1-leg code(s); "
                     "each code prints its own joint hit "
                     "probability and 1-in-N; scored as wins "
-                    "out of %d" % (len(singles), len(singles)))
+                    "out of %d; trial slip, 14 scored days, kill "
+                    "below -7 units, not approved permanent"
+                    % (len(singles), len(singles)))
         else:
             line = _contract.metrics_line(name, legs, metrics, cfg)
         info["metrics_line"] = line
@@ -6774,6 +6797,11 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         if flags:
             flagged_slips[name] = list(flags)
     return {
+        # D3 (19 Dec 2026): config hash printed with the board
+        # record, so the recorded orders are checkable.
+        "config_hash": hashlib.sha256(json.dumps(
+            cfg, sort_keys=True, separators=(",", ":"),
+            default=str).encode("utf-8")).hexdigest(),
         "slips": slips,
         "pools": pool_lists(eligible, cfg),
         "eligibility": {

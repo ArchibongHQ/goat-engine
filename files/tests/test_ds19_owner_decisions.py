@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Slice DI: Peter approved owner decisions D1-D5, D10, D12, D13B
+(19 Dec 2026). Fixture slips only. No booking, no network.
+
+Queued, not run in the implementing slice (load queue). Run from
+files/: python3 -m pytest tests/test_ds19_owner_decisions.py -q
+"""
+import copy
+import os
+import sys
+import unittest
+from unittest import mock
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, STAGE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import leg_parity as parity  # noqa: E402
+import slip_builder  # noqa: E402
+import slip_contract as sc  # noqa: E402
+from test_ds19_slip_contract import BOOKING, leg, pool  # noqa: E402
+
+P_CATS = ["single_pick", "steady_2", "top_3_slip_score",
+          "top_5_slip_score", "top_8_slip_score",
+          "non_under_three", "singles_basket"]
+CAP_CATS = ["top_3_slip_score", "top_5_slip_score",
+            "top_8_slip_score", "non_under_three"]
+
+
+def cfg():
+    return slip_builder.load_config()
+
+
+def cats(c):
+    return {x["name"]: x for x in c["categories"]}
+
+
+class TestOwnerDecisionsConfig(unittest.TestCase):
+    def test_d1_provisional_label_everywhere_slip_score_shown(self):
+        c = cfg()
+        for name in ("top_3_slip_score", "top_5_slip_score",
+                     "top_8_slip_score"):
+            self.assertIn("Slip Score", cats(c)[name]["display"])
+            self.assertIn("provisional", cats(c)[name]["display"])
+            line = sc.metrics_line(name, pool(2))
+            self.assertIn("provisional", line)
+        specs = {s[0]: s[1] for s in sc.SHORT_SLIP_SPECS}
+        for name in ("top_3_slip_score", "top_5_slip_score",
+                     "top_8_slip_score"):
+            self.assertEqual(specs[name], cats(c)[name]["display"])
+
+    def test_d4_p4_renamed_short_5_existing_top_5_keeps_name(self):
+        c = cfg()
+        self.assertTrue(
+            cats(c)["top_5_slip_score"]["display"].startswith(
+                "Short 5"))
+        self.assertNotIn("Top 5", cats(c)["top_5_slip_score"]
+                         ["display"])
+
+    def test_d2_trial_after_existing_and_labelled_trial(self):
+        c = cfg()
+        order = c["global"]["build_order"]
+        for existing in ("banker_treble", "verified_three",
+                         "steady_2"):
+            for trial in ("single_pick", "top_3_slip_score",
+                          "top_5_slip_score", "top_8_slip_score",
+                          "non_under_three", "singles_basket"):
+                self.assertLess(order.index(existing),
+                                order.index(trial))
+        for name in P_CATS:
+            line = sc.metrics_line(name, pool(2))
+            self.assertIn("trial", line, name)
+            self.assertIn("not approved permanent", line, name)
+
+    def test_d3_overlap_note_records_both_orders_truthfully(self):
+        c = cfg()
+        self.assertEqual(
+            c["global"]["overlap_cap"]["priority"],
+            list(slip_builder.OVERLAP_PRIORITY))
+        self.assertNotEqual(c["global"]["build_order"],
+                            c["global"]["overlap_cap"]["priority"])
+        note = c["global"]["build_order_note"]
+        self.assertIn("not identical", note)
+
+    def test_d10_trial_14_scored_days_kill_below_minus_7(self):
+        c = cfg()
+        for name in P_CATS:
+            trial = cats(c)[name]["trial"]
+            self.assertEqual(trial["scored_days"], 14, name)
+            self.assertEqual(trial["kill_profit_units"], -7.0, name)
+            self.assertEqual(trial["status"], "approved-trial", name)
+
+    def test_d13b_availability_extension_case_by_case_only(self):
+        c = cfg()
+        for name in P_CATS:
+            trial = cats(c)[name]["trial"]
+            self.assertEqual(
+                trial["availability_extension"],
+                "case-by-case owner approval only; no standing "
+                "extension to 28 scored days", name)
+
+    def test_d12_cap_1000_applies_p3_to_p6_config_key(self):
+        c = cfg()
+        spec = c["global"]["combined_odds_cap"]
+        self.assertEqual(spec["cap"], 1000.0)
+        for name in CAP_CATS:
+            self.assertNotIn(name, spec["exempt"], name)
+
+    def test_owner_decisions_recorded_with_source_and_date(self):
+        rec = cfg()["global"]["owner_decisions"]
+        self.assertEqual(rec["approved"], "2026-12-19")
+        for key in ("D1", "D2", "D3", "D4", "D5", "D10", "D12",
+                    "D13"):
+            self.assertIn(key, rec["decisions"])
+
+
+class TestOwnerDecisionsBehaviour(unittest.TestCase):
+    def test_d5_favourable_drift_kept_flagged_band_passes(self):
+        one = leg(0, conf=80.0, odds=2.0)
+        self.assertTrue(parity.drift_admission_ok(
+            "top_3_slip_score", one, 2.6))
+        self.assertEqual(parity.drift_flag(one, 2.6),
+                         "favourable_bind_drift")
+
+    def test_d5_adverse_drift_over_25_drops_no_backfill(self):
+        one = leg(0, conf=80.0, odds=2.0)
+        self.assertFalse(parity.drift_admission_ok(
+            "top_3_slip_score", one, 1.4))
+        out = sc.reprice_slip(
+            "top_3_slip_score", [one],
+            {one["eventId"]: 1.4}, booking_time=BOOKING)
+        self.assertEqual(out["legs"], [])
+        self.assertEqual(len(out["dropped"]), 1)
+
+    def test_d12_cap_drops_lowest_ranked_p3_to_p6(self):
+        # Rank order falls with i; 11^3 busts the 1000 cap, so
+        # every P3 to P6 slip drops its lowest-ranked legs to 2.
+        vs = [leg(i, conf=12.0 - i * 0.1, odds=11.0, lb_ev=0.05,
+                  ev_value=20.0)
+              for i in range(10)]
+        built = sc.build_short_slips(
+            copy.deepcopy(vs), booking_time=BOOKING, cfg=cfg())
+        for name in CAP_CATS:
+            legs = built[name]["legs"]
+            combined = 1.0
+            for one in legs:
+                combined *= one["odds"]
+            self.assertLessEqual(combined, 1000.0, name)
+            kept = [one["eventId"] for one in legs]
+            self.assertEqual(kept, [vs[i]["eventId"]
+                                    for i in range(len(legs))],
+                             name)
+
+    def test_d3_board_envelope_carries_config_hash(self):
+        with mock.patch.object(slip_builder,
+                               "_early_overnight_legs",
+                               return_value=None):
+            board = slip_builder.build_board(
+                copy.deepcopy(pool(20)), cfg(),
+                regen_time=BOOKING.isoformat())
+        self.assertEqual(len(board["config_hash"]), 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

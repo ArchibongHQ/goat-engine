@@ -87,9 +87,12 @@ SHORT_SLIP_SPECS = (
     ("single_pick", "Single Pick", 1),
     # P2 Double Pick reuses steady_2 (display name only, Slice U
     # verdict): no new category here or in the config.
-    ("top_3_slip_score", "Top 3 by Slip Score", 3),
-    ("top_5_slip_score", "Top 5 by Slip Score", 5),
-    ("top_8_slip_score", "Top 8 by Slip Score (step-up only)", 8),
+    # D1/D4 (19 Dec 2026): provisional label in every display
+    # name; P4 is Short 5, existing Top 5 keeps its name.
+    ("top_3_slip_score", "Top 3 by Slip Score (provisional)", 3),
+    ("top_5_slip_score", "Short 5 by Slip Score (provisional)", 5),
+    ("top_8_slip_score",
+     "Top 8 by Slip Score (provisional, step-up only)", 8),
     ("non_under_three", "Non-Under Three", 3),
 )
 SINGLES_BASKET = ("singles_basket", "Singles Basket (separate codes)", 10)
@@ -375,6 +378,10 @@ def metrics_line(category, legs, metrics=None, cfg=None):
     if str(category or "").endswith("_slip_score"):
         line += ("; Slip Score v1.0 weights provisional "
                  "pending owner approval")
+    if str(category or "") in P_CATEGORY:
+        # D2/D10 (19 Dec 2026): trial label on every P slip.
+        line += ("; trial slip, 14 scored days, kill below "
+                 "-7 units, not approved permanent")
     if label == "lottery":
         line += ("; Lottery label: long shot, expect to lose "
                  "this stake, not low-variance, not safe")
@@ -655,6 +662,36 @@ def _eligible_pool(category, verdicts, booking_time=None):
     return out, exclusions
 
 
+COMBINED_CAP_CATEGORIES = frozenset({
+    "top_3_slip_score", "top_5_slip_score", "top_8_slip_score",
+    "non_under_three"})
+
+
+def apply_combined_odds_cap(category, legs, cfg=None):
+    """D12 (19 Dec 2026): P3 to P6 combined odds cap 1000 from
+    config global.combined_odds_cap.cap. Legs arrive ranked, so
+    dropping from the end drops the lowest-ranked legs first.
+    Never below 1 leg. Returns (kept, dropped_records)."""
+    if category not in COMBINED_CAP_CATEGORIES:
+        return list(legs or []), []
+    spec = ((cfg or {}).get("global") or {}).get(
+        "combined_odds_cap") or {}
+    if category in (spec.get("exempt") or []):
+        return list(legs or []), []
+    cap = _num(spec.get("cap")) or 1000.0
+    kept = list(legs or [])
+    dropped = []
+    while len(kept) > 1:
+        combined = 1.0
+        for leg in kept:
+            combined *= _num((leg or {}).get("odds")) or 1.0
+        if combined <= cap:
+            break
+        dropped.append(_exclusion(kept.pop(),
+                                  "combined_odds_cap_1000"))
+    return kept, dropped
+
+
 def build_short_slips(verdicts, booking_time=None, cfg=None):
     """P1 and P3 to P7 from the slip-eligible pool.
 
@@ -673,6 +710,9 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
         kept, dropped = enforce_slip_contract(
             name, legs, pool=pool, requested=n,
             booking_time=booking_time)
+        kept, cap_dropped = apply_combined_odds_cap(
+            name, kept, cfg)
+        dropped = dropped + cap_dropped
         disp, note = honest_display_name(name, display, kept, n)
         assert_slip_contract(name, kept, requested=n,
                              booking_time=booking_time,
@@ -714,7 +754,9 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
         "metrics_line": (
             "Singles Basket: %d separate 1-leg code(s); each code "
             "prints its own joint hit probability and 1-in-N; "
-            "the basket is scored as wins out of %d"
+            "the basket is scored as wins out of %d; trial slip, "
+            "14 scored days, kill below -7 units, not approved "
+            "permanent"
             % (len(singles), len(singles))),
         "label_class": "clean",
         "exclusions": exclusions, "shortfall": note,

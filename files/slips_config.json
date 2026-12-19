@@ -117,12 +117,13 @@
    "source": "accumulate",
    "tier": 1,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -452,17 +453,18 @@
    "display": "Single Pick",
    "max_legs": 1,
    "name": "single_pick",
-   "note": "P1 short accuracy family, 19 Dec 2026. One highest confidence slip-eligible leg as a single code. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships empty honest when no leg qualifies, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Kickoff more than 10 minutes after booking, live reprice at binding, drop rather than substitute a non-qualifying leg. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status draft-pending-owner-approval.",
+   "note": "P1 short accuracy family, 19 Dec 2026. One highest confidence slip-eligible leg as a single code. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships empty honest when no leg qualifies, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Kickoff more than 10 minutes after booking, live reprice at binding, drop rather than substitute a non-qualifying leg. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status approved-trial (D10, 19 Dec 2026); availability extension case by case only (D13B).",
    "rank_key": "confidence",
    "source": "top_n",
    "tier": 5,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -475,20 +477,21 @@
     "short_family": true,
     "shortfall_when_short": true
    },
-   "display": "Top 3 by Slip Score",
+   "display": "Top 3 by Slip Score (provisional)",
    "max_legs": 3,
    "name": "top_3_slip_score",
-   "note": "P3 short accuracy family, 19 Dec 2026. Three slip-eligible legs by Slip Score (slip_score_v1.0, 40P 25E 15D 10F 10S, weights provisional pending Peter approval, null for ineligible legs), one leg per fixture. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status draft-pending-owner-approval. Combined odds cap 1000 applies.",
+   "note": "P3 short accuracy family, 19 Dec 2026. Three slip-eligible legs by Slip Score (slip_score_v1.0, 40P 25E 15D 10F 10S, weights provisional pending Peter approval, null for ineligible legs), one leg per fixture. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status approved-trial (D10, 19 Dec 2026); availability extension case by case only (D13B). Combined odds cap 1000 applies.",
    "rank_key": "slip_score",
    "source": "top_n",
    "tier": 5,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -501,20 +504,21 @@
     "short_family": true,
     "shortfall_when_short": true
    },
-   "display": "Top 5 by Slip Score",
+   "display": "Short 5 by Slip Score (provisional)",
    "max_legs": 5,
    "name": "top_5_slip_score",
-   "note": "P4 short accuracy family, 19 Dec 2026. Five slip-eligible legs by Slip Score (slip_score_v1.0, 40P 25E 15D 10F 10S, weights provisional pending Peter approval, null for ineligible legs), the longest default short slip, one leg per fixture. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status draft-pending-owner-approval. Combined odds cap 1000 applies.",
+   "note": "P4 Short 5 (D4 rename, 19 Dec 2026; existing Top 5 keeps its name), short accuracy family, 19 Dec 2026. Five slip-eligible legs by Slip Score (slip_score_v1.0, 40P 25E 15D 10F 10S, weights provisional pending Peter approval, null for ineligible legs), the longest default short slip, one leg per fixture. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status approved-trial (D10, 19 Dec 2026); availability extension case by case only (D13B). Combined odds cap 1000 applies.",
    "rank_key": "slip_score",
    "source": "top_n",
    "tier": 5,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -528,21 +532,22 @@
     "shortfall_when_short": true
    },
    "default": false,
-   "display": "Top 8 by Slip Score (step-up only)",
+   "display": "Top 8 by Slip Score (provisional, step-up only)",
    "max_legs": 8,
    "name": "top_8_slip_score",
-   "note": "P5 short accuracy family, 19 Dec 2026. Eight slip-eligible legs by Slip Score (slip_score_v1.0, 40P 25E 15D 10F 10S, weights provisional pending Peter approval, null for ineligible legs), step-up only and never the default recommendation, one leg per fixture. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability and 1-in-N printed prominently. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status draft-pending-owner-approval. Combined odds cap 1000 applies.",
+   "note": "P5 short accuracy family, 19 Dec 2026. Eight slip-eligible legs by Slip Score (slip_score_v1.0, 40P 25E 15D 10F 10S, weights provisional pending Peter approval, null for ineligible legs), step-up only and never the default recommendation, one leg per fixture. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability and 1-in-N printed prominently. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status approved-trial (D10, 19 Dec 2026); availability extension case by case only (D13B). Combined odds cap 1000 applies.",
    "rank_key": "slip_score",
    "source": "top_n",
    "step_up_only": true,
    "tier": 5,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -558,17 +563,18 @@
    "display": "Non-Under Three",
    "max_legs": 3,
    "name": "non_under_three",
-   "note": "P6 short accuracy family, 19 Dec 2026. Three highest confidence slip-eligible non-Under legs. Over legs stay eligible: the ban is Under outcomes and GG-No, not the Over/Under market name. Clean floor: push-corrected lb_ev at or above -21.8 percent. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status draft-pending-owner-approval.",
+   "note": "P6 short accuracy family, 19 Dec 2026. Three highest confidence slip-eligible non-Under legs. Over legs stay eligible: the ban is Under outcomes and GG-No, not the Over/Under market name. Clean floor: push-corrected lb_ev at or above -21.8 percent. Thin data excluded. Ships short and renames to achieved count, never padded. Joint hit probability, 1-in-N, implied probability and EV printed. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status approved-trial (D10, 19 Dec 2026); availability extension case by case only (D13B). Combined odds cap 1000 applies (D12).",
    "rank_key": "confidence",
    "source": "top_n",
    "tier": 5,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -584,18 +590,19 @@
    "display": "Singles Basket (separate codes)",
    "max_legs": 10,
    "name": "singles_basket",
-   "note": "P7 short accuracy family, 19 Dec 2026. Ten highest confidence slip-eligible legs booked as ten separate 1-leg codes, never one 10-leg slip, scored as wins out of 10. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships with fewer codes when fewer qualify, never padded. Each code prints joint hit probability, 1-in-N, implied probability and EV. Labelled set of separate codes, not counted as one slip and never one combined code. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status draft-pending-owner-approval.",
+   "note": "P7 short accuracy family, 19 Dec 2026. Ten highest confidence slip-eligible legs booked as ten separate 1-leg codes, never one 10-leg slip, scored as wins out of 10. Clean floor: push-corrected lb_ev at or above -21.8 percent. Never Under, never GG-No. Thin data excluded. Ships with fewer codes when fewer qualify, never padded. Each code prints joint hit probability, 1-in-N, implied probability and EV. Labelled set of separate codes, not counted as one slip and never one combined code. Trial: 14 scored days, kill line cumulative singles-equivalent profit below -7 units, status approved-trial (D10, 19 Dec 2026); availability extension case by case only (D13B).",
    "rank_key": "confidence",
    "singles": true,
    "source": "top_n",
    "tier": 5,
    "trial": {
+    "availability_extension": "case-by-case owner approval only; no standing extension to 28 scored days",
     "feed": "daily scores.json booked_slips singles-equivalent profit units",
     "kill_if": "cumulative singles-equivalent profit below -7 units over the trial",
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -872,9 +879,9 @@
    "overnight",
    "lottery_ticket"
   ],
-  "build_order_note": "Existing trials keep legs first (PR #829 review ruling): small slips first (Banker Treble, Verified Three, Double Pick as steady_2), then the short accuracy family P1 and P3 to P7 smallest first, then strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances. OVERLAP_PRIORITY in slip_builder.py keeps the same existing-trials-first ruling but interleaves strategy slips (value_picks and steady_5 before top_5, goal_rush before top_8), so the two orders are not identical.",
+  "build_order_note": "D2/D3 19 Dec 2026. Existing trials keep legs first: small slips first (Banker Treble, Verified Three, Double Pick as steady_2), then the short accuracy family P1 and P3 to P7 smallest first, then strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances. OVERLAP_PRIORITY in slip_builder.py keeps the same existing-trials-first ruling but interleaves strategy slips (value_picks and steady_5 before top_5, goal_rush before top_8), so the two orders are not identical.",
   "combined_odds_cap": {
-   "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10, top_3_slip_score, top_5_slip_score, top_8_slip_score); band slips, Lottery, shadow/early slips, single_pick, non_under_three and singles_basket exempt (19 Dec 2026)",
+   "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10, top_3_slip_score, top_5_slip_score, top_8_slip_score, non_under_three); P3 to P6 cap 1000 approved D12 19 Dec 2026; band slips, Lottery, shadow/early slips, single_pick and singles_basket exempt",
    "cap": 1000.0,
    "exempt": [
     "lottery_ticket",
@@ -887,10 +894,9 @@
     "nonsenior",
     "overnight",
     "single_pick",
-    "non_under_three",
     "singles_basket"
    ],
-   "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery fills toward 40 fence-passing legs and stays labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382, not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name.",
+   "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery fills toward 40 fence-passing legs and stays labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382, not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name. D12 19 Dec 2026: cap 1000 applies to P3, P4, P5 and P6, dropping lowest-ranked legs until combined odds are at or below cap.",
    "rule": "drop lowest-ranked legs until combined odds <= cap; never drop below 1 leg; counted in slip notes"
   },
   "conventions": {
@@ -1108,7 +1114,46 @@
   },
   "overlap_cap": {
    "cap": 3,
-   "note": "Same fixture in at most 3 clean slips, alternative legs count toward the fixture (18 Dec 2026). Lottery, carried Overnight and Singles Basket (labelled set of separate codes) are exempt from the cap but listed in fixture_appearances. Existing trials keep legs first: short accuracy slips sit after Banker Treble, Verified Three and Double Pick (steady_2) in build order and overlap priority, smallest first inside the family. Larger slips ship short, never padded."
+   "note": "Same fixture in at most 3 clean slips, alternative legs count toward the fixture (18 Dec 2026). Lottery, carried Overnight and Singles Basket (labelled set of separate codes) are exempt from the cap but listed in fixture_appearances. Existing trials keep legs first: short accuracy slips sit after Banker Treble, Verified Three and Double Pick (steady_2) in build order and overlap priority, smallest first inside the family. Larger slips ship short, never padded. D3 19 Dec 2026: build order and overlap priority both recorded in config and deliberately not identical; behaviour kept, note tells the truth. Board envelope carries config_hash.",
+   "priority": [
+    "three_odds",
+    "banker_treble",
+    "verified_three",
+    "steady_2",
+    "single_pick",
+    "top_3_slip_score",
+    "non_under_three",
+    "value_picks",
+    "steady_5",
+    "top_5_slip_score",
+    "goal_rush",
+    "top_8_slip_score",
+    "corners_10",
+    "halves_10",
+    "clean_sheet",
+    "bold_10",
+    "bold_20",
+    "plus_line_away_five",
+    "ev_plus_six",
+    "long_50",
+    "long_100",
+    "xg_10",
+    "nonsenior"
+   ]
+  },
+  "owner_decisions": {
+   "approved": "2026-12-19",
+   "decisions": {
+    "D1": "Slip Score provisional label everywhere shown or explained",
+    "D10": "P1-P7 trial 14 scored days, kill below -7 units, P7 included",
+    "D12": "combined odds cap 1000 on P3-P6, drop lowest-ranked legs",
+    "D13": "availability extension to 28 scored days case by case, owner approval per family, no standing extension",
+    "D2": "P1-P7 labelled trial, build after existing trial slips, not called approved or permanent",
+    "D3": "keep build order and overlap priority behaviour, fix note, record both orders in config, config hash on board",
+    "D4": "existing Top 5 keeps its name; P4 renamed Short 5",
+    "D5": "favourable drift over 25 percent kept flagged when band passes, no backfill substitute"
+   },
+   "source": "Peter approved recommendations, FINAL-GOAT-V2-PLAN section 11 (D1A D2A D3A D4A D5A D10A D12A D13B)"
   },
   "pools": {
    "best_value_5": {
@@ -1139,6 +1184,10 @@
    "changelog": [
     {
      "change": "slip_score_v1.0 adopted for Top 3/5/8 by Slip Score ranking only inside eligibility; weights provisional pending Peter approval",
+     "date": "2026-12-19"
+    },
+    {
+     "change": "D1 19 Dec 2026: provisional label everywhere Slip Score is shown or explained (display names, metrics line, docs); weights stay provisional pending D9",
      "date": "2026-12-19"
     }
    ],
@@ -1316,6 +1365,6 @@
    "tier": 5
   }
  ],
- "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. 3 odds restored 18 Dec 2026 after Peter noticed removal, 20 categories. Retired: top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe. Short accuracy family P1-P7 added 19 Dec 2026 beside existing categories: Single Pick, Double Pick as steady_2 display name only, Top 3 by Slip Score, Top 5 by Slip Score, Top 8 by Slip Score step-up only, Non-Under Three, Singles Basket labelled set of separate codes. No slip is called safe or low-variance.",
- "version": "slips_config 3.2 (short accuracy family P1-P7 plus audit section 5 slips, 19 Dec 2026)"
+ "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. 3 odds restored 18 Dec 2026 after Peter noticed removal, 20 categories. Retired: top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe. Short accuracy family P1-P7 added 19 Dec 2026 beside existing categories: Single Pick, Double Pick as steady_2 display name only, Top 3 by Slip Score, Short 5 by Slip Score (provisional, D4 rename), Top 8 by Slip Score step-up only, Non-Under Three, Singles Basket labelled set of separate codes. No slip is called safe or low-variance.",
+ "version": "slips_config 3.3 (owner decisions D1-D5 D10 D12 D13B, 19 Dec 2026)"
 }

@@ -673,7 +673,7 @@ def bind_drift(leg, bound_odds):
 
 
 def drift_flag(leg, bound_odds):
-    """Flag for a kept leg at the drift fence (19 Dec 2026 ruling):
+    """Flag for a kept leg at the drift fence (D5, Peter approved 19 Dec 2026):
     exactly 25.0 percent passes flagged; favourable drift above
     25 percent (bound price longer than analysed) is kept flagged
     when the category band passes. Adverse drift above 25 percent
@@ -689,7 +689,7 @@ def drift_flag(leg, bound_odds):
 
 
 def drift_admission_ok(category, leg, bound_odds):
-    """Bind drift fence (19 Dec 2026 coordinator ruling): drift
+    """Bind drift fence (D5, Peter approved 19 Dec 2026): drift
     at or under 25 percent passes, exactly 25.0 flagged. Adverse
     drift above 25 percent (bound price shorter) drops, even when
     the bound price would pass the category band. Favourable drift

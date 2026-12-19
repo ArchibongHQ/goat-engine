@@ -17,6 +17,17 @@ Commits and prints a dry run. It never tags or publishes by itself.
   (provisional) explained on the slip row and in the Telegram
   notes, P4 as Short 5 by Slip Score (provisional), and the
   trial label on P1 to P7 slips.
+- Owner decisions D1 to D5, D10, D12 and D13B applied 19 Dec 2026:
+  Slip Score carries its provisional label in display names and on
+  the metrics line, P4 is Short 5 by Slip Score (provisional),
+  P1 to P7 print as trial slips (14 scored days, kill below
+  minus 7 units, availability extension case by case only), build
+  order and overlap priority are both recorded in config with the
+  config hash on the board record, favourable drift over
+  25 percent stays flagged when the band passes with no backfill,
+  and the 1000 combined odds cap covers P3 to P6, dropping the
+  lowest-ranked legs.
+
 - Long-odds slips link to the accumulator variance explainer.
 - Settings can export and delete stored conversations.
 - Alert dispatcher records severity routing locally until a channel

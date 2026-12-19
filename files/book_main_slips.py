@@ -491,6 +491,11 @@ _FALLBACK_DISPLAY_TO_INTERNAL = {
     "Top 3 by Slip Score": "top_3_slip_score",
     "Top 5 by Slip Score": "top_5_slip_score",
     "Top 8 by Slip Score (step-up only)": "top_8_slip_score",
+    # D1/D4 19 Dec 2026 names; old names stay as parse aliases.
+    "Top 3 by Slip Score (provisional)": "top_3_slip_score",
+    "Short 5 by Slip Score (provisional)": "top_5_slip_score",
+    "Top 8 by Slip Score (provisional, step-up only)":
+        "top_8_slip_score",
     "Non-Under Three": "non_under_three",
     "Singles Basket (separate codes)": "singles_basket",
     "Verified Three": "verified_three", "EV +6": "ev_plus_six",
