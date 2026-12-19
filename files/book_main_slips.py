@@ -278,7 +278,8 @@ def load_slips():
     return json.loads(raw.decode("utf-8"))
 
 
-def verify_against_slips(cats, slips_doc, display, never_rebook):
+def verify_against_slips(cats, slips_doc, display, never_rebook,
+                         singles_name=None, singles_legs=None):
     """Assert the rebuilt morning slips reproduce slips.json leg-for-leg.
 
     slips.json is the verified board; the rebuild is only a leg-detail
@@ -306,7 +307,15 @@ def verify_against_slips(cats, slips_doc, display, never_rebook):
         if s.get("name"):
             by_name.setdefault(s["name"], s)
     seen_display = set()
-    for internal, legs in cats.items():
+    # The Singles Basket is popped out of cats and booked as
+    # separate 1-leg codes, but slips.json carries it as one
+    # combined entry. Verify that entry leg-for-leg against the
+    # singles legs, or the basket reads as having no rebuilt
+    # counterpart and this booker refuses the whole board.
+    check_cats = dict(cats)
+    if singles_name:
+        check_cats[singles_name] = list(singles_legs or [])
+    for internal, legs in check_cats.items():
         if internal in never_rebook:
             continue
         disp = display.get(internal, internal)
@@ -421,6 +430,17 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
         # ("3 odds", requested 0) beside the renamed entry
         # (16 Dec 2026 slip-merge FAIL).
         if isinstance(entry, dict) and entry.get("category"):
+            if entry["category"] == "singles_basket":
+                # Each basket single is its own code and entry.
+                # Category alone collapses all ten into one
+                # identity and the alias drop deletes nine.
+                idx = entry.get("singles_index")
+                if not idx:
+                    tail = str(key or "").replace(
+                        " ", "_").rsplit("_", 1)[-1]
+                    idx = int(tail) if tail.isdigit() else None
+                if idx:
+                    return "singles_basket_%02d" % int(idx)
             return entry["category"]
         return _canonical_slip_key(key, internal_by_name)
 
@@ -487,8 +507,9 @@ def _require_contract():
 
 def booking_manifest_for_log(log, date=None, booker=None):
     """Hashed per-slip booking manifest (Q17), shared builder
-    with book_slips_api.py: same shape, Singles Basket expanded
-    to separate codes, p_category always set. Hash catches
+    with book_slips_api.py: same shape, Singles Basket entries
+    one leg each with distinct codes (a combined basket entry
+    is refused, never split), p_category always set. Hash catches
     edits that left the old hash in place; not tamper proof."""
     return _require_contract().booking_manifest_for_log(
         log, date=date, booker=booker,
@@ -1224,7 +1245,9 @@ def main():
     # This check runs in BOTH --dry-run and --book, before any E3 call.
     print("slips.json verification (rebuild vs verified board):")
     slips_ok, slips_lines = verify_against_slips(
-        cats, slips_doc, display, never_rebook)
+        cats, slips_doc, display, never_rebook,
+        singles_name=_singles[0] if _singles else None,
+        singles_legs=top10)
     for line in slips_lines:
         print(line)
     if not slips_ok:
@@ -1361,6 +1384,16 @@ def main():
         atomic_write_json(JOURNAL, journal)
 
     def book_slip(name, legs):
+        if name == "singles_basket":
+            # Separate 1-leg codes, never one combined code.
+            for i, x in enumerate(legs, 1):
+                book_slip("singles_basket_%02d" % i, [x])
+            return
+        if name.startswith("singles_basket_") and len(legs) > 1:
+            raise ValueError(
+                "Singles Basket entry %s carries %d legs; each "
+                "basket code is exactly one leg, refusing to "
+                "book a combined code" % (name, len(legs)))
         if len(legs) > MAX_LEGS_PER_SLIP:
             nparts = (len(legs) + MAX_LEGS_PER_SLIP - 1) // MAX_LEGS_PER_SLIP
             for pi in range(nparts):

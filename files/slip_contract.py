@@ -175,10 +175,17 @@ def release_gate_reason(category, leg):
     fn = getattr(_release_gates, "slip_leg_violations", None)
     if fn is None:
         return "release_gates_missing"
+    # Exact Slice D signature, confirmed in ds19-gates
+    # release_gates.py: slip_leg_violations(category, leg,
+    # verdict=None, cfg=None). The leg is the verdict record in
+    # this pipeline, so it fills verdict. No fallback guessing:
+    # any exception is a named reason and fails closed.
     try:
         violations = fn(category, leg, verdict=leg)
-    except TypeError:
-        violations = fn(category, leg, leg)
+    except Exception as exc:  # noqa: BLE001 - named, fail closed
+        return "release_gate_error:%s" % type(exc).__name__
+    if isinstance(violations, str):
+        violations = [violations]
     if violations:
         return "release_gate:%s" % ",".join(
             str(v) for v in violations)
@@ -250,7 +257,11 @@ def leg_probability(leg):
         pts = _num((leg or {}).get(key))
         if pts is not None and 0.0 < pts <= 100.0:
             # Percent-or-fraction, the leg_parity._pct rule.
-            return pts / 100.0 if pts > 1.0 else pts
+            prob = pts / 100.0 if pts > 1.0 else pts
+            # Exactly 1.0 (or 100) claims certainty. No leg is
+            # certain, and 1.0 is ambiguous with 1 percent, so
+            # the claim is unusable rather than a free win.
+            return prob if prob < 1.0 else None
     return None
 
 
@@ -1052,11 +1063,34 @@ def booking_manifest(date=None, booker=None, slips=None,
     The hash catches a copy edited or corrupted without updating
     the hash. It does not prove who made the record, and a
     deliberate edit can recompute it. Not tamper proof."""
+    built = [_manifest_slip(s, date) for s in slips or []]
+    seen_ids, basket_codes = set(), set()
+    for slip in built:
+        if slip["slip_id"] in seen_ids:
+            raise SlipContractError(
+                "duplicate slip_id %r in booking manifest; one "
+                "product, one entry (Steady 2 and Double Pick are "
+                "the same steady_2)" % slip["slip_id"])
+        seen_ids.add(slip["slip_id"])
+        if slip["category"] == "singles_basket":
+            if len(slip["legs"]) > 1:
+                raise SlipContractError(
+                    "combined Singles Basket entry with %d legs "
+                    "refused; the basket books as separate 1-leg "
+                    "codes, never one combined code"
+                    % len(slip["legs"]))
+            code = slip.get("code")
+            if code and code in basket_codes:
+                raise SlipContractError(
+                    "Singles Basket code %r repeats; each single "
+                    "needs its own distinct code" % code)
+            if code:
+                basket_codes.add(code)
     manifest = {
         "manifest_version": 2,
         "date": date, "booker": booker,
         "generated_at": generated_at,
-        "slips": [_manifest_slip(s, date) for s in slips or []],
+        "slips": built,
         "drops": list(drops or []),
         "clean_lb_floor": CLEAN_LB_FLOOR,
         "bind_drift_max": BIND_DRIFT_MAX,
@@ -1092,7 +1126,9 @@ def manifest_entries_from_log(log, display_to_category=None):
 
     Category resolves from the entry, the display map, or a
     singles_basket_NN log key. A combined Singles Basket entry
-    expands to separate 1-leg entries. p_category is always set
+    is refused, never split: splitting one combined code into
+    per-leg entries would invent separate codes that were never
+    booked. p_category is always set
     (None outside P1 to P7) and slip_id is the stable within-day
     id, so the same slip mints the same entry on both paths."""
     display_to_category = display_to_category or {}
@@ -1124,17 +1160,11 @@ def manifest_entries_from_log(log, display_to_category=None):
             "dropped": entry.get("dropped_legs")
             or entry.get("unmatched") or []}
         if category == "singles_basket" and len(legs) > 1:
-            for i, leg in enumerate(legs, 1):
-                entries.append(dict(
-                    base, legs=[leg], singles_index=i,
-                    slip_id=stable_slip_id(category, i),
-                    p_category="P7",
-                    display_name=(
-                        "Singles Basket (separate codes) %02d" % i),
-                    bound_odds={str(leg.get("eventId")):
-                                leg.get("bound_odds")}
-                    if leg.get("bound_odds") else {}))
-            continue
+            raise SlipContractError(
+                "combined Singles Basket log entry %r with %d "
+                "booked legs refused; the manifest never splits "
+                "one combined code into separate codes"
+                % (name, len(legs)))
         if category == "singles_basket" and idx:
             base["display_name"] = (
                 "Singles Basket (separate codes) %02d" % idx)

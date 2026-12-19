@@ -923,7 +923,10 @@ def kickoff_check(leg, data, now=None):
         return True, None, audit  # no kickoff known: fail open
     now = now or datetime.now(timezone.utc)
     if kickoff.tzinfo is None:
-        kickoff = kickoff.replace(tzinfo=timezone.utc)
+        # Naive kickoff_wat is WAT (UTC+1), never UTC: reading
+        # it as UTC lets a leg book inside the buffer.
+        kickoff = kickoff.replace(
+            tzinfo=timezone(timedelta(hours=1)))
     audit["minutes_to_kickoff"] = round(
         (kickoff - now).total_seconds() / 60.0, 2)
     if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
@@ -2064,7 +2067,9 @@ def kickoff_recheck(leg, now=None):
     except Exception:
         return False, "kickoff_too_close"
     if kickoff.tzinfo is None:
-        kickoff = kickoff.replace(tzinfo=timezone.utc)
+        # Naive kickoff_wat is WAT (UTC+1), never UTC.
+        kickoff = kickoff.replace(
+            tzinfo=timezone(timedelta(hours=1)))
     now = now or datetime.now(timezone.utc)
     if (kickoff - now).total_seconds() < KICKOFF_BUFFER_MIN * 60:
         return False, "kickoff_too_close"
@@ -2718,6 +2723,17 @@ def _entry_canon(key, entry, internal_by_name):
     "99.59 odds" resolves no other way once the slip renames
     again), else its key (PR #480 residual)."""
     if isinstance(entry, dict) and entry.get("category"):
+        if entry["category"] == "singles_basket":
+            # Each basket single is its own code and entry.
+            # Category alone collapses all ten into one identity
+            # and the alias drop deletes nine of them.
+            idx = entry.get("singles_index")
+            if not idx:
+                tail = str(key or "").replace(
+                    " ", "_").rsplit("_", 1)[-1]
+                idx = int(tail) if tail.isdigit() else None
+            if idx:
+                return "singles_basket_%02d" % int(idx)
         return entry["category"]
     return _canonical_slip_key(key, internal_by_name)
 
@@ -2764,9 +2780,7 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
         # on the name alone left the stale canonical placeholder
         # ("3 odds", requested 0) beside the renamed entry
         # (16 Dec 2026 slip-merge FAIL).
-        if isinstance(entry, dict) and entry.get("category"):
-            return entry["category"]
-        return _canonical_slip_key(key, internal_by_name)
+        return _entry_canon(key, entry, internal_by_name)
 
     new_by_canon = {}
     items = (new_names.items() if isinstance(new_names, dict)
