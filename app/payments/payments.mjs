@@ -293,8 +293,18 @@ export function createPayments({
     const tier = e ? e.tier : 'free-trial';
     const policy = getTierPolicy(tier);
     const used = usage.get(`${userId}|${watDayKey(t)}`) || { query: 0, conversion: 0 };
+    // Q37: one snapshot carries the whole pass chain, so stack,
+    // upgrade conversion and the queued lower tier are visible on
+    // the same surface that serves quota and the 00:00 WAT reset.
+    const passes = [];
+    for (let pass = e; pass; pass = pass.queued) {
+      if (!pass.revoked && pass.expiresAtMs > t) passes.push({
+        tier: pass.tier, state: pass === e ? 'active' : 'queued',
+        startsAtMs: pass.startsAtMs, expiresAtMs: pass.expiresAtMs,
+      });
+    }
     return {
-      userId, tier, displayName: policy.displayName,
+      userId, tier, displayName: policy.displayName, passes,
       chatEnabled: policy.chat.enabled, delayMs: policy.chat.delayMs,
       expiresAtMs: e ? e.expiresAtMs : null,
       resetAtMs: nextWatResetMs(t),

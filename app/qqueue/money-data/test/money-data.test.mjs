@@ -135,7 +135,7 @@ test("Q35 quota ledger never goes negative and is idempotent", () => {
   assert.equal(q.verify().ok, true);
 });
 
-test("Q36 pass windows, stacking and Lagos display", () => {
+test("Q37 pass windows, stacking and Lagos display", () => {
   const pass = M.passWindow({ startsAt: "2026-12-15T22:59:00Z", days: 1 });
   assert.equal(M.passActive(pass, "2026-12-15T22:59:00Z"), true);
   assert.equal(M.passActive(pass, pass.endsAt), false);
@@ -147,7 +147,7 @@ test("Q36 pass windows, stacking and Lagos display", () => {
   assert.ok(M.passEdgeCases().length >= 5);
 });
 
-test("Q37 backup health, Q38 retention, Q39 erasure", () => {
+test("Q40 backup health, Q38 retention, Q39 erasure", () => {
   const now = "2026-12-15T12:00:00Z";
   assert.equal(M.backupHealth({ lastBackupAt: "2026-12-15T11:30:00Z", lastDrillAt: "2026-12-01T00:00:00Z", now }).ok, true);
   assert.equal(M.backupHealth({ now }).problems.length, 2);

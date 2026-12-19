@@ -392,7 +392,7 @@ export class QuotaLedger {
   }
 }
 
-// Q36 pass edge cases. A pass is a window [startsAt, endsAt). Stacking a
+// Q37 pass edge cases. A pass is a window [startsAt, endsAt). Stacking a
 // new pass extends from the later of now and the current end, so buying
 // early never burns paid time. All display times are Africa/Lagos.
 export function passWindow({ startsAt, days }) {
@@ -423,7 +423,7 @@ export function passEdgeCases() {
   ];
 }
 
-// Q37 backup, PITR and restore drills. Policy as code. The store is a
+// Q40 backup, PITR and restore drills. Policy as code. The store is a
 // placeholder until hosting exists. A backup that was never restored in
 // a drill counts as no backup.
 export const BACKUP_POLICY = Object.freeze({
@@ -594,7 +594,7 @@ export function sliceStatus() {
       "Q24 refund logic", "Q25 chargeback logic", "Q26 rail registry", "Q27 crypto gate",
       "Q28 no KYC, Clerk sign-in, password and email codes off", "Q29 VAT calculator", "Q30 email audit", "Q31 support triage",
       "Q32 lifecycle and dunning", "Q33 conversion audit", "Q34 RLS pooling guard",
-      "Q35 quota ledger", "Q36 pass edge cases", "Q37 backup policy", "Q38 retention",
+      "Q35 quota ledger", "Q37 pass edge cases", "Q40 backup policy", "Q38 retention",
       "Q39 erasure plan", "Q40 metrics as code", "Q41 bundle hardening",
       "Q42 licence register", "Q43 fixture lookup", "Q44 migration discipline"],
     gated: [
@@ -603,7 +603,7 @@ export function sliceStatus() {
       "VAT rate and treatment, accountant (Q29)",
       "sending domain DNS for SPF, DKIM, DMARC (Q30)",
       "live money on a real rail (Q24 credit only policy is decided)",
-      "backup store and PITR on a real database (Q37)",
+      "backup store and PITR on a real database (Q40)",
       "retention purge job on the live database (Q38, Q39: 2 years decided)",
     ],
   };
