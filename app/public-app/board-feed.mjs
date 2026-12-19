@@ -78,6 +78,35 @@ const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
 
 const clean = (v) => typeof v === 'string' ? v.replace(/[\u2014\u2013]/g, '-') : v;
 
+// Promise 25: research coverage label from bundle fields only. Form,
+// head-to-head and injuries each read present or not publicly
+// available. A gap is named, never filled in. Only presence is
+// reported, raw research text never ships in the label.
+const RESEARCH_FIELDS = [
+  ['form', 'form', ['form', 'recentForm', 'recent_form', 'formGuide']],
+  ['h2h', 'head-to-head', ['h2h', 'headToHead', 'head_to_head']],
+  ['injuries', 'injuries', ['injuries', 'injuryNews', 'absentees']],
+];
+const hasValue = (v) => (typeof v === 'string' && v.trim().length > 0)
+  || (Array.isArray(v) && v.length > 0)
+  || (typeof v === 'number' && Number.isFinite(v))
+  || (v !== null && typeof v === 'object' && Object.keys(v).length > 0);
+export function researchCoverage(f) {
+  const sources = [f, f?.research, f?.coverage].filter(
+    (s) => s && typeof s === 'object');
+  const present = [];
+  const gaps = [];
+  const parts = [];
+  for (const [key, label, aliases] of RESEARCH_FIELDS) {
+    const found = sources.some((s) => aliases.some(
+      (a) => s[a] === true || hasValue(s[a])));
+    (found ? present : gaps).push(key);
+    parts.push(`${label} ${found ? 'present' : 'not publicly available'}`);
+  }
+  return { present, gaps,
+    label: `Research coverage: ${parts.join(', ')}. Gaps are stated, never filled in.` };
+}
+
 // Promise 4: pick explanation from bundle fields only. Probability is the
 // bundle confidence, value is the bundle lower-bound EV, story is the
 // bundle rationale. Absent fields stay null and are named, never filled.
@@ -97,9 +126,10 @@ export function explainPick(f) {
     ...(lowerBoundEv === null ? ['lowerBoundEv'] : []),
     ...(story ? [] : ['story']),
   ];
+  const coverage = researchCoverage(f);
   return {
     probabilityPct, lowerBoundEv, story, alternative,
-    odds: num(f?.odds), missing,
+    odds: num(f?.odds), missing, coverage, coverageLabel: coverage.label,
     note: missing.length
       ? `Not publicly available in today's bundle: ${missing.join(', ')}. Nothing is estimated to fill the gap.`
       : 'Probability, value and story come from today bundle fields only.',
@@ -391,6 +421,9 @@ function buildBoard(codes, verdictsDoc, dir, source) {
     labels: Array.isArray(v.gate_labels) ? v.gate_labels : [],
     rationale: clean(v.rationale || v.no_bet_reason || null),
     runnerUp: v.story_runner_up ? clean(typeof v.story_runner_up === 'string' ? v.story_runner_up : JSON.stringify(v.story_runner_up)) : null,
+    // Promise 25: presence only, raw research text stays in the bundle.
+    research: Object.fromEntries(RESEARCH_FIELDS.map(([key]) => [key,
+      researchCoverage(v).present.includes(key)])),
   })).map((f) => ({ ...f, explanation: explainPick(f) }));
   const feelingLucky = { status: 'whatsapp_only', available: false, date: null, code: null, loadUrl: null, linkStatus: 'no_code', totalOdds: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   const selections = fixtures.filter((f) => f.decision === 'selection');

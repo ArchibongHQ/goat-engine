@@ -149,7 +149,7 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // Unknown keys survive, so a backup from a newer build still restores.
 const DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
-  'bankrollEntries', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
+  'bankrollEntries', 'canaryRecords', 'chatJobs', 'costFeed', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
   'vendorCalls',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
