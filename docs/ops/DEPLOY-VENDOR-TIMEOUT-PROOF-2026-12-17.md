@@ -68,7 +68,7 @@ are bounded and fail closed offline. Gemini and DeepSeek items 22,
 87, 88, 200, 201: a hung primary reaches the fallback. Email items
 85, 108, 110, 194, R2 items 121, 191, Sentry items 134, 196 and
 Upstash item 195: each adapter settles in bounded time. Deploy
-items under Q07, Q37, Q40, Q65 and Q75: a redeploy drain no longer
+items under Q07, Q40, Q65 and Q75: a redeploy drain no longer
 waits on a vendor that will never answer. No item moves: each
 still needs its live vendor proof on the bought host.
 

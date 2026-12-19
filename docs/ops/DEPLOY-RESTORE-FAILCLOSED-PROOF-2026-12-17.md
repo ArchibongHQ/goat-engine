@@ -66,7 +66,7 @@ staging, sign in on restored state, corrupt copy refused with exit
 
 ## Item mapping, all stay BUILT
 
-Backup, restore and rollback items under Q07, Q37, Q40, Q65 and
+Backup, restore and rollback items under Q07, Q40, Q65 and
 Q75: the offline restore path now fails closed and the drill covers
 both state files. Paystack test money and webhook items 17, 80,
 102, 103, 111, 192: webhook dedupe memory survives a restore and a

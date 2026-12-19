@@ -61,7 +61,7 @@ run green with the graceful stop steps included.
 
 ## Item mapping, all stay BUILT
 
-Deploy, rollback and restart items under Q07, Q37, Q40, Q65 and
+Deploy, rollback and restart items under Q07, Q40, Q65 and
 Q75: the stop half of a redeploy or rollback now drains offline
 and the drill checks it. Paystack webhook items 17, 80, 102, 103,
 111, 192: an in-flight webhook completes across a stop instead of
