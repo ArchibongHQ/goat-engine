@@ -99,6 +99,8 @@ class _FakeFetch:
         self.max_active = 0
         self._lock = threading.Lock()
         self.trip_breaker = trip_breaker
+        self._batch_full = threading.Event()
+        self._tripped = threading.Event()
 
     def __call__(self, event_id, deadline=None, breaker=None,
                  reason_out=None, start_gate=None,
@@ -115,15 +117,27 @@ class _FakeFetch:
             self.active += 1
             self.max_active = max(self.max_active, self.active)
             first = len(self.calls) == 1
+            if self.active >= 4:
+                self._batch_full.set()
+        if self.trip_breaker:
+            # Hold the first batch in flight until all 4 workers have
+            # started, trip the breaker, and only then release the
+            # rest of the batch. Without this the fake clock admits
+            # replacement starts before the first fetch trips.
+            self._batch_full.wait(timeout=5)
+            if first:
+                if breaker is not None:
+                    breaker.trip()
+                if reason_out is not None:
+                    reason_out[event_id] = "rate_limit:bizCode=19411"
+                self._tripped.set()
+                with self._lock:
+                    self.active -= 1
+                return None
+            self._tripped.wait(timeout=5)
         time.sleep(0.02)
         with self._lock:
             self.active -= 1
-        if self.trip_breaker and first:
-            if breaker is not None:
-                breaker.trip()
-            if reason_out is not None:
-                reason_out[event_id] = "rate_limit:bizCode=19411"
-            return None
         return _book(event_id)
 
 
