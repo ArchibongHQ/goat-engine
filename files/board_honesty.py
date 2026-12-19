@@ -336,9 +336,19 @@ def data_line(verdict, odds_retrieved_at=None, delivered_at=None,
         labels.append(f"xg-{basis}")
     if basis == "none":
         labels.append("xg-none")
-    text = (f"Data {data_score if data_score is not None else 'n/a'} · "
+    try:
+        import board_presentation as _bp
+        _cov = _bp.coverage_vector({**verdict, "odds_retrieved_at": verdict.get("odds_retrieved_at") or odds_retrieved_at}, delivered_at)
+        _cov_text = _cov["text"]
+        _tier = _cov["tier"]
+        _capped = _cov["capped_quality"]
+        thin = thin or _bp.is_thin_tier(verdict, delivered_at)
+    except Exception:
+        _cov_text = f"xG {basis}"
+        _tier, _capped = None, data_score
+    text = (f"{_cov_text} · "
             f"previews {previews if previews is not None else 'n/a'} · "
-            f"xG {basis} · odds age {age['age_label']}"
+            f"odds age {age['age_label']}"
             + (" · THIN-DATA (excluded from slips by default)" if thin else ""))
     return {"eventId": verdict.get("eventId"),
             "fixture": _fixture_name(verdict),
@@ -348,6 +358,8 @@ def data_line(verdict, odds_retrieved_at=None, delivered_at=None,
             "odds_age_minutes": age["age_minutes"],
             "odds_age_label": age["age_label"],
             "thin_data": thin,
+            "coverage_tier": _tier,
+            "capped_quality": _capped,
             "slip_eligible_default": not thin,
             "labels": labels,
             "text": text}
