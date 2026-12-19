@@ -157,15 +157,10 @@ const flagDefault = (name) => ({
 });
 const FLAG_COHORTS = ['founding-first', 'beta', 'all', 'dark'];
 
-// Q61 abuse rules: threshold, action and owner per rule, visible in admin.
-export const ABUSE_RULES = Object.freeze([
-  { id: 'trial-farming', label: 'Trial farming', threshold: 3, unit: 'trials per device in 7 days', action: 'throttle', owner: 'Peter Archibong (ArchibongHQ)' },
-  { id: 'jjc-repeat', label: 'JJC repeat inside 7 days', threshold: 2, unit: 'JJC passes in 7 days', action: 'warn', owner: 'Peter Archibong (ArchibongHQ)' },
-  { id: 'card-testing', label: 'Card testing', threshold: 5, unit: 'failed payments in 1 hour', action: 'suspend', owner: 'Peter Archibong (ArchibongHQ)' },
-  { id: 'scrapers', label: 'Scrapers', threshold: 100, unit: 'board reads in 1 hour', action: 'throttle', owner: 'Peter Archibong (ArchibongHQ)' },
-  { id: 'hammering', label: 'Hammering', threshold: 300, unit: 'requests in 10 minutes', action: 'throttle', owner: 'Peter Archibong (ArchibongHQ)' },
-].map((r) => Object.freeze(r)));
-const ABUSE_ACTIONS = ['warn', 'throttle', 'suspend'];
+// Q61 abuse rules live in app/abuse/rules.mjs (one source, shared with
+// the signal ladder). Re-exported for existing admin callers.
+export { ABUSE_RULES } from '../abuse/rules.mjs';
+import { ABUSE_RULES, ABUSE_ACTIONS } from '../abuse/rules.mjs';
 
 // Q31 articles and tags live in app/support/src/articles.mjs (one
 // source, published on the public app). Re-exported for admin callers.
