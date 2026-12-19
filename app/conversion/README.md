@@ -100,16 +100,17 @@ Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
 - `src/betpawa.js`, `src/sportradar-family.js`,
   `src/phase1-live-transport.js`, `src/betking-betway-transport.js` -
   Phase 1 live-capture adapters (19 Dec 2026). betPawa load and
-  create proven logged out (6H5TFRN reload 2 of 2, load 153EKJD
-  20 of 20), shadow day still owed. MSport and Bangbet proven
-  20 of 20 both directions logged out: MSport created B2TXC8Z,
-  Bangbet created M838c5, each reloaded exact event, market,
-  specifier and outcome, odds current and outside identity.
-  Football.com load NDMN4P exact 2 of 2 repriced, create endpoint
-  absent from bundle, CloudFront 403 stopped live calls, create
-  unproven. BetKing RN1VRC and Bet9ja 66BCFRL browser codes only,
-  Cloudflare and Akamai block curl, endpoint shapes uncaptured,
-  transports refuse. Betway create needs login, link only; load
-  BW8AC99A94 returned invalid code on recheck, unproven.
+  create proven logged out (reload 2 of 2, load 20 of 20),
+  shadow day still owed. MSport and Bangbet proven 20 of 20
+  both directions logged out: each created code reloaded exact
+  event, market, specifier and outcome, odds current and
+  outside identity. Football.com load exact 2 of 2 repriced,
+  create endpoint absent from bundle, CloudFront 403 stopped
+  live calls, create unproven. BetKing and Bet9ja browser
+  codes only, Cloudflare and Akamai block curl, endpoint
+  shapes uncaptured, transports refuse. Betway create needs
+  login, link only; load returned invalid code on recheck,
+  unproven. Booking codes from these probes are not recorded
+  in this file.
   Honest count: 2 new routes proven 20 of 20 both directions
   (MSport, Bangbet), plus betPawa load 20 of 20 pending shadow.
