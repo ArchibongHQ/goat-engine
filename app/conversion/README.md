@@ -82,4 +82,17 @@ What is here:
   socket yet, so live wiring still owes a pinning fetch and a
   rebinding fixture before live delivery is claimed.
 
+- `src/betking-betway.js` - Phase 1 routes (19 Dec 2026 roadmap).
+  BetKing creates logged out through an injected transport learned
+  from a logged-out capture, then reloads and verifies exact
+  fixture, market name, specifier and outcome before handing over
+  the code. Dropped legs are named; over 25 percent dropped asks
+  first; extra or moved legs withhold the code. Betway load is
+  logged out, Betway create is refused because it needs login, and
+  the Betway target is a slip link from a captured template only,
+  never a fabricated link or code. Synthetic tests prove the logic
+  and the 20 of 20 bar. Live proof is still owed: 0 of these routes
+  count as proven until a logged-out 20 of 20 exact reload passes
+  on the real bookmaker in each direction the route allows.
+
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
