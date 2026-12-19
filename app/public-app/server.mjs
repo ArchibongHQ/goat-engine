@@ -175,7 +175,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   };
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
-  const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  const vendors = createVendorClients({ env, database, vendorCallStorePath: dbPath, ...(fetchImpl ? { fetchImpl } : {}) });
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
     getBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },

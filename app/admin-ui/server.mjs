@@ -999,10 +999,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Vendor catalogue rows with derived status only. Configured is
   // env presence in this process, boolean only, value never read
   // into the response. Absent means not visible to admin, not
-  // proof the vendor is unconfigured. Health comes from
-  // vendorCalls records when a writer lands one. Until then every
-  // vendor is never called or not recorded, health unknown, and
-  // unknown never renders green. No ping is invented here.
+  // proof the vendor is unconfigured. Health is derived from
+  // vendorCalls records the vendor paths write on every real
+  // call: fresh success, fresh failure, stale when the last call
+  // is over 24 hours old, unknown when no record exists. Unknown
+  // and stale never render green. No ping is invented here, and
+  // stored call fields are re-sanitised on read, allowlist only.
   const vendorsProjection = (data) => {
     // Cap headroom comes from the joined cost report only. A
     // seeded rehearsal feed never fills a vendor row.
@@ -1017,13 +1019,28 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       const lastSuccessfulCall = call
         ? isoTime(call.lastSuccessfulCall ?? call.lastSuccessAt) : null;
       const lastFailureAt = call ? isoTime(call.lastFailureAt) : null;
-      const lastFailureClass = call
+      const FAILURE_CLASSES = ['http_4xx', 'http_5xx', 'timeout', 'network',
+        'invalid_reply', 'unavailable', 'unknown'];
+      const rawClass = call
         ? (call.lastFailureClass ?? call.errorClass ?? call.failureClass ?? null)
         : null;
-      const health = !call ? 'unknown'
+      const lastFailureClass = FAILURE_CLASSES.includes(rawClass) ? rawClass : null;
+      const lastCallAt = call ? isoTime(call.lastCallAt ?? call.updatedAt)
+        || [lastSuccessfulCall, lastFailureAt].filter(Boolean).sort().at(-1) || null
+        : null;
+      const stale = Boolean(lastCallAt)
+        && now().getTime() - Date.parse(lastCallAt) > 24 * 60 * 60 * 1000;
+      const health = !call || !lastCallAt ? 'unknown'
+        : stale ? 'stale'
         : lastFailureAt && (!lastSuccessfulCall || lastFailureAt > lastSuccessfulCall)
           ? 'failure_recorded'
           : lastSuccessfulCall ? 'success_recorded' : 'unknown';
+      const intOrNull = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : null);
+      const costTotalsMicro = {};
+      for (const [currency, micro] of Object.entries(call?.costTotalsMicro || {})) {
+        if (/^[A-Z]{3}$/.test(currency) && intOrNull(micro) !== null)
+          costTotalsMicro[currency] = micro;
+      }
       return {
         name: v.name, purpose: v.purpose, envVar: v.envVar,
         configuredVisible,
@@ -1032,9 +1049,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ? 'Env var present in the admin process. The value is never shown or logged here.'
           : 'Not visible to admin: the env var is absent in the admin process. That is not proof the vendor is unconfigured, because keys may live in the secure vault.',
         health, lastSuccessfulCall, lastFailureAt, lastFailureClass,
-        callNote: call
-          ? 'Call state from the local store vendorCalls record.'
-          : 'Never called or not recorded. No call writer has landed for this vendor yet.',
+        lastCallAt,
+        lastOutcome: ['success', 'failure'].includes(call?.lastOutcome)
+          ? call.lastOutcome : null,
+        lastOperation: /^[a-z][a-z0-9_]{0,63}$/.test(call?.lastOperation || '')
+          ? call.lastOperation : null,
+        lastLatencyMs: Number.isFinite(call?.lastLatencyMs) && call.lastLatencyMs >= 0
+          ? Math.round(call.lastLatencyMs) : null,
+        successCount: intOrNull(call?.successCount),
+        failureCount: intOrNull(call?.failureCount),
+        costTotalsMicro,
+        callNote: !call
+          ? 'Never called or not recorded. No vendorCalls record exists for this vendor yet.'
+          : stale
+            ? 'Last recorded call is over 24 hours old, so health is stale, not current.'
+            : 'Call state from the local store vendorCalls record.',
         capHeadroom: costs[v.name]?.headroom ?? null,
         costStatus: costs[v.name]?.status ?? 'unknown',
       };
@@ -1048,6 +1077,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         vendors: vendors.length,
         notVisibleToAdmin: vendors.filter((v) => !v.configuredVisible).length,
         withRecordedFailure: vendors.filter((v) => v.health === 'failure_recorded').length,
+        stale: vendors.filter((v) => v.health === 'stale').length,
+        unknownHealth: vendors.filter((v) => v.health === 'unknown').length,
       },
     };
   };
