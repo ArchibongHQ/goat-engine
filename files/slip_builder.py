@@ -2882,7 +2882,7 @@ def _family_rank_key(x):
 def _family_candidates(cat, eligible, verdicts, cfg):
     """Candidate legs for a family category: one per fixture, the
     higher calibrated edge of (final selection in family, best
-    positive-edge best_line across the source families). Fixtures
+    best_line across the source families). Fixtures
     must be slip-eligible senior main-run selections — a hard leg's
     best line never enters. Ranked by calibrated edge."""
     sources = _family_sources(cat)
@@ -2906,8 +2906,15 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         if isinstance(v, dict) and v.get("eventId") in eligible_ids:
             by_id[v["eventId"]] = v
     candidates, n_best, n_final = [], 0, 0
+    # Counted drops, one per fixture (19 Dec 2026, slice CZ): a
+    # fixture with a family signal but no candidate option is
+    # attributed once, to the first gate that dropped it, in
+    # check order. The empty reason names these counts instead
+    # of claiming no signal existed.
+    drop_reasons = {}
     for eid, v in by_id.items():
         options = []
+        fixture_drops = []
         if family and in_family(v, family, cfg) \
                 and not is_under_direction(v) \
                 and whitelist_check(v, cfg)[0]:
@@ -2924,23 +2931,31 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                             final_leg, "final"))
         fams = v.get("evaluated_families") or {}
         for fam in sources:
-            line = _valid_best_line((fams.get(fam) or {}).get("best_line")
-                                    if isinstance(fams.get(fam), dict)
-                                    else None)
+            raw_line = ((fams.get(fam) or {}).get("best_line")
+                        if isinstance(fams.get(fam), dict) else None)
+            line = _valid_best_line(raw_line)
             if line is None:
+                if raw_line:
+                    fixture_drops.append("invalid_best_line")
                 continue
             leg = _family_synthetic_leg(v, fam, line)
             if build.get("family_filter_best_lines") and family \
                     and not in_family(leg, family, cfg):
+                fixture_drops.append("family_filter")
                 continue  # e.g. Goal Rush: Over/GG-Yes lines only
             if is_under_direction(leg):
+                fixture_drops.append("under_direction")
                 continue  # never Under, never GG-No, any family pool
             if _parity is not None and not (
                     leg.get("parity") or {}).get("ok"):
+                _pr = (leg.get("parity") or {}).get("reasons") or []
+                fixture_drops.append(_pr[0] if _pr else "parity")
                 continue  # themed parity: direction/lb/cal/floors
             if is_corners_leg(leg) and not corners_flag_on():
+                fixture_drops.append("corners_flag_off")
                 continue
             if not whitelist_check(leg, cfg)[0]:
+                fixture_drops.append("whitelist")
                 continue
             # Rank on the leg's post-normalise edge, never the stale
             # claimed best_line edge (14 Dec: claimed 16.6 vs shrunk
@@ -2948,6 +2963,9 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             options.append((_num(leg.get("value_edge")) or 0.0,
                             leg, "best_line"))
         if not options:
+            if fixture_drops:
+                _r = fixture_drops[0]
+                drop_reasons[_r] = drop_reasons.get(_r, 0) + 1
             continue
         options.sort(key=lambda o: (penalty_pts(o[1]), *_ev_prefix(o[1]),
                                     -o[0], -labelled_score(o[1])))
@@ -2965,8 +2983,13 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         # instead of borrowing the fixture final-pick record.
         candidates = [c for c in candidates
                       if _leg_filters_ok(c, build["filters"])]
+    _pre_clean = len(candidates)
     candidates = _clean_pool(cat.get("name") or "clean", candidates,
                              verdicts=list(by_id.values()))
+    if _pre_clean > len(candidates):
+        drop_reasons["clean_gate"] = (
+            drop_reasons.get("clean_gate", 0)
+            + _pre_clean - len(candidates))
     if _phase7_on():
         candidates.sort(key=lambda x: (
             penalty_pts(x), *_ev_prefix(x),
@@ -2994,7 +3017,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                                      weights=g.get("weights") or None)
     return candidates, {"best_line_candidates": n_best,
                         "final_selection_candidates": n_final,
-                        "senior_eligible_fixtures": len(eligible_ids)}
+                        "senior_eligible_fixtures": len(eligible_ids),
+                        "drop_reasons": drop_reasons}
 
 
 
@@ -3066,14 +3090,18 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 pass
         shortfall = None
         if len(legs) < n:
+            _drops = counts.get("drop_reasons") or {}
+            _drop_text = ("; dropped: " + ", ".join(
+                "%s=%d" % kv for kv in sorted(_drops.items()))
+                if _drops else "")
             shortfall = (
                 f"books short: {len(legs)} of {n} — only {len(pool)} "
                 f"candidate leg(s) ({counts['best_line_candidates']} "
-                f"positive-edge best line(s), "
+                f"best line candidate(s), "
                 f"{counts['final_selection_candidates']} final "
                 f"selection(s)) among "
                 f"{counts['senior_eligible_fixtures']} senior eligible "
-                f"fixture(s); books short, never pads")
+                f"fixture(s){_drop_text}; books short, never pads")
         notes = ["family pool: %s candidate(s) from evaluated "
                  "best lines + final selections, ranked by calibrated "
                  "edge" % len(pool)]
@@ -5198,7 +5226,13 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))
         counts["senior_eligible"] = senior
-        return ("0 candidate leg(s): no positive-edge %s best line or "
+        # The build shortfall carries the counted drop reasons.
+        # Prefer it: the generic text below once claimed no
+        # positive-edge best line on a board with 62 corners
+        # best lines, 32 positive edge (19 Dec 2026).
+        if info.get("shortfall"):
+            return info["shortfall"], counts
+        return ("0 candidate leg(s): no %s best line or "
                 "final selection among %d senior eligible fixture(s)"
                 % (name.replace("_10", "").replace("_", " "), senior)), counts
     if name == "nonsenior":
