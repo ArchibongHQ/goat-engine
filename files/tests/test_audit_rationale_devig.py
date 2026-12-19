@@ -54,7 +54,7 @@ class TestPushNotFolded(unittest.TestCase):
         # value_edge arithmetic reconciles from the text alone.
         self.assertIn("Conditional on no push: win 84.4% "
                       "(conditional basis)", text)
-        self.assertIn("Value probability 79.0% (calibrated win + "
+        self.assertIn("Value probability 79.0% (interim win + "
                       "half push)", text)
         self.assertAlmostEqual(
             v["c_hat_value_prob"] - v["implied_prob"],
@@ -123,7 +123,7 @@ class TestPushNotFolded(unittest.TestCase):
         v = teplice()
         cg.normalise(v)
         text = cg.regenerate_rationale(v, ["negative_ev"])
-        self.assertIn("every-fixture doctrine", text)
+        self.assertIn("analysis pick", text)
         self.assertIn("not a value claim", text)
 
 

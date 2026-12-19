@@ -72,9 +72,9 @@ class FullVerifierCase(unittest.TestCase):
         out = br.render_goal_verifier(verdict(goal_verifier=full_gv()))
         self.assertIn("Engine self-check", out)
         # (a) story agreement: story pick, agree, distance, evidence
-        self.assertIn("Story agreement", out)
+        self.assertIn("Story match", out)
         self.assertIn("Over/Under Over 2.5 (total=2.5) @ 1.85", out)
-        self.assertIn("agrees", out)
+        self.assertIn("matches", out)
         self.assertIn("+2.5 pts", out)
         self.assertIn("Story engine independently priced Over 2.5 at 65.5%.", out)
         # (b) evidence audit: verdict, recomputed vs claimed, delta, evidence
@@ -95,7 +95,7 @@ class FullVerifierCase(unittest.TestCase):
                            "agree": False, "distance_pts": 18.0,
                            "evidence": "Story engine picked Home at 41%."}
         out = br.render_goal_verifier(verdict(goal_verifier=gv))
-        self.assertIn("disagrees", out)
+        self.assertIn("does not match", out)
         self.assertIn("1X2 Home @ 2.10", out)
         self.assertIn("+18.0 pts", out)
 
@@ -103,14 +103,14 @@ class FullVerifierCase(unittest.TestCase):
         plain = card(verdict())
         with_gv = card(verdict(goal_verifier=full_gv()))
         # The selection line itself is identical with and without the block.
-        sel_line = ("Selection: <b>Over/Under (total=2.5) — Over 2.5</b> @ "
+        sel_line = ("Slip-eligible: <b>Over/Under (total=2.5) — Over 2.5</b> @ "
                     "<b>1.85</b> · Confidence <b>68%</b>")
         self.assertIn(sel_line, plain)
         self.assertIn(sel_line, with_gv)
         # A card with no goal_verifier degrades to the "not run" line;
         # a card with one shows the two answers instead.
         self.assertIn("Engine self-check: not run for this board.", plain)
-        self.assertIn("Story agreement", with_gv)
+        self.assertIn("Story match", with_gv)
         self.assertIn("Evidence audit", with_gv)
         self.assertNotIn("not run for this board", with_gv)
 
@@ -186,7 +186,7 @@ class MissingAndPartialCase(unittest.TestCase):
 
     def test_missing_subsections_render_not_available(self):
         out = br.render_goal_verifier(verdict(goal_verifier={"action": "KEEP"}))
-        self.assertIn("Story agreement:</b> not available.", out)
+        self.assertIn("Story match:</b> not available.", out)
         self.assertIn("Evidence audit:</b> not available.", out)
         self.assertIn("kept as selected", out)
 

@@ -87,7 +87,7 @@ class TestRationaleRestore(unittest.TestCase):
         self.assertNotIn("Pick: Over/Under Over 2.5", rat)
         self.assertNotIn("Runner-up", rat)
         self.assertNotIn("combined score 61.00", rat)
-        self.assertIn("Assigned market: Double Chance Home or Draw", rat)
+        self.assertIn("Analysis pick: Double Chance Home or Draw", rat)
 
     def test_gaps_and_absence_printed(self):
         _v, rat = self.rationale()
