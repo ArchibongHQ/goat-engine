@@ -339,7 +339,11 @@ document.addEventListener('click', (ev) => {
   const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
   if (b.dataset.screen) show(b.dataset.screen);
   else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
-  else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
+  else if (b.dataset.kill) act(async () => {
+    const engaged = b.dataset.engaged === 'true';
+    const issued = await post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill) + '/confirm', { engaged });
+    return post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged, confirmationToken: issued.confirmationToken });
+  }, 'Kill switch updated.', 'kill');
   else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
   else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
   else if (b.dataset.support) {

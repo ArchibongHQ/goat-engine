@@ -41,6 +41,7 @@ export const READS = SCREENS.filter((s) => s.route.startsWith('/api/') && s.id !
 // upstream audits it with a fixed reason, so its reason and step-up
 // flags read false instead of claiming a circular requirement.
 export const MUTATIONS = [
+  { id: 'kill-switch.confirm', method: 'POST', path: '/api/kill-switches/:name/confirm', minRole: 'admin', auditAction: 'kill_switch.confirm_issued', status: 'ready' },
   { id: 'kill-switch.toggle', method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', auditAction: 'kill_switch.toggle', status: 'ready' },
   { id: 'feature-flag.toggle', method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', auditAction: 'feature_flag.toggle', status: 'ready' },
   { id: 'user.tier', method: 'POST', path: '/api/users/:id/tier', minRole: 'admin', auditAction: 'user.tier_change', status: 'ready' },

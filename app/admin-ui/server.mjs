@@ -19,6 +19,7 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import {
   KILL_SWITCH_DEFAULTS, killSwitchPath, readKillSwitches, writeKillSwitch,
 } from '../support/src/kill-switches.mjs';
+import { ConfirmationStore } from '../qqueue/ai-security/src/confirm.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -215,6 +216,7 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/milestones/:id', minRole: 'operator' },
   { method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator' },
   { method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/kill-switches/:name/confirm', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/users/:id/tier', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/users/:id/suspend', minRole: 'admin', stepUp: true },
@@ -357,6 +359,25 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
   // restart. A corrupt file refuses to open: the app fails closed at boot.
+  // Q48 confirmation integrity: the kill-switch toggle needs a
+  // single-use token bound to switch, desired state, reason and
+  // actor. The signing key is injected at runtime through the env
+  // and never stored in the repo. No key means the toggle fails
+  // closed. Redeemed ids persist beside the switch file when one
+  // is configured, so single use survives a restart.
+  const confirmTtlMs = Number(env.GOAT_CONFIRMATION_TTL_MS) > 0
+    ? Number(env.GOAT_CONFIRMATION_TTL_MS) : 5 * 60_000;
+  let confirmStore = null;
+  let confirmBroken = false;
+  if (env.GOAT_CONFIRMATION_KEY) {
+    try {
+      confirmStore = new ConfirmationStore({
+        key: env.GOAT_CONFIRMATION_KEY, ttlMs: confirmTtlMs,
+        usedStorePath: killPath ? `${killPath}.confirm-used` : null,
+      });
+    } catch { confirmBroken = true; }
+  }
+  const confirmPayload = (name, engaged, reason) => ({ name, engaged, reason });
   const auditLog = auditStore
     ?? (env.ADMIN_AUDIT_LOG_PATH
       ? createFileAuditStore(env.ADMIN_AUDIT_LOG_PATH)
@@ -1035,10 +1056,35 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const entry = audit(session, 'milestone.update', milestone.id, reason, { before: { phase: before.phase, status: before.status }, after: { phase: milestone.phase, status: milestone.status } });
           return json(res, 200, { ok: true, milestone, auditId: entry.id });
         }
-        if (seg[1] === 'kill-switches' && seg[2]) {
+        if (seg[1] === 'kill-switches' && seg[2] && seg[3] === 'confirm') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           if (!state.killSwitches.has(seg[2])) return fail(res, 404, 'unknown_switch');
           if (typeof body.engaged !== 'boolean') return fail(res, 422, 'engaged_must_be_boolean');
+          if (confirmBroken) return fail(res, 503, 'confirmation_unavailable');
+          if (!confirmStore) return fail(res, 503, 'confirmation_not_configured');
+          const confirmationToken = confirmStore.issue({
+            action: 'kill_switch.toggle',
+            payload: confirmPayload(seg[2], body.engaged, reason),
+            actor: session.account.id, now: now().getTime(),
+          });
+          audit(session, 'kill_switch.confirm_issued', seg[2], reason, { engaged: body.engaged });
+          return json(res, 200, { ok: true, confirmationToken, expiresInMs: confirmTtlMs });
+        }
+        if (seg[1] === 'kill-switches' && seg[2] && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          if (!state.killSwitches.has(seg[2])) return fail(res, 404, 'unknown_switch');
+          if (typeof body.engaged !== 'boolean') return fail(res, 422, 'engaged_must_be_boolean');
+          if (confirmBroken) return fail(res, 503, 'confirmation_unavailable');
+          if (!confirmStore) return fail(res, 503, 'confirmation_not_configured');
+          let redeemed;
+          try {
+            redeemed = confirmStore.redeem(body.confirmationToken ?? '', {
+              action: 'kill_switch.toggle',
+              payload: confirmPayload(seg[2], body.engaged, reason),
+              actor: session.account.id, now: now().getTime(),
+            });
+          } catch { return fail(res, 503, 'confirmation_unavailable'); }
+          if (!redeemed.ok) return fail(res, 403, 'confirmation_refused', { reason: redeemed.reason });
           const before = state.killSwitches.get(seg[2]);
           if (killPath) {
             try {
