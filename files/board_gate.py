@@ -1668,6 +1668,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
             counts["reserve_reclassified"] += 1
             counts["level_reclassified"] = \
                 counts.get("level_reclassified", 0) + 1
+        elif not str(v.get("level") or "").strip():
+            # Stamp the classified level (Senior included). Early
+            # verdicts carried level=None for Senior fixtures, so
+            # acq-identity FAILed blocking once the early checklist
+            # paired the right events file (19 Dec 2026).
+            v["level"] = _lvl
         if data_honesty is not None:
             data_honesty.reconcile(v, event=event)
         eq, pair = equal_lambda(v, cand_record)

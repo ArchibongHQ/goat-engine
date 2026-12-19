@@ -1068,6 +1068,12 @@ def safe_load(path, default=None):
         return default, str(e)
 
 
+def is_early_board(verdicts_path):
+    """True when the verdicts file is the early-pass board."""
+    return bool(verdicts_path
+                and os.path.basename(verdicts_path).startswith("early_"))
+
+
 def choose_events_path(run, verdicts_path):
     """Events file the checklist must verify against.
 
@@ -1076,14 +1082,32 @@ def choose_events_path(run, verdicts_path):
     acquisition is still running (19 Dec 2026: events.json was []
     and four acq items FAILed corrupt on a sound early board).
     An early verdicts file therefore pairs with early_events.json
-    when present. Main boards keep events.json exactly as before.
+    only, present or not: falling back to the main events would
+    verify the wrong universe (a false PASS once the main board
+    exists). A missing early_events.json FAILs in main() naming
+    that file. Main boards keep events.json exactly as before.
     """
-    early = os.path.join(run, "early_events.json")
-    if (verdicts_path
-            and os.path.basename(verdicts_path).startswith("early_")
-            and os.path.exists(early)):
-        return early
+    if is_early_board(verdicts_path):
+        return os.path.join(run, "early_events.json")
     return os.path.join(run, "events.json")
+
+
+def early_sweep_total(early_coverage):
+    """Early-window fixture count from early_coverage.json.
+
+    The full sweep total (sweep.totalNum, 594 on 19 Dec 2026) counts
+    the whole day, so comparing it with the 13 early events made
+    acq-count WARN on a sound board. The window count is the only
+    total an early board may be reconciled against; anything else
+    is unknown (None), never the full sweep.
+    """
+    if not isinstance(early_coverage, dict):
+        return None
+    for key in ("events_in_window", "early_events_count"):
+        value = early_coverage.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
 
 
 def is_srl(e):
@@ -1498,20 +1522,41 @@ def main():
     # validator subprocess below (and checklist re-runs) hit the index
     # instead of re-parsing 41-68s against the 120s validator timeout.
     # Fallback-safe: a stale/corrupt index can never serve rows.
+    _early_board = is_early_board(opt["verdicts"])
     _ev_path = choose_events_path(run, opt["verdicts"])
+    _ev_name = os.path.basename(_ev_path)
     if os.path.exists(_ev_path):
         sys.path.insert(0, HERE)
         import fixture_stream
         events, _ev_source = fixture_stream.load_gate_events_cached(
             _ev_path, refresh_index=True)
         ev_err = None if events else ("%s unreadable or empty (streamed)"
-                                      % os.path.basename(_ev_path))
+                                      % _ev_name)
         if not events:
             events = []
+    elif _early_board:
+        # No main-events fallback and no N/A: the early acquisition
+        # record is missing, so the acq items cannot verify and FAIL.
+        events, ev_err = [], "early_events.json missing"
     else:
         events, ev_err = [], None
-    fixtures, fx_err = safe_load(os.path.join(run, "fixtures.json"), {})
-    coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
+    if _early_board:
+        # Pair only early acquisition records. fixtures.json holds the
+        # full-day sweep total and coverage.json the main-board shares;
+        # either one checked against the early window is stale
+        # reporting (19 Dec 2026). early_coverage.json carries the
+        # window count; it carries no enrichment shares, so
+        # acq-enrich WARNs honestly instead of borrowing main shares.
+        _early_cov, _early_cov_err = safe_load(
+            os.path.join(run, "early_coverage.json"), {})
+        fixtures, fx_err = {}, _early_cov_err
+        sweep_total = early_sweep_total(_early_cov)
+        coverage, cov_err = {}, None
+    else:
+        fixtures, fx_err = safe_load(os.path.join(run, "fixtures.json"), {})
+        sweep_total = (fixtures.get("totalNum")
+                       if isinstance(fixtures, dict) else None)
+        coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
     booking, bk_err = (safe_load(p(opt["booking"])) if opt["booking"] else (None, None))
     codes, cd_err = safe_load(p(opt["codes"]), {})
     if not isinstance(codes, dict):
@@ -1757,7 +1802,7 @@ def main():
     # --- A. Acquisition & identity ---
     if ev_err:
         for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
-            set_(iid, "FAIL", f"events.json is corrupt, cannot verify: {ev_err}")
+            set_(iid, "FAIL", f"{_ev_name} cannot verify: {ev_err}")
     elif events:
         srl_ev = [e for e in events if is_srl(e)]
         srl_v = [x for x in vs if is_srl({"league": x.get("league") or "",
@@ -1766,10 +1811,10 @@ def main():
             set_("acq-srl", "FAIL", f"{len(srl_v)} SRL fixtures in the verdicts (analysis universe)")
         elif srl_ev:
             set_("acq-srl", "PASS", f"0 SRL in the {len(vs)} verdicts; {len(srl_ev)} SRL record(s) remain in the raw "
-                 f"events.json (acquired before the guard) — excluded from analysis, in no slip")
+                 f"{_ev_name} (acquired before the guard), excluded from analysis, in no slip")
         else:
             set_("acq-srl", "PASS", f"0 SRL in {len(events)} events")
-        total = fixtures.get("totalNum") if isinstance(fixtures, dict) else None
+        total = sweep_total
         missing = [e for e in events if not (e.get("odds") or {}).get("markets")]
         count_ok = total is None or total == len(events)
         # An empty inventory only blocks when the fixture reached the
@@ -1783,18 +1828,18 @@ def main():
             set_("acq-count", "FAIL",
                  f"{len(missing_board)} board events without a market inventory: "
                  + ", ".join(str(e.get("eventId")) for e in missing_board[:8])
-                 + (f"; sweep totalNum {total} != events.json {len(events)}" if not count_ok else
-                    f"; sweep {total or len(events)} = events.json {len(events)}"))
+                 + (f"; sweep total {total} != {_ev_name} {len(events)}" if not count_ok else
+                    f"; sweep {total or len(events)} = {_ev_name} {len(events)}"))
         elif missing:
             set_("acq-count", "WARN",
                  f"{len(missing)} non-board events without a market inventory "
                  f"(kicked off / excluded before analysis, none in verdicts): "
                  + ", ".join(str(e.get("eventId")) for e in missing[:8])
-                 + f"; sweep {total or len(events)} = events.json {len(events)}")
+                 + f"; sweep {total or len(events)} = {_ev_name} {len(events)}")
         elif not count_ok:
-            set_("acq-count", "WARN", f"sweep totalNum {total} != events.json {len(events)}")
+            set_("acq-count", "WARN", f"sweep total {total} != {_ev_name} {len(events)}")
         else:
-            set_("acq-count", "PASS", f"sweep {total or len(events)} = events.json {len(events)}; odds+inventory on all")
+            set_("acq-count", "PASS", f"sweep {total or len(events)} = {_ev_name} {len(events)}; odds+inventory on all")
         ids = [e.get("eventId") for e in events]
         no_level = [x for x in vs if not (x.get("level") or "").strip()]
         if len(ids) != len(set(ids)):
@@ -1877,7 +1922,7 @@ def main():
                          f"odds {coverage['odds_present_share'] * 100:.0f}% · stats {coverage['stats_present_share'] * 100:.0f}% · "
                          f"xG {coverage['xg_share'] * 100:.1f}% · weather {coverage['weather_share'] * 100:.1f}% · "
                          f"Elo {coverage['elo_share'] * 100:.1f}% · {coverage.get('leagues_total', '?')} leagues "
-                         f"(spot-checked against events.json statscoverage) · "
+                         f"(spot-checked against {_ev_name} statscoverage) · "
                          f"non-empty payload share, worst families: "
                          + ", ".join(
                              f"{fam} {row['nonempty']}/{row['total']} "
@@ -1889,10 +1934,13 @@ def main():
                                   f"({row['nonempty_share'] * 100:.0f}% usable)"
                              for fam, row in worst_payload))
         else:
-            set_("acq-enrich", "WARN", "coverage.json missing")
+            set_("acq-enrich", "WARN",
+                 "early coverage shares not recorded; main coverage.json "
+                 "not paired with the early board" if _early_board
+                 else "coverage.json missing")
     else:
         for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
-            set_(iid, "N/A", "events.json not in this run folder (re-run reusing an earlier acquisition)")
+            set_(iid, "N/A", f"{_ev_name} not in this run folder (re-run reusing an earlier acquisition)")
 
     # --- A4b. xG freshness (F12, 8 Dec 2026; non-blocking by design) ---
     # Reads xg_join_<date>.json written by xg_join.py (pipeline step 6a,

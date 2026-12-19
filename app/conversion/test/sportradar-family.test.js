@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createSportradarAdapter, msportPayload, bangbetPayload,
-  parseMsportLoad, parseFootballLoad, parseBangbetLoad,
+  createSportradarAdapter, msportPayload, footballPayload, footballCode,
+  bangbetPayload, parseMsportLoad, parseFootballLoad, parseBangbetLoad,
 } from '../src/sportradar-family.js';
 
 const legs20 = Array.from({ length: 20 }, (_, i) => ({
@@ -96,9 +96,40 @@ test('Football.com load parses nested outcomes, create is refused', async () => 
   });
   assert.equal(a.canCreate, false);
   assert.deepEqual((await a.create(legs20)).flags,
-    ['create-endpoint-not-captured', 'browser-capture-required']);
+    ['create-not-live-proven', 'live-20-of-20-reload-required']);
   const loaded = await a.load('AbC123xY');
   assert.equal(loaded.legs.length, 20);
+});
+
+// Bundle evidence only: these prove the payload and reply shape,
+// not a live route. The adapter stays refused until a logged-out
+// live create reloads 20 of 20 exact.
+test('Football.com payload trims specifier, null for no line, code parser gates on bizCode', async () => {
+  assert.deepEqual(footballPayload([legs20[0], legs20[1],
+    { ...legs20[2], specifier: '  total=3.5  ' },
+    { ...legs20[3], specifier: '   ' }]), {
+    selections: [
+      { eventId: 'sr:match:2000', marketId: 1, specifier: null, outcomeId: 1 },
+      { eventId: 'sr:match:2001', marketId: 18, specifier: 'total=2.5', outcomeId: 12 },
+      { eventId: 'sr:match:2002', marketId: 1, specifier: 'total=3.5', outcomeId: 1 },
+      { eventId: 'sr:match:2003', marketId: 18, specifier: null, outcomeId: 12 },
+    ],
+  });
+  assert.equal(footballCode({ bizCode: 10000, data: { shareCode: 'AbC123xY' } }), 'AbC123xY');
+  assert.equal(footballCode({ bizCode: 19000, data: { shareCode: 'AbC123xY' } }), null);
+  assert.equal(footballCode({ bizCode: 10000, data: {} }), null);
+  assert.equal(footballCode(null), null);
+  let createCalls = 0;
+  const a = createSportradarAdapter('football', {
+    transport: {
+      async create() { createCalls += 1; return { bizCode: 10000, data: { shareCode: 'AbC123xY' } }; },
+      async load() { throw new Error('load must not run for a refused create'); },
+    },
+  });
+  const r = await a.create(legs20);
+  assert.equal(r.status, 'refused');
+  assert.equal(r.code, null);
+  assert.equal(createCalls, 0);
 });
 
 test('Bangbet payload stakes nothing and load parses items', async () => {
@@ -167,7 +198,22 @@ test('live transport sends captured headers, form load, stops on block', async (
   await t.load('bangbet', '/api/bet/bookingV2', 'M4n9f9');
   assert.match(seen[1][1].headers['Content-Type'], /form-urlencoded/);
   assert.equal(String(seen[1][1].body), 'bookingCode=M4n9f9');
+  // Transport allows the one bundle-evidence Football.com create
+  // path with its captured headers. That proves no live route:
+  // the adapter above still refuses create until 20 of 20 reload.
+  await t.create('football', '/api/ng/orders/share',
+    { selections: [{ eventId: 'sr:match:1', marketId: 1, specifier: null, outcomeId: 1 }] });
+  assert.equal(seen[2][0], 'https://www.football.com/api/ng/orders/share');
+  assert.equal(seen[2][1].method, 'POST');
+  assert.equal(seen[2][1].headers.OperId, '8');
+  assert.equal(seen[2][1].headers.Platform, 'wap');
+  assert.equal(seen[2][1].headers.ClientId, 'wap');
+  assert.equal(seen[2][1].headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(seen[2][1].body),
+    { selections: [{ eventId: 'sr:match:1', marketId: 1, specifier: null, outcomeId: 1 }] });
   await assert.rejects(() => t.create('football', '/x', {}), /no live create/);
+  await assert.rejects(() => t.create('football', '/api/ng/orders/share/X', {}),
+    /no live create/);
   const blocked = createFamilyTransport({ fetchImpl: async () => ({
     ok: false, status: 403, json: async () => ({}) }) });
   await assert.rejects(() => blocked.load('football', '/api/ng/orders/share/X', 'X'),

@@ -55,7 +55,13 @@ fault, on any of:
       hash. inventory_widening.py was absent from the manifest, so
       sync never copied it and acquisition fail-opened without the
       widening pass; a wholly unsynced folder still SKIPs, deferred
-      to the sync step, exactly like checks (d) and (j).
+      to the sync step, exactly like checks (d) and (j);
+  (l) temp space guard (19 Dec 2026): the system temp is a 512 MB tmpfs
+      another project filled to 100% more than once. Heavy jobs write to
+      GOAT's own TMPDIR under the workspace scratch area instead (export
+      TMPDIR from temp_guard.py --print-tmpdir). This check FAILs only
+      when that folder is short of room; a system temp at or past 70%
+      WARNs with an alert line so the owner is found before 80%.
 
 Fast, no network, no booking, no live mutation: every check is a local
 file read, hash, or import in a subprocess. Exit 0 only when every
@@ -715,6 +721,27 @@ def check_run_folder_manifest(repo_dir, live_dir, run_dir=None):
     return c
 
 
+def check_temp_guard():
+    """(l) temp space: GOAT TMPDIR room is a FAIL, a filling system
+    temp is a WARN alert before 80% (19 Dec 2026). Read-only: cleanup
+    of own stale dirs is temp_guard.py --cleanup, never preflight."""
+    c = Check("(l) temp space guard")
+    try:
+        import temp_guard
+    except ImportError:
+        c.skip("temp_guard.py not beside preflight yet -- sync first")
+        return c
+    verdict = temp_guard.preflight_verdict()
+    for note in verdict["notes"]:
+        c.note(note)
+    if verdict["status"] == "FAIL":
+        c.fail("GOAT TMPDIR short of room -- heavy jobs must not start")
+    elif verdict["status"] == "WARN":
+        c.warn("system temp filling -- alert before 80%, GOAT runs "
+               "from its own TMPDIR")
+    return c
+
+
 def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
             env=None):
     repo_dir = repo_dir or HERE
@@ -730,6 +757,7 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
         check_hypothesis_registry(repo_dir, live_dir),
         check_booking_gate_manifest(repo_dir, live_dir, run_dir),
         check_run_folder_manifest(repo_dir, live_dir, run_dir),
+        check_temp_guard(),
     ]
     if with_suite:
         checks.append(check_suite(repo_dir))

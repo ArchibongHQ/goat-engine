@@ -1418,6 +1418,9 @@ nav{backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) 
 .faq-a{display:grid;grid-template-rows:0fr;max-height:none;transition:grid-template-rows .28s cubic-bezier(.22,1,.36,1)}
 .faq-item.open .faq-a{grid-template-rows:1fr}
 .faq-a>p{overflow:hidden;min-height:0}
+.faq-a[hidden]{display:none!important}
+.motion-control-slot{display:flex;margin-top:14px}
+footer .motion-control-slot{margin:18px 0 4px}
 .theme-toggle,.pause-toggle{min-width:44px;min-height:44px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);border-radius:999px;cursor:pointer;font:700 13px var(--font);padding:0 14px}
 .theme-toggle:hover,.pause-toggle:hover{border-color:var(--green2)}
 .nav-age{font:700 13px var(--mono);color:var(--muted)}
@@ -1439,7 +1442,7 @@ nav{backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) 
 .hit-score{background:var(--sage-dim);font-weight:500}
 .hits-bar.paused .hits-track,.hits-bar:hover .hits-track,.hits-bar:focus-within .hits-track,.hits-bar.held .hits-track{animation-play-state:paused!important}
 .pause-toggle{flex:none;width:44px;padding:0}
-.phone-pause{position:absolute;right:14px;bottom:14px;z-index:6}
+.phone-pause{flex:none;align-self:center}
 .chat-wrap{position:relative}
 .broadcast-bar{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);font:700 12px var(--mono);color:var(--muted)}
 .phone-progress{height:3px;background:var(--line);overflow:hidden}
@@ -1553,13 +1556,13 @@ body.nav-scrolled nav{background:var(--bg);box-shadow:0 14px 40px rgba(0,0,0,.38
 .contact-card:hover{transform:translateY(-4px)}
 .foot a{transition:transform .25s ease,color .25s ease}
 .foot a:hover{transform:translateX(3px)}
-.motion-pause-btn{position:fixed;left:16px;bottom:16px;z-index:110;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:700 13px var(--font);cursor:pointer;box-shadow:0 16px 40px rgba(0,0,0,.4)}
+.motion-pause-btn{position:static;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:700 13px var(--font);cursor:pointer;box-shadow:0 16px 40px rgba(0,0,0,.4)}
 .motion-pause-btn:hover{border-color:var(--green2)}
 /* Pause scopes exclude the frozen ticker and phone internals. */
 body.site-motion-paused .sec *,body.site-motion-paused .cta-band,body.site-motion-paused .ch-banner,body.site-motion-paused .book-chip,body.site-motion-paused .ambient-orb,body.site-motion-paused .phone-frame,body.site-motion-paused .hero .badge,body.site-motion-paused .hero h1 .grad,body.site-motion-paused .country-chips span,
 body.motion-hidden .sec *,body.motion-hidden .cta-band,body.motion-hidden .ch-banner,body.motion-hidden .book-chip,body.motion-hidden .ambient-orb,body.motion-hidden .phone-frame,body.motion-hidden .hero .badge,body.motion-hidden .hero h1 .grad,body.motion-hidden .country-chips span,
 .motion-offscreen *{animation-play-state:paused!important}
-@media(max-width:600px){.hero h1{font-size:clamp(46px,13.5vw,64px)}.motion-pause-btn{left:12px;bottom:12px}}
+@media(max-width:600px){.hero h1{font-size:clamp(46px,13.5vw,64px)}}
 @media(max-width:1320px){.nav-links a{font-size:13px;padding-inline:6px}.wordmark small{display:none}.nav-age{display:none}.nav-login{white-space:nowrap}}
 @media(max-width:1120px){.nav-links a[href="#contact"]{display:none}}
 .nav-links a{white-space:nowrap}.nav-login{white-space:nowrap}
@@ -1654,8 +1657,6 @@ body.site-motion-paused .reel-skeleton i,body.site-motion-paused .flap-char{anim
 .reel-bookie-menu button:hover,.reel-bookie-menu button:focus-visible{background:rgba(46,150,255,.16)}
 .reel-bookie-status{min-height:24px;margin:8px 0 0;color:inherit;font-size:14px}
 .book.reel-bookie-hit{outline:2px solid var(--reel-sky);outline-offset:3px}
-.motion-pause-btn{bottom:calc(16px + env(safe-area-inset-bottom,0px));left:calc(16px + env(safe-area-inset-left,0px))}
-body{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}
 body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expand{transition:none}
 
 @media(max-width:600px){
@@ -1664,7 +1665,7 @@ body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expa
  .menu-btn,.theme-toggle,.nav-cta{flex:none;white-space:nowrap}
  .theme-toggle{padding:0 10px}
  .nav-cta{padding:9px 11px;font-size:13px}
- .motion-pause-btn{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));padding:0 13px;font-size:12.5px}
+ .motion-pause-btn{padding:0 13px;font-size:12.5px}
  .hero{padding-bottom:96px}
 }
 @media(max-width:360px){
@@ -1678,8 +1679,6 @@ body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expa
 
 
 /* Reel intensify 19 Dec 2026: Peter feedback effect not much felt. */
-.motion-pause-btn{left:auto!important;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:90}
-@media(max-width:600px){.motion-pause-btn{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px))}}
 .hero{position:relative;overflow:hidden}
 .liquid-orb{position:absolute;border-radius:42% 58% 63% 37%/45% 42% 58% 55%;background:radial-gradient(circle at 32% 30%,rgba(255,255,255,.55),rgba(46,150,255,.5) 42%,rgba(46,150,255,.06) 72%);filter:blur(2px);pointer-events:none;animation:liquidMorph 7s ease-in-out infinite alternate;z-index:0}
 .liquid-orb.a{width:340px;height:340px;left:-120px;top:8%}
@@ -1699,58 +1698,6 @@ body.site-motion-paused .reel-tab-pill,body.site-motion-paused .reel-search-expa
 body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-char,body.motion-hidden .liquid-orb{animation-play-state:paused!important}
 
 @media(max-width:600px){.liquid-orb.a{width:240px;height:240px;left:-110px}.liquid-orb.b{width:190px;height:190px;right:-80px}#reelParticleD{height:210px!important}}
-
-/* Reel exact parameters 19 Dec 2026, browser review of both reels.
-   Reel 1: exploded pinned 200vh gaps 28 labels 80 snap 600ms;
-   before/after divider 2px handle 44px; liquid displacement 90 over
-   pinned 150vh scroll; particle D 8k-15k cursor 120 displace 40;
-   dither pitch 11 radial streak; magnetic type radius 140 translate
-   48 rotate 18; spotlight radius 180 lerp .18 hard edge; gravity
-   restitution .45 stagger 60ms; split-flap tiles 70ms stagger 60ms
-   settle 1.2-1.6s. Infinite zoom was not shown, rejected.
-   Reel 2: toggle squash 320ms scaleX 1.38; magnetic button clamp
-   spring; tab pill stretch 1.45; skeleton reveal 650ms; button
-   progress morph 420ms; origin menu 240ms; search expand 460ms;
-   velocity tilt clamp 14deg; hold to confirm stays app only, never
-   homepage; liquid heart rejected literal, decisive D fill instead.
-   Palette black white sky blue only. Hero phone untouched. */
-.pause-toggle.squash,.theme-toggle.squash{animation:reelSquashExact 320ms cubic-bezier(.34,1.56,.64,1)}
-@keyframes reelSquashExact{35%{transform:scaleX(1.38) scaleY(.72)}70%{transform:scaleX(.9) scaleY(1.1)}100%{transform:scale(1)}}
-.reel-tab-pill{transition:transform 360ms cubic-bezier(.22,1,.36,1),width 360ms cubic-bezier(.22,1,.36,1),height 360ms cubic-bezier(.22,1,.36,1)}
-.reel-skeleton.reel-reveal{animation:reelSkeletonReveal 650ms cubic-bezier(.22,1,.36,1) both}
-@keyframes reelSkeletonReveal{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-14px)}}
-.btn.reel-progress{transition:transform 420ms cubic-bezier(.22,1,.36,1),border-radius 420ms cubic-bezier(.22,1,.36,1);transform:scaleX(.96);border-radius:999px}
-.mobile-menu.open,.reel-bookie-menu.open{animation-duration:240ms}
-.reel-search-expand{transition:max-width 460ms cubic-bezier(.22,1,.36,1),opacity 380ms}
-.ba-line{width:2px;background:var(--reel-sky);box-shadow:0 0 18px rgba(46,150,255,.55)}
-.ba-range::-webkit-slider-thumb{width:44px;height:44px;margin-top:10px;background-color:var(--reel-sky)}
-.ba-range::-moz-range-thumb{width:44px;height:44px;background-color:var(--reel-sky)}
-.stack-block.is-scroll .stack-runway{height:200vh}
-#stackBlock.reel-explode-anim .stack-layer{transition:transform 600ms cubic-bezier(.22,1,.36,1)}
-#stackBlock.reel-exploded .stack-layers{gap:28px}
-#stackBlock.reel-exploded .stack-layer{grid-template-columns:80px 28px minmax(0,1fr);transform:translate3d(0,calc(var(--m) * -28px),0) scale(1.02)!important}
-#stackBlock.reel-exploded .stack-label{width:80px}
-#confidence-honesty::before{mask-image:radial-gradient(circle 180px at var(--sx,50%) var(--sy,40%),#000 0 179px,transparent 180px)}
-#confidence-honesty.reveal-all::before{mask-image:none}
-.gravity-on .grav-char{animation:gravDropExact 1.15s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(var(--i)*60ms)}
-@keyframes gravDropExact{0%{transform:translateY(-90px) rotate(-14deg);opacity:0}45%{transform:translateY(0) rotate(4deg);opacity:1}62%{transform:translateY(-40px) rotate(-3deg)}78%{transform:translateY(0) rotate(1deg)}88%{transform:translateY(-18px)}100%{transform:translateY(0) rotate(0);opacity:1}}
-.flap-char.flipping{animation-duration:70ms}
-.mag-char{transition:transform 320ms cubic-bezier(.34,1.56,.64,1)}
-#features .feat{transition:transform 240ms cubic-bezier(.22,1,.36,1)}
-.reel-d-fill{position:relative;width:96px;height:96px;margin:22px auto 0;border:2px solid var(--reel-sky);border-radius:18px;overflow:hidden;background:#000;color:#fff;display:grid;place-items:center;font:900 58px var(--font)}
-.reel-d-fill i{position:absolute;left:-25%;right:-25%;bottom:-12%;height:0;background:linear-gradient(180deg,rgba(255,255,255,.75),var(--reel-sky) 28%);border-radius:42% 58% 0 0;transition:height 900ms cubic-bezier(.22,1,.36,1)}
-.reel-d-fill.filled i{height:112%}
-.reel-d-fill b{position:relative;z-index:1;mix-blend-mode:difference}
-body.site-motion-paused .reel-d-fill i{transition:none}
-/* Reel residuals: fixed Pause pill never covers hero note or page end. */
-html{scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
-body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
-@media(max-width:600px){
- .hero{padding-bottom:calc(112px + env(safe-area-inset-bottom,0px))}
- .hero-note{max-width:min(520px,calc(100vw - 184px))}
- .motion-pause-btn{max-width:calc(100vw - 24px)}
-}
-@media(max-width:600px){#stackBlock.reel-exploded .stack-layer{grid-template-columns:80px 12px minmax(0,1fr)}.stack-block.is-scroll .stack-runway{height:200vh}}
 </style>
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}, {"@type": "WebSite", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.", "inLanguage": "en-NG"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can GOAT AI guarantee a win?", "acceptedAnswer": {"@type": "Answer", "text": "No. No pick is a guaranteed win. GOAT AI shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."}}, {"@type": "Question", "name": "What is GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}}, {"@type": "Question", "name": "Why we built this", "acceptedAnswer": {"@type": "Answer", "text": "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. GOAT AI shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."}}, {"@type": "Question", "name": "What does Free Trial include?", "acceptedAnswer": {"@type": "Answer", "text": "The next day strongest ranked 3.0 odds pick by email and Telegram, with the reasoning shown. One day only. No queries, chat or support."}}, {"@type": "Question", "name": "What are the plans, quotas and response times?", "acceptedAnswer": {"@type": "Answer", "text": "Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither."}}, {"@type": "Question", "name": "Which bookies are supported?", "acceptedAnswer": {"@type": "Answer", "text": "SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven."}}, {"@type": "Question", "name": "How does conversion work?", "acceptedAnswer": {"@type": "Answer", "text": "Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named."}}, {"@type": "Question", "name": "Can GOAT AI analyse games for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."}}, {"@type": "Question", "name": "What is our gate for slip builders?", "acceptedAnswer": {"@type": "Answer", "text": "The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day."}}, {"@type": "Question", "name": "What does importing mean?", "acceptedAnswer": {"@type": "Answer", "text": "Send a ticket screenshot, paste the text, or paste an X post link. GOAT AI extracts the games and markets, flags weak legs, and returns a ready-to-load code."}}, {"@type": "Question", "name": "Where do I use GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."}}, {"@type": "Question", "name": "How do I pay?", "acceptedAnswer": {"@type": "Answer", "text": "Pay in Naira or stablecoins in the web app. JJC is local payment rails only. Access starts after payment is confirmed."}}, {"@type": "Question", "name": "Can I get a refund?", "acceptedAnswer": {"@type": "Answer", "text": "Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "How to Cancel", "acceptedAnswer": {"@type": "Answer", "text": "Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "Which sports are supported?", "acceptedAnswer": {"@type": "Answer", "text": "Football only. Every fixture, market, example and report is football."}}]}]}</script>
 </head>
@@ -1794,6 +1741,7 @@ body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
 <a class="btn btn-primary" href="#">Try Free Trial</a>
 <a class="btn btn-ghost" href="#how">How it works</a>
 </div>
+<div class="motion-control-slot" data-motion-control></div>
 <p class="hero-note">Football, every day. No pick is a guaranteed win. 18+. Bet responsibly.</p><p class="hero-note">Scored every morning, wins and losses · Weak signals labelled · Equivalent conversion only, dropped legs named</p>
 </div>
 <div class="chat-wrap"><span class="book-chip c1" aria-hidden="true">SportyBet</span><span class="book-chip c2" aria-hidden="true">Bet9ja</span><span class="book-chip c3" aria-hidden="true">1xBet</span><span class="book-chip c4" aria-hidden="true">BetKing</span><div class="phone" id="chatCard" aria-label="Example conversation with GOAT AI">
@@ -1826,7 +1774,7 @@ body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
 <small>Example result state. Every report scored next morning, wins and losses.</small></div></div>
 <div class="ph-dots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div>
 </div>
-<button class="pause-toggle phone-pause" id="phonePause" type="button" aria-pressed="false" aria-label="Pause phone animation">❚❚</button><div class="chat-input"><span class="fake"><span id="typed">Ask for a safe 10 odds today…</span><span class="caret" aria-hidden="true"></span></span><button class="send" type="button" id="sendBtn" aria-label="Replay example conversation">➤</button></div>
+<div class="chat-input"><button class="pause-toggle phone-pause" id="phonePause" type="button" aria-pressed="false" aria-label="Pause phone animation">❚❚</button><span class="fake"><span id="typed">Ask for a safe 10 odds today…</span><span class="caret" aria-hidden="true"></span></span><button class="send" type="button" id="sendBtn" aria-label="Replay example conversation">➤</button></div>
 </div></div></div>
 <noscript><style>.reveal{opacity:1;transform:none}.msg{opacity:1;transform:none}.chat-body{overflow-y:auto}#meterFill{transform:scaleX(.72)}</style></noscript>
 </div>
@@ -1988,7 +1936,7 @@ body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
 
 <section class="sec alt" id="faq"><div class="wrap">
 <div class="sec-head editorial-head center reveal"><p class="sec-index"><span>08</span> FAQ</p><h2>Questions, answered straight.</h2><p class="lede">Short answers, without the repeats.</p></div>
-<div class="faq" id="faqList"></div><noscript><div class="faq-raw"><article><h3>Can GOAT AI guarantee a win?</h3><p>No. No pick is a guaranteed win. GOAT AI shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly.</p></article><article><h3>What is GOAT AI?</h3><p>GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.</p></article><article><h3>Why we built this</h3><p>Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. GOAT AI shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only.</p></article><article><h3>What does Free Trial include?</h3><p>The next day strongest ranked 3.0 odds pick by email and Telegram, with the reasoning shown. One day only. No queries, chat or support.</p></article><article><h3>What are the plans, quotas and response times?</h3><p>Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither.</p></article><article><h3>Which bookies are supported?</h3><p>SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven.</p></article><article><h3>How does conversion work?</h3><p>Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named.</p></article><article><h3>Can GOAT AI analyse games for me?</h3><p>Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve.</p></article><article><h3>What is our gate for slip builders?</h3><p>The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day.</p></article><article><h3>What does importing mean?</h3><p>Send a ticket screenshot, paste the text, or paste an X post link. GOAT AI extracts the games and markets, flags weak legs, and returns a ready-to-load code.</p></article><article><h3>Where do I use GOAT AI?</h3><p>One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers.</p></article><article><h3>How do I pay?</h3><p>Pay in Naira or stablecoins in the web app. JJC is local payment rails only. Access starts after payment is confirmed.</p></article><article><h3>Can I get a refund?</h3><p>Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account.</p></article><article><h3>How to Cancel</h3><p>Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account.</p></article><article><h3>Which sports are supported?</h3><p>Football only. Every fixture, market, example and report is football.</p></article></div></noscript>
+<div class="faq" id="faqList"></div><noscript><div class="faq-raw"><details><summary>Can GOAT AI guarantee a win?</summary><p>No. No pick is a guaranteed win. GOAT AI shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly.</p></details><details><summary>What is GOAT AI?</summary><p>GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.</p></details><details><summary>Why we built this</summary><p>Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. GOAT AI shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only.</p></details><details><summary>What does Free Trial include?</summary><p>The next day strongest ranked 3.0 odds pick by email and Telegram, with the reasoning shown. One day only. No queries, chat or support.</p></details><details><summary>What are the plans, quotas and response times?</summary><p>Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither.</p></details><details><summary>Which bookies are supported?</summary><p>SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven.</p></details><details><summary>How does conversion work?</summary><p>Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named.</p></details><details><summary>Can GOAT AI analyse games for me?</summary><p>Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve.</p></details><details><summary>What is our gate for slip builders?</summary><p>The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day.</p></details><details><summary>What does importing mean?</summary><p>Send a ticket screenshot, paste the text, or paste an X post link. GOAT AI extracts the games and markets, flags weak legs, and returns a ready-to-load code.</p></details><details><summary>Where do I use GOAT AI?</summary><p>One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers.</p></details><details><summary>How do I pay?</summary><p>Pay in Naira or stablecoins in the web app. JJC is local payment rails only. Access starts after payment is confirmed.</p></details><details><summary>Can I get a refund?</summary><p>Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account.</p></details><details><summary>How to Cancel</summary><p>Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account.</p></details><details><summary>Which sports are supported?</summary><p>Football only. Every fixture, market, example and report is football.</p></details></div></noscript>
 </div></section>
 
 <section class="sec" id="contact"><div class="wrap">
@@ -2064,6 +2012,7 @@ body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
 <div class="legal" id="legal-terms"><h3>Terms &amp; Conditions</h3><p>GOAT AI provides football analysis and ticket tools for information only. It is not financial advice and no pick, slip or report is a guaranteed win. Odds move, lines suspend and codes expire at kickoff: always check a loaded slip before staking. You must be 18 or older and legally allowed to use AI football analysis service in your jurisdiction. Not a financial service. Yesterday's hits and winnings are not a guarantee that today or tomorrow will be a hit. Bet responsibly only with money you can afford to lose. This platform is a football analysis and ticket-building service; we do not offer gambling, bet placement, lottery operations and processing services. Daily quotas apply to every plan: Free Trial, JJC and Ọbọñg Owo (Pro) exactly as shown in pricing, and Òdógwú (Premium) exact daily query and conversion numbers shown on your plan card before you subscribe; reaching a quota still returns an answer with the reset time. Instant acknowledgement for all tiers: Òdógwú (Premium) priority chat and email support with instant response, Ọbọñg Owo (Pro) within 4 hours, and JJC within 24 hours. Free Trial has no support window. Chat response is separate from support: Òdógwú (Premium) is instant, Ọbọñg Owo (Pro) has a 10-second delay, JJC has a 60-second delay, and Free Trial has no chat, with the queued daily pick only. Ọbọñg Owo (Pro) and Òdógwú (Premium) include analysis, code conversion and code booking. Conversion coverage is best-effort, substitutions are equivalent-only and flagged, and partial conversions come with a per-leg report. Merch is included only when available, T&amp;Cs apply. Stake only what you can afford to lose.</p></div>
 <div class="legal" id="legal-refunds"><h3>Refund Policy</h3><p>All payments are final and plans are not refundable once access starts, so start with Free Trial or a one-day JJC pass and make sure GOAT AI fits how you bet before subscribing for longer. If a payment succeeds but access does not activate, contact support with your payment reference and it will be fixed or credited.</p></div>
 <div class="legal" id="legal-responsible"><h3>Responsible Betting</h3><p>Set a budget before you bet and treat it as the cost of entertainment, never as income. Never chase losses, never bet borrowed money, and take breaks. If betting stops being fun, stop and talk to someone you trust, or contact a local support organisation in your country. GOAT AI labels weak signals honestly: skipping a day is a legitimate decision.</p></div>
+<div class="motion-control-slot" data-motion-control></div>
 <div class="beta-note"><span>© GOAT AI: Game Outcome AI Technologies. Football analysis for a global community.</span><span>Football only. No pick is a guaranteed win. 18+. Bet responsibly.</span></div>
 </div></footer>
 
@@ -3026,16 +2975,26 @@ FAQS.forEach(function(f,i){
  q.setAttribute('aria-controls','faq-a-'+i);
  var chev=el('span','chev','+');chev.setAttribute('aria-hidden','true');
  q.append(el('span',null,f[0]),chev);
- var a=el('div','faq-a');a.id='faq-a-'+i;a.appendChild(el('p',null,f[1]));
+ var a=el('div','faq-a');a.id='faq-a-'+i;a.hidden=true;a.appendChild(el('p',null,f[1]));
  item.append(q,a);faqList.appendChild(item);
 });
 document.querySelectorAll('.faq-item').forEach(function(item){
  var btn=item.querySelector('.faq-q'),panel=item.querySelector('.faq-a');
  btn.addEventListener('click',function(){
   var open=item.classList.toggle('open');
+  panel.hidden=!open;
   btn.setAttribute('aria-expanded',open?'true':'false');
  });
 });
+if(location.hash.indexOf('#faq-a-')===0){
+ var faqTarget=document.getElementById(location.hash.slice(1));
+ if(faqTarget&&faqTarget.classList.contains('faq-a')){
+  faqTarget.hidden=false;
+  faqTarget.parentNode.classList.add('open');
+  var faqBtn=faqTarget.parentNode.querySelector('.faq-q');
+  if(faqBtn)faqBtn.setAttribute('aria-expanded','true');
+ }
+}
 
 /* Hero chat: messages cycle INSIDE the fixed phone frame.
    All messages are pre-rendered in the track; only transform/opacity change,
@@ -4210,20 +4169,26 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
  document.documentElement.classList.add('motion-js');
  var bar=document.createElement('div');bar.id='motionProgress';bar.setAttribute('aria-hidden','true');
  document.body.appendChild(bar);
- var btn=document.createElement('button');btn.type='button';btn.id='motionPause';
- btn.className='motion-pause-btn';btn.textContent='Pause motion';
- btn.setAttribute('aria-pressed','false');btn.setAttribute('aria-label','Pause site motion');
- document.body.appendChild(btn);
+ var btns=[];
+ document.querySelectorAll('[data-motion-control]').forEach(function(slot,i){
+  var btn=document.createElement('button');btn.type='button';
+  if(i===0)btn.id='motionPause';
+  btn.className='motion-pause-btn';btn.textContent='Pause motion';
+  btn.setAttribute('aria-pressed','false');btn.setAttribute('aria-label','Pause site motion');
+  slot.appendChild(btn);btns.push(btn);
+ });
  var paused=false;try{paused=localStorage.getItem('goat-motion-paused')==='paused';}catch(e){}
  function applyPause(){
   window.__motionPaused=paused;
   document.body.classList.toggle('site-motion-paused',paused);
-  btn.setAttribute('aria-pressed',paused?'true':'false');
-  btn.textContent=paused?'Play motion':'Pause motion';
-  btn.setAttribute('aria-label',(paused?'Play':'Pause')+' site motion');
+  btns.forEach(function(btn){
+   btn.setAttribute('aria-pressed',paused?'true':'false');
+   btn.textContent=paused?'Play motion':'Pause motion';
+   btn.setAttribute('aria-label',(paused?'Play':'Pause')+' site motion');
+  });
   try{localStorage.setItem('goat-motion-paused',paused?'paused':'playing');}catch(e){}
  }
- btn.addEventListener('click',function(){paused=!paused;applyPause();});
+ btns.forEach(function(btn){btn.addEventListener('click',function(){paused=!paused;applyPause();});});
  applyPause();
  document.addEventListener('visibilitychange',function(){
   document.body.classList.toggle('motion-hidden',document.hidden);
@@ -4399,18 +4364,18 @@ var conf=document.getElementById('confidence-honesty');
 if(conf){var rb=document.createElement('button');rb.type='button';rb.className='reel-reveal-btn';rb.textContent='Reveal all workings';rb.setAttribute('aria-pressed','false');
 rb.onclick=function(){var on=conf.classList.toggle('reveal-all');rb.setAttribute('aria-pressed',on);rb.textContent=on?'Spotlight workings':'Reveal all workings'};
 conf.querySelector('.wrap').appendChild(rb);
-var sx=50,sy=40,tx=50,ty=40,spotRaf=0;function spotLoop(){sx+=(tx-sx)*.18;sy+=(ty-sy)*.18;conf.style.setProperty('--sx',sx+'%');conf.style.setProperty('--sy',sy+'%');if(Math.abs(tx-sx)>.05||Math.abs(ty-sy)>.05)spotRaf=requestAnimationFrame(spotLoop);else spotRaf=0}conf.addEventListener('pointermove',function(e){var r=conf.getBoundingClientRect();tx=(e.clientX-r.left)/r.width*100;ty=(e.clientY-r.top)/r.height*100;if(!spotRaf)spotLoop()});
+conf.addEventListener('pointermove',function(e){var r=conf.getBoundingClientRect();conf.style.setProperty('--sx',((e.clientX-r.left)/r.width*100)+'%');conf.style.setProperty('--sy',((e.clientY-r.top)/r.height*100)+'%')});
 var sk=document.createElement('div');sk.className='reel-skeleton';sk.setAttribute('aria-hidden','true');sk.appendChild(document.createElement('i'));conf.setAttribute('aria-busy','true');conf.querySelector('.wrap').appendChild(sk);
-setTimeout(function(){sk.classList.add('reel-reveal');setTimeout(function(){sk.remove();conf.removeAttribute('aria-busy')},650)},950);}
+setTimeout(function(){sk.remove();conf.removeAttribute('aria-busy')},1600);}
 /* Split flap Code Hub heading only */
 var hub=document.getElementById('hubTitle');
 if(hub&&!reduced){hub.setAttribute('aria-label','Code Hub');var word='CODE HUB';hub.textContent='';word.split('').forEach(function(c){if(c===' '){hub.appendChild(document.createTextNode(' '));return}var sp=document.createElement('span');sp.className='flap-char';sp.setAttribute('aria-hidden','true');sp.textContent=c;hub.appendChild(sp)});
-new IntersectionObserver(function(es,o){es.forEach(function(en){if(!en.isIntersecting||paused())return;o.disconnect();hub.querySelectorAll('.flap-char').forEach(function(el,i){setTimeout(function(){var n=0;var t=setInterval(function(){el.textContent='ABCDEFGHJKLMNPRSTUVXYZ0123456789'[Math.floor(Math.random()*34)];el.classList.add('flipping');if(++n>17){clearInterval(t);el.textContent=word.replace(/ /g,'')[i];el.classList.remove('flipping')}},70)},i*60)})})}).observe(hub);}
+new IntersectionObserver(function(es,o){es.forEach(function(en){if(!en.isIntersecting||paused())return;o.disconnect();hub.querySelectorAll('.flap-char').forEach(function(el,i){setTimeout(function(){var n=0;var t=setInterval(function(){el.textContent='ABCDEFGHJKLMNPRSTUVXYZ0123456789'[Math.floor(Math.random()*34)];el.classList.add('flipping');if(++n>5){clearInterval(t);el.textContent=word.replace(/ /g,'')[i];el.classList.remove('flipping')}},70)},i*90)})})}).observe(hub);}
 /* Skeleton Code Hub feed */
 var feed=document.getElementById('hubFeed');
 if(feed&&!feed.children.length){feed.setAttribute('aria-busy','true');var fsk=document.createElement('div');fsk.className='reel-skeleton';fsk.setAttribute('aria-hidden','true');for(var fi=0;fi<3;fi++)fsk.appendChild(document.createElement('i'));var fst=document.createElement('p');fst.setAttribute('role','status');fst.textContent='Loading today codes.';feed.appendChild(fsk);feed.appendChild(fst);
 new MutationObserver(function(m,o){if(feed.querySelector('.reel-skeleton')&&feed.children.length>1){o.disconnect();feed.removeAttribute('aria-busy')}}).observe(feed,{childList:true});
-setTimeout(function(){var s=feed.querySelector('.reel-skeleton');if(s){s.classList.add('reel-reveal');setTimeout(function(){s.remove();feed.removeAttribute('aria-busy')},650)}},6000);}
+setTimeout(function(){var s=feed.querySelector('.reel-skeleton');if(s){s.remove();feed.removeAttribute('aria-busy')}},6000);}
 /* Button progress trial, real navigation to trial band */
 document.querySelectorAll('a.btn-primary').forEach(function(a){if(!/Try Free Trial/.test(a.textContent))return;
 a.addEventListener('click',function(e){e.preventDefault();if(a.classList.contains('reel-progress'))return;var old=a.textContent;a.classList.add('reel-progress');a.setAttribute('aria-busy','true');a.textContent='Opening free trial';
@@ -4421,17 +4386,10 @@ if(faq){var inp=document.createElement('input');inp.type='search';inp.className=
 inp.addEventListener('input',function(){var q=inp.value.toLowerCase();faq.querySelectorAll(':scope > *').forEach(function(el){el.style.display=el.textContent.toLowerCase().includes(q)?'':'none'})});
 inp.addEventListener('keydown',function(e){if(e.key==='Escape'){inp.value='';inp.dispatchEvent(new Event('input'));inp.blur()}});}
 /* Toggle squash pause, magnetic hero desktop, origin menu */
-document.querySelectorAll('.pause-toggle,.theme-toggle').forEach(function(b){b.addEventListener('click',function(){if(reduced)return;b.classList.remove('squash');void b.offsetWidth;b.classList.add('squash')})});
+document.querySelectorAll('.pause-toggle').forEach(function(b){b.addEventListener('click',function(){if(reduced)return;b.classList.remove('squash');void b.offsetWidth;b.classList.add('squash')})});
 var heroBtn=document.querySelector('.hero a.btn-primary');
-if(heroBtn&&fine&&!reduced){var mx=0,my=0,mvx=0,mvy=0,mtx=0,mty=0,mRaf=0;
-function magLoop(){mvx+=(mtx-mx)*.18;mvx*=.72;mx+=mvx;mvy+=(mty-my)*.18;mvy*=.72;my+=mvy;
-heroBtn.style.transform='translate('+mx.toFixed(2)+'px,'+my.toFixed(2)+'px)';
-if(Math.abs(mtx-mx)>.1||Math.abs(mvx)>.1||Math.abs(mty-my)>.1||Math.abs(mvy)>.1)mRaf=requestAnimationFrame(magLoop);else{mRaf=0;if(!mtx&&!mty)heroBtn.style.transform=''}}
-function magKick(){if(!mRaf)mRaf=requestAnimationFrame(magLoop)}
-heroBtn.addEventListener('pointermove',function(e){if(paused())return;var r=heroBtn.getBoundingClientRect();
-mtx=Math.max(-14,Math.min(14,(e.clientX-r.left-r.width/2)/r.width*28));
-mty=Math.max(-10,Math.min(10,(e.clientY-r.top-r.height/2)/r.height*20));magKick()});
-heroBtn.addEventListener('pointerleave',function(){mtx=0;mty=0;magKick()})}
+if(heroBtn&&fine&&!reduced){heroBtn.addEventListener('pointermove',function(e){if(paused())return;var r=heroBtn.getBoundingClientRect();var x=(e.clientX-r.left-r.width/2)/r.width*8,y=(e.clientY-r.top-r.height/2)/r.height*6;heroBtn.style.transform='translate('+x+'px,'+y+'px)'});
+heroBtn.addEventListener('pointerleave',function(){heroBtn.style.transform=''})}
 var menuBtn=document.getElementById('menuBtn'),menu=document.getElementById('mobileMenu');
 if(menuBtn&&menu){menuBtn.addEventListener('click',function(){var r=menuBtn.getBoundingClientRect();menu.style.setProperty('--menu-ox',(r.left+r.width/2)+'px');menu.classList.add('open')});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'&&menu.classList.contains('open')){menuBtn.click();menuBtn.focus()}});}
@@ -4439,16 +4397,15 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape'&&menu.classL
 var contact=document.getElementById('contact');
 if(contact){var cv=document.createElement('canvas');cv.id='reelParticleD';cv.setAttribute('aria-hidden','true');contact.querySelector('.wrap').appendChild(cv);
 var ctx=cv.getContext('2d'),pts=[],on=false;
-function layout(){cv.width=cv.clientWidth*2;cv.height=cv.clientHeight*2;var off=document.createElement('canvas');off.width=cv.width;off.height=cv.height;var o=off.getContext('2d');o.font='900 '+(cv.height*.9)+'px sans-serif';o.textAlign='center';o.textBaseline='middle';o.fillText('D',cv.width/2,cv.height/2);var d=o.getImageData(0,0,cv.width,cv.height).data;pts=[];var step=innerWidth<600?7:5;
+function layout(){cv.width=cv.clientWidth*2;cv.height=cv.clientHeight*2;var off=document.createElement('canvas');off.width=cv.width;off.height=cv.height;var o=off.getContext('2d');o.font='900 '+(cv.height*.9)+'px sans-serif';o.textAlign='center';o.textBaseline='middle';o.fillText('D',cv.width/2,cv.height/2);var d=o.getImageData(0,0,cv.width,cv.height).data;pts=[];var step=innerWidth<600?16:11;
 for(var y=0;y<cv.height;y+=step)for(var x=0;x<cv.width;x+=step)if(d[(y*cv.width+x)*4+3]>120)pts.push({x:x,y:y,ox:x,oy:y,p:Math.random()*6.28});draw(0)}
-var pcx=-9999,pcy=-9999;cv.addEventListener('pointermove',function(e){var r=cv.getBoundingClientRect();pcx=(e.clientX-r.left)/r.width*cv.width;pcy=(e.clientY-r.top)/r.height*cv.height});cv.addEventListener('pointerleave',function(){pcx=-9999;pcy=-9999});
-function draw(t){ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#2E96FF';var cursorR=120*(cv.width/Math.max(1,cv.clientWidth));pts.forEach(function(p){var w=reduced||paused()?0:Math.sin(t/700+p.p)*5;var px=p.ox+w,py=p.oy+Math.cos(t/800+p.p)*(reduced||paused()?0:4);var dx=px-pcx,dy=py-pcy,d=Math.hypot(dx,dy);if(d<cursorR&&d>0){var f=(1-d/cursorR)*40*(cv.width/Math.max(1,cv.clientWidth));px+=dx/d*f;py+=dy/d*f}ctx.beginPath();ctx.arc(px,py,2.2,0,6.29);ctx.fill()})}
+function draw(t){ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#2E96FF';pts.forEach(function(p){var w=reduced||paused()?0:Math.sin(t/700+p.p)*5;ctx.beginPath();ctx.arc(p.ox+w,p.oy+Math.cos(t/800+p.p)*(reduced||paused()?0:4),2.4,0,6.29);ctx.fill()})}
 new IntersectionObserver(function(es){on=es[0].isIntersecting;if(on){layout();if(!reduced)(function loop(t){if(on&&!document.hidden){draw(t||0);requestAnimationFrame(loop)}})()}}).observe(cv);}
 /* Dither challenge burst once */
 var ch=document.getElementById('challenge-rewards');
 if(ch){var dc=document.createElement('canvas');dc.id='reelDither';dc.setAttribute('aria-hidden','true');ch.appendChild(dc);
 new IntersectionObserver(function(es,o){if(!es[0].isIntersecting)return;o.disconnect();dc.width=ch.clientWidth;dc.height=ch.clientHeight;var c=dc.getContext('2d');c.fillStyle='#2E96FF';var start=performance.now();
-(function anim(t){var k=reduced||paused()?1:Math.min(1,((t||start)-start)/900);c.clearRect(0,0,dc.width,dc.height);for(var gy=0;gy<dc.height;gy+=11)for(var gx=0;gx<dc.width;gx+=11){var dx=gx-dc.width/2,dy=(gy-dc.height/2)*2.2,rr=Math.hypot(dx,dy),lim=k*Math.max(dc.width,dc.height);if(rr<lim&&((gx+gy)/11)%3===0){c.globalAlpha=.8*(1-k)+.1;var aa=Math.atan2(dy,dx);c.fillRect(gx,gy,3+Math.cos(aa)*7*k,3+Math.sin(aa)*3*k)}}if(k<1)requestAnimationFrame(anim)})(start)}).observe(ch);}
+(function anim(t){var k=reduced||paused()?1:Math.min(1,((t||start)-start)/900);c.clearRect(0,0,dc.width,dc.height);for(var i=0;i<260;i++){var a=i*2.399,r=k*(40+(i%90)*4);var x=dc.width/2+Math.cos(a)*r,y=dc.height/2+Math.sin(a)*r*.45;if(x>0&&x<dc.width&&y>0&&y<dc.height){c.globalAlpha=.75*(1-k)+.12;c.fillRect(x,y,3,3)}}if(k<1)requestAnimationFrame(anim)})(start)}).observe(ch);}
 /* Exploded view: slip layers pull apart, then assemble. */
 var stack=document.getElementById('stackBlock');
 if(stack){var exBtn=document.createElement('button');exBtn.type='button';exBtn.className='reel-explode-btn';exBtn.textContent='Explode the slip';exBtn.setAttribute('aria-pressed','false');exBtn.setAttribute('aria-controls','stackBlock');
@@ -4460,7 +4417,7 @@ document.querySelectorAll('.durs').forEach(function(group){
 var pill=document.createElement('span');pill.className='reel-tab-pill';pill.setAttribute('aria-hidden','true');group.insertBefore(pill,group.firstChild);group.classList.add('reel-pill-ready');
 function movePill(){var active=group.querySelector('button[aria-pressed="true"]');if(!active)return;
 pill.style.width=active.offsetWidth+'px';pill.style.height=active.offsetHeight+'px';
-var prevX=parseFloat(pill.dataset.x||active.offsetLeft);pill.style.transformOrigin=(active.offsetLeft>=prevX?'left':'right')+' center';pill.dataset.x=active.offsetLeft;pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px) scaleX(1.45)';clearTimeout(pill._st);pill._st=setTimeout(function(){pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px) scaleX(1)'},180);}
+pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';}
 group.addEventListener('click',function(){requestAnimationFrame(movePill)});
 group.addEventListener('keydown',function(e){var btns=Array.prototype.slice.call(group.querySelectorAll('button'));var i=btns.indexOf(document.activeElement);if(i<0)return;
 var next=null;if(e.key==='ArrowRight')next=btns[(i+1)%btns.length];else if(e.key==='ArrowLeft')next=btns[(i-1+btns.length)%btns.length];
@@ -4513,50 +4470,12 @@ document.addEventListener('click',function(e){if(!menuEl.hidden&&!wrap.contains(
  if(hero&&!reduced){['a','b'].forEach(function(k){var o=document.createElement('div');o.className='liquid-orb '+k;o.setAttribute('aria-hidden','true');hero.insertBefore(o,hero.firstChild);});}
  function split(el,cls){if(!el)return[];var text=el.textContent;el.setAttribute('aria-label',text);el.textContent='';var out=[];text.split('').forEach(function(ch,i){var sp=document.createElement('span');sp.className=cls;sp.setAttribute('aria-hidden','true');sp.style.setProperty('--i',i);sp.textContent=ch===' '?'\u00a0':ch;el.appendChild(sp);out.push(sp);});return out;}
  var magH=document.querySelector('#features h2');var mag=split(magH,'mag-char');
- function repel(x,y){if(reduced||paused())return;mag.forEach(function(sp){var r=sp.getBoundingClientRect();var dx=(r.left+r.width/2)-x,dy=(r.top+r.height/2)-y;var d=Math.max(24,Math.hypot(dx,dy));var f=Math.max(0,1-d/140)*48;var rot=Math.max(-18,Math.min(18,dx/d*f*.375));sp.style.transform='translate('+(dx/d*f)+'px,'+(dy/d*f-4)+'px) rotate('+rot+'deg)';});}
+ function repel(x,y){if(reduced||paused())return;mag.forEach(function(sp){var r=sp.getBoundingClientRect();var dx=(r.left+r.width/2)-x,dy=(r.top+r.height/2)-y;var d=Math.max(24,Math.hypot(dx,dy));var f=Math.max(0,1-d/190)*20;sp.style.transform='translate('+(dx/d*f)+'px,'+(dy/d*f-4)+'px) rotate('+(dx/d*f*.7)+'deg)';});}
  if(magH){magH.addEventListener('pointermove',function(e){repel(e.clientX,e.clientY)});magH.addEventListener('pointerleave',function(){mag.forEach(function(sp){sp.style.transform=''})});magH.addEventListener('click',function(e){repel(e.clientX,e.clientY);setTimeout(function(){mag.forEach(function(sp){sp.style.transform=''})},650);});}
  var gravH=document.querySelector('#pricing h2');split(gravH,'grav-char');
  if(gravH){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting&&!reduced&&!paused()){gravH.classList.remove('gravity-on');void gravH.offsetWidth;gravH.classList.add('gravity-on');}})},{threshold:.5});io.observe(gravH);gravH.addEventListener('click',function(){gravH.classList.remove('gravity-on');void gravH.offsetWidth;gravH.classList.add('gravity-on');});}
  var lastY=window.scrollY,cards=document.querySelectorAll('#features .feat');
- window.addEventListener('scroll',function(){var v=Math.max(-14,Math.min(14,(window.scrollY-lastY)*.12));lastY=window.scrollY;if(reduced||paused())return;cards.forEach(function(c,i){c.style.transform='perspective(700px) rotateX('+v+'deg) rotateY('+(i%2?v*.6:-v*.6)+'deg)';});clearTimeout(window.__tiltT);window.__tiltT=setTimeout(function(){cards.forEach(function(c){c.style.transform=''})},180);},{passive:true});
-})();
-</script>
-
-<script>
-/* Reel exact: liquid displacement 90 over pinned 150vh scroll on hero
-   orbs, decisive D liquid fill (literal heart rejected). Hold to
-   confirm stays in the app only, never on this homepage. */
-(function(){
-function paused(){return document.body.classList.contains('site-motion-paused')}
-var NS='http://www.w3.org/2000/svg';
-var svg=document.createElementNS(NS,'svg');svg.setAttribute('aria-hidden','true');
-svg.setAttribute('style','position:absolute;width:0;height:0');
-var filter=document.createElementNS(NS,'filter');filter.id='reelLiquid';
-var turb=document.createElementNS(NS,'feTurbulence');
-turb.setAttribute('type','fractalNoise');turb.setAttribute('baseFrequency','0.012 0.02');turb.setAttribute('numOctaves','2');turb.setAttribute('seed','7');
-var disp=document.createElementNS(NS,'feDisplacementMap');
-disp.setAttribute('in','SourceGraphic');disp.setAttribute('scale','0');
-filter.appendChild(turb);filter.appendChild(disp);svg.appendChild(filter);document.body.appendChild(svg);
-var orbs=document.querySelectorAll('.liquid-orb');
-orbs.forEach(function(o){o.style.filter='url(#reelLiquid) blur(1px)'});
-var ticking=false;
-function liquidScroll(){
- var pin=window.innerHeight*1.5;
- var k=paused()?0:Math.min(1,window.scrollY/pin);
- disp.setAttribute('scale',String(Math.round(90*Math.sin(k*Math.PI))));
- ticking=false;
-}
-window.addEventListener('scroll',function(){if(!ticking){ticking=true;requestAnimationFrame(liquidScroll)}},{passive:true});
-liquidScroll();
-var contact=document.getElementById('contact');
-if(contact){
- var d=document.createElement('div');d.className='reel-d-fill';d.setAttribute('aria-hidden','true');
- var fill=document.createElement('i');var letter=document.createElement('b');letter.textContent='D';
- d.appendChild(fill);d.appendChild(letter);
- contact.querySelector('.wrap').appendChild(d);
- new IntersectionObserver(function(es,o){if(es[0].isIntersecting){if(!paused())d.classList.add('filled');o.disconnect()}}).observe(d);
- d.addEventListener('pointerenter',function(){if(!paused())d.classList.toggle('filled')});
-}
+ window.addEventListener('scroll',function(){var v=Math.max(-7,Math.min(7,(window.scrollY-lastY)*.12));lastY=window.scrollY;if(reduced||paused())return;cards.forEach(function(c,i){c.style.transform='perspective(700px) rotateX('+v+'deg) rotateY('+(i%2?v*.6:-v*.6)+'deg)';});clearTimeout(window.__tiltT);window.__tiltT=setTimeout(function(){cards.forEach(function(c){c.style.transform=''})},180);},{passive:true});
 })();
 </script>
 </body>
