@@ -447,7 +447,7 @@ class TestExtraVerdicts(unittest.TestCase):
                          deadline=None, on_event_rows=None, breaker=None,
                          fixtures=None, attempted_out=None,
                          booking_check=None, deferred_out=None,
-                         failures_out=None):
+                         failures_out=None, captured_ids=None):
             # F1 (6 Dec 2026): main() passes deadline= (and, off dry-run,
             # on_event_rows=) kwargs; the stub ignores them -- the fake
             # fetch returns instantly so the deadline never trips, and
@@ -470,7 +470,8 @@ class TestExtraVerdicts(unittest.TestCase):
                                 attempted_out=attempted_out,
                                 booking_check=booking_check,
                                 deferred_out=deferred_out,
-                                failures_out=failures_out)
+                                failures_out=failures_out,
+                                captured_ids=captured_ids)
 
         with mock.patch.object(co_mod, "capture_due", side_effect=capture_stub):
             with contextlib.redirect_stdout(buf):

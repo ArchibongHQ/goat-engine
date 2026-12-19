@@ -78,10 +78,19 @@ class RunSuiteCmdTest(unittest.TestCase):
                     "    time.sleep(0.05)\\n"
                 )
                 subprocess.Popen([sys.executable, "-c", child])
+                # Wait until the child is actually heartbeating before
+                # the execution cap can kill the group. Under load a
+                # fixed 0.5s cap expired before the child spawned, so
+                # the heartbeat file never existed.
+                import os
+                for _ in range(200):
+                    if os.path.exists(%r):
+                        break
+                    time.sleep(0.05)
                 time.sleep(10)
-            """ % heartbeat)
+            """ % (heartbeat, heartbeat))
             rc, out, err, kind = acceptance.run_suite_cmd(
-                cmd, exec_timeout=0.5, queue_timeout=5)
+                cmd, exec_timeout=3, queue_timeout=5)
             self.assertEqual(rc, 124)
             self.assertEqual(kind, "execution")
             size_at_kill = os.path.getsize(heartbeat)
