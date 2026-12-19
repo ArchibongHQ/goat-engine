@@ -1454,21 +1454,85 @@ def stamp_booking_integrity(entry, display_name=None):
     return entry
 
 
+def _valid_confidence_pct(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0 < value <= 100 else None
+
+
+def codes_leg_detail(booked_legs):
+    """Booked leg detail for codes.json, from booked legs only.
+
+    Exact identity per leg: eventId plus the bound market name,
+    specifier and outcome. Confidence is the leg's own recorded
+    c_hat, then its recorded confidence, then a recorded
+    confidencePct. A leg with none of those, or an invalid value,
+    carries confidencePct None. Nothing is guessed from odds."""
+    detail = []
+    for leg in booked_legs or []:
+        if not isinstance(leg, dict):
+            continue
+        confidence_pct = None
+        for key in ("c_hat", "confidence", "confidencePct"):
+            confidence_pct = _valid_confidence_pct(leg.get(key))
+            if confidence_pct is not None:
+                break
+        outcome = leg.get("bound_outcome") or leg.get("outcome")
+        detail.append({
+            "eventId": leg.get("eventId"),
+            "game": leg.get("match") or leg.get("game"),
+            "home": leg.get("home"),
+            "away": leg.get("away"),
+            "market": leg.get("bound_market") or leg.get("market"),
+            "specifier": (leg.get("bound_specifier")
+                          if leg.get("bound_specifier") is not None
+                          else leg.get("specifier")),
+            "outcome": outcome,
+            "selection": outcome,
+            "odds": (leg.get("bound_odds")
+                     if leg.get("bound_odds") is not None
+                     else leg.get("odds")),
+            "analysed_odds": leg.get("analysed_odds"),
+            "bound_market_id": leg.get("bound_market_id"),
+            "bound_outcome_id": leg.get("bound_outcome_id"),
+            "c_hat": leg.get("c_hat"),
+            "confidence": leg.get("confidence"),
+            "confidencePct": confidence_pct})
+    return detail
+
+
 def codes_slip_entry(entry, internal, disp):
     """One codes.json slips[] entry from a booking entry.
 
     Requested vs booked, the title, achieved odds from booked
     legs only and the dropped-leg ledger all print here, so the
-    report table is built from booked truth, not stored totals."""
+    report table is built from booked truth, not stored totals.
+    Leg detail rides in legs and leg_detail when booked legs are
+    recorded, with the count in leg_count and booked_legs. A
+    count-only legacy entry keeps legs as its recorded count and
+    leg_detail empty, so no detail is invented for it."""
     recorded = entry.get("totalOdds")
+    recorded_booked = entry.get("booked")
+    detail = codes_leg_detail(entry.get("booked_legs"))
     stamp_booking_integrity(entry, disp)
+    if detail:
+        leg_count = len(detail)
+        legs = detail
+    else:
+        leg_count = (recorded_booked
+                     if isinstance(recorded_booked, int)
+                     and not isinstance(recorded_booked, bool)
+                     else entry.get("booked"))
+        legs = leg_count
     return {"category": internal, "display_name": disp,
             "title": disp,
             "code": entry["code"],
             "status": "booked",
             "loadUrl": entry.get("loadUrl"),
-            "legs": entry.get("booked"),
-            "booked_legs": entry.get("booked"),
+            "legs": legs,
+            "leg_detail": detail,
+            "leg_count": leg_count,
+            "booked_legs": leg_count,
             "requested_legs": entry.get("requested"),
             "backfill_added": entry.get("backfill_added"),
             "backfill_candidates_dropped":
@@ -2086,6 +2150,13 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
         "outcomeId": str(live_outcome.get("id")),
         "odds": odds,
         "_match": f"{leg.get('home')} v {leg.get('away')}",
+        "_home": leg.get("home"),
+        "_away": leg.get("away"),
+        # EL: the leg's own confidence rides to the booked record
+        # and codes.json leg detail. Underscore fields are stripped
+        # from the mint payload in create_code.
+        "_c_hat": leg.get("c_hat"),
+        "_confidence": leg.get("confidence"),
         "_market": live_name,
         "_outcome": want_out,
         "_market_id": bound_mid,
@@ -4036,6 +4107,10 @@ def main():
                     "totalOdds": total,
                     "booked_legs": [{"eventId": s["eventId"],
                                      "match": s["_match"],
+                                     "home": s.get("_home"),
+                                     "away": s.get("_away"),
+                                     "c_hat": s.get("_c_hat"),
+                                     "confidence": s.get("_confidence"),
                                      "bound_market": s["_market"],
                                      "bound_market_id": s["_market_id"],
                                      "bound_specifier": s["specifier"],

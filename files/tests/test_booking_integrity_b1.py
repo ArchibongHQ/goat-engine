@@ -159,7 +159,10 @@ class AchievedOddsAndLedger(unittest.TestCase):
         self.assertEqual(out["title"], out["display_name"])
         self.assertEqual(out["requested_legs"], 8)
         self.assertEqual(out["booked_legs"], 6)
-        self.assertEqual(out["legs"], 6)
+        # EL: legs carries booked leg detail, count in leg_count.
+        self.assertEqual(out["leg_count"], 6)
+        self.assertEqual(len(out["legs"]), 6)
+        self.assertEqual(out["legs"], out["leg_detail"])
         # 2.0 ** 6 from booked legs, never the stored 99.0.
         self.assertEqual(out["achieved_odds"], 64.0)
         self.assertEqual(out["combined_odds"], 64.0)
