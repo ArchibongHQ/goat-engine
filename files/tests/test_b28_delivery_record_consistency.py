@@ -28,6 +28,7 @@ FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 
 import delivery_ledger as dl  # noqa: E402
+import pipeline_health as health  # noqa: E402
 
 DATE = "2026-12-18"
 WA = "whatsapp:chat-1"
@@ -38,6 +39,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.ledger = os.path.join(self.tmp, "ledger.json")
+        dl.init_ledger(self.ledger)
         self.run = os.path.join(self.tmp, DATE)
         os.makedirs(self.run)
 
@@ -166,6 +168,156 @@ class TelegramDisclosedDiffTests(Base):
         self.assertNotEqual(entry["content_sha256"],
                             entry["source_sha256"])
         self.assertEqual(entry["disclosure"], proof["disclosure"])
+
+
+class MissingLedgerTests(Base):
+    def test_missing_ledger_refused_unless_explicit_init(self):
+        missing = os.path.join(self.tmp, "absent.json")
+        src = self.write("report.html", "report\n")
+        with self.assertRaises(dl.MissingLedgerError):
+            dl.load_ledger(missing)
+        with self.assertRaises(dl.MissingLedgerError):
+            dl.record_channel_delivery(
+                missing, DATE, WA, "whatsapp_board", "job fired",
+                source_file=src)
+        self.assertFalse(os.path.exists(missing))
+        out = dl.record_channel_delivery(
+            missing, DATE, WA, "whatsapp_board", "job fired",
+            source_file=src, init=True)
+        self.assertEqual(out["status"], dl.SENT)
+        self.assertTrue(os.path.exists(missing))
+
+    def test_canonical_ledger_path_constant(self):
+        self.assertEqual(health.CANONICAL_LEDGER_PATH,
+                         dl.DEFAULT_LEDGER_PATH)
+        self.assertEqual(health.DEFAULT_LEDGER_PATH,
+                         health.CANONICAL_LEDGER_PATH)
+        self.assertTrue(health.CANONICAL_LEDGER_PATH.endswith(
+            os.path.join("hidden_files", "delivery_ledger.json")))
+
+
+class ChecklistCloseAndStageTests(Base):
+    def seed(self):
+        self.write("main_chat_board_delivery.txt",
+                   "codes ABC123 and XYZ789\n")
+        self.write("report.html", "report\n")
+        self.write("all_fixtures_%s.html" % DATE, "fixtures\n")
+        checklist = {
+            "summary": {"PASS": 1, "FAIL": 0, "WARN": 1,
+                        "N/A": 0, "PENDING": 2},
+            "items": [
+                {"id": "rep-build", "status": "PASS",
+                 "blocking": True, "evidence": "built"},
+                {"id": "rep-deliver", "status": "PENDING",
+                 "blocking": True, "evidence": "confirmed on delivery"},
+                {"id": "wa-deliver", "status": "PENDING",
+                 "blocking": True, "evidence": "jobs not yet created"},
+                {"id": "cosmetic", "status": "WARN",
+                 "blocking": False, "evidence": "disclosed"}]}
+        with open(os.path.join(self.run, "checklist.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump(checklist, f)
+        stage = {"date": DATE, "stages": {
+            name: {"status": "ok", "detail": "",
+                   "recorded_at_wat": DATE + "T04:00:00+01:00"}
+            for name in ("acquire", "analyse", "gates", "book")},
+            "corrections": [{"stage": "book", "note": "kept"}],
+            "stopped_at": "deliver"}
+        stage["stages"]["deliver"] = {
+            "status": "failed", "detail": "ledger absent",
+            "recorded_at_wat": DATE + "T05:00:00+01:00"}
+        with open(os.path.join(self.run, "stage_results.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump(stage, f)
+
+    def checklist(self):
+        with open(os.path.join(self.run, "checklist.json"),
+                  encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_wa_and_rep_close_with_summary_recomputed(self):
+        self.seed()
+        dl.record_main_chat_presentation(
+            self.ledger, DATE, "chat-1",
+            evidence="presented in main chat 00:01 WAT: "
+                     "codes+report+all-fixtures in one presentation",
+            run_dir=self.run)
+        doc = self.checklist()
+        by_id = {i["id"]: i for i in doc["items"]}
+        self.assertEqual(by_id["rep-deliver"]["status"], "PASS")
+        self.assertEqual(by_id["wa-deliver"]["status"], "PENDING")
+        self.assertEqual(doc["summary"], {"PASS": 2, "FAIL": 0,
+                                          "WARN": 1, "N/A": 0,
+                                          "PENDING": 1})
+        # Codes field: share codes from the presented codes text.
+        codes_entry = [e for e in self.entries().values()
+                       if e["artifact"] == "codes_text"][0]
+        self.assertEqual(codes_entry["codes"], ["ABC123", "XYZ789"])
+        # One WhatsApp family alone must not close wa-deliver.
+        dl.record_channel_delivery(
+            self.ledger, DATE, WA, "whatsapp_board", "board job fired",
+            source_file=os.path.join(self.run, "report.html"))
+        self.assertEqual(
+            {i["id"]: i for i in self.checklist()["items"]}
+            ["wa-deliver"]["status"], "PENDING")
+        dl.record_channel_delivery(
+            self.ledger, DATE, WA, "all_fixtures", "fixtures job fired",
+            source_file=os.path.join(
+                self.run, "all_fixtures_%s.html" % DATE))
+        doc = self.checklist()
+        by_id = {i["id"]: i for i in doc["items"]}
+        self.assertEqual(by_id["wa-deliver"]["status"], "PASS")
+        self.assertIn("ledger", by_id["wa-deliver"]["evidence"])
+        self.assertEqual(doc["summary"], {"PASS": 3, "FAIL": 0,
+                                          "WARN": 1, "N/A": 0,
+                                          "PENDING": 0})
+
+    def test_stage_reconcile_append_only_from_record_path(self):
+        self.seed()
+        for artifact in ("codes_text", "report", "all_fixtures"):
+            dl.record_channel_delivery(
+                self.ledger, DATE, "telegram:111", artifact,
+                "telegram message id recorded")
+        dl.record_channel_delivery(
+            self.ledger, DATE, WA, "whatsapp_board", "board job fired",
+            source_file=os.path.join(self.run, "report.html"))
+        stage = health.load_stage_results(self.run)
+        self.assertEqual(stage["stages"]["deliver"]["status"],
+                         "failed")
+        dl.record_channel_delivery(
+            self.ledger, DATE, WA, "all_fixtures", "fixtures job fired",
+            source_file=os.path.join(
+                self.run, "all_fixtures_%s.html" % DATE))
+        stage = health.load_stage_results(self.run)
+        self.assertEqual(stage["stages"]["deliver"]["status"], "ok")
+        self.assertIsNone(stage["stopped_at"])
+        # Prior correction kept, new one appended, history intact.
+        self.assertEqual(len(stage["corrections"]), 2)
+        corr = stage["corrections"][-1]
+        self.assertEqual(corr["stage"], "deliver")
+        self.assertEqual(corr["previous"]["status"], "failed")
+        self.assertEqual(corr["previous"]["detail"], "ledger absent")
+        self.assertIn("ledger", corr["evidence"])
+        self.assertTrue(corr["reconciled_at_wat"].endswith("+01:00"))
+        # A deduplicated re-record appends no second correction.
+        dl.record_channel_delivery(
+            self.ledger, DATE, WA, "all_fixtures", "fixtures job fired",
+            source_file=os.path.join(
+                self.run, "all_fixtures_%s.html" % DATE))
+        stage = health.load_stage_results(self.run)
+        self.assertEqual(len(stage["corrections"]), 2)
+
+
+class CodesFieldTests(Base):
+    def test_telegram_codes_text_entry_carries_codes(self):
+        proof = dl.proof_for_text("3 odds ABC123\nTop 5 XYZ789 ABC123\n")
+        self.assertEqual(proof["codes"], ["ABC123", "XYZ789"])
+        key = dl.record_intent(self.ledger, DATE, "codes_text", "111",
+                               content=proof)
+        dl.record_result(self.ledger, key, ok=True, message_id=7,
+                         content=proof)
+        self.assertEqual(self.entries()[key]["codes"],
+                         ["ABC123", "XYZ789"])
 
 
 if __name__ == "__main__":

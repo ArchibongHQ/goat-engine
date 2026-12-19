@@ -90,8 +90,9 @@ def main():
         print("Telegram send failed: %s" % exc, file=sys.stderr)
         return 1
     message_id = st._result_message_id(result)
-    status = dl.record_result(ledger, key, ok=True,
-                              message_id=message_id, content=proof)
+    status = dl.record_result(
+        ledger, key, ok=True, message_id=message_id, content=proof,
+        run_dir=os.path.dirname(os.path.abspath(args.file)))
     print("sent document %s (%d bytes) as message_id %s"
           % (os.path.basename(args.file), size, message_id))
     if status == dl.AMBIGUOUS:

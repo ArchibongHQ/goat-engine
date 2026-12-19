@@ -69,6 +69,7 @@ class TestLedgerNotice(unittest.TestCase):
     def test_record_notice_writes_kind_notice(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             notice = dl.record_notice(
                 ledger, "2026-12-02", event="withheld_2026-12-02.json",
                 note="WITHHELD page emitted for delivery")
@@ -85,6 +86,7 @@ class TestLedgerNotice(unittest.TestCase):
     def test_notice_never_blocks_send_dedupe(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             dl.record_notice(ledger, "2026-12-02")
             data = dl.load_ledger(ledger)
             for artifact in (dl.ARTIFACT_REPORT, dl.ARTIFACT_CODES_TEXT):
@@ -98,6 +100,7 @@ class TestLedgerNotice(unittest.TestCase):
     def test_old_ledger_without_notices_loads_fine(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             with open(ledger, "w", encoding="utf-8") as f:
                 json.dump({"version": 1, "entries": {}}, f)
             data = dl.load_ledger(ledger)
@@ -106,6 +109,7 @@ class TestLedgerNotice(unittest.TestCase):
     def test_malformed_notices_is_corruption_not_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             with open(ledger, "w", encoding="utf-8") as f:
                 json.dump({"version": 1, "entries": {},
                            "notices": "not-a-list"}, f)
@@ -115,6 +119,7 @@ class TestLedgerNotice(unittest.TestCase):
     def test_notices_cli_lists_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             dl.record_notice(ledger, "2026-12-02", chat_id="123")
             code = dl.main(["--ledger", ledger, "notices"])
             self.assertEqual(code, 0)
@@ -149,6 +154,7 @@ class TestMultiChunkClassification(unittest.TestCase):
     def test_record_result_partial_chunk_ids_is_ambiguous(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = dl.record_intent(ledger, "2026-12-02",
                                    dl.ARTIFACT_CODES_TEXT, "123")
             status = dl.record_result(ledger, key, ok=True,
@@ -170,6 +176,7 @@ class TestMultiChunkClassification(unittest.TestCase):
         the ledger, it does not exit 0)."""
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             text_path = os.path.join(tmp, "codes.txt")
             # Two lines of ~2,500 chars each: two sendMessage chunks.
             with open(text_path, "w", encoding="utf-8") as f:
@@ -251,6 +258,7 @@ class TestEmitWithheldFollowups(unittest.TestCase):
     def test_emit_records_notice_and_verdict_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             run_dir = _run_dir_with_checklist(tmp, [_item("an-rule21")])
             code = emit_withheld.main(
                 [run_dir, "--ledger", ledger, "--chat-id", "123"])
@@ -272,6 +280,7 @@ class TestEmitWithheldFollowups(unittest.TestCase):
     def test_emit_unsafe_escalates_exit_3_and_writes_event(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             run_dir = _run_dir_with_checklist(tmp, [_item("an-rule21")])
 
             def boom(*args, **kwargs):
@@ -309,6 +318,7 @@ class TestEmitWithheldFollowups(unittest.TestCase):
         # a WITHHELD page or event.
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             with open(ledger, "w", encoding="utf-8") as f:
                 f.write("{not json")
             run_dir = _run_dir_with_checklist(tmp, [_item("an-rule21")])
@@ -334,6 +344,7 @@ class TestMutationRed(unittest.TestCase):
         # double-post).
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = dl.record_intent(ledger, "2026-12-02",
                                    dl.ARTIFACT_REPORT, "123")
             dl.record_result(ledger, key, ok=True, message_id=9)
@@ -348,6 +359,7 @@ class TestMutationRed(unittest.TestCase):
     def test_mutated_sent_entry_refuses_resend(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = dl.record_intent(ledger, "2026-12-02",
                                    dl.ARTIFACT_REPORT, "123")
             dl.record_result(ledger, key, ok=True, message_id=9)

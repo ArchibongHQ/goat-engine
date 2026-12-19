@@ -49,6 +49,7 @@ class DedupeContentHashTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = os.path.join(self.tmp.name, "ledger.json")
+        dl.init_ledger(self.path)
         self.report = os.path.join(self.tmp.name, "report.html")
 
     def _write_report(self, body):

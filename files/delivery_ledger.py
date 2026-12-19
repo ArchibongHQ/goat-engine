@@ -70,6 +70,18 @@ not a failure to hammer through.
 Ledger writes are atomic (write-temp + fsync + rename + dir fsync).
 A corrupt ledger ABORTS (``CorruptLedgerError``) -- it is never treated
 as empty, because an empty-looking ledger would allow a double-post.
+A missing ledger ABORTS too (``MissingLedgerError``, 19 Dec 2026):
+absent history must never read as no deliveries. A brand new ledger
+starts only through explicit init (``init_ledger``, ``init=True`` on
+a record call, or the CLI ``init`` command), which never overwrites
+existing history. The canonical path constant lives in
+``pipeline_health.CANONICAL_LEDGER_PATH`` and equals
+``DEFAULT_LEDGER_PATH`` here. Every record path also runs the
+post-delivery reconciliation: ledger proof closes the checklist
+wa-deliver and rep-deliver items with the summary recomputed in the
+same write, and reconciles the deliver stage append-only when
+Telegram and WhatsApp are both SENT. Entries carry a structured
+``codes`` field with the share codes the send carried.
 
 Stdlib only. No network, no Telegram calls, no bets. The sender
 (``send_telegram.py``) calls this module; this module never sends.
@@ -159,6 +171,18 @@ class LedgerError(RuntimeError):
     """Base class for delivery-ledger errors."""
 
 
+class MissingLedgerError(LedgerError):
+    """The ledger file does not exist.
+
+    Raised -- never treated as an empty ledger (19 Dec 2026: an
+    absent ledger hid the delivery history, so completeness and
+    the checklist could not prove what had been sent). A new
+    ledger starts only through explicit init: ``init_ledger()``,
+    ``load_ledger(path, init=True)``, a record call with
+    ``init=True``, or the CLI ``init`` command.
+    """
+
+
 class CorruptLedgerError(LedgerError):
     """The ledger file exists but is unreadable or the wrong shape.
 
@@ -245,6 +269,7 @@ def proof_for_text(text):
     byte_length, sha256_hex = content_digest(text)
     return {"content_sha256": sha256_hex,
             "byte_length": byte_length,
+            "codes": extract_codes(text),
             "chunks": len(split_text_safe(text))}
 
 
@@ -259,6 +284,12 @@ def proof_for_file(path, caption=""):
         data = f.read()
     byte_length, sha256_hex = content_digest(data)
     proof = {"content_sha256": sha256_hex, "byte_length": byte_length}
+    if os.path.splitext(str(path))[1].lower() in (
+            ".txt", ".md", ".text"):
+        # Share codes ride in the codes text file. HTML reports are
+        # not scraped: markup tokens would invent codes.
+        proof["codes"] = extract_codes(
+            data.decode("utf-8", errors="ignore"))
     if caption:
         cap_length, cap_sha = content_digest(caption)
         proof["caption_sha256"] = cap_sha
@@ -270,15 +301,25 @@ def _empty_ledger():
     return {"version": LEDGER_VERSION, "entries": {}, "notices": []}
 
 
-def load_ledger(path=DEFAULT_LEDGER_PATH):
-    """Load the ledger. Missing file -> empty ledger.
+def load_ledger(path=DEFAULT_LEDGER_PATH, init=False):
+    """Load the ledger.
 
-    Raises CorruptLedgerError if the file exists but is not valid JSON
-    or not the expected shape. Never returns an empty ledger for a
-    corrupt file.
+    A missing file raises MissingLedgerError: absent history must
+    never read as no deliveries. ``init=True`` is the explicit
+    opt-in for a brand new ledger and returns an empty ledger
+    without writing the file. Raises CorruptLedgerError if the
+    file exists but is not valid JSON or not the expected shape.
+    Never returns an empty ledger for a corrupt file.
     """
     if not os.path.exists(path):
-        return _empty_ledger()
+        if init:
+            return _empty_ledger()
+        raise MissingLedgerError(
+            "delivery ledger %s is missing; refusing to treat absent "
+            "history as empty. Restore or reconcile the ledger at "
+            "the canonical path; only a brand new ledger with no "
+            "history may be started explicitly: "
+            "delivery_ledger.py --ledger %s init" % (path, path))
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -333,6 +374,22 @@ def _save_ledger(path, ledger):
             os.close(dir_fd)
     except OSError:
         pass  # directory fsync is best-effort on some filesystems
+
+
+def init_ledger(path=DEFAULT_LEDGER_PATH):
+    """Explicitly start a ledger at ``path`` if none exists.
+
+    Returns the ledger. An existing valid ledger is returned
+    unchanged (init never overwrites history); a corrupt one
+    raises CorruptLedgerError. This, the CLI ``init`` command, and
+    ``init=True`` on a record call are the only ways a missing
+    ledger becomes an empty one.
+    """
+    if os.path.exists(path):
+        return load_ledger(path)
+    ledger = _empty_ledger()
+    _save_ledger(path, ledger)
+    return ledger
 
 
 def _family_entries(ledger, run_date, artifact, chat_id):
@@ -410,7 +467,7 @@ def check_before_send(ledger, run_date, artifact, chat_id):
 
 
 def record_intent(path, run_date, artifact, chat_id, note=None,
-                  content=None, source_file=None):
+                  content=None, source_file=None, init=False):
     """Record an intended send BEFORE sending. Returns the dedupe key.
 
     One entry = ONE send (D-30): the first intent in a family uses the
@@ -433,7 +490,7 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         artifact = derive_artifact_label(source_file)
         if content is None:
             content = proof_for_file(source_file)
-    ledger = load_ledger(path)
+    ledger = load_ledger(path, init=init)
     allowed, reason, _ = check_before_send(ledger, run_date, artifact,
                                            chat_id)
     if not allowed:
@@ -484,6 +541,9 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         # the receipt itself, not only in a side manifest.
         "source_sha256": content.get("source_sha256") if content else None,
         "disclosure": content.get("disclosure") if content else None,
+        # Share codes carried by this send, structured, so a later
+        # check never re-scrapes prose for them.
+        "codes": list(content.get("codes") or []) if content else [],
         "attempts": [intent_attempt],
     }
     _save_ledger(path, ledger)
@@ -527,7 +587,8 @@ def classify_outcome(*, ok, message_id=None, http_code=None,
 
 
 def record_result(path, key, *, ok, message_id=None, http_code=None,
-                  error_code=None, kind=None, error=None, content=None):
+                  error_code=None, kind=None, error=None, content=None,
+                  run_dir=None):
     """Record the outcome of a send attempt. Returns the new status.
 
     A completed entry is never rewritten (D-30): the entry must be
@@ -613,11 +674,16 @@ def record_result(path, key, *, ok, message_id=None, http_code=None,
             entry["source_sha256"] = content.get("source_sha256")
         if content.get("disclosure") is not None:
             entry["disclosure"] = content.get("disclosure")
+        if content.get("codes") is not None:
+            entry["codes"] = list(content.get("codes") or [])
     _save_ledger(path, ledger)
+    if status == SENT and run_dir:
+        _post_delivery_reconcile(path, entry.get("run_date"), run_dir)
     return status
 
 
-def resolve_attempt(path, key, verdict, message_id=None, note=None):
+def resolve_attempt(path, key, verdict, message_id=None, note=None,
+                    run_dir=None):
     """Operator resolution of an INTENDED / AMBIGUOUS / FAILED_TERMINAL
     entry after a read-back verify (the message visible in the chat
     history on Peter's device — getUpdates returns only inbound updates
@@ -684,10 +750,13 @@ def resolve_attempt(path, key, verdict, message_id=None, note=None):
         "note": note or ("operator read-back: %s" % verdict),
     })
     _save_ledger(path, ledger)
+    if entry["status"] == SENT and run_dir:
+        _post_delivery_reconcile(path, entry.get("run_date"), run_dir)
     return entry["status"]
 
 
-def record_override(path, run_date, artifact, chat_id, note):
+def record_override(path, run_date, artifact, chat_id, note,
+                    init=False):
     """Operator override of a SENT entry, authorised by Peter only.
 
     Appends a manual-override attempt (kind "manual-override", with the
@@ -712,7 +781,7 @@ def record_override(path, run_date, artifact, chat_id, note):
     """
     if not note:
         raise ValueError("record_override requires an authorisation note")
-    ledger = load_ledger(path)
+    ledger = load_ledger(path, init=init)
     key, entry = _latest_entry(ledger, run_date, artifact, chat_id)
     if entry is None:
         raise KeyError("no ledger entry for %r"
@@ -797,7 +866,8 @@ def _existing_notice_business_id(notice):
 
 def record_notice(path, run_date, *, artifact=None,
                   chat_id="chat", event=None, note=None,
-                  content_hash=None, dedupe_content=None, source_file=None):
+                  content_hash=None, dedupe_content=None, source_file=None,
+                  init=False):
     """Record a WITHHELD page (or a WITHHELD_PAGE_UNSAFE escalation) in
     the ledger as kind ``notice`` (plan \u00a7A1, C1 \u00a78.1), deduplicated
     by permanent business ID (Batch E2, 11 Dec 2026).
@@ -822,7 +892,7 @@ def record_notice(path, run_date, *, artifact=None,
     digest = _notice_content_hash(content_hash, dedupe_content,
                                   source_file, event, note, artifact)
     business_id = notice_business_id(run_date, chat_id, artifact, digest)
-    ledger = load_ledger(path)
+    ledger = load_ledger(path, init=init)
     for existing in ledger.get("notices", []):
         if _existing_notice_business_id(existing) == business_id:
             out = dict(existing)
@@ -850,7 +920,7 @@ def record_notice(path, run_date, *, artifact=None,
     return out
 
 
-def escalate_ambiguous(path, key, note):
+def escalate_ambiguous(path, key, note, init=False):
     """Append-only escalation of an AMBIGUOUS entry (E2).
 
     The entry stays AMBIGUOUS and is NEVER resent: the only exits are
@@ -860,7 +930,7 @@ def escalate_ambiguous(path, key, note):
     """
     if not note:
         raise ValueError("escalate_ambiguous requires a written note")
-    ledger = load_ledger(path)
+    ledger = load_ledger(path, init=init)
     entry = ledger["entries"].get(key)
     if entry is None:
         raise KeyError("no ledger entry for %r" % key)
@@ -881,7 +951,8 @@ def escalate_ambiguous(path, key, note):
     return escalation
 
 
-def record_correction(path, key, note, corrected_artifact=None):
+def record_correction(path, key, note, corrected_artifact=None,
+                      init=False):
     """Append-only correction of a recorded entry (E2).
 
     History is never rewritten: a mislabelled artifact keeps its
@@ -891,7 +962,7 @@ def record_correction(path, key, note, corrected_artifact=None):
     """
     if not note:
         raise ValueError("record_correction requires a written note")
-    ledger = load_ledger(path)
+    ledger = load_ledger(path, init=init)
     entry = ledger["entries"].get(key)
     if entry is None:
         raise KeyError("no ledger entry for %r" % key)
@@ -919,7 +990,7 @@ def _written_reason(entry):
     return None
 
 
-def ledger_integrity_check(ledger_or_path):
+def ledger_integrity_check(ledger_or_path, init=False):
     """Close-out ledger-integrity check (E2). Read-only.
 
     Fails (``ok`` False) when any AMBIGUOUS or NOT_SENT entry lacks a
@@ -930,7 +1001,7 @@ def ledger_integrity_check(ledger_or_path):
     visible at close-out until resolved. Historical duplicate notices
     (pre-dedup) are counted as a warning, never rewritten.
     """
-    ledger = (load_ledger(ledger_or_path)
+    ledger = (load_ledger(ledger_or_path, init=init)
               if isinstance(ledger_or_path, (str, os.PathLike))
               else ledger_or_path)
     problems, escalations = [], []
@@ -1052,33 +1123,142 @@ def _mark_whatsapp_job_registered(source_file, artifact, recorded_wat):
         return False
 
 
-def _close_rep_deliver(run_dir, presentation_id):
-    """B28: the main presentation receipt closes the checklist
-    rep-deliver item, which otherwise stays PENDING after delivery
-    until a close-out re-run nobody may do. Only that item moves;
-    a missing or unreadable checklist never blocks the receipt."""
+def _close_checklist_items(run_dir, updates):
+    """Close checklist items and recompute the summary in the
+    same atomic write (19 Dec 2026).
+
+    ``updates`` maps item id to evidence. Only non-PASS items
+    move. The summary counts and, when present, the final_gate
+    record are recomputed from the items in that same write, so
+    the checklist face can never show PENDING 0 beside a stale
+    summary, or PASS items beside a blocked gate. A missing or
+    unreadable checklist never blocks the ledger receipt.
+    Returns the item ids closed."""
+    if not run_dir or not updates:
+        return []
     path = os.path.join(run_dir, "checklist.json")
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
-        hit = False
-        for item in doc.get("items") or []:
-            if item.get("id") == "rep-deliver" \
-                    and item.get("status") != "PASS":
+        items = doc.get("items") or []
+        closed = []
+        for item in items:
+            evidence = updates.get(item.get("id"))
+            if evidence and item.get("status") != "PASS":
                 item["status"] = "PASS"
-                item["evidence"] = (
-                    "main presentation recorded in delivery ledger "
-                    "[presentation_id: %s]" % presentation_id)
-                hit = True
-        if hit:
-            _atomic_write_json(path, doc)
-        return hit
+                item["evidence"] = evidence
+                closed.append(item["id"])
+        if not closed:
+            return []
+        doc["summary"] = {
+            status: sum(1 for item in items
+                        if item.get("status") == status)
+            for status in ("PASS", "FAIL", "WARN", "N/A", "PENDING")}
+        gate = doc.get("final_gate")
+        if isinstance(gate, dict):
+            nonblocking = [item["id"] for item in items
+                           if item.get("status") == "FAIL"
+                           and not item.get("blocking")]
+            blocking_bad = any(
+                item.get("blocking")
+                and item.get("status") in ("FAIL", "PENDING")
+                for item in items)
+            ship_reason = (gate.get("ship_with_fail_reason")
+                           or "").strip()
+            gate["blocked"] = bool(
+                blocking_bad or (
+                    [i for i in nonblocking if i != "rep-fixtures"]
+                    and not ship_reason))
+            gate["nonblocking_fails"] = nonblocking
+        _atomic_write_json(path, doc)
+        return closed
     except (OSError, ValueError, AttributeError):
-        return False
+        return []
+
+
+def _close_rep_deliver(run_dir, presentation_id):
+    """B28: the main presentation receipt closes rep-deliver."""
+    return bool(_close_checklist_items(run_dir, {
+        "rep-deliver": (
+            "main presentation recorded in delivery ledger "
+            "[presentation_id: %s]" % presentation_id)}))
+
+
+def _sent_families(ledger, run_date):
+    """{channel_kind: {family}} SENT for a date, plus main
+    presentation groups {presentation_id: {family}}."""
+    sent, presentations = {}, {}
+    for entry in (ledger.get("entries") or {}).values():
+        if entry.get("run_date") != run_date \
+                or entry.get("status") != SENT:
+            continue
+        family = artifact_family(entry.get("artifact"))
+        if family is None:
+            continue
+        kind = channel_kind(entry.get("channel")
+                            or entry.get("chat_id"))
+        sent.setdefault(kind, set()).add(family)
+        if kind == "main":
+            pid = presentation_id_of(entry.get("evidence"))
+            if pid:
+                presentations.setdefault(pid, set()).add(family)
+    return sent, presentations
+
+
+def _post_delivery_reconcile(path, run_date, run_dir,
+                             presentation_id=None):
+    """Post-delivery bookkeeping, called from every record path.
+
+    When the ledger proves it, close wa-deliver (WhatsApp board
+    and all-fixtures SENT) and rep-deliver (main codes, report
+    and all-fixtures SENT in one presentation) with the summary
+    recomputed in the same write, and reconcile the deliver
+    stage append-only when Telegram and WhatsApp are both SENT.
+    Idempotent: a deduplicated re-record closes and appends
+    nothing twice. Best effort: bookkeeping never undoes or
+    blocks a recorded delivery."""
+    if not run_dir or not run_date:
+        return
+    try:
+        ledger = load_ledger(path)
+    except LedgerError:
+        return
+    sent, presentations = _sent_families(ledger, run_date)
+    updates = {}
+    if {"board", "all_fixtures"}.issubset(sent.get("whatsapp", set())):
+        updates["wa-deliver"] = (
+            "WhatsApp board and all-fixtures SENT in delivery "
+            "ledger for %s" % run_date)
+    main_complete = any(
+        set(EXPECTED_FAMILIES).issubset(group)
+        for group in presentations.values())
+    if main_complete:
+        pid = presentation_id or next(
+            pid for pid, group in presentations.items()
+            if set(EXPECTED_FAMILIES).issubset(group))
+        updates["rep-deliver"] = (
+            "main presentation recorded in delivery ledger "
+            "[presentation_id: %s]" % pid)
+    if updates:
+        _close_checklist_items(run_dir, updates)
+    try:
+        import importlib.util
+        health_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "pipeline_health.py")
+        spec = importlib.util.spec_from_file_location(
+            "_goat_pipeline_health", health_path)
+        health = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(health)
+        health.reconcile_deliver_stage(run_dir, ledger_path=path,
+                                       date=run_date)
+    except Exception:  # noqa: BLE001 - best effort bookkeeping
+        pass
 
 
 def record_channel_delivery(path, run_date, channel, artifact, evidence,
-                            source_file=None, content=None):
+                            source_file=None, content=None, init=False,
+                            run_dir=None):
     """Record a WhatsApp/main-chat delivery from evidence (F-320).
 
     These channels have no Bot-API message_id; SENT requires a written
@@ -1127,7 +1307,7 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
                 "presentation time %s is in the future at recording "
                 "time; clock conflict, refusing to record"
                 % presented_wat)
-    ledger = load_ledger(path)
+    ledger = load_ledger(path, init=init)
     _k, latest = _latest_entry(ledger, run_date, artifact, channel)
     new_hash = content.get("content_sha256") if content else None
     new_pid = presentation_id_of(evidence)
@@ -1148,6 +1328,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         if channel_kind(channel) == "whatsapp":
             _mark_whatsapp_job_registered(
                 source_file, artifact, _wat_iso(_now_iso()))
+        _post_delivery_reconcile(
+            path, run_date,
+            run_dir or (os.path.dirname(os.path.abspath(source_file))
+                        if source_file else None))
         return {"key": _k, "status": SENT, "deduplicated": True}
     attempt_number = (latest.get("attempt_number", 1) + 1) if latest else 1
     key = make_key(run_date, artifact, channel, attempt=attempt_number)
@@ -1169,6 +1353,7 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
         "artifact_label_derived": False,
         "content_sha256": content.get("content_sha256") if content else None,
         "byte_length": content.get("byte_length") if content else None,
+        "codes": list(content.get("codes") or []) if content else [],
         "attempts": [{"at_utc": now, "ok": True, "http_code": None,
                       "error_code": None, "kind": "channel-delivery",
                       "error": None, "message_ids": [], "status": SENT,
@@ -1179,6 +1364,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
     if channel_kind(channel) == "whatsapp":
         _mark_whatsapp_job_registered(
             source_file, artifact, _wat_iso(now))
+    _post_delivery_reconcile(
+        path, run_date,
+        run_dir or (os.path.dirname(os.path.abspath(source_file))
+                    if source_file else None))
     return {"key": key, "status": SENT, "deduplicated": False}
 
 
@@ -1264,7 +1453,7 @@ def _parse_time(value):
 def delivery_completeness(ledger_or_path, run_date,
                           board_generated_at=None,
                           expected_channel_kinds=None,
-                          expected_fingerprints=None):
+                          expected_fingerprints=None, init=False):
     """Same-day completeness verdict for one run date. Read-only.
 
     Per channel (chat_id in the entry key): if any board family was
@@ -1306,7 +1495,7 @@ def delivery_completeness(ledger_or_path, run_date,
     hashes, but callers must name one canonical candidate: the
     file that would be sent now, never every stale copy present.
     """
-    ledger = (load_ledger(ledger_or_path)
+    ledger = (load_ledger(ledger_or_path, init=init)
               if isinstance(ledger_or_path, (str, os.PathLike))
               else ledger_or_path)
     channels = {}
@@ -1594,6 +1783,15 @@ def split_text_safe(text, limit=MAX_TEXT):
 
 # -------------------------------------------------------------- CLI ---
 
+def _cli_init(args):
+    existed = os.path.exists(args.ledger)
+    init_ledger(args.ledger)
+    print("ledger %s %s" % (args.ledger,
+                            "already exists, unchanged" if existed
+                            else "initialised"))
+    return 0
+
+
 def _cli_list(args):
     ledger = load_ledger(args.ledger)
     entries = ledger["entries"]
@@ -1678,7 +1876,8 @@ def _cli_record_delivery(args):
                 "record refused" % (kind, args.artifact))
     out = record_channel_delivery(args.ledger, args.run_date, args.channel,
                                   args.artifact, args.evidence,
-                                  source_file=args.source_file)
+                                  source_file=args.source_file,
+                                  init=getattr(args, "init", False))
     print(json.dumps(out, sort_keys=True))
     return 0
 
@@ -1691,7 +1890,8 @@ def _cli_record_main_presentation(args):
     out = record_main_chat_presentation(
         args.ledger, args.run_date, args.chat_id,
         evidence=args.evidence, run_dir=args.run_dir,
-        message_ref=args.message_ref)
+        message_ref=args.message_ref,
+        init=getattr(args, "init", False))
     print(json.dumps(out, sort_keys=True))
     return 0
 
@@ -1748,7 +1948,7 @@ def _main_artifact_source(run_dir, run_date, artifact):
 def record_main_chat_presentation(path, run_date, chat_id,
                                   artifacts=None, evidence=None,
                                   run_dir=None, message_ref=None,
-                                  presentation_id=None):
+                                  presentation_id=None, init=False):
     """F-351/F-362: record main-chat entries AFTER presentation.
 
     One complete presentation only (Peter, 15 Dec 2026): codes,
@@ -1798,9 +1998,11 @@ def record_main_chat_presentation(path, run_date, chat_id,
         evidence = "%s [message_ref: %s]" % (evidence, message_ref)
     results = {artifact: record_channel_delivery(
         path, run_date, "main:%s" % chat_id, artifact, evidence,
-        source_file=sources[artifact], content=proofs[artifact])
+        source_file=sources[artifact], content=proofs[artifact],
+        init=init, run_dir=run_dir)
         for artifact in artifacts}
-    _close_rep_deliver(run_dir, presentation_id)
+    _post_delivery_reconcile(path, run_date, run_dir,
+                             presentation_id=presentation_id)
     return results
 
 def main(argv):
@@ -1810,6 +2012,12 @@ def main(argv):
     parser.add_argument("--ledger", default=DEFAULT_LEDGER_PATH,
                         help="ledger file (default: %(default)s)")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser(
+        "init", help="explicitly start a new ledger; a missing "
+                     "ledger is otherwise refused, never read as "
+                     "empty. Existing history is never overwritten")
+    p.set_defaults(func=_cli_init)
 
     p = sub.add_parser("list", help="list all ledger entries")
     p.set_defaults(func=_cli_list)
@@ -1874,6 +2082,8 @@ def main(argv):
                    help="cron run id verified succeeded / message id / "
                         "read-back note")
     p.add_argument("--source-file", default=None)
+    p.add_argument("--init", action="store_true",
+                   help="explicitly start a new ledger if missing")
     p.set_defaults(func=_cli_record_delivery)
 
     p = sub.add_parser("record-main-presentation",
@@ -1889,6 +2099,8 @@ def main(argv):
                         "artifact hashes/sizes, fail loud if missing")
     p.add_argument("--message-ref", default=None,
                    help="main-chat message reference, when known")
+    p.add_argument("--init", action="store_true",
+                   help="explicitly start a new ledger if missing")
     p.set_defaults(func=_cli_record_main_presentation)
 
     p = sub.add_parser("escalate", help="append-only escalation of an "

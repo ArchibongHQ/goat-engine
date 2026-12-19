@@ -50,6 +50,7 @@ class ArtifactTest(unittest.TestCase):
         # Ledger with codes_text SENT: withheld artifact still allowed.
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             key = dl.record_intent(ledger, DATE, "codes_text", 111)
             dl.record_result(ledger, key, ok=True, message_id=50)
             allowed, _r, _s = dl.check_before_send(
@@ -148,6 +149,7 @@ class DeliverValidationTest(unittest.TestCase):
         self.crons = os.path.join(self.tmp, "runonce")
         os.makedirs(self.crons)
         self.ledger = os.path.join(self.tmp, "ledger.json")
+        dl.init_ledger(self.ledger)
 
     def _sent(self, artifact, chat=111):
         # Slice G (16 Dec 2026): SENT binds to the current
