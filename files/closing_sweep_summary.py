@@ -514,7 +514,7 @@ def finalize(run_dir, now=None):
         os.close(lock_fd)
 
 
-def maybe_finalize(run_dir, now=None):
+def maybe_finalize(run_dir, now=None, kickoffs=None):
     """Finalize when the day is done and the inputs have changed.
 
     Returns the summary dict when a fresh finalize happened, else
@@ -528,14 +528,19 @@ def maybe_finalize(run_dir, now=None):
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     # Cheap finality check first: no full scan until every kickoff
-    # has passed.
-    verdicts = _load_json_list(os.path.join(run_dir, "verdicts.json"))
-    verdicts += _load_json_list(os.path.join(run_dir, "early_verdicts.json"))
-    fixtures = _load_json_list(os.path.join(run_dir, "events.json"), slim=True)
-    fixtures += _load_json_list(os.path.join(run_dir, "early_events.json"), slim=True)
-    kos = [_kickoff_of(r) for r in verdicts + fixtures
-           if isinstance(r, dict)]
-    kos = [ko for ko in kos if ko is not None]
+    # has passed. Callers already holding the rows pass kickoffs to
+    # skip reloading verdicts + fixtures every tick (19 Dec 2026:
+    # that reload measured ~20s under load, after the fetch deadline).
+    if kickoffs is not None:
+        kos = [ko for ko in kickoffs if ko is not None]
+    else:
+        verdicts = _load_json_list(os.path.join(run_dir, "verdicts.json"))
+        verdicts += _load_json_list(os.path.join(run_dir, "early_verdicts.json"))
+        fixtures = _load_json_list(os.path.join(run_dir, "events.json"), slim=True)
+        fixtures += _load_json_list(os.path.join(run_dir, "early_events.json"), slim=True)
+        kos = [_kickoff_of(r) for r in verdicts + fixtures
+               if isinstance(r, dict)]
+        kos = [ko for ko in kos if ko is not None]
     if not kos or now < max(kos):
         return None
     summary_path = os.path.join(run_dir, SUMMARY_FILENAME)

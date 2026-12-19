@@ -1236,20 +1236,60 @@ def _existing_close_keys(out_path):
     keys = set()
     if not os.path.exists(out_path):
         return keys
+    # Fast path (19 Dec 2026): full json.loads per row measured 18s
+    # on the day file under CPU load, inside the tick deadline.
+    # Extract only the five key fields by regex; any line the regex
+    # cannot read exactly falls back to full parsing, so keys stay
+    # identical to the parsed form (pinned by test).
+    # Rows are written in one fixed field order (eventId, market,
+    # market_family, market_id, specifier, outcome, odds_closing),
+    # so one anchored regex reads a whole row. Anything else falls
+    # back to full parsing below.
+    s = r'"((?:[^"\\]|\\.)*)"'
+    row_pat = re.compile(
+        r'^\{"eventId":\s*(?:%s|null).*?"market_id":\s*(?:%s|(-?[\d.]+)|null)'
+        r'.*?"specifier":\s*(?:%s|null).*?"outcome":\s*(?:%s|null)'
+        r'.*?"odds_closing":\s*(-?[\d.]+|null)' % (s, s, s, s))
+    names = ("eventId", "market_id", "specifier", "outcome",
+             "odds_closing")
     try:
         with open(out_path) as f:
             for line in f:
                 line = line.strip()
                 if not line:
                     continue
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                keys.add((r.get("eventId"), str(r.get("market_id") or ""),
-                          str(r.get("specifier") or ""),
-                          str(r.get("outcome") or "").strip(),
-                          r.get("odds_closing")))
+                m = row_pat.search(line)
+                vals = None
+                if m is not None:
+                    try:
+                        def _s(g):
+                            return None if g is None else json.loads(
+                                '"%s"' % g)
+                        mid = _s(m.group(2))
+                        if mid is None and m.group(3) is not None:
+                            num = float(m.group(3))
+                            mid = int(num) if num.is_integer() else num
+                        vals = {
+                            "eventId": _s(m.group(1)),
+                            "market_id": mid,
+                            "specifier": _s(m.group(4)),
+                            "outcome": _s(m.group(5)),
+                            "odds_closing": (None if m.group(6) == "null"
+                                             else float(m.group(6))),
+                        }
+                    except ValueError:
+                        vals = None
+                if vals is None:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    vals = {name: r.get(name) for name in names}
+                keys.add((vals["eventId"],
+                          str(vals["market_id"] or ""),
+                          str(vals["specifier"] or ""),
+                          str(vals["outcome"] or "").strip(),
+                          vals["odds_closing"]))
     except OSError:
         return set()
     return keys
@@ -1296,6 +1336,30 @@ def movement(odds_open, odds_close):
 
 
 def main(argv=None):
+    # Lock first (19 Dec 2026): the loads below (verdicts, slim
+    # fixtures, dedupe scan) measured ~40s under CPU load inside the
+    # tick deadline. A tick that will only skip because another tick
+    # holds the lock must not pay them first, and the dedupe `seen`
+    # snapshot must be taken under the lock so it cannot go stale
+    # between scan and append.
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--run-dir", default=DEFAULT_RUN_DIR)
+    run_dir = pre.parse_known_args(argv)[0].run_dir
+    lock_fd = _acquire_tick_lock(run_dir)
+    if lock_fd is None:
+        print("closing capture: tick lock held, skipping")
+        return 0
+    try:
+        return _main_locked(argv)
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(lock_fd)
+
+
+def _main_locked(argv=None):
     ap = argparse.ArgumentParser(description="Capture closing odds for due fixtures (T-20m window).")
     ap.add_argument("--run-dir", default=DEFAULT_RUN_DIR)
     ap.add_argument("--verdicts", default=None)
@@ -1452,17 +1516,10 @@ def main(argv=None):
                 seen.discard(k)
             raise
 
-    # C3: hold the tick lock for the fetch + write critical section.
-    # A tick that overruns 300s (or a manual re-run) must not append
-    # to the jsonl while the previous tick is still writing it -- the
-    # two processes hold separate `seen` snapshots and their buffers
-    # would interleave mid-line. The lock is acquired here (after the
-    # read-only verdicts load and dedupe scan) and released in the
-    # finally below, so even a kill during capture_due releases it.
-    lock_fd = _acquire_tick_lock(args.run_dir)
-    if lock_fd is None:
-        print("closing capture: tick lock held, skipping")
-        return 0
+    # C3: the tick lock is held by main() for the whole tick (loads,
+    # fetch and write), so two ticks never append concurrently and
+    # the `seen` snapshot cannot go stale. Released by main()'s
+    # finally, so even a kill during capture_due releases it.
     try:
         attempted = []
         deferred_booking = []
@@ -1510,11 +1567,6 @@ def main(argv=None):
             except OSError as exc:
                 print(f"closing capture: close failed ({exc!r})",
                       file=sys.stderr)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        except OSError:
-            pass
-        os.close(lock_fd)
     summary = (f"closing capture: {len(display_rows)} rows for "
                f"{len({r['eventId'] for r in display_rows})} fixtures "
                f"(window {args.window_min} min, now {now.isoformat()})")
@@ -1568,7 +1620,11 @@ def main(argv=None):
             "deadline_hit": time.monotonic() >= deadline,
             "deferred_booking_event_ids": sorted(deferred_booking),
         })
-        sweep_summary.maybe_finalize(args.run_dir, now=now)
+        sweep_summary.maybe_finalize(
+            args.run_dir, now=now,
+            kickoffs=[sweep_summary._kickoff_of(r)
+                      for r in verdicts + fixtures
+                      if isinstance(r, dict)])
     if args.dry_run or not display_rows:
         return 0
     print(f"-> appended to {out_path}")

@@ -982,8 +982,11 @@ def _no_market_or_data(v, cand_record=None):
         # false no_markets the validator cross-check refutes.
         if markets_offered(v) == 0:
             return "no_markets"
-        if data_score(v) is None and \
-                _num(v.get("story_data_100")) is None:
+        # Data 0 is absent data, not a published score that can
+        # price a market (19 Dec: Data 0, 16 markets offered, the
+        # reason said no_data but the code stayed no_markets).
+        if data_score(v) in (None, 0) and \
+                _num(v.get("story_data_100")) in (None, 0):
             return "no_data"
         return None
     if data_score(v) is None and _num(v.get("story_data_100")) is None:

@@ -343,6 +343,28 @@ class NoBetCodeTruthTest(unittest.TestCase):
             bg._cplus_no_bet_code(v, None, "no_markets"),
             "no_markets")
 
+    def test_zero_data_markets_offered_is_no_data_not_no_markets(self):
+        # 19 Dec 2026: Data 0, 16 markets offered, reason and bucket
+        # said no_data but the shipped code stayed no_markets, so R21
+        # withheld the board and report.html was never built.
+        v = self._nb(kickoff_wat="2999-01-01 17:30:00+01:00",
+                     level="Senior", thin_data=True,
+                     story_data_100=None,
+                     no_bet_reason_code="no_markets",
+                     no_bet_bucket="no_data",
+                     no_bet_reason=("No bet (no_data): Data score 0, "
+                                    "markets offered 16."),
+                     score_breakdown={"data": 0.0},
+                     evaluated_families={f"fam{i}": {}
+                                         for i in range(16)})
+        self.assertEqual(
+            bg._cplus_no_bet_code(v, None, "no_markets"), "no_data")
+        bg.apply_board_gate([v])
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertEqual(v["no_bet_reason_code"], "no_data")
+        self.assertEqual(v["no_bet_bucket"], "no_data")
+        self.assertTrue(v["no_bet_reason"].startswith("No bet (no_data):"))
+
     def test_no_markets_offered_still_no_markets(self):
         v = self._nb(kickoff_wat="2999-01-01 00:30:00+01:00",
                      evaluated_families={})
