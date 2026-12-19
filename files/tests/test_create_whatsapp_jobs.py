@@ -219,3 +219,45 @@ class F354DeliveryRegistration(JobsCase):
             self.assertIn("delivery_text", s["body"])
             self.assertIn("record-delivery", s["body"])
         self.assertNotIn("Register each job", specs["note"])
+
+
+class TimingGuard(JobsCase):
+    """Slice E2 (19 Dec 2026): a job firing before the pipeline
+    finishes must not send a premature missing line. Board waits
+    until 07:05 WAT, all-fixtures until 07:30 WAT, rechecking every
+    5 minutes; a withheld notice always sends at once."""
+
+    def _bodies(self):
+        self.assertEqual(cw.main(self.args()), 0)
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
+        return specs["jobs"][0]["body"], specs["jobs"][1]["body"]
+
+    def test_board_body_waits_until_0705_rechecking(self):
+        board, _fx = self._bodies()
+        self.assertIn("07:05", board)
+        self.assertIn("Africa/Lagos", board)
+        self.assertIn("every 5 minutes", board)
+        self.assertIn("Do not send a missing", board)
+        self.assertIn("before 2026-12-10T07:05:00", board)
+
+    def test_fixtures_body_waits_until_0730_rechecking(self):
+        _board, fx = self._bodies()
+        self.assertIn("07:30", fx)
+        self.assertIn("Africa/Lagos", fx)
+        self.assertIn("every 5 minutes", fx)
+        self.assertIn("Do not send a missing", fx)
+        self.assertIn("before 2026-12-10T07:30:00", fx)
+        self.assertNotIn("07:05", fx)
+
+    def test_withheld_sends_at_once_in_both_bodies(self):
+        board, fx = self._bodies()
+        for body in (board, fx):
+            self.assertIn("withheld.html", body)
+            self.assertIn(f"withheld_{DATE}.json", body)
+            self.assertIn(f"all_fixtures_withheld_{DATE}.txt", body)
+            self.assertIn("send the withheld notice at once", body)
+
+    def test_feeling_lucky_body_has_no_timing_guard(self):
+        body = cw.build_feeling_lucky_body(self.run, DATE)
+        self.assertNotIn("Timing guard", body)
