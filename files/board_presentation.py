@@ -29,6 +29,69 @@ THIN_QUALITY_CAP = 40.0            # Q15: cap when core inputs missing
 NO_BET_CODES = ("kicked_off", "no_odds", "gate_blocked", "audit_blocked",
                 "thin_data", "market_unmodeled", "pivot_failed")
 
+# Owner decisions D1, D2 and D4 (19 Dec 2026, FINAL plan, Slice DI
+# names). D1: the Slip Score provisional label stays everywhere the
+# score is shown or explained. The weights are confirmed (D9); the
+# label stays because the trial record does not yet prove the
+# ranking. D4: P4 is Short 5; the existing Top 5 keeps its name.
+# D2: P1 to P7 print as trial slips, never approved permanent.
+SLIP_SCORE_NAMES = {
+    "top_3_slip_score": "Top 3 by Slip Score (provisional)",
+    "top_5_slip_score": "Short 5 by Slip Score (provisional)",
+    "top_8_slip_score": "Top 8 by Slip Score (provisional, step-up only)",
+}
+TRIAL_SLIP_CATEGORIES = frozenset({
+    "single_pick", "steady_2", "top_3_slip_score",
+    "top_5_slip_score", "top_8_slip_score", "non_under_three",
+    "singles_basket"})
+SLIP_SCORE_PROVISIONAL_LINE = (
+    "Slip Score (provisional): the weights are confirmed, but the "
+    "trial record does not yet prove the ranking.")
+TRIAL_SLIP_LINE = (
+    "Trial slip: 14 scored days, kill below -7 units, not "
+    "approved permanent.")
+
+
+def slip_display_name(category=None, name=None):
+    """Approved board name for a slip (D1/D4). An old or booked
+    name never drops the provisional label, and P4 never prints
+    as Top 5. Achieved-count and part suffixes are kept."""
+    cat = str(category or "").split("_part")[0]
+    text = str(name or "").strip()
+    part = ""
+    if " \u2014 Part " in text:
+        text, part = text.split(" \u2014 Part ", 1)
+        part = " \u2014 Part " + part
+    achieved = ""
+    for suffix in (" (no qualifying legs)",):
+        if text.endswith(suffix):
+            text, achieved = text[:-len(suffix)], suffix
+    if text.endswith(" legs)") and " (" in text:
+        head, _, tail = text.rpartition(" (")
+        if tail[:-6].isdigit():
+            text, achieved = head, " (" + tail
+    if cat in SLIP_SCORE_NAMES:
+        return SLIP_SCORE_NAMES[cat] + achieved + part
+    if text.startswith("Top 5 by Slip Score"):
+        text = "Short 5 by Slip Score" + text[len("Top 5 by Slip Score"):]
+    if "Slip Score" in text and "provisional" not in text.lower():
+        text = text.replace("Slip Score", "Slip Score (provisional)", 1)
+    return (text + achieved + part) if text else text
+
+
+def slip_label_lines(category=None, name=None, existing=""):
+    """D1 explanation and D2 trial label for one slip row. A line
+    already printed word for word is not repeated; a stale note
+    saying the weights are unapproved never counts as the D1
+    explanation."""
+    cat = str(category or "").split("_part")[0]
+    lines = []
+    if cat in SLIP_SCORE_NAMES or "slip score" in str(name or "").lower():
+        lines.append(SLIP_SCORE_PROVISIONAL_LINE)
+    if cat in TRIAL_SLIP_CATEGORIES:
+        lines.append(TRIAL_SLIP_LINE)
+    return [line for line in lines if line not in str(existing or "")]
+
 _REASON_TEXT = {
     "kicked_off": "fixture kicked off or inside the 10 minute "
                   "booking buffer, so it is not bookable",

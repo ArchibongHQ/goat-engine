@@ -240,3 +240,72 @@ def test_scrub_rationale_and_future_stamp():
     assert "Real reason here" in txt
     future = v(odds_retrieved_at="2026-12-19T07:00:00+00:00")
     assert "stamp error" in bp.leg_odds_age(future, NOW)["text"]
+
+
+# Owner decisions D1/D2/D4 (19 Dec 2026): approved labels on board.
+# Queued, not run in the implementing slice (load queue).
+def test_d1_d4_approved_slip_score_names():
+    assert bp.slip_display_name(
+        "top_3_slip_score", "Top 3 by Slip Score") == \
+        "Top 3 by Slip Score (provisional)"
+    assert bp.slip_display_name(
+        "top_5_slip_score", "Top 5 by Slip Score") == \
+        "Short 5 by Slip Score (provisional)"
+    assert bp.slip_display_name(
+        "top_8_slip_score", "Top 8 by Slip Score (step-up only)") == \
+        "Top 8 by Slip Score (provisional, step-up only)"
+    # Short slips keep their achieved count; existing Top 5 is
+    # a different slip and keeps its name.
+    assert bp.slip_display_name(
+        "top_5_slip_score", "Top 5 by Slip Score (3 legs)") == \
+        "Short 5 by Slip Score (provisional) (3 legs)"
+    assert bp.slip_display_name("top_5", "Top 5") == "Top 5"
+
+
+def test_d1_provisional_explained_and_d2_trial_label():
+    for cat in ("single_pick", "steady_2", "top_3_slip_score",
+                "top_5_slip_score", "top_8_slip_score",
+                "non_under_three", "singles_basket"):
+        lines = bp.slip_label_lines(cat)
+        assert bp.TRIAL_SLIP_LINE in lines, cat
+        assert "14 scored days" in bp.TRIAL_SLIP_LINE
+        assert "not approved permanent" in bp.TRIAL_SLIP_LINE
+    for cat in ("top_3_slip_score", "top_5_slip_score",
+                "top_8_slip_score"):
+        lines = bp.slip_label_lines(cat)
+        assert bp.SLIP_SCORE_PROVISIONAL_LINE in lines, cat
+    assert "weights are confirmed" in bp.SLIP_SCORE_PROVISIONAL_LINE
+    assert "does not yet prove the ranking" in \
+        bp.SLIP_SCORE_PROVISIONAL_LINE
+    # A stale unapproved-weights note is not the D1 explanation.
+    stale = "Slip Score v1.0 weights provisional pending owner approval"
+    assert bp.SLIP_SCORE_PROVISIONAL_LINE in bp.slip_label_lines(
+        "top_5_slip_score", existing=stale)
+    assert bp.slip_label_lines("goal_rush", "Goal Rush") == []
+
+
+def test_board_slip_table_prints_approved_labels():
+    import build_report
+    legs = [dict(v(eventId="e%d" % i), confidence=80, odds=1.4)
+            for i in range(5)]
+    slip = {"name": "Top 5 by Slip Score",
+            "category": "top_5_slip_score", "legs": legs,
+            "leg_summaries": [], "combined_odds": 5.378,
+            "hit_rate": 0.327, "note": "", "empty_reason": None,
+            "joint_honesty": None,
+            "metrics_line": "joint hit probability 32.7%"}
+    html = build_report.slip_table([slip], {}, display={})
+    assert "Short 5 by Slip Score (provisional)" in html
+    assert "Top 5 by Slip Score" not in html
+    assert bp.SLIP_SCORE_PROVISIONAL_LINE in html
+    assert bp.TRIAL_SLIP_LINE in html
+    assert "joint hit probability 32.7%" in html
+
+
+def test_telegram_booking_keys_use_approved_names():
+    import build_telegram_codes_message as bcm
+    assert bcm.BOOKING_KEYS[
+        "Short 5 by Slip Score (provisional)"] == "top_5_slip_score"
+    assert bcm.BOOKING_KEYS[
+        "Top 3 by Slip Score (provisional)"] == "top_3_slip_score"
+    assert "Top 5 by Slip Score" not in bcm.BOOKING_KEYS

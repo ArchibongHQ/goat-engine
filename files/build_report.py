@@ -889,7 +889,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
 
     def add(name, legs, note="", combined_override=_NA, hit_override=_NA,
             mark_ladder=False, category=None, empty_reason=None,
-            pool_counts=None, info_extra=None):
+            pool_counts=None, info_extra=None, metrics_line=None):
         # D-21: ``name`` is the user-facing display name (the achieved
         # name when an odds-target slip fell short); ``category`` is
         # the stable internal name, carried so slips.json can record
@@ -918,6 +918,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                     "combined_odds": None,
                     "hit_rate": None,
                     "standing_code": True,
+                    "metrics_line": metrics_line,
                     "empty_reason": empty_reason,
                     "pool_counts": pool_counts,
                 })
@@ -931,6 +932,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 "note": (note + " " + (empty_reason or "")).strip(),
                 "legs": [], "leg_summaries": [],
                 "combined_odds": None, "hit_rate": None,
+                "metrics_line": metrics_line,
                 "empty_reason": empty_reason,
                 "pool_counts": pool_counts,
             })
@@ -944,7 +946,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 add(f"{name} — Part {pi + 1} (legs {start}–{end})", chunk,
                     note + f" Part {pi + 1} of {nparts}.",
                     category=(f"{category}_part{pi + 1}"
-                              if category else None))
+                              if category else None),
+                    metrics_line=metrics_line)
             return
         combined = 1.0
         hit = 1.0
@@ -982,6 +985,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             "overlap": (info_extra or {}).get("overlap"),
             "honesty": (info_extra or {}).get("honesty"),
             "joint_rates": (info_extra or {}).get("joint_rates"),
+            "metrics_line": metrics_line or (info_extra or {}).get(
+                "metrics_line"),
         })
 
     def fam(name, info, note="", category=None):
@@ -994,7 +999,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             mark_ladder=bool(info["category"].get("mark_ladder")),
             category=category,
             empty_reason=info.get("empty_reason"),
-            pool_counts=info.get("pool_counts"), info_extra=info)
+            pool_counts=info.get("pool_counts"), info_extra=info,
+            metrics_line=info.get("metrics_line"))
 
     # Categories in config order. Singles categories are rendered as one
     # slip entry (10 legs) with no combined odds / hit rate — the booker
@@ -1013,14 +1019,17 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         # D-21: the table shows the ACHIEVED display name (renamed
         # when the slip fell short); the internal name rides along
         # as "category" so slips.json records both.
-        disp = info.get("display_name") or display[name]
+        # D1/D4: approved name wins over any stale display name.
+        disp = board_presentation.slip_display_name(
+            name, info.get("display_name") or display[name])
         if cat["source"] == "filter":
             fam(disp, info, note, category=name)
         elif cat.get("singles"):
             add(disp, legs, note,
                 combined_override=None, hit_override=None, category=name,
                 empty_reason=info.get("empty_reason"),
-                pool_counts=info.get("pool_counts"), info_extra=info)
+                pool_counts=info.get("pool_counts"), info_extra=info,
+                metrics_line=info.get("metrics_line"))
         else:
             # Shortfall/notes ride in the note so a short slip shows
             # its reason on the board, not just its legs.
@@ -1029,7 +1038,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                                   if info.get("shortfall") else []) if s])
             add(disp, legs, (note + " " + extra).strip(), category=name,
                 empty_reason=info.get("empty_reason"),
-                pool_counts=info.get("pool_counts"), info_extra=info)
+                pool_counts=info.get("pool_counts"), info_extra=info,
+                metrics_line=info.get("metrics_line"))
     return slips
 
 
@@ -2286,6 +2296,16 @@ def slip_table(slips, codes, display=None, booked_names=None,
                                                    "three_odds") else ""):
                 if _line and _line not in (s["note"] or ""):
                     note += f"<br><span class='meta'>{esc(_line)}</span>"
+        if s.get("metrics_line"):
+            note += (f"<br><span class='meta'>"
+                     f"{esc(s['metrics_line'])}</span>")
+        # D1/D2: provisional explanation and trial label print on
+        # the row itself, even when the config note is stale.
+        for _label in board_presentation.slip_label_lines(
+                s.get("category"), s.get("name"),
+                existing=(s.get("note") or "") + " "
+                + (s.get("metrics_line") or "")):
+            note += f"<br><span class='meta'>{esc(_label)}</span>"
         if s["note"]:
             note += f"<br><span class='meta'>{esc(s['note'])}</span>"
         leg_list = ""
@@ -2321,7 +2341,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # F-351: heading is the BOOKED (achieved-odds) name when
         # booking renamed the slip -- never the target name over a
         # sub-band slip ("1000 odds" over 462.66 booked).
-        heading = (booked_names or {}).get(s.get("category")) or s["name"]
+        heading = board_presentation.slip_display_name(
+            s.get("category"),
+            (booked_names or {}).get(s.get("category")) or s["name"])
         rows.append(
             f"<tr><td>{i}. {esc(heading)}{note}{leg_list}</td>"
             f"<td class='num'>{len(s['legs'])}</td>"
@@ -4504,7 +4526,7 @@ def main(argv=None):
                        "ranking_flags": slip_builder.ranking_flags(),
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
                                + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
+                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "

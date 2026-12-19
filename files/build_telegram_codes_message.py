@@ -108,6 +108,14 @@ BOOKING_KEYS = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
+    # D1/D4 approved names (19 Dec 2026); P4 is Short 5.
+    "Single Pick": "single_pick",
+    "Top 3 by Slip Score (provisional)": "top_3_slip_score",
+    "Short 5 by Slip Score (provisional)": "top_5_slip_score",
+    "Top 8 by Slip Score (provisional, step-up only)":
+        "top_8_slip_score",
+    "Non-Under Three": "non_under_three",
+    "Singles Basket (separate codes)": "singles_basket",
 }
 
 
@@ -436,6 +444,7 @@ def build(run_dir, date, old_code_specs=None, now=None):
     lines.append("Slip codes — SportyBet (load link beside each code)")
 
     lottery_names = []
+    seen_slip_score = False
     # Category order (defect 1 fix, re-point 4 Dec 2026): the run
     # folder's own slips drive which slips are emitted, in board order
     # — the hardcoded list can never go stale again. Order is: the
@@ -572,7 +581,12 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # F-351: heading is the booked achieved-odds name, never
         # the target name over a sub-band slip.
         _entry = booked_entry_by_cat.get(slip_cat) or {}
-        heading = _entry.get("display_name") or name
+        # D1/D4: a stale booked name never drops the provisional
+        # label, and P4 prints as Short 5, never Top 5.
+        heading = board_presentation.slip_display_name(
+            slip_cat, _entry.get("display_name") or name)
+        if "Slip Score" in heading:
+            seen_slip_score = True
         # One name, one code, one line: a code already emitted is
         # never emitted again, whatever name carries it second.
         if code and code in _emitted_codes:
@@ -586,14 +600,19 @@ def build(run_dir, date, old_code_specs=None, now=None):
             # instead of refusing — checked before the no-legs branch,
             # because an unbooked slip HAD qualifying selections; it
             # was deliberately not booked.
+            _labels = board_presentation.slip_label_lines(
+                slip_cat, heading)
+            _label_text = "".join(" — " + _l for _l in _labels
+                                  if _l.startswith("Trial slip"))
             if name in unbooked:
-                lines.append("%s — unbooked — no code (%s)"
-                             % (name, unbooked[name]))
+                lines.append("%s — unbooked — no code (%s)%s"
+                             % (heading, unbooked[name], _label_text))
             elif n_legs == 0:
                 reason = slip.get("empty_reason") or slip.get("note")
-                lines.append("%s — %s" % (name, reason)
+                lines.append(("%s — %s%s" % (heading, reason, _label_text))
                              if reason else
-                             "%s — no qualifying selections" % name)
+                             "%s — no qualifying selections%s"
+                             % (heading, _label_text))
             else:
                 raise SystemExit(
                     "%s has %d legs but no code in codes.json; refusing "
@@ -627,6 +646,11 @@ def build(run_dir, date, old_code_specs=None, now=None):
             else None)
         if _short:
             line += " — %s" % _short
+        # D2: trial label on the slip line itself.
+        for _label in board_presentation.slip_label_lines(
+                slip_cat, heading):
+            if _label.startswith("Trial slip"):
+                line += " — " + _label
         lines.append(line)
         if slip and id(slip) in _bg02_fields:
             for _bg_line in tomorrow_close.bg02_lines(
@@ -637,6 +661,10 @@ def build(run_dir, date, old_code_specs=None, now=None):
 
     lines.append("")
     lines.append("Notes")
+    if seen_slip_score:
+        # D1: provisional label explained wherever Slip Score shows.
+        lines.append("- " + board_presentation
+                     .SLIP_SCORE_PROVISIONAL_LINE)
     if lottery_names:
         lines.append("- Lottery tickets (hit rate below 1%%): %s."
                      % ", ".join(lottery_names))
