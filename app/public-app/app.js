@@ -316,3 +316,25 @@ b.addEventListener('pointerdown',e=>{t0=performance.now();const step=t=>{const k
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{if(!b.dataset.holdDone)reset()}));
 b.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(confirm('Confirm this action?')){b.dataset.holdDone='1';b.click();setTimeout(reset,300)}}})});
 initClerk();
+// Analytics consent surface, dormant while wording is draft. A stored
+// choice means zero network here. No choice asks the config route for
+// state only, and the banner shows only when config is present and
+// wording is approved. Decline stores the choice and sends nothing.
+// Accept stores the choice, then sends one page_view event.
+(async()=>{try{
+const key='defterAnalyticsConsent';
+if(localStorage.getItem(key))return;
+const cfg=(await api('/api/analytics/consent-config')).body;
+if(!cfg||!cfg.configured||!cfg.wordingApproved)return;
+const bar=document.createElement('section');
+bar.setAttribute('role','region');bar.setAttribute('aria-label','Analytics consent');
+const text=document.createElement('p');
+text.textContent='Draft wording, not live. Analytics consent wording is waiting for approval.';
+const accept=document.createElement('button');accept.type='button';accept.textContent='Accept';
+const decline=document.createElement('button');decline.type='button';decline.textContent='Decline';
+decline.onclick=()=>{localStorage.setItem(key,'declined');bar.remove()};
+accept.onclick=async()=>{localStorage.setItem(key,'accepted');bar.remove();
+await api('/api/analytics/event',{method:'POST',headers:{'content-type':'application/json'},
+body:JSON.stringify({name:'page_view',url:location.pathname,consent:true})})};
+bar.append(text,accept,decline);document.body.append(bar);
+}catch{}})();

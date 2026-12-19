@@ -12,6 +12,7 @@ import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hu
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
 import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
+import { consentSurfaceConfig, handleAnalyticsEvent } from './analytics-consent.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
@@ -603,6 +604,21 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.ok ? 200 : r.reason === 'thread_not_found' ? 404 : 422, r);
       }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
+      // Umami consent surface, dormant while wording is draft: the
+      // config route names state only, and the one event route
+      // refuses before any vendor call unless consent is boolean
+      // true, config is present and valid, and wording is approved.
+      if (path === '/api/analytics/consent-config' && req.method === 'GET')
+        return json(res, 200, consentSurfaceConfig(env));
+      if (path === '/api/analytics/event' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['name', 'url', 'consent']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const r = await handleAnalyticsEvent({
+          body, env, track: (e) => vendors.analytics.track(e),
+        });
+        return json(res, r.status, r.body);
+      }
       if (path === '/api/auth/register' && req.method === 'POST') {
         if (production) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });

@@ -28,6 +28,8 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/support/threads/satisfaction', 'user', 'Close or reopen an own support thread (CP-18)'],
   ['GET', '/api/explainer/accumulator-variance', 'public', 'Accumulator variance explainer (Q117)'],
   ['GET', '/api/vendors', 'public', 'Vendor slot status, names only, never values'],
+  ['GET', '/api/analytics/consent-config', 'public', 'Analytics consent surface state, names only, draft wording gate named'],
+  ['POST', '/api/analytics/event', 'public', 'One analytics event, only with stored consent, valid config and approved wording'],
   ['POST', '/api/auth/register', 'public', 'Register local beta account, 18+ declaration required'],
   ['POST', '/api/auth/login', 'public', 'Sign in'],
   ['GET', '/api/auth/clerk-config', 'public', 'Clerk page config: publishable key only when configured, social phone username strategies, missing env names only'],
