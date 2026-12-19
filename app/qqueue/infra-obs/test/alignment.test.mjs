@@ -39,8 +39,8 @@ test("Q73 separate buckets, Q74 semantic watchdog, Q77 workers trigger", () => {
 
 test("Q78 reference id, Q79 allowlist log, Q80 wording, Q81/Q82 routing", () => {
   assert.equal(referenceId({ traceId: "abc" }), "abc");
-  const clean = allowlistLog({ ts: "t", route: "/x", email: "a@b.c", prompt: "secret text", promptHash: "h1" });
-  assert.deepEqual(clean, { ts: "t", route: "/x", promptHash: "h1" });
+  const clean = allowlistLog({ ts: "2026-12-19T15:00:00.000Z", route: "/x", email: "a@b.c", prompt: "secret text", promptHash: "0123456789abcdef" });
+  assert.deepEqual(clean, { ts: "2026-12-19T15:00:00.000Z", route: "/x", promptHash: "0123456789abcdef", droppedFields: 2 });
   assert.equal(CONVERSION_WORDING, "typically under 30 seconds");
   assert.ok(EXTERNAL_MONITORS.includes("webhook-heartbeat"));
   assert.deepEqual(SEVERITY_ROUTING["sev-1"], ["phone", "telegram"]);

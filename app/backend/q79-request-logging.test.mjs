@@ -1,0 +1,82 @@
+// Q79 allowlist logging wired into the real backend request path.
+// Planted values are fake shapes only. No real secret, prompt, answer,
+// phone number or booking code appears in this file.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as observability from '../qqueue/infra-obs/src/observability.mjs';
+
+const { allowlistLog, LOG_ALLOWLIST, LOG_RETENTION_DAYS } = observability;
+import { createApp } from './server.mjs';
+
+const PLANTED = [
+  'planted-prompt-text-xyz',
+  'planted-answer-text-xyz',
+  'PLANTEDCODE123',
+  'planted-api-key-xyz',
+  '08030000000',
+  'planted-bearer-xyz',
+];
+
+test('Q79 allowlist drops banned fields and secret shapes inside allowed fields', () => {
+  const out = allowlistLog({
+    ts: '2026-12-19T15:00:00.000Z',
+    level: 'info',
+    service: 'backend',
+    route: '/api/reports/today?code=PLANTEDCODE123&phone=08030000000',
+    status: 200,
+    latencyMs: 12,
+    promptHash: 'planted-prompt-text-xyz',
+    tier: 'planted-bearer-xyz with spaces and a very long free text value',
+    prompt: 'planted-prompt-text-xyz',
+    answer: 'planted-answer-text-xyz',
+    bookingCode: 'PLANTEDCODE123',
+    apiKey: 'planted-api-key-xyz',
+    phone: '08030000000',
+  });
+  const text = JSON.stringify(out);
+  for (const planted of PLANTED) assert.ok(!text.includes(planted), `leaked ${planted}`);
+  for (const key of Object.keys(out)) {
+    assert.ok(LOG_ALLOWLIST.includes(key) || key === 'droppedFields', `unexpected key ${key}`);
+  }
+  assert.equal(out.status, 200);
+  assert.equal(out.latencyMs, 12);
+  assert.ok(out.droppedFields >= 5, 'drops are counted, not silent');
+});
+
+test('Q79 retention window is 14 to 30 days', () => {
+  assert.ok(LOG_RETENTION_DAYS >= 14 && LOG_RETENTION_DAYS <= 30);
+});
+
+test('Q79 backend request path emits one allowlisted record, query secrets never logged', async () => {
+  const records = [];
+  const server = createApp({ env: {}, log: (record) => records.push(record) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    const res = await fetch(
+      `http://127.0.0.1:${port}/health?code=PLANTEDCODE123&token=planted-api-key-xyz`,
+      { headers: { 'x-goat-user-id': '08030000000', authorization: 'Bearer planted-bearer-xyz' } },
+    );
+    assert.equal(res.status, 200);
+    await res.text();
+    // Unknown path carrying a code shape must not echo the raw path.
+    const res2 = await fetch(`http://127.0.0.1:${port}/PLANTEDCODE123/08030000000`);
+    assert.equal(res2.status, 404);
+    await res2.text();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(records.length, 2);
+  const text = JSON.stringify(records);
+  for (const planted of PLANTED) assert.ok(!text.includes(planted), `leaked ${planted}`);
+  assert.equal(records[0].route, '/health');
+  assert.equal(records[0].status, 200);
+  assert.equal(records[0].service, 'backend');
+  assert.equal(records[1].route, 'unmatched');
+  for (const record of records) {
+    for (const key of Object.keys(record)) {
+      assert.ok(LOG_ALLOWLIST.includes(key) || key === 'droppedFields', `unexpected key ${key}`);
+    }
+  }
+});
