@@ -39,7 +39,7 @@ const checks = [
   // motion handling for reel patterns. The hero phone stays animated and
   // its markup pin above still guards it, so the gate may exist only for
   // reel layer selectors.
-  ['reduced-motion gate only in reel layer', html.includes('@media(prefers-reduced-motion:reduce){.reel-skeleton') && !html.includes('@media(prefers-reduced-motion:reduce){.phone')],
+  ['no reduced-motion freeze anywhere, pause control governs', !html.includes('@media(prefers-reduced-motion:reduce)') && html.includes('Pause motion')],
   // Links.
   ['desktop challenge link', (html.match(/href="#challenge"/g) || []).length >= 11],
   ['desktop rewards link', (html.match(/href="#rewards"/g) || []).length >= 3],
