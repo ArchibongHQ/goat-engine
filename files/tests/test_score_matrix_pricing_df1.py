@@ -29,6 +29,7 @@ def _load(name):
 
 smp = _load("score_matrix_pricing")
 ss = _load("scored_share")
+mr = _load("market_register")
 
 LH, LA = 1.6, 1.1
 
@@ -192,6 +193,14 @@ class EnrichRunTest(unittest.TestCase):
         summary = smp.enrich_candidate_files(self.dir, self.events)
         self.assertEqual(summary["added"], 0)
         self.assertEqual(summary["fixtures_without_lambdas"], 1)
+
+
+class RegisterStageTest(unittest.TestCase):
+    def test_df1_names_are_never_selectable_in_register(self):
+        for name in MARKETS:
+            cls = mr.classify_market(name)
+            self.assertNotEqual(cls["stage"], "selectable",
+                                "%s -> %s" % (name, cls))
 
 
 if __name__ == "__main__":
