@@ -41,6 +41,7 @@ import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, ref
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
 import { loadScoredRecords } from './challenge-settlement.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
+import { fmtNGN, fmtLagos, nfc, assertAsciiId } from '../qqueue/ux-eng-legal/src/i18n.mjs';
 import { createApiKeyStore, createIdempotencyStore, fingerprintBody,
   errorEnvelope, capabilitiesPayload, buildPublicApiOpenApi } from './public-api.mjs';
 
@@ -122,11 +123,26 @@ const secretMatches = (given, expected) => Boolean(expected)
     createHash('sha256').update(String(expected)).digest());
 
 // One tier source for /api/tiers and /pricing, so the page can never
-// drift from the API prices.
-const tiersPayload = () => Object.keys(TIERS).map((t) => ({ ...getTierPolicy(t), prices: PRICES[t] }));
+// drift from the API prices. Q90: formatting happens here on the
+// server, so every screen shows the same naira grouping and Lagos
+// times. Tier ids stay ASCII, display names are NFC, raw naira
+// numbers stay for checkout maths.
+const tiersPayload = () => Object.keys(TIERS).map((t) => {
+  const policy = getTierPolicy(t);
+  assertAsciiId(policy.id);
+  return { ...policy, displayName: nfc(policy.displayName),
+    prices: PRICES[t].map((p) => ({ ...p, formatted: fmtNGN.format(p.naira) })) };
+});
+// Daily quotas reset at Lagos midnight. Lagos is UTC+1 with no
+// daylight saving, so the next reset is fixed arithmetic.
+const quotaReset = (nowDate) => {
+  const lagosMs = nowDate.getTime() + 3600e3;
+  const resetAt = new Date((Math.floor(lagosMs / 86400e3) + 1) * 86400e3 - 3600e3);
+  return { quotaResetAt: resetAt.toISOString(), quotaResetLagos: fmtLagos.format(resetAt) };
+};
 const pricingPage = () => {
   const sections = tiersPayload().map((tier) => {
-    const items = tier.prices.map((p) => `<li>NGN ${p.naira} for ${p.days} day${p.days === 1 ? '' : 's'}</li>`).join('');
+    const items = tier.prices.map((p) => `<li>${p.formatted} for ${p.days} day${p.days === 1 ? '' : 's'}</li>`).join('');
     return `<section><h2>${tier.displayName}</h2><ul>${items}</ul></section>`;
   }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pricing</title></head><body><h1>Pricing</h1><p>Prices in Nigerian naira, from the same tier data as /api/tiers.</p>${sections}</body></html>`;
@@ -764,7 +780,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return res.end(pricingPage());
       }
       if (path === '/api/tiers') {
-        return json(res, 200, { tiers: tiersPayload() });
+        return json(res, 200, { tiers: tiersPayload(), ...quotaReset(now()) });
       }
       if (path === '/api/chat' && req.method === 'POST') {
         const body = await readBody(req);
