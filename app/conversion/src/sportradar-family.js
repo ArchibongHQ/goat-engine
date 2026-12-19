@@ -218,7 +218,8 @@ const BOOKS = {
 //              load(book, path, code) -> body }
 // The transport sets the book headers from the capture (operid and
 // friends) and must stop on a block or 429, never retry around it.
-export function createSportradarAdapter(book, { transport } = {}) {
+export function createSportradarAdapter(book, { transport, now = Date.now } = {}) {
+  if (typeof now !== 'function') throw new Error('now clock required');
   const cfg = BOOKS[book];
   if (!cfg) throw new Error(`no Sportradar family adapter for ${book} (capture required)`);
   refuseCredentials(transport, 'transport');
@@ -226,34 +227,55 @@ export function createSportradarAdapter(book, { transport } = {}) {
     || (cfg.canCreate && typeof transport?.create !== 'function')) {
     throw new Error(`${cfg.bookmaker} transport with ${cfg.canCreate ? 'create and load' : 'load'} required (learned logged-out capture)`);
   }
+  // Receipt stamp: capturedAt is when the load reply arrived, read
+  // from the injected clock once per reply. The odds in that reply
+  // are the only odds priced. Null or invalid odds drop the price.
+  // A cache storedAt or a caller supplied odds value is never a
+  // capture and never fills this stamp.
   const loadLegs = async (code) => {
-    const legs = cfg.parseLoad(await transport.load(book, cfg.loadPath(code), code));
-    return validateFamilyLegs(legs);
+    const body = await transport.load(book, cfg.loadPath(code), code);
+    const capturedAt = new Date(now()).toISOString();
+    const legs = validateFamilyLegs(cfg.parseLoad(body));
+    return legs.map((leg) => ({
+      ...leg,
+      price: typeof leg.odds === 'number' && Number.isFinite(leg.odds)
+        && leg.odds > 1 && leg.odds <= 1000
+        ? { odds: leg.odds, capturedAt } : null,
+    }));
   };
   return Object.freeze({
     bookmaker: cfg.bookmaker, kind: 'phase1-logged-out', authMode: 'logged-out',
     canCreate: cfg.canCreate, canLoad: true,
     async create(legs, opts = {}) {
       if (!cfg.canCreate) {
-        return { status: 'refused', code: null,
+        return { status: 'refused', code: null, legs: [],
           flags: ['create-not-live-proven', 'live-20-of-20-reload-required'] };
       }
       validateFamilyLegs(legs, { needIds: true });
+      // Caller capture fields are refused: they never reach the
+      // payload, the reload check or the price. Caller odds stay
+      // payload input only where a book needs them (Bangbet) and
+      // are stripped from the expected legs, so a dropped leg can
+      // never read back as a captured price.
+      const clean = legs.map(({ price, capturedAt, storedAt, ...leg }) => leg);
+      const expected = clean.map(({ odds, ...leg }) => leg);
       const body = await transport.create(book, cfg.createPath,
-        cfg.payload(structuredClone(legs), opts));
+        cfg.payload(structuredClone(clean), opts));
       const code = normaliseCode(cfg.codeFrom(body), cfg.bookmaker);
-      const check = checkReload(legs, await loadLegs(code));
+      const reloaded = await loadLegs(code);
+      const check = checkReload(expected, reloaded);
       if (check.extra.length) {
-        return { status: 'failed', code: null, check,
+        return { status: 'failed', code: null, check, legs: reloaded,
           flags: ['reload-mismatch', 'code-withheld'] };
       }
       if (!check.complete) {
-        return { status: 'partial', code, check,
+        return { status: 'partial', code, check, legs: reloaded,
           requiresConfirmation: check.dropShare > 0.25,
           flags: ['legs-dropped', ...(check.dropShare > 0.25
             ? ['confirm-over-25-percent-drop'] : [])] };
       }
-      return { status: 'complete', code, check, flags: ['reload-verified'] };
+      return { status: 'complete', code, check, legs: reloaded,
+        flags: ['reload-verified'] };
     },
     async load(code) {
       const c = normaliseCode(code, cfg.bookmaker);

@@ -1,9 +1,13 @@
-// Bookmaker adapter registry (local stub only).
-// Phase 1 foundations: no live bookmaker calls, no accounts, no
-// credentials. Adapters must declare kind 'local-stub' and
-// authMode 'logged-out'; anything else is refused at registration.
-// Live adapters are a later phase, gated on counsel/ToS clearance,
-// and must stay logged-out with human pace (see docs/DESIGN.md).
+// Bookmaker adapter registry.
+// No accounts, no credentials, logged-out only. Local stub
+// adapters register as before. A phase1-logged-out adapter
+// registers only for a bookmaker on the explicit allowlist
+// below: MSport and Bangbet, the two routes proven 20 of 20
+// exact both directions with parsed reload odds. Every other
+// book is refused at registration until its own proof and a
+// deliberate allowlist change. Registration is caller opt-in:
+// nothing here registers a live adapter by itself, and live
+// use stays gated on counsel and terms clearance.
 
 export function createLocalStubAdapter({ bookmaker, availableMarkets = [], ...rest }) {
   if ('credentials' in rest || 'password' in rest || 'session' in rest) {
@@ -24,14 +28,24 @@ export function createLocalStubAdapter({ bookmaker, availableMarkets = [], ...re
   });
 }
 
+export const PHASE1_PRICE_ALLOWLIST = Object.freeze(['MSport', 'Bangbet']);
+
 export function createAdapterRegistry() {
   const adapters = new Map();
   return {
     register(adapter) {
       if (!adapter || typeof adapter.bookmaker !== 'string') throw new Error('adapter bookmaker required');
-      if (adapter.kind !== 'local-stub') throw new Error('only local-stub adapters in foundations phase (no live bookmaker calls)');
+      const allowlisted = adapter.kind === 'phase1-logged-out'
+        && PHASE1_PRICE_ALLOWLIST.includes(adapter.bookmaker);
+      if (adapter.kind !== 'local-stub' && !allowlisted) {
+        throw new Error('adapter refused: local-stub, or phase1-logged-out '
+          + `on the allowlist (${PHASE1_PRICE_ALLOWLIST.join(', ')}) only`);
+      }
       if (adapter.authMode !== 'logged-out') throw new Error('adapters must be logged-out');
-      if ('credentials' in adapter) throw new Error('adapters must never carry credentials');
+      if ('credentials' in adapter || 'password' in adapter
+        || 'session' in adapter || 'stake' in adapter) {
+        throw new Error('adapters must never carry credentials or a stake');
+      }
       if (typeof adapter.convertLeg !== 'function') throw new Error('adapter convertLeg required');
       if (adapters.has(adapter.bookmaker)) throw new Error(`adapter already registered: ${adapter.bookmaker}`);
       adapters.set(adapter.bookmaker, adapter);
