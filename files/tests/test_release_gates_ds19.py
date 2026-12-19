@@ -292,19 +292,29 @@ class TestGatesReviewFixes(unittest.TestCase):
 
     def test_checker_section_strict_and_hash(self):
         cfg = rg.load_config()
-        self.assertEqual(cfg["version"], "1.2.0")
+        self.assertEqual(cfg["version"], "1.3.0")
+        self.assertEqual(cfg["changelog"][-1]["version"], "1.3.0")
         checker = cfg["checker"]
         self.assertEqual(checker["audit_fresh_hours"], 4)
-        self.assertEqual(len(checker["approved_reason_codes"]), 7)
-        self.assertIn("pivot_failed",
-                      checker["approved_reason_codes"])
+        self.assertEqual(checker["approved_reason_codes"], [
+            "kicked_off", "no_odds", "gate_blocked",
+            "audit_blocked", "thin_data", "market_unmodeled",
+            "pivot_failed"])
         self.assertFalse(checker["allow_stale_date_copy"])
-        for key in ("audit_fresh_hours", "approved_reason_codes",
-                    "legacy_strings", "doctrine_sentence",
-                    "slip_criteria", "one_in_n_rel_tol"):
+        self.assertNotIn("checker.approved_reason_codes",
+                         cfg["provisional"])
+        for key in ("audit_fresh_hours", "legacy_strings",
+                    "doctrine_sentence", "slip_criteria",
+                    "one_in_n_rel_tol"):
             self.assertIn("checker." + key, cfg["provisional"])
         changed = self.cfg()
         changed["checker"]["audit_fresh_hours"] = 5
+        self.assertNotEqual(rg.config_hash(changed),
+                            rg.config_hash(cfg))
+        changed = self.cfg()
+        changed["checker"]["approved_reason_codes"] = [
+            "gate_failed"] + changed["checker"][
+                "approved_reason_codes"][1:]
         self.assertNotEqual(rg.config_hash(changed),
                             rg.config_hash(cfg))
         missing = self.cfg()

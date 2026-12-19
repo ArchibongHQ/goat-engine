@@ -103,6 +103,17 @@ this module alone does not make the gates live.
 6. Run folder sync already covers the module and config
    through `files/gate_modules_manifest.json`.
 
+No bet reason codes are the exact Q7 seven in
+`checker.approved_reason_codes`: kicked_off, no_odds,
+gate_blocked, audit_blocked, thin_data, market_unmodeled
+and pivot_failed. Slice B must emit exactly these codes,
+and no other code, for a No bet. It must pick the code
+from the actual state of that fixture, for example
+kicked_off only when the fixture has kicked off, and
+audit_blocked only when the audit is what blocks it.
+A free text reason can sit beside the code. It cannot
+replace the code.
+
 ## Config key owners
 
 No key is silently unread. Each key is enforced here or
@@ -120,9 +131,11 @@ owned by a named slice, and the hash covers all of them.
 - Slice AN, checker surface: surface probability, EV and
   joint tolerances and surface odds decimal places, plus
   the checker section. Failure there: Q3 or Q18 fails, or
-  NOT RUN naming the missing key. Checker values listed
-  provisional are coordinator defaults, not Peter approved.
-  allow_stale_date_copy false restates Q14.
+  NOT RUN naming the missing key. The Q7 reason codes in
+  checker.approved_reason_codes are approved and are not
+  listed under provisional. The other checker values
+  listed provisional are coordinator defaults, not Peter
+  approved. allow_stale_date_copy false restates Q14.
 - Slice C, Slip Score ranking: the slip_score weights, tie
   breaks and spans, version slip_score_v1.0, provisional.
   Failure there: ranking must not fall back to invented
