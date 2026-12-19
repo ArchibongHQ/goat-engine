@@ -403,13 +403,37 @@ def timing_guard(run_dir, job_id, payload, specs_path):
     all-fixtures 07:30 WAT, recheck every 5 minutes. A withheld
     notice is a real result, so it sends at once at any time.
     Feeling Lucky and any other job carry no guard."""
+    date_str = payload["ledger"]["run_date"]
+    # FA (19 Dec 2026): exact clause first, word for word the
+    # text the 06:05 enforcement job prepends, so a generated
+    # dated body is guarded at birth and the 06:10 race window
+    # cannot leave it unguarded. Enforcement stays as backup.
     if job_id.startswith("goat-board-whatsapp-"):
         deadline = "07:05"
+        clause = (
+            "Timing guard: do not send a missing or not shipped "
+            "line before 07:05 WAT. If the board is not shipped "
+            f"at 06:10 WAT and no withheld file for {date_str} "
+            "exists, wait and recheck the run folder and ledger "
+            "every 5 minutes until the board ships or 07:05 "
+            "WAT, whichever comes first. Send the board once "
+            "when it ships. Send the one missing line only at "
+            "or after 07:05 WAT, or at once if a withheld file "
+            "exists. Record which path was taken and the send "
+            "time in WAT in the ledger. ")
     elif job_id.startswith("goat-all-fixtures-whatsapp-"):
         deadline = "07:30"
+        clause = (
+            "Timing guard: do not send a missing line before "
+            "07:30 WAT. If the all-fixtures artifact is not "
+            "shipped at 07:15 WAT and no withheld file exists, "
+            "wait and recheck every 5 minutes until it ships "
+            "or 07:30 WAT. Send it once when it ships. Send "
+            "the one missing line only at or after 07:30 WAT, "
+            "or at once if a withheld file exists. Record the "
+            "path and send time in WAT. ")
     else:
         return ""
-    date_str = payload["ledger"]["run_date"]
     required = [specs_path]
     for key in ("attachment_path", "delivery_text_source"):
         if payload.get(key):
@@ -418,7 +442,8 @@ def timing_guard(run_dir, job_id, payload, specs_path):
         "withheld.html", f"withheld_{date_str}.json",
         f"all_fixtures_withheld_{date_str}.txt")]
     return (
-        "Timing guard (19 Dec 2026): before sending anything, "
+        clause
+        + "Timing guard (19 Dec 2026): before sending anything, "
         "check that these files exist: " + ", ".join(required)
         + ". If all exist, deliver as instructed below. If any is "
         "missing, first check for a withheld notice: "
