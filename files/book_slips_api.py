@@ -1274,16 +1274,25 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
             seen_keys.add(_leg_key(cand))
             continue
         if category is not None and _parity_mod is not None:
-            _parity_mod.ensure_lb_fields(
-                cand, odds=float(sel["odds"]))
-            if isinstance(cand.get("parity"), dict):
-                cand["parity"]["bound_odds"] = float(sel["odds"])
-                cand["parity"]["lb_ev"] = cand.get("lb_ev")
-                cand["parity"]["repriced"] = True
+            # Judge first, reprice stamps after. Repricing lb_ev
+            # and ev_value at the bound odds before judgement made
+            # the release gate read bound numbers against the
+            # analysed price: a drift drop read as quarantined
+            # and below the clean floor, never bind_drift, and a
+            # kept leg could fail on its own bound EV. The gate
+            # judges the analysed leg; bound fences judge the
+            # bound price inside reprice_slip (Q17).
             _drift, _analysed, _bound = _parity_mod.bind_drift(
                 cand, float(sel["odds"]))
             _reason = _reprice_reason(
                 category, cand, float(sel["odds"]))
+            if _reason is None:
+                _parity_mod.ensure_lb_fields(
+                    cand, odds=float(sel["odds"]))
+                if isinstance(cand.get("parity"), dict):
+                    cand["parity"]["bound_odds"] = float(sel["odds"])
+                    cand["parity"]["lb_ev"] = cand.get("lb_ev")
+                    cand["parity"]["repriced"] = True
             if _reason is not None:
                 _reasons = _parity_mod.admission_reasons(
                     category, cand, odds=float(sel["odds"]))
