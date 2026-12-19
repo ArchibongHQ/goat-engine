@@ -87,6 +87,24 @@ def _run_early_artifacts_or_report(run_dir, date):
         return {"error": "%s: %s" % (type(exc).__name__, exc)}
 
 
+def _run_early_integrity_or_report(run_dir):
+    """Owner H integrity shadow (19 Dec 2026): swap-record coherence,
+    lambda inconsistency, handicap win/push/lose split and second-half
+    game-state records, written to early_integrity_shadow.json beside
+    the verdicts. Record-only and fail-open: it never mutates a
+    verdict, gates a leg or blocks the board; a failure is named."""
+    try:
+        import early_integrity_shadow
+        summary = early_integrity_shadow.run(run_dir)
+        print("early_integrity_shadow: %s" % summary)
+        return summary
+    except Exception as exc:
+        print("early_integrity_shadow FAILED to run: %s: %s"
+              % (type(exc).__name__, exc))
+        return {"status": "error",
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
 DATE = "2026-12-06"
 
@@ -414,6 +432,7 @@ def main():
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         _run_early_artifacts_or_report(RUN, DATE)
+        _run_early_integrity_or_report(RUN)
         print(f"merged {len(verdicts)} verdicts; Overnight: {len(senior_legs)} legs, "
               f"combined odds {s['combined_odds']}, est hit rate {s['estimated_hit_rate']:.2%}, "
               f"mean score {s['mean_combined_score']}; "
@@ -468,6 +487,7 @@ def main():
                                   "reason": r} for v, r in inelig]}
         atomic_write(os.path.join(RUN, "early_slip_rebuild.json"), report)
         _run_early_artifacts_or_report(RUN, DATE)
+        _run_early_integrity_or_report(RUN)
         print(f"rebuild: {len(elig)} eligible, {len(inelig)} ineligible")
         for v, r in inelig:
             print(f"  INELIGIBLE {v['home']} v {v['away']} — {(v.get('bookAs') or {}).get('market_name') or v.get('market')} "
