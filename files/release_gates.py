@@ -6,9 +6,15 @@ file), exact leg reconciliation across card, verifier audit and
 slip, audit disposition, implausible-claim quarantine, the
 release gate that produces a WITHHELD page naming failing
 checks, and the calibration metrics artifact the board can read.
-Standing values below are approved. Values listed under
-provisional in the config, including checker defaults, are
-coordinator defaults and are not Peter approved.
+Standing values below are approved. Peter approved
+FINAL-GOAT-V2-PLAN D1A to D34A with D13B on 19 Dec 2026 at
+21:13 WAT: D6 outlier bounds, D7 surface tolerances, D8
+checker as release gate on those values, and D9 Slip Score
+weights are confirmed and no longer provisional. D1 keeps
+the Slip Score provisional label, explained, everywhere it
+is shown until the trial record supports a stronger claim.
+Values still listed under provisional in the config are
+coordinator defaults no D decision confirms.
 
 Rules carried here:
 - Bookable only when kickoff is more than 10 minutes after
@@ -63,7 +69,9 @@ _THRESHOLD_TYPES = {
     "audit_ineligible_verdicts": list, "audit_stale_ineligible": bool,
     "bind_drift_max_fraction": _NUM, "bookable_buffer_minutes": _NUM,
     "category_max_legs": dict, "clean_lb_ev_floor": _NUM,
-    "coherence_max_points": _NUM, "lottery_below_clean_floor": bool,
+    "coherence_max_points": _NUM,
+    "combined_odds_cap_p3_p6": _NUM,
+    "lottery_below_clean_floor": bool,
     "lottery_confidence_min_points": _NUM,
     "lottery_lb_ev_floor": _NUM, "lottery_odds_max": _NUM,
     "lottery_odds_min": _NUM, "max_legs_per_slip": _NUM,

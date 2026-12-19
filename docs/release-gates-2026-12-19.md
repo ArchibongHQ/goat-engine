@@ -21,13 +21,64 @@ A swap is governed by probability gain over 2 points, and
 the other gain keys name their own metric. UNVERIFIABLE is
 audit-ineligible for every slip.
 
-Outlier bounds, surface tolerances and Slip Score weights
-in the config are provisional coordinator defaults and a
-provisional design choice. They are not Peter approved
-values. The config lists them under provisional, the
-changelog says so, and Slip Score carries version
-slip_score_v1.0. The config hash covers the weights and
-tie breaks, so a silent change changes the hash.
+Peter approved FINAL-GOAT-V2-PLAN D1A to D34A with D13B on
+19 Dec 2026 at 21:13 WAT. Gate config 1.4.0 folds the
+gate values from that approval, with source and date in
+the config changelog. Provisional labels came off only
+where a decision confirms the value:
+
+- D5: favourable bind drift over 25 percent is kept and
+  flagged when the category band still passes at the bound
+  price, with no backfill leg.
+- D6: outlier bounds confirmed. Headline EV over 100
+  percent, raw edge over 25 points, re-derivation mismatch
+  over 5 points, and impossible probability values
+  quarantine to diagnostics.
+- D7: surface tolerances confirmed. Probability 0.1
+  point, EV 0.2 point, joint hit probability 0.1 point or
+  1 percent relative, whichever is larger, and odds exact
+  to the printed 2 decimal places.
+- D8: the checker is a release gate. It reads the D7
+  values from this config, never hardcoded in checker code.
+- D9: Slip Score slip_score_v1.0 weights 40, 25, 15, 10,
+  10, with its mappings and tie breaks, are confirmed and
+  frozen. Any later change bumps the Slip Score version
+  and starts a new scored segment.
+- D1: the Slip Score provisional label stays everywhere
+  the score is shown or explained, board copy, slip
+  metrics and docs, with the explanation that the weights
+  are confirmed but the trial record does not yet prove
+  the ranking. In the config, `slip_score.provisional`
+  true carries that display label only. It no longer
+  means the weights are unapproved, so `slip_score` is not
+  in the top level provisional list.
+- D11: no second fence dropping a leg on a 25 EV points
+  fall is adopted, and no such key exists in the config.
+  The 25 percent odds drift fence is the only bind fence.
+- D12: `combined_odds_cap_p3_p6` is 1000. P3, P4, P5 and
+  P6 carry that combined odds cap. Slice C slip builders
+  own it: drop lowest ranked legs until the combined odds
+  fit, and never ship one of those families over the cap.
+- D13B: a family full on fewer than 8 of its first 14
+  scored days gets no standing extension. Extension to 28
+  scored days is case by case, only with Peter approval
+  for that family at the time. No extension key exists,
+  so no builder can extend a trial on its own.
+
+Still provisional, because no D decision confirms them:
+`probability_consistency_tolerance_points` and the checker
+defaults `checker.audit_fresh_hours`,
+`checker.legacy_strings`, `checker.doctrine_sentence`,
+`checker.slip_criteria` and `checker.one_in_n_rel_tol`.
+They stay listed under provisional, and the board config
+line keeps its provisional marker while they remain. The
+other D decisions have no gate config key in this slice
+and are owned by their named slices. No dead key was
+added for them. The config hash covers version,
+thresholds, the provisional list, Slip Score and the
+checker section, so this fold changes the hash printed on
+the board. A board judged under 1.3.0 and a board judged
+under 1.4.0 must not be read as judged by the same config.
 
 ## What the module does
 
@@ -130,16 +181,25 @@ owned by a named slice, and the hash covers all of them.
   there: no swap below the governing gain.
 - Slice AN, checker surface: surface probability, EV and
   joint tolerances and surface odds decimal places, plus
-  the checker section. Failure there: Q3 or Q18 fails, or
-  NOT RUN naming the missing key. The Q7 reason codes in
+  the checker section. Those tolerances are Peter approved
+  under D7, and D8 makes the checker a release gate on
+  them, read from config and never hardcoded. Failure
+  there: Q3 or Q18 fails, or NOT RUN naming the missing
+  key. The Q7 reason codes in
   checker.approved_reason_codes are approved and are not
   listed under provisional. The other checker values
-  listed provisional are coordinator defaults, not Peter
-  approved. allow_stale_date_copy false restates Q14.
-- Slice C, Slip Score ranking: the slip_score weights, tie
-  breaks and spans, version slip_score_v1.0, provisional.
-  Failure there: ranking must not fall back to invented
-  weights when the config is missing or mistyped.
+  listed provisional are coordinator defaults no D
+  decision confirms. allow_stale_date_copy false restates
+  Q14.
+- Slice C, Slip Score ranking and the D12 cap: the
+  slip_score weights, tie breaks and spans, version
+  slip_score_v1.0, confirmed under D9, plus
+  combined_odds_cap_p3_p6 at 1000 for P3 to P6. Failure
+  there: ranking must not fall back to invented weights
+  when the config is missing or mistyped, no P3 to P6
+  slip ships over the cap, and every surface showing Slip
+  Score carries the D1 provisional label with its
+  explanation.
 
 Times must carry an offset. A naive datetime is rejected,
 never read as UTC. A date-only value reads as that UTC

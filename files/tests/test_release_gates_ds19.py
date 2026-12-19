@@ -231,10 +231,11 @@ class TestCoordinatorRulings(unittest.TestCase):
         self.assertEqual(t["max_legs_per_slip"], 50)
         self.assertEqual(t["audit_ineligible_verdicts"],
                          ["NOT_SUPPORTED", "UNVERIFIABLE"])
-        self.assertIn("quarantine_max_raw_edge_points",
+        self.assertNotIn("quarantine_max_raw_edge_points",
+                         cfg["provisional"])
+        self.assertIn("probability_consistency_tolerance_points",
                       cfg["provisional"])
-        self.assertIn("provisional",
-                      cfg["changelog"][-1]["note"])
+        self.assertIn("21:13 WAT", cfg["changelog"][-1]["note"])
 
     def test_slip_score_in_hash(self):
         cfg = rg.load_config()
@@ -292,8 +293,8 @@ class TestGatesReviewFixes(unittest.TestCase):
 
     def test_checker_section_strict_and_hash(self):
         cfg = rg.load_config()
-        self.assertEqual(cfg["version"], "1.3.0")
-        self.assertEqual(cfg["changelog"][-1]["version"], "1.3.0")
+        self.assertEqual(cfg["version"], "1.4.0")
+        self.assertEqual(cfg["changelog"][-1]["version"], "1.4.0")
         checker = cfg["checker"]
         self.assertEqual(checker["audit_fresh_hours"], 4)
         self.assertEqual(checker["approved_reason_codes"], [
@@ -457,6 +458,103 @@ class TestGatesReviewFixes(unittest.TestCase):
         c = card(kickoff_wat="2026-12-19 20:00:00")
         r = rg.release_gate(board([c], {"steady_2": {"legs": [c]}}))
         self.assertFalse(r["checks"]["cutoff"]["passed"])
+
+
+class TestOwnerApprovalFold(unittest.TestCase):
+    """Peter approved D1A to D34A with D13B, 19 Dec 2026
+    21:13 WAT. Labels come off only where a decision
+    confirms the value."""
+
+    def cfg(self):
+        return json.loads(json.dumps(rg.load_config()))
+
+    def test_d6_d7_d9_provisional_removed_only_where_confirmed(self):
+        cfg = rg.load_config()
+        t = cfg["thresholds"]
+        self.assertEqual(t["quarantine_max_headline_ev_fraction"],
+                         1.0)
+        self.assertEqual(t["quarantine_max_raw_edge_points"], 25)
+        self.assertEqual(
+            t["quarantine_rederivation_tolerance_points"], 5)
+        self.assertEqual(t["surface_probability_tolerance_points"],
+                         0.1)
+        self.assertEqual(t["surface_ev_tolerance_points"], 0.2)
+        self.assertEqual(
+            t["surface_joint_probability_tolerance_points"], 0.1)
+        self.assertEqual(t["surface_joint_relative_tolerance"],
+                         0.01)
+        self.assertEqual(t["surface_odds_decimal_places"], 2)
+        for key in ("quarantine_max_headline_ev_fraction",
+                    "quarantine_max_raw_edge_points",
+                    "quarantine_rederivation_tolerance_points",
+                    "surface_probability_tolerance_points",
+                    "surface_ev_tolerance_points",
+                    "surface_joint_probability_tolerance_points",
+                    "surface_joint_relative_tolerance",
+                    "surface_odds_decimal_places", "slip_score"):
+            self.assertNotIn(key, cfg["provisional"])
+        self.assertEqual(cfg["provisional"], [
+            "probability_consistency_tolerance_points",
+            "checker.audit_fresh_hours",
+            "checker.legacy_strings",
+            "checker.doctrine_sentence",
+            "checker.slip_criteria",
+            "checker.one_in_n_rel_tol"])
+
+    def test_d1_label_stays_d9_weights_confirmed(self):
+        cfg = rg.load_config()
+        self.assertEqual(cfg["slip_score"]["weights"], {
+            "probability": 40, "headline_ev": 25,
+            "data_tier": 15, "odds_freshness": 10,
+            "story_alignment": 10})
+        self.assertEqual(cfg["slip_score"]["version"],
+                         "slip_score_v1.0")
+        self.assertTrue(cfg["slip_score"]["provisional"])
+        note = cfg["changelog"][-1]["note"]
+        self.assertIn("D1 Slip Score provisional label stays",
+                      note)
+        self.assertIn("D9 Slip Score", note)
+
+    def test_d11_no_ev_fence_key_d13_no_extension_key(self):
+        cfg = rg.load_config()
+        keys = set(cfg["thresholds"]) | set(cfg["checker"])
+        self.assertFalse([k for k in keys
+                          if "ev" in k and "fence" in k])
+        self.assertFalse([k for k in keys if "extension" in k
+                          or "28" in k])
+        note = cfg["changelog"][-1]["note"]
+        self.assertIn("D11 no second 25 EV points", note)
+        self.assertIn("D13B", note)
+        self.assertIn("case by case", note)
+
+    def test_d12_cap_key_strict_and_hash(self):
+        cfg = rg.load_config()
+        self.assertEqual(
+            cfg["thresholds"]["combined_odds_cap_p3_p6"], 1000)
+        changed = self.cfg()
+        changed["thresholds"]["combined_odds_cap_p3_p6"] = 999
+        self.assertNotEqual(rg.config_hash(changed),
+                            rg.config_hash(cfg))
+        missing = self.cfg()
+        del missing["thresholds"]["combined_odds_cap_p3_p6"]
+        with self.assertRaisesRegex(
+                ValueError, "combined_odds_cap_p3_p6"):
+            rg.validate_config(missing)
+
+    def test_changelog_source_date_version_and_hash(self):
+        cfg = rg.load_config()
+        self.assertEqual(cfg["version"], "1.4.0")
+        last = cfg["changelog"][-1]
+        self.assertEqual(last["version"], "1.4.0")
+        self.assertEqual(last["date"], "2026-12-19")
+        self.assertIn("FINAL-GOAT-V2-PLAN D1A to D34A with D13B",
+                      last["note"])
+        self.assertIn("21:13 WAT", last["note"])
+        changed = self.cfg()
+        changed["provisional"] = []
+        self.assertNotEqual(rg.config_hash(changed),
+                            rg.config_hash(cfg))
+        self.assertIn("1.4.0", rg.board_config_line(cfg))
 
 
 if __name__ == "__main__":
