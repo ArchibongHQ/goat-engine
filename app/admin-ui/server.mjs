@@ -19,6 +19,10 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import {
   KILL_SWITCH_DEFAULTS, killSwitchPath, readKillSwitches, writeKillSwitch,
 } from '../support/src/kill-switches.mjs';
+import {
+  FLAG_DEFAULTS as FLAG_SEEDS, FLAG_NAMES, featureFlagPath,
+  readFeatureFlags, writeFeatureFlag,
+} from '../support/src/feature-flags.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -146,17 +150,13 @@ export const TIERS = Object.freeze([
 // every switch engaged.
 const KILL_DEFAULTS = KILL_SWITCH_DEFAULTS;
 
-const FLAG_DEFAULTS = [
-  'conversion', 'llm-chat', 'corners-shadow', 'challenge', 'code-hub',
-  'loyalty', 'telegram-parity', 'payments', 'feeling-lucky',
-];
-// Q94: every flag carries an owner, an expiry and a rollout cohort. Local
-// defaults are unassigned on purpose, so the expiry and owner alerts show
-// until a real owner and date are set at deploy.
-const flagDefault = (name) => ({
-  name, enabled: false, owner: 'unassigned-local',
-  expiresAt: '2027-01-15T00:00:00.000Z', cohort: 'founding-first', rolloutPercent: 0,
-});
+const FLAG_DEFAULTS = FLAG_NAMES;
+// Q94: every flag carries an owner, an expiry and a rollout cohort.
+// Seeded defaults live in the shared store the public app reads:
+// built surfaces on for everyone, unbuilt surfaces dark, owner
+// unassigned on purpose so the alerts show until a real owner and
+// date are set. Named in the PR, not slipped in.
+const flagDefault = (name) => ({ name, ...FLAG_SEEDS[name] });
 const FLAG_COHORTS = ['founding-first', 'beta', 'all', 'dark'];
 
 // Q61 abuse rules: threshold, action and owner per rule, visible in admin.
@@ -352,6 +352,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     const stored = readKillSwitches(killPath);
     for (const name of Object.keys(KILL_DEFAULTS)) {
       state.killSwitches.set(name, stored.switches[name].engaged);
+    }
+  }
+  // Feature flags persist in their own shared file, separate from
+  // the kill switches so the two toggles never overwrite each
+  // other. Seed the screen from it at boot when it exists. No path
+  // configured means the old in-memory behaviour, named here.
+  const flagPath = featureFlagPath(env);
+  if (flagPath) {
+    const stored = readFeatureFlags(flagPath);
+    if (stored.source !== 'missing') {
+      for (const name of FLAG_NAMES) state.featureFlags.set(name, stored.flags[name]);
     }
   }
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
@@ -692,8 +703,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     return { rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency, costPerPaidUser, feedShape: 'vendor, spent, cap, currency, period, source, asOf' };
   };
   const flagReport = () => {
-    const flags = [...state.featureFlags.values()].map((f) => ({ ...f }));
+    // Read the file fresh so alerts match the running app. A
+    // missing file keeps the seeded screen state. A corrupt file
+    // reads every flag off in the app, and says so here.
+    let flags = [...state.featureFlags.values()].map((f) => ({ ...f }));
     const alerts = [];
+    if (flagPath) {
+      const stored = readFeatureFlags(flagPath);
+      if (stored.source !== 'missing') flags = FLAG_NAMES.map((name) => ({ ...stored.flags[name] }));
+      if (stored.corrupt) alerts.push({ flag: null, kind: 'store_corrupt' });
+    }
     for (const f of flags) {
       const expires = f.expiresAt ? new Date(f.expiresAt).getTime() : NaN;
       if (Number.isFinite(expires) && expires <= now().getTime()) alerts.push({ flag: f.name, kind: 'expired', expiresAt: f.expiresAt, owner: f.owner });
@@ -941,7 +960,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
           ok: true,
-          note: 'Local flags only, each with owner, expiry and rollout cohort. Expired and unassigned flags alert here.',
+          note: 'Flags persist in the shared store the user app reads. Beta cohort reads off for everyone until a beta cohort source is wired. Expired and unassigned flags alert here.',
           ...flagReport(),
         });
       }
@@ -1070,6 +1089,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             ...(body.owner !== undefined ? { owner: String(body.owner).trim() } : {}),
             ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt).toISOString() } : {}),
           };
+          // Turning on needs a real owner and a future expiry.
+          // Turning off is always allowed: rollback never waits
+          // on paperwork.
+          if (flag.enabled && (!flag.owner || flag.owner === 'unassigned-local')) {
+            return fail(res, 422, 'flag_owner_required');
+          }
+          if (flag.enabled && new Date(flag.expiresAt).getTime() <= now().getTime()) {
+            return fail(res, 422, 'flag_expiry_must_be_future');
+          }
+          if (flagPath) {
+            try { writeFeatureFlag(flagPath, seg[2], flag); }
+            catch { return fail(res, 503, 'feature_flag_write_failed'); }
+          }
           state.featureFlags.set(seg[2], flag);
           const entry = audit(session, 'feature_flag.toggle', seg[2], reason, { before: before.enabled, after: flag.enabled, cohort: flag.cohort, rolloutPercent: flag.rolloutPercent });
           return json(res, 200, { ok: true, flag, auditId: entry.id });
