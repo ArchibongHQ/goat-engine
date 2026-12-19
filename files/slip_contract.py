@@ -72,10 +72,11 @@ BANNED_LABEL_PHRASES = ("low-variance", "low variance", "safe",
 # P1-P7 shapes. P8 is a presentation list, not a slip.
 SHORT_SLIP_SPECS = (
     ("single_pick", "Single Pick", 1),
-    ("double_pick", "Double Pick", 2),
-    ("top_3_by_slip_score", "Top 3 by Slip Score", 3),
-    ("top_5_by_slip_score", "Top 5 by Slip Score", 5),
-    ("top_8_by_slip_score", "Top 8 by Slip Score (step-up only)", 8),
+    # P2 Double Pick reuses steady_2 (display name only, Slice U
+    # verdict): no new category here or in the config.
+    ("top_3_slip_score", "Top 3 by Slip Score", 3),
+    ("top_5_slip_score", "Top 5 by Slip Score", 5),
+    ("top_8_slip_score", "Top 8 by Slip Score (step-up only)", 8),
     ("non_under_three", "Non-Under Three", 3),
 )
 SINGLES_BASKET = ("singles_basket", "Singles Basket (separate codes)", 10)
@@ -447,7 +448,9 @@ def _rank(legs, by_slip_score=False):
     slips rank confidence first, then Slip Score."""
     def key(leg):
         conf = -(_num((leg or {}).get("confidence")) or 0.0)
-        score = -(_num((leg or {}).get("combined_score")) or 0.0)
+        score = -(_num((leg or {}).get("slip_score"))
+                  if _num((leg or {}).get("slip_score")) is not None
+                  else (_num((leg or {}).get("combined_score")) or 0.0))
         first, second = (score, conf) if by_slip_score \
             else (conf, score)
         return (first, second,
@@ -459,8 +462,19 @@ def _rank(legs, by_slip_score=False):
 def _eligible_pool(category, verdicts, booking_time=None):
     """Slip-eligible legs only, one per fixture, ranked (Q11)."""
     out, exclusions, seen = [], [], set()
-    for leg in _rank(verdicts,
-                     by_slip_score="by_slip_score" in str(category)):
+    ranked = (rank_by_slip_score(verdicts, category, booking_time)
+              if str(category).endswith("_slip_score")
+              else _rank(verdicts))
+    # Null-score legs are exclusions, never ranked fillers.
+    if str(category).endswith("_slip_score"):
+        ranked_ids = {id(l) for l in ranked}
+        for leg in verdicts or []:
+            if isinstance(leg, dict) and id(leg) not in ranked_ids:
+                exclusions.append(_exclusion(
+                    leg, leg_contract_reason(category, leg,
+                                             booking_time)
+                    or "slip_score_null"))
+    for leg in ranked:
         eid = str(leg.get("eventId") or "")
         if eid in seen:
             exclusions.append(_exclusion(leg, "duplicate_fixture"))
@@ -498,8 +512,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "label_class": label_class(name, kept, cfg),
             "exclusions": exclusions + dropped,
             "shortfall": note,
-            "step_up_only": name == "top_8_by_slip_score",
-            "default": name != "top_8_by_slip_score",
+            "step_up_only": name == "top_8_slip_score",
+            "default": name != "top_8_slip_score",
         }
     name, display, n = SINGLES_BASKET
     pool, exclusions = _eligible_pool(name, verdicts, booking_time)
@@ -563,6 +577,133 @@ def format_no_bet_list(rows):
                      % (row["match"], row.get("market"),
                         row.get("outcome"), row["reason"]))
     return lines
+
+
+# ---------------------------------------------------------- Slip Score
+SLIP_SCORE_VERSION = "slip_score_v1.0"
+# Weights provisional pending Peter approval (19 Dec 2026).
+SLIP_SCORE_WEIGHTS = {"P": 40, "E": 25, "D": 15, "F": 10, "S": 10}
+_TIER_VALUES = {"full": 1.00, "standard": 0.75, "sparse": 0.45}
+
+
+def _clamp01(x):
+    return min(1.0, max(0.0, x))
+
+
+def _data_tier_value(leg):
+    for key in ("data_tier", "coverage_tier", "tier"):
+        raw = (leg or {}).get(key)
+        if isinstance(raw, str) and raw.strip().lower() in _TIER_VALUES:
+            return _TIER_VALUES[raw.strip().lower()], raw.strip().title()
+    cov = (leg or {}).get("coverage") or {}
+    if isinstance(cov, dict):
+        raw = cov.get("tier")
+        if isinstance(raw, str) and raw.strip().lower() in _TIER_VALUES:
+            return _TIER_VALUES[raw.strip().lower()], raw.strip().title()
+    return None, None
+
+
+def _odds_age_hours(leg, ranking_time=None):
+    age = _num((leg or {}).get("odds_age_hours"))
+    if age is not None:
+        return age
+    stamp = None
+    for key in ("odds_timestamp", "odds_fetched_at", "odds_at",
+                "priced_at"):
+        stamp = _parse_time((leg or {}).get(key))
+        if stamp is not None:
+            break
+    if stamp is None or ranking_time is None:
+        return None
+    return (ranking_time - stamp).total_seconds() / 3600.0
+
+
+def _story_value(leg):
+    leg = leg or {}
+    if leg.get("pivoted") or leg.get("story_pivot") or \
+            leg.get("approved_pivot"):
+        return 0.60, "pivot"
+    if leg.get("story_aligned") is True or \
+            leg.get("story_exact_match") is True or \
+            leg.get("story_aligned_fallthrough") is True:
+        return 1.00, "aligned"
+    pick = leg.get("story_pick") or {}
+    if pick.get("market") and leg.get("story_disagrees") is False and \
+            str(leg.get("market") or "").strip().lower() == \
+            str(pick.get("market") or "").strip().lower() and \
+            str(leg.get("outcome") or "").strip().lower() == \
+            str(pick.get("outcome") or "").strip().lower():
+        return 1.00, "aligned"
+    return None, None
+
+
+def compute_slip_score(leg, category="top_3_slip_score",
+                       booking_time=None, ranking_time=None):
+    """Slip Score v1.0, ranking only inside eligibility.
+
+    40P + 25E + 15D + 10F + 10S, weights provisional pending
+    Peter approval. Returns None (null, never zero) for an
+    ineligible leg or a missing input, so a failed leg can
+    never sit at the bottom of a ranked list waiting to fill
+    a slip. Nothing is filled in with a default."""
+    if leg_contract_reason(category, leg, booking_time):
+        return None
+    p = leg_probability(leg)
+    odds = _num((leg or {}).get("odds"))
+    tier_value, tier_name = _data_tier_value(leg)
+    age = _odds_age_hours(leg, ranking_time or booking_time)
+    story_value, story_name = _story_value(leg)
+    if p is None or odds is None or odds <= 1.0 or \
+            tier_value is None or age is None or age < 0 or \
+            story_value is None:
+        return None
+    ev = p * odds - 1.0
+    parts = {
+        "P": 40 * _clamp01((p - 0.45) / 0.50),
+        "E": 25 * _clamp01((ev + 0.218) / 0.318),
+        "D": 15 * tier_value,
+        "F": 10 * _clamp01(1 - age / 8.0),
+        "S": 10 * story_value,
+    }
+    return {"version": SLIP_SCORE_VERSION,
+            "weights_provisional_pending_approval": True,
+            "score": sum(parts.values()),
+            "score_printed": round(sum(parts.values()), 1),
+            "parts": parts, "p": p, "headline_ev": ev,
+            "data_tier": tier_name, "odds_age_hours": age,
+            "story_status": story_name}
+
+
+def slip_score_sort_key(leg, scored):
+    """Deterministic tie breaks from the design, in order."""
+    tier_rank = {"Full": 0, "Standard": 1, "Sparse": 2}
+    return (-scored["score"], -scored["p"], -scored["headline_ev"],
+            scored["odds_age_hours"],
+            tier_rank.get(scored["data_tier"], 3),
+            0 if scored["story_status"] == "aligned" else 1,
+            str((leg or {}).get("kickoff_wat") or ""),
+            str((leg or {}).get("eventId") or ""),
+            str((leg or {}).get("market") or ""),
+            str((leg or {}).get("specifier") or ""),
+            str((leg or {}).get("outcome") or ""))
+
+
+def rank_by_slip_score(legs, category="top_3_slip_score",
+                       booking_time=None, ranking_time=None):
+    """Eligible scored legs, best first. Null scores never rank.
+    Stamps slip_score, parts and version on each kept leg."""
+    scored = []
+    for leg in legs or []:
+        result = compute_slip_score(
+            leg, category, booking_time, ranking_time)
+        if result is None:
+            continue
+        leg["slip_score"] = result["score"]
+        leg["slip_score_parts"] = result["parts"]
+        leg["slip_score_version"] = result["version"]
+        scored.append((slip_score_sort_key(leg, result), leg))
+    scored.sort(key=lambda item: item[0])
+    return [leg for _key, leg in scored]
 
 
 # --------------------------------------------------------------- Q17

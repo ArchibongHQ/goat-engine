@@ -311,7 +311,7 @@ VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
                    "calibrated_p", "story_conviction", "confidence",
-                   "ev")
+                   "ev", "slip_score")
 # Audit section 5 (18 Dec 2026): generic per-category leg filters,
 # named in build.filters. Unknown keys fail config validation, so a
 # typo can never silently widen a pool. See _leg_filters_ok.
@@ -1462,7 +1462,19 @@ def _rank_edge(legs):
                                         x["kickoff_wat"]))
 
 
-RANKERS = {"combined_score": _rank_combined, "edge": _rank_edge}
+def _rank_slip_score(legs):
+    """Rank by Slip Score v1.0 (40P 25E 15D 10F 10S, weights
+    provisional pending Peter approval). Ranking only inside
+    eligibility: ineligible or missing-input legs score null
+    and never rank, so they cannot fill a Slip Score slip.
+    The one formula lives in slip_contract.compute_slip_score."""
+    if _contract is None:
+        return []
+    return _contract.rank_by_slip_score(list(legs or []))
+
+
+RANKERS = {"combined_score": _rank_combined, "edge": _rank_edge,
+           "slip_score": _rank_slip_score}
 
 
 def _rank_edge_winsorized(legs):
@@ -5052,8 +5064,8 @@ def apply_exact_duplicate_dedup(built):
                        # P1-P7 accuracy family: nested by design,
                        # each shape books under its own category
                        # with the identity noted (19 Dec 2026).
-                       "single_pick", "double_pick", "top_3_by_slip_score",
-                       "top_5_by_slip_score", "top_8_by_slip_score",
+                       "single_pick", "top_3_slip_score",
+                       "top_5_slip_score", "top_8_slip_score",
                        "non_under_three", "singles_basket"}
     seen = {}
     dups = []
@@ -5624,22 +5636,23 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 # Overlap cap priority (17 Dec 2026): smallest slips keep their
 # legs first, big band slips absorb the removals and ship short.
-OVERLAP_PRIORITY = ("three_odds", "banker_treble", "verified_three", "steady_2",
-                    "value_picks", "steady_5", "goal_rush",
-                    "corners_10", "halves_10", "clean_sheet",
-                    "bold_10", "bold_20", "plus_line_away_five",
-                    "ev_plus_six", "long_50", "long_100", "xg_10",
-                    "nonsenior")
+OVERLAP_PRIORITY = ("three_odds", "single_pick", "banker_treble",
+                    "verified_three", "steady_2", "top_3_slip_score",
+                    "non_under_three", "value_picks", "steady_5",
+                    "top_5_slip_score", "goal_rush",
+                    "top_8_slip_score", "corners_10", "halves_10",
+                    "clean_sheet", "bold_10", "bold_20",
+                    "plus_line_away_five", "ev_plus_six", "long_50",
+                    "long_100", "xg_10", "nonsenior")
 # Audit section 5: the three new slips sit after the existing
 # small and Bold slips in overlap priority, so adding them cannot
 # strip an existing slip; the Long bands absorb removals last.
 OVERLAP_EXEMPT = frozenset({
     "lottery_ticket", "overnight",
-    # P1-P7 nested accuracy family: the top leg is inside the
-    # double inside the treble by design, so the overlap cap
-    # cannot judge it. Appearances still list in exposure.
-    "single_pick", "double_pick", "top_3_by_slip_score", "top_5_by_slip_score",
-    "top_8_by_slip_score", "non_under_three", "singles_basket"})
+    # Singles Basket is a labelled set of separate codes, not
+    # one slip, so the overlap cap cannot judge it. The other
+    # short slips sit in OVERLAP_PRIORITY above.
+    "singles_basket"})
 
 
 def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):

@@ -36,6 +36,7 @@ def leg(i, conf=80.0, odds=1.50, market="Over/Under", outcome="Over 2.5",
         "implied_prob": conf - 8.0, "value_edge": 5.0,
         "combined_score": 60.0 + conf / 10.0,
         "thin_data": False, "early_pass_done": False,
+        "data_tier": "Standard", "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
         "story_disagrees": False,
         "score_breakdown": {"edge": 55.0, "confidence": conf,
@@ -66,7 +67,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert abs(m["combined_odds"] - 3.0) < 1e-9
         assert abs(m["implied_probability"] - 1.0 / 3.0) < 1e-9
         assert abs(m["ev"] - (0.56 * 3.0 - 1.0)) < 1e-9
-        line = sc.metrics_line("top_3_by_slip_score", legs, m)
+        line = sc.metrics_line("top_3_slip_score", legs, m)
         for token in ("joint hit probability", "1-in-", "implied",
                       "EV"):
             assert token in line, line
@@ -120,7 +121,7 @@ class TestDs19SlipContract(unittest.TestCase):
                             ([leg(2), leg(2)], "duplicate"),
                             (pool(14) * 4, "50")):
             try:
-                sc.assert_slip_contract("top_3_by_slip_score", legs)
+                sc.assert_slip_contract("top_3_slip_score", legs)
             except sc.SlipContractError as exc:
                 assert token in str(exc).lower(), str(exc)
             else:
@@ -138,7 +139,7 @@ class TestDs19SlipContract(unittest.TestCase):
         good = pool(4)
         bad = leg(9, outcome="Under 2.5", conf=99.0)
         kept, exclusions = sc.enforce_slip_contract(
-            "top_3_by_slip_score", [bad] + good[:2], pool=good, requested=3,
+            "top_3_slip_score", [bad] + good[:2], pool=good, requested=3,
             booking_time=BOOKING)
         assert [l["eventId"] for l in kept] == [l["eventId"]
                                                 for l in good[:2]]
@@ -156,7 +157,7 @@ class TestDs19SlipContract(unittest.TestCase):
         clean = pool(2)
         below_floor = leg(8, conf=95.0, lb_ev=-0.30)
         kept, exclusions = sc.enforce_slip_contract(
-            "top_3_by_slip_score", clean + [below_floor], pool=clean, requested=3,
+            "top_3_slip_score", clean + [below_floor], pool=clean, requested=3,
             booking_time=BOOKING)
         assert len(kept) == 2  # ships short, never padded
         assert exclusions[0]["reason"].startswith("gate_failed")
@@ -179,7 +180,7 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_slip_that_cannot_meet_label_does_not_ship_under_it(self):
         # Top 3 with only two qualifying legs renames to achieved count.
         name, note = sc.honest_display_name(
-            "top_3_by_slip_score", "Top 3 by Slip Score", pool(2), requested=3)
+            "top_3_slip_score", "Top 3 by Slip Score", pool(2), requested=3)
         assert name != "Top 3 by Slip Score"
         assert "2" in name
         assert note
@@ -191,22 +192,20 @@ class TestDs19SlipContract(unittest.TestCase):
         built = sc.build_short_slips(pool(14), booking_time=BOOKING)
         shapes = {name: len(info["legs"]) for name, info in built.items()}
         assert shapes["single_pick"] == 1          # P1
-        assert shapes["double_pick"] == 2          # P2
-        assert shapes["top_3_by_slip_score"] == 3                # P3
-        assert shapes["top_5_by_slip_score"] == 5          # P4
-        assert shapes["top_8_by_slip_score"] == 8        # P5
+        assert shapes["top_3_slip_score"] == 3                # P3
+        assert shapes["top_5_slip_score"] == 5          # P4
+        assert shapes["top_8_slip_score"] == 8        # P5
         assert shapes["non_under_three"] == 3     # P6
         # P7: ten separate 1-leg codes, not one 10-leg slip.
         basket = built["singles_basket"]
         assert len(basket["singles"]) == 10
         assert all(len(s["legs"]) == 1 for s in basket["singles"])
         # P5 is step-up only, never default.
-        assert built["top_8_by_slip_score"]["step_up_only"] is True
-        assert built["top_8_by_slip_score"]["default"] is False
+        assert built["top_8_slip_score"]["step_up_only"] is True
+        assert built["top_8_slip_score"]["default"] is False
         # Nested accuracy family: P1 leg is inside P2 inside P3.
         ids = lambda info: [l["eventId"] for l in info["legs"]]  # noqa: E731
-        assert ids(built["single_pick"])[0] in ids(built["double_pick"])
-        assert set(ids(built["double_pick"])) <= set(ids(built["top_3_by_slip_score"]))
+        assert ids(built["single_pick"])[0] in ids(built["top_3_slip_score"])
         # Every P slip prints joint probability and 1-in-N.
         for name, info in built.items():
             if name == "singles_basket":
@@ -255,8 +254,8 @@ class TestDs19SlipContract(unittest.TestCase):
         thin_pool = pool(2) + [leg(9, conf=99.0, thin_data=True),
                                leg(10, conf=98.0, lb_ev=-0.40)]
         built = sc.build_short_slips(thin_pool, booking_time=BOOKING)
-        assert len(built["top_5_by_slip_score"]["legs"]) == 2
-        assert built["top_5_by_slip_score"]["display_name"] != "Top 5 by Slip Score"
+        assert len(built["top_5_slip_score"]["legs"]) == 2
+        assert built["top_5_slip_score"]["display_name"] != "Top 5 by Slip Score"
         assert len(built["singles_basket"]["singles"]) == 2
 
 
@@ -265,7 +264,7 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_reprice_at_binding_recomputes_ev_and_joint(self):
         legs = [leg(0, conf=80.0, odds=1.50), leg(1, conf=70.0, odds=2.00)]
         bound = {legs[0]["eventId"]: 1.40, legs[1]["eventId"]: 2.10}
-        out = sc.reprice_slip("double_pick", legs, bound,
+        out = sc.reprice_slip("steady_2", legs, bound,
                               booking_time=BOOKING)
         assert out["dropped"] == []
         m = out["metrics"]
@@ -316,7 +315,7 @@ class TestDs19SlipContract(unittest.TestCase):
         legs = pool(3)
         manifest = sc.booking_manifest(
             date="2026-12-19", booker="fixture",
-            slips=[{"category": "top_3_by_slip_score", "code": "ABC123",
+            slips=[{"category": "top_3_slip_score", "code": "ABC123",
                     "legs": legs, "bound_odds": {
                         l["eventId"]: 1.45 for l in legs},
                     "dropped": [{"eventId": "sr:match:9",
@@ -380,6 +379,33 @@ class TestDs19SlipContract(unittest.TestCase):
                     booking_time=BOOKING)
                 assert kept == [], (cat, token)
                 assert token in exclusions[0]["reason"], exclusions
+
+    def test_slip_score_worked_example(self):
+        # SLIP-SCORE.md acceptance: B 78.27, A 71.88, C 71.32.
+        def scored(conf, odds, tier, age, pivoted=False):
+            one = leg(0, conf=conf, odds=odds, data_tier=tier,
+                      odds_age_hours=age, pivoted=pivoted,
+                      implied_prob=conf - 8.0)
+            return sc.compute_slip_score(one, booking_time=BOOKING)
+        a = scored(84.0, 1.14, "Standard", 3.5)
+        b = scored(72.0, 1.48, "Full", 0.5)
+        c = scored(78.0, 1.25, "Full", 1.0, pivoted=True)
+        assert abs(b["score"] - 78.27) < 0.01, b
+        assert abs(a["score"] - 71.88) < 0.01, a
+        assert abs(c["score"] - 71.32) < 0.01, c
+        assert b["version"] == "slip_score_v1.0"
+        assert b["weights_provisional_pending_approval"] is True
+
+    def test_slip_score_null_for_ineligible_and_missing(self):
+        thin = leg(0, thin_data=True)
+        assert sc.compute_slip_score(thin, booking_time=BOOKING) is None
+        missing = leg(1)
+        del missing["data_tier"]
+        assert sc.compute_slip_score(missing,
+                                     booking_time=BOOKING) is None
+        ranked = sc.rank_by_slip_score([thin, leg(2)],
+                                       booking_time=BOOKING)
+        assert [l["eventId"] for l in ranked] == [leg(2)["eventId"]]
 
 
 if __name__ == "__main__":
