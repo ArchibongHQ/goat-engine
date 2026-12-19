@@ -10,6 +10,7 @@ import { createApp } from '../server.mjs';
 import { bestPriceTable } from '../best-price.mjs';
 import { personalRecords } from '../subscriber-ledger.mjs';
 import { policyFor } from '../rate-limit.mjs';
+import { readFileSync } from 'node:fs';
 
 let server, base;
 before(async () => {
@@ -108,16 +109,22 @@ test('BG-03: prices outside bundle or conversion data are refused', () => {
   assert.equal(bestPriceTable({ legs: [] }, NOW).reason, 'legs_required');
 });
 
-test('BG-03 route: table over HTTP, unknown fields refused', async () => {
+test('BG-03 route: signed in only, table over HTTP, unknown fields refused', async () => {
   const at = new Date().toISOString();
-  const r = await call('/api/slip/best-price', { method: 'POST', body: {
+  const token = await register();
+  const anon = await call('/api/slip/best-price', { method: 'POST', body: {
+    legs: [{ game: 'A v B', market: 'Result', selection: 'A', prices: [
+      { bookmaker: 'Book A', odds: 2, source: 'bundle', capturedAt: at },
+    ] }] } });
+  assert.equal(anon.status, 401, JSON.stringify(anon.body));
+  const r = await call('/api/slip/best-price', { method: 'POST', token, body: {
     legs: [{ game: 'A v B', market: 'Result', selection: 'A', prices: [
       { bookmaker: 'Book A', odds: 2, source: 'bundle', capturedAt: at },
       { bookmaker: 'Book B', odds: 2.5, source: 'conversion', capturedAt: at },
     ] }] } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.rows[0].bestBookmakers, ['Book B']);
-  const extra = await call('/api/slip/best-price', { method: 'POST',
+  const extra = await call('/api/slip/best-price', { method: 'POST', token,
     body: { legs: [], invented: true } });
   assert.equal(extra.status, 422);
   assert.equal(policyFor('POST', '/api/slip/best-price').name, 'guest');
@@ -191,4 +198,74 @@ test('BG-04 route: own records only, auth gated, market stored', async () => {
     body: { code: 'REC-TWO', bookmaker: 'Book A', stakeNaira: 100,
       combinedOdds: 2, closingOdds: 1 } });
   assert.equal(bad.status, 422);
+});
+
+test('BG-03/BG-04 surface: dashboard cards call both routes, signed in', () => {
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(page, /Best price before booking/);
+  assert.match(page, /data-action="bestPriceTool"/);
+  assert.match(page, /stale/i);
+  assert.match(page, /My personal records/);
+  assert.match(page, /data-action="personalRecordsTool"/);
+  assert.match(page, /self-reported/i);
+  assert.match(js, /async function bestPriceTool/);
+  assert.match(js, /api\('\/api\/slip\/best-price',\{method:'POST',headers:authHeaders\(\)/);
+  assert.match(js, /async function personalRecordsTool/);
+  assert.match(js, /api\('\/api\/dashboard\/personal-records'/);
+  assert.match(js, /bestPriceTool,personalRecordsTool|personalRecordsTool,bestPriceTool/);
+  // Rendered detail carries source, capture time and stale state,
+  // and records render the self-reported label. Text only, so a
+  // supplied bookmaker name cannot inject markup.
+  assert.match(js, /capturedAt/);
+  assert.match(js, /Self-reported/);
+  assert.doesNotMatch(js, /bestPriceOut'\)\.innerHTML|recordsOut'\)\.innerHTML/);
+});
+
+test('BG-03 route: stale, source and time shown, no source refused, users isolated', async () => {
+  const tokenA = await register();
+  const tokenB = await register();
+  const staleAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const freshAt = new Date().toISOString();
+  const a = await call('/api/slip/best-price', { method: 'POST', token: tokenA,
+    body: { sourceBookmaker: 'Book A', legs: [
+      { game: 'A v B', market: 'Result', selection: 'A', prices: [
+        { bookmaker: 'Book A', odds: 2, source: 'bundle', capturedAt: freshAt },
+        { bookmaker: 'Book B', odds: 2.5, source: 'conversion', capturedAt: staleAt },
+      ] }] } });
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  assert.deepEqual(a.body.rows[0].bestBookmakers, ['Book B']);
+  assert.equal(a.body.rows[0].breakEvenMovePp, 10);
+  const stale = a.body.rows[0].prices.find((p) => p.bookmaker === 'Book B');
+  assert.equal(stale.stale, true);
+  assert.equal(stale.source, 'conversion');
+  assert.equal(stale.capturedAt, staleAt);
+  const noSource = await call('/api/slip/best-price', { method: 'POST',
+    token: tokenA, body: { legs: [
+      { game: 'A v B', market: 'Result', selection: 'A', prices: [
+        { bookmaker: 'Book A', odds: 2, capturedAt: freshAt },
+      ] }] } });
+  assert.equal(noSource.status, 422);
+  const noTime = await call('/api/slip/best-price', { method: 'POST',
+    token: tokenA, body: { legs: [
+      { game: 'A v B', market: 'Result', selection: 'A', prices: [
+        { bookmaker: 'Book A', odds: 2, source: 'bundle' },
+      ] }] } });
+  assert.equal(noTime.status, 422);
+  const b = await call('/api/slip/best-price', { method: 'POST', token: tokenB,
+    body: { legs: [
+      { game: 'C v D', market: 'Result', selection: 'C', prices: [
+        { bookmaker: 'Book Z', odds: 1.9, source: 'bundle', capturedAt: freshAt },
+      ] }] } });
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+  assert.doesNotMatch(JSON.stringify(b.body), /Book B/);
+});
+
+test('BG-04 route: records labelled self-reported, empty state honest', async () => {
+  const token = await register();
+  const r = await call('/api/dashboard/personal-records', { token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.empty, true);
+  assert.match(r.body.note, /self-reported/i);
+  assert.match(r.body.lines.join('\n'), /no settled bets/i);
 });
