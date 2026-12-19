@@ -4376,15 +4376,15 @@ if(conf){var rb=document.createElement('button');rb.type='button';rb.className='
 rb.onclick=function(){var on=conf.classList.toggle('reveal-all');rb.setAttribute('aria-pressed',on);rb.textContent=on?'Spotlight workings':'Reveal all workings'};
 conf.querySelector('.wrap').appendChild(rb);
 conf.addEventListener('pointermove',function(e){var r=conf.getBoundingClientRect();conf.style.setProperty('--sx',((e.clientX-r.left)/r.width*100)+'%');conf.style.setProperty('--sy',((e.clientY-r.top)/r.height*100)+'%')});
-var sk=document.createElement('div');sk.className='reel-skeleton';sk.setAttribute('aria-hidden','true');sk.innerHTML='<i></i>';conf.setAttribute('aria-busy','true');conf.querySelector('.wrap').appendChild(sk);
+var sk=document.createElement('div');sk.className='reel-skeleton';sk.setAttribute('aria-hidden','true');sk.appendChild(document.createElement('i'));conf.setAttribute('aria-busy','true');conf.querySelector('.wrap').appendChild(sk);
 setTimeout(function(){sk.remove();conf.removeAttribute('aria-busy')},1600);}
 /* Split flap Code Hub heading only */
 var hub=document.getElementById('hubTitle');
-if(hub&&!reduced){hub.setAttribute('aria-label','Code Hub');var word='CODE HUB';hub.innerHTML=word.split('').map(function(c){return c===' '?' ':'<span class="flap-char" aria-hidden="true">'+c+'</span>'}).join('');
+if(hub&&!reduced){hub.setAttribute('aria-label','Code Hub');var word='CODE HUB';hub.textContent='';word.split('').forEach(function(c){if(c===' '){hub.appendChild(document.createTextNode(' '));return}var sp=document.createElement('span');sp.className='flap-char';sp.setAttribute('aria-hidden','true');sp.textContent=c;hub.appendChild(sp)});
 new IntersectionObserver(function(es,o){es.forEach(function(en){if(!en.isIntersecting||paused())return;o.disconnect();hub.querySelectorAll('.flap-char').forEach(function(el,i){setTimeout(function(){var n=0;var t=setInterval(function(){el.textContent='ABCDEFGHJKLMNPRSTUVXYZ0123456789'[Math.floor(Math.random()*34)];el.classList.add('flipping');if(++n>5){clearInterval(t);el.textContent=word.replace(/ /g,'')[i];el.classList.remove('flipping')}},70)},i*90)})})}).observe(hub);}
 /* Skeleton Code Hub feed */
 var feed=document.getElementById('hubFeed');
-if(feed&&!feed.children.length){feed.setAttribute('aria-busy','true');feed.innerHTML='<div class="reel-skeleton" aria-hidden="true"><i></i><i></i><i></i></div><p role="status">Loading today codes.</p>';
+if(feed&&!feed.children.length){feed.setAttribute('aria-busy','true');var fsk=document.createElement('div');fsk.className='reel-skeleton';fsk.setAttribute('aria-hidden','true');for(var fi=0;fi<3;fi++)fsk.appendChild(document.createElement('i'));var fst=document.createElement('p');fst.setAttribute('role','status');fst.textContent='Loading today codes.';feed.appendChild(fsk);feed.appendChild(fst);
 new MutationObserver(function(m,o){if(feed.querySelector('.reel-skeleton')&&feed.children.length>1){o.disconnect();feed.removeAttribute('aria-busy')}}).observe(feed,{childList:true});
 setTimeout(function(){var s=feed.querySelector('.reel-skeleton');if(s){s.remove();feed.removeAttribute('aria-busy')}},6000);}
 /* Button progress trial, real navigation to trial band */
