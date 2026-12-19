@@ -27,12 +27,17 @@ export function unpinnedActions(text) {
 }
 
 export function prBodyProblems(body) {
-  const section = (body || '').split(/## Definition of Done/i)[1];
-  if (!section) return ['missing Definition of Done section'];
-  const boxes = [...section.matchAll(/- \[([ xX])\]/g)];
-  if (!boxes.length) return ['Definition of Done has no checkboxes'];
-  const unticked = boxes.filter((b) => b[1] === ' ').length;
-  return unticked ? [`${unticked} Definition of Done box(es) unticked`] : [];
+  const problems = [];
+  for (const name of ['Definition of Ready', 'Definition of Done']) {
+    const rest = (body || '').split(new RegExp(`## ${name}`, 'i'))[1];
+    if (!rest) { problems.push(`missing ${name} section`); continue; }
+    const section = rest.split(/\n## /)[0];
+    const boxes = [...section.matchAll(/- \[([ xX])\]/g)];
+    if (!boxes.length) { problems.push(`${name} has no checkboxes`); continue; }
+    const unticked = boxes.filter((b) => b[1] === ' ').length; // rule-map: D36 effect=gate
+    if (unticked) problems.push(`${unticked} ${name} box(es) unticked`);
+  }
+  return problems;
 }
 
 export function baselineProblems(b) {
@@ -84,7 +89,7 @@ function main(gate) {
   } else if (gate === 'q100') {
     const problems = prBodyProblems(process.env.PR_BODY || '');
     if (problems.length) fail('Q100', problems);
-    console.log('Q100 ok: every Definition of Done box in the pull request body is ticked. Merge blocking needs this check required in branch protection, which this private free-plan repo cannot enable.');
+    console.log('Q100 ok: every Definition of Ready and Definition of Done box in the pull request body is ticked. Merge blocking needs this check required in branch protection, which this private free-plan repo cannot enable.');
   } else if (gate === 'q104') {
     const baseline = JSON.parse(readFileSync(join(root, 'files/tests/baseline.json'), 'utf8'));
     const problems = baselineProblems(baseline);

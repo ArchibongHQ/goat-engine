@@ -21,8 +21,13 @@ proof beside the hosted shards.
    the QA-015 skip register truth check
    (`files/skip_register_truth.py --root .`, step name
    `skip-register-truth`, fails closed on any register violation),
+   the ci-gates checks (CODEOWNERS, webhook replay, pinned actions,
+   Ready and Done boxes, baseline shape), the security and boundary
+   scan with an SBOM in the gate log folder, the baseline gate pair,
    the QA gate tests, and the app test, liveproof, lint and
-   typecheck suites. One gate runs at a time on the box.
+   typecheck suites. Pass the exact pull request body as PR_BODY,
+   because the Ready and Done check reads it and fails closed
+   without it. One gate runs at a time on the box.
 3. Proof lands in `.qa/local-gate-proof-<short-sha>.json`, bound to
    the full head commit, with every step named pass or fail.
 4. Paste that proof into the pull request. Merge only on status
