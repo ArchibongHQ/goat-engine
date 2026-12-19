@@ -417,6 +417,16 @@ def _synthetic_run(tmp, with_missing_code=False):
          "odds": None, "confidence": None, "combined_score": 0},
     ], "strongest_5": ["sr:match:1", "sr:match:2", "sr:match:3",
                         "sr:match:4", "sr:match:5"]}
+    # Slice AZ: Strongest 5 needs positive gate proof at build time,
+    # so the synthetic selections carry the stamp, a future kickoff
+    # and a fresh odds stamp (the Under pick included: rule 17, not
+    # the gate, is what must keep it out).
+    for v in verdicts["verdicts"]:
+        if v["verdict"] == "SELECTION":
+            v.update({"slip_eligible": True, "lb_ev": -0.05,
+                      "kickoff_wat": "2026-12-02T20:00:00+01:00",
+                      "odds_retrieved_at":
+                          "2026-12-02T05:30:00+00:00"})
     for name, data in (("codes.json", codes), ("slips.json", slips),
                        ("verdicts.json", verdicts)):
         with open(os.path.join(run, name), "w", encoding="utf-8") as f:
@@ -428,12 +438,13 @@ class TestCodesMessageBuilder(unittest.TestCase):
     def test_builds_one_message_and_filters_the_under_pick(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = _synthetic_run(tmp)
-            out = os.path.join(tmp, "msg.txt")
-            self.assertEqual(bcm.main(["--run-dir", run, "--out", out]), 0)
-            with open(out, encoding="utf-8") as f:
-                text = f.read()
+            rbcm = _repo_bcm()
+            from datetime import datetime, timezone
+            text = rbcm.build(
+                run, "2026-12-02",
+                now=datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc))
             # One sendMessage: within the 4,096 UTF-16-unit limit.
-            self.assertLessEqual(bcm.utf16_len(text), 4096)
+            self.assertLessEqual(rbcm.utf16_len(text), 4096)
             # The file's strongest_5 ranking put the Under 1.5 leg first
             # (combined_score 99) — it must NOT appear in the Strongest 5.
             strongest = text.split("Strongest 5")[1].split(

@@ -14,6 +14,9 @@ file first, but no script did it — the 1 Dec measurement was a one-off
 Rules, all deliberate:
   * Plain text, no parse mode. No markup, so nothing counts toward the
     4,096 UTF-16-unit limit except the visible text.
+  * Strongest 5 draws from the headline pool only: positive gate
+    proof (board_presentation.gate_pass at build time, so started
+    and stale-odds picks are out), same pool as the report.
   * NEVER an Under-direction selection in the Strongest 5 (plan rule 17).
     The run folder's own strongest_5 list is the ranking, but any
     Under-direction leg in it is filtered out and refilled from the
@@ -44,10 +47,11 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import board_presentation
 import booking_links
 import tomorrow_close
 
@@ -191,45 +195,75 @@ def _is_thin(v):
     return False
 
 
-def headline_pool(verdicts):
-    """Selections fit to headline: slip-eligible, non-thin, audit not
-    NOT_SUPPORTED, never Under-direction. A3 closeout 18 Dec 2026:
-    the fallback ranking must draw from this pool only, so a thin or
-    NOT_SUPPORTED pick can never headline unlabelled."""
+def headline_pool(verdicts, now=None):
+    """Selections fit to headline: positive gate proof only, the
+    same board_presentation.gate_pass that labels a card
+    Slip-eligible in the report, and never Under-direction
+    (rule 17). Slice AZ parity with build_report.headline_pool:
+    a watchlist pick, stamped or not, never headlines Strongest 5
+    here while the report excludes it. With now given, started,
+    inside-buffer and stale-odds picks drop out in gate_pass."""
     return [v for v in verdicts or []
-            if isinstance(v, dict) and v.get("verdict") == "SELECTION"
-            and v.get("slip_eligible") is not False
-            and not _is_thin(v)
-            and not _audit_not_supported(v)
+            if isinstance(v, dict)
+            and board_presentation.gate_pass(v, now)
             and not is_under_direction(v)]
 
 
-def headline_pool_line(verdicts):
+def _excluded_reason(v, now):
+    """One headline exclusion bucket per selection, in this order,
+    so the printed counts sum to every selection outside the pool
+    exactly once. Classification only: gate_pass decides the pool."""
+    if _is_thin(v):
+        return "thin"
+    if _audit_not_supported(v):
+        return "not_supported"
+    if v.get("slip_eligible") is False:
+        return "slip_ineligible"
+    if is_under_direction(v):
+        return "under"
+    if now is not None and (
+            not board_presentation.bookable(v, now)
+            or (board_presentation.leg_odds_age(v, now)["over_4h"]
+                and not v.get("repriced_at_booking"))):
+        return "not_bookable_or_stale"
+    return "watchlist"
+
+
+def headline_pool_line(verdicts, now=None):
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
-    pool = headline_pool(sels)
+    pool = headline_pool(sels, now)
+    pool_ids = {id(v) for v in pool}
+    excluded = {"thin": 0, "not_supported": 0, "slip_ineligible": 0,
+                "under": 0, "not_bookable_or_stale": 0,
+                "watchlist": 0}
+    for v in sels:
+        if id(v) not in pool_ids:
+            excluded[_excluded_reason(v, now)] += 1
     # Cap printed names: the full pool list pushed the codes message
     # past the 4096 UTF-16 send limit on real boards. Counts stay
     # exact and the report carries the full pool list.
     names = ", ".join("%s v %s" % (v.get("home", "?"),
                                    v.get("away", "?")) for v in pool[:3])
     if len(pool) > 3:
-        names += ", and %d more" % (len(pool) - 5)
-    return ("headline pool: %d of %d selections; excluded %d thin, "
-            "%d audit NOT_SUPPORTED, %d slip-ineligible. Pool: %s"
-            % (len(pool), len(sels),
-               sum(1 for v in sels if _is_thin(v)),
-               sum(1 for v in sels if _audit_not_supported(v)),
-               sum(1 for v in sels if v.get("slip_eligible") is False),
-               names or "none"))
+        names += ", and %d more" % (len(pool) - 3)
+    return ("headline pool: %d of %d selections (positive gate "
+            "proof only); excluded %d thin, %d audit NOT_SUPPORTED, "
+            "%d slip-ineligible, %d Under-direction, %d not bookable "
+            "at build or stale odds, %d watchlist with no positive "
+            "gate proof. Pool: %s"
+            % (len(pool), len(sels), excluded["thin"],
+               excluded["not_supported"], excluded["slip_ineligible"],
+               excluded["under"], excluded["not_bookable_or_stale"],
+               excluded["watchlist"], names or "none"))
 
 
-def strongest_five(verdicts_data, verdicts):
+def strongest_five(verdicts_data, verdicts, now=None):
     """Strongest 5 from the headline pool only. The run folder's own
     list is honoured in order where its picks are pool members; any
     other slot refills by combined_score from the pool. Pool lists
     absent never widens the ranking to every selection."""
-    pool = headline_pool(verdicts)
+    pool = headline_pool(verdicts, now)
     by_id = {v.get("eventId"): v for v in pool}
     ranked = sorted(pool, key=lambda v: (
         v.get("combined_score") if isinstance(
@@ -277,7 +311,11 @@ def _revised(old_code_specs, date_label, new_codes):
     return revised_board.revised_note(date_label, pairs)
 
 
-def build(run_dir, date, old_code_specs=None):
+def build(run_dir, date, old_code_specs=None, now=None):
+    # Build time judges started and stale odds, as in build_report:
+    # a message built now never headlines a pick that has kicked
+    # off or whose odds are over 4h old without a live reprice.
+    build_time = now if now is not None else datetime.now(timezone.utc)
     codes_path = os.path.join(run_dir, "codes.json")
     slips_path = os.path.join(run_dir, "slips.json")
     verdicts_path = os.path.join(run_dir, "verdicts.json")
@@ -379,8 +417,8 @@ def build(run_dir, date, old_code_specs=None):
                  % (len(selections), len(no_bets), len(verdicts)))
     lines.append("")
     lines.append("Strongest 5")
-    lines.append(headline_pool_line(verdicts))
-    top5 = strongest_five(verdicts_data, verdicts)
+    lines.append(headline_pool_line(verdicts, build_time))
+    top5 = strongest_five(verdicts_data, verdicts, build_time)
     if not top5:
         lines.append("(none qualifying under the current rules)")
     for i, v in enumerate(top5, 1):
