@@ -76,6 +76,7 @@ def _summary_fallback_picks(summary):
 
 def build(runs_dir):
     days, wins, losses, conf_sum, conf_n = [], 0, 0, 0.0, 0
+    per_day = []
     shipped_days = 0
     fallback_days = 0
     picks_by_day = {}
@@ -96,14 +97,20 @@ def build(runs_dir):
             # and CLV alike (B50).
             head = _clv.headline_picks(picks)
             picks_by_day[day] = head
+            day_wins = day_losses = day_pushes = 0
             for pick in head:
                 grade = pick.get("grade")
                 outcome = (grade.get("outcome")
                            if isinstance(grade, dict) else None)
                 if outcome == "W":
                     wins += 1
+                    day_wins += 1
                 elif outcome == "L":
                     losses += 1
+                    day_losses += 1
+                elif outcome == "P":
+                    day_pushes += 1
+                    continue
                 else:
                     continue
                 conf = pick.get("confidence")
@@ -118,11 +125,26 @@ def build(runs_dir):
                     (p.get("grade") or {}).get("outcome") in SETTLED
                     for p in head):
                 shipped_days += 1
+            # Counts only, same headline population as the aggregate,
+            # so the dated chart can draw a daily line without any
+            # rate printing below the publishing bars.
+            per_day.append({
+                "date": day, "wins": day_wins, "losses": day_losses,
+                "pushes": day_pushes,
+                "decisive_picks": day_wins + day_losses,
+                "headline_picks": len(head), "summary_fallback": False})
         else:
             fallback_days += 1
             wins += o.get("n_win", 0)
             losses += o.get("n_loss", 0)
             picks_by_day[day] = _summary_fallback_picks(s)
+            per_day.append({
+                "date": day, "wins": o.get("n_win", 0),
+                "losses": o.get("n_loss", 0),
+                "pushes": o.get("n_push", 0),
+                "decisive_picks": o.get("n_win", 0) + o.get("n_loss", 0),
+                "headline_picks": len(picks_by_day[day]),
+                "summary_fallback": True})
     decisive = wins + losses
     all_picks = [p for day in days for p in picks_by_day.get(day, [])]
     record = _clv.clv_record(all_picks, prefiltered=True)
@@ -206,6 +228,7 @@ def build(runs_dir):
                           if sportybet["coverage_pct"] is not None
                           else "not published"),
         },
+        "per_day": per_day,
         "per_bin_min_resolved": None,
         "hit_rate_ci": None,
     }
