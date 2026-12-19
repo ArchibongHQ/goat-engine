@@ -16,14 +16,21 @@ arms, then one published score.
 
 The story maths was already in `files/story_selector.py`, a port of
 the Oracle stats-v1 engine at HEAD 184ce80d with GOAT rules merged.
-It stays as the internal maths library. It is not deleted in this
-slice. Exact blocker: live cron bodies still call
-`story_selector.py` directly and the verifier and merge still
-consume `story_verdicts.json` by that name, and no replay proof on
-a delivered day folder has run yet under the load queue. Deleting
-it now would break the live path it still serves. The legacy
-verdict is likewise kept unreachable from the one-engine record:
-the stamp publishes one score only, with no legacy verdict field.
+It stays as the internal maths library. Cron rewiring landed
+19 Dec 2026: the 22:00 early pass, 12:00 midday refresh and 01:00
+pipeline cron bodies, the regen driver and the Goal Verifier live
+pick now call `files/one_engine.py` with the same schedule, inputs,
+outputs and failure behaviour. Running `story_selector.py` directly
+refuses with exit 2 and names the one-engine CLI, so a stale cron
+body fails loudly instead of silently. `story_verdicts.json` keeps
+its name because verifier, merge, checklist and report consumers
+read it by that name, but each record is now the one-engine record:
+handoff fields at top level, one_engine stamp, both blend arms, one
+published score, and no legacy story_verdict field. The module
+itself is not deleted. Exact blocker: the targeted tests and the
+replay proof on a delivered day folder have not run yet under load
+control (one minute load above 8 at build time), and deletion is
+only allowed after both pass clean.
 
 ## Blend arms
 
@@ -103,8 +110,8 @@ this doc does not invent a percentage no run produced.
 
 - Replay on an existing day folder, read only, to show story and
   selection coherence end to end. Queued under load control.
-- Cron bodies rewired from the standalone selector to the
-  one-engine entry, then the standalone path and legacy verdict
-  deleted in a follow-up after replay proof passes clean.
+- Targeted tests, then replay, then delete the internal maths
+  module in a follow-up only if both pass clean. Queued commands
+  are named in the slice report.
 - Fitted blend weight once 300 or more scored rows with both arms
   logged are available.
