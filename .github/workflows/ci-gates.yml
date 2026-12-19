@@ -1,4 +1,4 @@
-# U5 CI gates: Q57 Q58 Q71 Q97 Q100 Q104.
+# U5 CI gates: Q57 Q58 Q71 Q89 Q97 Q100 Q104.
 # One cheap job on pull requests. No install step and no LFS fetch,
 # so a hosted run costs seconds, not a full suite. The full suites
 # stay manual-only in ci.yml, app-ci.yml and qa.yml while hosted
@@ -57,5 +57,7 @@ jobs:
           echo 'baseline gate blocked the new failure as required'
           : > /tmp/clean.txt
           python3 files/tests/baseline_gate.py /tmp/clean.txt
-      - name: U5 gate tests
-        run: node --test app/tests/ci-gates-u5.test.mjs
+      - name: Q89 static accessibility gate, public pages and tokens
+        run: node scripts/a11y-gate.mjs
+      - name: U5 and Q89 gate tests
+        run: node --test app/tests/ci-gates-u5.test.mjs app/tests/q89-a11y-gate.test.mjs
