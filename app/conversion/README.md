@@ -96,3 +96,19 @@ What is here:
   on the real bookmaker in each direction the route allows.
 
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
+
+- `src/betpawa.js`, `src/sportradar-family.js`,
+  `src/betking-betway-transport.js` - Phase 1 live-capture adapters
+  (19 Dec 2026). betPawa load and create endpoints are proven logged
+  out (code 6H5TFRN created and reloaded exact 2 of 2; load code
+  153EKJD exact 20 of 20); the adapter resolves numeric selection
+  ids from exact market, specifier and outcome, refuses 1UP and 2UP
+  pending a mapping decision, and reload-verifies before handing
+  over a code. MSport, Football.com and Bangbet share one Sportradar
+  family adapter from public bundle endpoints; Bet9ja and BetKing
+  block this machine and throw capture-required. Betway load
+  transport and slip link template are captured from the public
+  bundle; one live load hit the booking-code limit, so exact reload
+  is still owed. Honest count: 0 new routes proven 20 of 20 both
+  directions yet. Browser captures logged out, no stake, are the
+  next proof step per book.
