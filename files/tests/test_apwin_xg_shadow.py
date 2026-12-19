@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """F-355 APWin xG shadow fetcher tests. No live calls."""
-import json, os, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import apwin_xg
 
@@ -152,3 +152,20 @@ class ShadowClock(unittest.TestCase):
         self.assertTrue(rep["senior_bar_met"])
         self.assertFalse(rep["promotion_ready"])
         self.assertTrue(rep["shadow"]); self.assertFalse(rep["affects_selections"])
+
+class CliEntrypoint(unittest.TestCase):
+    def test_cli_writes_shadow_clock(self):
+        with tempfile.TemporaryDirectory() as td:
+            json.dump([{"eventId": "sr:match:1", "home": "No Such Team",
+                        "away": "Other Missing Team", "league": "Test League"}],
+                      open(os.path.join(td, "fixtures.json"), "w"))
+            json.dump([], open(os.path.join(td, "apwin_slug_index.json"), "w"))
+            script = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), "apwin_xg.py")
+            p = subprocess.run([sys.executable, script, "--run-dir", td,
+                                "--date", "2026-12-19"],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            out = json.load(open(os.path.join(td, "apwin_xg_shadow.json")))
+            self.assertEqual(out["shadow_clock"]["clock_day"], 1)
+            self.assertFalse(out["affects_selections"])
