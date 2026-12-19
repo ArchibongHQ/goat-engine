@@ -75,6 +75,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/dashboard/bankroll/delete', 'user', 'Delete an own bankroll entry (CP-12)'],
   ['GET', '/api/dashboard/personal-records', 'user', 'Personal records from own settled history: profit, return on stakes, best and worst markets, closing line value, sample size, honest empty state (BG-04)'],
   ['POST', '/api/dashboard/strategy-builder', 'user', 'Build strategy slip, charged on research ledger'],
+  ['GET', '/api/dashboard/settings', 'user', 'Read settings'],
   ['POST', '/api/dashboard/settings', 'user', 'Update settings'],
   ['POST', '/api/dashboard/pause', 'user', 'Pause account'],
   ['POST', '/api/dashboard/self-exclude', 'user', 'Self-exclude, cannot be reversed early'],

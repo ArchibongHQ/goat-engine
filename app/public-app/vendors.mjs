@@ -152,6 +152,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
 
   return {
     outbox,
+    // True only when a database client was injected by the
+    // composition root. The settings route keys off this flag,
+    // never off mode strings or env names.
+    databaseConfigured: Boolean(database),
     status: () => vendorStatus(env),
     validation: () => validation,
 
