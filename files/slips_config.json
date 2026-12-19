@@ -844,12 +844,6 @@
    "overnight"
   ],
   "build_order": [
-   "single_pick",
-   "top_3_slip_score",
-   "top_5_slip_score",
-   "top_8_slip_score",
-   "non_under_three",
-   "singles_basket",
    "three_odds",
    "three_odds_enhanced",
    "banker_treble",
@@ -858,6 +852,12 @@
    "ev_plus_six",
    "plus_line_away_five",
    "steady_2",
+   "single_pick",
+   "top_3_slip_score",
+   "non_under_three",
+   "top_5_slip_score",
+   "top_8_slip_score",
+   "singles_basket",
    "steady_5",
    "goal_rush",
    "corners_10",
@@ -872,9 +872,9 @@
    "overnight",
    "lottery_ticket"
   ],
-  "build_order_note": "Short accuracy family P1-P7 builds first (19 Dec 2026), then small slips, strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; the nested short family and Lottery and carried Overnight are exempt and listed in fixture appearances.",
+  "build_order_note": "Existing trials keep legs first (PR #829 review ruling): small slips first (Banker Treble, Verified Three, Double Pick as steady_2), then the short accuracy family P1 and P3 to P7 smallest first, then strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances. OVERLAP_PRIORITY in slip_builder.py says the same order.",
   "combined_odds_cap": {
-   "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10); band slips, Lottery and shadow/early slips exempt; plus top_3_slip_score, top_5_slip_score, top_8_slip_score, single_pick, non_under_three (19 Dec 2026)",
+   "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10, top_3_slip_score, top_5_slip_score, top_8_slip_score); band slips, Lottery, shadow/early slips, single_pick, non_under_three and singles_basket exempt (19 Dec 2026)",
    "cap": 1000.0,
    "exempt": [
     "lottery_ticket",
@@ -892,6 +892,13 @@
    ],
    "note": "Peter approved 11 Dec 2026 (approve-all decision pack): Match/non-lottery slips capped ~1000 combined; Lottery fills toward 40 fence-passing legs and stays labelled; band slips keep their leading-digit bands. Dry-run Match was 119,382, not defensible. Margin compounds per leg (~9.5%/leg measured), so uncapped top-10 products are lottery tickets in all but name.",
    "rule": "drop lowest-ranked legs until combined odds <= cap; never drop below 1 leg; counted in slip notes"
+  },
+  "conventions": {
+   "kickoff_time": "naive kickoff_wat and booking times are WAT (Africa/Lagos, UTC+1); aware times keep their offset",
+   "manifest_hash": "booking manifest carries an unkeyed SHA-256 hash; it catches edits that left the old hash in place and is not tamper proof",
+   "p2_double_pick": "Double Pick reuses steady_2, display name only; no second category is built",
+   "probability": "confidence, c_hat and raw_prob are percent-or-fraction: above 1 is a percent, at or below 1 is a fraction",
+   "slip_id_scope": "slip_id is a within-day join key; join history on date plus slip_id"
   },
   "dashboard": {
    "note": "Dashboard table only (not a slip): the regen driver writes the four pool lists (strongest_5, top_3, best_value_5, top_10_singles) into the regen verdicts file after the verifier step, so this key resolves. If the key is absent, build_report.py falls back to the top 5 SELECTION verdicts by combined score (NE14 fail-safe).",
@@ -1101,7 +1108,7 @@
   },
   "overlap_cap": {
    "cap": 3,
-   "note": "Same fixture in at most 3 clean slips, alternative legs count toward the fixture (18 Dec 2026). Lottery, carried Overnight and Singles Basket (labelled set of separate codes) are exempt from the cap but listed in fixture_appearances. Short accuracy slips sit in the overlap build order after Banker Treble, Verified Three and Double Pick (steady_2), so existing trials keep legs first. Smallest slips keep legs first; larger slips ship short, never padded."
+   "note": "Same fixture in at most 3 clean slips, alternative legs count toward the fixture (18 Dec 2026). Lottery, carried Overnight and Singles Basket (labelled set of separate codes) are exempt from the cap but listed in fixture_appearances. Existing trials keep legs first: short accuracy slips sit after Banker Treble, Verified Three and Double Pick (steady_2) in build order and overlap priority, smallest first inside the family. Larger slips ship short, never padded."
   },
   "pools": {
    "best_value_5": {

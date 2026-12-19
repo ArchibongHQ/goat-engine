@@ -5636,9 +5636,14 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 # Overlap cap priority (17 Dec 2026): smallest slips keep their
 # legs first, big band slips absorb the removals and ship short.
-OVERLAP_PRIORITY = ("three_odds", "single_pick", "banker_treble",
-                    "verified_three", "steady_2", "top_3_slip_score",
-                    "non_under_three", "value_picks", "steady_5",
+# One ruling with config build_order and overlap note (PR #829
+# review): existing trials keep legs first. The short family sits
+# after Banker Treble, Verified Three and Double Pick (steady_2),
+# smallest first inside the family.
+OVERLAP_PRIORITY = ("three_odds", "banker_treble",
+                    "verified_three", "steady_2", "single_pick",
+                    "top_3_slip_score", "non_under_three",
+                    "value_picks", "steady_5",
                     "top_5_slip_score", "goal_rush",
                     "top_8_slip_score", "corners_10", "halves_10",
                     "clean_sheet", "bold_10", "bold_20",
@@ -5813,11 +5818,18 @@ def apply_slip_contract(built, cfg=None, eligible=None,
     The carried Overnight record is already booked, so its legs
     are stamped and labelled, never dropped here."""
     if _contract is None:
-        for info in (built or {}).values():
-            info.setdefault("notes", []).append(
-                "slip contract unavailable: Q11/Q12 final pass "
-                "could not run")
-        return built
+        # Fail closed, same as the bookers: a sync miss must
+        # withhold the board, never publish uncontracted slips.
+        raise RuntimeError(
+            "slip_contract module absent, Q11/Q12 final pass "
+            "cannot run; sync modules first, board withheld")
+    # The contract short family builds on the live path too: its
+    # exclusions and per-single entries stamp the built slips.
+    short_built = {}
+    if verdicts and any(name in (built or {})
+                        for name in _contract.SHORT_SLIP_NAMES):
+        short_built = _contract.build_short_slips(
+            verdicts, booking_time=_parse_time(regen_time), cfg=cfg)
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     booking_time = _parse_time(regen_time)
     for name, info in (built or {}).items():
@@ -5861,19 +5873,47 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                         "slip contract excluded every leg; ships "
                         "empty, never padded")
         info["exclusions"] = exclusions
+        if name in short_built:
+            info["contract_short_slip"] = {
+                "requested_legs":
+                    short_built[name]["requested_legs"],
+                "display_name": short_built[name]["display_name"],
+                "exclusions": short_built[name]["exclusions"]}
+        if legs and not carried:
+            # Hard assertion on the shipped composition. Short
+            # slips already renamed above; requested is judged
+            # in build_short_slips and the rename pass.
+            _contract.assert_slip_contract(
+                name, legs, booking_time=booking_time,
+                display_name=info.get("display_name"), cfg=cfg)
         metrics = _contract.slip_metrics(legs)
-        info["slip_metrics"] = metrics
         info["label_class"] = _contract.label_class(name, legs, cfg)
         if name == "singles_basket":
-            singles = []
-            for leg in legs:
-                m = _contract.slip_metrics([leg])
-                singles.append({
-                    "legs": [leg], "metrics": m,
-                    "metrics_line": _contract.metrics_line(
-                        name, [leg], m, cfg),
-                    "label_class": "clean"})
+            # No combined metrics, odds or joint rate upstream:
+            # the basket is separate 1-leg codes, and a joint
+            # figure over ten legs must never be quoted. The
+            # legs list stays only as the expansion source for
+            # the bookers, beside the per-single entries.
+            metrics = None
+            info["combined_odds"] = None
+            kept_ids = {str(l.get("eventId")) for l in legs}
+            singles = [one for one in
+                       (short_built.get(name) or {}).get("singles")
+                       or []
+                       if str(one["legs"][0].get("eventId"))
+                       in kept_ids]
+            if len(singles) != len(legs):
+                singles = []
+                for leg in legs:
+                    m = _contract.slip_metrics([leg])
+                    singles.append({
+                        "legs": [leg], "metrics": m,
+                        "metrics_line": _contract.metrics_line(
+                            name, [leg], m, cfg),
+                        "label_class": "clean"})
             info["singles"] = singles
+        info["slip_metrics"] = metrics
+        if name == "singles_basket":
             line = ("Singles Basket: %d separate 1-leg code(s); "
                     "each code prints its own joint hit "
                     "probability and 1-in-N; scored as wins "
@@ -5884,13 +5924,20 @@ def apply_slip_contract(built, cfg=None, eligible=None,
         if line not in (info.get("notes") or []):
             info.setdefault("notes", []).append(line)
         rates = dict(info.get("joint_rates") or {})
-        rates.update({
-            "joint_hit_probability":
-                metrics["joint_hit_probability"],
-            "one_in_n": metrics["one_in_n"],
-            "implied_probability": metrics["implied_probability"],
-            "ev": metrics["ev"],
-            "label_class": info["label_class"]})
+        if metrics is None:
+            rates.update({
+                "joint_hit_probability": None, "one_in_n": None,
+                "implied_probability": None, "ev": None,
+                "label_class": info["label_class"]})
+        else:
+            rates.update({
+                "joint_hit_probability":
+                    metrics["joint_hit_probability"],
+                "one_in_n": metrics["one_in_n"],
+                "implied_probability":
+                    metrics["implied_probability"],
+                "ev": metrics["ev"],
+                "label_class": info["label_class"]})
         info["joint_rates"] = rates
         if cat.get("step_up_only"):
             info["step_up_only"] = True
@@ -6736,9 +6783,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
         # P8 presentation: not slip-eligible, with reasons.
-        "no_bet_list": (_contract.no_bet_list(
-            verdicts, booking_time=_parse_time(regen_time))
-            if _contract is not None else []),
+        "no_bet_list": _contract.no_bet_list(
+            verdicts, booking_time=_parse_time(regen_time)),
     }
 
 
@@ -6871,7 +6917,7 @@ def slips_document(built, display=None):
     for name, info in built.items():
         legs = [leg_object(v) for v in info["legs"]]
         hit = None
-        if legs:
+        if legs and name != "singles_basket":
             hit = 1.0
             for v in legs:
                 hit *= float(v.get("confidence") or 0) / 100.0
@@ -6885,7 +6931,8 @@ def slips_document(built, display=None):
                                if info.get("shortfall") else []))
                  if s]),
             "legs": legs,
-            "combined_odds": info.get("combined_odds"),
+            "combined_odds": (None if name == "singles_basket"
+                              else info.get("combined_odds")),
             "hit_rate": hit,
             "empty_reason": info.get("empty_reason"),
             "pool_counts": info.get("pool_counts"),
