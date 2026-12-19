@@ -379,6 +379,27 @@ def _write_json_atomic(path, record):
 
 
 
+def _prior_alert_sent(alerts_dir, run_date):
+    """First same-day record that already sent the alert, or None.
+
+    Dedupe guard: the 06:25 watcher and a manual re-run must never
+    send the same day alert twice. A prior send failure does not
+    dedupe, so a re-run after a failed send still alerts.
+    """
+    if not os.path.isdir(alerts_dir):
+        return None
+    for name in sorted(os.listdir(alerts_dir)):
+        if not (name.startswith("alert_%s_" % run_date)
+                or name.startswith("semantic_%s_" % run_date)):
+            continue
+        doc = _load_json_or_none(os.path.join(alerts_dir, name))
+        sent = doc.get("alert_sent") if isinstance(doc, dict) else None
+        if isinstance(sent, dict) and sent.get("message_id"):
+            return {"record": name,
+                    "message_id": str(sent["message_id"])}
+    return None
+
+
 def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
                    alerts_dir=None, delivery_ledger_path=None,
                    health_runner=None):
@@ -422,7 +443,16 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
         },
         "runbook_route": RUNBOOK_ROUTE,
     }
-    if failed:
+    alerts_dir = alerts_dir or os.path.join(run_dir, ALERTS_DIRNAME)
+    prior = _prior_alert_sent(alerts_dir, run_date) if failed else None
+    if failed and prior:
+        record["alert_deduped"] = {
+            "channel": "telegram",
+            "prior_record": prior["record"],
+            "message_id": prior["message_id"],
+            "reason": "same-day watchdog alert already sent; "
+                      "re-run writes a summary, never a second alert"}
+    elif failed:
         sender = alert_sender or _telegram_alert_sender(
             run_dir, run_date)
         text = ("GOAT board watchdog alert %s WAT: %s. Failed: %s. "
@@ -438,7 +468,6 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
         except Exception as exc:
             record["alert_send_failed"] = {
                 "channel": "telegram", "error": repr(exc)}
-    alerts_dir = alerts_dir or os.path.join(run_dir, ALERTS_DIRNAME)
     os.makedirs(alerts_dir, exist_ok=True)
     stamp = now_wat.strftime("%H%M%S")
     path = os.path.join(alerts_dir,

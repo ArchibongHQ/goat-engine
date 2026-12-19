@@ -47,6 +47,10 @@ Manual re-run, step by step:
    python3 files/pipeline_watchdog.py --semantic --run-dir <run folder>
    It writes a fresh summary. Confirm the new summary reads ok, the
    board state reads shipped, and no new alert artifact appeared.
+   A re-run never sends a second same-day alert: when an alert
+   already went out, the summary records alert_deduped with the
+   first message id instead of sending again. A re-run after a
+   failed send still alerts.
 5. Record the cause and the re-run time beside the summary. A late
    summary stays late; never backdate it.
 

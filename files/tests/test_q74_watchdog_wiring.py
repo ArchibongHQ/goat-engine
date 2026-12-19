@@ -168,6 +168,46 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
                              "withheld")
             self.assertTrue(os.path.exists(record["alert_path"]))
 
+    def test_rerun_same_day_does_not_resend_alert(self):
+        with tempfile.TemporaryDirectory() as run:
+            healthy(run)
+            write(run, "withheld_2026-12-19.json",
+                  {"status": "withheld"})
+            sent = []
+            first, _ = wd.semantic_check(
+                run, "2026-12-19", NOW,
+                alert_sender=lambda text: sent.append(text) or "55",
+                health_runner=lambda: (0, "ok"))
+            second, _ = wd.semantic_check(
+                run, "2026-12-19",
+                NOW + timedelta(minutes=10),
+                alert_sender=lambda text: sent.append(text) or "56",
+                health_runner=lambda: (0, "ok"))
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(first["alert_sent"]["message_id"], "55")
+            self.assertNotIn("alert_sent", second)
+            self.assertEqual(
+                second["alert_deduped"]["message_id"], "55")
+            self.assertTrue(os.path.exists(second["summary_path"]))
+
+    def test_rerun_after_send_failure_still_alerts(self):
+        with tempfile.TemporaryDirectory() as run:
+            healthy(run)
+            write(run, "withheld_2026-12-19.json",
+                  {"status": "withheld"})
+            def boom(text):
+                raise RuntimeError("telegram down")
+            wd.semantic_check(run, "2026-12-19", NOW,
+                              alert_sender=boom,
+                              health_runner=lambda: (0, "ok"))
+            sent = []
+            second, _ = wd.semantic_check(
+                run, "2026-12-19", NOW + timedelta(minutes=10),
+                alert_sender=lambda text: sent.append(text) or "57",
+                health_runner=lambda: (0, "ok"))
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(second["alert_sent"]["message_id"], "57")
+
 
 if __name__ == "__main__":
     unittest.main()
