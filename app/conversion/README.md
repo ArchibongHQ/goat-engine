@@ -106,13 +106,24 @@ Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
   Bangbet created M838c5, each reloaded exact event, market,
   specifier and outcome, odds current and outside identity.
   Football.com loads NDMN4P and KSVSS0 exact 2 of 2 repriced
-  through the adapter, create endpoint absent from the fetched
-  bundle chunks, create refused and unproven. BetKing RN1VRC and
+  through the adapter. Its create shape is now wired from the
+  full public bundle closure fetched 19 Dec 2026: POST
+  /api/ng/orders/share with OperId 8, Platform wap and ClientId
+  wap, body selections of eventId, marketId, specifier trimmed
+  or null, and outcomeId, reply bizCode 10000 with
+  data.shareCode. The live API returned a CloudFront 403 from
+  this machine, a hard stop, so no live create was attempted
+  and no 20 of 20 exact reload exists. The transport allows
+  that one create path for the future proof, but the adapter
+  keeps canCreate false and create stays refused and unproven
+  until a logged-out live create reloads 20 of 20 exact.
+  BetKing RN1VRC and
   Bet9ja 66BCFRL and 66BDRFN browser codes only, exact 2 of 2 in
   the UI, Cloudflare and Akamai block curl, endpoint shapes
   uncaptured, transports refuse, no bypass. Betway create needs
   login, link and load only; load BW8AC9AAC5 exact 8 of 8 through
   the adapter, no public 20 outcome code, so Betway load is not
   20 of 20 proven.
-  Honest count: 2 new routes proven 20 of 20 both directions
-  (MSport, Bangbet), plus betPawa load 20 of 20 pending shadow.
+  Honest count, unchanged by the Football.com create shape:
+  2 routes proven 20 of 20 both directions (MSport, Bangbet),
+  plus betPawa load 20 of 20 pending shadow.

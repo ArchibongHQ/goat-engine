@@ -12,10 +12,14 @@
 //   body {selections:[{eventId,marketId,specifier,outcomeId}]},
 //   reply data.shareCode. Load GET .../order/share/{code},
 //   reply data.bettableBetSlip.
-// Football.com (operid 8): load GET /api/ng/orders/share/{code},
-//   reply bizCode 10000, data.outcomes. Create endpoint not found in
-//   the fetched chunks, so create is refused until a browser capture
-//   supplies it. Never guess it from a sister book.
+// Football.com (OperId 8, Platform wap, ClientId wap): load
+//   GET /api/ng/orders/share/{code}, reply bizCode 10000,
+//   data.outcomes. Create POST /api/ng/orders/share, body
+//   {selections:[{eventId,marketId,specifier,outcomeId}]}, reply
+//   bizCode 10000, data.shareCode. Specifier is the trimmed line
+//   string, or null when there is no line. That shape comes from
+//   the full public bundle closure fetched 19 Dec 2026 (1,493
+//   chunks). It is bundle evidence only, not live proof.
 // Bangbet: load POST form /api/bet/bookingV2 {bookingCode} on
 //   bet-api.bangbet.com, reply result 1, data.items. Create POST JSON
 //   /api/bet/share {items,betType,device}, reply data is the code.
@@ -27,10 +31,15 @@
 // Live proof 19 Dec 2026, logged out: MSport created B2TXC8Z and
 // Bangbet created M838c5, each reloaded 20 of 20 exact event,
 // market, specifier and outcome. Football.com loads NDMN4P and
-// KSVSS0 exact 2 of 2 repriced through this adapter; the create
-// endpoint is still absent from the fetched bundle chunks, so
-// Football create stays refused and unproven, never guessed from
-// a sister book.
+// KSVSS0 exact 2 of 2 repriced through this adapter. Its create
+// shape is now wired from bundle evidence, but the live API
+// returned a CloudFront 403 from this machine on 19 Dec 2026 and
+// that block is a hard stop: no live create was attempted, and
+// no 20 of 20 exact reload exists. Football create therefore
+// stays refused (canCreate false) and unproven until a logged-out
+// live create reloads 20 of 20 exact. Honest count unchanged:
+// 2 routes proven 20 of 20 both directions (MSport, Bangbet),
+// plus betPawa load 20 of 20 pending shadow.
 //
 // Leg identity is the Sportradar eventId plus exact market name,
 // specifier and outcome name. Market and outcome ids ride along only
@@ -113,6 +122,20 @@ export function parseMsportLoad(body) {
   }));
 }
 
+// Football.com sends the specifier trimmed, or null when the leg
+// has no line. MSport sends the specifier string as it stands, so
+// the two payloads are not interchangeable.
+export const footballPayload = (legs) => ({
+  selections: legs.map((l) => ({
+    eventId: l.eventId, marketId: l.marketId,
+    specifier: (typeof l.specifier === 'string' ? l.specifier.trim() : '') || null,
+    outcomeId: l.outcomeId,
+  })),
+});
+
+export const footballCode = (body) => (
+  body?.bizCode === 10000 ? body?.data?.shareCode ?? null : null);
+
 export function parseFootballLoad(body) {
   if (body?.bizCode !== 10000 || !Array.isArray(body?.data?.outcomes)) {
     throw new Error('Football.com load reply is not a success body');
@@ -172,11 +195,16 @@ const BOOKS = {
     loadPath: (code) => `/api/ng/orders/real-sports/order/share/${code}`,
     payload: msportPayload, codeFrom: msportCode, parseLoad: parseMsportLoad,
   },
+  // Create shape wired from bundle evidence, but canCreate stays
+  // false: the adapter refuses create until a logged-out live
+  // create reloads 20 of 20 exact (see header). The transport may
+  // carry the create path so that proof can run when the live API
+  // is reachable; the adapter gate is what keeps it refused here.
   football: {
     bookmaker: 'Football.com', canCreate: false,
-    createPath: null,
+    createPath: '/api/ng/orders/share',
     loadPath: (code) => `/api/ng/orders/share/${code}`,
-    payload: null, codeFrom: null, parseLoad: parseFootballLoad,
+    payload: footballPayload, codeFrom: footballCode, parseLoad: parseFootballLoad,
   },
   bangbet: {
     bookmaker: 'Bangbet', canCreate: true,
@@ -208,7 +236,7 @@ export function createSportradarAdapter(book, { transport } = {}) {
     async create(legs, opts = {}) {
       if (!cfg.canCreate) {
         return { status: 'refused', code: null,
-          flags: ['create-endpoint-not-captured', 'browser-capture-required'] };
+          flags: ['create-not-live-proven', 'live-20-of-20-reload-required'] };
       }
       validateFamilyLegs(legs, { needIds: true });
       const body = await transport.create(book, cfg.createPath,
