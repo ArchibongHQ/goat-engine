@@ -109,8 +109,10 @@ import glob
 import json
 import os
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from functools import partial
 
@@ -579,6 +581,7 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     # Per-event failure reasons for the tick record (18 Dec 2026
     # audit: missed ids alone could not prove why a close was lost).
     failures = {}
+    fetch_was_none = fetch is None
     if fetch is None:
         # Bind the deadline AND the breaker into the real fetch.
         fetch = co_mod.bind_reason_out(
@@ -658,7 +661,109 @@ def run(run_dir, verdicts_path, extra_paths, now, window_min, window_max,
     deferred_booking = []
     if sleep is None:
         sleep = time.sleep
-    for idx, (event_id, (ko, mins, picks)) in enumerate(ordered):
+    parallel_done = False
+    if (fetch_was_none and pace_seconds and pace_seconds > 0
+            and len(ordered) >= co_mod.CAPACITY_PARALLEL_MIN_DUE):
+        # Capacity mode (19 Dec 2026): bounded parallel fetches
+        # behind one StartGate, the closing_odds rule. Starts stay
+        # at the proven interval (retries included); the breaker,
+        # deadline and booking yield stop new starts at the gate.
+        # snapshot_event and the merge stay identical, and merging
+        # plus checkpointing stay on this thread. Small ticks and
+        # injected fakes keep the sequential loop below.
+        parallel_done = True
+        booking_cache = {"at": None, "active": False}
+
+        def _booking_active():
+            if booking_check is None:
+                return False
+            now_mono = mono()
+            if booking_cache["at"] is None or \
+                    now_mono - booking_cache["at"] >= 1.0:
+                booking_cache["at"] = now_mono
+                booking_cache["active"] = bool(booking_check())
+            return booking_cache["active"]
+
+        gate = co_mod.StartGate(
+            pace_seconds=pace_seconds, deadline=deadline,
+            breaker=breaker, sleep=sleep, monotonic=mono,
+            booking_check=_booking_active)
+        eligible = []
+        for event_id, (ko, mins, picks) in ordered:
+            elapsed = mono() - run_start_mono if retry_only else 0.0
+            effective_mins = mins - elapsed / 60.0
+            if retry_only and effective_mins <= 0:
+                failures[event_id] = "kickoff_passed"
+                continue
+            urgent_shipped = (retry_only and bool(picks)
+                              and effective_mins
+                              <= co_mod.BOOKING_YIELD_URGENT_MIN)
+            if _booking_active() and not urgent_shipped:
+                deferred_booking.append(event_id)
+                failures[event_id] = "deferred_booking"
+                print(f"snapshot driver {event_id}: deferred, "
+                      f"booking active", file=sys.stderr)
+                continue
+            eligible.append((event_id, ko, mins, picks, urgent_shipped))
+        started = set()
+        started_lock = threading.Lock()
+
+        def _work(item):
+            event_id, ko, _mins, picks, urgent_shipped = item
+
+            def _fetch(eid):
+                return co_mod.fetch_event(
+                    eid, deadline=deadline, breaker=breaker,
+                    reason_out=failures,
+                    start_gate=gate.for_event(
+                        eid, urgent=urgent_shipped, started=started),
+                    rate_limit_hook=gate.note_rate_limited)
+
+            if retry_only:
+                entries = snapshot_event(
+                    event_id, picks,
+                    lambda: now + timedelta(
+                        seconds=mono() - run_start_mono),
+                    fetch=_fetch, ko=ko, window_label=RETRY_WINDOW_LABEL,
+                    source=RETRY_SOURCE, failures_out=failures)
+            else:
+                entries = snapshot_event(
+                    event_id, picks, now, fetch=_fetch, ko=ko,
+                    failures_out=failures)
+            return event_id, entries
+
+        completed = 0
+        with ThreadPoolExecutor(
+                max_workers=co_mod.CAPACITY_MAX_WORKERS) as pool:
+            futures = [pool.submit(_work, item) for item in eligible]
+            for fut in as_completed(futures):
+                event_id, entries = fut.result()
+                completed += 1
+                if failures.get(event_id) == "deferred_booking" \
+                        and event_id not in deferred_booking:
+                    deferred_booking.append(event_id)
+                if entries:
+                    captured_events.add(event_id)
+                    prices = merge_closing_prices(
+                        prices, event_id, entries)
+                    n_entries += len(entries)
+                if (checkpoint_every and checkpoint_every > 0
+                        and completed % checkpoint_every == 0
+                        and n_entries > last_checkpoint_n
+                        and (deadline is None
+                             or mono() < deadline - 15)):
+                    _checkpoint_or_warn(
+                        "after %d events" % completed)
+        with started_lock:
+            n_attempted = len(started)
+        if any(failures.get(eid) == "deadline_not_attempted"
+               for eid, _v in ordered):
+            deadline_hit = True
+            if n_entries > last_checkpoint_n:
+                _checkpoint_or_warn(
+                    "on deadline break after %d events" % n_attempted)
+    for idx, (event_id, (ko, mins, picks)) in enumerate(
+            [] if parallel_done else ordered):
         elapsed = mono() - run_start_mono if retry_only else 0.0
         effective_mins = mins - elapsed / 60.0
         if retry_only and effective_mins <= 0:

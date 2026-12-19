@@ -146,7 +146,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from functools import partial
 
@@ -195,24 +197,148 @@ class RateLimitBreaker:
     trip() records rate_limited_until (now + cooldown). is_blocked()
     is True until that time passes. skipped counts fetch_event calls
     that returned early because the breaker was tripped (for the tick
-    summary). Not thread-safe -- a tick is single-threaded.
+    summary). Capacity mode shares one breaker across its fetch
+    workers, so every state change takes the lock.
     """
 
     def __init__(self, cooldown_s=RATE_LIMIT_COOLDOWN_S):
         self.cooldown_s = cooldown_s
         self.rate_limited_until = None
         self.skipped = 0
+        self._lock = threading.Lock()
 
     def is_blocked(self):
-        return (self.rate_limited_until is not None
-                and time.monotonic() < self.rate_limited_until)
+        with self._lock:
+            return (self.rate_limited_until is not None
+                    and time.monotonic() < self.rate_limited_until)
 
     def trip(self):
-        self.rate_limited_until = time.monotonic() + self.cooldown_s
+        with self._lock:
+            self.rate_limited_until = (time.monotonic()
+                                       + self.cooldown_s)
+
+    def note_skipped(self):
+        with self._lock:
+            self.skipped += 1
 
     @property
     def tripped(self):
-        return self.rate_limited_until is not None
+        with self._lock:
+            return self.rate_limited_until is not None
+
+
+# Closing capacity (19 Dec 2026): ticks with 42 to 53 due fixtures
+# hit the 180s deadline after 12 to 29 sequential attempts, because
+# one slow curl stalls every event behind it. At CAPACITY_PARALLEL_
+# MIN_DUE or more due events the fetch runs CAPACITY_MAX_WORKERS
+# wide behind one StartGate. The gate spaces every request start,
+# retries included, by the proven booking interval: 1.0s, doubling
+# to 2.0s on bizCode 19411 (book_slips_api Pacer, live since
+# 16 Dec 2026). Latency overlaps; the start rate never rises past
+# that interval, however wide the pool is. The shared breaker, the
+# tick deadline and the booking yield all stop new starts at the
+# gate. Payload and row building are unchanged, so exact identity
+# (market name plus specifier plus outcome) is unchanged.
+CAPACITY_PARALLEL_MIN_DUE = 20
+CAPACITY_MAX_WORKERS = 4
+EVENT_START_MIN_INTERVAL_S = 1.0
+EVENT_START_MAX_INTERVAL_S = 2.0
+
+
+class StartGate:
+    """One start pace for every closing fetch attempt in a tick.
+
+    acquire() reserves the next start slot under a lock, sleeps
+    outside the lock, then rechecks the breaker, deadline and
+    booking yield before the start is allowed. Returns None when
+    the attempt may start, else the named reason it must not:
+    deadline_not_attempted, rate_limit:breaker_skipped or
+    deferred_booking. A reserved slot is spent even when the
+    recheck refuses the start, so a refusal can only slow the
+    tick, never burst it. note_rate_limited() doubles the start
+    interval up to the proven-clean cap and pushes the next start
+    out by one interval, the book_slips_api Pacer rule.
+    """
+
+    def __init__(self, pace_seconds=0.0, deadline=None, breaker=None,
+                 sleep=None, monotonic=None, booking_check=None):
+        self.interval = max(float(pace_seconds or 0.0),
+                            EVENT_START_MIN_INTERVAL_S)
+        self.deadline = deadline
+        self.breaker = breaker
+        self._sleep = sleep or time.sleep
+        self._monotonic = monotonic or time.monotonic
+        self.booking_check = booking_check
+        self._lock = threading.Lock()
+        self._next_start = None
+        self.starts = []  # reserved start times, for proof
+
+    def _refusal(self, urgent):
+        if self.deadline is not None and \
+                self._monotonic() >= self.deadline:
+            return "deadline_not_attempted"
+        if self.breaker is not None and self.breaker.is_blocked():
+            return "rate_limit:breaker_skipped"
+        if not urgent and self.booking_check is not None and \
+                self.booking_check():
+            return "deferred_booking"
+        return None
+
+    def acquire(self, urgent=False, first=True):
+        why = self._refusal(urgent)
+        if why:
+            if why == "rate_limit:breaker_skipped" and first and \
+                    self.breaker is not None:
+                self.breaker.note_skipped()
+            return why
+        with self._lock:
+            now = self._monotonic()
+            start = now if self._next_start is None else max(
+                now, self._next_start)
+            if self.deadline is not None and start >= self.deadline:
+                return "deadline_not_attempted"
+            self._next_start = start + self.interval
+            self.starts.append(start)
+            wait = start - now
+        if wait > 0:
+            self._sleep(wait)
+        why = self._refusal(urgent)
+        if why:
+            if why == "rate_limit:breaker_skipped" and first and \
+                    self.breaker is not None:
+                self.breaker.note_skipped()
+            return why
+        return None
+
+    def note_rate_limited(self):
+        with self._lock:
+            self.interval = min(self.interval * 2,
+                                EVENT_START_MAX_INTERVAL_S)
+            now = self._monotonic()
+            self._next_start = max(self._next_start or now,
+                                   now + self.interval)
+
+    def for_event(self, event_id, urgent=False, started=None):
+        """Per-event start callable for fetch_event(start_gate=...).
+
+        Records the event in `started` (a set) on its first allowed
+        start, so attempted counts name real attempts only. The
+        callable carries .starts and .gate for proof in tests.
+        """
+        state = {"first": True}
+
+        def _gate():
+            first = state["first"]
+            state["first"] = False
+            why = self.acquire(urgent=urgent, first=first)
+            if why is None and first and started is not None:
+                with self._lock:
+                    started.add(event_id)
+            return why
+
+        _gate.starts = self.starts
+        _gate.gate = self
+        return _gate
 
 
 # Booking yield (16 Dec 2026): booking and the closing sweeps share
@@ -298,7 +424,8 @@ def bind_reason_out(fetch, failures):
 
 
 def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
-                reason_out=None):
+                reason_out=None, start_gate=None,
+                rate_limit_hook=None):
     """Live factsCenter event payload (data object) or None. curl, retries.
 
     Bookie success is bizCode == 10000. Any other bizCode (e.g. 19411
@@ -365,7 +492,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
         # entirely (0 curl calls) instead of burning its ladder.
         print(f"fetch_event {event_id}: skipped by rate-limit breaker",
               file=sys.stderr)
-        breaker.skipped += 1
+        breaker.note_skipped()
         _reason("rate_limit:breaker_skipped")
         return None
 
@@ -383,6 +510,14 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
         return True
 
     for attempt in range(5):
+        if start_gate is not None:
+            # Capacity mode: every attempt, retries included, takes
+            # a paced start slot. A refusal (deadline, breaker,
+            # booking yield) ends this fetch without a request.
+            why = start_gate()
+            if why:
+                _reason_default(why)
+                return None
         if _past_deadline():
             _reason_default("deadline")
             return None
@@ -449,6 +584,10 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
                   f"msg={str(doc.get('message'))[:120]!r}", file=sys.stderr)
             if biz == 19411:
                 _reason("rate_limit:bizCode=19411")
+                if rate_limit_hook is not None:
+                    # Slow the shared start gate at once, including
+                    # for the retries this ladder is about to take.
+                    rate_limit_hook()
                 # C1 trip-on-exhaustion (6 Dec 2026, Peter-decided):
                 # a transient 19411 does NOT trip the breaker -- only
                 # a fetch whose retry ladder is exhausted with 19411
@@ -973,12 +1112,57 @@ def resolve_market_id(market_id, market_name, spec, picks):
     return market_id
 
 
+def _event_rows(event_id, picks, payload, now):
+    """Closing rows for one fetched event. Returns (rows, n_outcomes).
+
+    Shared by the sequential and capacity-parallel fetch paths, so
+    both write identical rows from the same payload: exact identity
+    is market name plus specifier plus outcome on every row.
+    """
+    prices = book_prices(payload)
+    taken_by_key = {}
+    for v, _ko, _mins in picks:
+        taken_by_key[(str(v.get("market_id") or ""),
+                      str(v.get("specifier") or ""),
+                      str(v.get("outcome") or "").strip())] = v.get("odds")
+    ko = picks[0][1]
+    mins = picks[0][2]
+    seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    ko_utc = ko.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    event_rows = []
+    n_outcomes = 0
+    for market_id, market_name, spec, outcome, _book_odds in iter_book_outcomes(payload):
+        n_outcomes += 1
+        pick = {"market": market_name, "market_id": market_id,
+                "market_family": family_for_market(market_name, market_id),
+                "specifier": spec, "outcome": outcome}
+        odds, usable, why = closing_quote_for(pick, prices)
+        if odds is None:
+            continue  # outcome off the book: no row (missing is not zero)
+        event_rows.append({
+            "eventId": event_id,
+            "market": market_name, "market_family": pick["market_family"],
+            "market_id": resolve_market_id(market_id, market_name, spec, picks),
+            "specifier": spec,
+            "outcome": outcome,
+            "odds_closing": odds,
+            "odds_taken": taken_by_key.get(
+                (str(market_id or ""), str(spec or ""), str(outcome).strip())),
+            "usable": usable, "usable_why": why,
+            "seen_at": seen_at,
+            "kickoff_utc": ko_utc,
+            "minutes_to_ko": round(mins, 1),
+            "source": "bookie:close",
+        })
+    return event_rows, n_outcomes
+
+
 def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                 deadline=None, on_event_rows=None, breaker=None,
                 fixtures=None, attempted_out=None,
                 pace_seconds=0.0, sleep=None, booking_check=None,
                 deferred_out=None, failures_out=None,
-                captured_ids=None):
+                captured_ids=None, monotonic=None):
     """Capture closing rows for due verdicts. Returns list of row dicts.
 
     fixtures (D-14): when given, the due universe is the fixture
@@ -1112,6 +1296,88 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
                   f"is not consulted", file=sys.stderr)
     if sleep is None:
         sleep = time.sleep
+    mono = monotonic or time.monotonic
+    if (fetch is fetch_event and pace_seconds and pace_seconds > 0
+            and len(ordered) >= CAPACITY_PARALLEL_MIN_DUE):
+        # Capacity mode (19 Dec 2026): bounded parallel fetches
+        # behind one StartGate. Starts stay at the proven interval
+        # (retries included), the breaker, deadline and booking
+        # yield stop new starts at the gate, and rows are built by
+        # the same _event_rows as the sequential path. Completion
+        # handling stays on this thread, so on_event_rows writes
+        # never race. Small ticks keep the sequential path below.
+        booking_cache = {"at": None, "active": False}
+
+        def _booking_active():
+            if booking_check is None:
+                return False
+            now_mono = mono()
+            if booking_cache["at"] is None or \
+                    now_mono - booking_cache["at"] >= 1.0:
+                booking_cache["at"] = now_mono
+                booking_cache["active"] = bool(booking_check())
+            return booking_cache["active"]
+
+        gate = StartGate(pace_seconds=pace_seconds, deadline=deadline,
+                         breaker=breaker, sleep=sleep, monotonic=mono,
+                         booking_check=_booking_active)
+        eligible = []
+        for event_id, picks in ordered:
+            urgent_shipped = (_shipped(picks)
+                              and picks[0][2] <= BOOKING_YIELD_URGENT_MIN)
+            if _booking_active() and not urgent_shipped:
+                if deferred_out is not None:
+                    deferred_out.append(event_id)
+                failures_out[event_id] = "deferred_booking"
+                print(f"capture_due {event_id}: deferred, booking active",
+                      file=sys.stderr)
+                continue
+            eligible.append((event_id, picks, urgent_shipped))
+        started = set()
+
+        def _work(item):
+            event_id, picks, urgent_shipped = item
+            payload = fetch_event(
+                event_id, deadline=deadline, breaker=breaker,
+                reason_out=failures_out,
+                start_gate=gate.for_event(event_id,
+                                          urgent=urgent_shipped,
+                                          started=started),
+                rate_limit_hook=gate.note_rate_limited)
+            return event_id, picks, payload
+
+        with ThreadPoolExecutor(
+                max_workers=CAPACITY_MAX_WORKERS) as pool:
+            futures = [pool.submit(_work, item) for item in eligible]
+            for fut in as_completed(futures):
+                event_id, picks, payload = fut.result()
+                if payload is None:
+                    failures_out.setdefault(event_id, "fetch_failed")
+                    if failures_out.get(event_id) == "deferred_booking" \
+                            and deferred_out is not None \
+                            and event_id not in deferred_out:
+                        deferred_out.append(event_id)
+                    continue
+                event_rows, n_outcomes = _event_rows(
+                    event_id, picks, payload, now)
+                if on_event_rows is not None:
+                    try:
+                        on_event_rows(event_rows)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"capture_due {event_id}: on_event_rows "
+                              f"failed ({exc!r}); rows will be retried "
+                              f"by the caller's safety net",
+                              file=sys.stderr)
+                if not event_rows:
+                    failures_out[event_id] = (
+                        "empty_book" if not n_outcomes
+                        else "no_usable_quote")
+                rows.extend(event_rows)
+        if attempted_out is not None:
+            attempted_out.extend(
+                event_id for event_id, _p, _u in eligible
+                if event_id in started)
+        return rows
     for idx, (event_id, picks) in enumerate(ordered):
         if deadline is not None and time.monotonic() >= deadline:
             for rest_id, _rest in ordered[idx:]:
@@ -1154,41 +1420,7 @@ def capture_due(verdicts, now, window_min=DEFAULT_WINDOW_MIN, fetch=None,
         if payload is None:
             failures_out.setdefault(event_id, "fetch_failed")
             continue  # retried next tick
-        prices = book_prices(payload)
-        taken_by_key = {}
-        for v, _ko, _mins in picks:
-            taken_by_key[(str(v.get("market_id") or ""),
-                          str(v.get("specifier") or ""),
-                          str(v.get("outcome") or "").strip())] = v.get("odds")
-        ko = picks[0][1]
-        mins = picks[0][2]
-        seen_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        ko_utc = ko.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        event_rows = []
-        n_outcomes = 0
-        for market_id, market_name, spec, outcome, _book_odds in iter_book_outcomes(payload):
-            n_outcomes += 1
-            pick = {"market": market_name, "market_id": market_id,
-                    "market_family": family_for_market(market_name, market_id),
-                    "specifier": spec, "outcome": outcome}
-            odds, usable, why = closing_quote_for(pick, prices)
-            if odds is None:
-                continue  # outcome off the book: no row (missing is not zero)
-            event_rows.append({
-                "eventId": event_id,
-                "market": market_name, "market_family": pick["market_family"],
-                "market_id": resolve_market_id(market_id, market_name, spec, picks),
-                "specifier": spec,
-                "outcome": outcome,
-                "odds_closing": odds,
-                "odds_taken": taken_by_key.get(
-                    (str(market_id or ""), str(spec or ""), str(outcome).strip())),
-                "usable": usable, "usable_why": why,
-                "seen_at": seen_at,
-                "kickoff_utc": ko_utc,
-                "minutes_to_ko": round(mins, 1),
-                "source": "bookie:close",
-            })
+        event_rows, n_outcomes = _event_rows(event_id, picks, payload, now)
         if on_event_rows is not None:
             try:
                 on_event_rows(event_rows)

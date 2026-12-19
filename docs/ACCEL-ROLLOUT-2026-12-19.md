@@ -19,6 +19,21 @@ plus specifier plus outcome, never market id alone.
   158 baseline calls against 8 batch calls, 19.75 times fewer,
   modelled 18.0s at proven pace.
 
+## Closing capacity flip, 19 Dec 2026
+
+Ticks with 42 to 53 due fixtures hit the 180s deadline after
+12 to 29 sequential attempts. Closing now flips first, by
+bounded parallel fetches rather than batch listing: at 20 or
+more due events, the T-20 sweep and the T-30 and T-10 snapshot
+driver fetch 4 wide behind one start gate. Every request start,
+retries included, stays at the proven booking interval of 1.0s,
+doubling to 2.0s on bizCode 19411. The shared breaker, the tick
+deadline and the booking yield stop new starts at the gate.
+Payload and row building are unchanged, so exact identity
+(market name plus specifier plus outcome) and full-book capture
+are unchanged. Batch listing stays staging until its shadow
+day proves a narrow market set does not thin the book.
+
 ## Shadow day, then flip
 
 1. One shadow day: batch paths beside live paths, shadow files
