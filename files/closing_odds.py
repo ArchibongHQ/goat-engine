@@ -162,7 +162,13 @@ DEFAULT_RUN_DIR = "/home/hatch/workspace/daily-runs/2026-12-01"
 # loop must stop retrying once the tick is this old, leaving ~60s for
 # the write + exit. The deadline is a time.monotonic() timestamp, set
 # by main() at tick start and threaded into fetch_event / capture_due.
-TICK_DEADLINE_S = 240.0
+# 19 Dec 2026: cut 240s to 180s. The worker exec cap observed that
+# morning is 265s, and fixture load, the prices write and
+# maybe_finalize all sit outside this fetch deadline, so a 240s
+# fetch budget plus load/write under contention was killed after
+# the tick record but before the write was proven. Pace stays 1s:
+# the rate limit, not the pace, is the binding constraint.
+TICK_DEADLINE_S = 180.0
 
 # C1 (6 Dec 2026): a shared per-tick 19411 circuit breaker. Under a
 # sustained rate-limit storm the F1 deadline caps the damage (a 240s
