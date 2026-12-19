@@ -17,6 +17,10 @@ export function createLocalStubAdapter({ bookmaker, availableMarkets = [], ...re
     authMode: 'logged-out',
     // Local, in-memory only: reports whether the mapped market exists
     // in the stub catalogue. Never fabricates a booking code.
+    // Price capture contract: a real adapter may also return
+    // price { odds, capturedAt } for the leg. The stub captures
+    // nothing, so conversion results honestly carry no price
+    // until a gated live adapter supplies a real capture.
     async convertLeg({ targetMarket }) {
       if (!markets.has(targetMarket)) return { ok: false, flags: ['market-unavailable'] };
       return { ok: true, flags: [] };

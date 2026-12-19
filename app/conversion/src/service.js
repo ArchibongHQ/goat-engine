@@ -18,6 +18,89 @@ import { randomUUID } from 'node:crypto';
 import { lookupMapping } from './mapping.js';
 import { cacheKeyFor, createConversionCache, createPairTelemetry } from './ops.js';
 
+// EU price capture prep. A converted leg may carry one price per
+// book: the adapter returns price { odds, capturedAt } and the
+// service stamps bookmaker (the target book) and source
+// 'conversion' by construction, so an adapter cannot claim a
+// bundle price. No capturedAt means no price. The capture time
+// is never filled with now, and a capture older than the stale
+// window (the same 15 minutes the best price table uses) is
+// labelled stale. Legs carry prices[] in the exact shape the
+// best price table reads, so a conversion result on screen can
+// feed it without pasted JSON once a real capture exists.
+export const CONVERSION_PRICE_STALE_AFTER_MS = 15 * 60 * 1000;
+
+const noCapture = (bookmaker) => ({ bookmaker, source: 'conversion',
+  capturedAt: null, stale: false, ageSeconds: null,
+  label: 'No price captured for this leg, so no price is shown.' });
+
+function cleanCapture(price, bookmaker, nowMs) {
+  if (price === undefined || price === null) {
+    return { prices: [], capture: noCapture(bookmaker), flags: [] };
+  }
+  const capturedMs = price && typeof price === 'object'
+    && !Array.isArray(price)
+    && Object.keys(price).every((k) => ['odds', 'capturedAt'].includes(k))
+    && typeof price.odds === 'number' && Number.isFinite(price.odds)
+    && price.odds > 1 && price.odds <= 1000
+    && typeof price.capturedAt === 'string'
+    ? Date.parse(price.capturedAt) : NaN;
+  // A capture time in the future cannot be trusted as fresh.
+  if (!Number.isFinite(capturedMs) || capturedMs > nowMs + 5 * 60 * 1000) {
+    return { prices: [], capture: noCapture(bookmaker),
+      flags: ['price-capture-incomplete'] };
+  }
+  const capturedAt = new Date(capturedMs).toISOString();
+  const ageMs = Math.max(0, nowMs - capturedMs);
+  const stale = ageMs > CONVERSION_PRICE_STALE_AFTER_MS;
+  return {
+    prices: [{ bookmaker, odds: price.odds, source: 'conversion',
+      capturedAt }],
+    capture: { bookmaker, source: 'conversion', capturedAt, stale,
+      ageSeconds: Math.round(ageMs / 1000),
+      label: stale
+        ? `Stale price, captured at ${capturedAt}. Check the price `
+          + 'at the book before you book.'
+        : `Price captured at ${capturedAt}. Check the price at `
+          + 'the book before you book.' },
+    flags: stale ? ['price-stale'] : [],
+  };
+}
+
+// Per book summary for one direction. The oldest capture governs,
+// so one fresh leg cannot dress up a stale slip as current.
+function captureSummary(bookmaker, legs) {
+  const priced = legs.filter((l) => l.priceCapture?.capturedAt);
+  if (!priced.length) {
+    return { ...noCapture(bookmaker), pricedLegs: 0,
+      label: 'No price captured for this book, so no price is shown.' };
+  }
+  const oldest = priced.reduce((a, b) => (a.priceCapture.capturedAt
+    <= b.priceCapture.capturedAt ? a : b)).priceCapture;
+  return { bookmaker, source: 'conversion',
+    capturedAt: oldest.capturedAt, stale: oldest.stale,
+    ageSeconds: oldest.ageSeconds, pricedLegs: priced.length,
+    label: oldest.label };
+}
+
+// Cached results age in the cache, so the stale label is worked
+// out again from capturedAt at read time, never carried frozen.
+function refreshCaptureStale(out, nowMs) {
+  if (!Array.isArray(out.legs)) return out;
+  const legs = out.legs.map((leg) => {
+    if (!leg.priceCapture?.capturedAt || !leg.prices?.length) return leg;
+    const { capture, flags } = cleanCapture(
+      { odds: leg.prices[0].odds,
+        capturedAt: leg.priceCapture.capturedAt },
+      leg.priceCapture.bookmaker, nowMs);
+    return { ...leg, priceCapture: capture,
+      flags: [...new Set([...leg.flags.filter(
+        (f) => f !== 'price-stale'), ...flags])] };
+  });
+  return { ...out, legs,
+    priceCapture: captureSummary(out.targetBookmaker, legs) };
+}
+
 export function createQuotaLedger(initial = {}) {
   const balances = new Map(Object.entries(initial));
   const chargedAttempts = new Set();
@@ -98,15 +181,21 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
   async function attempt({ sourceBookmaker, targetBookmaker, legs }) {
     const requestId = randomUUID();
     const startedAt = now();
+    const bareLegs = (flags) => legs.map((l) => ({ ...l, ok: false,
+      prices: [], priceCapture: noCapture(targetBookmaker), flags }));
     if (killSwitches.isOff(targetBookmaker)) {
+      const killedLegs = bareLegs(['adapter-killed']);
       return recordAttempt(requestId, sourceBookmaker, { targetBookmaker, status: 'adapter-killed', code: null,
-        legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-killed'] })),
+        legs: killedLegs,
+        priceCapture: captureSummary(targetBookmaker, killedLegs),
         flags: ['adapter-killed'], killSwitches: killSwitches.snapshot() }, startedAt);
     }
     const adapter = registry.get(targetBookmaker);
     if (!adapter) {
+      const failedLegs = bareLegs(['adapter-not-available']);
       return recordAttempt(requestId, sourceBookmaker, { targetBookmaker, status: 'failed', code: null,
-        legs: legs.map((l) => ({ ...l, ok: false, flags: ['adapter-not-available'] })),
+        legs: failedLegs,
+        priceCapture: captureSummary(targetBookmaker, failedLegs),
         flags: ['adapter-not-available'] }, startedAt);
     }
     const results = [];
@@ -115,18 +204,25 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
       const leg = legs[i];
       const mapping = lookupMapping(mappingTable, sourceBookmaker, targetBookmaker, leg.market);
       if (!mapping.ok) {
-        results.push({ ...leg, ok: false, targetMarket: null, flags: mapping.flags });
+        results.push({ ...leg, ok: false, targetMarket: null,
+          prices: [], priceCapture: noCapture(targetBookmaker),
+          flags: mapping.flags });
         continue;
       }
       const converted = await adapter.convertLeg({ fixtureId: leg.fixtureId, targetMarket: mapping.targetMarket, selection: leg.selection });
+      const { prices, capture, flags: priceFlags } = converted.ok
+        ? cleanCapture(converted.price, targetBookmaker, now())
+        : { prices: [], capture: noCapture(targetBookmaker), flags: [] };
       results.push({ ...leg, ok: converted.ok, targetMarket: mapping.targetMarket,
-        flags: [...new Set([...mapping.flags, ...converted.flags])] });
+        prices, priceCapture: capture,
+        flags: [...new Set([...mapping.flags, ...converted.flags, ...priceFlags])] });
     }
     const okCount = results.filter((l) => l.ok).length;
     const status = okCount === results.length ? 'complete' : okCount > 0 ? 'partial' : 'failed';
     return recordAttempt(requestId, sourceBookmaker, { targetBookmaker, status,
       code: null, // local stub: a real code only comes from a live, gated adapter phase
       legs: results,
+      priceCapture: captureSummary(targetBookmaker, results),
       flags: [...new Set(['odds-may-differ', ...(status !== 'complete' ? ['conversion-incomplete'] : [])])] }, startedAt);
   }
 
@@ -173,7 +269,8 @@ export function createConversionService({ mappingTable, registry, quotaLedger, s
         telemetry.record({ requestId: randomUUID(), pair: `${sourceBookmaker}->${targetBookmaker}`,
           status: hit.value.status, legsTotal: legs.length, legsOk: legs.length,
           skippedReasons: [], latencyMs: 0, failureClass: 'none', cached: true });
-        return withCredits({ ...hit.value, cached: true, oddsAgeMs: hit.oddsAgeMs, quotaCharged: 0,
+        return withCredits({ ...refreshCaptureStale(hit.value, now()),
+          cached: true, oddsAgeMs: hit.oddsAgeMs, quotaCharged: 0,
           idempotentReplay: quotaLedger.hasCharged?.(userId, idempotencyKey) ?? false,
           flags: [...new Set([...hit.value.flags, 'served-from-cache'])] },
           noChargeReceipt(userId, 'served-from-cache'));
