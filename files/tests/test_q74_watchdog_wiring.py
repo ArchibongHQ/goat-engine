@@ -99,5 +99,75 @@ class SemanticWatchdogTest(unittest.TestCase):
             self.assertIn("07:05", record["checked_at_wat"])
 
 
+class SemanticSummaryArtifactTest(unittest.TestCase):
+    def _ledger(self, run):
+        path = os.path.join(run, "delivery_ledger.json")
+        write(run, "delivery_ledger.json", {"entries": {
+            "k1": {"run_date": "2026-12-19", "status": "SENT",
+                   "chat_id": "secret-chat", "message_id": "111"},
+            "k2": {"run_date": "2026-12-19", "status": "SENT",
+                   "chat_id": "secret-chat", "message_id": "112"},
+            "k3": {"run_date": "2026-12-18", "status": "FAILED_TERMINAL",
+                   "chat_id": "secret-chat", "message_id": "113"}}})
+        return path
+
+    def test_summary_every_run_no_alert_artifact_when_ok(self):
+        with tempfile.TemporaryDirectory() as run:
+            healthy(run)
+            record, _path = wd.semantic_check(
+                run, "2026-12-19", NOW,
+                alert_sender=lambda text: "1",
+                delivery_ledger_path=self._ledger(run),
+                health_runner=lambda: (0, "pipeline_health: ok"))
+            self.assertEqual(record["status"], "ok")
+            self.assertTrue(os.path.exists(record["summary_path"]))
+            self.assertIn("summary_2026-12-19", record["summary_path"])
+            self.assertIsNone(record["alert_path"])
+            alerts = os.listdir(os.path.join(run, "watchdog_alerts"))
+            self.assertFalse([a for a in alerts
+                              if a.startswith("alert_")], alerts)
+            state = record["semantic_state"]
+            self.assertEqual(state["board"], "shipped")
+            self.assertEqual(state["ledger"]["entries_today"], 2)
+            self.assertEqual(state["ledger"]["by_status"], {"SENT": 2})
+            self.assertEqual(state["health"]["result"], "pass")
+            with open(record["summary_path"]) as f:
+                body = f.read()
+            self.assertNotIn("secret-chat", body)
+            self.assertNotIn("111", body)
+
+    def test_health_failure_reason_and_alert_artifact(self):
+        with tempfile.TemporaryDirectory() as run:
+            healthy(run)
+            sent = []
+            record, _path = wd.semantic_check(
+                run, "2026-12-19", NOW,
+                alert_sender=lambda text: sent.append(text) or "9",
+                delivery_ledger_path=self._ledger(run),
+                health_runner=lambda: (2, "ALERT: delivery incomplete"))
+            self.assertEqual(record["status"], "alert")
+            self.assertTrue(os.path.exists(record["summary_path"]))
+            self.assertTrue(os.path.exists(record["alert_path"]))
+            self.assertIn("alert_2026-12-19", record["alert_path"])
+            self.assertEqual(record["semantic_state"]["health"]["result"],
+                             "fail")
+            self.assertIn("delivery incomplete",
+                          record["semantic_state"]["health"]["reason"])
+            self.assertEqual(len(sent), 1)
+
+    def test_withheld_state_named_in_summary(self):
+        with tempfile.TemporaryDirectory() as run:
+            healthy(run)
+            write(run, "withheld_2026-12-19.json",
+                  {"status": "withheld"})
+            record, _path = wd.semantic_check(
+                run, "2026-12-19", NOW,
+                alert_sender=lambda text: "3",
+                health_runner=lambda: (0, "ok"))
+            self.assertEqual(record["semantic_state"]["board"],
+                             "withheld")
+            self.assertTrue(os.path.exists(record["alert_path"]))
+
+
 if __name__ == "__main__":
     unittest.main()
