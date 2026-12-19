@@ -106,8 +106,9 @@ def main():
         print("Telegram send failed: %s" % exc, file=sys.stderr)
         return 1
 
-    status = dl.record_result(ledger, key, ok=True, message_id=message_ids,
-                              content=proof)
+    status = dl.record_result(
+        ledger, key, ok=True, message_id=message_ids, content=proof,
+        run_dir=os.path.dirname(os.path.abspath(args.file)))
     if status == dl.AMBIGUOUS:
         print("ERROR: Telegram answered ok but returned no usable "
               "message_id; delivery is AMBIGUOUS, not SENT. Verify via "

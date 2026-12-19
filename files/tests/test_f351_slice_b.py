@@ -301,6 +301,7 @@ class TestLedgerAndHeadings(unittest.TestCase):
     def test_completeness_flags_missing_whatsapp(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "ledger.json")
+            ledger.init_ledger(path)
             ledger.record_channel_delivery(
                 path, "2026-12-12", "whatsapp:chat", "whatsapp_board",
                 "job fired")
@@ -312,6 +313,7 @@ class TestLedgerAndHeadings(unittest.TestCase):
     def test_main_chat_recorded_after_presentation(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "ledger.json")
+            ledger.init_ledger(path)
             for name in ("main_chat_board_delivery.txt", "report.html",
                          "all_fixtures_2026-12-12.html"):
                 open(os.path.join(d, name), "w").write(name)

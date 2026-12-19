@@ -295,6 +295,13 @@ def write_job(crons_dir, job_id, at, title, body, force):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(render_job(job_id, title, at, body))
     os.replace(tmp, path)
+    # Dedupe (19 Dec 2026): one definition per job id. A re-created
+    # job at a later time supersedes the earlier file; leaving both
+    # made stale earlier-time definitions look registerable again.
+    for name in os.listdir(crons_dir):
+        if name.startswith(job_id + "__runonce@") and \
+                os.path.join(crons_dir, name) != path:
+            os.remove(os.path.join(crons_dir, name))
     return path
 
 
@@ -749,6 +756,13 @@ def write_job_specs(run_dir, date_str, jobs):
     ever fired). Emit the exact specs so the coordinator registers
     each with cron.add and confirms via cron.list; until then the
     jobs are explicitly unregistered."""
+    # Dedupe specs by job id, last wins (19 Dec 2026): a stale
+    # earlier-time spec for the same id must never be re-registered
+    # after the later job already sent.
+    deduped = {}
+    for job in jobs:
+        deduped[job.get("id")] = job
+    jobs = list(deduped.values())
     doc = {"run_date": date_str, "registered": False,
            "note": "Structured delivery data. Each job carries "
                    "delivery_text, attachment_path and ledger "

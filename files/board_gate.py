@@ -165,6 +165,9 @@ def equal_lambda(v, cand_record=None):
     model = (cand_record or {}).get("model") or {}
     if isinstance(model, dict):
         pairs.append((_num(model.get("lh")), _num(model.get("la"))))
+    # Owner H: early verdicts record lh/la on the verdict itself.
+    pairs.append((_num(v.get("lh")), _num(v.get("la"))))
+    pairs.append((_num(v.get("lambda_home")), _num(v.get("lambda_away"))))
     xg = v.get("xg") or {}
     if isinstance(xg, dict):
         pairs.append((_num(xg.get("home")), _num(xg.get("away"))))
@@ -884,11 +887,13 @@ def _swap_to(v, c, violations, reason=None):
     if c["market_id"] is not None:
         v["market_id"] = c["market_id"]
     # bookAs must always name the shipped leg (early slips book from
-    # it); preserve a known market_id when the candidate lacks one.
-    _ba = v.get("bookAs") or {}
+    # it). Owner H: never preserve the original leg's market_id when
+    # the candidate lacks one: that paired the target's name with
+    # the original's id, an incoherent booking identity. A null id
+    # is honest; binding then uses the exact name/specifier/outcome.
     v["bookAs"] = {"market_id": str(c["market_id"])
                    if c["market_id"] is not None
-                   else _ba.get("market_id"),
+                   else None,
                    "market_name": c["market"],
                    "selection_desc": c["outcome"],
                    "specifier": c["specifier"]}
@@ -982,8 +987,11 @@ def _no_market_or_data(v, cand_record=None):
         # false no_markets the validator cross-check refutes.
         if markets_offered(v) == 0:
             return "no_markets"
-        if data_score(v) is None and \
-                _num(v.get("story_data_100")) is None:
+        # Data 0 is absent data, not a published score that can
+        # price a market (19 Dec: Data 0, 16 markets offered, the
+        # reason said no_data but the code stayed no_markets).
+        if data_score(v) in (None, 0) and \
+                _num(v.get("story_data_100")) in (None, 0):
             return "no_data"
         return None
     if data_score(v) is None and _num(v.get("story_data_100")) is None:

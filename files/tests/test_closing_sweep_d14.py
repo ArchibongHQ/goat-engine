@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES_DIR = os.path.dirname(HERE)
@@ -341,6 +342,21 @@ class TestSweepSummary(unittest.TestCase):
         self.assertIsNone(summ.maybe_finalize(self.run_dir, now=midday))
         self.assertFalse(os.path.exists(
             os.path.join(self.run_dir, "closing_sweep_summary.json")))
+
+    def test_maybe_finalize_known_kickoffs_skips_reload(self):
+        # 19 Dec 2026: maybe_finalize reloaded verdicts + fixtures
+        # every tick (~20s under load) only to learn kickoffs were
+        # still pending. Callers that already hold the rows pass
+        # their kickoffs; pending kickoffs return None with no reload
+        # (this run dir is empty, so a reload would find no kickoffs
+        # and also return None -- the pin is that known future
+        # kickoffs short-circuit before any file read).
+        midday = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+        future = datetime(2026, 12, 9, 18, 0, tzinfo=timezone.utc)
+        with mock.patch.object(summ, "_load_json_list",
+                               side_effect=AssertionError("reloaded")):
+            self.assertIsNone(summ.maybe_finalize(
+                self.run_dir, now=midday, kickoffs=[future]))
 
     def test_finalize_writes_summary_and_is_idempotent(self):
         verdicts = [self._verdict("sr:match:A", 18)]

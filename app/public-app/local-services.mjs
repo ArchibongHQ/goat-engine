@@ -77,13 +77,19 @@ export function validateVendorEnv(env = process.env) {
   };
   httpsUrl('cache', 'UPSTASH_REDIS_REST_URL');
   httpsUrl('storage', 'R2_ENDPOINT');
-  httpsUrl('analytics', 'UMAMI_URL');
   // cloud.umami.is serves the browser script only. Server events
-  // post to https://gateway.umami.is, so the script host as
-  // UMAMI_URL is malformed config and fails closed.
+  // post to https://gateway.umami.is, so UMAMI_URL must be that
+  // exact origin: https, that host, no userinfo, port, path,
+  // query or hash. Anything else is malformed config and fails
+  // closed, so events never post to a wrong or lookalike host.
   if (env.UMAMI_URL) {
-    try { if (new URL(env.UMAMI_URL).hostname === 'cloud.umami.is')
-      add('analytics', 'malformed_configuration'); } catch { /* named above */ }
+    try {
+      const u = new URL(env.UMAMI_URL);
+      if (u.protocol !== 'https:' || u.hostname !== 'gateway.umami.is'
+        || u.username || u.password || u.port || u.search || u.hash
+        || (u.pathname !== '' && u.pathname !== '/'))
+        add('analytics', 'malformed_configuration');
+    } catch { add('analytics', 'malformed_configuration'); }
   }
   httpsUrl('bachs', 'BACHS_API_URL');
   if (env.SENTRY_DSN) {
@@ -107,7 +113,7 @@ export function validateVendorEnv(env = process.env) {
     add('payments', 'live_money_gated');
   else if (env.PAYSTACK_SECRET_KEY && !env.PAYSTACK_SECRET_KEY.startsWith('sk_test_'))
     add('payments', 'malformed_configuration');
-  for (const [vendor, name] of [['ai', 'GEMINI_MODEL'], ['ai', 'DEEPSEEK_MODEL']]) {
+  for (const [vendor, name] of [['ai', 'GEMINI_CHAT_MODEL'], ['ai', 'GEMINI_LIVE_SCORES_MODEL'], ['ai', 'GEMINI_MODEL'], ['ai', 'DEEPSEEK_MODEL']]) {
     if (env[name] && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(env[name]))
       add(vendor, 'malformed_configuration');
   }

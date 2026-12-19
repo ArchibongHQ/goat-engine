@@ -108,7 +108,7 @@ test('chat response carries aiModel for an entitled vendor reply', async () => {
     'import json, sys',
     'print(json.dumps({"status": 200, "model": sys.argv[2], "text": "vendor reply", "error": None}))',
   ].join('\n'));
-  // No GEMINI_MODEL: the code default must reach the response, so a
+  // No GEMINI_CHAT_MODEL: the Helium default must reach the response, so a
   // restart without the env pin still reports the proven model.
   const server = createApp({ env: { GEMINI_HELPER_PATH: helperPath }, boardDir: fixtureBoardDir() });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -131,7 +131,8 @@ test('chat response carries aiModel for an entitled vendor reply', async () => {
     assert.equal(chat.body.entitled, true);
     assert.equal(chat.body.aiMode, 'vendor');
     assert.equal(chat.body.aiProvider, 'gemini');
-    assert.equal(chat.body.aiModel, 'gemini-3.5-flash-lite');
+    assert.equal(chat.body.aiModel, 'gemini-helium');
+    assert.equal(chat.body.aiThinkingLevel, 'MEDIUM');
   } finally {
     server.close();
   }

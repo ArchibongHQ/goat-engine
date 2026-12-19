@@ -60,9 +60,15 @@ CONSECUTIVE_FAILURE_ALERT = 2
 # Board artifact fallback: if stage recording was not wired for a run
 # but a board plainly exists, the dead-man's switch stays quiet.
 BOARD_GLOBS = ("*Punter Report*.html", "report.html", "codes.json")
-DEFAULT_LEDGER_PATH = os.path.expanduser(
+# The one canonical delivery-ledger path (19 Dec 2026). Every
+# reader and writer names this constant; a second spelling of the
+# path is how a ledger goes "absent" while history sits elsewhere.
+# delivery_ledger.DEFAULT_LEDGER_PATH must equal this value (a
+# test pins the pair). DEFAULT_LEDGER_PATH stays as the old name.
+CANONICAL_LEDGER_PATH = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/hidden_files/"
     "delivery_ledger.json")
+DEFAULT_LEDGER_PATH = CANONICAL_LEDGER_PATH
 
 
 def _now_wat(now=None):
@@ -268,7 +274,7 @@ def validate_delivery_plan(run_dir, ledger_path=None, crons_dir=None,
     gaps, covered = [], {}
     # Telegram: ledger SENT families (withheld variant counts).
     sent, wa_sent, wa_attempted = set(), set(), {}
-    ledger_path = ledger_path or DEFAULT_LEDGER_PATH
+    ledger_path = ledger_path or CANONICAL_LEDGER_PATH
     try:
         import importlib.util
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -392,6 +398,82 @@ def record_stage(run_dir, stage, status, detail="", now=None,
     except Exception as exc:  # noqa: BLE001 - fail-open is the contract
         print(f"pipeline_health: stage record failed ({exc!r}); "
               f"continuing", file=sys.stderr)
+        return False
+
+
+def _ledger_module():
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "delivery_ledger.py")
+    spec = importlib.util.spec_from_file_location(
+        "_goat_delivery_ledger", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def reconcile_deliver_stage(run_dir, ledger_path=None, date=None,
+                            now=None):
+    """Append-only deliver-stage reconciliation from ledger proof.
+
+    When the ledger proves Telegram codes/report/all-fixtures and
+    WhatsApp board/all-fixtures SENT for the run date, a deliver
+    stage that is not ok is corrected to ok: the superseded record
+    is kept verbatim in ``corrections`` with the reconciled-at
+    time and the ledger evidence, in the same write. History is
+    never rewritten or backdated, an already-ok stage appends
+    nothing (retries are idempotent), and unproven delivery
+    changes nothing. Returns True only when a correction was
+    written. Never raises: bookkeeping must not block delivery.
+    """
+    try:
+        if not run_dir or not os.path.isdir(run_dir):
+            return False
+        date = date or os.path.basename(os.path.normpath(run_dir))
+        ledger_path = ledger_path or CANONICAL_LEDGER_PATH
+        mod = _ledger_module()
+        report = mod.delivery_completeness(
+            ledger_path, date,
+            expected_channel_kinds=["telegram", "whatsapp"])
+        sent = {}
+        for chan, det in (report.get("channels") or {}).items():
+            sent.setdefault(mod.channel_kind(chan), set()).update(
+                det.get("sent") or [])
+        telegram = {"codes", "report", "all_fixtures"}
+        whatsapp = {"board", "all_fixtures"}
+        if not telegram.issubset(sent.get("telegram", set())) \
+                or not whatsapp.issubset(sent.get("whatsapp", set())):
+            return False
+        doc = load_stage_results(run_dir)
+        doc.setdefault("date", date)
+        previous = (doc.get("stages") or {}).get("deliver")
+        if previous and previous.get("status") == "ok":
+            return False
+        evidence = (
+            "delivery ledger %s proves Telegram codes/report/"
+            "all-fixtures and WhatsApp board/all-fixtures SENT "
+            "for %s" % (ledger_path, date))
+        doc.setdefault("corrections", []).append({
+            "stage": "deliver",
+            "previous": previous,
+            "new_status": "ok",
+            "reconciled_at_wat":
+                _now_wat(now).isoformat(timespec="seconds"),
+            "evidence": evidence,
+        })
+        doc["stages"]["deliver"] = {
+            "status": "ok",
+            "detail": "reconciled from delivery ledger proof",
+            "recorded_at_wat":
+                _now_wat(now).isoformat(timespec="seconds"),
+        }
+        doc["stopped_at"] = stopped_at(doc)
+        _atomic_write_json(
+            os.path.join(run_dir, STAGE_RESULTS_FILENAME), doc)
+        return True
+    except Exception as exc:  # noqa: BLE001 - fail-open bookkeeping
+        print(f"pipeline_health: deliver reconcile failed "
+              f"({exc!r}); continuing", file=sys.stderr)
         return False
 
 
@@ -688,7 +770,7 @@ def main(argv=None):
     try:
         # F-362: a missing default ledger alerts as unverifiable
         # after 06:00, never silence.
-        ledger = args.ledger or DEFAULT_LEDGER_PATH
+        ledger = args.ledger or CANONICAL_LEDGER_PATH
         result = evaluate_health(args.runs_root, date, now=now,
                                  ledger_path=ledger,
                                  crons_dir=args.crons_dir)

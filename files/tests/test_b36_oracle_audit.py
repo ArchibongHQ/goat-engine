@@ -18,6 +18,7 @@ FILES = os.path.dirname(HERE)
 REPO = os.path.dirname(FILES)
 sys.path.insert(0, FILES)
 
+import delivery_ledger as dl  # noqa: E402
 import oracle_audit as oa  # noqa: E402
 
 DATE = "2026-12-18"
@@ -84,6 +85,7 @@ class ReceiptTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.ledger = os.path.join(self.tmp, "delivery_ledger.json")
+        dl.init_ledger(self.ledger)
         rec = oa.build_record(DATE, ORACLE, GOAT)
         _, self.report = oa.write_record(self.tmp, rec)
 
@@ -127,6 +129,7 @@ class CliAndCronTests(unittest.TestCase):
         self.assertTrue(os.path.exists(
             os.path.join(tmp, "oracle_audit_%s.json" % DATE)))
         ledger = os.path.join(tmp, "ledger.json")
+        dl.init_ledger(ledger)
         self.assertEqual(oa.main(["receipt-count", "--ledger", ledger,
                                   "--date", DATE]), 0)
         self.assertEqual(oa.receipt_count(ledger, DATE), 0)

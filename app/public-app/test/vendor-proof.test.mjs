@@ -64,7 +64,7 @@ test('production with no vendors fails closed everywhere, zero network', async (
 test('partial config fails closed instead of placeholder success', async () => {
   const v = createVendorClients({
     env: { RESEND_API_KEY: 're_x', UPSTASH_REDIS_REST_URL: 'https://up.example',
-      UMAMI_URL: 'https://umami.example', R2_BUCKET: 'bkt' },
+      UMAMI_URL: 'https://gateway.umami.is', R2_BUCKET: 'bkt' },
     fetchImpl: noNetwork,
   });
   assert.equal((await v.email.send({ to: 'a@b.ng', subject: 'Hi', text: 'x' })).reason,
@@ -80,7 +80,7 @@ test('Resend, Upstash, Sentry, Umami configured shapes and failures', async () =
     RESEND_API_KEY: 're_test', RESEND_FROM: 'GOAT AI <hello@usegoatai.com>',
     UPSTASH_REDIS_REST_URL: 'https://up.example', UPSTASH_REDIS_REST_TOKEN: 'tok',
     SENTRY_DSN: 'https://publickey@o1.ingest.sentry.io/42',
-    UMAMI_URL: 'https://umami.example', UMAMI_WEBSITE_ID: 'site1',
+    UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site1',
   };
   const v = createVendorClients({ env, fetchImpl: fake(calls, (url) => {
     if (url.includes('up.example')) return jsonRes([{ result: 3 }, { result: 1 }]);
@@ -205,4 +205,46 @@ test('umami script host is refused in validation, gateway passes', () => {
   const good = validateVendorEnv({
     UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site1' });
   assert.equal(good.ok, true, JSON.stringify(good.issues));
+});
+
+// Exact origin guard: only https://gateway.umami.is is a valid
+// UMAMI_URL. Any other https host, a lookalike, a path, a query
+// string or userinfo would post events, with the website ID, to
+// the wrong place and can still answer HTTP 200.
+test('umami URL must be the exact gateway origin', () => {
+  const refused = [
+    'https://cloud.umami.is',
+    'https://umami.example',
+    'https://gateway.umami.is.example.com',
+    'http://gateway.umami.is',
+    'https://gateway.umami.is/api/send',
+    'https://gateway.umami.is/?x=1',
+    'https://user:pass@gateway.umami.is',
+    'https://gateway.umami.is:8443',
+    'https://gateway.umami.is/#frag',
+  ];
+  for (const url of refused) {
+    const r = validateVendorEnv({ UMAMI_URL: url, UMAMI_WEBSITE_ID: 'site1' });
+    assert.equal(r.ok, false, url);
+    assert.ok(r.issues.some((i) => i.vendor === 'analytics'
+      && i.code === 'malformed_configuration'), url);
+  }
+  for (const url of ['https://gateway.umami.is', 'https://gateway.umami.is/']) {
+    const r = validateVendorEnv({ UMAMI_URL: url, UMAMI_WEBSITE_ID: 'site1' });
+    assert.equal(r.ok, true, `${url}: ${JSON.stringify(r.issues)}`);
+  }
+});
+
+test('umami track with a wrong host makes zero fetch calls', async () => {
+  for (const url of ['https://cloud.umami.is', 'https://umami.example']) {
+    let calls = 0;
+    const v = createVendorClients({
+      env: { UMAMI_URL: url, UMAMI_WEBSITE_ID: 'site1' },
+      fetchImpl: async () => { calls += 1; return jsonRes({ cache: 'x' }); },
+    });
+    const r = await v.analytics.track({ name: 'pageview', consent: true });
+    assert.equal(r.tracked, false, url);
+    assert.equal(r.reason, 'malformed_configuration', url);
+    assert.equal(calls, 0, url);
+  }
 });

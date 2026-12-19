@@ -449,7 +449,7 @@ class ReviewerBlockersTest(unittest.TestCase):
             "label": "shadow_only_unpromoted", "fixtures": 100,
             "fixtures_both_teams": 20}})
         _s, ev = rc.xg_fresh_status(xj, None, "2026-12-17")
-        self.assertIn("APWin shadow 20/100 prep fixtures (20.0%", ev)
+        self.assertIn("APWin shadow 20/100 full fixtures (20.0%", ev)
         self.assertNotIn("APWin shadow 20/152", ev)
 
     def test_invalid_counts_omit_the_quote(self):

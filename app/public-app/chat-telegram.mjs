@@ -46,6 +46,8 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     releaseAt: new Date(job.releaseAt).toISOString(),
     reply: job.reply, aiMode: job.aiMode, aiProvider: job.aiProvider,
     aiModel: job.aiModel ?? null, aiStatus: job.aiStatus ?? null, aiError: job.aiError ?? null,
+    aiThinkingLevel: job.aiThinkingLevel ?? null,
+    aiFallback: Boolean(job.aiFallback), aiReceipt: job.aiReceipt ?? null,
     quota: quotaView(job.userId, job.tier),
     queue: queueView(job, db.data.chatJobs, now()),
   });
@@ -61,6 +63,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         job.status = 'cancelled'; job.reply = null;
         job.aiMode = 'not-called'; job.aiProvider = null;
         job.aiModel = null; job.aiStatus = null; job.aiError = null;
+        job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
         job.cancelledAt = now();
         db.audit('chat.cancelled', { userId: job.userId, jobId: job.id, channel: job.channel }, now());
         continue;
@@ -76,6 +79,9 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
         job.aiModel = ai.model ?? null;
         job.aiStatus = ai.status ?? null;
         job.aiError = ai.error ?? null;
+        job.aiThinkingLevel = ai.thinkingLevel ?? null;
+        job.aiFallback = Boolean(ai.fallback);
+        job.aiReceipt = ai.receipt ?? null;
         // A vendor error is never masked as the placeholder reply.
         job.reply = ai.reply || (ai.mode === 'vendor-error'
           ? 'The AI provider could not be reached. No answer was generated. Please try again.'
@@ -83,12 +89,16 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       } catch (e) {
         await vendors.errors.capture(e, { route: 'chat', jobId: job.id });
         job.aiMode = 'vendor-error'; job.aiProvider = null; job.aiModel = null;
+        job.aiThinkingLevel = null; job.aiFallback = false; job.aiReceipt = null;
         job.aiStatus = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
         job.aiError = e?.message || 'vendor_error';
         job.reply = 'The AI provider could not be reached. No answer was generated. Please try again.';
       }
       job.status = 'answered'; job.answeredAt = now();
-      db.audit('chat.answered', { userId: job.userId, jobId: job.id, channel: job.channel }, now());
+      db.audit('chat.answered', { userId: job.userId, jobId: job.id, channel: job.channel,
+        aiProvider: job.aiProvider, aiModel: job.aiModel,
+        aiThinkingLevel: job.aiThinkingLevel, aiFallback: job.aiFallback,
+        aiReceipt: job.aiReceipt }, now());
     }
     db.save();
   }
@@ -99,7 +109,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
     const user = userId ? db.data.users.find((u) => u.id === userId) : null;
     const entitlement = user ? payments.entitlementFor(userId) : null;
     const tier = entitlement ? entitlement.tier : 'free-trial';
-    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, aiModel: null, aiStatus: null, aiError: null, quota: user ? quotaView(userId, tier) : null });
+    const reject = (reason) => ({ ok: false, reason, tier, entitled: Boolean(entitlement), status: 'rejected', reply: null, aiMode: 'not-called', aiProvider: null, aiModel: null, aiStatus: null, aiError: null, aiThinkingLevel: null, aiFallback: false, aiReceipt: null, quota: user ? quotaView(userId, tier) : null });
     if (!userId) return reject('auth_required');
     // Responsible betting and deletion reach every channel: a paused,
     // self-excluded or deleted account never chats or spends quota,
@@ -130,6 +140,7 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       message: message.slice(0, 4000), enqueuedAt: t,
       releaseAt: gate.releaseAtMs, status: 'queued', reply: null,
       aiMode: 'not-called', aiProvider: null, aiModel: null, aiStatus: null, aiError: null,
+      aiThinkingLevel: null, aiFallback: false, aiReceipt: null,
     };
     db.data.chatJobs.push(job);
     db.audit('chat.queued', { userId, jobId: job.id, channel, action }, t);

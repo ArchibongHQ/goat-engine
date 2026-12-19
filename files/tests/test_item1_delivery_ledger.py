@@ -94,6 +94,7 @@ class LedgerTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ledger = os.path.join(self.tmp.name, "delivery_ledger.json")
+        dl.init_ledger(self.ledger)
         self.chat = "123456789"
 
     def tearDown(self):
@@ -351,7 +352,23 @@ class TestLedgerIntegrity(LedgerTestBase):
             dl.load_ledger(self.ledger)
 
     def test_missing_ledger_is_empty_not_corrupt(self):
-        self.assertEqual(dl.load_ledger(self.ledger), dl._empty_ledger())
+        # New contract (19 Dec 2026): a missing ledger is refused,
+        # never read as empty. An absent file once hid the whole
+        # delivery history and the checklist could not close.
+        # Empty is available only through explicit init.
+        missing = os.path.join(self.tmp.name, "missing_ledger.json")
+        with self.assertRaises(dl.MissingLedgerError):
+            dl.load_ledger(missing)
+        self.assertEqual(dl.load_ledger(missing, init=True),
+                         dl._empty_ledger())
+        self.assertFalse(os.path.exists(missing))
+        dl.init_ledger(missing)
+        self.assertEqual(dl.load_ledger(missing), dl._empty_ledger())
+        # Init never overwrites an existing ledger.
+        dl.record_intent(missing, "2026-12-02",
+                         dl.ARTIFACT_REPORT, self.chat)
+        dl.init_ledger(missing)
+        self.assertEqual(len(dl.load_ledger(missing)["entries"]), 1)
 
     def test_atomic_write_leaves_no_partial_file(self):
         for i in range(5):
@@ -572,6 +589,7 @@ class TestPicksTextFlag(unittest.TestCase):
         import delivery_ledger as dl
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             sent = []
             real = st.api_post_json
 
@@ -602,6 +620,7 @@ class TestPicksTextFlag(unittest.TestCase):
         import send_telegram as st
         with tempfile.TemporaryDirectory() as tmp:
             ledger = os.path.join(tmp, "ledger.json")
+            dl.init_ledger(ledger)
             real = st.api_post_json
             st.api_post_json = lambda m, p, token_override=None: {
                 "ok": True, "message_id": 7}
