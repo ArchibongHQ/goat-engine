@@ -64,6 +64,7 @@ $('dashOut').textContent=[d.profile.displayName||d.profile.email,'Plan: '+d.subs
 $('dashName').value=d.profile.displayName;$('dashNotify').checked=d.settings.notifications;
 $('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=d.settings.country||'';$('dashLanguage').value=d.settings.language||'en';
 $('dashLimit').value=d.settings.dailySpendLimitNaira??'';
+$('dashBankroll').value=d.settings.bankrollNaira??'';$('dashGuardUnitPct').value=d.settings.guardrailUnitPct??'';$('dashGuardLimitPct').value=d.settings.guardrailDailyLossLimitPct??'';
 if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
 $('dashSlips').innerHTML=slipCards(d.slips)+pickCard(d.reports&&d.reports.freeTrialPick,'Free Trial pick');bindCopy($('dashSlips'))}
 async function buildStrategy(){const target=$('sbTarget').value;
@@ -77,7 +78,7 @@ b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met'
 b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
 const country=$('dashCountry').value.trim().toUpperCase();const bookmaker=$('dashBookmaker').value.trim();
-const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value})});
+const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value,bankrollNaira:$('dashBankroll').value===''?null:Number($('dashBankroll').value),guardrailUnitPct:$('dashGuardUnitPct').value===''?null:Number($('dashGuardUnitPct').value),guardrailDailyLossLimitPct:$('dashGuardLimitPct').value===''?null:Number($('dashGuardLimitPct').value)})});
 $('settingsOut').textContent=r.body.ok?'Saved. Your default bookmaker now fills the Code Hub form.':'Not saved: '+(r.body.reason||r.status)+'. Country must be a 2 letter code like NG.';
 if(r.body.ok&&bookmaker)$('chBookmaker').value=bookmaker}
 async function dashAction(p){const r=await api(p,{method:'POST',headers:authHeaders()});
@@ -189,6 +190,8 @@ const payload={plannedStakeNaira:Number($('tiltPlanned').value),recent};if($('ti
 const r=await api('/api/guardrail/tilt-check',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('tiltOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the planned stake, usual unit and recent bets.')}
 async function guardrailTool(){const payload={bankrollNaira:Number($('guardBankroll').value)};if($('guardUnitPct').value)payload.unitPct=Number($('guardUnitPct').value);if($('guardLimitPct').value)payload.dailyLossLimitPct=Number($('guardLimitPct').value);if($('guardTodayLoss').value)payload.todayLossNaira=Number($('guardTodayLoss').value);if($('guardLosingRun').value)payload.losingRun=Number($('guardLosingRun').value);if($('guardPlanned').value)payload.plannedStakeNaira=Number($('guardPlanned').value);
 const r=await api('/api/guardrail/bankroll',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('guardOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the bankroll and percents.')}
+async function ledgerGuardrailTool(){const payload={};if($('ledgerGuardPlanned').value)payload.plannedStakeNaira=Number($('ledgerGuardPlanned').value);
+const r=await api('/api/dashboard/guardrails',{method:'POST',headers:authHeaders(),body:JSON.stringify(payload)});const b=r.body;$('ledgerGuardOut').textContent=(b.lines?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Sign in, save your limits in dashboard settings, and settle ledger entries first.'))+(b.ok?'\nSuggested stake now: '+b.suggestedStakeNaira+' naira'+(b.stakePaused?'. Stake paused.':'.'):'')}
 async function popularTool(){let slips;try{slips=JSON.parse($('popularSlips').value)}catch(e){$('popularOut').textContent='Slips must be valid JSON';return}
 const payload={slips};if($('popularDate').value)payload.date=$('popularDate').value;
 const r=await api('/api/slip/popular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
@@ -287,7 +290,7 @@ async function clerkComplete(){if(!clerkReady)return;if(!clerkRequireDeclaration
 async function clerkSignOut(){if(clerkReady&&window.Clerk)await Clerk.signOut();
 token='';localStorage.removeItem('goatToken');sessionStorage.removeItem('goatClerkAge18');
 clerkOut('Signed out. The app session on this device was cleared.')}
-const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
+const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,ledgerGuardrailTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action;if(a==='go-account'){location.hash='#account';return}
 if(b.dataset.hold&&!b.dataset.holdDone){e.preventDefault();return}
 const f=ACTIONS[a];if(!f)return;

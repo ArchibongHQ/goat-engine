@@ -102,6 +102,11 @@
 <input id="guardPlanned" placeholder="Planned stake in naira (optional)">
 <button data-action="guardrailTool">Show my guardrail</button>
 <pre id="guardOut"></pre></div>
+<div class="card"><h3>Guardrail from your ledger</h3>
+<p><small>Signed in only. This check reads your own ledger and your saved bankroll, unit percent and daily loss limit from dashboard settings. Today loss, losing run and recent bets come from your ledger, not from numbers you type here. Ledger entries are self-reported and not verified with any bookmaker. Save your limits in dashboard settings first. 18+</small></p>
+<input id="ledgerGuardPlanned" placeholder="Planned next stake in naira (optional, runs the tilt check)">
+<button data-action="ledgerGuardrailTool">Check my ledger guardrail</button>
+<pre id="ledgerGuardOut"></pre></div>
 <div class="card"><h3>Most loaded codes today</h3>
 <p><small>Give the popular slips you found, with their load counts, and get them ranked most loaded first with a conversion pack for each. These are other players slips, not our picks. Load counts are as supplied by you, not verified, and nothing is fetched from a bookmaker list or stored. Popularity is not a sign a slip will win. 18+</small></p>
 <input id="popularDate" placeholder="Date, for example 2026-12-18 (optional)">
@@ -149,6 +154,9 @@
 <label>Language <select id="dashLanguage"><option value="en">English</option><option value="pidgin">Pidgin</option></select></label>
 <label><input id="dashNotify" type="checkbox" checked class="w-auto"> Notifications on</label>
 <input id="dashLimit" type="number" min="0" placeholder="Daily spend limit in naira (optional)">
+<input id="dashBankroll" type="number" min="0" placeholder="Bankroll in naira for the ledger guardrail (optional)">
+<input id="dashGuardUnitPct" type="number" min="0" step="0.1" placeholder="Guardrail unit percent of bankroll (optional, assumed 1 if blank)">
+<input id="dashGuardLimitPct" type="number" min="0" step="0.1" placeholder="Guardrail daily loss limit percent (optional, assumed 5 if blank)">
 <pre id="settingsOut"></pre>
 <button data-action="saveSettings">Save settings</button></div>
 <div class="card"><h3>Responsible betting</h3>
