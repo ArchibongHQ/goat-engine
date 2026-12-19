@@ -11,7 +11,7 @@ import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
 import { resolveBuildIdentity } from '../build-identity.mjs';
-import { allowlistLog } from '../qqueue/infra-obs/src/observability.mjs';
+import { allowlistLog, requestTraceId, referenceId } from '../qqueue/infra-obs/src/observability.mjs';
 
 const json = (res, code, body) => {
   res.writeHead(code, { 'content-type': 'application/json' });
@@ -42,26 +42,36 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined, lo
   return createServer((req, res) => {
   const startedAtMs = Date.now();
   const url = new URL(req.url, 'http://localhost');
+  // Q78: one trace ID per request. A valid traceparent is accepted,
+  // anything else mints fresh, so a planted header value can never
+  // become the reference. The reference equals the trace ID, fits
+  // the Q92 reference slot, and joins the error response to the log.
+  const traceId = requestTraceId(req.headers.traceparent);
+  const reference = referenceId({ traceId });
+  res.setHeader('x-reference-id', reference);
+  const reply = (code, body) => json(res, code,
+    code >= 400 ? { ...body, referenceId: reference } : body);
   res.on('finish', () => {
     try {
       log(allowlistLog({
         ts: new Date().toISOString(),
         level: res.statusCode >= 500 ? 'error' : 'info',
         service: 'backend',
+        traceId,
         route: ROUTE_LABELS.has(url.pathname) ? url.pathname : 'unmatched',
         status: res.statusCode,
         latencyMs: Date.now() - startedAtMs,
       }));
     } catch { /* logging must never break a request */ }
   });
-  if (url.pathname === '/health') return json(res, 200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId, buildSource: buildIdentity.source });
-  if (url.pathname === '/api/tiers') return json(res, 200, { tiers: Object.keys(TIERS).map((t) => getTierPolicy(t)) });
+  if (url.pathname === '/health') return reply(200, { ok: true, mode: 'local-only', money: false, subscriberData: false, app: 'backend', buildId, buildSource: buildIdentity.source });
+  if (url.pathname === '/api/tiers') return reply(200, { tiers: Object.keys(TIERS).map((t) => getTierPolicy(t)) });
   if (url.pathname === '/api/chat-delay') {
     const tier = url.searchParams.get('tier') || 'jjc';
     const now = Date.now();
-    return json(res, 200, enforceDelay({ tier, action: 'chat', enqueuedAtMs: now, nowMs: now }));
+    return reply(200, enforceDelay({ tier, action: 'chat', enqueuedAtMs: now, nowMs: now }));
   }
-  if (url.pathname === '/api/challenge/categories') return json(res, 200, { categories: CATEGORIES });
+  if (url.pathname === '/api/challenge/categories') return reply(200, { categories: CATEGORIES });
 
   const reportMatch = url.pathname.match(/^\/api\/reports\/today\/(report|all-fixtures)$/);
   if (url.pathname === '/api/reports/today' || reportMatch) {
@@ -86,18 +96,18 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined, lo
       publishedAtMs, nowMs: Date.now(),
     });
     if (!reportMatch) {
-      return json(res, decision.allowed ? 200 : decision.status, {
+      return reply(decision.allowed ? 200 : decision.status, {
         date, decision,
         preview: decision.preview ? 'Free preview only. Full report is paid.' : undefined,
       });
     }
     if (url.searchParams.has('download')) {
-      return json(res, 403, { error: 'download_not_allowed', note: 'Reports are view only inside the dashboard.' });
+      return reply(403, { error: 'download_not_allowed', note: 'Reports are view only inside the dashboard.' });
     }
-    if (!decision.allowed) return json(res, decision.status, { error: decision.reason, decision });
+    if (!decision.allowed) return reply(decision.status, { error: decision.reason, decision });
     const file = kind === 'report' ? join(runDir, 'report.html')
       : join(runDir, `all_fixtures_${date}.html`);
-    if (!runDir || !existsSync(file)) return json(res, 404, { error: 'report_not_published' });
+    if (!runDir || !existsSync(file)) return reply(404, { error: 'report_not_published' });
     // Stream, never load whole: the all-fixtures file reached
     // 354 MB on 23 Dec 2026. Gzip transfer was about 14 MB.
     // View only and entitlement checks above stay unchanged.
@@ -115,7 +125,7 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined, lo
     done.catch(() => res.destroy());
     return undefined;
   }
-  if (url.pathname === '/api/loyalty') return json(res, 200, { streakLadder: STREAK_LADDER, redeem: REDEEM_CATALOGUE });
+  if (url.pathname === '/api/loyalty') return reply(200, { streakLadder: STREAK_LADDER, redeem: REDEEM_CATALOGUE });
   if (url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     return res.end(`<!doctype html><title>GOAT AI local backend</title>
@@ -132,7 +142,7 @@ export function createApp({ env = process.env, buildIdentityRoot = undefined, lo
 <p>API: /health /api/tiers /api/chat-delay?tier=jjc /api/challenge/categories /api/loyalty</p>
 </body>`);
   }
-  return json(res, 404, { error: 'not_found' });
+  return reply(404, { error: 'not_found' });
   });
 }
 
