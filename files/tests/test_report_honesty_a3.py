@@ -66,11 +66,11 @@ class TestHeadlinePool(unittest.TestCase):
                          ["CleanB", "CleanA", "CleanC"])
         self.assertEqual(h["excluded"],
                          {"thin": 1, "not_supported": 1,
-                          "slip_ineligible": 1})
+                          "slip_ineligible": 1, "no_gate_proof": 0})
 
     def test_dashboard_ev_headline_and_edge_line(self):
         html = br.dashboard_honesty_html(BOARD)
-        self.assertIn("EV-positive picks: 5 of 6", html)
+        self.assertIn("EV-positive picks: 6 of 6", html)
         self.assertIn("Positive value edge: 6 of 6", html)
         self.assertIn("edge is not profit", html)
         self.assertIn("Strongest 5", html)
@@ -125,7 +125,7 @@ class TestFixtureCard(unittest.TestCase):
 
     def test_ev_lb_goals_only_and_slips(self):
         html = self.card(BOARD[3])  # CleanA, xG none
-        self.assertIn("EV +10.0", html)
+        self.assertIn("Headline EV +20.0", html)
         self.assertIn("lower-bound EV -18.0", html)
         self.assertIn("goals-only", html)
         self.assertIn("In slips: Steady 5", html)
@@ -174,7 +174,7 @@ class TestOddsAge(unittest.TestCase):
         now = datetime(2026, 12, 18, 5, 28, tzinfo=timezone.utc)
         line = br.odds_age_line(vs, [], now=now)
         self.assertIn("4h 22m", line)
-        self.assertIn("stale", line)
+        self.assertIn("over 4h", line)
         self.assertIn("re-reads live odds", line)
 
     def test_missing_time_disclosed_not_invented(self):

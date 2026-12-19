@@ -103,8 +103,8 @@ class FullVerifierCase(unittest.TestCase):
         plain = card(verdict())
         with_gv = card(verdict(goal_verifier=full_gv()))
         # The selection line itself is identical with and without the block.
-        sel_line = ("Analysis pick (watchlist): <b>Over/Under (total=2.5) — Over 2.5</b> @ "
-                    "<b>1.85</b> · Confidence <b>68%</b>")
+        sel_line = ("Analysis pick (watchlist): Over/Under (total=2.5) \u2014 Over 2.5 @ "
+                    "1.85 · Confidence 68%")
         self.assertIn(sel_line, plain)
         self.assertIn(sel_line, with_gv)
         # A card with no goal_verifier degrades to the "not run" line;
