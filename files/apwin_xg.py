@@ -213,13 +213,22 @@ def freshness_ok(row, run_date):
         return False, "stale_no_matches"
     return True, "ok"
 
-def fetch_slug(slug, timeout=75):
-    """Firecrawl Local markdown (free), curl fallback. Public pages only."""
+def fetch_slug(slug, timeout=30):
+    """Direct HTML via curl first (parser handles it, about 3s a page);
+    Firecrawl Local markdown fallback. Public pages only."""
     url = f"https://www.apwin.com/team/{slug}/"
     env = dict(os.environ, FIRECRAWL_CLOUD="off")
     for k in ("http_proxy", "https_proxy", "all_proxy",
               "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
         env.setdefault(k, "http://127.0.0.1:18080")
+    try:
+        p = subprocess.run(["curl", "-sL", "--max-time", str(timeout),
+                            "-A", "Mozilla/5.0", url],
+                           capture_output=True, text=True, timeout=timeout + 10, env=env)
+        if p.returncode == 0 and len(p.stdout) > 1000:
+            return p.stdout  # direct HTML, parser handles it; text conversion lost headings
+    except Exception:
+        pass
     fc = os.path.expanduser("~/.cargo/bin/firecrawl-local")
     if os.path.exists(fc):
         try:
@@ -229,14 +238,6 @@ def fetch_slug(slug, timeout=75):
                 return p.stdout
         except Exception:
             pass
-    try:
-        p = subprocess.run(["curl", "-sL", "--max-time", str(timeout),
-                            "-A", "Mozilla/5.0", url],
-                           capture_output=True, text=True, timeout=timeout + 10, env=env)
-        if p.returncode == 0 and len(p.stdout) > 1000:
-            return p.stdout  # direct HTML, parser handles it; text conversion lost headings
-    except Exception:
-        pass
     return None
 
 def _html_to_text(html):
