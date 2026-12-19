@@ -66,7 +66,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert abs(m["combined_odds"] - 3.0) < 1e-9
         assert abs(m["implied_probability"] - 1.0 / 3.0) < 1e-9
         assert abs(m["ev"] - (0.56 * 3.0 - 1.0)) < 1e-9
-        line = sc.metrics_line("top_3", legs, m)
+        line = sc.metrics_line("top_3_by_slip_score", legs, m)
         for token in ("joint hit probability", "1-in-", "implied",
                       "EV"):
             assert token in line, line
@@ -106,7 +106,7 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_lottery_and_odds_target_label_classes(self):
         assert sc.label_class("lottery_ticket", pool(3)) == "lottery"
         assert sc.label_class("long_100", pool(3)) == "odds_target"
-        assert sc.label_class("single_best", pool(1)) == "clean"
+        assert sc.label_class("single_pick", pool(1)) == "clean"
 
 
     # --------------------------------------------------------------- Q12
@@ -120,7 +120,7 @@ class TestDs19SlipContract(unittest.TestCase):
                             ([leg(2), leg(2)], "duplicate"),
                             (pool(14) * 4, "50")):
             try:
-                sc.assert_slip_contract("top_3", legs)
+                sc.assert_slip_contract("top_3_by_slip_score", legs)
             except sc.SlipContractError as exc:
                 assert token in str(exc).lower(), str(exc)
             else:
@@ -130,7 +130,7 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_over_outcome_on_over_under_market_is_eligible(self):
         # P6 correction: the ban is Under outcomes, not the market name.
         legs = [leg(0, market="Over/Under", outcome="Over 1.5")]
-        assert sc.assert_slip_contract("non_under_treble", legs) is True
+        assert sc.assert_slip_contract("non_under_three", legs) is True
         assert not sc.is_under_direction(legs[0])
 
 
@@ -138,7 +138,7 @@ class TestDs19SlipContract(unittest.TestCase):
         good = pool(4)
         bad = leg(9, outcome="Under 2.5", conf=99.0)
         kept, exclusions = sc.enforce_slip_contract(
-            "top_3", [bad] + good[:2], pool=good, requested=3,
+            "top_3_by_slip_score", [bad] + good[:2], pool=good, requested=3,
             booking_time=BOOKING)
         assert [l["eventId"] for l in kept] == [l["eventId"]
                                                 for l in good[:2]]
@@ -156,7 +156,7 @@ class TestDs19SlipContract(unittest.TestCase):
         clean = pool(2)
         below_floor = leg(8, conf=95.0, lb_ev=-0.30)
         kept, exclusions = sc.enforce_slip_contract(
-            "top_3", clean + [below_floor], pool=clean, requested=3,
+            "top_3_by_slip_score", clean + [below_floor], pool=clean, requested=3,
             booking_time=BOOKING)
         assert len(kept) == 2  # ships short, never padded
         assert exclusions[0]["reason"].startswith("gate_failed")
@@ -165,13 +165,13 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_kickoff_must_be_more_than_ten_minutes_after_booking(self):
         soon = leg(0, kickoff_min=10)
         kept, exclusions = sc.enforce_slip_contract(
-            "single_best", [soon], pool=[], requested=1,
+            "single_pick", [soon], pool=[], requested=1,
             booking_time=BOOKING)
         assert kept == []
         assert exclusions[0]["reason"] == "kickoff_within_10_min"
         later = leg(1, kickoff_min=11)
         kept, exclusions = sc.enforce_slip_contract(
-            "single_best", [later], pool=[], requested=1,
+            "single_pick", [later], pool=[], requested=1,
             booking_time=BOOKING)
         assert len(kept) == 1 and exclusions == []
 
@@ -179,8 +179,8 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_slip_that_cannot_meet_label_does_not_ship_under_it(self):
         # Top 3 with only two qualifying legs renames to achieved count.
         name, note = sc.honest_display_name(
-            "top_3", "Top 3", pool(2), requested=3)
-        assert name != "Top 3"
+            "top_3_by_slip_score", "Top 3 by Slip Score", pool(2), requested=3)
+        assert name != "Top 3 by Slip Score"
         assert "2" in name
         assert note
 
@@ -190,23 +190,23 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_p1_to_p8_shapes(self):
         built = sc.build_short_slips(pool(14), booking_time=BOOKING)
         shapes = {name: len(info["legs"]) for name, info in built.items()}
-        assert shapes["single_best"] == 1          # P1
-        assert shapes["double_best"] == 2          # P2
-        assert shapes["top_3"] == 3                # P3
-        assert shapes["top_5_short"] == 5          # P4
-        assert shapes["top_8_step_up"] == 8        # P5
-        assert shapes["non_under_treble"] == 3     # P6
+        assert shapes["single_pick"] == 1          # P1
+        assert shapes["double_pick"] == 2          # P2
+        assert shapes["top_3_by_slip_score"] == 3                # P3
+        assert shapes["top_5_by_slip_score"] == 5          # P4
+        assert shapes["top_8_by_slip_score"] == 8        # P5
+        assert shapes["non_under_three"] == 3     # P6
         # P7: ten separate 1-leg codes, not one 10-leg slip.
         basket = built["singles_basket"]
         assert len(basket["singles"]) == 10
         assert all(len(s["legs"]) == 1 for s in basket["singles"])
         # P5 is step-up only, never default.
-        assert built["top_8_step_up"]["step_up_only"] is True
-        assert built["top_8_step_up"]["default"] is False
+        assert built["top_8_by_slip_score"]["step_up_only"] is True
+        assert built["top_8_by_slip_score"]["default"] is False
         # Nested accuracy family: P1 leg is inside P2 inside P3.
         ids = lambda info: [l["eventId"] for l in info["legs"]]  # noqa: E731
-        assert ids(built["single_best"])[0] in ids(built["double_best"])
-        assert set(ids(built["double_best"])) <= set(ids(built["top_3"]))
+        assert ids(built["single_pick"])[0] in ids(built["double_pick"])
+        assert set(ids(built["double_pick"])) <= set(ids(built["top_3_by_slip_score"]))
         # Every P slip prints joint probability and 1-in-N.
         for name, info in built.items():
             if name == "singles_basket":
@@ -227,11 +227,11 @@ class TestDs19SlipContract(unittest.TestCase):
                  leg(4, conf=91.0, market="GG/NG", outcome="No",
                      market_family="btts")]
         built = sc.build_short_slips(mixed, booking_time=BOOKING)
-        legs = built["non_under_treble"]["legs"]
+        legs = built["non_under_three"]["legs"]
         assert [l["eventId"] for l in legs] == [
             mixed[1]["eventId"], mixed[2]["eventId"], mixed[3]["eventId"]]
         reasons = {e["eventId"]: e["reason"]
-                   for e in built["non_under_treble"]["exclusions"]}
+                   for e in built["non_under_three"]["exclusions"]}
         assert "under" in reasons[mixed[0]["eventId"]]
 
 
@@ -248,15 +248,15 @@ class TestDs19SlipContract(unittest.TestCase):
         # Slip-eligible fixtures are not on the no-bet list.
         assert verdicts[0]["eventId"] not in by_id
         lines = sc.format_no_bet_list(rows)
-        assert lines and "No bet" in lines[0]
+        assert lines and "No Bet List" in lines[0]
 
 
     def test_short_slips_drop_rather_than_substitute_non_qualifying(self):
         thin_pool = pool(2) + [leg(9, conf=99.0, thin_data=True),
                                leg(10, conf=98.0, lb_ev=-0.40)]
         built = sc.build_short_slips(thin_pool, booking_time=BOOKING)
-        assert len(built["top_5_short"]["legs"]) == 2
-        assert built["top_5_short"]["display_name"] != "Top 5"
+        assert len(built["top_5_by_slip_score"]["legs"]) == 2
+        assert built["top_5_by_slip_score"]["display_name"] != "Top 5 by Slip Score"
         assert len(built["singles_basket"]["singles"]) == 2
 
 
@@ -265,7 +265,7 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_reprice_at_binding_recomputes_ev_and_joint(self):
         legs = [leg(0, conf=80.0, odds=1.50), leg(1, conf=70.0, odds=2.00)]
         bound = {legs[0]["eventId"]: 1.40, legs[1]["eventId"]: 2.10}
-        out = sc.reprice_slip("double_best", legs, bound,
+        out = sc.reprice_slip("double_pick", legs, bound,
                               booking_time=BOOKING)
         assert out["dropped"] == []
         m = out["metrics"]
@@ -279,7 +279,7 @@ class TestDs19SlipContract(unittest.TestCase):
     def test_reprice_drops_outside_clean_band_and_drift_and_coherence(self):
         # Bound price shortens so lb_ev falls below the clean floor.
         short = leg(0, conf=60.0, odds=2.00, lb_ev=-0.10)
-        out = sc.reprice_slip("single_best", [short],
+        out = sc.reprice_slip("single_pick", [short],
                               {short["eventId"]: 1.20},
                               booking_time=BOOKING)
         assert out["legs"] == []
@@ -289,7 +289,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert out["dropped"][0]["bound_odds"] == 1.20
         # Coherence fence: confidence vs implied over 25 points.
         incoherent = leg(1, conf=95.0, implied_prob=60.0)
-        out = sc.reprice_slip("single_best", [incoherent],
+        out = sc.reprice_slip("single_pick", [incoherent],
                               {incoherent["eventId"]: 1.50},
                               booking_time=BOOKING)
         assert out["legs"] == []
@@ -306,7 +306,7 @@ class TestDs19SlipContract(unittest.TestCase):
                               booking_time=BOOKING)
         assert len(out["legs"]) == 1
         assert out["label_class"] == "lottery"
-        clean = sc.reprice_slip("single_best", [copy.deepcopy(lot)],
+        clean = sc.reprice_slip("single_pick", [copy.deepcopy(lot)],
                                 {lot["eventId"]: 1.80},
                                 booking_time=BOOKING)
         assert clean["legs"] == []
@@ -316,7 +316,7 @@ class TestDs19SlipContract(unittest.TestCase):
         legs = pool(3)
         manifest = sc.booking_manifest(
             date="2026-12-19", booker="fixture",
-            slips=[{"category": "top_3", "code": "ABC123",
+            slips=[{"category": "top_3_by_slip_score", "code": "ABC123",
                     "legs": legs, "bound_odds": {
                         l["eventId"]: 1.45 for l in legs},
                     "dropped": [{"eventId": "sr:match:9",
@@ -341,7 +341,7 @@ class TestDs19SlipContract(unittest.TestCase):
     # Coordinator rulings 19 Dec 2026.
     def test_drift_exactly_25_percent_passes_flagged(self):
         one = leg(0, conf=80.0, odds=2.00)
-        out = sc.reprice_slip("single_best", [one],
+        out = sc.reprice_slip("single_pick", [one],
                               {one["eventId"]: 1.50},
                               booking_time=BOOKING)
         assert len(out["legs"]) == 1
@@ -350,7 +350,7 @@ class TestDs19SlipContract(unittest.TestCase):
 
     def test_adverse_drift_above_25_drops_even_if_band_passes(self):
         one = leg(0, conf=92.0, odds=2.00)
-        out = sc.reprice_slip("single_best", [one],
+        out = sc.reprice_slip("single_pick", [one],
                               {one["eventId"]: 1.40},
                               booking_time=BOOKING)
         assert out["legs"] == []
@@ -358,7 +358,7 @@ class TestDs19SlipContract(unittest.TestCase):
 
     def test_favourable_drift_kept_flagged_if_band_passes(self):
         one = leg(0, conf=80.0, odds=1.50)
-        out = sc.reprice_slip("single_best", [one],
+        out = sc.reprice_slip("single_pick", [one],
                               {one["eventId"]: 2.00},
                               booking_time=BOOKING)
         assert len(out["legs"]) == 1
@@ -372,7 +372,7 @@ class TestDs19SlipContract(unittest.TestCase):
                  .update(verdict="NOT_SUPPORTED"), "not_supported"),
                 (lambda v: v.update(evidence_audit_stale=True),
                  "stale")):
-            for cat in ("single_best", "lottery_ticket"):
+            for cat in ("single_pick", "lottery_ticket"):
                 one = leg(0, conf=80.0, odds=1.80)
                 mutate(one)
                 kept, exclusions = sc.enforce_slip_contract(

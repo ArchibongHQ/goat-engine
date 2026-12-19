@@ -15,8 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # noqa: E402
 from test_ds19_slip_contract import BOOKING, leg, pool  # noqa: E402
 
-SHORT = ["single_best", "double_best", "top_3", "top_5_short",
-         "top_8_step_up", "non_under_treble", "singles_basket"]
+SHORT = ["single_pick", "double_pick", "top_3_by_slip_score", "top_5_by_slip_score",
+         "top_8_by_slip_score", "non_under_three", "singles_basket"]
 
 
 def build(vs):
@@ -34,8 +34,8 @@ class TestShortSlipsBoard(unittest.TestCase):
         for name in SHORT:
             self.assertIn(name, cfg["approved_slips"])
         cats = {c["name"]: c for c in cfg["categories"]}
-        self.assertTrue(cats["top_8_step_up"]["step_up_only"])
-        self.assertFalse(cats["top_8_step_up"]["default"])
+        self.assertTrue(cats["top_8_by_slip_score"]["step_up_only"])
+        self.assertFalse(cats["top_8_by_slip_score"]["default"])
         self.assertTrue(cats["singles_basket"]["singles"])
         self.assertEqual(slip_builder.singles_categories(cfg),
                          ["singles_basket"])
@@ -49,14 +49,14 @@ class TestShortSlipsBoard(unittest.TestCase):
         built = build(pool(14))
         shapes = {n: len(built[n]["legs"]) for n in SHORT}
         self.assertEqual(shapes, {
-            "single_best": 1, "double_best": 2, "top_3": 3,
-            "top_5_short": 5, "top_8_step_up": 8,
-            "non_under_treble": 3, "singles_basket": 10})
+            "single_pick": 1, "double_pick": 2, "top_3_by_slip_score": 3,
+            "top_5_by_slip_score": 5, "top_8_by_slip_score": 8,
+            "non_under_three": 3, "singles_basket": 10})
         self.assertEqual(len(built["singles_basket"]["singles"]), 10)
         self.assertTrue(all(
             len(s["legs"]) == 1
             for s in built["singles_basket"]["singles"]))
-        self.assertTrue(built["top_8_step_up"]["step_up_only"])
+        self.assertTrue(built["top_8_by_slip_score"]["step_up_only"])
         for name, info in built.items():
             self.assertIn("slip_metrics", info, name)
             self.assertIn("label_class", info, name)
@@ -66,7 +66,7 @@ class TestShortSlipsBoard(unittest.TestCase):
                         for l in info["legs"]]
             self.assertFalse(
                 any(o.startswith("under") for o in outcomes), name)
-        self.assertIn("1-in-", built["top_3"]["metrics_line"])
+        self.assertIn("1-in-", built["top_3_by_slip_score"]["metrics_line"])
         self.assertEqual(built["lottery_ticket"]["label_class"],
                          "lottery")
 
@@ -75,8 +75,8 @@ class TestShortSlipsBoard(unittest.TestCase):
                         leg(10, verdict="NO_BET",
                             no_bet_reason="thin_data")]
         built = build(vs)
-        self.assertEqual(len(built["top_5_short"]["legs"]), 2)
-        self.assertIn("2 legs", built["top_5_short"]["display_name"])
+        self.assertEqual(len(built["top_5_by_slip_score"]["legs"]), 2)
+        self.assertIn("2 legs", built["top_5_by_slip_score"]["display_name"])
         cfg = slip_builder.load_config()
         with mock.patch.object(slip_builder, "_early_overnight_legs",
                                return_value=None):
@@ -92,9 +92,9 @@ class TestShortSlipsBoard(unittest.TestCase):
         doc = slip_builder.slips_document(built)
         by_cat = {s["category"]: s for s in doc["slips"]}
         self.assertIn("joint_hit_probability",
-                      by_cat["top_3"]["slip_metrics"])
+                      by_cat["top_3_by_slip_score"]["slip_metrics"])
         self.assertEqual(len(by_cat["singles_basket"]["singles"]), 10)
-        self.assertTrue(by_cat["top_8_step_up"]["step_up_only"])
+        self.assertTrue(by_cat["top_8_by_slip_score"]["step_up_only"])
 
 
 if __name__ == "__main__":

@@ -71,14 +71,14 @@ BANNED_LABEL_PHRASES = ("low-variance", "low variance", "safe",
 
 # P1-P7 shapes. P8 is a presentation list, not a slip.
 SHORT_SLIP_SPECS = (
-    ("single_best", "Single Best Pick", 1),
-    ("double_best", "Double Best Picks", 2),
-    ("top_3", "Top 3", 3),
-    ("top_5_short", "Top 5", 5),
-    ("top_8_step_up", "Top 8 (step-up only)", 8),
-    ("non_under_treble", "Non-Under Treble", 3),
+    ("single_pick", "Single Pick", 1),
+    ("double_pick", "Double Pick", 2),
+    ("top_3_by_slip_score", "Top 3 by Slip Score", 3),
+    ("top_5_by_slip_score", "Top 5 by Slip Score", 5),
+    ("top_8_by_slip_score", "Top 8 by Slip Score (step-up only)", 8),
+    ("non_under_three", "Non-Under Three", 3),
 )
-SINGLES_BASKET = ("singles_basket", "Singles Basket", 10)
+SINGLES_BASKET = ("singles_basket", "Singles Basket (separate codes)", 10)
 SHORT_SLIP_NAMES = frozenset(
     [s[0] for s in SHORT_SLIP_SPECS] + [SINGLES_BASKET[0]])
 
@@ -441,11 +441,16 @@ def enforce_slip_contract(category, legs, pool=None, requested=None,
     return kept, exclusions
 
 
-def _rank(legs):
-    """Accuracy rank: confidence first, then combined score."""
+def _rank(legs, by_slip_score=False):
+    """Accuracy rank. Slip Score is the combined score; the
+    Top N by Slip Score slips rank on it first. Other short
+    slips rank confidence first, then Slip Score."""
     def key(leg):
-        return (-(_num((leg or {}).get("confidence")) or 0.0),
-                -(_num((leg or {}).get("combined_score")) or 0.0),
+        conf = -(_num((leg or {}).get("confidence")) or 0.0)
+        score = -(_num((leg or {}).get("combined_score")) or 0.0)
+        first, second = (score, conf) if by_slip_score \
+            else (conf, score)
+        return (first, second,
                 str((leg or {}).get("eventId") or ""))
     return sorted([l for l in legs or [] if isinstance(l, dict)],
                   key=key)
@@ -454,7 +459,8 @@ def _rank(legs):
 def _eligible_pool(category, verdicts, booking_time=None):
     """Slip-eligible legs only, one per fixture, ranked (Q11)."""
     out, exclusions, seen = [], [], set()
-    for leg in _rank(verdicts):
+    for leg in _rank(verdicts,
+                     by_slip_score="by_slip_score" in str(category)):
         eid = str(leg.get("eventId") or "")
         if eid in seen:
             exclusions.append(_exclusion(leg, "duplicate_fixture"))
@@ -492,8 +498,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "label_class": label_class(name, kept, cfg),
             "exclusions": exclusions + dropped,
             "shortfall": note,
-            "step_up_only": name == "top_8_step_up",
-            "default": name != "top_8_step_up",
+            "step_up_only": name == "top_8_by_slip_score",
+            "default": name != "top_8_by_slip_score",
         }
     name, display, n = SINGLES_BASKET
     pool, exclusions = _eligible_pool(name, verdicts, booking_time)
@@ -535,7 +541,7 @@ def no_bet_list(verdicts, booking_time=None):
         if v.get("verdict") == "NO_BET":
             reason = v.get("no_bet_reason") or "no_bet"
         else:
-            reason = leg_contract_reason("single_best", v,
+            reason = leg_contract_reason("single_pick", v,
                                          booking_time)
             if reason is None:
                 continue
@@ -550,7 +556,7 @@ def no_bet_list(verdicts, booking_time=None):
 
 
 def format_no_bet_list(rows):
-    lines = ["No bet list: %d fixture(s) not slip-eligible"
+    lines = ["No Bet List: %d fixture(s) not slip-eligible"
              % len(rows or [])]
     for row in rows or []:
         lines.append("No bet: %s [%s: %s] - %s"

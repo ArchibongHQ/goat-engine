@@ -5052,9 +5052,9 @@ def apply_exact_duplicate_dedup(built):
                        # P1-P7 accuracy family: nested by design,
                        # each shape books under its own category
                        # with the identity noted (19 Dec 2026).
-                       "single_best", "double_best", "top_3",
-                       "top_5_short", "top_8_step_up",
-                       "non_under_treble", "singles_basket"}
+                       "single_pick", "double_pick", "top_3_by_slip_score",
+                       "top_5_by_slip_score", "top_8_by_slip_score",
+                       "non_under_three", "singles_basket"}
     seen = {}
     dups = []
     for name, info in built.items():
@@ -5638,8 +5638,8 @@ OVERLAP_EXEMPT = frozenset({
     # P1-P7 nested accuracy family: the top leg is inside the
     # double inside the treble by design, so the overlap cap
     # cannot judge it. Appearances still list in exposure.
-    "single_best", "double_best", "top_3", "top_5_short",
-    "top_8_step_up", "non_under_treble", "singles_basket"})
+    "single_pick", "double_pick", "top_3_by_slip_score", "top_5_by_slip_score",
+    "top_8_by_slip_score", "non_under_three", "singles_basket"})
 
 
 def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
