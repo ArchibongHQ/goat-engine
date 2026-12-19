@@ -103,7 +103,16 @@ def resolve_slug(team, slug_index, aliases=None):
             return cands[0]
     return None
 
-def candidate_slugs(team, slug_index, aliases=None, limit=3):
+def slug_token_index(slug_index):
+    """Token to slugs inverted index. Candidate lookup over the full
+    14k slug set per team otherwise dominates the shadow budget."""
+    index = {}
+    for slug in slug_index:
+        for token in set(slug.split("-")):
+            index.setdefault(token, []).append(slug)
+    return index
+
+def candidate_slugs(team, slug_index, aliases=None, limit=3, token_index=None):
     """Ranked identity candidates: alias/exact/affix first, then slugs
     containing every distinctive team token, then first-token matches.
     Caller MUST league-verify fetched pages before accepting."""
@@ -120,19 +129,17 @@ def candidate_slugs(team, slug_index, aliases=None, limit=3):
             out.append(v)
     toks = [t for t in exact.split("-") if t not in ("fc", "cf", "sc", "afc") and len(t) > 2]
     if toks:
-        scored = []
-        for slug in slug_index:
-            if not identity_ok(team, slug)[0]:
-                continue
-            st = set(slug.split("-"))
-            if all(t in st for t in toks):
-                scored.append((len(st), slug))
+        token_index = token_index or slug_token_index(slug_index)
+        pools = [set(token_index.get(t, [])) for t in toks]
+        common = set.intersection(*pools) if pools else set()
+        scored = [(len(set(slug.split("-"))), slug) for slug in common
+                  if identity_ok(team, slug)[0]]
         for _, slug in sorted(scored):
             if slug not in out:
                 out.append(slug)
         if len(out) < limit:
-            first = [slug for slug in slug_index
-                     if toks[0] in slug.split("-") and identity_ok(team, slug)[0]]
+            first = [slug for slug in token_index.get(toks[0], [])
+                     if identity_ok(team, slug)[0]]
             for slug in sorted(first, key=lambda x: (len(x.split("-")), x)):
                 if slug not in out:
                     out.append(slug)
@@ -321,8 +328,9 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
     ttl = cfg.get("cache_ttl_days", 3) * 86400
     results, misses, rejects = {}, [], []
     todo = []
+    token_index = slug_token_index(slug_index)
     for name, league in teams.items():
-        cands = candidate_slugs(name, slug_index, aliases)
+        cands = candidate_slugs(name, slug_index, aliases, token_index=token_index)
         if not cands:
             misses.append({"team": name, "league": league, "reason": "no_slug"})
             continue
