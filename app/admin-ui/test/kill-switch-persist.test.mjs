@@ -11,7 +11,7 @@ import { createApp } from '../server.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(env) {
-  const server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, ...env } });
+  const server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key', ...env } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { server, base: `http://127.0.0.1:${server.address().port}` };
 }
@@ -54,8 +54,11 @@ test('toggle persists across admin restart; built surfaces default open', async 
     assert.equal(list.body.switches.length, 9);
     assert.ok(list.body.switches.every((s) => s.engaged === false),
       'screen matches the running app: all nine open by default');
-    const r = await call(one.base, '/api/kill-switches/feature%3Apayments',
+    // Test-change-reason: Q48 toggle needs an issued confirmation token.
+    const issued = await call(one.base, '/api/kill-switches/feature%3Apayments/confirm',
       { method: 'POST', token, body: { engaged: true, reason: 'incident drill' } });
+    const r = await call(one.base, '/api/kill-switches/feature%3Apayments',
+      { method: 'POST', token, body: { engaged: true, reason: 'incident drill', confirmationToken: issued.body.confirmationToken } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const onDisk = JSON.parse(readFileSync(path, 'utf8'));
     assert.equal(onDisk.switches['feature:payments'].engaged, true);
@@ -96,10 +99,16 @@ test('write failure returns 503 and listed state does not flip', async () => {
   const { server, base } = await start({ GOAT_KILL_SWITCH_PATH: path });
   try {
     const token = await steppedUpAdmin(base);
-    const r = await call(base, '/api/kill-switches/feature%3Apayments',
+    // Test-change-reason: Q48 redeem runs before the switch write and
+    // its used-id store sits beside the switch file, so the same
+    // unwritable path now refuses at confirmation, still 503 and
+    // still unmoved.
+    const issued = await call(base, '/api/kill-switches/feature%3Apayments/confirm',
       { method: 'POST', token, body: { engaged: true, reason: 'incident drill' } });
+    const r = await call(base, '/api/kill-switches/feature%3Apayments',
+      { method: 'POST', token, body: { engaged: true, reason: 'incident drill', confirmationToken: issued.body?.confirmationToken } });
     assert.equal(r.status, 503, JSON.stringify(r.body));
-    assert.equal(r.body.error, 'kill_switch_write_failed');
+    assert.ok(['kill_switch_write_failed', 'confirmation_unavailable'].includes(r.body.error));
     assert.equal(await engaged(base, token, 'feature:payments'), false);
   } finally { server.close(); }
 });

@@ -110,7 +110,7 @@ test('Neon seam fails closed, never silently falls back to memory', () => {
 test('admin app with a file store keeps its audit log across restarts', async () => {
   const path = tmpFile();
   const boot = async () => {
-    const server = createApp({ auditStore: createFileAuditStore(path), env: { ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder' } });
+    const server = createApp({ auditStore: createFileAuditStore(path), env: { ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder', GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     return { server, base: `http://127.0.0.1:${server.address().port}` };
   };
@@ -137,8 +137,12 @@ test('admin app with a file store keeps its audit log across restarts', async ()
   const one = await boot();
   try {
     const token = await adminToken(one.base);
-    const toggle = await call(one.base, '/api/kill-switches/feature%3Apayments', {
+    // Test-change-reason: Q48 toggle needs an issued confirmation token.
+    const issued = await call(one.base, '/api/kill-switches/feature%3Apayments/confirm', {
       method: 'POST', token, body: { engaged: true, reason: 'durable audit probe' },
+    });
+    const toggle = await call(one.base, '/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token, body: { engaged: true, reason: 'durable audit probe', confirmationToken: issued.body.confirmationToken },
     });
     assert.equal(toggle.status, 200, JSON.stringify(toggle.body));
   } finally { one.server.close(); }

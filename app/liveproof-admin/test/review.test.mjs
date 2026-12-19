@@ -28,7 +28,7 @@ const seed = () => ({
 
 async function fresh(t, options = {}) {
   let clock = new Date(T0);
-  const app = await startLiveproofAdmin({ seed: seed(), now: () => clock, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...options });
+  const app = await startLiveproofAdmin({ seed: seed(), now: () => clock, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' }, ...options });
   t.after(() => app.close());
   return { app, setClock: (d) => { clock = d; }, advanceMs: (ms) => { clock = new Date(clock.getTime() + ms); } };
 }
@@ -235,8 +235,13 @@ test('step-up stale: exact 5 minute boundary works, 1ms past it refuses clean', 
   const { app, advanceMs } = await fresh(t);
   const admin = await stepped(app, 'admin');
   advanceMs(5 * 60 * 1000);
-  const atBoundary = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', {
+  // Test-change-reason: Q48 toggle needs an issued confirmation token.
+  const issued = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments/confirm', {
     token: admin, body: { engaged: true, reason: 'boundary' },
+  });
+  assert.equal(issued.status, 200, issued.text);
+  const atBoundary = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', {
+    token: admin, body: { engaged: true, reason: 'boundary', confirmationToken: issued.body.confirmationToken },
   });
   assert.equal(atBoundary.status, 200, atBoundary.text);
   advanceMs(1);

@@ -13,7 +13,7 @@ import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(seed = {}, now) {
-  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...(now ? { now } : {}) });
+  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' }, ...(now ? { now } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {
@@ -196,8 +196,12 @@ test('audit is append-only, hash chained, filterable and tamper evident', async 
   const app = await start(structuredClone(SEED));
   try {
     const admin = await app.steppedAdmin();
-    await app.call('/api/kill-switches/feature%3Apayments', {
+    // Test-change-reason: Q48 toggle needs an issued confirmation token.
+    const issued = await app.call('/api/kill-switches/feature%3Apayments/confirm', {
       method: 'POST', token: admin, body: { engaged: true, reason: 'audit chain probe' },
+    });
+    await app.call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token: admin, body: { engaged: true, reason: 'audit chain probe', confirmationToken: issued.body.confirmationToken },
     });
     const all = await app.call('/api/audit', { token: admin });
     assert.ok(all.body.entries.length >= 2);

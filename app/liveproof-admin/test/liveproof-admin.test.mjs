@@ -52,7 +52,7 @@ const seed = {
 };
 
 before(async () => {
-  app = await startLiveproofAdmin({ seed, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  app = await startLiveproofAdmin({ seed, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } });
   base = app.base;
 });
 after(() => app.close());
@@ -82,6 +82,7 @@ async function stepped(role, baseUrl = base) {
 
 // Concrete valid calls for every ready mutation, keyed by policy id.
 const CALLS = {
+  'kill-switch.confirm': ['/api/kill-switches/feature%3Apayments/confirm', { engaged: true }],
   'kill-switch.toggle': ['/api/kill-switches/feature%3Apayments', { engaged: true }],
   'feature-flag.toggle': ['/api/feature-flags/conversion', { enabled: false }],
   'user.tier': ['/api/users/u1/tier', { tier: 'jjc' }],
@@ -210,7 +211,7 @@ test('prize fulfilment stays budget gated until the budget is approved', async (
   // Fresh instance: the shared seed has budgetApproved true so the ready
   // matrix can fulfil. Here the gate is closed and must refuse cleanly.
   const gated = await startLiveproofAdmin({
-    seed: { prizes: [{ id: 'pr-gated', status: 'pending' }] }, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD },
+    seed: { prizes: [{ id: 'pr-gated', status: 'pending' }] }, now: () => NOW, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' },
   });
   try {
     const adminPlain = await login('admin', gated.base);
@@ -287,7 +288,15 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
     const [path, body] = CALLS[m.id];
     const token = m.minRole === 'admin' ? admin : operator;
     const reason = `live proof ${m.id}`;
-    const r = await call(path, { method: 'POST', token, body: { ...body, reason } });
+    // Test-change-reason: Q48 toggle needs a token issued for the
+    // exact change before it will move.
+    let extra = {};
+    if (m.id === 'kill-switch.toggle') {
+      const issued = await call(`${path}/confirm`, { method: 'POST', token, body: { ...body, reason } });
+      assert.equal(issued.status, 200, JSON.stringify(issued.body));
+      extra = { confirmationToken: issued.body.confirmationToken };
+    }
+    const r = await call(path, { method: 'POST', token, body: { ...body, reason, ...extra } });
     assert.ok([200, 201].includes(r.status), `${m.id} got ${r.status} ${JSON.stringify(r.body)}`);
     const audit = await call(`/liveproof/audit?action=${encodeURIComponent(m.auditAction)}`, { token: admin });
     const entry = audit.body.entries.find((e) => e.reason === reason);
@@ -332,7 +341,7 @@ test('audit filter by actor, reference and action; no delete route', async () =>
 
 test('honest empty states and step-up expiry on a fresh empty instance', async () => {
   let clock = new Date('2026-12-16T01:00:00.000Z');
-  const empty = await startLiveproofAdmin({ seed: {}, now: () => clock, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  const empty = await startLiveproofAdmin({ seed: {}, now: () => clock, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } });
   try {
     const viewer = await login('viewer', empty.base);
     const overview = await call('/api/overview', { token: viewer, baseUrl: empty.base });
@@ -346,8 +355,12 @@ test('honest empty states and step-up expiry on a fresh empty instance', async (
     assert.equal(emptyState('X', []).empty, true);
 
     const admin = await stepped('admin', empty.base);
-    const ok = await call('/api/kill-switches/feature%3Apayments', {
+    // Test-change-reason: Q48 toggle needs an issued confirmation token.
+    const issuedOk = await call('/api/kill-switches/feature%3Apayments/confirm', {
       method: 'POST', token: admin, body: { engaged: true, reason: 'fresh step-up' }, baseUrl: empty.base,
+    });
+    const ok = await call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token: admin, body: { engaged: true, reason: 'fresh step-up', confirmationToken: issuedOk.body.confirmationToken }, baseUrl: empty.base,
     });
     assert.equal(ok.status, 200);
     clock = new Date(clock.getTime() + 6 * 60 * 1000);
@@ -358,8 +371,11 @@ test('honest empty states and step-up expiry on a fresh empty instance', async (
     assert.equal(stale.body.error, 'step_up_required');
     const reStep = await call('/api/auth/step-up', { method: 'POST', token: admin, body: { password: PASSWORD }, baseUrl: empty.base });
     assert.equal(reStep.status, 200);
-    const retry = await call('/api/kill-switches/feature%3Apayments', {
+    const issuedRetry = await call('/api/kill-switches/feature%3Apayments/confirm', {
       method: 'POST', token: admin, body: { engaged: false, reason: 'after re step-up' }, baseUrl: empty.base,
+    });
+    const retry = await call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token: admin, body: { engaged: false, reason: 'after re step-up', confirmationToken: issuedRetry.body.confirmationToken }, baseUrl: empty.base,
     });
     assert.equal(retry.status, 200);
     // Wrong step-up password never opens the gate.

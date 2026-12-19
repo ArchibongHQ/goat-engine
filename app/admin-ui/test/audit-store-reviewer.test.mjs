@@ -37,17 +37,17 @@ test('reviewer: four processes appending at once still make one chain', async ()
 
 test('reviewer: ADMIN_AUDIT_LOG_PATH wires the file store; corrupt log refuses boot', async () => {
   const path = tmpFile();
-  const server = createApp({ env: { ADMIN_AUDIT_LOG_PATH: path, ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  const server = createApp({ env: { ADMIN_AUDIT_LOG_PATH: path, ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } });
   assert.equal(server.auditStore.kind, 'file');
   server.close();
   writeFileSync(path, '{"id":"audit-1","hash":"x","prevHash":"genesis"}\n');
-  assert.throws(() => createApp({ env: { ADMIN_AUDIT_LOG_PATH: path, ADMIN_UI_LOCAL_PASSWORD: PASSWORD } }),
+  assert.throws(() => createApp({ env: { ADMIN_AUDIT_LOG_PATH: path, ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } }),
     /audit log corrupt/, 'boot fails closed instead of starting a fresh chain');
 });
 
 test('reviewer: tamper under a running server blocks mutations, state unchanged', async () => {
   const path = tmpFile();
-  const server = createApp({ auditStore: createFileAuditStore(path), env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  const server = createApp({ auditStore: createFileAuditStore(path), env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (p, { method = 'GET', token, body } = {}) => {
@@ -64,8 +64,12 @@ test('reviewer: tamper under a running server blocks mutations, state unchanged'
     });
     const token = login.body.token;
     await call('/api/auth/step-up', { method: 'POST', token, body: { password: PASSWORD } });
-    const okToggle = await call('/api/kill-switches/feature%3Apayments', {
+    // Test-change-reason: Q48 toggle needs an issued confirmation token.
+    const issued = await call('/api/kill-switches/feature%3Apayments/confirm', {
       method: 'POST', token, body: { engaged: false, reason: 'reviewer probe' },
+    });
+    const okToggle = await call('/api/kill-switches/feature%3Apayments', {
+      method: 'POST', token, body: { engaged: false, reason: 'reviewer probe', confirmationToken: issued.body.confirmationToken },
     });
     assert.equal(okToggle.status, 200);
 

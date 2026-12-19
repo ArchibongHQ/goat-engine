@@ -7,7 +7,7 @@ let server; let base;
 const PASSWORD = 'local-admin-placeholder';
 
 before(async () => {
-  server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_CONFIRMATION_KEY: 'test-only-fake-confirmation-key' } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -87,8 +87,14 @@ test('kill switch toggle changes state and writes an audit entry', async () => {
   const token = await steppedUpAdmin();
   const before = await call('/api/kill-switches', { token });
   const was = before.body.switches.find((s) => s.name === 'feature:payments').engaged;
-  const r = await call('/api/kill-switches/feature%3Apayments', {
+// Test-change-reason: Q48 toggle now needs a confirmation token
+  // issued for the exact change, with a fake key in tests only.
+  const issued = await call('/api/kill-switches/feature%3Apayments/confirm', {
     method: 'POST', token, body: { engaged: !was, reason: 'rehearsing the kill switch before beta' },
+  });
+  assert.equal(issued.status, 200, JSON.stringify(issued.body));
+  const r = await call('/api/kill-switches/feature%3Apayments', {
+    method: 'POST', token, body: { engaged: !was, reason: 'rehearsing the kill switch before beta', confirmationToken: issued.body.confirmationToken },
   });
   assert.equal(r.status, 200);
   assert.equal(r.body.switch.engaged, !was);
@@ -101,7 +107,8 @@ test('kill switch toggle changes state and writes an audit entry', async () => {
   assert.equal(entry.reason, 'rehearsing the kill switch before beta');
   assert.equal(entry.role, 'admin');
   // Restore the fail-closed default.
-  await call('/api/kill-switches/feature%3Apayments', { method: 'POST', token, body: { engaged: true, reason: 'restore fail-closed default' } });
+  const restore = await call('/api/kill-switches/feature%3Apayments/confirm', { method: 'POST', token, body: { engaged: true, reason: 'restore fail-closed default' } });
+  await call('/api/kill-switches/feature%3Apayments', { method: 'POST', token, body: { engaged: true, reason: 'restore fail-closed default', confirmationToken: restore.body.confirmationToken } });
 });
 
 test('moderation action: placeholder item approved once, second decision refused', async () => {
