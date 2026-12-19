@@ -25,6 +25,9 @@ import { createLocalBoardChat } from '../board-chat/src/local-entry.js';
 import { SUPPORT_ARTICLES, SUPPORT_TAGS } from '../support/src/articles.mjs';
 import { killSwitchPath, switchEngaged } from '../support/src/kill-switches.mjs';
 import { announcementsPath, readAnnouncements, visibleAnnouncements } from '../support/src/announcements.mjs';
+import {
+  featureFlagPath, readFeatureFlags, isFlagEnabled, evaluateFlags,
+} from '../support/src/feature-flags.mjs';
 import { countryGate } from '../legal/policy.mjs';
 import { createProduct, referralPage, cancelPage, liveScoresPage } from './product.mjs';
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
@@ -177,6 +180,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const stopped = (name) => switchEngaged(killPath, name);
   const stoppedReply = (res, name) => json(res, 503,
     { ok: false, error: 'surface_stopped', switch: name });
+  // Feature flags: own shared file admin writes, read fresh per
+  // gated request. Corrupt file turns every flag off. A kill
+  // switch beats a flag: incident stop answers surface_stopped,
+  // planned rollout state answers feature_off.
+  const flagPath = featureFlagPath(env)
+    || (dbPath ? `${dbPath}.feature-flags.json` : null);
+  const flagOffReply = (res, name) => json(res, 503,
+    { ok: false, error: 'feature_off', flag: name });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
     bachsEnabled: env.BACHS_STAGED_ENABLED === '1',
@@ -236,6 +247,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   };
   const neonSettings = createNeonSettings({ database: vendors.database,
     serviceUserId: serviceUserId ?? env.GOAT_SERVICE_USER_ID });
+  const flagOn = (name, user) => {
+    const state = readFeatureFlags(flagPath);
+    const founding = user && state.flags[name]?.cohort === 'founding-first'
+      ? product.foundingFor(user.id).founding === true : false;
+    return isFlagEnabled(state, name, { userId: user?.id, founding, now: now() });
+  };
   const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, killSwitchPath: killPath, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
@@ -566,6 +583,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           if (extra.length) return v1Error('unknown_fields', 422,
             `Unknown fields: ${extra.join(', ')}. Send only legs and targetBookmakers.`);
           if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
+          if (!flagOn('conversion', { id: owner.userId })) return flagOffReply(res, 'conversion');
           const scope = `${owner.keyId}:${idem}`;
           const fingerprint = fingerprintBody(body);
           const prior = apiIdempotency.lookup(scope, fingerprint);
@@ -595,6 +613,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/health') return json(res, 200, { ok: true, mode: 'local-beta', envMode, money: false, subscriberData: false, app: 'public', buildId, buildSource: buildIdentity.source, database: db.mode, counts: db.counts() });
       // Q84: first ten minutes. Progress from server account state.
+      if (path === '/api/flags' && req.method === 'GET') {
+        const user = auth.verify(bearer(req));
+        const state = readFeatureFlags(flagPath);
+        const founding = user
+          && Object.values(state.flags).some((f) => f.cohort === 'founding-first')
+          ? product.foundingFor(user.id).founding === true : false;
+        return json(res, 200, { ok: true,
+          flags: evaluateFlags(state, { userId: user?.id, founding, now: now() }) });
+      }
       if (path === '/api/onboarding' && req.method === 'GET') {
         const user = auth.verify(bearer(req));
         return json(res, 200, onboardingPayload({ user, entitlement: user ? payments.entitlementFor(user.id) : null }));
@@ -854,6 +881,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // local placeholder secret never works in production.
         const expected = env.GOAT_TELEGRAM_PARITY_SECRET || (deployed ? null : 'local-placeholder-parity-secret');
         if (!secretMatches(req.headers['x-telegram-parity-secret'], expected)) return json(res, 401, { error: 'parity_auth_required' });
+        if (!flagOn('telegram-parity', null)) return flagOffReply(res, 'telegram-parity');
         const linked = auth.userByTelegramId(url.searchParams.get('telegramId') || '');
         if (!linked) return json(res, 404, { error: 'telegram_not_linked' });
         const d = dashboard.get(linked.id);
@@ -879,6 +907,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           return json(res, 422, { error: 'country_blocked', reason: countryGate({ country: body.country }).reason });
         const extra = unknownFields(body, ['tier', 'days', 'provider', 'country']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        if (!flagOn('payments', user)) return flagOffReply(res, 'payments');
         const r = payments.startCheckout({ userId: user.id, tier: body.tier, days: body.days, provider: body.provider });
         if (r.ok && env.PAYSTACK_HELPER_PATH && (body.provider || 'paystack') === 'paystack') {
           const init = await vendors.payments.paystackInitialize({ email: user.email, amountMinor: r.checkout.amountMinor, reference: r.checkout.reference });
@@ -1133,6 +1162,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (!user) return json(res, 401, { error: 'auth_required', note: 'Sign in first. Billing is checked before any AI call; tier comes from your entitlement, never from the request.' });
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION, note: 'Beta chats are logged. Accept the draft Terms first.' });
+        if (stopped('feature:llm-chat')) return stoppedReply(res, 'feature:llm-chat');
+        if (!flagOn('llm-chat', user)) return flagOffReply(res, 'llm-chat');
         const r = await chatTelegram.submitChat({ userId: user.id, message: body.message || '', action: body.action || 'chat', channel: 'web' });
         if (r.reason === 'surface_stopped') {
           return json(res, 503, { ...r, error: 'surface_stopped', switch: 'feature:llm-chat' });
@@ -1192,6 +1223,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // entitlement only, never the request body. No session means
         // Free Trial fencing, so no codes can leak.
         const user = auth.verify(bearer(req));
+        if (stopped('feature:llm-chat')) return stoppedReply(res, 'feature:llm-chat');
+        if (!flagOn('llm-chat', user)) return flagOffReply(res, 'llm-chat');
         const entitlement = user ? payments.entitlementFor(user.id) : null;
         const userId = user ? user.id : 'anonymous';
         const tier = entitlement ? entitlement.tier : 'free-trial';
@@ -1256,6 +1289,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // No paid entitlement means Free Trial practice entry.
         const entitlement = payments.entitlementFor(a.userId);
         a.body.tier = entitlement ? entitlement.tier : 'free-trial';
+        if (!flagOn('challenge', { id: a.userId })) return flagOffReply(res, 'challenge');
         const result = challenge().submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }
@@ -1304,6 +1338,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
         if (stopped('feature:code-hub')) return stoppedReply(res, 'feature:code-hub');
+        if (!flagOn('code-hub', { id: a.userId })) return flagOffReply(res, 'code-hub');
         try { return json(res, 201, { entry: codeHub().submit(a.body) }); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
@@ -1321,6 +1356,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        if (!flagOn('loyalty', { id: a.userId })) return flagOffReply(res, 'loyalty');
         try { return json(res, 201, loyalty.earn(a.body)); }
         catch (e) { return json(res, 422, { error: e.code || 'invalid', message: e.message }); }
       }
@@ -1342,6 +1378,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        if (!flagOn('loyalty', { id: a.userId })) return flagOffReply(res, 'loyalty');
         const extra = unknownFields(a.body, ['userId', 'itemId', 'idempotencyKey']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         if (typeof a.body.itemId !== 'string' || !a.body.itemId
@@ -1432,6 +1469,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           .digest('hex');
         if (req.method === 'GET') return json(res, 200, product.guestStatus(visitorKey));
         if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
+        if (!flagOn('conversion', null)) return flagOffReply(res, 'conversion');
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['idempotencyKey', 'targetBookmaker', 'legs']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
@@ -1645,6 +1683,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/convert/fan-out/job' && req.method === 'POST') {
           if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
+          if (!flagOn('conversion', user)) return flagOffReply(res, 'conversion');
           const entitlement = payments.entitlementFor(user.id);
           const r = product.startFanOutJob(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
@@ -1656,6 +1695,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/convert/fan-out' && req.method === 'POST') {
           if (stopped('feature:conversion')) return stoppedReply(res, 'feature:conversion');
+          if (!flagOn('conversion', user)) return flagOffReply(res, 'conversion');
           const entitlement = payments.entitlementFor(user.id);
           const r = await product.convertFanOut(user.id,
             entitlement ? entitlement.tier : 'free-trial', body);
@@ -1824,6 +1864,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
             return json(res, 422, { error: 'country_blocked', reason: countryGate({ country: body.country }).reason });
           const extra = unknownFields(body, ['tier', 'days', 'provider', 'country', 'fx']);
           if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+          if (!flagOn('payments', user)) return flagOffReply(res, 'payments');
           const r = await billing.startCheckout({ userId: user.id, email: user.email, tier: body.tier, days: body.days, provider: body.provider, fx: body.fx });
           return json(res, r.ok ? 201 : 422, r);
         }
