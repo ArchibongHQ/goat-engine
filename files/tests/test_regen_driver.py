@@ -264,7 +264,12 @@ class TestRegenDriverWiring(unittest.TestCase):
         story_cmd = [cmd for name, cmd in calls
                      if name.startswith("story")][0]
         self.assertIn("--live", story_cmd)
-        self.assertIn("story_selector.py", " ".join(story_cmd))
+        # Test-change-reason: Q8 one-engine entry replaces the
+        # standalone selector CLI; the regen story step must now
+        # name one_engine.py, and must not name the deprecated
+        # selector entry.
+        self.assertIn("one_engine.py", " ".join(story_cmd))
+        self.assertNotIn("story_selector.py", " ".join(story_cmd))
         consensus_cmd = [cmd for name, cmd in calls
                          if name == "consensus"][0]
         self.assertIn("build_consensus.py", " ".join(consensus_cmd))

@@ -659,9 +659,13 @@ class TestStoryVerdictHandoff(unittest.TestCase):
     def test_pick_carries_handoff_and_book_odds(self):
         event = _event_with_new_arms()
         pick = ss.get_story_pick("sr:match:50000001", event)
-        self.assertIsNotNone(pick.get("story_verdict"))
-        self.assertEqual(pick["story_verdict"]["market"],
-                         pick["market"])
+        # Test-change-reason: Q8 one-engine record carries the
+        # handoff fields at top level; the legacy nested
+        # story_verdict key is gone by design, so assert the flat
+        # shape with the same market and book-odds strength.
+        self.assertNotIn("story_verdict", pick)
+        self.assertIsNotNone(pick.get("market"))
+        self.assertIsNotNone(pick.get("story_market"))
         self.assertEqual(pick.get("odds_source"), "book")
         self.assertEqual(pick.get("book_odds"), pick.get("odds"))
         self.assertIsNotNone(pick.get("story_fair_odds"))

@@ -16,7 +16,7 @@ step-6 order (PIPELINE_WIRING.md §1): acquire -> enrich -> analyse
 (merge of the analysed batches via merge_main.py — the batch drivers
 are NOT run here; NE11's REGENERATION_PLAN.md §4 defines analyse as
 the merge step, the batches being produced by the batch agents) ->
-story (story_selector.py run_board --live) -> consensus
+story (one_engine.py --live) -> consensus
 (build_consensus.py, disabled-safe: a build failure never blocks) ->
 slip-build (rebuild slips.json from the new builder on the regen
 verdicts, M4 — the self-check must not consume the morning's 22-category
@@ -627,13 +627,13 @@ def _main(argv=None):
             # missing story_verdicts.json, but the driver does not).
             # B10 (regen, 2 Dec 2026): the pipeline never produces a
             # standalone last5.json (last-5 lives inside the gismo packet
-            # / enrichment_v2.json), and story_selector.py crashes on a
+            # / enrichment_v2.json), and the one-engine CLI crashes on a
             # missing --last5 file. Pass --last5 only when the file
             # exists; otherwise omit it (the story engine falls back to
             # football-data / FotMob / gismo-form sources, as the morning
             # shadow run and the NE2 live run did).
             story_cmd = ["python3",
-                         os.path.join(LIVE_FILES, "story_selector.py"),
+                         os.path.join(LIVE_FILES, "one_engine.py"),
                          "events.json",
                          "--football-data", "football_data.json"]
             if os.path.exists(os.path.join(run_dir, "last5.json")):

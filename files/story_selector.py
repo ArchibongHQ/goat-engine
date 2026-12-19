@@ -1,5 +1,15 @@
 """GOAT AI merged story engine + story-market selector (holistic plan item B1).
 
+DEPRECATED as a standalone entry point, 19 Dec 2026 (Q8 one-engine):
+new code calls files/one_engine.py analyse_fixture / analyse_board,
+where the engine itself finds the story, analyses and selects in one
+pipeline and stamps the one published score. Live cron bodies, the
+regen driver and the verifier now call that entry. Running this file
+directly refuses and names the one-engine CLI. This module stays as
+the internal maths library that pipeline uses, undeleted until the
+targeted tests and replay proof named in
+docs/one-engine-model-inventory.md pass clean under load control.
+
 Port (not vendored copy) of ORACLE's live stats-v1 story engine + story-market
 selector, merged with GOAT AI rules 17-22. Design doc:
 ``goat_story_selector_merge_design.md`` (design only, 1 Dec 2026); plan item B1
@@ -121,6 +131,70 @@ except ImportError:  # pragma: no cover - register lands with this file
     _classify_market = None
 import xg_provenance
 import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
+
+# One-engine sibling, loaded by explicit path only. A plain
+# "from one_engine import ..." can resolve to another tree's copy
+# when a shared process has a foreign files dir on sys.path, and
+# registering this module under its plain name would let a foreign
+# one_engine be kept by setdefault. Both modules therefore register
+# only under a path-derived alias, and a cached module is reused
+# only when its __file__ is the exact sibling file.
+import hashlib as _hashlib
+
+
+def _path_alias(stem, path):
+    digest = _hashlib.sha1(
+        os.path.realpath(path).encode("utf-8")).hexdigest()[:12]
+    return "%s__%s" % (stem, digest)
+
+
+def _register_self_alias():
+    # Isolated loaders (test collection by explicit path) may exec
+    # this file without registering it in sys.modules first. There
+    # is then no module object to alias; skipping beats a KeyError
+    # at import. Loaders that want alias reuse register first.
+    self_mod = sys.modules.get(__name__)
+    if self_mod is None:
+        return
+    alias = _path_alias("story_selector", __file__)
+    existing = sys.modules.get(alias)
+    if existing is None or os.path.realpath(
+            getattr(existing, "__file__", "")) != os.path.realpath(
+            __file__):
+        sys.modules[alias] = self_mod
+
+
+_register_self_alias()
+
+_ONE_ENGINE = None
+
+
+def _one_engine():
+    global _ONE_ENGINE
+    if _ONE_ENGINE is not None:
+        return _ONE_ENGINE
+    here = os.path.realpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "one_engine.py"))
+    for name in (_path_alias("one_engine", here), "one_engine"):
+        mod = sys.modules.get(name)
+        if mod is not None and os.path.realpath(
+                getattr(mod, "__file__", "")) == here:
+            _ONE_ENGINE = mod
+            return mod
+    import importlib.util
+    alias = _path_alias("one_engine", here)
+    spec = importlib.util.spec_from_file_location(alias, here)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[alias] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        if sys.modules.get(alias) is mod:
+            del sys.modules[alias]
+        raise
+    _ONE_ENGINE = mod
+    return mod
+
 
 # --- Phase 1 Slice C (D4/D17/D18/D19, 3 Dec 2026) -------------------------
 # New modules land alongside this file; the import is guarded so the
@@ -2860,7 +2934,9 @@ def leg_probabilities(p_win, p_push, odds, p_fair, story=None):
     final_p = BLEND_W * p_stats + (1.0 - BLEND_W) * p_fair
     delta_p = p_stats - p_fair
     ev = odds * p_win + p_push - 1.0
+    _blend_arms = _one_engine().blend_arms
     return {
+        "blend_arms": _blend_arms(clip(p_stats, 0.0, 1.0), p_fair),
         "p_stats": clip(p_stats, 0.0, 1.0),
         "final_p": clip(final_p, 0.0, 1.0),
         "p_win": clip(p_win, 0.0, 1.0),
@@ -6090,6 +6166,8 @@ def write_story_verdicts(path, verdicts, run_date=None, mode="shadow",
     """Write story_verdicts.json into a run folder. ``summary`` is the
     board runner's summary when given (it carries run-level provenance
     such as the packet-adapter flags); otherwise it is recomputed here."""
+    board_record = _one_engine().board_record
+    verdicts = [board_record(v) for v in verdicts or []]
     doc = {"generated_at": datetime.now(timezone.utc).isoformat(),
            "selector_version": SELECTOR_VERSION, "mode": mode,
            "run_date": run_date,
@@ -7211,7 +7289,8 @@ def leg_to_pick(event_id, verdict):
                 "odds_source"),
             "story_fair_odds": (verdict.get("odds_check") or {}).get(
                 "story_fair_odds"),
-            "story_verdict": verdict.get("story_verdict")}
+            "one_engine": verdict.get("one_engine"),
+            "published_score": verdict.get("published_score")}
     sel = verdict.get("selection")
     if verdict.get("no_bet") or not isinstance(sel, dict):
         reason = verdict.get("no_bet_reason_code") or "no selection"
@@ -7447,7 +7526,8 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
         else:
             added.append(v)
             main_ids.add(v["eventId"])
-    merged = list(main_verdicts) + added
+    board_record = _one_engine().board_record
+    merged = [board_record(v) for v in list(main_verdicts) + added]
     date_tag = run_date or main_doc.get("run_date") or "undated"
     out = out_dir or os.path.dirname(os.path.abspath(main_path))
     summary = summarise_board(merged)
@@ -7588,10 +7668,11 @@ def run_board(events, fd_by_id=None, last5_by_id=None,
             "explicit mode %r invalid -- fail-closed to shadow" % (mode,)]
     else:
         problems = []
+    analyse_fixture = _one_engine().analyse_fixture
     verdicts, picks = [], []
     for event in events or []:
         eid = event.get("eventId")
-        v = select_fixture(
+        v = analyse_fixture(
             event, fd_row=fd_by_id.get(eid), last5=last5_by_id.get(eid),
             enrichment=enrichment_by_id.get(eid), devig_hook=devig_hook,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
@@ -7652,10 +7733,11 @@ def run_shadow_board(events, fd_by_id=None, last5_by_id=None,
     fd_by_id = fd_by_id or {}
     last5_by_id = last5_by_id or {}
     enrichment_by_id = enrichment_by_id or {}
+    analyse_fixture = _one_engine().analyse_fixture
     verdicts = []
     for event in events:
         eid = event.get("eventId")
-        v = select_fixture(
+        v = analyse_fixture(
             event, fd_row=fd_by_id.get(eid), last5=last5_by_id.get(eid),
             enrichment=enrichment_by_id.get(eid), devig_hook=devig_hook,
             devig_method=devig_method, fallback_fn=fallback_fn, m2=m2,
@@ -8097,4 +8179,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Standalone selector entry deleted 19 Dec 2026 (Q8 one-engine).
+    # Fail loudly, never silently: a stale cron body must surface.
+    print("story_selector.py is internal maths only. "
+          "Run files/one_engine.py with the same arguments.",
+          file=sys.stderr)
+    sys.exit(2)
