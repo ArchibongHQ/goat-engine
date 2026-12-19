@@ -98,17 +98,18 @@ What is here:
 Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
 
 - `src/betpawa.js`, `src/sportradar-family.js`,
-  `src/betking-betway-transport.js` - Phase 1 live-capture adapters
-  (19 Dec 2026). betPawa load and create endpoints are proven logged
-  out (code 6H5TFRN created and reloaded exact 2 of 2; load code
-  153EKJD exact 20 of 20); the adapter resolves numeric selection
-  ids from exact market, specifier and outcome, refuses 1UP and 2UP
-  pending a mapping decision, and reload-verifies before handing
-  over a code. MSport, Football.com and Bangbet share one Sportradar
-  family adapter from public bundle endpoints; Bet9ja and BetKing
-  block this machine and throw capture-required. Betway load
-  transport and slip link template are captured from the public
-  bundle; one live load hit the booking-code limit, so exact reload
-  is still owed. Honest count: 0 new routes proven 20 of 20 both
-  directions yet. Browser captures logged out, no stake, are the
-  next proof step per book.
+  `src/phase1-live-transport.js`, `src/betking-betway-transport.js` -
+  Phase 1 live-capture adapters (19 Dec 2026). betPawa load and
+  create proven logged out (6H5TFRN reload 2 of 2, load 153EKJD
+  20 of 20), shadow day still owed. MSport and Bangbet proven
+  20 of 20 both directions logged out: MSport created B2TXC8Z,
+  Bangbet created M838c5, each reloaded exact event, market,
+  specifier and outcome, odds current and outside identity.
+  Football.com load NDMN4P exact 2 of 2 repriced, create endpoint
+  absent from bundle, CloudFront 403 stopped live calls, create
+  unproven. BetKing RN1VRC and Bet9ja 66BCFRL browser codes only,
+  Cloudflare and Akamai block curl, endpoint shapes uncaptured,
+  transports refuse. Betway create needs login, link only; load
+  BW8AC99A94 returned invalid code on recheck, unproven.
+  Honest count: 2 new routes proven 20 of 20 both directions
+  (MSport, Bangbet), plus betPawa load 20 of 20 pending shadow.
