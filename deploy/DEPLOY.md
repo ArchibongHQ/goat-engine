@@ -224,6 +224,14 @@ Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
 is the public half only and is served to browsers. The private half
 never enters the public app process; sending stays gated on an
 HTTPS origin and a sender holding the private key in Secure Vault.
+Bundle publish gate, optional until the signing key gate:
+BUNDLE_PUBLISH_PRIVATE_KEY_PEM, BUNDLE_PUBLISH_KEY_ID,
+BUNDLE_PUBLISH_PUBLIC_KEY_PEM, BUNDLE_PUBLISH_KEY_NOT_BEFORE,
+BUNDLE_PUBLISH_KEY_NOT_AFTER, BUNDLE_PUBLISH_SEQUENCE_STORE,
+BUNDLE_PUBLISH_KILL_SWITCH. Names only here. Key values live in
+Secure Vault and are never printed, logged or recorded. With any
+slot missing the publish gate records signing_key_unavailable and
+exits non-zero, so an unsigned bundle never passes as signed.
 
 Fail-closed defaults: production without every required slot does
 not boot. Live vendor calls refuse unless GOAT_ALLOW_LIVE_VENDORS=1
