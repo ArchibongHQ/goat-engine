@@ -115,3 +115,40 @@ class Candidates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+HTML = """<html><head><title>Arsenal Standings, Matches, Stats and Results</title></head>
+<body><h2>2026/27 Season</h2><h3>Performance in Premier League 2026/27</h3>
+<ul><li>Matches played: 14</li>
+<li><strong>Expected goals (xG):</strong> 1.61</li>
+<li><strong>Expected goals against (xGA):</strong> 1.22</li></ul></body></html>"""
+
+class HtmlParser(unittest.TestCase):
+    def test_parse_html_direct(self):
+        r = apwin_xg.parse_team_page(HTML)
+        self.assertEqual((r["apwin_xg"], r["apwin_xga"], r["matches_played"]), (1.61, 1.22, 14))
+        self.assertEqual(r["season"], "2026/27")
+        self.assertIn("Premier League", r["performance"])
+        self.assertTrue(apwin_xg.freshness_ok(r, "2026-12-19")[0])
+
+class LeagueGate(unittest.TestCase):
+    def test_cup_exemption(self):
+        self.assertTrue(apwin_xg.league_ok("Ligue 1 2026/27", "Coupe de France"))
+        self.assertTrue(apwin_xg.league_ok("Girabola 2026/27", "CAF Champions League"))
+    def test_renamed_aliases(self):
+        self.assertTrue(apwin_xg.league_ok("Super Lig 2026/27", "Turkish Super League"))
+        self.assertTrue(apwin_xg.league_ok("Liga 1 2026/27", "Super League"))
+    def test_wrong_league_still_rejected(self):
+        self.assertFalse(apwin_xg.league_ok("Regionalliga 2026/27", "Bundesliga"))
+    def test_title_identity(self):
+        self.assertTrue(apwin_xg.title_ok("Arsenal", "Arsenal Standings, Matches"))
+        self.assertFalse(apwin_xg.title_ok("Al Faisaly", "Al Hilal Standings, Matches"))
+
+class ShadowClock(unittest.TestCase):
+    def test_coverage_report_promotion_bar(self):
+        cov = {"senior": {"teams": 100, "covered": 45, "pct": 45.0},
+               "fixtures_both_pct": 30.0}
+        rep = apwin_xg.shadow_day_report("2026-12-19", cov, clock_start="2026-12-19")
+        self.assertEqual(rep["clock_day"], 1)
+        self.assertTrue(rep["senior_bar_met"])
+        self.assertFalse(rep["promotion_ready"])
+        self.assertTrue(rep["shadow"]); self.assertFalse(rep["affects_selections"])
