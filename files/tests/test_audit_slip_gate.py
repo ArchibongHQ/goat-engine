@@ -90,8 +90,11 @@ class TestGate(unittest.TestCase):
         self.assertEqual(len(kept), 4)
         self.assertTrue(rec["ok"])
         # Below the 2.0 floor: renamed, never padded to band.
+        # Test-change-reason: steady_2 is the approved P2
+        # Double Pick (19 Dec 2026), so the achieved rename
+        # carries that display name.
         self.assertTrue(rec["renamed_name"].startswith(
-            "Steady 2 (achieved "), rec)
+            "Double Pick (achieved "), rec)
 
     def test_family_cap_hook_only_when_configured(self):
         # Slice 3 (15 Dec 2026): the 35% family/handicap cap is now

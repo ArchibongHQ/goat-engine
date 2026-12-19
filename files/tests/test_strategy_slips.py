@@ -39,13 +39,29 @@ _MARKETS = [
 
 
 def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier=""):
+    # Probability truth consistent by construction (Q4/Q17):
+    # confidence is implied plus the claimed edge, capped, and
+    # the line carries its own exact-leg SUPPORTED audit and
+    # odds age, so the release gate judges the strategy pool
+    # mechanism, not stale synthetic arithmetic.
+    conf = min(92.0, round(100.0 / odds + edge, 2))
     return {"market": market, "market_id": str(market_id),
             "specifier": specifier, "outcome": outcome, "odds": odds,
-            "raw_prob": 95.0, "combined_score": 60.0, "confidence": 92.0,
-            "value_edge": edge, "raw_edge": edge,
+            "raw_prob": conf, "combined_score": 60.0,
+            "confidence": conf, "c_hat": conf,
+            "value_edge": round(conf - 100.0 / odds, 2),
+            "raw_edge": round(conf - 100.0 / odds, 2),
+            "ev_value": round(conf * odds - 100.0, 1),
+            "odds_age_hours": 1.0,
+            "goal_verifier": {"action": "KEEP", "trigger": "NONE",
+                "evidence_audit": {"verdict": "SUPPORTED",
+                    "audited_market": market,
+                    "audited_specifier": specifier,
+                    "audited_outcome": outcome,
+                    "audited_odds": odds}},
             # De-vigged implied near confidence: a normal coherent
             # leg (Option A coherence quarantine, 17 Dec 2026).
-            "implied_prob": 84.0,
+            "implied_prob": round(conf - 8.0, 2),
             "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                                 "data": 70, "lowvar": 85, "news": 70,
                                 "total": 60.0}}
@@ -62,12 +78,16 @@ def mk(i, edge=5.0, odds=1.50, conf=80.0, thin=False, lb_ev=0.05,
         "kickoff_wat": "2026-12-18 12:00:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "market_family": family, "market_id": "18",
-        "specifier": "total=2.5", "odds": odds, "raw_prob": 70.0,
+        "specifier": "total=2.5", "odds": odds, "raw_prob": conf,
         "combined_score": 60.0, "confidence": conf, "c_hat": conf,
         "ev_value": round(conf * odds - 100.0, 1), "lb_ev": lb_ev,
         "p_push": 0.0,
         # De-vigged implied near confidence: coherent normal leg.
-        "implied_prob": conf - 8.0, "value_edge": edge,
+        # value_edge derived from confidence and odds so the
+        # quarantine check agrees with the claim (Q4/Q17).
+        "implied_prob": conf - 8.0,
+        "value_edge": round(conf - 100.0 / odds, 2),
+        "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
         "story_disagrees": False,
         "score_breakdown": {"edge": 50.0 + edge, "confidence": conf,
@@ -80,9 +100,14 @@ def mk(i, edge=5.0, odds=1.50, conf=80.0, thin=False, lb_ev=0.05,
             "action": "KEEP", "trigger": "NONE",
             "agreement": {"agree": True, "distance_pts": 1.0,
                           "evidence": "synthetic", "story_pick": None},
+            # Exact-leg audit stamp (Q4/Q17).
             "evidence_audit": {"verdict": "SUPPORTED", "delta_pts": 0.5,
                                "evidence": "synthetic", "flags": [],
-                               "recomputed_prob": 70.0},
+                               "recomputed_prob": conf,
+                               "audited_market": market,
+                               "audited_specifier": "total=2.5",
+                               "audited_outcome": outcome,
+                               "audited_odds": odds},
             "reason": "NONE: synthetic", "swap": None,
             "swap_target_audit": None},
         "evaluated_families": families or {},
@@ -106,7 +131,7 @@ def board(n=60):
                 "Over/Under", "18", "Over 2.5", odds=1.80,
                 edge=8.5 - i * 0.05, specifier="total=2.5")},
         }
-        vs.append(mk(i, edge=12.0 - i * 0.1, conf=95.0 - i * 0.3,
+        vs.append(mk(i, edge=12.0 - i * 0.1, conf=88.0 - i * 0.3,
                      families=fams))
     return vs
 
@@ -172,8 +197,13 @@ class TestStrategyConfig(unittest.TestCase):
             self.assertIn("booked_slips", trial["feed"], name)
             self.assertIn("weekly review", trial["review"], name)
             # Thresholds are a draft until Peter sets the bar.
+            # Test-change-reason: steady_2 is the approved P2
+            # Double Pick (19 Dec 2026), so its trial is the
+            # approved trial; the rest stay draft.
             self.assertEqual(trial["status"],
-                             "draft-pending-owner-approval", name)
+                             "approved-trial" if name == "steady_2"
+                             else "draft-pending-owner-approval",
+                             name)
 
 
 class TestStrategyBuild(unittest.TestCase):

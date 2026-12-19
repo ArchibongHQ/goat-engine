@@ -88,6 +88,24 @@ for _i in range(1, 7):
                             ("o3", "Away", 3.60)])]}
 
 
+def _gate_clean(market, specifier, outcome, odds):
+    """Consistent probability truth plus exact-leg audit and
+    odds age (Q4/Q17), so booking judges keying, not a stale
+    synthetic claim the release gate must drop."""
+    conf = round(100.0 / odds + 10.0, 2)
+    return {"c_hat": conf, "confidence": conf, "lb_ev": 0.05,
+            "implied_prob": round(conf - 8.0, 2),
+            "value_edge": 10.0,
+            "ev_value": round(conf * odds - 100.0, 1),
+            "odds_age_hours": 1.0,
+            "goal_verifier": {"action": "KEEP",
+                "evidence_audit": {"verdict": "SUPPORTED",
+                    "audited_market": market,
+                    "audited_specifier": specifier,
+                    "audited_outcome": outcome,
+                    "audited_odds": odds}}}
+
+
 def leg(eid, odds):
     n = eid.split(":")[-1]
     return {"eventId": eid, "home": f"Home{n} FC", "away": f"Away{n} FC",
@@ -98,10 +116,7 @@ def leg(eid, odds):
             # always carry market_family.
             "market_family": f"family_{n}",
             "outcome": "Home", "odds": odds,
-            # Clean-slip lb_ev fields (15 Dec 2026): every
-            # non-Lottery slip excludes negative/missing lb_ev.
-            "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
-            "implied_prob": 84.0}
+            **_gate_clean("1X2", "", "Home", odds)}
 
 
 # Tier 1 (three_odds) definition is Over/Under "Over 1.5" only
@@ -123,8 +138,8 @@ def leg_over(eid, odds):
             "market_family": "totals",
             "specifier": "total=1.5",
             "outcome": "Over 1.5", "odds": odds,
-            "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
-            "implied_prob": 84.0}
+            **_gate_clean("Over/Under", "total=1.5",
+                          "Over 1.5", odds)}
 
 
 def _five_at_two():
@@ -138,6 +153,13 @@ class BookKeyingCase(unittest.TestCase):
         # main() takes the date from the run-dir basename.
         self.run_dir = os.path.join(self.dir, "2026-12-07")
         os.makedirs(self.run_dir)
+        # Booking refuses without a passed release gate record
+        # (19 Dec 2026 wiring, Q4/Q17 fail closed). These keying
+        # fixtures are a passed board; the withheld refusal has
+        # its own tests elsewhere.
+        with open(os.path.join(self.run_dir, "release_gate.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"passed": True}, f)
         self._saved = (BSA.get_json, BSA.post_json, BSA.time.sleep)
         BSA.time.sleep = lambda s: None
         self._orig_argv = sys.argv

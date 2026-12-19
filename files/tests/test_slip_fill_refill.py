@@ -30,7 +30,11 @@ def verdict(i, lb_ev, edge):
         "confidence_calibrated": 70.0, "ev_value": 12.0,
         "lb_ev": lb_ev, "lb_chance": 0.65, "implied_prob": 62.5,
         "score_breakdown": {"edge": edge},
-        "value_edge": edge, "thin_data": False,
+        # value_edge derived from confidence and odds (70 at
+        # 1.60) so quarantine agrees; ranking rides on
+        # combined_score and score_breakdown edge as before.
+        "value_edge": round(70.0 - 100.0 / 1.60, 2),
+        "odds_age_hours": 1.0, "thin_data": False,
         "early_pass_done": False, "pivoted": False,
         "gate_labels": [], "ranking_penalty_pts": 0.0,
         "story_pick": {"market": "Over/Under",
@@ -39,7 +43,12 @@ def verdict(i, lb_ev, edge):
         "goal_verifier": {
             "action": "KEEP",
             "agreement": {"agree": True},
-            "evidence_audit": {"verdict": "SUPPORTED"},
+            # Exact-leg audit stamp (Q4/Q17).
+            "evidence_audit": {"verdict": "SUPPORTED",
+                               "audited_market": "Over/Under",
+                               "audited_specifier": "total=1.5",
+                               "audited_outcome": "Over 1.5",
+                               "audited_odds": 1.60},
             "reason": "no strong disagreement", "swap": None},
     }
 

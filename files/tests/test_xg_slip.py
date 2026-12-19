@@ -47,9 +47,14 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "action": action,
         "agreement": {"agree": True, "distance_pts": 1.0,
                       "evidence": "synthetic", "story_pick": None},
+        # Exact-leg audit stamp (Q4/Q17), verdict as given.
         "evidence_audit": {"verdict": audit, "delta_pts": 0.5,
                            "evidence": "synthetic", "flags": [],
-                           "recomputed_prob": 70.0},
+                           "recomputed_prob": 92.0,
+                           "audited_market": market,
+                           "audited_specifier": "total=1.5",
+                           "audited_outcome": outcome,
+                           "audited_odds": odds},
         "reason": {"KEEP": "no strong disagreement",
                    "KEEP_LABELLED": "GOAL_STORY: synthetic label",
                    "SWAP": "GOAL_STORY: synthetic swap"}[action],
@@ -61,13 +66,16 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "league": "Synthetic League", "level": "Senior",
         "kickoff_wat": "2026-12-02 12:00:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
-        "odds": odds, "raw_prob": 70.0, "combined_score": combined,
+        "odds": odds, "raw_prob": 92.0, "combined_score": combined,
         "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05,
-        # ev_value on the c_hat basis, as real verdicts carry.
-        "ev_value": round(92.0 * odds - 100.0, 1), "implied_prob": 100.0 / odds,
+        # ev_value and value_edge derived from confidence and
+        # odds so quarantine agrees with the claim (Q4/Q17).
+        "ev_value": round(92.0 * odds - 100.0, 1),
+        "implied_prob": 100.0 / odds, "odds_age_hours": 1.0,
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
-        "value_edge": edge, "thin_data": False, "early_pass_done": False,
+        "value_edge": round(92.0 - 100.0 / odds, 2),
+        "thin_data": False, "early_pass_done": False,
         "pivoted": False, "specifier": "total=1.5",
         "goal_verifier": gv,
     }
@@ -153,11 +161,13 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_21_slips(self):
+    def test_config_loads_and_has_27_slips(self):
         # Test-change-reason: audit slips landed 18 Dec 2026,
         # taking the board from 16 to 19 approved slips, then
         # three_odds restored and PR #719 enhanced for 21 total.
-        self.assertEqual(len(self.cfg["approved_slips"]), 21)
+        # Test-change-reason: approved P categories (19 Dec
+        # 2026) add six more, 27 in total.
+        self.assertEqual(len(self.cfg["approved_slips"]), 27)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -345,13 +355,13 @@ class TestXgSlipProof(unittest.TestCase):
                 "clean-slip lb_ev gate" in n
                 for n in xg_slip["notes"]), xg_slip["notes"])
 
-    def test_board_has_21_slips_in_board_order_flag_off(self):
-        # Test-change-reason: the 18 Dec audit board has 21
-        # approved slips including restored three_odds and no
-        # phase-4-only category, so the flag-OFF board is all
-        # 21 in board order.
+    def test_board_has_27_slips_in_board_order_flag_off(self):
+        # Test-change-reason: the 18 Dec audit board had 21
+        # approved slips; the approved P categories (19 Dec
+        # 2026) add six, so the flag-OFF board is all 27
+        # approved slips in board order.
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 21)
+        self.assertEqual(len(self.built), 27)
 
 
 if __name__ == "__main__":

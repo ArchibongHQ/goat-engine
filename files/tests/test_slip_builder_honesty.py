@@ -29,12 +29,17 @@ REGEN_TIME = "2026-12-03 08:00:00+01:00"
 # 13-slip board. Audit slips (18 Dec 2026) added ev_plus_six,
 # verified_three and plus_line_away_five. PR #711 restored
 # three_odds first and PR #719 added three_odds_enhanced
-# second, so the built board is the 21 approved
-# categories in board order.
+# second, so the built board was the 21 approved categories.
+# Test-change-reason: the approved P categories (19 Dec 2026)
+# add single_pick, the three Slip Score slips, non_under_three
+# and singles_basket after clean_sheet, so the built board is
+# the 27 approved categories in board order.
 APPROVED = ["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
             "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
+            "single_pick", "top_3_slip_score", "top_5_slip_score",
+            "top_8_slip_score", "non_under_three", "singles_basket",
             "ev_plus_six", "verified_three", "plus_line_away_five",
             "lottery_ticket", "xg_10", "nonsenior", "overnight"]
 
@@ -54,15 +59,29 @@ FAKE_CONSENSUS = {
 def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
                  raw_prob=70.0, combined=60.0, edge=5.0, thin=False,
                  early=False, action="KEEP", audit="SUPPORTED",
-                 agree=True, kickoff="12:00", confidence=70.0,
+                 agree=True, kickoff="12:00", confidence=None,
                  market_id="5"):
+    # Probability truth consistent by construction: confidence
+    # is the implied chance plus the claimed edge, so value_edge
+    # and ev_value agree with confidence and odds and the
+    # release gate quarantine judges honesty, not arithmetic.
+    if confidence is None:
+        confidence = round(100.0 / odds + edge, 2)
+    raw_prob = confidence
     gv = {
         "action": action,
         "agreement": {"agree": agree, "distance_pts": 1.0,
                       "evidence": "synthetic", "story_pick": None},
+        # Exact-leg audit stamp (Q4/Q17): fresh SUPPORTED audit
+        # on this market, specifier, outcome and price, or the
+        # release gate drops the leg fail-closed.
         "evidence_audit": {"verdict": audit, "delta_pts": 0.5,
                            "evidence": "synthetic", "flags": [],
-                           "recomputed_prob": raw_prob},
+                           "recomputed_prob": raw_prob,
+                           "audited_market": market,
+                           "audited_specifier": "",
+                           "audited_outcome": outcome,
+                           "audited_odds": odds},
         "reason": "synthetic",
     }
     return {
@@ -74,11 +93,14 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "market_id": market_id, "specifier": "",
         "outcome": outcome, "odds": odds,
         "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": confidence, "c_hat": 92.0, "lb_ev": 0.05, "value_edge": edge,
-        "implied_prob": 84.0,
+        "confidence": confidence, "c_hat": confidence,
+        "lb_ev": 0.05,
+        "value_edge": round(confidence - 100.0 / odds, 2),
+        "implied_prob": round(confidence - 8.0, 2),
+        "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
         "story_disagrees": False,
-        "ev_value": round(92.0 * odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
+        "ev_value": round(confidence * odds - 100.0, 1),
         "score_breakdown": {"edge": edge},
         "thin_data": thin, "early_pass_done": early,
         "pivoted": False, "original_under_market": None,
@@ -101,8 +123,18 @@ def board_verdicts(n=12):
     # leg itself never enters defensible_10 (combined 10.0 ranks
     # 11th), so the acca-gap numbers the test pins are unchanged.
     verdicts[10]["combined_score"] = 10.0
-    verdicts[10]["value_edge"] = 50.0
-    verdicts[10]["score_breakdown"] = {"edge": 50.0}
+    # A 20 point edge is the consistent high edge here: a 50
+    # point claim at these odds is quarantined as implausible
+    # by the release gate and could never ship on a slip.
+    verdicts[10]["value_edge"] = 20.0
+    verdicts[10]["confidence"] = round(100.0 / 1.30 + 20.0, 2)
+    verdicts[10]["c_hat"] = verdicts[10]["confidence"]
+    verdicts[10]["raw_prob"] = verdicts[10]["confidence"]
+    verdicts[10]["ev_value"] = round(
+        verdicts[10]["confidence"] * 1.30 - 100.0, 1)
+    verdicts[10]["implied_prob"] = round(
+        verdicts[10]["confidence"] - 8.0, 2)
+    verdicts[10]["score_breakdown"] = {"edge": 20.0}
     return verdicts
 
 
@@ -161,9 +193,12 @@ class TestHonestyAttached(unittest.TestCase):
             gap["implied_prob"], 1.0 / target["combined_odds"])
 
     def test_dominated_slip_flags(self):
-        # one leg with a 50pt edge among 1pt legs: the slip holding
-        # it must flag edge_dominated
-        verdicts = [make_verdict(1, edge=50.0)] + \
+        # one leg with a 20pt edge among 1pt legs: the slip holding
+        # it must flag edge_dominated. Test-change-reason: a 50pt
+        # edge claim is quarantined as implausible by the release
+        # gate (25 point cap) and can never ship, so the shipped
+        # dominated leg carries the largest consistent edge.
+        verdicts = [make_verdict(1, edge=20.0)] + \
                    [make_verdict(i, edge=1.0) for i in range(2, 13)]
         cfg = slip_builder.load_config(CONFIG)
         board = slip_builder.build_board(verdicts, cfg,
