@@ -20,13 +20,17 @@
 //   bet-api.bangbet.com, reply result 1, data.items. Create POST JSON
 //   /api/bet/share {items,betType,device}, reply data is the code.
 // Bet9ja: Akamai 403 to curl, rechecked 19 Dec 2026. Browser
-//   capture code 66BCFRL exists, but no endpoint shape was captured,
-//   so no adapter is offered. Never guess it.
+//   captures 66BCFRL and 66BDRFN exact 2 of 2 in the UI; page field
+//   names txtPrenotatore (booking load), txtImporto (amount) and
+//   txtCodiceCoupon are recorded, but no endpoint shape was
+//   captured, so no adapter is offered. Never guess it.
 // Live proof 19 Dec 2026, logged out: MSport created B2TXC8Z and
 // Bangbet created M838c5, each reloaded 20 of 20 exact event,
-// market, specifier and outcome. Football.com load NDMN4P exact
-// 2 of 2 repriced; create endpoint absent from its bundle and a
-// CloudFront 403 stopped further live calls.
+// market, specifier and outcome. Football.com loads NDMN4P and
+// KSVSS0 exact 2 of 2 repriced through this adapter; the create
+// endpoint is still absent from the fetched bundle chunks, so
+// Football create stays refused and unproven, never guessed from
+// a sister book.
 //
 // Leg identity is the Sportradar eventId plus exact market name,
 // specifier and outcome name. Market and outcome ids ride along only
