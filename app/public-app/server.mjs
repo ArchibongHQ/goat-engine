@@ -1162,8 +1162,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (!user) return json(res, 401, { error: 'auth_required', note: 'Sign in first. Billing is checked before any AI call; tier comes from your entitlement, never from the request.' });
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION, note: 'Beta chats are logged. Accept the draft Terms first.' });
-        if (stopped('feature:llm-chat')) return stoppedReply(res, 'feature:llm-chat');
-        if (!flagOn('llm-chat', user)) return flagOffReply(res, 'llm-chat');
+        if (!stopped('feature:llm-chat') && !flagOn('llm-chat', user)) return flagOffReply(res, 'llm-chat');
         const r = await chatTelegram.submitChat({ userId: user.id, message: body.message || '', action: body.action || 'chat', channel: 'web' });
         if (r.reason === 'surface_stopped') {
           return json(res, 503, { ...r, error: 'surface_stopped', switch: 'feature:llm-chat' });
