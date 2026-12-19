@@ -19,8 +19,14 @@
 // Bangbet: load POST form /api/bet/bookingV2 {bookingCode} on
 //   bet-api.bangbet.com, reply result 1, data.items. Create POST JSON
 //   /api/bet/share {items,betType,device}, reply data is the code.
-// Bet9ja: public homepage returned an Akamai 403. No endpoint read,
-//   no adapter offered. A browser capture is required first.
+// Bet9ja: Akamai 403 to curl, rechecked 19 Dec 2026. Browser
+//   capture code 66BCFRL exists, but no endpoint shape was captured,
+//   so no adapter is offered. Never guess it.
+// Live proof 19 Dec 2026, logged out: MSport created B2TXC8Z and
+// Bangbet created M838c5, each reloaded 20 of 20 exact event,
+// market, specifier and outcome. Football.com load NDMN4P exact
+// 2 of 2 repriced; create endpoint absent from its bundle and a
+// CloudFront 403 stopped further live calls.
 //
 // Leg identity is the Sportradar eventId plus exact market name,
 // specifier and outcome name. Market and outcome ids ride along only
@@ -95,9 +101,10 @@ export function parseMsportLoad(body) {
   if (!Array.isArray(slip)) throw new Error('MSport load reply has no bettableBetSlip');
   return slip.map((s) => ({
     eventId: s.event?.eventId,
-    market: s.market?.description ?? s.market?.name,
+    market: s.market?.description ?? s.market?.desc ?? s.market?.name,
     specifier: s.market?.specifiers ?? '',
-    outcome: s.outcome?.description ?? s.outcome?.name,
+    outcome: s.outcome?.description ?? s.outcome?.desc ?? s.outcome?.name,
+    ...(s.outcome?.odds != null ? { odds: Number(s.outcome.odds) } : {}),
     marketId: s.market?.id, outcomeId: s.outcome?.id,
   }));
 }
@@ -112,9 +119,10 @@ export function parseFootballLoad(body) {
       for (const o of m.outcomes ?? []) {
         legs.push({
           eventId: ev.eventId,
-          market: m.description ?? m.name,
-          specifier: m.specifier ?? '',
-          outcome: o.description ?? o.name,
+          market: m.description ?? m.desc ?? m.name,
+          specifier: m.specifier ?? m.specifiers ?? '',
+          outcome: o.description ?? o.desc ?? o.name,
+          ...(o.odds != null ? { odds: Number(o.odds) } : {}),
           marketId: m.id, outcomeId: o.id,
         });
       }
@@ -149,6 +157,7 @@ export function parseBangbetLoad(body) {
     eventId: i.eventId, market: i.marketName,
     specifier: i.specifiers ?? '', outcome: i.outcomeName,
     marketId: i.marketId, outcomeId: i.outcomeId,
+    ...(i.odds != null ? { odds: Number(i.odds) } : {}),
   }));
 }
 

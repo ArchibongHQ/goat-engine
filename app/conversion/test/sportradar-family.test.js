@@ -143,3 +143,34 @@ test('credentials, stake, missing ids and unknown books are refused', async () =
   assert.throws(() => createSportradarAdapter('msport', { transport: { password: 'x' } }),
     /credentials or a stake/);
 });
+
+import { createFamilyTransport, createBet9jaTransport }
+  from '../src/phase1-live-transport.js';
+import { parseFootballLoad as parseFb } from '../src/sportradar-family.js';
+
+test('Football desc shape and odds parse, identity excludes odds', () => {
+  const legs = parseFb({ bizCode: 10000, data: { outcomes: [{
+    eventId: 'sr:match:1',
+    markets: [{ id: '1', desc: '1X2', outcomes: [{ id: '1', desc: 'Home', odds: 2 }] }],
+  }] } });
+  assert.deepEqual(legs, [{ eventId: 'sr:match:1', market: '1X2',
+    specifier: '', outcome: 'Home', marketId: '1', outcomeId: '1', odds: 2 }]);
+});
+
+test('live transport sends captured headers, form load, stops on block', async () => {
+  const seen = [];
+  const ok = async (url, init) => { seen.push([url, init]);
+    return { ok: true, status: 200, json: async () => ({ result: 1 }) }; };
+  const t = createFamilyTransport({ fetchImpl: ok });
+  await t.create('msport', '/api/ng/orders/real-sports/order/share', { selections: [] });
+  assert.equal(seen[0][1].headers.operId, '2');
+  await t.load('bangbet', '/api/bet/bookingV2', 'M4n9f9');
+  assert.match(seen[1][1].headers['Content-Type'], /form-urlencoded/);
+  assert.equal(String(seen[1][1].body), 'bookingCode=M4n9f9');
+  await assert.rejects(() => t.create('football', '/x', {}), /no live create/);
+  const blocked = createFamilyTransport({ fetchImpl: async () => ({
+    ok: false, status: 403, json: async () => ({}) }) });
+  await assert.rejects(() => blocked.load('football', '/api/ng/orders/share/X', 'X'),
+    /blocked HTTP 403; stop/);
+  assert.throws(() => createBet9jaTransport(), /Akamai/);
+});
