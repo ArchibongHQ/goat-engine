@@ -440,6 +440,7 @@ def main():
         json.dump({"date": "2026-12-06", "run": "early_pass", "generated_at_utc": ts(),
                    "slips": [{"category": n, "code": r.get("code"), "status": r.get("status"),
                               "loadUrl": r.get("loadUrl"), "legs": r.get("booked"),
+                              "leg_count": r.get("booked"),
                               "combined_odds": r.get("totalOdds")}
                              for n, r in results.items()]}, f, indent=2)
     with open(os.path.join(RUN, "early_booking.json"), "w") as f:

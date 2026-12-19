@@ -215,6 +215,35 @@ NO_BET_REASONS = {
 }
 
 
+def codes_leg_count(entry):
+    """Booked leg count from a codes entry in either shape.
+
+    New entries carry leg detail in legs and leg_detail, with the
+    count in leg_count and booked_legs. Legacy entries carry the
+    count in legs and may have no count fields. Order: leg_count
+    int, booked_legs int, legs int, then the length of leg_detail
+    or legs when either is an array. Booleans are not ints. The
+    detail itself is never returned, so it cannot leak into a
+    message, a scorecard cell or a log line. Local copy in each
+    script: these files also run copied into a run folder, where
+    a new shared import could be missing.
+    """
+    if not isinstance(entry, dict):
+        return None
+    for key in ("leg_count", "booked_legs", "legs"):
+        value = entry.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    for key in ("leg_detail", "legs"):
+        value = entry.get(key)
+        if isinstance(value, list) and value:
+            return len(value)
+    if isinstance(entry.get("leg_detail"), list) \
+            or isinstance(entry.get("legs"), list):
+        return 0
+    return None
+
+
 def is_labelled(pick):
     # F-349: gate-labelled board-only selections scored separately,
     # never headline. Legacy picks without the fields are headline.
@@ -595,8 +624,9 @@ def gather(run_dir, flavour):
                     codes.setdefault(name, row.get("code"))
                     if row.get("combined_odds") is not None:
                         codes_odds[name] = row.get("combined_odds")
-                    if row.get("legs") is not None:
-                        codes_legs[name] = row.get("legs")
+                    _count = codes_leg_count(row)
+                    if _count is not None:
+                        codes_legs[name] = _count
     out["codes"] = codes
     booking = load_json(os.path.join(run_dir, f"booking_{date_iso}.json"))
     booking_by_name = {}
