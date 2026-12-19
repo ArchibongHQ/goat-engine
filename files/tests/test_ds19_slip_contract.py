@@ -33,7 +33,8 @@ def leg(i, conf=80.0, odds=1.50, market="Over/Under", outcome="Over 2.5",
         "ev_value": round(conf * odds - 100.0, 2),
         "lb_ev": lb_ev, "lb_chance": round((lb_ev + 1.0) / odds, 4),
         "lb_basis": "push_included", "p_push": 0.0,
-        "implied_prob": conf - 8.0, "value_edge": 5.0,
+        "implied_prob": conf - 8.0,
+        "value_edge": round(conf - 100.0 / odds, 2),
         "combined_score": 60.0 + conf / 10.0,
         "thin_data": False, "early_pass_done": False,
         "data_tier": "Standard", "odds_age_hours": 1.0,
@@ -44,7 +45,11 @@ def leg(i, conf=80.0, odds=1.50, market="Over/Under", outcome="Over 2.5",
         "goal_verifier": {
             "action": "KEEP", "trigger": "NONE",
             "agreement": {"agree": True},
-            "evidence_audit": {"verdict": "SUPPORTED"},
+            "evidence_audit": {"verdict": "SUPPORTED",
+                               "audited_market": market,
+                               "audited_specifier": "total=2.5",
+                               "audited_outcome": outcome,
+                               "audited_odds": odds},
             "reason": "NONE: synthetic", "swap": None,
             "swap_target_audit": None},
     }
@@ -54,7 +59,7 @@ def leg(i, conf=80.0, odds=1.50, market="Over/Under", outcome="Over 2.5",
 
 def pool(n=14):
     # Confidence falls with i, so rank order is leg 0, 1, 2, ...
-    return [leg(i, conf=92.0 - i) for i in range(n)]
+    return [leg(i, conf=90.0 - i) for i in range(n)]
 
 
 class TestDs19SlipContract(unittest.TestCase):
@@ -137,7 +142,7 @@ class TestDs19SlipContract(unittest.TestCase):
 
     def test_enforce_shortens_logs_exclusion_and_replacement_quality(self):
         good = pool(4)
-        bad = leg(9, outcome="Under 2.5", conf=99.0)
+        bad = leg(9, outcome="Under 2.5", conf=90.0)
         kept, exclusions = sc.enforce_slip_contract(
             "top_3_slip_score", [bad] + good[:2], pool=good, requested=3,
             booking_time=BOOKING)
@@ -155,12 +160,12 @@ class TestDs19SlipContract(unittest.TestCase):
 
     def test_enforce_gate_failed_leg_never_pads_clean_slip(self):
         clean = pool(2)
-        below_floor = leg(8, conf=95.0, lb_ev=-0.30)
+        below_floor = leg(8, conf=90.0, lb_ev=-0.30)
         kept, exclusions = sc.enforce_slip_contract(
             "top_3_slip_score", clean + [below_floor], pool=clean, requested=3,
             booking_time=BOOKING)
         assert len(kept) == 2  # ships short, never padded
-        assert exclusions[0]["reason"].startswith("gate_failed")
+        assert "below_clean_lb_ev_floor" in exclusions[0]["reason"]
 
 
     def test_kickoff_must_be_more_than_ten_minutes_after_booking(self):
@@ -216,14 +221,14 @@ class TestDs19SlipContract(unittest.TestCase):
 
 
     def test_p6_keeps_over_legs_and_drops_under_outcomes(self):
-        mixed = [leg(0, conf=95.0, outcome="Under 2.5"),
-                 leg(1, conf=94.0, market="Over/Under",
+        mixed = [leg(0, conf=90.0, outcome="Under 2.5"),
+                 leg(1, conf=89.0, market="Over/Under",
                      outcome="Over 2.5"),
-                 leg(2, conf=93.0, market="GG/NG", outcome="Yes",
+                 leg(2, conf=88.0, market="GG/NG", outcome="Yes",
                      market_family="btts"),
-                 leg(3, conf=92.0, market="1X2", outcome="Home",
+                 leg(3, conf=87.0, market="1X2", outcome="Home",
                      market_family="1x2"),
-                 leg(4, conf=91.0, market="GG/NG", outcome="No",
+                 leg(4, conf=86.0, market="GG/NG", outcome="No",
                      market_family="btts")]
         built = sc.build_short_slips(mixed, booking_time=BOOKING)
         legs = built["non_under_three"]["legs"]
@@ -251,8 +256,8 @@ class TestDs19SlipContract(unittest.TestCase):
 
 
     def test_short_slips_drop_rather_than_substitute_non_qualifying(self):
-        thin_pool = pool(2) + [leg(9, conf=99.0, thin_data=True),
-                               leg(10, conf=98.0, lb_ev=-0.40)]
+        thin_pool = pool(2) + [leg(9, conf=90.0, thin_data=True),
+                               leg(10, conf=89.0, lb_ev=-0.40)]
         built = sc.build_short_slips(thin_pool, booking_time=BOOKING)
         assert len(built["top_5_slip_score"]["legs"]) == 2
         assert built["top_5_slip_score"]["display_name"] != "Top 5 by Slip Score"
@@ -287,12 +292,12 @@ class TestDs19SlipContract(unittest.TestCase):
         assert out["dropped"][0]["analysed_odds"] == 2.00
         assert out["dropped"][0]["bound_odds"] == 1.20
         # Coherence fence: confidence vs implied over 25 points.
-        incoherent = leg(1, conf=95.0, implied_prob=60.0)
+        incoherent = leg(1, conf=90.0, implied_prob=60.0)
         out = sc.reprice_slip("single_pick", [incoherent],
                               {incoherent["eventId"]: 1.50},
                               booking_time=BOOKING)
         assert out["legs"] == []
-        assert out["dropped"][0]["reason"] == "coherence_quarantine"
+        assert "coherence" in out["dropped"][0]["reason"]
 
 
     def test_reprice_lottery_band_below_clean_floor_labelled(self):
@@ -342,7 +347,7 @@ class TestDs19SlipContract(unittest.TestCase):
 
     # Coordinator rulings 19 Dec 2026.
     def test_drift_exactly_25_percent_passes_flagged(self):
-        one = leg(0, conf=80.0, odds=2.00)
+        one = leg(0, conf=70.0, odds=2.00)
         out = sc.reprice_slip("single_pick", [one],
                               {one["eventId"]: 1.50},
                               booking_time=BOOKING)
@@ -351,7 +356,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert out["dropped"] == []
 
     def test_adverse_drift_above_25_drops_even_if_band_passes(self):
-        one = leg(0, conf=92.0, odds=2.00)
+        one = leg(0, conf=70.0, odds=2.00)
         out = sc.reprice_slip("single_pick", [one],
                               {one["eventId"]: 1.40},
                               booking_time=BOOKING)

@@ -17,6 +17,12 @@ Commits and prints a dry run. It never tags or publishes by itself.
   (provisional) explained on the slip row and in the Telegram
   notes, P4 as Short 5 by Slip Score (provisional), and the
   trial label on P1 to P7 slips.
+- Wiring: the booker refuses a withheld or ungated board,
+  Slip Score reads its weights from the gate config with a
+  drift guard, the manifest carries the full D A B C union,
+  and slip building ranks the eligible pool by the published
+  score with a gate-set false always winning.
+
 - Owner decisions D1 to D5, D10, D12 and D13B applied 19 Dec 2026:
   Slip Score carries its provisional label in display names and on
   the metrics line, P4 is Short 5 by Slip Score (provisional),

@@ -216,6 +216,10 @@ try:
     import slip_contract as _contract  # Q11/Q12/Q17, P1-P8
 except Exception:  # noqa: BLE001 - final pass records unavailable
     _contract = None
+# Slice A merged second in the D, A, B, C sequence, so the
+# published-score ranking module is mandatory: absence is a
+# broken run folder and fails loud, never a silent unranked pool.
+import one_engine  # Slice A: published score ranking
 
 # Doctrine category context: rankers do not receive the category, so
 # build_slips sets this before each category build (lottery exempt
@@ -2346,6 +2350,34 @@ def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
         (eligible if ok else ineligible).append(
             v if ok else (v, reason))
     return eligible, ineligible
+
+
+def _ranked_eligible(eligible, ineligible):
+    """Stamp the gate decision and rank inside eligibility.
+
+    eligible_legs is the gate decision here, so stamp it where
+    one_engine.rank_slip_eligible reads it. A leg an earlier
+    gate already marked slip_eligible False keeps that mark and
+    drops out of the ranked pool: false wins, ranking never
+    re-admits it. Returns (ranked, gate_false_dropped) so the
+    drop count is recorded, never silent. Ranking orders the
+    pool input and tie order only; category rankers still order
+    inside each category."""
+    dropped = 0
+    for v in eligible:
+        _basis = ((v.get("one_engine") or {})
+                  .get("slip_eligible_basis"))
+        if v.get("slip_eligible") is False \
+                and _basis != "slip_builder":
+            # An earlier gate said false: false wins. A false
+            # this builder stamped on an earlier rebuild does
+            # not, or a leg could never become eligible again.
+            dropped += 1
+        else:
+            one_engine.set_slip_eligible(v, True, basis="slip_builder")
+    for v, _reason in ineligible:
+        one_engine.set_slip_eligible(v, False, basis="slip_builder")
+    return one_engine.rank_slip_eligible(eligible), dropped
 
 
 def compute_pools(eligible, cfg):
@@ -6126,7 +6158,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
-    pools = compute_pools(eligible, cfg)
+    # Slice A ranking inside eligibility (19 Dec 2026 wiring).
+    # Counts and coverage denominators stay on the original
+    # eligible list; every pool, refill and alternative input
+    # below reads ranked_eligible so a gate-false leg cannot
+    # re-enter through a backfill path.
+    ranked_eligible, _gate_false_dropped = _ranked_eligible(
+        eligible, ineligible)
+    pools = compute_pools(ranked_eligible, cfg)
     # D-23 coverage, over the legs that can actually enter a slip:
     # how many eligible legs carry a conviction. The odds slips
     # report this (see below); a silent fallback is not allowed.
@@ -6243,7 +6282,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _build.get("kind") in ("top_n", "accumulate") and not \
                     _build.get("pool_source"):
                 try:
-                    _pool = _filtered_pool(_cat, eligible, cfg)
+                    _pool = _filtered_pool(_cat, ranked_eligible, cfg)
                 except Exception:  # noqa: BLE001 -- cap never crashes
                     _pool = []
                 _alts = sorted(
@@ -6293,7 +6332,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     "top_n", "accumulate") and not _build.get(
                     "pool_source"):
                 try:
-                    _pool = _filtered_pool(_cat, eligible, cfg)
+                    _pool = _filtered_pool(_cat, ranked_eligible, cfg)
                 except Exception:  # noqa: BLE001 -- cap never crashes
                     _pool = []
             _alts = sorted(
@@ -6452,7 +6491,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                      "re-booked."])
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
-                cat, eligible, cfg, verdicts=verdicts)
+                cat, ranked_eligible, cfg, verdicts=verdicts)
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "accumulate":
             if cat["build"].get("pool_source") == "totals_best_line":
@@ -6494,7 +6533,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
-                    cat, eligible, cfg, verdicts=verdicts)
+                    cat, ranked_eligible, cfg, verdicts=verdicts)
                 _record(name, legs, qualified, shortfall, notes)
         elif kind == "pool_union":
             legs, qualified, shortfall, notes = _build_pool_union(
@@ -6564,7 +6603,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # every downstream consumer (slips.json, the booker, the report)
     # sees the same board; later duplicates are emptied with the
     # recorded reason, so no duplicate code can be minted.
-    apply_halves_guard(out, eligible, cfg)
+    apply_halves_guard(out, ranked_eligible, cfg)
     # Doctrine final cap pass: the halves guard can swap a handicap
     # leg back onto a capped slip (14 Dec replay: defensible_10
     # 3/10 -> 4/10). Re-apply the cap after it, with alternatives
@@ -6585,7 +6624,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _cat = cats[_name]
             _build = _cat.get("build") or {}
             _alts = sorted(
-                (v for v in eligible
+                (v for v in ranked_eligible
                  if _leg_filters_ok(v, _build.get("filters"))
                  and not _doctrine.is_handicap(v)
                  and not _is_halves_leg(v)
@@ -6630,7 +6669,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _build.get("kind") in ("top_n", "accumulate") \
                     and not _build.get("pool_source"):
                 try:
-                    _pool = _filtered_pool(_cat, eligible, cfg)
+                    _pool = _filtered_pool(_cat, ranked_eligible, cfg)
                 except Exception:  # noqa: BLE001 -- cap never crashes
                     _pool = []
             _alts = sorted(
@@ -6685,7 +6724,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
                 "raw-edge quarantine / halves guard (F-333)")
-    apply_overlap_cap(out, cfg, eligible=eligible,
+    apply_overlap_cap(out, cfg, eligible=ranked_eligible,
                       verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
     # Restamp after overlap refill/dedup so speculative labels and
@@ -6724,7 +6763,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
-    apply_slip_contract(out, cfg, eligible=eligible,
+    apply_slip_contract(out, cfg, eligible=ranked_eligible,
                         verdicts=verdicts, regen_time=regen_time)
     ensure_unique_display_names(out)
     return out
@@ -6778,6 +6817,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
+    ranked_eligible, gate_false_dropped = _ranked_eligible(
+        eligible, ineligible)
     by_reason = {}
     for _v, reason in ineligible:
         by_reason[reason] = by_reason.get(reason, 0) + 1
@@ -6803,9 +6844,10 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
             cfg, sort_keys=True, separators=(",", ":"),
             default=str).encode("utf-8")).hexdigest(),
         "slips": slips,
-        "pools": pool_lists(eligible, cfg),
+        "pools": pool_lists(ranked_eligible, cfg),
         "eligibility": {
             "eligible": len(eligible),
+            "gate_false_dropped": gate_false_dropped,
             "ineligible": len(ineligible),
             "by_reason": dict(sorted(by_reason.items(),
                                      key=lambda kv: -kv[1])),

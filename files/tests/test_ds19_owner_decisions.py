@@ -135,8 +135,7 @@ class TestOwnerDecisionsBehaviour(unittest.TestCase):
     def test_d12_cap_drops_lowest_ranked_p3_to_p6(self):
         # Rank order falls with i; 11^3 busts the 1000 cap, so
         # every P3 to P6 slip drops its lowest-ranked legs to 2.
-        vs = [leg(i, conf=12.0 - i * 0.1, odds=11.0, lb_ev=0.05,
-                  ev_value=20.0)
+        vs = [leg(i, conf=12.0 - i * 0.1, odds=11.0, lb_ev=0.05)
               for i in range(10)]
         built = sc.build_short_slips(
             copy.deepcopy(vs), booking_time=BOOKING, cfg=cfg())

@@ -840,26 +840,67 @@ def format_no_bet_list(rows):
 
 
 # ---------------------------------------------------------- Slip Score
-SLIP_SCORE_VERSION = "slip_score_v1.0"
-# Weights provisional pending Peter approval (19 Dec 2026).
-SLIP_SCORE_WEIGHTS = {"P": 40, "E": 25, "D": 15, "F": 10, "S": 10}
-_TIER_VALUES = {"full": 1.00, "standard": 0.75, "sparse": 0.45}
+# One source only (19 Dec 2026 wiring): version, weights, tier and
+# story values, floors and spans all read from the Slice D gate
+# config slip_score section. No fallback constants live here; a
+# missing or mistyped config raises, so a config change must move
+# ranking or fail loud, never drift silently.
+def _slip_score_config(gate_cfg=None):
+    """Slip Score settings from the Slice D gate config only."""
+    if gate_cfg is None:
+        if _release_gates is None:
+            raise SlipContractError(
+                "release_gates_missing: Slip Score config unreadable")
+        gate_cfg = _release_gates.load_config()
+    ss = (gate_cfg or {}).get("slip_score") or {}
+    weights = ss.get("weights") or {}
+    need = {"probability", "headline_ev", "data_tier",
+            "odds_freshness", "story_alignment"}
+    if set(weights) != need or not all(
+            isinstance(weights[k], (int, float))
+            and not isinstance(weights[k], bool) for k in need):
+        raise SlipContractError(
+            "gate config slip_score.weights missing or mistyped")
+    if abs(sum(weights.values()) - 100) > 1e-9:
+        raise SlipContractError(
+            "gate config slip_score.weights must sum to 100")
+    for key in ("version", "probability_floor", "probability_span",
+                "headline_ev_floor", "headline_ev_span",
+                "odds_freshness_span_hours", "data_tier_values",
+                "story_values", "provisional"):
+        if key not in ss:
+            raise SlipContractError(
+                "gate config slip_score.%s missing" % key)
+    for key in ("probability_span", "headline_ev_span",
+                "odds_freshness_span_hours"):
+        if not isinstance(ss[key], (int, float)) \
+                or isinstance(ss[key], bool) or ss[key] <= 0:
+            raise SlipContractError(
+                "gate config slip_score.%s must be positive" % key)
+    for key in ("data_tier_values", "story_values"):
+        if not isinstance(ss[key], dict) or not ss[key] or not all(
+                isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                for v in ss[key].values()):
+            raise SlipContractError(
+                "gate config slip_score.%s missing or mistyped" % key)
+    return ss
 
 
 def _clamp01(x):
     return min(1.0, max(0.0, x))
 
 
-def _data_tier_value(leg):
+def _data_tier_value(leg, tier_values):
     for key in ("data_tier", "coverage_tier", "tier"):
         raw = (leg or {}).get(key)
-        if isinstance(raw, str) and raw.strip().lower() in _TIER_VALUES:
-            return _TIER_VALUES[raw.strip().lower()], raw.strip().title()
+        if isinstance(raw, str) and raw.strip().lower() in tier_values:
+            return tier_values[raw.strip().lower()], raw.strip().title()
     cov = (leg or {}).get("coverage") or {}
     if isinstance(cov, dict):
         raw = cov.get("tier")
-        if isinstance(raw, str) and raw.strip().lower() in _TIER_VALUES:
-            return _TIER_VALUES[raw.strip().lower()], raw.strip().title()
+        if isinstance(raw, str) and raw.strip().lower() in tier_values:
+            return tier_values[raw.strip().lower()], raw.strip().title()
     return None, None
 
 
@@ -878,55 +919,70 @@ def _odds_age_hours(leg, ranking_time=None):
     return (ranking_time - stamp).total_seconds() / 3600.0
 
 
-def _story_value(leg):
+def _story_value(leg, story_values):
     leg = leg or {}
     if leg.get("pivoted") or leg.get("story_pivot") or \
             leg.get("approved_pivot"):
-        return 0.60, "pivot"
+        value = story_values.get("approved_pivot")
+        return (value, "pivot") if value is not None else (None, None)
+    aligned = story_values.get("aligned")
+    if aligned is None:
+        return None, None
     if leg.get("story_aligned") is True or \
             leg.get("story_exact_match") is True or \
             leg.get("story_aligned_fallthrough") is True:
-        return 1.00, "aligned"
+        return aligned, "aligned"
     pick = leg.get("story_pick") or {}
     if pick.get("market") and leg.get("story_disagrees") is False and \
             str(leg.get("market") or "").strip().lower() == \
             str(pick.get("market") or "").strip().lower() and \
             str(leg.get("outcome") or "").strip().lower() == \
             str(pick.get("outcome") or "").strip().lower():
-        return 1.00, "aligned"
+        return aligned, "aligned"
     return None, None
 
 
 def compute_slip_score(leg, category="top_3_slip_score",
-                       booking_time=None, ranking_time=None):
-    """Slip Score v1.0, ranking only inside eligibility.
+                       booking_time=None, ranking_time=None,
+                       gate_cfg=None):
+    """Slip Score, ranking only inside eligibility.
 
-    40P + 25E + 15D + 10F + 10S, weights provisional pending
-    Peter approval. Returns None (null, never zero) for an
-    ineligible leg or a missing input, so a failed leg can
-    never sit at the bottom of a ranked list waiting to fill
-    a slip. Nothing is filled in with a default."""
+    Weights, floors and spans come from the gate config
+    slip_score section (see _slip_score_config); a config error
+    raises SlipContractError and never returns None, because
+    None reads as an ineligible leg and would empty a slip
+    quietly. Returns None (null, never zero) for an ineligible
+    leg or a missing input, so a failed leg can never sit at
+    the bottom of a ranked list waiting to fill a slip.
+    Nothing is filled in with a default."""
+    ss = _slip_score_config(gate_cfg)
     if leg_contract_reason(category, leg, booking_time):
         return None
     p = leg_probability(leg)
     odds = _num((leg or {}).get("odds"))
-    tier_value, tier_name = _data_tier_value(leg)
+    tier_value, tier_name = _data_tier_value(
+        leg, ss["data_tier_values"])
     age = _odds_age_hours(leg, ranking_time or booking_time)
-    story_value, story_name = _story_value(leg)
+    story_value, story_name = _story_value(leg, ss["story_values"])
     if p is None or odds is None or odds <= 1.0 or \
             tier_value is None or age is None or age < 0 or \
             story_value is None:
         return None
     ev = p * odds - 1.0
+    w = ss["weights"]
     parts = {
-        "P": 40 * _clamp01((p - 0.45) / 0.50),
-        "E": 25 * _clamp01((ev + 0.218) / 0.318),
-        "D": 15 * tier_value,
-        "F": 10 * _clamp01(1 - age / 8.0),
-        "S": 10 * story_value,
+        "P": w["probability"] * _clamp01(
+            (p - ss["probability_floor"]) / ss["probability_span"]),
+        "E": w["headline_ev"] * _clamp01(
+            (ev - ss["headline_ev_floor"]) / ss["headline_ev_span"]),
+        "D": w["data_tier"] * tier_value,
+        "F": w["odds_freshness"] * _clamp01(
+            1 - age / ss["odds_freshness_span_hours"]),
+        "S": w["story_alignment"] * story_value,
     }
-    return {"version": SLIP_SCORE_VERSION,
-            "weights_provisional_pending_approval": True,
+    return {"version": ss["version"],
+            "weights_provisional_pending_approval":
+                bool(ss["provisional"]),
             "score": sum(parts.values()),
             "score_printed": round(sum(parts.values()), 1),
             "parts": parts, "p": p, "headline_ev": ev,
@@ -949,13 +1005,18 @@ def slip_score_sort_key(leg, scored):
 
 
 def rank_by_slip_score(legs, category="top_3_slip_score",
-                       booking_time=None, ranking_time=None):
+                       booking_time=None, ranking_time=None,
+                       gate_cfg=None):
     """Eligible scored legs, best first. Null scores never rank.
-    Stamps slip_score, parts and version on each kept leg."""
+    Stamps slip_score, parts and version on each kept leg. One
+    config load judges every leg in the ranking run."""
+    if gate_cfg is None:
+        gate_cfg = {"slip_score": _slip_score_config()}
     scored = []
     for leg in legs or []:
         result = compute_slip_score(
-            leg, category, booking_time, ranking_time)
+            leg, category, booking_time, ranking_time,
+            gate_cfg=gate_cfg)
         if result is None:
             continue
         leg["slip_score"] = result["score"]

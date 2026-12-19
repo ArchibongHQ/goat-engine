@@ -2499,6 +2499,37 @@ def load_slips(run_dir):
     return doc, slips
 
 
+def refuse_if_withheld(run_dir):
+    """Refuse booking unless the release gate passed this board.
+
+    A gate-failed report build leaves a stale slips.json in the
+    folder and exits nonzero with withheld_release_gate.txt
+    written (19 Dec 2026 wiring). slips.json presence proves
+    nothing. Booking needs both: no withheld file, and a
+    release_gate.json that says passed. Absent, corrupt or
+    failed gate record all refuse with exit 2, same shape as a
+    corrupt journal. Dry runs mint nothing and are not gated
+    here; the minting path is."""
+    if os.path.exists(os.path.join(run_dir,
+                                   "withheld_release_gate.txt")):
+        print("FATAL: withheld_release_gate.txt present, board "
+              "withheld by the release gate; refusing to book "
+              "from a stale slips.json")
+        raise SystemExit(2)
+    gate_path = os.path.join(run_dir, "release_gate.json")
+    try:
+        with open(gate_path, encoding="utf-8") as f:
+            gate = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"FATAL: release_gate.json unreadable ({e}); "
+              "refusing to book without a passed release gate")
+        raise SystemExit(2)
+    if not isinstance(gate, dict) or gate.get("passed") is not True:
+        print("FATAL: release gate did not pass "
+              f"({gate_path}); refusing to book")
+        raise SystemExit(2)
+
+
 def _load_existing_json(path):
     if not os.path.exists(path):
         return None
@@ -3229,6 +3260,8 @@ def main():
             time.sleep(args.lock_hold_secs)
             print("TEST: lock released, exiting without minting")
             return 0
+        if args.book:
+            refuse_if_withheld(run_dir)
         _, slips = load_slips(run_dir)
         slips = expand_singles_basket(slips)
         # D-21 (F-286): the booked display names come from the slips
