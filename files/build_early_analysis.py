@@ -1715,6 +1715,15 @@ for eid in ORDER:
         "combined_score": s["total"],
         "p_win": p_win_for_pick(b, book, md),
         "p_draw": md["pd"],
+        # Owner H: record the model lambdas on the verdict. They
+        # were computed here and dropped, so lambda/game-state
+        # consumers (verifier resolve_lambdas, equal-lambda gate)
+        # could not judge early verdicts at all. Recording only:
+        # no pick, price or score changes.
+        "lh": md["lh"],
+        "la": md["la"],
+        "lambda_home": md["lh"],
+        "lambda_away": md["la"],
         "pivoted": False,
         "fallback_below_floor": below_floor,
         "fallback_below_floor_reason": (

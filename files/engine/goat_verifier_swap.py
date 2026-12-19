@@ -106,6 +106,56 @@ def validate_log_record(record):
                 problems.append("corrected.%s: missing" % field)
         if "fields_corrected" not in record:
             problems.append("fields_corrected: missing")
+    # Owner H: a record without a reason is not auditable, and every
+    # book_as / final block must describe the leg it sits on. A swap
+    # whose book_as still names the original market would book the
+    # wrong leg while the log claims the target shipped.
+    if not str(record.get("reason") or "").strip():
+        problems.append("reason: missing or empty")
+    for name in ("original", "swapped", "corrected"):
+        block = record.get(name)
+        if isinstance(block, dict):
+            problems.extend(_book_as_problems(name, block))
+    final = record.get("final")
+    if final is not None:
+        if not isinstance(final, dict):
+            problems.append("final: not an object")
+        else:
+            problems.extend(_book_as_problems("final", final, key="bookAs"))
+            shipped = record.get("swapped") if kind == "swap" else None
+            if shipped and final.get("disposition") != "reverted":
+                for field in ("market", "outcome", "specifier"):
+                    if str(final.get(field) or "") != str(shipped.get(field) or ""):
+                        problems.append(
+                            "final.%s: %r != swapped.%s %r"
+                            % (field, final.get(field), field,
+                               shipped.get(field)))
+                if str(final.get("market_id") or "") != str(
+                        shipped.get("market_id") or ""):
+                    problems.append("final.market_id: != swapped.market_id")
+            if not str(final.get("decision_reason") or "").strip():
+                problems.append("final.decision_reason: missing or empty")
+    return problems
+
+
+def _book_as_problems(name, block, key="book_as"):
+    """Coherence of one leg block's booking identity with the leg."""
+    book = block.get(key)
+    if book is None:
+        return []  # absence is data (snapshot carries the exact shape)
+    if not isinstance(book, dict):
+        return ["%s.%s: not an object" % (name, key)]
+    problems = []
+    pairs = (("market_id", "market_id"), ("specifier", "specifier"),
+             ("outcome", "selection_desc"), ("outcome", "outcome"),
+             ("market", "market_name"))
+    for leg_field, book_field in pairs:
+        if book_field in book and leg_field in block:
+            if str(book.get(book_field) or "") != str(block.get(leg_field) or ""):
+                problems.append(
+                    "%s.%s.%s: %r != %s.%s %r"
+                    % (name, key, book_field, book.get(book_field),
+                       name, leg_field, block.get(leg_field)))
     return problems
 
 
@@ -197,7 +247,9 @@ def _leg_block(market, market_id, specifier, outcome, odds, probability,
         "combined_score": combined_score,
         "family": family,
         "book_as": {"market_id": str(market_id),
+                    "market_name": market,
                     "specifier": specifier if specifier is not None else "",
+                    "selection_desc": outcome,
                     "outcome": outcome},
     }
     # v4 (NE1): the calibrated edge travels with the leg block so the
@@ -235,7 +287,7 @@ def _original_block(verdict, leg, rederived):
     # (An earlier version passed the percent through, which made the
     # swap delta d_probability a nonsense fraction-minus-percent.)
     recorded = rederived.get("recorded_prob")
-    return _leg_block(
+    block = _leg_block(
         verdict.get("market") or "", market_id if market_id is not None else "",
         verdict.get("specifier"), verdict.get("outcome"), odds,
         (recorded / 100.0 if recorded is not None else None),
@@ -246,6 +298,45 @@ def _original_block(verdict, leg, rederived):
             or _family_for_market(verdict.get("market") or "",
                                   verdict.get("outcome") or "")),
         family=verdict.get("market_family"))
+    # Owner H: the original block is the audit/revert source, so it
+    # carries the exact pre-swap booking identity, final reason and
+    # rationale, plus a snapshot of every verdict field the swap
+    # writer may touch. Without these the swap could only be undone
+    # while the original verdict list survived.
+    import copy as _copy
+    exact_book_as = verdict.get("bookAs")
+    block["bookAs"] = _copy.deepcopy(exact_book_as)
+    if isinstance(exact_book_as, dict):
+        block["book_as"] = {
+            "market_id": str(exact_book_as.get("market_id") or ""),
+            "market_name": exact_book_as.get("market_name"),
+            "specifier": exact_book_as.get("specifier") or "",
+            "selection_desc": exact_book_as.get("selection_desc"),
+            "outcome": exact_book_as.get("selection_desc"),
+        }
+    block["decision_reason"] = verdict.get("decision_reason")
+    block["rationale"] = verdict.get("rationale")
+    block["verdict_snapshot"] = {
+        "present": [k for k in SWAP_TOUCHED_KEYS if k in verdict],
+        "values": {k: _copy.deepcopy(verdict[k])
+                   for k in SWAP_TOUCHED_KEYS if k in verdict},
+    }
+    return block
+
+
+# Every verdict field the swap writer (_apply_repairs) may set or
+# clear. The original snapshot and the revert share this one list so
+# a field added to the writer cannot silently escape reversibility.
+SWAP_TOUCHED_KEYS = (
+    "market", "market_id", "specifier", "outcome", "odds",
+    "market_family", "bookAs", "raw_prob", "implied_prob", "raw_edge",
+    "value_edge", "confidence", "combined_score", "score_breakdown",
+    "rationale", "decision_reason", "evaluated_families",
+    "gate_labels", "ranking_penalty_pts", "combined_score_labelled",
+    "slip_eligible", "verifier_swap_id", "verifier_pass_id",
+    "verifier_swap_trigger", "verifier_probability", "verifier_edge",
+    "verifier_combined_score", "verifier_label",
+)
 
 
 def _delta_block(new_block, old_block, p_mm_new=None, p_mm_old=None,
