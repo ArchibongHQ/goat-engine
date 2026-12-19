@@ -6,6 +6,10 @@
 -- rollback note: after launch this file is history, fixes go forward.
 BEGIN;
 
+-- Forced RLS hides every users row without context, so set the
+-- service context first or the NULL check below sees nothing.
+SELECT set_config('app.role', 'service', true);
+
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM users WHERE email IS NULL) THEN
     RAISE EXCEPTION 'email_null_rows_exist: cannot restore NOT NULL';
