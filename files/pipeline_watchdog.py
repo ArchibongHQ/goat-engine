@@ -309,16 +309,122 @@ def _telegram_alert_sender(run_dir, run_date):
     return send
 
 
-def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
-                   alerts_dir=None):
-    """Run the Q74 check, write the record, alert on failure.
+DEFAULT_DELIVERY_LEDGER = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/hidden_files/"
+    "delivery_ledger.json")
 
-    Returns (record, record_path). Every check writes a record, OK
-    and alert alike. An alert record always carries alert_sent or
-    alert_send_failed; a record with neither is invalid by spec.
+
+def _ledger_state(delivery_ledger_path, run_date):
+    """Delivery ledger counts for the day. Counts only: chat ids,
+    message ids and codes never enter the watchdog record."""
+    if not delivery_ledger_path:
+        return {"present": False, "entries_today": 0, "by_status": {},
+                "reason": "delivery ledger path not wired in this call"}
+    doc = _load_json_or_none(delivery_ledger_path)
+    entries = doc.get("entries") if isinstance(doc, dict) else None
+    if not isinstance(entries, dict):
+        return {"present": False, "entries_today": 0, "by_status": {},
+                "reason": "delivery ledger missing or unreadable"}
+    by_status = {}
+    for entry in entries.values():
+        if isinstance(entry, dict) and entry.get("run_date") == run_date:
+            status = str(entry.get("status") or "UNKNOWN")
+            by_status[status] = by_status.get(status, 0) + 1
+    return {"present": True,
+            "entries_today": sum(by_status.values()),
+            "by_status": by_status,
+            "reason": "delivery ledger read, counts only"}
+
+
+def _default_health_runner(run_dir, run_date):
+    """Run the pipeline health check, return (exit_code, reason).
+
+    The 06:05 health job failed on 19 Dec 2026 with no reason on
+    record. The watchdog summary now carries the result and the
+    reason lines, so a failed check is never unexplained silence.
+    """
+    def run():
+        here = os.path.dirname(os.path.abspath(__file__))
+        proc = subprocess.run(
+            [sys.executable, os.path.join(here, "pipeline_health.py"),
+             "check", "--runs-root",
+             os.path.dirname(os.path.abspath(run_dir)),
+             "--date", run_date],
+            capture_output=True, text=True, timeout=120)
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        lines = [ln for ln in out.splitlines() if ln.strip()]
+        reason = "; ".join(lines[-3:])[:500] or "no health output"
+        return proc.returncode, reason
+    return run
+
+
+def _health_state(health_runner):
+    if health_runner is None:
+        return {"result": "not_run", "exit_code": None,
+                "reason": "health check not wired in this call"}
+    try:
+        exit_code, reason = health_runner()
+    except Exception as exc:
+        return {"result": "fail", "exit_code": None,
+                "reason": "health check error: %r" % (exc,)}
+    return {"result": "pass" if exit_code == 0 else "fail",
+            "exit_code": exit_code, "reason": str(reason)[:500]}
+
+
+def _write_json_atomic(path, record):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+
+
+
+def _prior_alert_sent(alerts_dir, run_date):
+    """First same-day record that already sent the alert, or None.
+
+    Dedupe guard: the 06:25 watcher and a manual re-run must never
+    send the same day alert twice. A prior send failure does not
+    dedupe, so a re-run after a failed send still alerts.
+    """
+    if not os.path.isdir(alerts_dir):
+        return None
+    for name in sorted(os.listdir(alerts_dir)):
+        if not (name.startswith("alert_%s_" % run_date)
+                or name.startswith("semantic_%s_" % run_date)):
+            continue
+        doc = _load_json_or_none(os.path.join(alerts_dir, name))
+        sent = doc.get("alert_sent") if isinstance(doc, dict) else None
+        if isinstance(sent, dict) and sent.get("message_id"):
+            return {"record": name,
+                    "message_id": str(sent["message_id"])}
+    return None
+
+
+def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
+                   alerts_dir=None, delivery_ledger_path=None,
+                   health_runner=None):
+    """Run the Q74 check, write the summary, alert on failure.
+
+    Returns (record, record_path). Every run writes a dated result
+    summary in watchdog_alerts/ (summary_<date>_<time>.json, plus the
+    semantic_<date>_<time>.json record kept for existing readers).
+    An alert artifact (alert_<date>_<time>.json) is written only on
+    semantic failure, and the existing Telegram sender is the only
+    send path. The summary carries the semantic state: board
+    shipped, withheld or missing, delivery ledger counts, and the
+    pipeline health result with its reason.
     """
     checks, identity = semantic_checks_for(run_dir, run_date)
+    health = _health_state(health_runner)
+    if health["result"] == "fail":
+        checks.append({"name": "pipeline_health", "result": "fail",
+                       "detail": health["reason"]})
+    elif health["result"] == "pass":
+        checks.append({"name": "pipeline_health", "result": "pass",
+                       "detail": health["reason"]})
     failed = [c for c in checks if c["result"] == "fail"]
+    board = ("withheld" if identity == "withheld"
+             else "missing" if identity == "missing" else "shipped")
     deadline = now_wat.replace(hour=6, minute=30, second=0,
                                microsecond=0)
     record = {
@@ -330,9 +436,23 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
         "status": "alert" if failed else "ok",
         "semantic_checks": checks,
         "board_identity": identity,
+        "semantic_state": {
+            "board": board,
+            "ledger": _ledger_state(delivery_ledger_path, run_date),
+            "health": health,
+        },
         "runbook_route": RUNBOOK_ROUTE,
     }
-    if failed:
+    alerts_dir = alerts_dir or os.path.join(run_dir, ALERTS_DIRNAME)
+    prior = _prior_alert_sent(alerts_dir, run_date) if failed else None
+    if failed and prior:
+        record["alert_deduped"] = {
+            "channel": "telegram",
+            "prior_record": prior["record"],
+            "message_id": prior["message_id"],
+            "reason": "same-day watchdog alert already sent; "
+                      "re-run writes a summary, never a second alert"}
+    elif failed:
         sender = alert_sender or _telegram_alert_sender(
             run_dir, run_date)
         text = ("GOAT board watchdog alert %s WAT: %s. Failed: %s. "
@@ -348,15 +468,19 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
         except Exception as exc:
             record["alert_send_failed"] = {
                 "channel": "telegram", "error": repr(exc)}
-    alerts_dir = alerts_dir or os.path.join(run_dir, ALERTS_DIRNAME)
     os.makedirs(alerts_dir, exist_ok=True)
-    fname = "semantic_%s_%s.json" % (
-        run_date, now_wat.strftime("%H%M%S"))
-    path = os.path.join(alerts_dir, fname)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=2, sort_keys=True)
-    os.replace(tmp, path)
+    stamp = now_wat.strftime("%H%M%S")
+    path = os.path.join(alerts_dir,
+                        "semantic_%s_%s.json" % (run_date, stamp))
+    record["summary_path"] = os.path.join(
+        alerts_dir, "summary_%s_%s.json" % (run_date, stamp))
+    record["alert_path"] = (
+        os.path.join(alerts_dir, "alert_%s_%s.json" % (run_date, stamp))
+        if failed else None)
+    _write_json_atomic(path, record)
+    _write_json_atomic(record["summary_path"], record)
+    if failed:
+        _write_json_atomic(record["alert_path"], record)
     return record, path
 
 
@@ -367,6 +491,10 @@ def main(argv=None):
     ap.add_argument("--alerts-dir", default=None, help="alert records dir (default: <run-dir>/watchdog_alerts)")
     ap.add_argument("--daily-log", default=None, help="daily log file (default: ~/memory/<date>.md)")
     ap.add_argument("--now", default=None, help="override now, ISO 8601 with offset (testing only)")
+    ap.add_argument("--delivery-ledger", default=DEFAULT_DELIVERY_LEDGER,
+                    help="delivery ledger for summary counts (semantic)")
+    ap.add_argument("--no-health", action="store_true",
+                    help="skip the pipeline health check in the summary")
     ap.add_argument("--semantic", action="store_true",
                     help="Q74 semantic board check: write the 06:30 WAT "
                          "record in watchdog_alerts/ and alert on failure")
@@ -405,9 +533,13 @@ def main(argv=None):
     try:
         if args.semantic:
             record, path = semantic_check(
-                run_dir, run_date, now_wat, alerts_dir=alerts_dir)
-            print("watchdog semantic [%s]: %s, record %s"
-                  % (record["checked_at_wat"], record["status"], path))
+                run_dir, run_date, now_wat, alerts_dir=alerts_dir,
+                delivery_ledger_path=args.delivery_ledger,
+                health_runner=None if args.no_health else
+                _default_health_runner(run_dir, run_date))
+            print("watchdog semantic [%s]: %s, summary %s"
+                  % (record["checked_at_wat"], record["status"],
+                     record["summary_path"]))
             return 0
         return tick(run_dir, run_date, now_wat, now_utc, alerts_dir, daily_log)
     finally:

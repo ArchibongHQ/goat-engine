@@ -69,13 +69,22 @@ class PreflightCase(unittest.TestCase):
         return [n for c in checks if c.status == "FAIL" for n in c.notes]
 
     def test_clean_tree_passes(self):
-        checks = pf.run_all(self.run, self.live, self.repo, env={})
+        # (l) temp guard reads the live disk, so pin its verdict here:
+        # a filling system temp on the day must not redden a clean tree.
+        # Its own thresholds are proven in test_temp_guard.py.
+        import temp_guard
+        import unittest.mock
+        healthy = {"status": "PASS", "notes": ["pinned healthy"],
+                   "system_tmp_pct": 10.0, "goat_free_mb": 50000}
+        with unittest.mock.patch.object(temp_guard, "preflight_verdict",
+                                        return_value=healthy):
+            checks = pf.run_all(self.run, self.live, self.repo, env={})
         # (h) SHA gate SKIPs with no recorded release — never a PASS.
         # (g) registry PASSes: the seed is in the repo, so a clean tree
         # carries it and validates it; a SKIP here means the fixture
         # (or the repo) lost the registry, not a clean tree.
         self.assertEqual([c.status for c in checks],
-                         ["PASS"] * 5 + ["SKIP", "PASS", "PASS", "PASS", "PASS"],  # +(j) slice 3, +(k) slice D
+                         ["PASS"] * 5 + ["SKIP"] + ["PASS"] * 5,  # +(j) slice 3, +(k) slice D, +(l) temp guard
                          self._faults(checks))
 
     def test_corrupt_registry_fails_naming_it(self):

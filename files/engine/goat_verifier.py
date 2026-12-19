@@ -86,7 +86,7 @@ from .goat_verifier_rederive import (  # noqa: E402
 import goat_scoring  # noqa: E402  Phase 7: the post-swap combined_score
 # recomputes with the single-home weights (combined_weights), never a
 # local copy — the F-212 desync must not recur. Stdlib-only, no cycle.
-from .goat_verifier_swap import decide_swap, validate_log, write_swap_log_atomic  # noqa: E402
+from .goat_verifier_swap import SWAP_TOUCHED_KEYS, decide_swap, validate_log, write_swap_log_atomic  # noqa: E402
 from .goat_verifier_withheld import build_withheld_page, write_withheld_event  # noqa: E402
 from .goat_verifier_void import void_status  # noqa: E402
 
@@ -987,13 +987,15 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             # NE5: bookAs must describe the swapped market, or the board
             # lies about what to book. The bookAs shape is
             # {market_name, specifier, selection_desc, market_id}.
-            if isinstance(verdict.get("bookAs"), dict):
-                verdict["bookAs"] = {
-                    "market_name": swapped["market"],
-                    "specifier": swapped["specifier"],
-                    "selection_desc": swapped["outcome"],
-                    "market_id": swapped["market_id"],
-                }
+            # Owner H: always write it. The old guard kept a missing
+            # or null bookAs on the swapped leg, so booking fell back
+            # to stale fields while the board showed the target.
+            verdict["bookAs"] = {
+                "market_name": swapped["market"],
+                "specifier": swapped["specifier"],
+                "selection_desc": swapped["outcome"],
+                "market_id": swapped["market_id"],
+            }
             verdict["verifier_swap_id"] = record["swap_id"]
             verdict["verifier_pass_id"] = record.get("pass_id")
             verdict["verifier_swap_trigger"] = record["trigger"]
@@ -1072,6 +1074,35 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             _rebuild_swap_rationale(
                 verdict, record, swapped,
                 target_audit_by_id.get(event_id))
+            # Owner H: the final reason must describe the shipped
+            # leg. The old writer left decision_reason and the
+            # evaluated_families selected flags/reasons naming the
+            # original pick, so the board reason and the shipped
+            # market disagreed. The original reason stays on the
+            # record (original.decision_reason) for audit.
+            verdict["decision_reason"] = (
+                "GOAL VERIFIER SWAP (%s): Selected: %s %s @%s. %s"
+                % (record.get("trigger"), swapped["market"],
+                   swapped["outcome"], swapped["odds"],
+                   record.get("reason") or ""))
+            _fams = verdict.get("evaluated_families")
+            if isinstance(_fams, dict):
+                for _fam, _rec in _fams.items():
+                    if isinstance(_rec, dict):
+                        _rec["selected"] = False
+                _new_fam = swapped.get("family") or verdict.get("market_family")
+                if _new_fam:
+                    _rec = _fams.get(_new_fam)
+                    if not isinstance(_rec, dict):
+                        _rec = {}
+                        _fams[_new_fam] = _rec
+                    _rec["selected"] = True
+                    _rec["reason"] = (
+                        "Selected: %s %s. Swapped in by the Goal "
+                        "Verifier (%s): %s"
+                        % (swapped["market"], swapped["outcome"],
+                           record.get("trigger"),
+                           record.get("reason") or ""))
             # F-351 C-plus: the swapped leg's gate labels/penalty
             # describe the SHIPPED market, never the original's.
             # Stale labels made R27 FAIL the swapped leg as an
@@ -1088,6 +1119,21 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
                 verdict["slip_eligible"] = True
             except Exception:
                 pass  # labels stay as recorded; R27 judges them
+            # Owner H: the record states the final shipped leg as
+            # written, so original -> target -> final can be checked
+            # without reconstructing the writer's behaviour.
+            record["final"] = {
+                "disposition": "shipped",
+                "market": verdict.get("market"),
+                "market_id": verdict.get("market_id"),
+                "specifier": verdict.get("specifier"),
+                "outcome": verdict.get("outcome"),
+                "odds": verdict.get("odds"),
+                "family": verdict.get("market_family"),
+                "bookAs": copy.deepcopy(verdict.get("bookAs")),
+                "decision_reason": verdict.get("decision_reason"),
+                "reason": record.get("reason"),
+            }
             _update_slip_leg(slips_out, event_id, swapped)
         elif kind == "correction":
             corrected = record["corrected"]
@@ -1165,25 +1211,45 @@ def _revert_swaps(verdicts, slips_raw, swapped_verdicts, swapped_slips,
                   if isinstance(x, dict) and x.get("eventId")}
     by_id = {x.get("eventId"): x for x in verdicts_out
              if isinstance(x, dict) and x.get("eventId")}
+    records_by_id = {r.get("event_id"): r for r in swap_records or []
+                     if isinstance(r, dict)}
     for event_id in event_ids:
         orig = orig_by_id.get(event_id)
         verdict = by_id.get(event_id)
-        if orig is None or verdict is None:
+        if verdict is None:
             continue
-        for key in ("market", "market_id", "specifier", "outcome", "odds",
-                    "market_family", "raw_prob", "implied_prob", "raw_edge",
-                    "value_edge", "confidence", "combined_score",
-                    "score_breakdown", "bookAs"):
-            if key in orig:
-                verdict[key] = copy.deepcopy(orig[key])
-            elif key in ("market_family", "bookAs"):
+        record = records_by_id.get(event_id) or {}
+        if orig is not None:
+            present = [k for k in SWAP_TOUCHED_KEYS if k in orig]
+            values = {k: copy.deepcopy(orig[k]) for k in present}
+        else:
+            # Owner H: reversible from the record alone. The
+            # original block snapshots every touched field.
+            snap = ((record.get("original") or {})
+                    .get("verdict_snapshot") or {})
+            present = list(snap.get("present") or [])
+            values = copy.deepcopy(snap.get("values") or {})
+            if not present and not values:
+                continue
+        for key in SWAP_TOUCHED_KEYS:
+            if key in present:
+                verdict[key] = copy.deepcopy(values.get(key))
+            else:
                 verdict.pop(key, None)
-        for key in ("verifier_swap_id", "verifier_pass_id",
-                    "verifier_swap_trigger",
-                    "verifier_probability", "verifier_edge",
-                    "verifier_combined_score"):
-            verdict.pop(key, None)
         verdict["verifier_label"] = "VERIFIER_FLAG"
+        if record:
+            record["final"] = {
+                "disposition": "reverted",
+                "market": verdict.get("market"),
+                "market_id": verdict.get("market_id"),
+                "specifier": verdict.get("specifier"),
+                "outcome": verdict.get("outcome"),
+                "odds": verdict.get("odds"),
+                "family": verdict.get("market_family"),
+                "bookAs": copy.deepcopy(verdict.get("bookAs")),
+                "decision_reason": verdict.get("decision_reason"),
+                "reason": record.get("reason"),
+            }
         _restore_slip_leg(slips_out, slips_raw, event_id)
     return verdicts_out, slips_out
 

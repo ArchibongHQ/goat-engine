@@ -138,7 +138,7 @@ test('vendors: R2 SigV4 signed PUT, Umami consent gate, Paystack live refused, B
   const fetchImpl = async (url, opts = {}) => { calls.push({ url, opts }); return { ok: true, status: 200, json: async () => ({}) }; };
   const v = createVendorClients({ env: {
     R2_ACCESS_KEY_ID: 'testkey', R2_SECRET_ACCESS_KEY: 'testsecret', R2_BUCKET: 'bkt', R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
-    UMAMI_URL: 'https://umami.example', UMAMI_WEBSITE_ID: 'site1', PAYSTACK_SECRET_KEY: 'sk_live_x',
+    UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'site1', PAYSTACK_SECRET_KEY: 'sk_live_x',
   }, fetchImpl });
   const put = await v.storage.putObject({ key: 'bundle/2026-12-16.json', body: '{"a":1}', contentType: 'application/json' });
   assert.equal(put.ok, true); assert.equal(put.mode, 'vendor');

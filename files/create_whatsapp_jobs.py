@@ -295,6 +295,13 @@ def write_job(crons_dir, job_id, at, title, body, force):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(render_job(job_id, title, at, body))
     os.replace(tmp, path)
+    # Dedupe (19 Dec 2026): one definition per job id. A re-created
+    # job at a later time supersedes the earlier file; leaving both
+    # made stale earlier-time definitions look registerable again.
+    for name in os.listdir(crons_dir):
+        if name.startswith(job_id + "__runonce@") and \
+                os.path.join(crons_dir, name) != path:
+            os.remove(os.path.join(crons_dir, name))
     return path
 
 
@@ -387,6 +394,51 @@ def ledger_fields(date_str, job_id, artifact, source_file=None):
             "source_file": source_file}
 
 
+def timing_guard(run_dir, job_id, payload, specs_path):
+    """Slice E2 (19 Dec 2026): no premature missing line.
+
+    A board job firing at 06:10 (all-fixtures at 07:15) while the
+    pipeline is still running must wait and recheck, not tell
+    WhatsApp the board is missing. Board deadline 07:05 WAT,
+    all-fixtures 07:30 WAT, recheck every 5 minutes. A withheld
+    notice is a real result, so it sends at once at any time.
+    Feeling Lucky and any other job carry no guard."""
+    if job_id.startswith("goat-board-whatsapp-"):
+        deadline = "07:05"
+    elif job_id.startswith("goat-all-fixtures-whatsapp-"):
+        deadline = "07:30"
+    else:
+        return ""
+    date_str = payload["ledger"]["run_date"]
+    required = [specs_path]
+    for key in ("attachment_path", "delivery_text_source"):
+        if payload.get(key):
+            required.append(payload[key])
+    withheld = [os.path.join(run_dir, name) for name in (
+        "withheld.html", f"withheld_{date_str}.json",
+        f"all_fixtures_withheld_{date_str}.txt")]
+    return (
+        "Timing guard (19 Dec 2026): before sending anything, "
+        "check that these files exist: " + ", ".join(required)
+        + ". If all exist, deliver as instructed below. If any is "
+        "missing, first check for a withheld notice: "
+        + ", ".join(withheld) + ". If any withheld file exists, "
+        "send the withheld notice at once as your final reply "
+        "(attach withheld.html when present, otherwise send the "
+        "exact contents of the withheld file present); do not "
+        "wait for the deadline and do not send a missing line "
+        "instead. If no withheld file exists: Do not send a "
+        "missing, not-ready or still-running line before "
+        f"{date_str}T{deadline}:00 Africa/Lagos ({deadline} WAT). "
+        "Wait and recheck every 5 minutes for the required files "
+        "and the withheld files. As soon as the required files "
+        "exist, deliver as instructed below. As soon as a "
+        "withheld file appears, send the withheld notice at "
+        f"once. Only at or after {deadline} WAT, if a required "
+        "file is still missing and no withheld file exists, may "
+        "you send one missing line naming what is missing. ")
+
+
 def payload_body(run_dir, job_id, payload):
     """Cron body referencing the structured payload by field name.
 
@@ -399,7 +451,8 @@ def payload_body(run_dir, job_id, payload):
               "contents of the file in delivery_text_source."
               if payload.get("delivery_text_source") else "")
     return (
-        f"Deliver the structured WhatsApp payload for job {job_id} "
+        timing_guard(run_dir, job_id, payload, specs_path)
+        + f"Deliver the structured WhatsApp payload for job {job_id} "
         f"in {specs_path}: send its delivery_text field exactly as "
         f"your final reply to this WhatsApp chat{attach}.{source} "
         "Add nothing else. Before the final reply, record the "
@@ -703,6 +756,13 @@ def write_job_specs(run_dir, date_str, jobs):
     ever fired). Emit the exact specs so the coordinator registers
     each with cron.add and confirms via cron.list; until then the
     jobs are explicitly unregistered."""
+    # Dedupe specs by job id, last wins (19 Dec 2026): a stale
+    # earlier-time spec for the same id must never be re-registered
+    # after the later job already sent.
+    deduped = {}
+    for job in jobs:
+        deduped[job.get("id")] = job
+    jobs = list(deduped.values())
     doc = {"run_date": date_str, "registered": False,
            "note": "Structured delivery data. Each job carries "
                    "delivery_text, attachment_path and ledger "

@@ -12,11 +12,17 @@ import { vendorStatus, validateVendorEnv, isProductionEnv } from './local-servic
 
 export { validateVendorEnv };
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
+import {
+  GEMINI_CHAT_FALLBACK_MODEL, geminiChatGenerationConfig,
+  geminiChatThinkingLevel, geminiFallbackEligible, geminiReceipt,
+  normalizeGeminiUsage, resolveGeminiChatModel,
+} from '../llm-adapters/src/gemini-models.js';
 
-// Proven live model (generateContent HTTP 200, 16 Dec 2026). Pinned in
-// code so a restart without GEMINI_MODEL cannot silently revert to a
-// model that 404s; GEMINI_MODEL still overrides.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+// User-chat model (Peter, 19 Dec 2026): Helium at medium thinking,
+// resolved in llm-adapters/src/gemini-models.js. GEMINI_CHAT_MODEL
+// overrides chat only. GEMINI_MODEL belongs to live scores and must
+// never move chat. Flash-Lite answers only as a labelled fallback
+// on 429, 503 or timeout, and the receipt names the actual model.
 
 // Secure Vault helper route (local testing): GEMINI_HELPER_PATH points
 // at a helper script that holds no key itself. The credential stays in
@@ -468,46 +474,78 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
         const gated = gate('ai', { provider: null, reply: null }); if (gated) return gated;
         if (typeof prompt !== 'string' || !prompt.trim())
           return invalid('ai', { provider: null, reply: null });
-        if (env.GEMINI_HELPER_PATH) {
-          const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-          const data = await runHelper(env.GEMINI_HELPER_PATH, ['chat', model, `${system}\n\n${prompt}`], Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
-          if (data.status === 200 && data.text) {
-            return { ok: true, mode: 'vendor', provider: 'gemini', model: data.model || model, reply: data.text };
+        const chatModel = resolveGeminiChatModel(env);
+        const success = (model, reply, usage, fallbackFrom = null, fallbackReason = null) => {
+          const receipt = geminiReceipt({ model, usage,
+            fallback: Boolean(fallbackFrom), fallbackFrom, fallbackReason });
+          outbox.ai.push({ provider: 'gemini', model, fallback: Boolean(fallbackFrom) });
+          return { ok: true, mode: 'vendor', provider: 'gemini', model,
+            thinkingLevel: geminiChatThinkingLevel(model),
+            fallback: Boolean(fallbackFrom),
+            ...(fallbackFrom ? { fallbackFrom, fallbackReason } : {}),
+            usage, receipt, reply };
+        };
+        // One Gemini attempt on either route. Returns a success
+        // shape or a failure shape; never throws, never falls back.
+        const attemptGemini = async (model) => {
+          const thinkingLevel = geminiChatThinkingLevel(model);
+          if (env.GEMINI_HELPER_PATH) {
+            const data = await runHelper(env.GEMINI_HELPER_PATH,
+              ['chat', model, `${system}\n\n${prompt}`, thinkingLevel || ''],
+              Number(env.GEMINI_HELPER_TIMEOUT_MS) || 70000);
+            if (data.status === 200 && data.text)
+              return success(data.model || model, data.text, normalizeGeminiUsage(data));
+            return { ok: false, mode: 'vendor-error', provider: 'gemini',
+              model: data.model || model, status: data.status, reply: null,
+              error: data.status === 200 ? 'gemini_empty_reply' : helperErrorText(data.error) };
           }
-          const failure = {
-            ok: false, mode: 'vendor-error', provider: 'gemini', model: data.model || model,
-            status: data.status, reply: null,
-            error: data.status === 200 ? 'gemini_empty_reply' : helperErrorText(data.error),
-          };
-          // A client error (400 key not valid, 401, 403) is a config
-          // fault the operator must see. It surfaces as vendor-error,
-          // never a placeholder and never masked by the fallback.
-          // Only a vendor-side failure (5xx, timeout, helper down)
-          // may fall back to DeepSeek, when configured.
-          if (data.status !== null && data.status < 500) return failure;
-          if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
-        } else if (env.GEMINI_API_KEY) {
           try {
-            const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+            const generationConfig = geminiChatGenerationConfig(model);
             const data = await call(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
               timeoutKind: 'ai',
               headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
-              body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }] },
+              body: { systemInstruction: { parts: [{ text: system }] },
+                contents: [{ parts: [{ text: prompt }] }],
+                ...(generationConfig ? { generationConfig } : {}) },
             });
-            const reply = data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || null;
-            if (reply) return { ok: true, mode: 'vendor', provider: 'gemini', model, reply };
-            throw new Error('gemini_empty_reply');
+            const reply = data.candidates?.[0]?.content?.parts?.map((part) => part.text).join('') || null;
+            if (reply) return success(model, reply, normalizeGeminiUsage(data));
+            return { ok: false, mode: 'vendor-error', provider: 'gemini', model,
+              status: 200, reply: null, error: 'gemini_empty_reply' };
           } catch (e) {
-            // Same contract as the helper route and every other
-            // adapter: settle as vendor-error, never throw. A client
-            // error or empty reply is not masked by the fallback.
             const status = Number(String(e?.message || '').match(/vendor_http_(\d+)/)?.[1]) || null;
-            const failure = { ok: false, mode: 'vendor-error', provider: 'gemini',
-              model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL, status, reply: null,
-              error: e?.message === 'gemini_empty_reply' ? 'gemini_empty_reply' : status ? `vendor_http_${status}` : 'vendor_unavailable' };
-            if (status !== null && status < 500) return failure;
-            if (e?.message === 'gemini_empty_reply') return failure;
-            if (!env.DEEPSEEK_API_KEY) return { ...failure, fallbackGate: 'deepseek_api_key_missing' };
+            return { ok: false, mode: 'vendor-error', provider: 'gemini', model,
+              status, reply: null,
+              error: status ? `vendor_http_${status}` : 'vendor_unavailable' };
+          }
+        };
+        if (env.GEMINI_HELPER_PATH || env.GEMINI_API_KEY) {
+          const first = await attemptGemini(chatModel);
+          if (first.ok) return first;
+          // A client error (400 key not valid, 401, 403) or an empty
+          // reply is a fault the operator must see. It surfaces,
+          // never masked. Only 429, 503 or timeout may fall back,
+          // first to Flash-Lite, labelled, then to DeepSeek when
+          // configured, with personal data stripped.
+          if (first.error === 'gemini_empty_reply'
+            || (first.status !== null && !geminiFallbackEligible(first.status)))
+            return first;
+          const fallbackReason = first.status
+            ? `vendor_http_${first.status}` : 'vendor_unavailable';
+          if (chatModel !== GEMINI_CHAT_FALLBACK_MODEL) {
+            const second = await attemptGemini(GEMINI_CHAT_FALLBACK_MODEL);
+            if (second.ok) {
+              const receipt = geminiReceipt({ model: second.model,
+                usage: second.usage, fallback: true,
+                fallbackFrom: chatModel, fallbackReason });
+              return { ...second, fallback: true, fallbackFrom: chatModel,
+                fallbackReason, receipt };
+            }
+            if (!env.DEEPSEEK_API_KEY)
+              return { ...second, fallback: true, fallbackFrom: chatModel,
+                fallbackReason, fallbackGate: 'deepseek_api_key_missing' };
+          } else if (!env.DEEPSEEK_API_KEY) {
+            return { ...first, fallbackGate: 'deepseek_api_key_missing' };
           }
         }
         if (env.DEEPSEEK_API_KEY) {
@@ -524,10 +562,10 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
               model: env.DEEPSEEK_MODEL || 'deepseek-chat', status, reply: null, error: status ? `vendor_http_${status}` : 'vendor_unavailable' };
           }
           const reply = data.choices?.[0]?.message?.content || null;
-          // Route log proves the fallback ran stripped, with no text kept.
           outbox.ai.push({ provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', stripped: true });
           if (!reply) return { ok: false, mode: 'vendor-error', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply: null, error: 'deepseek_empty_reply' };
-          return { ok: true, mode: 'vendor', provider: 'deepseek', model: env.DEEPSEEK_MODEL || 'deepseek-chat', reply };
+          return { ok: true, mode: 'vendor', provider: 'deepseek',
+            model: env.DEEPSEEK_MODEL || 'deepseek-chat', fallback: true, reply };
         }
         outbox.ai.push({ prompt: stripPersonalData(prompt) });
         return placeholder('ai', { provider: null, reply: null, note: 'Local placeholder: no Gemini helper or key configured, so no model was called.' });

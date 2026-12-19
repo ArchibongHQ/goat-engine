@@ -10,7 +10,10 @@ const checks = [
   // content update on main (a3dbf6c) changed the segment on purpose
   // and left this pin stale and the suite red.
   ['ticker markup frozen', sha(seg('<section class="hits-bar"', '<nav')) === '4b6797c3a331a837ed1af68abe75763cfecf668a6ef1f674905301fa27201f8c'],
-  ['phone markup frozen', sha(seg('<div class="phone" id="chatCard"', '<noscript>')) === '46995f54d2a7863a239f18864ca8bb44ad25f1abba7251bb5e2c00d643c4aa59'],
+  // Test-change-reason: Peter reported 19 Dec 2026 the phone Pause
+  // covered the send button. Pause now sits in the chat input row
+  // with reserved layout space, so the phone markup pin moved.
+  ['phone markup frozen', sha(seg('<div class="phone" id="chatCard"', '<noscript>')) === 'fb107cba55f065eab41386a818c7143fef136313382566b71d0e2abb16568d99'],
   // Calm-down overrides removed.
   ['no calm marquee kill', !html.includes('.marquee-track,.voices-track,.floaty')],
   ['book chips shown', !html.includes('.book-chip{display:none')],

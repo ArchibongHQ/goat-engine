@@ -183,6 +183,26 @@ class TestSweepPriorityAndPacing(unittest.TestCase):
         self.assertEqual(order, ["sr:match:shipped", "sr:match:plain"])
         self.assertEqual(sleeps, [0.25])  # between fetches, not before first
 
+    def test_capture_due_uncaptured_before_refresh(self):
+        # 19 Dec 13:16 WAT: 36 due, deadline hit after 21 attempts,
+        # 13 never attempted, while later ticks re-fetched events
+        # already captured. A first capture must outrank a refresh
+        # of an existing close; refresh still happens after.
+        fixtures = [self._fixture("sr:match:captured", 5),
+                    self._fixture("sr:match:fresh", 15)]
+        verdicts = [{"eventId": "sr:match:captured",
+                     "verdict": "SELECTION",
+                     "kickoff_utc": fixtures[0]["kickoff_utc"],
+                     "market_id": "1", "specifier": "",
+                     "outcome": "Home", "odds": 2.0}]
+        order = []
+        co.capture_due(verdicts, self.NOW, window_min=20,
+                       fetch=lambda eid: order.append(eid) or None,
+                       fixtures=fixtures,
+                       captured_ids={"sr:match:captured"})
+        self.assertEqual(order,
+                         ["sr:match:fresh", "sr:match:captured"])
+
     def test_snapshot_driver_shipped_selections_first_and_paced(self):
         with tempfile.TemporaryDirectory() as root:
             run = os.path.join(root, "2026-12-12")

@@ -12,6 +12,8 @@
 // No real keys, calls or money anywhere in this folder.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { stripPersonalData } from '../public-app/vendors.mjs';
+import { geminiChatGenerationConfig, geminiChatThinkingLevel,
+  resolveGeminiChatModel } from '../llm-adapters/src/gemini-models.js';
 
 export const REQUIRED_PROD_SLOTS = Object.freeze([
   'CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SECRET',
@@ -367,11 +369,11 @@ export function createClients({ env = {}, fetchImpl = globalThis.fetch } = {}) {
         if (delayReady !== true) return { ok: false, mode: 'not-called', reason: 'tier_delay_pending', reply: null };
         if (typeof prompt !== 'string' || prompt.trim() === '') return { ok: false, mode: 'not-called', reason: 'invalid_prompt', reply: null };
         try {
-          const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-          const data = await call(`${base('GEMINI_API_URL', 'https://generativelanguage.googleapis.com')}/v1beta/models/${model}:generateContent`, { allowedHosts: [VENDOR_HOSTS.GEMINI_API_URL], headers: { 'x-goog-api-key': env.GEMINI_API_KEY }, body: { contents: [{ parts: [{ text: prompt }] }] } });
+          const model = resolveGeminiChatModel(env);
+          const data = await call(`${base('GEMINI_API_URL', 'https://generativelanguage.googleapis.com')}/v1beta/models/${model}:generateContent`, { allowedHosts: [VENDOR_HOSTS.GEMINI_API_URL], headers: { 'x-goog-api-key': env.GEMINI_API_KEY }, body: { contents: [{ parts: [{ text: prompt }] }], ...(geminiChatGenerationConfig(model) ? { generationConfig: geminiChatGenerationConfig(model) } : {}) } });
           const reply = data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || null;
           if (!reply) throw new Error('gemini_empty_reply');
-          return { ok: true, mode: 'vendor', provider: 'gemini', reply };
+          return { ok: true, mode: 'vendor', provider: 'gemini', model, thinkingLevel: geminiChatThinkingLevel(model), fallback: false, reply };
         } catch (e) {
           if (!env.DEEPSEEK_API_KEY) throw e;
           if (String(e.message || '').startsWith('live_vendor_call_blocked')) throw e;

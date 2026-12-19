@@ -99,15 +99,15 @@ class XgDenominatorTest(unittest.TestCase):
 
 
 class ApwinReconciliationTest(unittest.TestCase):
-    def test_stamp_and_reconcile_prep_against_verdicts(self):
+    def test_stamp_and_reconcile_full_against_verdicts(self):
         vs = [_verdict("sr:match:1"), _verdict("sr:match:1"),
               _verdict("sr:match:2", verdict="NO_BET")]
         rec = apwin_xg.stamp_shadow_on_verdicts(vs, _shadow())
-        self.assertEqual(rec["prep_fixtures"], 4)
-        self.assertEqual(rec["prep_both_teams"], 2)
+        self.assertEqual(rec["full_fixtures"], 4)
+        self.assertEqual(rec["full_both_teams"], 2)
         self.assertEqual(rec["verdict_fixtures"], 2)
         self.assertEqual(rec["verdict_both_teams"], 1)
-        self.assertEqual(rec["prep_not_in_verdicts"], 2)
+        self.assertEqual(rec["full_not_in_verdicts"], 2)
         self.assertEqual(rec["both_not_in_verdicts"], 1)
         self.assertEqual(rec["denominator_basis"], "unique_event_id")
         fr = bh.xg_found_rate(vs)

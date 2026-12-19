@@ -265,7 +265,7 @@ def _apwin_shadow_block(run_dir, verdicts=None, stamp=False):
         any_team = None
     block = {
         "label": "shadow_only_unpromoted",
-        "population": "prep_fixtures",
+        "population": "full_fixtures",
         "denominator_basis": "unique_event_id",
         "fixtures": fixtures,
         "fixtures_both_teams": both,
@@ -275,7 +275,7 @@ def _apwin_shadow_block(run_dir, verdicts=None, stamp=False):
         "fixtures_any_team": any_team,
     }
     if verdicts is not None:
-        # Reconcile prep population against verdict population and,
+        # Reconcile full-fixtures population against verdict population and,
         # on the success path, stamp the shadow so board honesty
         # counts the same fixtures (B23: audit 5/164 prep against
         # honesty 0/158 verdicts). Failed gate: stamp=False, the

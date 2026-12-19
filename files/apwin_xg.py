@@ -103,7 +103,16 @@ def resolve_slug(team, slug_index, aliases=None):
             return cands[0]
     return None
 
-def candidate_slugs(team, slug_index, aliases=None, limit=3):
+def slug_token_index(slug_index):
+    """Token to slugs inverted index. Candidate lookup over the full
+    14k slug set per team otherwise dominates the shadow budget."""
+    index = {}
+    for slug in slug_index:
+        for token in set(slug.split("-")):
+            index.setdefault(token, []).append(slug)
+    return index
+
+def candidate_slugs(team, slug_index, aliases=None, limit=3, token_index=None):
     """Ranked identity candidates: alias/exact/affix first, then slugs
     containing every distinctive team token, then first-token matches.
     Caller MUST league-verify fetched pages before accepting."""
@@ -120,19 +129,17 @@ def candidate_slugs(team, slug_index, aliases=None, limit=3):
             out.append(v)
     toks = [t for t in exact.split("-") if t not in ("fc", "cf", "sc", "afc") and len(t) > 2]
     if toks:
-        scored = []
-        for slug in slug_index:
-            if not identity_ok(team, slug)[0]:
-                continue
-            st = set(slug.split("-"))
-            if all(t in st for t in toks):
-                scored.append((len(st), slug))
+        token_index = token_index or slug_token_index(slug_index)
+        pools = [set(token_index.get(t, [])) for t in toks]
+        common = set.intersection(*pools) if pools else set()
+        scored = [(len(set(slug.split("-"))), slug) for slug in common
+                  if identity_ok(team, slug)[0]]
         for _, slug in sorted(scored):
             if slug not in out:
                 out.append(slug)
         if len(out) < limit:
-            first = [slug for slug in slug_index
-                     if toks[0] in slug.split("-") and identity_ok(team, slug)[0]]
+            first = [slug for slug in token_index.get(toks[0], [])
+                     if identity_ok(team, slug)[0]]
             for slug in sorted(first, key=lambda x: (len(x.split("-")), x)):
                 if slug not in out:
                     out.append(slug)
@@ -213,13 +220,22 @@ def freshness_ok(row, run_date):
         return False, "stale_no_matches"
     return True, "ok"
 
-def fetch_slug(slug, timeout=75):
-    """Firecrawl Local markdown (free), curl fallback. Public pages only."""
+def fetch_slug(slug, timeout=30):
+    """Direct HTML via curl first (parser handles it, about 3s a page);
+    Firecrawl Local markdown fallback. Public pages only."""
     url = f"https://www.apwin.com/team/{slug}/"
     env = dict(os.environ, FIRECRAWL_CLOUD="off")
     for k in ("http_proxy", "https_proxy", "all_proxy",
               "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
         env.setdefault(k, "http://127.0.0.1:18080")
+    try:
+        p = subprocess.run(["curl", "-sL", "--max-time", str(timeout),
+                            "-A", "Mozilla/5.0", url],
+                           capture_output=True, text=True, timeout=timeout + 10, env=env)
+        if p.returncode == 0 and len(p.stdout) > 1000:
+            return p.stdout  # direct HTML, parser handles it; text conversion lost headings
+    except Exception:
+        pass
     fc = os.path.expanduser("~/.cargo/bin/firecrawl-local")
     if os.path.exists(fc):
         try:
@@ -229,14 +245,6 @@ def fetch_slug(slug, timeout=75):
                 return p.stdout
         except Exception:
             pass
-    try:
-        p = subprocess.run(["curl", "-sL", "--max-time", str(timeout),
-                            "-A", "Mozilla/5.0", url],
-                           capture_output=True, text=True, timeout=timeout + 10, env=env)
-        if p.returncode == 0 and len(p.stdout) > 1000:
-            return p.stdout  # direct HTML, parser handles it; text conversion lost headings
-    except Exception:
-        pass
     return None
 
 def _html_to_text(html):
@@ -321,8 +329,9 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
     ttl = cfg.get("cache_ttl_days", 3) * 86400
     results, misses, rejects = {}, [], []
     todo = []
+    token_index = slug_token_index(slug_index)
     for name, league in teams.items():
-        cands = candidate_slugs(name, slug_index, aliases)
+        cands = candidate_slugs(name, slug_index, aliases, token_index=token_index)
         if not cands:
             misses.append({"team": name, "league": league, "reason": "no_slug"})
             continue
@@ -420,7 +429,7 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         "raw_fixture_rows": len(fixtures),
         "duplicate_fixture_rows": len(fixtures) - len(fx_out),
         "denominator_basis": "unique_event_id",
-        "population": "prep_fixtures",
+        "population": "full_fixtures",
         "fixtures_both_pct": round(100 * both / len(fx_out), 1) if fx_out else 0.0,
         "teams": len(teams), "teams_covered": len(results),
         "teams_pct": round(100 * len(results) / len(teams), 1) if teams else 0.0,
@@ -458,12 +467,12 @@ def _shadow_both(row):
 def stamp_shadow_on_verdicts(verdicts, shadow):
     """Stamp APWin shadow onto verdicts; return reconciliation.
 
-    B23: the shadow file counted prep fixtures (5/164) while board
+    B23: the shadow file counted full fixtures (5/164) while board
     honesty counted verdict fixtures with a stamp (0/158), because
     nothing ever stamped the shadow onto a verdict. Stamping here,
     shadow fields only, makes the honesty numerator count the same
     fixtures the shadow file found. The returned block names both
-    populations on a unique-eventId basis so the prep denominator
+    populations on a unique-eventId basis so the full-fixtures denominator
     and the verdict denominator reconcile instead of conflicting.
     Selections, probabilities and confidence are never touched.
     """
@@ -478,8 +487,8 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             seen.add(key)
             verdict_ids.append(v.get("eventId"))
     verdict_id_set = {e for e in verdict_ids if e}
-    prep_ids = set(fixtures)
-    prep_both = {e for e, r in fixtures.items() if _shadow_both(r)}
+    full_ids = set(fixtures)
+    full_both = {e for e, r in fixtures.items() if _shadow_both(r)}
     for v in raw:
         row = fixtures.get(v.get("eventId"))
         if _shadow_both(row):
@@ -502,14 +511,14 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
             v.pop("shadow_lambda_away", None)
     return {
         "denominator_basis": "unique_event_id",
-        "prep_fixtures": len(prep_ids),
-        "prep_both_teams": len(prep_both),
+        "full_fixtures": len(full_ids),
+        "full_both_teams": len(full_both),
         "verdict_fixtures": len(verdict_ids),
         "verdict_rows_raw": len(raw),
         "duplicate_verdict_rows": len(raw) - len(verdict_ids),
-        "verdict_both_teams": len(prep_both & verdict_id_set),
-        "prep_not_in_verdicts": len(prep_ids - verdict_id_set),
-        "both_not_in_verdicts": len(prep_both - verdict_id_set),
+        "verdict_both_teams": len(full_both & verdict_id_set),
+        "full_not_in_verdicts": len(full_ids - verdict_id_set),
+        "both_not_in_verdicts": len(full_both - verdict_id_set),
         "label": "shadow_only_unpromoted",
     }
 

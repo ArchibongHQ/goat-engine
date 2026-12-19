@@ -31,8 +31,20 @@ export function createFamilyTransport({ fetchImpl = fetch } = {}) {
   if (typeof fetchImpl !== 'function') throw new Error('fetchImpl required');
   return Object.freeze({
     async create(book, path, payload) {
-      if (!HOSTS[book] || book === 'football') {
+      if (!HOSTS[book]) {
         throw new Error(`no live create transport for ${book}`);
+      }
+      // Football.com create shape is bundle evidence only (19 Dec
+      // 2026 full closure): POST /api/ng/orders/share with OperId
+      // 8, Platform wap, ClientId wap. The transport allows that
+      // one path so a logged-out live proof can run when the API
+      // is reachable. The live API returned a CloudFront 403 from
+      // this machine and that block is a hard stop, so no live
+      // create and no 20 of 20 exact reload exist yet. The
+      // adapter keeps canCreate false and refuses create until
+      // that proof passes; allowing the path here proves nothing.
+      if (book === 'football' && path !== '/api/ng/orders/share') {
+        throw new Error('no live create transport for football except /api/ng/orders/share');
       }
       return call(fetchImpl, HOSTS[book] + path, { method: 'POST',
         headers: { ...HEADERS[book], 'Content-Type': 'application/json' },
@@ -52,8 +64,10 @@ export function createFamilyTransport({ fetchImpl = fetch } = {}) {
   });
 }
 // BetKing (Cloudflare challenge) and Bet9ja (Akamai 403) block curl,
-// rechecked 19 Dec 2026. Browser codes RN1VRC and 66BCFRL prove the
-// UI route only; endpoint shapes were not captured, so refuse.
+// rechecked 19 Dec 2026. Browser codes RN1VRC, 66BCFRL and 66BDRFN
+// prove the UI route only, exact 2 of 2 each; Bet9ja page fields
+// txtPrenotatore, txtImporto and txtCodiceCoupon are recorded, but
+// endpoint shapes were not captured, so refuse. No bypass.
 export function createBet9jaTransport() {
   throw new Error('Bet9ja transport not captured yet: Akamai blocks curl, '
     + 'logged-out create and load requests must come from a browser capture');

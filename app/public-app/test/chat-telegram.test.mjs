@@ -117,7 +117,7 @@ test('Gemini primary through chat, DeepSeek fallback strips personal data', asyn
   const fetchImpl = async (url, opts) => {
     calls.push({ url, body: opts.body }); n += 1;
     if (n === 1) return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'gemini answer' }] } }] }) };
-    if (n === 2) return { ok: false, status: 500, json: async () => ({}) };
+    if (n === 2 || n === 3) return { ok: false, status: 503, json: async () => ({}) };
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'deepseek answer' } }] }) };
   };
   const h = harness({ env: { GEMINI_API_KEY: 'test-gemini', DEEPSEEK_API_KEY: 'test-deepseek' }, fetchImpl });
@@ -128,8 +128,9 @@ test('Gemini primary through chat, DeepSeek fallback strips personal data', asyn
     assert.equal(r1.aiProvider, 'gemini'); assert.equal(r1.reply, 'gemini answer');
     const r2 = await chat(base, u.token, 'mail me ai@example.com or 08031234567 about odds 1.85');
     assert.equal(r2.aiProvider, 'deepseek'); assert.equal(r2.reply, 'deepseek answer');
-    assert.doesNotMatch(calls[2].body, /ai@example\.com|08031234567/);
-    assert.match(calls[2].body, /1\.85/);
+    assert.match(calls[2].url, /gemini-3\.5-flash-lite/);
+    assert.doesNotMatch(calls[3].body, /ai@example\.com|08031234567/);
+    assert.match(calls[3].body, /1\.85/);
   } finally { h.server.close(); }
 });
 
@@ -570,7 +571,10 @@ test('chat prompt is grounded in the board, reply carries aiModel, dashboard his
     const r = await chat(base, u.token, 'Why Arsenal?');
     assert.equal(r.reply, 'grounded answer');
     assert.equal(r.aiProvider, 'gemini');
-    assert.equal(r.aiModel, 'gemini-3.5-flash-lite');
+    assert.equal(r.aiModel, 'gemini-helium');
+    assert.equal(r.aiThinkingLevel, 'MEDIUM');
+    assert.equal(r.aiFallback, false);
+    assert.equal(r.aiReceipt.model, 'gemini-helium');
     assert.match(calls[0], /Arsenal/);
     assert.match(calls[0], /Over 2\.5/);
     assert.match(calls[0], /never invent/i);

@@ -653,6 +653,15 @@ class TestR21(unittest.TestCase):
         self.assertEqual(code, 0, out)  # C-plus: warn, truthful no-data
         self.assertIn("data-void", out)
 
+    def test_reason_prefix_must_match_code(self):
+        v = self._nobet(
+            no_bet_reason_code="no_markets",
+            no_bet_reason="No bet (no_data): Data score 0, markets offered 16.")
+        code, out = run_validator([v])
+        self.assertEqual(code, 1, out)
+        self.assertIn("R21", out)
+        self.assertIn("does not match", out)
+
     def test_no_markets_cross_check(self):
         v = self._nobet(no_bet_reason_code="no_markets", no_bet_reason="no markets")
         ev = [{"eventId": "sr:match:100", "league": "Premier League", "home": "Home FC",

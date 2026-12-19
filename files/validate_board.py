@@ -1039,6 +1039,12 @@ def main():
                 code = x.get("no_bet_reason_code")
                 reason = (x.get("no_bet_reason") or "").lower()
                 if code is not None:
+                    _prefix = re.match(
+                        r"\s*no bet \(([a-z0-9_]+)\):", reason)
+                    if _prefix and _prefix.group(1) != code:
+                        fail(f"R21 {tag}: no_bet_reason prefix "
+                             f"{_prefix.group(1)!r} does not match "
+                             f"no_bet_reason_code {code!r}")
                     if code == "nonsenior_thin":
                         # D-42 hard gate: a thin non-senior fixture
                         # must stay NO_BET (R32 FAILs it shipped),

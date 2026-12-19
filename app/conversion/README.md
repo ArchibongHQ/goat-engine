@@ -100,17 +100,30 @@ Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
 - `src/betpawa.js`, `src/sportradar-family.js`,
   `src/phase1-live-transport.js`, `src/betking-betway-transport.js` -
   Phase 1 live-capture adapters (19 Dec 2026). betPawa load and
-  create proven logged out (reload 2 of 2, load 20 of 20),
-  shadow day still owed. MSport and Bangbet proven 20 of 20
-  both directions logged out: each created code reloaded exact
-  event, market, specifier and outcome, odds current and
-  outside identity. Football.com load exact 2 of 2 repriced,
-  create endpoint absent from bundle, CloudFront 403 stopped
-  live calls, create unproven. BetKing and Bet9ja browser
-  codes only, Cloudflare and Akamai block curl, endpoint
-  shapes uncaptured, transports refuse. Betway create needs
-  login, link only; load returned invalid code on recheck,
-  unproven. Booking codes from these probes are not recorded
-  in this file.
-  Honest count: 2 new routes proven 20 of 20 both directions
-  (MSport, Bangbet), plus betPawa load 20 of 20 pending shadow.
+  create proven logged out (reload 2 of 2, load
+  20 of 20), shadow day still owed. MSport and Bangbet proven
+  20 of 20 both directions logged out: MSport created code,
+  Bangbet created code, each reloaded exact event, market,
+  specifier and outcome, odds current and outside identity.
+  Football.com loads exact 2 of 2 repriced
+  through the adapter. Its create shape is now wired from the
+  full public bundle closure fetched 19 Dec 2026: POST
+  /api/ng/orders/share with OperId 8, Platform wap and ClientId
+  wap, body selections of eventId, marketId, specifier trimmed
+  or null, and outcomeId, reply bizCode 10000 with
+  data.shareCode. The live API returned a CloudFront 403 from
+  this machine, a hard stop, so no live create was attempted
+  and no 20 of 20 exact reload exists. The transport allows
+  that one create path for the future proof, but the adapter
+  keeps canCreate false and create stays refused and unproven
+  until a logged-out live create reloads 20 of 20 exact.
+  BetKing and
+  Bet9ja browser codes only, exact 2 of 2 in
+  the UI, Cloudflare and Akamai block curl, endpoint shapes
+  uncaptured, transports refuse, no bypass. Betway create needs
+  login, link and load only; load exact 8 of 8 through
+  the adapter, no public 20 outcome code, so Betway load is not
+  20 of 20 proven.
+  Honest count, unchanged by the Football.com create shape:
+  2 routes proven 20 of 20 both directions (MSport, Bangbet),
+  plus betPawa load 20 of 20 pending shadow.
