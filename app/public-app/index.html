@@ -143,11 +143,11 @@
 <button data-action="loadBankroll">Load my ledger</button>
 <pre id="bankOut">Sign in, then load your ledger.</pre></div>
 <div class="card"><h3>Best price before booking</h3>
-<p><small>Sign in first. Paste the legs with per book prices from your bundle or conversion result. Every price must carry its source (bundle or conversion) and the time it was captured, or it is refused. Prices captured over 15 minutes ago are labelled stale. Nothing is fetched from a bookmaker, no price is invented, and a leg with no price says so. Check the price at the book before you book. 18+</small></p>
+<p><small>Sign in first. Build a slip above and the slip on screen loads here on its own, with source and capture time carried from the bundle. Pasting legs as JSON with per book prices from a bundle or conversion result stays only as a fallback. Every price must carry its source (bundle or conversion) and the time it was captured, or it is refused. Prices captured over 15 minutes ago are labelled stale. Nothing is fetched from a bookmaker, no price is invented, and a leg with no price says so. Check the price at the book before you book. 18+</small></p>
 <input id="bestSourceBook" placeholder="Source bookmaker (optional), for example SportyBet">
 <textarea id="bestLegs" rows="4" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","prices":[{"bookmaker":"SportyBet","odds":2.1,"source":"bundle","capturedAt":"2026-12-19T04:30:00.000Z"}]}]'></textarea>
 <button data-action="bestPriceTool">Show best price</button>
-<pre id="bestPriceOut">Sign in, then paste bundle or conversion prices with source and capture time.</pre></div>
+<pre id="bestPriceOut">Sign in, build a slip above, then press Show best price. No pasting needed.</pre></div>
 <div class="card"><h3>My personal records</h3>
 <p><small>Sign in first. Your records come from codes, stakes and results you reported yourself in the bankroll ledger above. They are self-reported, not verified results, and no other account can see them. An empty period says so plainly. 18+</small></p>
 <label>From <input id="recordsFrom" type="date"></label>

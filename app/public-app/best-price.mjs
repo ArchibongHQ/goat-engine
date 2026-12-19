@@ -61,18 +61,52 @@ function cleanPrice(price, nowMs) {
   } };
 }
 
+// Slip on screen: a built bundle slip or a conversion result
+// already shown to the subscriber feeds the card directly, so no
+// hand pasted JSON is needed. Source and capture time are carried
+// from that result only. A leg whose result carries no complete
+// price (bookmaker, odds, source, capturedAt) gets no price at
+// all, and the table says so. Nothing is filled in with now.
+export function bestPriceLegsFromSlip(slip) {
+  if (!slip || typeof slip !== 'object' || Array.isArray(slip)
+      || !Array.isArray(slip.legs)) return [];
+  return slip.legs.map((leg) => {
+    const l = leg && typeof leg === 'object' && !Array.isArray(leg)
+      ? leg : {};
+    const game = typeof l.game === 'string' && l.game.trim() ? l.game
+      : (l.home && l.away ? `${l.home} v ${l.away}` : '');
+    const complete = typeof l.odds === 'number' && l.odds > 1
+      && typeof l.bookmaker === 'string' && l.bookmaker.trim()
+      && SOURCES.includes(l.source)
+      && typeof l.capturedAt === 'string' && l.capturedAt.trim();
+    return {
+      game,
+      market: typeof l.market === 'string' && l.market.trim()
+        ? l.market : 'Board pick',
+      selection: l.selection || l.outcome || l.pick || '',
+      prices: Array.isArray(l.prices) ? l.prices
+        : complete ? [{ bookmaker: l.bookmaker, odds: l.odds,
+            source: l.source, capturedAt: l.capturedAt }] : [],
+    };
+  });
+}
+
 export function bestPriceTable(input = {}, nowMs = Date.now()) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, reason: 'legs_required' };
   }
-  if (unknown(input, ['sourceBookmaker', 'legs'])) {
+  if (unknown(input, ['sourceBookmaker', 'legs', 'slip'])) {
     return { ok: false, reason: 'unknown_fields' };
   }
   if (input.sourceBookmaker !== undefined
       && !text(input.sourceBookmaker, 40)) {
     return { ok: false, reason: 'source_bookmaker_invalid' };
   }
-  const legs = input.legs;
+  if (input.legs !== undefined && input.slip !== undefined) {
+    return { ok: false, reason: 'legs_and_slip' };
+  }
+  const legs = input.slip !== undefined
+    ? bestPriceLegsFromSlip(input.slip) : input.legs;
   if (!Array.isArray(legs) || legs.length === 0) {
     return { ok: false, reason: 'legs_required' };
   }

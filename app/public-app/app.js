@@ -66,6 +66,7 @@ $('dashBookmaker').value=d.settings.defaultBookmaker||'';$('dashCountry').value=
 $('dashLimit').value=d.settings.dailySpendLimitNaira??'';
 if(d.settings.defaultBookmaker)$('chBookmaker').value=d.settings.defaultBookmaker;
 $('dashSlips').innerHTML=slipCards(d.slips)+pickCard(d.reports&&d.reports.freeTrialPick,'Free Trial pick');bindCopy($('dashSlips'))}
+let lastSlip=null;
 async function buildStrategy(){const target=$('sbTarget').value;
 const r=await api('/api/dashboard/strategy-builder',{method:'POST',headers:authHeaders(),body:JSON.stringify({strategy:$('sbStrategy').value,risk:$('sbRisk').value,legs:Number($('sbLegs').value),targetOdds:target===''?null:Number(target),idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
@@ -74,7 +75,7 @@ $('sbOut').textContent=['Built '+b.slip.legs.length+' of '+b.slip.requestedLegs+
 'Charged '+b.chargedUnits+' research unit(s). Balance left: '+b.researchBalance.units+' of '+b.researchBalance.allowance+'.',
 b.slip.targetOdds?('Target '+b.slip.targetOdds+' odds: '+(b.slip.targetMet?'met':'not met, slip ships as built')):'',
 ...b.slip.legs.map((l,i)=>(i+1)+'. '+l.home+' v '+l.away+' - '+l.pick+' @ '+l.odds+(l.confidencePct?' ('+l.confidencePct+'% confidence)':'')),
-b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);loadDashboard()}
+b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink(b.slip);lastSlip=b.slip;if(!$('bestSourceBook').value.trim())$('bestSourceBook').value='SportyBet';$('bestPriceOut').textContent='Your slip on screen is loaded in the best price card below. Press Show best price. Source and capture time come from the bundle, and stale prices stay labelled stale.';loadDashboard()}
 async function saveSettings(){const limit=$('dashLimit').value;
 const country=$('dashCountry').value.trim().toUpperCase();const bookmaker=$('dashBookmaker').value.trim();
 const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value})});
@@ -189,8 +190,7 @@ const payload={plannedStakeNaira:Number($('tiltPlanned').value),recent};if($('ti
 const r=await api('/api/guardrail/tilt-check',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('tiltOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the planned stake, usual unit and recent bets.')}
 async function guardrailTool(){const payload={bankrollNaira:Number($('guardBankroll').value)};if($('guardUnitPct').value)payload.unitPct=Number($('guardUnitPct').value);if($('guardLimitPct').value)payload.dailyLossLimitPct=Number($('guardLimitPct').value);if($('guardTodayLoss').value)payload.todayLossNaira=Number($('guardTodayLoss').value);if($('guardLosingRun').value)payload.losingRun=Number($('guardLosingRun').value);if($('guardPlanned').value)payload.plannedStakeNaira=Number($('guardPlanned').value);
 const r=await api('/api/guardrail/bankroll',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('guardOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the bankroll and percents.')}
-async function bestPriceTool(){let legs;try{legs=JSON.parse($('bestLegs').value)}catch(e){$('bestPriceOut').textContent='Legs must be valid JSON, with a source and capturedAt time on every price.';return}
-const payload={legs};if($('bestSourceBook').value.trim())payload.sourceBookmaker=$('bestSourceBook').value.trim();
+async function bestPriceTool(){let payload;const pasted=$('bestLegs').value.trim();if(pasted){let legs;try{legs=JSON.parse(pasted)}catch(e){$('bestPriceOut').textContent='Legs must be valid JSON, with a source and capturedAt time on every price.';return}payload={legs}}else if(lastSlip&&lastSlip.legs&&lastSlip.legs.length){payload={slip:lastSlip}}else{$('bestPriceOut').textContent='Build a slip above first and it loads here on its own. Pasting legs as JSON stays only as a fallback.';return}if($('bestSourceBook').value.trim())payload.sourceBookmaker=$('bestSourceBook').value.trim();
 const r=await api('/api/slip/best-price',{method:'POST',headers:authHeaders(),body:JSON.stringify(payload)});
 if(r.status===401){$('bestPriceOut').textContent='Sign in under Account first.';return}
 const b=r.body;
