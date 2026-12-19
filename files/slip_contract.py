@@ -461,6 +461,16 @@ def leg_contract_reason(category, leg, booking_time=None):
     """First hard-contract failure for one leg, or None."""
     if not isinstance(leg, dict):
         return "not_a_leg"
+    nested = leg.get("one_engine") if isinstance(
+        leg.get("one_engine"), dict) else {}
+    if nested.get("slip_eligible_basis") != "slip_builder" and (
+            leg.get("slip_eligible") is False
+            or nested.get("slip_eligible") is False):
+        # Gate-set false wins in the short-slip pool, the
+        # replacement quality and the final assertion alike. A
+        # false the slip builder stamped itself is its contract
+        # stamp, not an earlier gate verdict.
+        return "gate_false_slip_ineligible"
     if is_under_direction(leg):
         return "under_direction"
     if booking_time is not None and not _kickoff_ok(leg, booking_time):

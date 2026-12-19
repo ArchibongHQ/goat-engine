@@ -17,6 +17,11 @@ Commits and prints a dry run. It never tags or publishes by itself.
   (provisional) explained on the slip row and in the Telegram
   notes, P4 as Short 5 by Slip Score (provisional), and the
   trial label on P1 to P7 slips.
+- Wiring fix: a gate-set slip-ineligible leg no longer enters
+  through the totals or Tier 1 pools, which read verdicts
+  directly, or through refill and alternative pools. False wins
+  everywhere, with the exclusion counted in the pool notes.
+
 - Wiring: the booker refuses a withheld or ungated board,
   Slip Score reads its weights from the gate config with a
   drift guard, the manifest carries the full D A B C union,

@@ -1064,6 +1064,28 @@ STORY_WEAK_DATA_TIER = 50.0
 STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
 
 
+def _gate_false(v):
+    """True when an earlier gate marked this leg slip-ineligible.
+
+    False wins over every pool, refill and alternative route:
+    ranked_eligible drops such a leg, so totals, Tier 1, family,
+    extension and refill pools reading verdicts directly must drop
+    it too. A false this builder stamped itself (basis
+    "slip_builder", the contract-ineligible stamp) is not an
+    earlier gate's verdict and does not count here, or a leg could
+    never become eligible again on a rebuild and the deliberately
+    broader totals/Tier 1 sourcing would collapse to the selected
+    pool. Top-level and nested one_engine marks both count."""
+    if not isinstance(v, dict):
+        return False
+    nested = v.get("one_engine") if isinstance(
+        v.get("one_engine"), dict) else {}
+    if nested.get("slip_eligible_basis") == "slip_builder":
+        return False
+    return (v.get("slip_eligible") is False
+            or nested.get("slip_eligible") is False)
+
+
 def audit_verdict(v):
     """Evidence-audit verdict judging the shipped leg. A SWAP leg is
     judged on its target audit, never the original pick.
@@ -1165,6 +1187,10 @@ def slip_admission(leg, cfg, category, verdict=None):
     the verdict. category None means clean-slip rules."""
     v = verdict if isinstance(verdict, dict) else leg
     reasons = []
+    if _gate_false(v) or _gate_false(leg):
+        # Gate-set false wins on every category, Lottery included:
+        # no pool, refill or alternative route re-admits the leg.
+        reasons.append("gate_false_slip_ineligible")
     # Judge the leg itself too: a family alternative can carry its
     # own NOT_SUPPORTED label against a SUPPORTED fixture verdict.
     if audit_verdict(v) == "NOT_SUPPORTED" or \
@@ -2365,10 +2391,7 @@ def _ranked_eligible(eligible, ineligible):
     inside each category."""
     dropped = 0
     for v in eligible:
-        _basis = ((v.get("one_engine") or {})
-                  .get("slip_eligible_basis"))
-        if v.get("slip_eligible") is False \
-                and _basis != "slip_builder":
+        if _gate_false(v):
             # An earlier gate said false: false wins. A false
             # this builder stamped on an earlier rebuild does
             # not, or a leg could never become eligible again.
@@ -2387,7 +2410,9 @@ def compute_pools(eligible, cfg):
     Returns {pool_name: [legs]} in config pools order.
     """
     pool_defs = ((cfg.get("global") or {}).get("pools") or {})
-    main_pool = [v for v in eligible if not v.get("early_pass_done")]
+    main_pool = [v for v in eligible
+                 if not v.get("early_pass_done")
+                 and not _gate_false(v)]
     pools = {}
     for name, spec in pool_defs.items():
         if not isinstance(spec, dict):
@@ -2706,7 +2731,8 @@ def _filtered_pool(cat, eligible, cfg):
     # passed a pre-built list instead of eligible_legs() output). No
     # cut-family pool is built (none exists after corners-in — Corners
     # 10 stays, D-f).
-    pool = [v for v in pool if whitelist_check(v, cfg)[0]]
+    pool = [v for v in pool if not _gate_false(v)
+            and whitelist_check(v, cfg)[0]]
     if not corners_flag_on():
         pool = [v for v in pool if not is_corners_leg(v)]
     if build.get("family"):
@@ -2946,13 +2972,15 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                     "corners_flag_off": True}
     build = cat.get("build") or {}
     eligible_ids = {v["eventId"] for v in eligible
-                    if not v.get("early_pass_done")
+                    if not _gate_false(v)
+                    and not v.get("early_pass_done")
                     and not is_nonsenior_leg(v)
                     and not (build.get("exclude_thin_data")
                              and v.get("thin_data"))}
     by_id = {}
     for v in (verdicts if verdicts is not None else eligible):
-        if isinstance(v, dict) and v.get("eventId") in eligible_ids:
+        if isinstance(v, dict) and not _gate_false(v) \
+                and v.get("eventId") in eligible_ids:
             by_id[v["eventId"]] = v
     candidates, n_best, n_final = [], 0, 0
     for eid, v in by_id.items():
@@ -3240,6 +3268,8 @@ def _extension_candidates(verdicts, legs, cfg):
         if not isinstance(v, dict) or v.get("eventId") in taken:
             continue
         if v.get("verdict") != "SELECTION" or v.get("early_pass_done"):
+            continue
+        if _gate_false(v):
             continue
         if is_nonsenior_leg(v):
             continue
@@ -3582,6 +3612,12 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
             continue
         if v.get("verdict") != "SELECTION":
             reasons["not_selection"] = reasons.get("not_selection", 0) + 1
+            continue
+        if _gate_false(v):
+            # Reads verdicts directly, bypassing ranked_eligible:
+            # a gate-set false still wins here.
+            reasons["gate_false_slip_ineligible"] = reasons.get(
+                "gate_false_slip_ineligible", 0) + 1
             continue
         if v.get("early_pass_done"):
             reasons["early_pass"] = reasons.get("early_pass", 0) + 1
@@ -4146,6 +4182,13 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
             why = "gate_labelled_board_only"
             reasons[why] = reasons.get(why, 0) + 1
             continue
+        if _gate_false(v):
+            # Labels rank, but a gate-set slip_eligible false wins:
+            # Tier 1 reads verdicts directly, bypassing
+            # ranked_eligible, and must not re-admit the leg.
+            reasons["gate_false_slip_ineligible"] = reasons.get(
+                "gate_false_slip_ineligible", 0) + 1
+            continue
         nv, was_list = _tier1_normalize_verdict(v)
         verdict_by_id[eid] = nv
         ev = inventory.get(eid)
@@ -4422,6 +4465,8 @@ def _apply_direction_caps(name, legs, alternatives, preserve_count,
     try:
         before = list(legs)
         exempt = _direction.THEMED_FAMILY_EXEMPT.get(name, set())
+        alternatives = [a for a in alternatives or []
+                        if not _gate_false(a)]
         legs, record = _direction.apply_direction_caps(
             legs, alternatives, preserve_count=preserve_count,
             exempt_families=exempt)
@@ -5166,10 +5211,12 @@ def _early_overnight_legs(verdicts=None):
                 # under the standing early code; never re-booked.
                 no_bet_ids = {v.get("eventId") for v in verdicts or []
                               if isinstance(v, dict)
-                              and v.get("verdict") == "NO_BET"}
+                              and (v.get("verdict") == "NO_BET"
+                                   or _gate_false(v))}
                 carried = []
                 for leg in legs:
-                    if leg.get("eventId") in no_bet_ids:
+                    if leg.get("eventId") in no_bet_ids \
+                            or _gate_false(leg):
                         continue
                     leg = dict(leg)
                     leg["early_pass_done"] = True
@@ -5509,7 +5556,8 @@ def apply_halves_guard(built, eligible, cfg=None):
          # D-17: guard replacements obey senior routing too; the
          # unfiltered pool swapped non-senior legs onto generic
          # slips (7 Dec replay: U21 leg on hundred_odds).
-         if not _is_halves_leg(v) and not is_nonsenior_leg(v)
+         if not _gate_false(v)
+         and not _is_halves_leg(v) and not is_nonsenior_leg(v)
          and not v.get("early_pass_done")
          and slip_admission(v, cfg, None)[0]],
         key=lambda v: (penalty_pts(v),
@@ -5768,6 +5816,9 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if len(kept) >= max_legs:
                     break
                 if str(cand.get("eventId") or "") in on_ids:
+                    continue
+                if _gate_false(cand) or _gate_false(
+                        by_id.get(str(cand.get("eventId") or ""))):
                     continue
                 if counts.get(key(cand), 0) >= cap:
                     continue

@@ -225,5 +225,86 @@ class RankingFalseWins(unittest.TestCase):
         self.assertEqual(dropped, 0)
 
 
+class GateFalseAllPools(unittest.TestCase):
+    """Residual bypass: totals and Tier 1 read verdicts directly,
+    bypassing ranked_eligible, so a gate-set false leg could enter
+    there, and in refill/alternative pools. False wins everywhere;
+    a false the builder stamped itself (contract ineligibility)
+    keeps the deliberately broader totals sourcing."""
+
+    def setUp(self):
+        import slip_builder
+        self.sb = slip_builder
+        self.cfg = slip_builder.load_config()
+
+    def _totals_leg(self, i, **kw):
+        v = leg(i, **kw)
+        v["evaluated_families"] = {"totals": {"best_line": {
+            "market": "Over/Under", "outcome": "Over 1.5",
+            "specifier": "total=1.5", "market_id": "18",
+            "odds": 1.30, "raw_prob": 85.0,
+            "combined_score": 80.0, "confidence": 85.0,
+            "value_edge": 5.0}}}
+        v["goal_verifier"]["agreement"] = {
+            "agree": True,
+            "story_pick": {"market": "Over/Under",
+                           "outcome": "Over 1.5"}}
+        return v
+
+    def test_totals_pool_excludes_gate_false(self):
+        bad = self._totals_leg(0, conf=95.0, slip_eligible=False)
+        good = self._totals_leg(1, conf=80.0)
+        own = self._totals_leg(2, conf=70.0, slip_eligible=False)
+        own["one_engine"] = {"slip_eligible": False,
+                             "slip_eligible_basis": "slip_builder"}
+        cat = {"name": "three_odds", "rank_key": "combined_score",
+               "build": {"target": 1.6, "cap": 40}}
+        legs, qualified, _short, notes = \
+            self.sb._build_totals_best_line(
+                cat, [bad, good, own], self.cfg)
+        ids = [l["eventId"] for l in legs]
+        self.assertNotIn(bad["eventId"], ids)
+        self.assertEqual(ids, [good["eventId"], own["eventId"]])
+        self.assertEqual(qualified, 2)
+        self.assertIn("gate_false_slip_ineligible=1",
+                      " ".join(notes))
+
+    def test_tier1_pool_excludes_gate_false(self):
+        bad = leg(0, slip_eligible=False)
+        good = leg(1)
+        _rated, ranked, reasons, _notes, _by_id = \
+            self.sb._tier1_rate_board(
+                [bad, good], [], {}, {}, None, {})
+        self.assertEqual(ranked, [])
+        self.assertEqual(
+            reasons.get("gate_false_slip_ineligible"), 1)
+        self.assertEqual(reasons.get("no_event_packet"), 1)
+
+    def test_refill_and_alternative_pools_exclude_gate_false(self):
+        bad = leg(0, conf=95.0, slip_eligible=False)
+        good = leg(1, conf=80.0)
+        ext = self.sb._extension_candidates(
+            [bad, good], [], self.cfg)
+        self.assertEqual([v["eventId"] for v in ext],
+                         [good["eventId"]])
+        cat = [c for c in self.cfg["categories"]
+               if c["name"] == "steady_5"][0]
+        pool = self.sb.category_pool(
+            cat, [bad, good], [bad, good], self.cfg)
+        self.assertEqual([v["eventId"] for v in pool],
+                         [good["eventId"]])
+        ok, reasons = self.sb.slip_admission(
+            bad, self.cfg, "steady_5")
+        self.assertFalse(ok)
+        self.assertIn("gate_false_slip_ineligible", reasons)
+
+    def test_contract_pool_excludes_gate_false(self):
+        import slip_contract as sc
+        bad = leg(0, conf=95.0, slip_eligible=False)
+        self.assertEqual(
+            sc.leg_contract_reason("steady_5", bad),
+            "gate_false_slip_ineligible")
+
+
 if __name__ == "__main__":
     unittest.main()
