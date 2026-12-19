@@ -57,6 +57,9 @@ run unless the repo HEAD equals --engine-head and tracked files are
 clean, and it records that exact SHA in the upload manifest.
 """
 import argparse
+import base64
+import ctypes
+import ctypes.util
 import fcntl
 import hashlib
 import json
@@ -188,12 +191,196 @@ def encryption_problems(enc):
             "approved key route")
     if not str(enc.get("key_id") or "").strip():
         problems.append("encryption: key_id missing")
+    if "nonce" in enc:
+        try:
+            if len(base64.b64decode(str(enc["nonce"]), validate=True)) != 12:
+                problems.append("encryption: nonce must be 12 bytes")
+        except Exception:
+            problems.append("encryption: nonce must be base64 12 bytes")
     leaked = sorted(_KEY_MATERIAL_FIELDS & set(enc))
     if leaked:
         problems.append(
             f"encryption: key material fields present {leaked}, "
             "keys never sit in config or manifests")
     return problems
+
+
+# AES-256-GCM through libcrypto (OpenSSL EVP) via ctypes: the repo is
+# stdlib only, so no new dependency. The key is injected by the caller
+# at run time from the secure route; this module never reads, stores
+# or logs key material. A fresh random 96 bit nonce is used per file.
+# Associated data binds ciphertext to object key plus plaintext sha256,
+# so a swapped object fails decryption loud. Ciphertext format is
+# GCM ciphertext with the 16 byte tag appended.
+_EVP_CTRL_GCM_SET_IVLEN = 0x9
+_EVP_CTRL_GCM_GET_TAG = 0x10
+_EVP_CTRL_GCM_SET_TAG = 0x11
+
+
+def _libcrypto():
+    name = ctypes.util.find_library("crypto") or "libcrypto.so.3"
+    lib = ctypes.CDLL(name)
+    lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+    lib.EVP_aes_256_gcm.restype = ctypes.c_void_p
+    vp, ip = ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+    for fn in (lib.EVP_EncryptInit_ex, lib.EVP_DecryptInit_ex):
+        fn.argtypes = [vp, vp, vp, ctypes.c_char_p, ctypes.c_char_p]
+    for fn in (lib.EVP_EncryptUpdate, lib.EVP_DecryptUpdate):
+        fn.argtypes = [vp, ctypes.c_char_p, ip, ctypes.c_char_p,
+                       ctypes.c_int]
+    for fn in (lib.EVP_EncryptFinal_ex, lib.EVP_DecryptFinal_ex):
+        fn.argtypes = [vp, ctypes.c_char_p, ip]
+    lib.EVP_CIPHER_CTX_ctrl.argtypes = [vp, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_char_p]
+    lib.EVP_CIPHER_CTX_free.argtypes = [vp]
+    return lib
+
+
+def _check_key(key, key_id):
+    if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
+        raise ValueError("backup encryption key must be 32 bytes")
+    if not str(key_id or "").strip():
+        raise ValueError("backup encryption key_id missing, refusing")
+
+
+def _aad(object_key, plaintext_sha256):
+    return f"{object_key}\n{plaintext_sha256}".encode()
+
+
+def _gcm_crypt(encrypt, data_chunks, key, nonce, aad, tag=None):
+    """Yield output chunks; final yielded item is the tag on encrypt.
+    Raises ValueError on authentication failure."""
+    lib = _libcrypto()
+    ctx = lib.EVP_CIPHER_CTX_new()
+    if not ctx:
+        raise RuntimeError("libcrypto context failed")
+    try:
+        init = lib.EVP_EncryptInit_ex if encrypt else lib.EVP_DecryptInit_ex
+        update = lib.EVP_EncryptUpdate if encrypt else lib.EVP_DecryptUpdate
+        final = lib.EVP_EncryptFinal_ex if encrypt else lib.EVP_DecryptFinal_ex
+        if init(ctx, lib.EVP_aes_256_gcm(), None, None, None) != 1:
+            raise RuntimeError("gcm init failed")
+        if lib.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_IVLEN, 12,
+                                   None) != 1:
+            raise RuntimeError("gcm iv length failed")
+        if init(ctx, None, None, bytes(key), bytes(nonce)) != 1:
+            raise RuntimeError("gcm key init failed")
+        out_len = ctypes.c_int(0)
+        if update(ctx, None, ctypes.byref(out_len), aad, len(aad)) != 1:
+            raise RuntimeError("gcm aad failed")
+        for chunk in data_chunks:
+            buf = ctypes.create_string_buffer(len(chunk) + 16)
+            if update(ctx, buf, ctypes.byref(out_len), chunk,
+                      len(chunk)) != 1:
+                raise RuntimeError("gcm update failed")
+            yield buf.raw[:out_len.value]
+        if not encrypt:
+            if lib.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_TAG, 16,
+                                       bytes(tag)) != 1:
+                raise RuntimeError("gcm tag set failed")
+        buf = ctypes.create_string_buffer(16)
+        if final(ctx, buf, ctypes.byref(out_len)) != 1:
+            raise ValueError("backup decryption failed authentication")
+        if out_len.value:
+            yield buf.raw[:out_len.value]
+        if encrypt:
+            tag_buf = ctypes.create_string_buffer(16)
+            if lib.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_GET_TAG, 16,
+                                       tag_buf) != 1:
+                raise RuntimeError("gcm tag get failed")
+            yield tag_buf.raw
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
+
+
+def encrypt_backup_bytes(data, key, key_id, object_key):
+    _check_key(key, key_id)
+    sha = hashlib.sha256(data).hexdigest()
+    nonce = os.urandom(12)
+    parts = list(_gcm_crypt(True, [data], key, nonce,
+                            _aad(object_key, sha)))
+    block = {"algorithm": "aes-256-gcm", "key_source": "secure-vault",
+             "key_id": str(key_id),
+             "nonce": base64.b64encode(nonce).decode(),
+             "plaintext_sha256": sha}
+    return b"".join(parts), block
+
+
+def decrypt_backup_bytes(ciphertext, key, block, object_key):
+    _check_key(key, (block or {}).get("key_id"))
+    problems = encryption_problems(block)
+    if problems:
+        raise ValueError("; ".join(problems))
+    if len(ciphertext) < 16:
+        raise ValueError("ciphertext too short")
+    nonce = base64.b64decode(block["nonce"], validate=True)
+    plain = b"".join(_gcm_crypt(
+        False, [ciphertext[:-16]], key, nonce,
+        _aad(object_key, block.get("plaintext_sha256", "")),
+        tag=ciphertext[-16:]))
+    if hashlib.sha256(plain).hexdigest() != block.get("plaintext_sha256"):
+        raise ValueError("plaintext sha256 mismatch after decrypt")
+    return plain
+
+
+def encrypt_backup_file(src, dst, key, key_id, object_key):
+    _check_key(key, key_id)
+    sha = base.sha256_file(src)
+    nonce = os.urandom(12)
+    def chunks():
+        with open(src, "rb") as f:
+            while True:
+                data = f.read(1_000_000)
+                if not data:
+                    break
+                yield data
+    with open(dst, "wb") as out:
+        for part in _gcm_crypt(True, chunks(), key, nonce,
+                               _aad(object_key, sha)):
+            out.write(part)
+    return {"algorithm": "aes-256-gcm", "key_source": "secure-vault",
+            "key_id": str(key_id),
+            "nonce": base64.b64encode(nonce).decode(),
+            "plaintext_sha256": sha}
+
+
+def decrypt_backup_file(src, dst, key, block, object_key):
+    """Synthetic and approved-restore use only. Callers must not run
+    this on a real backup without the exact-yes approval."""
+    _check_key(key, (block or {}).get("key_id"))
+    problems = encryption_problems(block)
+    if problems:
+        raise ValueError("; ".join(problems))
+    size = Path(src).stat().st_size
+    if size < 16:
+        raise ValueError("ciphertext too short")
+    with open(src, "rb") as f:
+        f.seek(size - 16)
+        tag = f.read(16)
+    def chunks():
+        remaining = size - 16
+        with open(src, "rb") as f:
+            while remaining:
+                data = f.read(min(1_000_000, remaining))
+                if not data:
+                    break
+                remaining -= len(data)
+                yield data
+    nonce = base64.b64decode(block["nonce"], validate=True)
+    tmp = Path(str(dst) + ".part")
+    try:
+        with open(tmp, "wb") as out:
+            for part in _gcm_crypt(
+                    False, chunks(), key, nonce,
+                    _aad(object_key, block.get("plaintext_sha256", "")),
+                    tag=tag):
+                out.write(part)
+        if base.sha256_file(tmp) != block.get("plaintext_sha256"):
+            raise ValueError("plaintext sha256 mismatch after decrypt")
+        tmp.replace(dst)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def validate_backup_config(config):
@@ -304,8 +491,10 @@ def restore_check(key, require_encryption=False):
     return 0
 
 
-def upload_split(path, key, extra=None, encryption=None):
-    if os.environ.get("GOAT_BACKUP_REQUIRE_ENCRYPTION") == "1":
+def upload_split(path, key, extra=None, encryption=None,
+                 encryption_key=None, encryption_key_id=None):
+    if os.environ.get("GOAT_BACKUP_REQUIRE_ENCRYPTION") == "1" \
+            and encryption_key is None:
         problems = encryption_problems(encryption)
         if problems:
             raise RuntimeError(
@@ -317,6 +506,25 @@ def upload_split(path, key, extra=None, encryption=None):
             raise RuntimeError(
                 "refusing upload, bad encryption metadata: "
                 + "; ".join(problems))
+    encrypted_tmp = None
+    if encryption_key is not None:
+        # Key injected by the caller from the secure route at run
+        # time. Encrypt before any token is minted, so plaintext
+        # never reaches the upload route.
+        try:
+            _check_key(encryption_key, encryption_key_id)
+        except ValueError as e:
+            raise RuntimeError(f"refusing upload, {e}")
+        base.STAGING.mkdir(parents=True, exist_ok=True)
+        encrypted_tmp = base.STAGING / (key.replace("/", "_") + ".enc")
+        encryption = encrypt_backup_file(
+            path, encrypted_tmp, encryption_key, encryption_key_id, key)
+        path = encrypted_tmp
+    elif os.environ.get("GOAT_BACKUP_REQUIRE_ENCRYPTION") == "1" \
+            and encryption is None:
+        raise RuntimeError(
+            "refusing upload, encryption required but no key supplied "
+            "through the secure route")
     size = path.stat().st_size
     sha = base.sha256_file(path)
     if size <= PART:
@@ -351,7 +559,9 @@ def upload_split(path, key, extra=None, encryption=None):
            "ts": datetime.now(timezone.utc).isoformat()}
     if encryption is not None:
         man["encryption"] = {k: encryption[k] for k in
-                             ("algorithm", "key_source", "key_id")}
+                             ("algorithm", "key_source", "key_id",
+                              "nonce", "plaintext_sha256")
+                             if k in encryption}
     if extra:
         man.update(extra)
     mp = base.STAGING / (key.replace("/", "_") + ".manifest.json")
@@ -366,6 +576,8 @@ def upload_split(path, key, extra=None, encryption=None):
     log(f"verified {key} parts={len(results)} size={size} sha256={sha}")
     with open(MANIFEST, "a") as f:
         f.write(json.dumps(man) + "\n")
+    if encrypted_tmp is not None:
+        encrypted_tmp.unlink(missing_ok=True)
     return man
 
 

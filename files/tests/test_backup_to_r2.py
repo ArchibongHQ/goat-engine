@@ -345,5 +345,108 @@ class BackupEncryptionScope(unittest.TestCase):
         self.assertTrue(r2.restore_manifest_problems(e, objects()))
 
 
+class BackupEncryptionBuild(unittest.TestCase):
+    KEY = bytes(range(32))
+
+    def test_round_trip_and_manifest_block(self):
+        data = b"synthetic backup bytes" * 100
+        ct, block = r2.encrypt_backup_bytes(
+            data, self.KEY, "backup-key-2026",
+            "goat-backup/runs/2026-12-19.tar.xz")
+        self.assertNotIn(b"synthetic backup", ct)
+        self.assertEqual(block["algorithm"], "aes-256-gcm")
+        self.assertEqual(block["key_source"], "secure-vault")
+        self.assertEqual(block["key_id"], "backup-key-2026")
+        self.assertEqual(len(__import__("base64").b64decode(
+            block["nonce"])), 12)
+        self.assertEqual(block["plaintext_sha256"],
+                         hashlib.sha256(data).hexdigest())
+        self.assertEqual(r2.encryption_problems(block), [])
+        self.assertEqual(r2.decrypt_backup_bytes(
+            ct, self.KEY, block,
+            "goat-backup/runs/2026-12-19.tar.xz"), data)
+
+    def test_random_nonce_per_file(self):
+        _, a = r2.encrypt_backup_bytes(b"x", self.KEY, "k", "goat-backup/a")
+        _, b = r2.encrypt_backup_bytes(b"x", self.KEY, "k", "goat-backup/a")
+        self.assertNotEqual(a["nonce"], b["nonce"])
+
+    def test_wrong_key_tamper_and_swapped_object_fail(self):
+        ct, block = r2.encrypt_backup_bytes(
+            b"payload", self.KEY, "k", "goat-backup/runs/a.tar.xz")
+        with self.assertRaises(Exception):
+            r2.decrypt_backup_bytes(ct, bytes([9]) * 32, block,
+                                    "goat-backup/runs/a.tar.xz")
+        bad = bytearray(ct); bad[0] ^= 1
+        with self.assertRaises(Exception):
+            r2.decrypt_backup_bytes(bytes(bad), self.KEY, block,
+                                    "goat-backup/runs/a.tar.xz")
+        with self.assertRaises(Exception):
+            r2.decrypt_backup_bytes(ct, self.KEY, block,
+                                    "goat-backup/runs/b.tar.xz")
+
+    def test_missing_key_id_and_short_key_fail_closed(self):
+        with self.assertRaises(Exception):
+            r2.encrypt_backup_bytes(b"x", self.KEY, "", "goat-backup/a")
+        with self.assertRaises(Exception):
+            r2.encrypt_backup_bytes(b"x", b"short", "k", "goat-backup/a")
+
+    def test_file_round_trip(self):
+        data = os.urandom(200_000)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src, enc, out = td / "a.xz", td / "a.enc", td / "a.out"
+            src.write_bytes(data)
+            block = r2.encrypt_backup_file(
+                src, enc, self.KEY, "k", "goat-backup/runs/a.tar.xz")
+            self.assertNotEqual(enc.read_bytes(), data)
+            r2.decrypt_backup_file(
+                enc, out, self.KEY, block, "goat-backup/runs/a.tar.xz")
+            self.assertEqual(out.read_bytes(), data)
+
+    def test_upload_with_require_flag_encrypts_before_mint(self):
+        data = b"plain archive bytes" * 50
+        captured = {}
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src = td / "x.tar.xz"; src.write_bytes(data)
+            def fake_upload(path, key, token):
+                body = Path(path).read_bytes()
+                captured[key] = body
+                return {"size": len(body), "etag": "e-" + key}
+            def fake_list():
+                return [{"key": k, "size": len(v),
+                         "etag": "e-" + k} for k, v in captured.items()]
+            with mock.patch.dict(os.environ,
+                                 {"GOAT_BACKUP_REQUIRE_ENCRYPTION": "1"}), \
+                    mock.patch.object(r2, "mint",
+                                      side_effect=lambda keys:
+                                      {k: "t" for k in keys}), \
+                    mock.patch.object(r2, "upload", fake_upload), \
+                    mock.patch.object(r2, "list_r2", fake_list), \
+                    mock.patch.object(r2.base, "STAGING", td), \
+                    mock.patch.object(r2, "MANIFEST", td / "man.jsonl"):
+                man = r2.upload_split(
+                    src, "goat-backup/runs/x.tar.xz",
+                    encryption_key=self.KEY, encryption_key_id="k1")
+            body = captured["goat-backup/runs/x.tar.xz"]
+            self.assertNotIn(b"plain archive", body)
+            self.assertIn("nonce", man["encryption"])
+            self.assertEqual(r2.decrypt_backup_bytes(
+                body, self.KEY, man["encryption"],
+                "goat-backup/runs/x.tar.xz"), data)
+
+    def test_upload_require_flag_key_without_id_fails_before_mint(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "x.tar.xz"; src.write_bytes(b"plain")
+            with mock.patch.dict(os.environ,
+                                 {"GOAT_BACKUP_REQUIRE_ENCRYPTION": "1"}), \
+                    mock.patch.object(r2, "mint") as mint:
+                with self.assertRaises(RuntimeError):
+                    r2.upload_split(src, "goat-backup/runs/x.tar.xz",
+                                    encryption_key=self.KEY)
+                mint.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
