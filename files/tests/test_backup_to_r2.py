@@ -345,5 +345,290 @@ class BackupEncryptionScope(unittest.TestCase):
         self.assertTrue(r2.restore_manifest_problems(e, objects()))
 
 
+import subprocess as _sp
+import time as _time
+from contextlib import contextmanager
+
+
+@contextmanager
+def patched_paths(td):
+    """Patch LOG and MANIFEST both, so no test writes live state."""
+    td = Path(td)
+    with mock.patch.object(r2, "LOG", td / "r2_backup.log"), \
+            mock.patch.object(r2, "MANIFEST",
+                              td / "r2_backup_manifest.jsonl"), \
+            mock.patch.object(r2, "HIDDEN", td), \
+            mock.patch.object(r2, "CF_BACKOFF", (0, 0)):
+        yield td
+
+
+def cf_ok(payload):
+    inner = json.dumps(payload)
+    outer = json.dumps({"content": [{"text": inner}]})
+    return _sp.CompletedProcess([], 0, stdout=outer, stderr="")
+
+
+class CfRetry(unittest.TestCase):
+    def run_cf(self, fake_run, td):
+        with patched_paths(td), \
+                mock.patch.object(r2.subprocess, "run", fake_run):
+            return r2.cf("SECRET-CODE-TEXT", "mint")
+
+    def test_timeout_once_then_success_shorter_timeout(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(kw.get("timeout"))
+            if len(calls) == 1:
+                raise _sp.TimeoutExpired(cmd, kw.get("timeout"))
+            return cf_ok({"k": "tok"})
+
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self.run_cf(fake, td), {"k": "tok"})
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(calls, [60, 60])
+        self.assertIn("mint", log_text)
+        self.assertNotIn("SECRET-CODE-TEXT", log_text)
+
+    def test_timeouts_exhausted_bounded_and_redacted(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            raise _sp.TimeoutExpired(cmd, kw.get("timeout"))
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(RuntimeError) as cm:
+                self.run_cf(fake, td)
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn("SECRET-CODE-TEXT", str(cm.exception))
+        self.assertNotIn("SECRET-CODE-TEXT", log_text)
+
+    def test_equivalent_write_then_success_no_stdout_in_log(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            if len(calls) == 1:
+                return _sp.CompletedProcess(
+                    [], 1,
+                    stdout="equivalent connector write already running "
+                           "tok=123.deadbeefdeadbeefdeadbeefdeadbeef",
+                    stderr="")
+            return cf_ok({"k": "tok"})
+
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self.run_cf(fake, td), {"k": "tok"})
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("deadbeef", log_text)
+
+    def test_other_error_not_retried_and_redacted(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            return _sp.CompletedProcess(
+                [], 1, stdout="boom tok=123.abcdefabcdefabcdefabcdef",
+                stderr="SECRET-CODE-TEXT")
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(RuntimeError) as cm:
+                self.run_cf(fake, td)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("abcdef", str(cm.exception))
+        self.assertNotIn("SECRET-CODE-TEXT", str(cm.exception))
+
+
+class SignatureRemint(unittest.TestCase):
+    def test_signature_failure_remints_once_and_retries(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src = td / "x.tar.xz"; src.write_bytes(b"hello")
+            mints, uploads = [], []
+
+            def fake_mint(keys):
+                mints.append(list(keys))
+                return {k: f"tok{len(mints)}" for k in keys}
+
+            def fake_upload(path, key, token):
+                uploads.append((key, token))
+                if token == "tok1" and key.endswith("x.tar.xz"):
+                    raise RuntimeError("upload rejected: signature")
+                blob = Path(path).read_bytes()
+                return {"size": len(blob),
+                        "etag": hashlib.md5(blob).hexdigest()}
+
+            def fake_list():
+                seen = {}
+                for key, _tok in uploads:
+                    seen[key] = True
+                out = []
+                for key in seen:
+                    if key.endswith(".manifest.json"):
+                        blob = (td / "goat-backup_runs_x.tar.xz"
+                                ".manifest.json").read_bytes()
+                    else:
+                        blob = b"hello"
+                    out.append({"key": key, "size": len(blob),
+                                "etag": hashlib.md5(blob).hexdigest()})
+                return out
+
+            with patched_paths(td), \
+                    mock.patch.object(r2.base, "STAGING", td), \
+                    mock.patch.object(r2, "mint", fake_mint), \
+                    mock.patch.object(r2, "upload", fake_upload), \
+                    mock.patch.object(r2, "list_r2", fake_list):
+                man = r2.upload_split(src, "goat-backup/runs/x.tar.xz")
+            self.assertEqual(man["size"], 5)
+            self.assertEqual(len(mints), 2)
+            log_text = (td / "r2_backup.log").read_text()
+            self.assertNotIn("tok1", log_text)
+            self.assertNotIn("tok2", log_text)
+
+    def test_second_signature_failure_is_final(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src = td / "x.tar.xz"; src.write_bytes(b"hello")
+            mints = []
+
+            def fake_mint(keys):
+                mints.append(1)
+                return {k: "t" for k in keys}
+
+            def fake_upload(path, key, token):
+                raise RuntimeError("upload rejected: signature")
+
+            with patched_paths(td), \
+                    mock.patch.object(r2.base, "STAGING", td), \
+                    mock.patch.object(r2, "mint", fake_mint), \
+                    mock.patch.object(r2, "upload", fake_upload), \
+                    mock.patch.object(r2, "list_r2", lambda: []):
+                with self.assertRaises(RuntimeError):
+                    r2.upload_split(src, "goat-backup/runs/x.tar.xz")
+            self.assertEqual(len(mints), 2)
+
+
+class StagedReuse(unittest.TestCase):
+    def test_reuse_on_hash_and_fingerprint_match(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            staged = td / "2026-12-16.tar.xz"
+            staged.write_bytes(b"archive")
+            sha = hashlib.sha256(b"archive").hexdigest()
+            (td / "2026-12-16.tar.xz.sha256.json").write_text(json.dumps(
+                {"sha256": sha, "size": 7, "total": 10, "latest": 100.0}))
+            with patched_paths(td), \
+                    mock.patch.object(r2.base, "STAGING", td), \
+                    mock.patch.object(r2.base, "compress_day") as comp:
+                out, sz, got = r2.compress_day_reuse(
+                    "2026-12-16", 10, 100.0)
+            comp.assert_not_called()
+            self.assertEqual((out, sz, got), (staged, 7, sha))
+
+    def test_hash_mismatch_recompresses_and_records_sidecar(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            staged = td / "2026-12-16.tar.xz"
+            staged.write_bytes(b"tampered")
+            (td / "2026-12-16.tar.xz.sha256.json").write_text(json.dumps(
+                {"sha256": "0" * 64, "size": 8, "total": 10,
+                 "latest": 100.0}))
+
+            def fake_compress(day, level, dry):
+                staged.write_bytes(b"fresh")
+                return staged, 5, hashlib.sha256(b"fresh").hexdigest()
+
+            with patched_paths(td), \
+                    mock.patch.object(r2.base, "STAGING", td), \
+                    mock.patch.object(r2.base, "compress_day",
+                                      fake_compress):
+                out, sz, sha = r2.compress_day_reuse(
+                    "2026-12-16", 10, 100.0)
+            side = json.loads(
+                (td / "2026-12-16.tar.xz.sha256.json").read_text())
+            self.assertEqual(side["sha256"], sha)
+            self.assertEqual(side["total"], 10)
+
+
+class PreflightAndLock(unittest.TestCase):
+    def main_patches(self, td, order, list_side=None):
+        td = Path(td)
+        runs = td / "runs"; (runs / "2026-12-16").mkdir(parents=True)
+
+        def fake_list():
+            order.append("list")
+            if list_side:
+                raise list_side
+            return []
+
+        def fake_compress(day, total, latest):
+            order.append("compress")
+            out = td / f"{day}.tar.xz"; out.write_bytes(b"x")
+            return out, 1, "a" * 64
+
+        return [
+            mock.patch.object(sys, "argv", ["backup_to_r2.py", "--skip-db"]),
+            mock.patch.object(r2.base, "RUNS_ROOT", runs),
+            mock.patch.object(r2.base, "STAGING", td),
+            mock.patch.object(r2.base, "folder_fingerprint",
+                              lambda p: (10, _time.time() - 90000)),
+            mock.patch.object(r2, "list_r2", fake_list),
+            mock.patch.object(r2, "compress_day_reuse", fake_compress),
+            mock.patch.object(r2, "upload_split",
+                              lambda out, key: order.append("upload")),
+            mock.patch.object(r2, "repo_bundle", lambda repo, day: None),
+        ]
+
+    def test_preflight_list_runs_before_compression(self):
+        with tempfile.TemporaryDirectory() as td:
+            order = []
+            with patched_paths(td):
+                for p in self.main_patches(td, order):
+                    p.start()
+                try:
+                    rc = r2.main()
+                finally:
+                    mock.patch.stopall()
+            self.assertEqual(rc, 0)
+            self.assertLess(order.index("list"), order.index("compress"))
+
+    def test_preflight_failure_fails_before_compression(self):
+        with tempfile.TemporaryDirectory() as td:
+            order = []
+            with patched_paths(td):
+                for p in self.main_patches(
+                        td, order,
+                        list_side=RuntimeError("cloudflare list failed")):
+                    p.start()
+                try:
+                    rc = r2.main()
+                finally:
+                    mock.patch.stopall()
+            self.assertEqual(rc, 1)
+            self.assertNotIn("compress", order)
+
+    def test_lock_held_exits_nonzero(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            holder = open(td / "backup_to_r2.lock", "w")
+            holder.write("pid=999 started=test")
+            holder.flush()
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                with patched_paths(td), \
+                        mock.patch.object(sys, "argv",
+                                          ["backup_to_r2.py", "--skip-db"]), \
+                        mock.patch.object(r2.base, "STAGING", td):
+                    rc = r2.main()
+                log_text = (td / "r2_backup.log").read_text()
+            finally:
+                holder.close()
+            self.assertNotEqual(rc, 0)
+            self.assertIn("lock held", log_text)
+
+
 if __name__ == "__main__":
     unittest.main()
