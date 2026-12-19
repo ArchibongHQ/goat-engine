@@ -48,6 +48,34 @@ class RootSurfaceDriftTests(unittest.TestCase):
             self.assertEqual(result["root_drift"], [])
             self.assertEqual(result["drift"], 0)
 
+    def test_cron_binding_line_is_not_drift(self):
+        with tempfile.TemporaryDirectory() as td:
+            live_root, repo_root = self._trees(td)
+            for root, chat in ((live_root, "live-chat"),
+                               (repo_root, "repo-chat")):
+                cron = root / "crons" / "daily"
+                cron.mkdir(parents=True)
+                (cron / "job.md").write_text(
+                    "---\n  originating_chat_context_json: "
+                    "'{\"chat_id\":\"%s\"}'\n---\nbody\n" % chat)
+            result = drift_report.drift(
+                live_root / "files", repo_root / "files")
+            self.assertEqual(result["root_drift"], [])
+
+    def test_cron_body_drift_still_counts(self):
+        with tempfile.TemporaryDirectory() as td:
+            live_root, repo_root = self._trees(td)
+            for root, body in ((live_root, "stale body"),
+                               (repo_root, "new body")):
+                cron = root / "crons" / "daily"
+                cron.mkdir(parents=True)
+                (cron / "job.md").write_text(body)
+            result = drift_report.drift(
+                live_root / "files", repo_root / "files")
+            self.assertEqual(
+                result["root_drift"],
+                ["crons/daily/job.md (differs)"])
+
 
 if __name__ == "__main__":
     unittest.main()
