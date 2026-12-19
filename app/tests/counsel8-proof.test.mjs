@@ -1,5 +1,6 @@
-// Counsel8 decisions, 17 Dec 2026: draft legal, lawyer later. No lawyer
-// opinion is claimed anywhere in this file or the code it proves.
+// Counsel8 decisions, 17 Dec 2026, text approved 18 Dec 2026.
+// Placeholders stay bracketed and lawyer review comes before
+// live money scale. No stronger legal claim is made here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,13 +14,15 @@ import { createApp } from '../public-app/server.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
-test('84 draft legal shell, lawyer later, no opinion claimed', () => {
+test('84 draft legal shell, approved text, lawyer review before live money', () => {
   assert.equal(COUNSEL8.legalStatus, 'draft_lawyer_later');
   const drafts = ['TERMS', 'PRIVACY', 'REFUND', 'RESPONSIBLE-USE']
     .map((n) => read(`../legal/${n}-DRAFT.md`)).join('\n');
   assert.match(drafts, /DRAFT/);
   assert.match(drafts, /lawyer later/i);
-  assert.match(drafts, /No lawyer opinion/);
+  assert.match(drafts, /Approved legal text, 18 December 2026/);
+  assert.match(drafts, /Lawyer review comes before live money/);
+  assert.match(drafts, /completed from verified records before live money/);
   assert.doesNotMatch(drafts, /\[COUNSEL:|PENDING COUNSEL|counsel has redlined/);
   assert.doesNotMatch(drafts, /Bundles 90 days|chat traces 180 days/);
 });

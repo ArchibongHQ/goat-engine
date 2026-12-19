@@ -12,7 +12,11 @@ test('reel Batch A website patterns present, hero phone untouched', () => {
   assert.ok(!home.includes('infinite zoom'));
 });
 test('reel Batch B and C website patterns present with pause and reduced motion', () => {
-  for (const marker of ['Toggle squash pause', 'Particle decisive D', 'Dither challenge', 'Velocity tilt testimonials', 'prefers-reduced-motion', 'site-motion-paused']) assert.ok(home.includes(marker), marker);
+  for (const marker of ['Toggle squash pause', 'Particle decisive D', 'Dither challenge', 'prefers-reduced-motion', 'site-motion-paused']) assert.ok(home.includes(marker), marker);
+  // Owner order 19 Dec 2026: testimonial tab and cards removed
+  // from the homepage for now. They stay removed until he says
+  // they return, so absence is the assertion, not presence.
+  assert.ok(!/testimonial/i.test(home), 'testimonials stay off the homepage');
 });
 test('reel app patterns: skeleton, progress, hold, saved fill', () => {
   assert.ok(appCss.includes('.skeleton'));
@@ -48,7 +52,11 @@ test('reel gap fix: mobile header and pause pill cannot clip or cover text', () 
   assert.ok(home.includes('.nav-in{gap:5px;padding:0 8px}'));
   assert.ok(home.includes('.nav-cta{flex:none;white-space:nowrap}') || home.includes('.menu-btn,.theme-toggle,.nav-cta{flex:none;white-space:nowrap}'));
   assert.ok(home.includes('env(safe-area-inset-bottom'));
-  assert.ok(home.includes('body{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}'));
+  // Pause controls sit in reserved layout space now (position
+  // static), so no fixed pill can cover page end text and the
+  // old 76px body padding is gone. Safe area padding remains.
+  assert.ok(home.includes('.motion-pause-btn{position:static'));
+  assert.ok(home.includes('padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))'));
   assert.ok(home.includes('.hero{padding-bottom:96px}'));
   assert.ok(!home.includes('\u2014'), 'em dash ban on home page');
 });

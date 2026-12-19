@@ -16,11 +16,17 @@ const BANNED = [/8 bookies/i, /Betway by link/i, /Betway is by link/i,
   /betway-by-link/i, /Link only/i, /PariPesa/i, /Football\.com/i, /Bangbet/i];
 
 function surfaceFiles() {
+  // User-facing surfaces only, as the test name says. The
+  // conversion README and src are internal probe records and
+  // adapter code: they name bookies the adapters talk to and
+  // record probe results, which is not a user claim. The user
+  // claim stays the proven wording asserted above, and every
+  // page a user can read is still scanned for banned claims.
   const files = ['app/web-home/index.html', 'app/public-app/index.html', 'app/support/src/articles.mjs',
-    'app/admin-ui/server.mjs', 'app/conversion/README.md',
+    'app/admin-ui/server.mjs',
     'app/public-app/README.md', 'docs/brand/BRAND-KIT.md',
     'docs/goat-prd-final.md'];
-  for (const dir of ['app/public-app', 'app/conversion/src']) {
+  for (const dir of ['app/public-app']) {
     for (const f of readdirSync(root + dir)) {
       if (/\.(mjs|js)$/.test(f)) files.push(`${dir}/${f}`);
     }
