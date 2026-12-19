@@ -358,6 +358,10 @@ def main():
                 "ambiguous" if _journaled.get("status") == "ambiguous"
                 else "skipped_journaled"),
                              "code": journal["slips"][name].get("code"),
+                             **({"booked_at_utc":
+                                 journal["slips"][name]["booked_at_utc"]}
+                                if journal["slips"][name].get(
+                                    "booked_at_utc") else {}),
                              "note": ("ambiguous journal entry; not retried without Peter's decision"
                                       if _journaled.get("status") == "ambiguous"
                                       else "already journaled; use --force to deliberately re-book")}
@@ -430,7 +434,9 @@ def main():
         json.dump({"date": "2026-12-06", "run": "early_pass", "generated_at_utc": ts(),
                    "slips": [{"category": n, "code": r.get("code"), "status": r.get("status"),
                               "loadUrl": r.get("loadUrl"), "legs": r.get("booked"),
-                              "combined_odds": r.get("totalOdds")}
+                              "combined_odds": r.get("totalOdds"),
+                              **({"booked_at_utc": r["booked_at_utc"]}
+                                 if r.get("booked_at_utc") else {})}
                              for n, r in results.items()]}, f, indent=2)
     with open(os.path.join(RUN, "early_booking.json"), "w") as f:
         json.dump(booking, f, indent=2)

@@ -1462,7 +1462,7 @@ def codes_slip_entry(entry, internal, disp):
     report table is built from booked truth, not stored totals."""
     recorded = entry.get("totalOdds")
     stamp_booking_integrity(entry, disp)
-    return {"category": internal, "display_name": disp,
+    out = {"category": internal, "display_name": disp,
             "title": disp,
             "code": entry["code"],
             "status": "booked",
@@ -1479,6 +1479,12 @@ def codes_slip_entry(entry, internal, disp):
             "combined_odds": entry.get("achieved_odds"),
             "recorded_total_odds": recorded,
             "dropped_legs": entry.get("dropped_legs") or []}
+    # codeIssuedAt origin: carry the per-slip mint stamp verbatim.
+    # Legacy entries without it stay without it; the document
+    # generated_at_utc never stands in for a slip stamp.
+    if entry.get("booked_at_utc"):
+        out["booked_at_utc"] = entry["booked_at_utc"]
+    return out
 
 
 def slip_target(category, slip, cfg):
@@ -3515,6 +3521,7 @@ def main():
                 "booked_at_utc": datetime.now(timezone.utc).isoformat(),
             }
             atomic_write_json(journal_path, journal)
+            return journal["slips"][name]["booked_at_utc"]
 
         def journal_ambiguous(name, error, requested):
             for _k in list(journal["slips"]):
@@ -3584,6 +3591,8 @@ def main():
                         "code": j["code"], "loadUrl": j["loadUrl"],
                         "requested": _requested, "booked": j["booked"],
                         "totalOdds": j["totalOdds"],
+                        **({"booked_at_utc": j["booked_at_utc"]}
+                           if j.get("booked_at_utc") else {}),
                         "booked_legs": prev_legs,
                         "unmatched": prev_unmatched,
                         "backfill_added":
@@ -3598,7 +3607,10 @@ def main():
                 log["slips"][name] = {
                     "code": j["code"], "loadUrl": j["loadUrl"],
                     "requested": _requested, "booked": j["booked"],
-                    "totalOdds": j["totalOdds"], "booked_legs": [],
+                    "totalOdds": j["totalOdds"],
+                    **({"booked_at_utc": j["booked_at_utc"]}
+                       if j.get("booked_at_utc") else {}),
+                    "booked_legs": [],
                     "unmatched": [],
                     "backfill_added":
                         prev.get("backfill_added") or [],
@@ -3985,7 +3997,9 @@ def main():
                         print(f"{part_name}: re-book failed ({e}) — "
                               f"keeping first code {code_info['code']} "
                               "as UNVERIFIED")
-                        journal_code(part_name, code_info, len(chunk), total)
+                        log["slips"][part_name]["booked_at_utc"] = \
+                            journal_code(part_name, code_info,
+                                         len(chunk), total)
                         continue
                     if code_info2 is None:
                         log["slips"][part_name] = {
@@ -4001,7 +4015,9 @@ def main():
                             "verified": False, "reload": detail}
                         print(f"{part_name}: re-book failed — keeping "
                               f"first code {code_info['code']} as UNVERIFIED")
-                        journal_code(part_name, code_info, len(chunk), total)
+                        log["slips"][part_name]["booked_at_utc"] = \
+                            journal_code(part_name, code_info,
+                                         len(chunk), total)
                         continue
                     total2 = round(
                         __import__("math").prod(s["odds"] for s in chunk), 2)
@@ -4023,13 +4039,17 @@ def main():
                         print(f"{part_name}: {code_info2['code']} STILL "
                               f"trimmed on reload ({detail2}) — reporting "
                               "as trimmed")
-                        journal_code(part_name, code_info2, len(chunk), total2)
+                        log["slips"][part_name]["booked_at_utc"] = \
+                            journal_code(part_name, code_info2,
+                                         len(chunk), total2)
                         continue
                     code_info, total = code_info2, total2
                     print(f"{part_name}: re-booked as {code_info['code']} "
                           "(reload verified)")
-                journal_code(part_name, code_info, len(chunk), total)
+                _issued = journal_code(part_name, code_info,
+                                       len(chunk), total)
                 log["slips"][part_name] = {
+                    "booked_at_utc": _issued,
                     "code": code_info["code"], "loadUrl": code_info["loadUrl"],
                     "requested": _requested, "booked": len(chunk),
                     "ticket_legs": code_info["ticket_legs"],
@@ -4128,6 +4148,9 @@ def main():
                                       else len(eb_legs)),
                         "booked": len(eb_legs),
                         "totalOdds": e.get("combined_odds"),
+                        **({"booked_at_utc": _stamp}
+                           if (_stamp := eb.get("booked_at_utc")
+                               or e.get("booked_at_utc")) else {}),
                         "booked_legs": eb_legs, "unmatched": eb_unmatched,
                         "backfill_added": eb.get("backfill_added") or [],
                         "backfill_candidates_dropped":
@@ -4142,6 +4165,9 @@ def main():
                         "requested": e.get("legs") or len(legs),
                         "booked": e.get("legs") or len(legs),
                         "totalOdds": e.get("combined_odds"),
+                        **({"booked_at_utc": _stamp}
+                           if (_stamp := eb.get("booked_at_utc")
+                               or e.get("booked_at_utc")) else {}),
                         "booked_legs": [], "unmatched": [],
                         "error": "already booked by early pass — not re-booked"}
                 print(f"{name}: {e['code']} (early pass, not re-booked)")

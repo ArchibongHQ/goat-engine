@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CATEGORY_DEFS } from '../board-product/src/index.js';
+import { codeFreshness } from '../qqueue/ux-eng-legal/src/states.mjs';
 
 // Approved 13 user categories only. Shadow and retired rows are stripped
 // and reported without a code. Overnight is an early Odogwu row only.
@@ -229,6 +230,14 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
   const rowFor = ([category, approvedName]) => {
     const slip = slipById.get(category) || {};
     const code = slip.code || codeById.get(category) || null;
+    // codeIssuedAt is the per-slip mint stamp only. No fallback to
+    // the document generatedAt: merge writes refresh that stamp,
+    // so it would hide exactly the expired codes. Absent or
+    // unparseable stays null and never flags expired.
+    const issuedMs = code && typeof slip.booked_at_utc === 'string'
+      ? Date.parse(slip.booked_at_utc) : NaN;
+    const codeIssuedAt = Number.isNaN(issuedMs)
+      ? null : new Date(issuedMs).toISOString();
     return {
       category,
       name: clean(slip.display_name || slip.name || approvedName),
@@ -239,6 +248,9 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
       legs: code ? (typeof slip.legs === 'number' ? slip.legs
         : (Array.isArray(slip.legs) ? slip.legs.length : 0)) : 0,
       combinedOdds: code ? num(slip.combined_odds ?? slip.combinedOdds) : null,
+      codeIssuedAt,
+      codeExpired: codeIssuedAt
+        ? codeFreshness(issuedMs, Date.now()).expired : false,
       shortfall: code ? clean(slip.shortfall || null)
         : 'empty: below floor or no clean legs, never padded',
       lottery: category === 'lottery_ticket',
@@ -305,7 +317,9 @@ function dailyReport(board, tier, slips) {
       ? CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
           .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
-            combinedOdds: x.combinedOdds, status: x.status, locked: false })),
+            combinedOdds: x.combinedOdds, status: x.status, locked: false,
+            codeIssuedAt: x.codeIssuedAt ?? null,
+            codeExpired: Boolean(x.codeExpired) })),
     note: preview
       ? 'Report preview: counts, category names and one pick. Codes and full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
