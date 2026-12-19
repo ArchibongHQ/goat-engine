@@ -220,6 +220,10 @@ _DOCTRINE_CATEGORY = [None]
 # _build_top_n and consumed at the end of build_slips, where the
 # final shipped legs are known. Record-only harm feed input.
 _GOAL_RUSH_WITHOUT = [None]
+# Family pool counts from the latest _build_top_n per category, so
+# _empty_reason_and_counts can report counted drop reasons instead
+# of a blanket claim about lines outside the eligible pool.
+_FAMILY_POOL_COUNTS = {}
 
 
 def _ev_prefix(v, category=None):
@@ -2879,6 +2883,16 @@ def _family_rank_key(x):
             -labelled_score(x),
             x.get("kickoff_wat") or "", x["eventId"])
 
+def _drop_reason_detail(counts):
+    """Counted drop reasons as text, or empty when none dropped."""
+    drops = {k: v for k, v in
+             ((counts or {}).get("drop_reasons") or {}).items() if v}
+    if not drops:
+        return ""
+    return "; dropped outside or inside the pool: " + ", ".join(
+        "%s=%d" % kv for kv in sorted(drops.items()))
+
+
 def _family_candidates(cat, eligible, verdicts, cfg):
     """Candidate legs for a family category: one per fixture, the
     higher calibrated edge of (final selection in family, best
@@ -2894,7 +2908,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         return [], {"best_line_candidates": 0,
                     "final_selection_candidates": 0,
                     "senior_eligible_fixtures": 0,
-                    "corners_flag_off": True}
+                    "corners_flag_off": True,
+                    "drop_reasons": {"corners_flag_off": 1}}
     build = cat.get("build") or {}
     eligible_ids = {v["eventId"] for v in eligible
                     if not v.get("early_pass_done")
@@ -2905,6 +2920,47 @@ def _family_candidates(cat, eligible, verdicts, cfg):
     for v in (verdicts if verdicts is not None else eligible):
         if isinstance(v, dict) and v.get("eventId") in eligible_ids:
             by_id[v["eventId"]] = v
+    # Counted drop reasons: candidate signals (a valid best line in
+    # a source family, or a final selection in the family) that the
+    # eligible senior pool may not use, plus option drops inside
+    # the pool. Counting only; membership rules do not change.
+    drop_reasons = {"best_line_on_no_bet": 0,
+                    "audit_not_supported": 0, "thin_data": 0,
+                    "nonsenior": 0, "parity": 0, "whitelist": 0,
+                    "clean_pool": 0}
+
+    def _drop(reason):
+        drop_reasons[reason] = drop_reasons.get(reason, 0) + 1
+
+    for v in (verdicts if verdicts is not None else eligible):
+        if not isinstance(v, dict) \
+                or v.get("eventId") in eligible_ids:
+            continue
+        fams = v.get("evaluated_families") or {}
+        has_line = any(
+            _valid_best_line((fams.get(fam) or {}).get("best_line")
+                             if isinstance(fams.get(fam), dict)
+                             else None) is not None
+            for fam in sources)
+        if not has_line and not (family and in_family(v, family, cfg)):
+            continue
+        if v.get("verdict") != "SELECTION":
+            _drop("best_line_on_no_bet" if has_line
+                  else "not_selection")
+        elif audit_verdict(v) == "NOT_SUPPORTED":
+            _drop("audit_not_supported")
+        elif v.get("thin_data"):
+            _drop("thin_data")
+        elif is_nonsenior_leg(v):
+            _drop("nonsenior")
+        elif v.get("early_pass_done"):
+            _drop("early_pass")
+        elif is_under_direction(v):
+            _drop("under_direction")
+        elif not whitelist_check(v, cfg)[0]:
+            _drop("whitelist")
+        else:
+            _drop("not_eligible")
     candidates, n_best, n_final = [], 0, 0
     for eid, v in by_id.items():
         options = []
@@ -2937,10 +2993,13 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 continue  # never Under, never GG-No, any family pool
             if _parity is not None and not (
                     leg.get("parity") or {}).get("ok"):
+                _drop("parity")
                 continue  # themed parity: direction/lb/cal/floors
             if is_corners_leg(leg) and not corners_flag_on():
+                _drop("corners_flag_off")
                 continue
             if not whitelist_check(leg, cfg)[0]:
+                _drop("whitelist")
                 continue
             # Rank on the leg's post-normalise edge, never the stale
             # claimed best_line edge (14 Dec: claimed 16.6 vs shrunk
@@ -2957,6 +3016,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         else:
             n_final += 1
         candidates.append(leg)
+    n_before_post = len(candidates)
     if build.get("exclude_thin_data"):
         candidates = [c for c in candidates if not c.get("thin_data")]
     if build.get("filters"):
@@ -2967,6 +3027,9 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                       if _leg_filters_ok(c, build["filters"])]
     candidates = _clean_pool(cat.get("name") or "clean", candidates,
                              verdicts=list(by_id.values()))
+    # Post-pool drops (thin, build filters, clean admission) share
+    # one counted bucket; the gates themselves do not change.
+    drop_reasons["clean_pool"] += n_before_post - len(candidates)
     if _phase7_on():
         candidates.sort(key=lambda x: (
             penalty_pts(x), *_ev_prefix(x),
@@ -2994,7 +3057,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                                      weights=g.get("weights") or None)
     return candidates, {"best_line_candidates": n_best,
                         "final_selection_candidates": n_final,
-                        "senior_eligible_fixtures": len(eligible_ids)}
+                        "senior_eligible_fixtures": len(eligible_ids),
+                        "drop_reasons": drop_reasons}
 
 
 
@@ -3022,6 +3086,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
     build = cat["build"]
     if _family_sources(cat):
         pool, counts = _family_candidates(cat, eligible, verdicts, cfg)
+        _FAMILY_POOL_COUNTS[cat.get("name")] = counts
         ranked = _one_leg_per_fixture(pool)
         n = _effective_top_n(cat)
         legs = ranked[:n]
@@ -3073,7 +3138,8 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 f"{counts['final_selection_candidates']} final "
                 f"selection(s)) among "
                 f"{counts['senior_eligible_fixtures']} senior eligible "
-                f"fixture(s); books short, never pads")
+                f"fixture(s){_drop_reason_detail(counts)}; "
+                f"books short, never pads")
         notes = ["family pool: %s candidate(s) from evaluated "
                  "best lines + final selections, ranked by calibrated "
                  "edge" % len(pool)]
@@ -5073,6 +5139,7 @@ def apply_exact_duplicate_dedup(built):
             dups.append((name, kept))
         else:
             seen[key] = name
+    _refresh_pool_counts(built)
     return dups
 
 
@@ -5148,6 +5215,24 @@ def _early_overnight_code():
     return None
 
 
+def _refresh_pool_counts(built):
+    """Pool counts agree with shipped legs after later passes.
+
+    Overlap cap, duplicate dedup and the final fence all change
+    legs after pool_counts is first computed. Recompute the leg
+    count from the final legs, and clear a stale empty reason
+    when a refill shipped legs after all.
+    """
+    for info in (built or {}).values():
+        if not isinstance(info, dict):
+            continue
+        if isinstance(info.get("pool_counts"), dict):
+            info["pool_counts"]["legs"] = len(info.get("legs") or [])
+        if info.get("legs") and info.get("empty_reason"):
+            info["empty_reason"] = None
+    return built
+
+
 def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
     """(empty_reason, pool_counts) for one built category. Every
     category carries pool counts; an empty category carries a real
@@ -5160,6 +5245,9 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
               "eligible": len(eligible),
               "qualified": info.get("qualified"),
               "legs": len(info.get("legs") or [])}
+    family_counts = _FAMILY_POOL_COUNTS.get(name)
+    if family_counts:
+        counts.update(family_counts)
     if info.get("legs"):
         return None, counts
     if name == "xg_10":
@@ -5194,13 +5282,17 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
         return ("corners flag OFF or proof bar unrecorded/unmet: "
                 "Corners 10 not built, 0 legs; no corners-family "
                 "leg on any slip until both clear"), counts
-    if name in ("corners_10", "match_result_10", "halves_10"):
+    if family_counts or name in ("corners_10", "match_result_10",
+                                  "halves_10"):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
                      and not is_nonsenior_leg(v))
         counts["senior_eligible"] = senior
-        return ("0 candidate leg(s): no positive-edge %s best line or "
-                "final selection among %d senior eligible fixture(s)"
-                % (name.replace("_10", "").replace("_", " "), senior)), counts
+        detail = _drop_reason_detail(family_counts)
+        if not detail:
+            detail = "; no candidate signal counted outside the pool"
+        return ("0 candidate leg(s) in the eligible senior pool "
+                "among %d senior eligible fixture(s)%s"
+                % (senior, detail)), counts
     if name == "nonsenior":
         ns = sum(1 for v in selections if is_nonsenior_leg(v))
         counts["nonsenior_selections"] = ns
@@ -5771,6 +5863,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 info["notes"].append(rnote)
         else:
             info["legs"] = kept
+    _refresh_pool_counts(built)
     return removals
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
@@ -6217,6 +6310,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         }
 
     _GOAL_RUSH_WITHOUT[0] = None  # B34: no stale stash across boards
+    _FAMILY_POOL_COUNTS.clear()
     for name in build_order:
         if name not in approved:
             # Phase 4: a phase4_only category (top_5) is not built
@@ -6518,6 +6612,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
+    # Final truth pass: counts and empty reasons describe the
+    # shipped legs after overlap, dedup and the final fence.
+    _refresh_pool_counts(out)
     return out
 
 
