@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CATEGORY_DEFS } from '../board-product/src/index.js';
+import { slipTrimmer } from './slip-tools.mjs';
 
 // Approved 13 user categories only. Shadow and retired rows are stripped
 // and reported without a code. Overnight is an early Odogwu row only.
@@ -241,6 +242,12 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
       combinedOdds: code ? num(slip.combined_odds ?? slip.combinedOdds) : null,
       shortfall: code ? clean(slip.shortfall || null)
         : 'empty: below floor or no clean legs, never padded',
+      // BG-02: trimmer only when the run folder carries leg detail
+      // with confidence. Count-only slips stay null, never guessed.
+      trimmer: code && Array.isArray(slip.legs)
+        ? slipTrimmer(slip.legs.map((l) => ({ ...l,
+          confidencePct: num(l?.confidencePct ?? l?.c_hat) })))
+        : null,
       lottery: category === 'lottery_ticket',
       label: category === 'lottery_ticket'
         ? 'Lottery ticket: long slip, honest hit rate is low.' : null,
@@ -305,7 +312,8 @@ function dailyReport(board, tier, slips) {
       ? CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
           .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
-            combinedOdds: x.combinedOdds, status: x.status, locked: false })),
+            combinedOdds: x.combinedOdds, status: x.status, locked: false,
+            trimmer: x.trimmer ?? null })),
     note: preview
       ? 'Report preview: counts, category names and one pick. Codes and full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
