@@ -21,7 +21,7 @@ const okFetch = (calls, body = {}) => async (url, opts = {}) => {
 test('umami event data is stripped of personal data and secret-shaped keys', async () => {
   const calls = [];
   const v = createVendorClients({
-    env: { UMAMI_URL: 'https://umami.example', UMAMI_WEBSITE_ID: 'w1' },
+    env: { UMAMI_URL: 'https://gateway.umami.is', UMAMI_WEBSITE_ID: 'w1' },
     fetchImpl: okFetch(calls),
   });
   const r = await v.analytics.track({
