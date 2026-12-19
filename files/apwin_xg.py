@@ -540,10 +540,6 @@ def main(argv=None):
     print("apwin_xg shadow:", json.dumps(out.get("coverage", {})))
     return 0
 
-if __name__ == "__main__":
-    sys.exit(main())
-
-
 SHADOW_CLOCK_START = "2026-12-19"
 def shadow_day_report(run_date, coverage, clock_start=SHADOW_CLOCK_START):
     """Daily shadow coverage record. Promotion needs 7 days, senior
@@ -562,3 +558,7 @@ def shadow_day_report(run_date, coverage, clock_start=SHADOW_CLOCK_START):
             "senior_pct": pct, "senior_bar_met": bar,
             "promotion_ready": bool(day and day >= 7 and bar),
             "promotion": "Peter decision after 7 shadow days, never auto"}
+
+
+if __name__ == "__main__":
+    sys.exit(main())
