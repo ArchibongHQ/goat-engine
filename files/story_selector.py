@@ -1,5 +1,14 @@
 """GOAT AI merged story engine + story-market selector (holistic plan item B1).
 
+DEPRECATED as a standalone entry point, 19 Dec 2026 (Q8 one-engine):
+new code calls files/one_engine.py analyse_fixture / analyse_board,
+where the engine itself finds the story, analyses and selects in one
+pipeline and stamps the one published score. This module stays as the
+internal maths library that pipeline uses. It is not deleted in this
+slice: live cron bodies and the verifier still consume its output
+files, so deletion waits on the replay proof and cron rewiring named
+in docs/one-engine-model-inventory.md.
+
 Port (not vendored copy) of ORACLE's live stats-v1 story engine + story-market
 selector, merged with GOAT AI rules 17-22. Design doc:
 ``goat_story_selector_merge_design.md`` (design only, 1 Dec 2026); plan item B1
@@ -2860,7 +2869,9 @@ def leg_probabilities(p_win, p_push, odds, p_fair, story=None):
     final_p = BLEND_W * p_stats + (1.0 - BLEND_W) * p_fair
     delta_p = p_stats - p_fair
     ev = odds * p_win + p_push - 1.0
+    from one_engine import blend_arms as _blend_arms
     return {
+        "blend_arms": _blend_arms(clip(p_stats, 0.0, 1.0), p_fair),
         "p_stats": clip(p_stats, 0.0, 1.0),
         "final_p": clip(final_p, 0.0, 1.0),
         "p_win": clip(p_win, 0.0, 1.0),
