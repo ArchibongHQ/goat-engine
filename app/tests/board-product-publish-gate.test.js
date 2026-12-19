@@ -156,3 +156,99 @@ test('cli: no signing key configured writes rejected record and exits non-zero',
   assert.deepEqual(record.reasons, ['signing_key_unavailable']);
   assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
 });
+
+// BA brief regression tests, slice DD, 19 Dec 2026 WAT. Spelling
+// variants must classify through the builder resolver, and the
+// consumer self-check must run at the gate now, not issuedAt.
+const gateIn = (over = {}) => {
+  const dir = tmp();
+  const store = createMemorySequenceStore();
+  const out = gate({ sequenceStore: store,
+    envelopePath: join(dir, 'bundle_envelope.json'),
+    recordPath: join(dir, 'bundle_publish_record.json'), ...over });
+  return { dir, store, out };
+};
+
+test('gate variant: category steady2 and STEADY_2 with legs and empty code reject', () => {
+  for (const category of ['steady2', 'STEADY_2']) {
+    const { dir, store, out } = gateIn({ codesJson: codesJson([
+      { category, code: '', legs: [{}, {}] }]) });
+    assert.equal(out.published, false, category);
+    assert.match(out.record.reasons.join(' '), /Steady 2: 2 legs with empty code/);
+    assert.equal(out.record.gate_result, 'rejected');
+    assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
+    assert.equal(store.readLastSequence(), 0);
+  }
+});
+
+test('gate variant: display name Steady2 with legs and whitespace code rejects', () => {
+  const { dir, store, out } = gateIn({ codesJson: {
+    date: '2026-12-19', synthetic: true, codes: {},
+    slips: [{ name: 'Steady2', code: '   ', legs: [{}, {}] }] } });
+  assert.equal(out.published, false);
+  assert.match(out.record.reasons.join(' '), /Steady 2: 2 legs with empty code/);
+  assert.equal(out.record.gate_result, 'rejected');
+  assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
+  assert.equal(store.readLastSequence(), 0);
+});
+
+test('gate variant: early over-night with legs and empty code rejects', () => {
+  const { dir, store, out } = gateIn({ codesJson: codesJson([
+    { category: 'over-night', code: '', legs: [{}, {}] }]) });
+  assert.equal(out.published, false);
+  assert.match(out.record.reasons.join(' '), /Overnight: 2 legs with empty code/);
+  assert.equal(out.record.gate_result, 'rejected');
+  assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
+  assert.equal(store.readLastSequence(), 0);
+});
+
+test('gate variant: stripped shadow and retired spellings do not block', () => {
+  const { out } = gateIn({ codesJson: codesJson([
+    { category: 'steady_2', name: 'Steady 2', code: 'TEST40', legs: [{}, {}] },
+    { category: 'xg10', code: '', legs: [{}, {}] },
+    { category: 'threeodds', code: '', legs: [{}, {}] }]) });
+  assert.equal(out.published, true);
+  assert.ok(out.record.stripped.includes('xG 10'));
+  assert.ok(out.record.stripped.includes('3 odds'));
+  for (const row of [...out.envelope.payload.shadowStripped,
+    ...out.envelope.payload.retiredStripped])
+    assert.equal(row.code, null);
+});
+
+test('gate variant: code under variant codes map key publishes booked', () => {
+  const { out } = gateIn({ codesJson: {
+    date: '2026-12-19', synthetic: true, codes: { steady2: 'TEST40' },
+    slips: [{ category: 'steady_2', name: 'Steady 2', legs: [{}, {}] }] } });
+  assert.equal(out.published, true);
+  const row = out.envelope.payload.categories.find((c) => c.category === 'steady_2');
+  assert.equal(row.status, 'booked');
+  assert.equal(row.code, 'TEST40');
+});
+
+test('gate time: backdated issue with expired key window rejects, sequence kept', () => {
+  const { dir, store, out } = gateIn({
+    issuedAt: '2026-12-19T05:00:00Z', expiresAt: '2027-02-02T23:00:00Z',
+    now: () => new Date('2027-02-01T05:00:00Z') });
+  assert.equal(out.published, false);
+  assert.match(out.record.reasons.join(' '), /validity window/);
+  assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
+  assert.equal(store.readLastSequence(), 0);
+});
+
+test('gate time: future issue beyond skew rejects, sequence kept', () => {
+  const { dir, store, out } = gateIn({
+    issuedAt: '2026-12-19T06:00:00Z', expiresAt: '2026-12-20T23:00:00Z',
+    now: () => new Date('2026-12-19T05:00:00Z') });
+  assert.equal(out.published, false);
+  assert.match(out.record.reasons.join(' '), /future/);
+  assert.equal(existsSync(join(dir, 'bundle_envelope.json')), false);
+  assert.equal(store.readLastSequence(), 0);
+});
+
+test('gate time: issue inside five minute skew still publishes', () => {
+  const { out } = gateIn({
+    issuedAt: '2026-12-19T05:04:00Z', expiresAt: '2026-12-20T23:00:00Z',
+    now: () => new Date('2026-12-19T05:00:00Z') });
+  assert.equal(out.published, true);
+  assert.equal(out.record.gate_result, 'published');
+});
