@@ -762,6 +762,22 @@ def resolve_lambdas(verdict, trust_cited_pair=True):
         if lam_total is not None and abs(total - lam_total) > 0.05:
             flags.append("LAMBDA_TOTAL_MISMATCH")
         return lam_h, lam_a, total, "rationale lambda pair", flags
+    # Owner H: structured lh/la recorded on the verdict (early pass).
+    # Same trust level as the cited rationale pair above, so this
+    # sits after the trust_cited_pair=False refusal: the folded-in
+    # self-check still gets no engine-cited lambda. Early rationale
+    # text ("expected goals 1.35 / 1.20") parses to nothing, which
+    # locked lambda and game-state consumers out of early verdicts.
+    for _hk, _ak in (("lh", "la"), ("lambda_home", "lambda_away")):
+        try:
+            _lh, _la = float(verdict.get(_hk)), float(verdict.get(_ak))
+        except (TypeError, ValueError):
+            continue
+        if _lh > 0 and _la > 0:
+            total = _lh + _la
+            if lam_total is not None and abs(total - lam_total) > 0.05:
+                flags.append("LAMBDA_TOTAL_MISMATCH")
+            return _lh, _la, total, "recorded lh/la on verdict", flags
     if lam_total is not None:
         return None, None, lam_total, "lambda_total only (split unknown)", flags
     return None, None, None, "no lambda cited", flags
