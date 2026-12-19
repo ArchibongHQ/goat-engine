@@ -197,24 +197,34 @@ class RateLimitBreaker:
     trip() records rate_limited_until (now + cooldown). is_blocked()
     is True until that time passes. skipped counts fetch_event calls
     that returned early because the breaker was tripped (for the tick
-    summary). Not thread-safe -- a tick is single-threaded.
+    summary). Capacity mode shares one breaker across its fetch
+    workers, so every state change takes the lock.
     """
 
     def __init__(self, cooldown_s=RATE_LIMIT_COOLDOWN_S):
         self.cooldown_s = cooldown_s
         self.rate_limited_until = None
         self.skipped = 0
+        self._lock = threading.Lock()
 
     def is_blocked(self):
-        return (self.rate_limited_until is not None
-                and time.monotonic() < self.rate_limited_until)
+        with self._lock:
+            return (self.rate_limited_until is not None
+                    and time.monotonic() < self.rate_limited_until)
 
     def trip(self):
-        self.rate_limited_until = time.monotonic() + self.cooldown_s
+        with self._lock:
+            self.rate_limited_until = (time.monotonic()
+                                       + self.cooldown_s)
+
+    def note_skipped(self):
+        with self._lock:
+            self.skipped += 1
 
     @property
     def tripped(self):
-        return self.rate_limited_until is not None
+        with self._lock:
+            return self.rate_limited_until is not None
 
 
 # Closing capacity (19 Dec 2026): ticks with 42 to 53 due fixtures
@@ -279,8 +289,7 @@ class StartGate:
         if why:
             if why == "rate_limit:breaker_skipped" and first and \
                     self.breaker is not None:
-                with self._lock:
-                    self.breaker.skipped += 1
+                self.breaker.note_skipped()
             return why
         with self._lock:
             now = self._monotonic()
@@ -297,8 +306,7 @@ class StartGate:
         if why:
             if why == "rate_limit:breaker_skipped" and first and \
                     self.breaker is not None:
-                with self._lock:
-                    self.breaker.skipped += 1
+                self.breaker.note_skipped()
             return why
         return None
 
@@ -484,7 +492,7 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
         # entirely (0 curl calls) instead of burning its ladder.
         print(f"fetch_event {event_id}: skipped by rate-limit breaker",
               file=sys.stderr)
-        breaker.skipped += 1
+        breaker.note_skipped()
         _reason("rate_limit:breaker_skipped")
         return None
 

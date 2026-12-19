@@ -188,6 +188,26 @@ class TestClosingCapacityParallel(unittest.TestCase):
         gate.note_rate_limited()
         self.assertEqual(gate.interval, co.EVENT_START_MAX_INTERVAL_S)
 
+    def test_breaker_counts_skips_under_parallel_workers(self):
+        # Capacity mode shares one breaker across 4 workers, so the
+        # skipped count and the trip latch must survive concurrency.
+        breaker = co.RateLimitBreaker()
+
+        def _skip_many():
+            for _ in range(250):
+                breaker.note_skipped()
+
+        threads = [threading.Thread(target=_skip_many)
+                   for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(breaker.skipped, 2000)
+        breaker.trip()
+        self.assertTrue(breaker.is_blocked())
+        self.assertTrue(breaker.tripped)
+
     def test_snapshot_driver_46_due_captured(self):
         clock = _FakeClock()
         fake = _FakeFetch()
