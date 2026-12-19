@@ -92,7 +92,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # INTEGRATION (sys.path poisoning fix): the pipeline files dir in the
 # integrated tree is the PARENT of run-folder/, not the live dir. The
@@ -109,8 +109,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
 try:
     import leg_parity as _parity_mod
+    import slip_contract as _contract_mod
 except Exception:  # noqa: BLE001 - fence fails closed below
     _parity_mod = None
+    _contract_mod = None
 
 RUN = "/home/hatch/workspace/daily-runs/2026-12-04"  # default; see --run-dir
 UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
@@ -276,7 +278,8 @@ def load_slips():
     return json.loads(raw.decode("utf-8"))
 
 
-def verify_against_slips(cats, slips_doc, display, never_rebook):
+def verify_against_slips(cats, slips_doc, display, never_rebook,
+                         singles_name=None, singles_legs=None):
     """Assert the rebuilt morning slips reproduce slips.json leg-for-leg.
 
     slips.json is the verified board; the rebuild is only a leg-detail
@@ -304,7 +307,15 @@ def verify_against_slips(cats, slips_doc, display, never_rebook):
         if s.get("name"):
             by_name.setdefault(s["name"], s)
     seen_display = set()
-    for internal, legs in cats.items():
+    # The Singles Basket is popped out of cats and booked as
+    # separate 1-leg codes, but slips.json carries it as one
+    # combined entry. Verify that entry leg-for-leg against the
+    # singles legs, or the basket reads as having no rebuilt
+    # counterpart and this booker refuses the whole board.
+    check_cats = dict(cats)
+    if singles_name:
+        check_cats[singles_name] = list(singles_legs or [])
+    for internal, legs in check_cats.items():
         if internal in never_rebook:
             continue
         disp = display.get(internal, internal)
@@ -419,6 +430,17 @@ def _drop_superseded_aliases(existing, new_names, internal_by_name,
         # ("3 odds", requested 0) beside the renamed entry
         # (16 Dec 2026 slip-merge FAIL).
         if isinstance(entry, dict) and entry.get("category"):
+            if entry["category"] == "singles_basket":
+                # Each basket single is its own code and entry.
+                # Category alone collapses all ten into one
+                # identity and the alias drop deletes nine.
+                idx = entry.get("singles_index")
+                if not idx:
+                    tail = str(key or "").replace(
+                        " ", "_").rsplit("_", 1)[-1]
+                    idx = int(tail) if tail.isdigit() else None
+                if idx:
+                    return "singles_basket_%02d" % int(idx)
             return entry["category"]
         return _canonical_slip_key(key, internal_by_name)
 
@@ -465,7 +487,49 @@ _FALLBACK_DISPLAY_TO_INTERNAL = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
+    "Single Pick": "single_pick", "Double Pick": "steady_2",
+    "Top 3 by Slip Score": "top_3_slip_score",
+    "Top 5 by Slip Score": "top_5_slip_score",
+    "Top 8 by Slip Score (step-up only)": "top_8_slip_score",
+    # D1/D4 19 Dec 2026 names; old names stay as parse aliases.
+    "Top 3 by Slip Score (provisional)": "top_3_slip_score",
+    "Short 5 by Slip Score (provisional)": "top_5_slip_score",
+    "Top 8 by Slip Score (provisional, step-up only)":
+        "top_8_slip_score",
+    "Non-Under Three": "non_under_three",
+    "Singles Basket (separate codes)": "singles_basket",
+    "Verified Three": "verified_three", "EV +6": "ev_plus_six",
 }
+
+
+def _require_contract():
+    if _contract_mod is None:
+        raise RuntimeError(
+            "slip_contract module absent, booking refused; sync "
+            "modules first")
+    return _contract_mod
+
+
+def booking_manifest_for_log(log, date=None, booker=None):
+    """Hashed per-slip booking manifest (Q17), shared builder
+    with book_slips_api.py: same shape, Singles Basket entries
+    one leg each with distinct codes (a combined basket entry
+    is refused, never split), p_category always set. Hash catches
+    edits that left the old hash in place; not tamper proof."""
+    return _require_contract().booking_manifest_for_log(
+        log, date=date, booker=booker,
+        display_to_category=_FALLBACK_DISPLAY_TO_INTERNAL)
+
+
+def _reprice_reason(category, leg, bound_odds):
+    """Q17 live reprice judgement via slip_contract.reprice_slip.
+    Contract absent fails closed."""
+    if _contract_mod is None:
+        return "gate_unavailable"
+    out = _contract_mod.reprice_slip(
+        category, [leg],
+        {str((leg or {}).get("eventId")): bound_odds})
+    return out["dropped"][0]["reason"] if out["dropped"] else None
 
 
 def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
@@ -922,7 +986,7 @@ def bind_live(x, event_cache):
             ko = datetime.fromisoformat(
                 str(x["kickoff_wat"]).replace("Z", "+00:00"))
             if ko.tzinfo is None:
-                ko = ko.replace(tzinfo=timezone.utc)
+                ko = ko.replace(tzinfo=timezone(timedelta(hours=1)))
             if (ko - datetime.now(timezone.utc)).total_seconds() \
                     < KICKOFF_BUFFER_MIN * 60:
                 return None, "kickoff_too_close"
@@ -955,6 +1019,10 @@ def bind_live(x, event_cache):
                     "_market": str(m.get("name")),
                     "_outcome": str(o.get("desc")),
                     "_analysed_odds": x["odds"],
+                    "_confidence": x.get("confidence"),
+                    "_drift_flag": (_parity_mod.drift_flag(
+                        x, float(o.get("odds")))
+                        if _parity_mod is not None else None),
                     "_kickoff_wat": x.get("kickoff_wat"),
                 }, None
     return None, "BOOK_AS_NOT_OFFERED"
@@ -970,7 +1038,7 @@ def kickoff_recheck(sel, now=None):
     except Exception:
         return False
     if ko.tzinfo is None:
-        ko = ko.replace(tzinfo=timezone.utc)
+        ko = ko.replace(tzinfo=timezone(timedelta(hours=1)))
     now = now or datetime.now(timezone.utc)
     return (ko - now).total_seconds() >= KICKOFF_BUFFER_MIN * 60
 
@@ -1056,6 +1124,10 @@ def main():
         print("WARNING: --fallback: running the LEGACY booker "
               "book_main_slips.py as the booker (D-77 gate) — the "
               "pipeline booker is book_slips_api.py.")
+    if args.book and _contract_mod is None:
+        print("REFUSED: slip_contract module absent, booking "
+              "manifest cannot be hashed; sync modules first")
+        return 2
     RUN = args.run_dir
     # The run date comes from the run folder name, never a hardcoded
     # value (merge_main.py does the same). All outputs/journal/log
@@ -1178,7 +1250,9 @@ def main():
     # This check runs in BOTH --dry-run and --book, before any E3 call.
     print("slips.json verification (rebuild vs verified board):")
     slips_ok, slips_lines = verify_against_slips(
-        cats, slips_doc, display, never_rebook)
+        cats, slips_doc, display, never_rebook,
+        singles_name=_singles[0] if _singles else None,
+        singles_legs=top10)
     for line in slips_lines:
         print(line)
     if not slips_ok:
@@ -1315,6 +1389,16 @@ def main():
         atomic_write_json(JOURNAL, journal)
 
     def book_slip(name, legs):
+        if name == "singles_basket":
+            # Separate 1-leg codes, never one combined code.
+            for i, x in enumerate(legs, 1):
+                book_slip("singles_basket_%02d" % i, [x])
+            return
+        if name.startswith("singles_basket_") and len(legs) > 1:
+            raise ValueError(
+                "Singles Basket entry %s carries %d legs; each "
+                "basket code is exactly one leg, refusing to "
+                "book a combined code" % (name, len(legs)))
         if len(legs) > MAX_LEGS_PER_SLIP:
             nparts = (len(legs) + MAX_LEGS_PER_SLIP - 1) // MAX_LEGS_PER_SLIP
             for pi in range(nparts):
@@ -1371,7 +1455,7 @@ def main():
                                   "error": "skipped: already journaled"}
             print(f"{name}: SKIPPED (already journaled {j['code']})")
             return
-        sels, unmatched = [], []
+        sels, unmatched, kept_legs = [], [], []
         for x in legs:
             # NE25: resolve by leg identity (eventId + market triple),
             # not eventId alone — a fixture in three_odds (Over 1.5
@@ -1385,13 +1469,15 @@ def main():
                 # no backfill, so the slip ships short. A missing
                 # leg_parity module fails closed: the leg drops
                 # with the reason recorded, never books unfenced.
-                if _parity_mod is None:
-                    _fence = "bind_error:leg_parity_missing"
+                if _parity_mod is None or _contract_mod is None:
+                    _fence = "gate_unavailable"
                     _drift = _an = None
                     _bo = sel.get("odds")
                 else:
-                    _cat = _parity_mod.normalize_category(name)
-                    _fence = _parity_mod.bound_admission_reason(
+                    _cat = _parity_mod.normalize_category(
+                        "singles_basket" if name.startswith(
+                            "singles_basket_") else name)
+                    _fence = _reprice_reason(
                         _cat, x, float(sel["odds"]))
                     _drift, _an, _bo = _parity_mod.bind_drift(
                         x, float(sel["odds"]))
@@ -1431,6 +1517,7 @@ def main():
                     "not_offered_first_reason": None})
             else:
                 sels.append(sel)
+                kept_legs.append(x)
         if not sels:
             # F-245: a slip whose every leg vanished at booking is a
             # faithful drop, not a booking failure: the legs are recorded
@@ -1479,6 +1566,8 @@ def main():
                     "kickoff_buffer_min": KICKOFF_BUFFER_MIN,
                     "match_status": None,
                     "not_offered_first_reason": None})
+        kept_legs = [x for x, s in zip(kept_legs, sels)
+                     if s in kept]
         sels = kept
         if not sels:
             log["slips"][name] = {"code": None, "requested": len(legs),
@@ -1488,6 +1577,42 @@ def main():
                                   "unmatched": unmatched, "error": None,
                                   "note": "kickoff buffer at mint — no code"}
             return
+        # Q12 hard assertion on the exact mint composition:
+        # shorten to contract-clean legs, record drops, assert.
+        _cat = ("singles_basket" if name.startswith(
+            "singles_basket_") else name)
+        _clean, _exclusions = _require_contract() \
+            .enforce_slip_contract(_cat, kept_legs, pool=[])
+        if _exclusions:
+            _clean_ids = {id(l) for l in _clean}
+            for _x, _s in zip(kept_legs, sels):
+                if id(_x) not in _clean_ids:
+                    unmatched.append({
+                        "eventId": _x.get("eventId"),
+                        "match": f"{_x.get('home')} v "
+                                 f"{_x.get('away')}",
+                        "market": _x.get("market"),
+                        "outcome": _x.get("outcome"),
+                        "reason": "slip_contract:%s" % next(
+                            (e["reason"] for e in _exclusions
+                             if str(e.get("eventId"))
+                             == str(_x.get("eventId"))),
+                            "excluded"),
+                        "stage": "mint"})
+            sels = [_s for _x, _s in zip(kept_legs, sels)
+                    if id(_x) in _clean_ids]
+            kept_legs = _clean
+            if not sels:
+                log["slips"][name] = {
+                    "code": None, "requested": len(legs),
+                    "booked": 0, "totalOdds": None,
+                    "display_name": _display_name_for(name, None),
+                    "booked_legs": [], "unmatched": unmatched,
+                    "error": None,
+                    "note": "slip contract excluded every leg; "
+                            "no code, never padded"}
+                return
+        _require_contract().assert_slip_contract(_cat, kept_legs)
         try:
             code_info, resp = create_code(sels)
         except Exception as e:
@@ -1522,8 +1647,16 @@ def main():
         # are skipped correctly too.
         jkey = display.get(name, name)
         journal_code(jkey, code_info, len(sels), total, disp_name)
+        _cat = ("singles_basket" if name.startswith(
+            "singles_basket_") else name)
+        _idx = _require_contract()._singles_index_of(name) \
+            if _cat == "singles_basket" else None
         log["slips"][name] = {
             "code": code_info["code"], "loadUrl": code_info["loadUrl"],
+            "category": _cat,
+            "slip_id": _require_contract().stable_slip_id(
+                _cat, _idx),
+            "p_category": _require_contract().P_CATEGORY.get(_cat),
             "requested": len(legs), "booked": len(sels),
             "ticket_legs": code_info["ticket_legs"],
             "totalOdds": total,
@@ -1543,6 +1676,8 @@ def main():
                              "bound_specifier": s["specifier"],
                              "bound_outcome_id": s["outcomeId"],
                              "analysed_odds": s["_analysed_odds"],
+                             "confidence": s.get("_confidence"),
+                             "drift_flag": s.get("_drift_flag"),
                              "reprice": None}
                             for s in sels],
             "unmatched": unmatched, "error": None}
@@ -1663,17 +1798,44 @@ def main():
     merged_log, booking_path, had_booking = merge_booking_log(
         log, DATE, OUT_DIR, RUN, never_rebook,
         internal_by_name=internal_by_name)
+    # Manifest failure must never strand a completed booking:
+    # booking and codes writes still land, failure recorded in
+    # both and the run exits loud. Contract presence was checked
+    # before any booking call above.
+    _manifest_error = None
+    try:
+        _manifest = booking_manifest_for_log(
+            merged_log, date=DATE, booker="book_main_slips.py")
+        if not _require_contract().verify_manifest(_manifest):
+            raise RuntimeError(
+                "booking manifest hash does not verify")
+    except Exception as _exc:  # noqa: BLE001 - recorded below
+        _manifest = None
+        _manifest_error = "%s: %s" % (type(_exc).__name__, _exc)
+        print("FATAL: booking manifest failed (%s); codes "
+              "still written, manifest missing" % _manifest_error)
+    merged_log["booking_manifest"] = _manifest
+    if _manifest_error:
+        merged_log["booking_manifest_error"] = _manifest_error
     atomic_write_json(booking_path, merged_log)
     # codes.json in display-name map form (what build_report.py reads).
     codes, codes_path, had_codes = merge_codes_doc(
         log, order, display, early_codes, singles_label, top10,
         DATE, OUT_DIR, RUN, never_rebook)
+    codes["booking_manifest"] = _manifest
+    if _manifest_error:
+        codes["booking_manifest_error"] = _manifest_error
     atomic_write_json(codes_path, codes)
     print(f"wrote {os.path.basename(booking_path)} "
           f"({'merged with existing Overnight entry' if had_booking else 'fresh'}) "
           f"and codes.json "
           f"({'merged with existing file' if had_codes else 'fresh'}): "
           f"{sorted(merged_log['slips'])}")
+    if _manifest_error:
+        print("FATAL: booking completed and codes.json written, "
+              "but the booking manifest failed: %s"
+              % _manifest_error)
+        return 1
     return 0
 
 

@@ -70,11 +70,21 @@ def leg(**kw):
          # Clean-slip lb_ev fields (15 Dec 2026): every
          # non-Lottery slip excludes negative/missing lb_ev, so a
          # bookable synthetic leg carries them.
-         "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
+         "c_hat": 88.0, "confidence": 88.0, "lb_ev": 0.05,
          # De-vigged implied near confidence: coherent leg
          # (Option A coherence quarantine, 17 Dec 2026).
-         "implied_prob": 84.0}
+         "implied_prob": 80.0, "odds_age_hours": 1.0}
     x.update(kw)
+    # Gate-clean under the armed release gate (19 Dec 2026):
+    # consistent edge and a fresh audit stamp on the exact leg.
+    x.setdefault("value_edge",
+                 round(x["confidence"] - 100.0 / x["odds"], 2))
+    x.setdefault("goal_verifier", {"evidence_audit": {
+        "verdict": "SUPPORTED",
+        "audited_market": x["market"],
+        "audited_specifier": x["specifier"],
+        "audited_outcome": x["outcome"],
+        "audited_odds": x["odds"]}})
     return x
 
 
@@ -141,6 +151,11 @@ class BookSlipsApiCase(unittest.TestCase):
     def _write_slips(self, slips):
         with open(os.path.join(self.run_dir, "slips.json"), "w") as f:
             json.dump({"slips": slips}, f)
+        # Release gate wiring (19 Dec 2026): booking refuses
+        # without a passed gate record beside slips.json.
+        with open(os.path.join(self.run_dir, "release_gate.json"),
+                  "w") as f:
+            json.dump({"passed": True}, f)
 
     def _book(self):
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir, "--book"]
@@ -158,7 +173,8 @@ class BookSlipsApiCase(unittest.TestCase):
             leg(),
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}])
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}])
         booking = self._book()
         entry = booking["slips"]["Test slip"]
         self.assertIsNone(entry["error"])
@@ -218,7 +234,8 @@ class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
             leg(),
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}])
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}])
         prev_legs = [dict(self._early_leg("sr:match:1", 1.50),
                           bound_market="Over/Under",
                           bound_market_id="18",
@@ -253,7 +270,8 @@ class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
         self._write_slips([{"name": "Overnight", "legs": [
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}])
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}])
         self._write("early_codes.json",
                     {"slips": [{"category": "Overnight", "code": "KHEXJ6",
                                 "loadUrl": "https://x/KHEXJ6", "legs": 3,
@@ -283,7 +301,8 @@ class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
         self._write_slips([{"name": "Overnight", "legs": [
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}])
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}])
         self._write("early_codes.json",
                     {"slips": [{"category": "Overnight", "code": "KHEXJ6",
                                 "loadUrl": "https://x/KHEXJ6", "legs": 1,
@@ -332,7 +351,8 @@ class BookSlipsApiE3FailureCase(BookSlipsApiCase):
             leg(),
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}]
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}]
 
     def _assert_faithful_drop(self, entry):
         self.assertEqual(self.post_calls["n"], 1)
@@ -460,7 +480,8 @@ class BookSlipsApiRepriceCase(BookSlipsApiCase):
         sel, reason, audit = BSA.bind_leg(
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00),
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0),
             {}, listing,
             self._ctx({"sr:match:2": {"Home": 2.20}}))
         self.assertIsNone(sel)
@@ -489,7 +510,8 @@ class BookSlipsApiRepriceCase(BookSlipsApiCase):
         sel, reason, audit = BSA.bind_leg(
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00),
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0),
             {}, listing)
         self.assertIsNotNone(sel)
         self.assertIsNone(reason)
@@ -525,7 +547,8 @@ class BookSlipsApiRepriceCase(BookSlipsApiCase):
             leg(),
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}])
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}])
         booking = self._book()
         entry = booking["slips"]["Test slip"]
         self.assertEqual(entry["booked"], 1)
@@ -572,7 +595,8 @@ class BookSlipsApiE3Case(BookSlipsApiCase):
             leg(),
             leg(eventId="sr:match:2", home="Other FC", away="Third FC",
                 market="1X2", market_id="1", specifier="", outcome="Home",
-                odds=2.00)]}])
+                odds=2.00, confidence=70.0, c_hat=70.0,
+                implied_prob=62.0)]}])
 
     def _assert_faithful_drop(self, entry, error_substr):
         self.assertIsNone(entry["code"])

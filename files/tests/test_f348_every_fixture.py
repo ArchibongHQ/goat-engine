@@ -42,9 +42,12 @@ class F348(unittest.TestCase):
    [lab,clean],[],{},{},None,{})
   self.assertIsNone(reasons.get("gate_labelled_board_only"))
   self.assertEqual(ranked,[])
-  # clean fixture fell through to the next gate (no event packet),
-  # proving only the labelled one was stopped by the label check
-  self.assertEqual(reasons.get("no_event_packet"),2)
+  # 19 Dec 2026 residual wiring fix: labels still rank, but a
+  # gate-set slip_eligible false wins in Tier 1 too (it reads
+  # verdicts directly, bypassing ranked_eligible). The clean
+  # fixture fell through to the next gate (no event packet).
+  self.assertEqual(reasons.get("gate_false_slip_ineligible"),1)
+  self.assertEqual(reasons.get("no_event_packet"),1)
  def test_tier1_synthetic_leg_carries_label_state(self):
   x=v(slip_eligible=True,gate_labels=[])
   r={"eventId":"sr:match:1","home":"A","away":"B","league":"L",

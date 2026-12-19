@@ -300,6 +300,8 @@ def evidence_verdict_of(leg, verdict=None):
                 labels.append(str(audit["verdict"]))
     if "NOT_SUPPORTED" in labels:
         return "NOT_SUPPORTED"
+    if "UNVERIFIABLE" in labels:
+        return "UNVERIFIABLE"
     return labels[0] if labels else None
 
 
@@ -585,6 +587,32 @@ def _coherence_blocks(leg):
     return coherence_quarantined(leg) or coherence_unproven(leg)
 
 
+def audit_block_reasons(leg):
+    """Audit bars on every slip, Lottery included (19 Dec 2026
+    coordinator ruling): UNVERIFIABLE, NOT_SUPPORTED and a stale
+    audit (judged a different pick) never slip."""
+    reasons = []
+    verdict = evidence_verdict_of(leg)
+    if verdict == "NOT_SUPPORTED":
+        reasons.append("audit_not_supported")
+    elif verdict == "UNVERIFIABLE":
+        reasons.append("audit_unverifiable")
+    leg = leg or {}
+    stale = leg.get("evidence_audit_stale") is True or \
+        leg.get("audit_stale") is True or \
+        "evidence_audit_stale" in (leg.get("gate_labels") or [])
+    if not stale:
+        for block in ("engine_selfcheck", "goal_verifier"):
+            audit = ((leg.get(block) or {}).get("evidence_audit")
+                     or {})
+            if audit.get("evidence_stale") is True or \
+                    audit.get("stale") is True:
+                stale = True
+    if stale:
+        reasons.append("evidence_audit_stale")
+    return reasons
+
+
 def slip_admission_ok(category, leg, odds=None):
     """True when a leg may sit on this slip at this price: the
     clean lb_ev gate, the coherence quarantine on every slip,
@@ -595,7 +623,7 @@ def slip_admission_ok(category, leg, odds=None):
     # B3: NOT_SUPPORTED and thin block every slip at booking too,
     # Lottery included, no exception. The carried Overnight record
     # above is already booked and cannot be unbooked.
-    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
+    if audit_block_reasons(leg):
         return False
     if (leg or {}).get("thin_data"):
         return False
@@ -615,9 +643,7 @@ def admission_reasons(category, leg, odds=None):
     """Named admission failures for reports and drop records."""
     if overnight_record_exempt(category, leg):
         return []
-    reasons = []
-    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
-        reasons.append("audit_not_supported")
+    reasons = list(audit_block_reasons(leg))
     if (leg or {}).get("thin_data"):
         reasons.append("thin_data")
     if _coherence_blocks(leg):
@@ -646,19 +672,39 @@ def bind_drift(leg, bound_odds):
     return abs(bound - analysed) / analysed, analysed, bound
 
 
+def drift_flag(leg, bound_odds):
+    """Flag for a kept leg at the drift fence (D5, Peter approved 19 Dec 2026):
+    exactly 25.0 percent passes flagged; favourable drift above
+    25 percent (bound price longer than analysed) is kept flagged
+    when the category band passes. Adverse drift above 25 percent
+    drops, so it carries no kept-leg flag."""
+    drift, analysed, bound = bind_drift(leg, bound_odds)
+    if drift is None:
+        return None
+    if abs(drift - BIND_DRIFT_MAX) <= 1e-9:
+        return "bind_drift_25pct"
+    if drift > BIND_DRIFT_MAX and bound > analysed:
+        return "favourable_bind_drift"
+    return None
+
+
 def drift_admission_ok(category, leg, bound_odds):
-    """Bind drift fence: drift over 25 percent either way drops
-    unless the edge re-evaluated at the bound price passes the
-    slip gate (lb_ev repriced at the bound price on a copy, so
-    the caller's leg is never mutated by the check). Drift at
-    or under 25 percent stands on the admission already made."""
-    drift, _analysed, bound = bind_drift(leg, bound_odds)
+    """Bind drift fence (D5, Peter approved 19 Dec 2026): drift
+    at or under 25 percent passes, exactly 25.0 flagged. Adverse
+    drift above 25 percent (bound price shorter) drops, even when
+    the bound price would pass the category band. Favourable drift
+    above 25 percent (bound price longer) is kept flagged only
+    when the category band passes at the bound price. No
+    substitute outside the gates either way."""
+    drift, analysed, bound = bind_drift(leg, bound_odds)
     if drift is None:
         # Missing analysed or bound price: drift is unjudgeable,
         # so admission fails closed instead of booking blind.
         return False
     if drift <= BIND_DRIFT_MAX + 1e-9:
         return True
+    if bound < analysed:
+        return False
     probe = dict(leg or {})
     ensure_lb_fields(probe, odds=bound)
     return slip_admission_ok(category, probe, odds=bound)
@@ -674,6 +720,9 @@ def bound_admission_reason(category, leg, bound_odds):
     bound price on a copy; the caller's leg is not mutated."""
     if overnight_record_exempt(category, leg):
         return None
+    audit_reasons = audit_block_reasons(leg)
+    if audit_reasons:
+        return audit_reasons[0]
     if _coherence_blocks(leg):
         return "coherence_quarantine"
     if not drift_admission_ok(category, leg, bound_odds):

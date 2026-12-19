@@ -138,6 +138,7 @@ tier1_stakes.label_board output, or the board is labelled here from
 ``stakes_parsed_path`` + ``stakes_as_of`` (+ ``team_mapping``). With
 neither, the stakes gates fail open and the notes say so.
 """
+import hashlib
 import json
 import copy
 import math
@@ -211,6 +212,14 @@ try:
     import direction_caps as _direction  # Slice 6: direction caps
 except Exception:  # noqa: BLE001 -- caps must never crash slips
     _direction = None
+try:
+    import slip_contract as _contract  # Q11/Q12/Q17, P1-P8
+except Exception:  # noqa: BLE001 - final pass records unavailable
+    _contract = None
+# Slice A merged second in the D, A, B, C sequence, so the
+# published-score ranking module is mandatory: absence is a
+# broken run folder and fails loud, never a silent unranked pool.
+import one_engine  # Slice A: published score ranking
 
 # Doctrine category context: rankers do not receive the category, so
 # build_slips sets this before each category build (lottery exempt
@@ -307,7 +316,7 @@ VALID_POOL_SOURCES = ("selected", "totals_best_line",
                       "tier1_calibrated_pool")
 VALID_RANK_KEYS = ("combined_score", "edge", "edge_winsorized",
                    "calibrated_p", "story_conviction", "confidence",
-                   "ev")
+                   "ev", "slip_score")
 # Audit section 5 (18 Dec 2026): generic per-category leg filters,
 # named in build.filters. Unknown keys fail config validation, so a
 # typo can never silently widen a pool. See _leg_filters_ok.
@@ -1055,6 +1064,28 @@ STORY_WEAK_DATA_TIER = 50.0
 STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
 
 
+def _gate_false(v):
+    """True when an earlier gate marked this leg slip-ineligible.
+
+    False wins over every pool, refill and alternative route:
+    ranked_eligible drops such a leg, so totals, Tier 1, family,
+    extension and refill pools reading verdicts directly must drop
+    it too. A false this builder stamped itself (basis
+    "slip_builder", the contract-ineligible stamp) is not an
+    earlier gate's verdict and does not count here, or a leg could
+    never become eligible again on a rebuild and the deliberately
+    broader totals/Tier 1 sourcing would collapse to the selected
+    pool. Top-level and nested one_engine marks both count."""
+    if not isinstance(v, dict):
+        return False
+    nested = v.get("one_engine") if isinstance(
+        v.get("one_engine"), dict) else {}
+    if nested.get("slip_eligible_basis") == "slip_builder":
+        return False
+    return (v.get("slip_eligible") is False
+            or nested.get("slip_eligible") is False)
+
+
 def audit_verdict(v):
     """Evidence-audit verdict judging the shipped leg. A SWAP leg is
     judged on its target audit, never the original pick.
@@ -1156,6 +1187,10 @@ def slip_admission(leg, cfg, category, verdict=None):
     the verdict. category None means clean-slip rules."""
     v = verdict if isinstance(verdict, dict) else leg
     reasons = []
+    if _gate_false(v) or _gate_false(leg):
+        # Gate-set false wins on every category, Lottery included:
+        # no pool, refill or alternative route re-admits the leg.
+        reasons.append("gate_false_slip_ineligible")
     # Judge the leg itself too: a family alternative can carry its
     # own NOT_SUPPORTED label against a SUPPORTED fixture verdict.
     if audit_verdict(v) == "NOT_SUPPORTED" or \
@@ -1458,7 +1493,19 @@ def _rank_edge(legs):
                                         x["kickoff_wat"]))
 
 
-RANKERS = {"combined_score": _rank_combined, "edge": _rank_edge}
+def _rank_slip_score(legs):
+    """Rank by Slip Score v1.0 (40P 25E 15D 10F 10S, weights
+    provisional pending Peter approval). Ranking only inside
+    eligibility: ineligible or missing-input legs score null
+    and never rank, so they cannot fill a Slip Score slip.
+    The one formula lives in slip_contract.compute_slip_score."""
+    if _contract is None:
+        return []
+    return _contract.rank_by_slip_score(list(legs or []))
+
+
+RANKERS = {"combined_score": _rank_combined, "edge": _rank_edge,
+           "slip_score": _rank_slip_score}
 
 
 def _rank_edge_winsorized(legs):
@@ -2331,6 +2378,31 @@ def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
     return eligible, ineligible
 
 
+def _ranked_eligible(eligible, ineligible):
+    """Stamp the gate decision and rank inside eligibility.
+
+    eligible_legs is the gate decision here, so stamp it where
+    one_engine.rank_slip_eligible reads it. A leg an earlier
+    gate already marked slip_eligible False keeps that mark and
+    drops out of the ranked pool: false wins, ranking never
+    re-admits it. Returns (ranked, gate_false_dropped) so the
+    drop count is recorded, never silent. Ranking orders the
+    pool input and tie order only; category rankers still order
+    inside each category."""
+    dropped = 0
+    for v in eligible:
+        if _gate_false(v):
+            # An earlier gate said false: false wins. A false
+            # this builder stamped on an earlier rebuild does
+            # not, or a leg could never become eligible again.
+            dropped += 1
+        else:
+            one_engine.set_slip_eligible(v, True, basis="slip_builder")
+    for v, _reason in ineligible:
+        one_engine.set_slip_eligible(v, False, basis="slip_builder")
+    return one_engine.rank_slip_eligible(eligible), dropped
+
+
 def compute_pools(eligible, cfg):
     """The four 20,000-odds pools, ranked among eligible legs only.
 
@@ -2338,7 +2410,9 @@ def compute_pools(eligible, cfg):
     Returns {pool_name: [legs]} in config pools order.
     """
     pool_defs = ((cfg.get("global") or {}).get("pools") or {})
-    main_pool = [v for v in eligible if not v.get("early_pass_done")]
+    main_pool = [v for v in eligible
+                 if not v.get("early_pass_done")
+                 and not _gate_false(v)]
     pools = {}
     for name, spec in pool_defs.items():
         if not isinstance(spec, dict):
@@ -2657,7 +2731,8 @@ def _filtered_pool(cat, eligible, cfg):
     # passed a pre-built list instead of eligible_legs() output). No
     # cut-family pool is built (none exists after corners-in — Corners
     # 10 stays, D-f).
-    pool = [v for v in pool if whitelist_check(v, cfg)[0]]
+    pool = [v for v in pool if not _gate_false(v)
+            and whitelist_check(v, cfg)[0]]
     if not corners_flag_on():
         pool = [v for v in pool if not is_corners_leg(v)]
     if build.get("family"):
@@ -2897,13 +2972,15 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                     "corners_flag_off": True}
     build = cat.get("build") or {}
     eligible_ids = {v["eventId"] for v in eligible
-                    if not v.get("early_pass_done")
+                    if not _gate_false(v)
+                    and not v.get("early_pass_done")
                     and not is_nonsenior_leg(v)
                     and not (build.get("exclude_thin_data")
                              and v.get("thin_data"))}
     by_id = {}
     for v in (verdicts if verdicts is not None else eligible):
-        if isinstance(v, dict) and v.get("eventId") in eligible_ids:
+        if isinstance(v, dict) and not _gate_false(v) \
+                and v.get("eventId") in eligible_ids:
             by_id[v["eventId"]] = v
     candidates, n_best, n_final = [], 0, 0
     for eid, v in by_id.items():
@@ -3191,6 +3268,8 @@ def _extension_candidates(verdicts, legs, cfg):
         if not isinstance(v, dict) or v.get("eventId") in taken:
             continue
         if v.get("verdict") != "SELECTION" or v.get("early_pass_done"):
+            continue
+        if _gate_false(v):
             continue
         if is_nonsenior_leg(v):
             continue
@@ -3533,6 +3612,12 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
             continue
         if v.get("verdict") != "SELECTION":
             reasons["not_selection"] = reasons.get("not_selection", 0) + 1
+            continue
+        if _gate_false(v):
+            # Reads verdicts directly, bypassing ranked_eligible:
+            # a gate-set false still wins here.
+            reasons["gate_false_slip_ineligible"] = reasons.get(
+                "gate_false_slip_ineligible", 0) + 1
             continue
         if v.get("early_pass_done"):
             reasons["early_pass"] = reasons.get("early_pass", 0) + 1
@@ -4097,6 +4182,13 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
             why = "gate_labelled_board_only"
             reasons[why] = reasons.get(why, 0) + 1
             continue
+        if _gate_false(v):
+            # Labels rank, but a gate-set slip_eligible false wins:
+            # Tier 1 reads verdicts directly, bypassing
+            # ranked_eligible, and must not re-admit the leg.
+            reasons["gate_false_slip_ineligible"] = reasons.get(
+                "gate_false_slip_ineligible", 0) + 1
+            continue
         nv, was_list = _tier1_normalize_verdict(v)
         verdict_by_id[eid] = nv
         ev = inventory.get(eid)
@@ -4373,6 +4465,8 @@ def _apply_direction_caps(name, legs, alternatives, preserve_count,
     try:
         before = list(legs)
         exempt = _direction.THEMED_FAMILY_EXEMPT.get(name, set())
+        alternatives = [a for a in alternatives or []
+                        if not _gate_false(a)]
         legs, record = _direction.apply_direction_caps(
             legs, alternatives, preserve_count=preserve_count,
             exempt_families=exempt)
@@ -5044,7 +5138,13 @@ def apply_exact_duplicate_dedup(built):
     Generic-vs-generic dedup (the D-21 defect) is unchanged.
     """
     family_products = {"match_result_10", "halves_10",
-                       "corners_10", "xg_10", "defensible_10"}  # C-plus F-342 treatment
+                       "corners_10", "xg_10", "defensible_10",
+                       # P1-P7 accuracy family: nested by design,
+                       # each shape books under its own category
+                       # with the identity noted (19 Dec 2026).
+                       "single_pick", "top_3_slip_score",
+                       "top_5_slip_score", "top_8_slip_score",
+                       "non_under_three", "singles_basket"}
     seen = {}
     dups = []
     for name, info in built.items():
@@ -5111,10 +5211,12 @@ def _early_overnight_legs(verdicts=None):
                 # under the standing early code; never re-booked.
                 no_bet_ids = {v.get("eventId") for v in verdicts or []
                               if isinstance(v, dict)
-                              and v.get("verdict") == "NO_BET"}
+                              and (v.get("verdict") == "NO_BET"
+                                   or _gate_false(v))}
                 carried = []
                 for leg in legs:
-                    if leg.get("eventId") in no_bet_ids:
+                    if leg.get("eventId") in no_bet_ids \
+                            or _gate_false(leg):
                         continue
                     leg = dict(leg)
                     leg["early_pass_done"] = True
@@ -5454,7 +5556,8 @@ def apply_halves_guard(built, eligible, cfg=None):
          # D-17: guard replacements obey senior routing too; the
          # unfiltered pool swapped non-senior legs onto generic
          # slips (7 Dec replay: U21 leg on hundred_odds).
-         if not _is_halves_leg(v) and not is_nonsenior_leg(v)
+         if not _gate_false(v)
+         and not _is_halves_leg(v) and not is_nonsenior_leg(v)
          and not v.get("early_pass_done")
          and slip_admission(v, cfg, None)[0]],
         key=lambda v: (penalty_pts(v),
@@ -5614,16 +5717,28 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 # Overlap cap priority (17 Dec 2026): smallest slips keep their
 # legs first, big band slips absorb the removals and ship short.
-OVERLAP_PRIORITY = ("three_odds", "banker_treble", "verified_three", "steady_2",
-                    "value_picks", "steady_5", "goal_rush",
-                    "corners_10", "halves_10", "clean_sheet",
-                    "bold_10", "bold_20", "plus_line_away_five",
-                    "ev_plus_six", "long_50", "long_100", "xg_10",
-                    "nonsenior")
+# One ruling with config build_order and overlap note (PR #829
+# review): existing trials keep legs first. The short family sits
+# after Banker Treble, Verified Three and Double Pick (steady_2),
+# smallest first inside the family.
+OVERLAP_PRIORITY = ("three_odds", "banker_treble",
+                    "verified_three", "steady_2", "single_pick",
+                    "top_3_slip_score", "non_under_three",
+                    "value_picks", "steady_5",
+                    "top_5_slip_score", "goal_rush",
+                    "top_8_slip_score", "corners_10", "halves_10",
+                    "clean_sheet", "bold_10", "bold_20",
+                    "plus_line_away_five", "ev_plus_six", "long_50",
+                    "long_100", "xg_10", "nonsenior")
 # Audit section 5: the three new slips sit after the existing
 # small and Bold slips in overlap priority, so adding them cannot
 # strip an existing slip; the Long bands absorb removals last.
-OVERLAP_EXEMPT = frozenset({"lottery_ticket", "overnight"})
+OVERLAP_EXEMPT = frozenset({
+    "lottery_ticket", "overnight",
+    # Singles Basket is a labelled set of separate codes, not
+    # one slip, so the overlap cap cannot judge it. The other
+    # short slips sit in OVERLAP_PRIORITY above.
+    "singles_basket"})
 
 
 def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
@@ -5643,7 +5758,8 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
     by_id = {str(v.get("eventId")): v for v in verdicts or []
              if isinstance(v, dict)}
-    order = [n for n in OVERLAP_PRIORITY if n in built]
+    priority = spec.get("priority") or OVERLAP_PRIORITY
+    order = [n for n in priority if n in built]
     order += [n for n in built
               if n not in order and n not in OVERLAP_EXEMPT]
     counts = {}
@@ -5700,6 +5816,9 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if len(kept) >= max_legs:
                     break
                 if str(cand.get("eventId") or "") in on_ids:
+                    continue
+                if _gate_false(cand) or _gate_false(
+                        by_id.get(str(cand.get("eventId") or ""))):
                     continue
                 if counts.get(key(cand), 0) >= cap:
                     continue
@@ -5772,6 +5891,176 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         else:
             info["legs"] = kept
     return removals
+
+def apply_slip_contract(built, cfg=None, eligible=None,
+                        verdicts=None, regen_time=None):
+    """Q11/Q12 final pass on every built slip.
+
+    Hard assertions shorten a slip and log exclusions with
+    replacement quality; nothing pads. Every slip then stamps
+    joint hit probability, 1-in-N, implied probability and EV
+    plus its label class, and the printed line joins the notes.
+    The carried Overnight record is already booked, so its legs
+    are stamped and labelled, never dropped here."""
+    if _contract is None:
+        # Fail closed, same as the bookers: a sync miss must
+        # withhold the board, never publish uncontracted slips.
+        raise RuntimeError(
+            "slip_contract module absent, Q11/Q12 final pass "
+            "cannot run; sync modules first, board withheld")
+    # The contract short family builds on the live path too: its
+    # exclusions and per-single entries stamp the built slips.
+    short_built = {}
+    if verdicts and any(name in (built or {})
+                        for name in _contract.SHORT_SLIP_NAMES):
+        short_built = _contract.build_short_slips(
+            verdicts, booking_time=_parse_time(regen_time), cfg=cfg)
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+    booking_time = _parse_time(regen_time)
+    for name, info in (built or {}).items():
+        legs = list(info.get("legs") or [])
+        cat = cats.get(name) or info.get("category") or {}
+        build = cat.get("build") or {}
+        requested = build.get("n") or len(legs)
+        carried = name == "overnight" and any(
+            l.get("early_pass_done") for l in legs)
+        exclusions = []
+        if legs and not carried:
+            kept, exclusions = _contract.enforce_slip_contract(
+                name, legs, pool=eligible or [],
+                requested=requested, booking_time=booking_time)
+            if len(kept) != len(legs):
+                info["legs"] = kept
+                legs = kept
+                info["combined_odds"] = (
+                    combined_odds(kept) if kept else None)
+                disp, renamed, rnote = achieved_display_name(
+                    name, info["combined_odds"], cfg,
+                    n_legs=len(kept))
+                info["display_name"] = disp
+                info["renamed"] = renamed
+                notes = info.setdefault("notes", [])
+                notes.append(
+                    "slip contract (Q12): %d leg(s) excluded, "
+                    "slip ships short, never padded: %s"
+                    % (len(exclusions), "; ".join(
+                        "%s (%s)" % (e["match"], e["reason"])
+                        for e in exclusions)))
+                if rnote:
+                    notes.append(rnote)
+                if not info.get("shortfall"):
+                    info["shortfall"] = (
+                        "shortfall: ships %d/%d legs after slip "
+                        "contract exclusions; see exclusions"
+                        % (len(kept), requested))
+                if not kept and not info.get("empty_reason"):
+                    info["empty_reason"] = (
+                        "slip contract excluded every leg; ships "
+                        "empty, never padded")
+        if legs and not carried and name != "singles_basket":
+            kept, cap_dropped = _contract.apply_combined_odds_cap(
+                name, legs, cfg)
+            if cap_dropped:
+                exclusions = exclusions + cap_dropped
+                info["legs"] = kept
+                legs = kept
+                info["combined_odds"] = (
+                    combined_odds(kept) if kept else None)
+                disp, renamed, rnote = achieved_display_name(
+                    name, info["combined_odds"], cfg,
+                    n_legs=len(kept))
+                info["display_name"] = disp
+                info["renamed"] = renamed
+                info.setdefault("notes", []).append(
+                    "combined-odds cap 1000 (D12): dropped %d "
+                    "lowest-ranked leg(s)" % len(cap_dropped))
+                if rnote:
+                    info["notes"].append(rnote)
+        info["exclusions"] = exclusions
+        if name in short_built:
+            info["contract_short_slip"] = {
+                "requested_legs":
+                    short_built[name]["requested_legs"],
+                "display_name": short_built[name]["display_name"],
+                "exclusions": short_built[name]["exclusions"]}
+        if legs and not carried:
+            # Hard assertion on the shipped composition. Short
+            # slips already renamed above; requested is judged
+            # in build_short_slips and the rename pass. The
+            # basket asserts per single: its combined legs list
+            # is only the booker expansion source, and the
+            # contract refuses a combined basket slip.
+            if name == "singles_basket":
+                for _leg in legs:
+                    _contract.assert_slip_contract(
+                        name, [_leg], booking_time=booking_time,
+                        display_name=info.get("display_name"),
+                        cfg=cfg)
+            else:
+                _contract.assert_slip_contract(
+                    name, legs, booking_time=booking_time,
+                    display_name=info.get("display_name"), cfg=cfg)
+        metrics = _contract.slip_metrics(legs)
+        info["label_class"] = _contract.label_class(name, legs, cfg)
+        if name == "singles_basket":
+            # No combined metrics, odds or joint rate upstream:
+            # the basket is separate 1-leg codes, and a joint
+            # figure over ten legs must never be quoted. The
+            # legs list stays only as the expansion source for
+            # the bookers, beside the per-single entries.
+            metrics = None
+            info["combined_odds"] = None
+            kept_ids = {str(l.get("eventId")) for l in legs}
+            singles = [one for one in
+                       (short_built.get(name) or {}).get("singles")
+                       or []
+                       if str(one["legs"][0].get("eventId"))
+                       in kept_ids]
+            if len(singles) != len(legs):
+                singles = []
+                for leg in legs:
+                    m = _contract.slip_metrics([leg])
+                    singles.append({
+                        "legs": [leg], "metrics": m,
+                        "metrics_line": _contract.metrics_line(
+                            name, [leg], m, cfg),
+                        "label_class": "clean"})
+            info["singles"] = singles
+        info["slip_metrics"] = metrics
+        if name == "singles_basket":
+            line = ("Singles Basket: %d separate 1-leg code(s); "
+                    "each code prints its own joint hit "
+                    "probability and 1-in-N; scored as wins "
+                    "out of %d; trial slip, 14 scored days, kill "
+                    "below -7 units, not approved permanent"
+                    % (len(singles), len(singles)))
+        else:
+            line = _contract.metrics_line(name, legs, metrics, cfg)
+        info["metrics_line"] = line
+        if line not in (info.get("notes") or []):
+            info.setdefault("notes", []).append(line)
+        rates = dict(info.get("joint_rates") or {})
+        if metrics is None:
+            rates.update({
+                "joint_hit_probability": None, "one_in_n": None,
+                "implied_probability": None, "ev": None,
+                "label_class": info["label_class"]})
+        else:
+            rates.update({
+                "joint_hit_probability":
+                    metrics["joint_hit_probability"],
+                "one_in_n": metrics["one_in_n"],
+                "implied_probability":
+                    metrics["implied_probability"],
+                "ev": metrics["ev"],
+                "label_class": info["label_class"]})
+        info["joint_rates"] = rates
+        if cat.get("step_up_only"):
+            info["step_up_only"] = True
+            info["default"] = False
+    return built
+
+
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
@@ -5920,7 +6209,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
-    pools = compute_pools(eligible, cfg)
+    # Slice A ranking inside eligibility (19 Dec 2026 wiring).
+    # Counts and coverage denominators stay on the original
+    # eligible list; every pool, refill and alternative input
+    # below reads ranked_eligible so a gate-false leg cannot
+    # re-enter through a backfill path.
+    ranked_eligible, _gate_false_dropped = _ranked_eligible(
+        eligible, ineligible)
+    pools = compute_pools(ranked_eligible, cfg)
     # D-23 coverage, over the legs that can actually enter a slip:
     # how many eligible legs carry a conviction. The odds slips
     # report this (see below); a silent fallback is not allowed.
@@ -6037,7 +6333,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _build.get("kind") in ("top_n", "accumulate") and not \
                     _build.get("pool_source"):
                 try:
-                    _pool = _filtered_pool(_cat, eligible, cfg)
+                    _pool = _filtered_pool(_cat, ranked_eligible, cfg)
                 except Exception:  # noqa: BLE001 -- cap never crashes
                     _pool = []
                 _alts = sorted(
@@ -6087,7 +6383,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     "top_n", "accumulate") and not _build.get(
                     "pool_source"):
                 try:
-                    _pool = _filtered_pool(_cat, eligible, cfg)
+                    _pool = _filtered_pool(_cat, ranked_eligible, cfg)
                 except Exception:  # noqa: BLE001 -- cap never crashes
                     _pool = []
             _alts = sorted(
@@ -6246,7 +6542,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                      "re-booked."])
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
-                cat, eligible, cfg, verdicts=verdicts)
+                cat, ranked_eligible, cfg, verdicts=verdicts)
             _record(name, legs, qualified, shortfall, notes)
         elif kind == "accumulate":
             if cat["build"].get("pool_source") == "totals_best_line":
@@ -6288,7 +6584,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
-                    cat, eligible, cfg, verdicts=verdicts)
+                    cat, ranked_eligible, cfg, verdicts=verdicts)
                 _record(name, legs, qualified, shortfall, notes)
         elif kind == "pool_union":
             legs, qualified, shortfall, notes = _build_pool_union(
@@ -6358,7 +6654,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # every downstream consumer (slips.json, the booker, the report)
     # sees the same board; later duplicates are emptied with the
     # recorded reason, so no duplicate code can be minted.
-    apply_halves_guard(out, eligible, cfg)
+    apply_halves_guard(out, ranked_eligible, cfg)
     # Doctrine final cap pass: the halves guard can swap a handicap
     # leg back onto a capped slip (14 Dec replay: defensible_10
     # 3/10 -> 4/10). Re-apply the cap after it, with alternatives
@@ -6379,7 +6675,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _cat = cats[_name]
             _build = _cat.get("build") or {}
             _alts = sorted(
-                (v for v in eligible
+                (v for v in ranked_eligible
                  if _leg_filters_ok(v, _build.get("filters"))
                  and not _doctrine.is_handicap(v)
                  and not _is_halves_leg(v)
@@ -6424,7 +6720,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _build.get("kind") in ("top_n", "accumulate") \
                     and not _build.get("pool_source"):
                 try:
-                    _pool = _filtered_pool(_cat, eligible, cfg)
+                    _pool = _filtered_pool(_cat, ranked_eligible, cfg)
                 except Exception:  # noqa: BLE001 -- cap never crashes
                     _pool = []
             _alts = sorted(
@@ -6479,7 +6775,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
                 "raw-edge quarantine / halves guard (F-333)")
-    apply_overlap_cap(out, cfg, eligible=eligible,
+    apply_overlap_cap(out, cfg, eligible=ranked_eligible,
                       verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
     # Restamp after overlap refill/dedup so speculative labels and
@@ -6517,6 +6813,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     _GOAL_RUSH_WITHOUT[0] = None
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
+    ensure_unique_display_names(out)
+    apply_slip_contract(out, cfg, eligible=ranked_eligible,
+                        verdicts=verdicts, regen_time=regen_time)
     ensure_unique_display_names(out)
     return out
 
@@ -6569,6 +6868,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
+    ranked_eligible, gate_false_dropped = _ranked_eligible(
+        eligible, ineligible)
     by_reason = {}
     for _v, reason in ineligible:
         by_reason[reason] = by_reason.get(reason, 0) + 1
@@ -6588,10 +6889,16 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         if flags:
             flagged_slips[name] = list(flags)
     return {
+        # D3 (19 Dec 2026): config hash printed with the board
+        # record, so the recorded orders are checkable.
+        "config_hash": hashlib.sha256(json.dumps(
+            cfg, sort_keys=True, separators=(",", ":"),
+            default=str).encode("utf-8")).hexdigest(),
         "slips": slips,
-        "pools": pool_lists(eligible, cfg),
+        "pools": pool_lists(ranked_eligible, cfg),
         "eligibility": {
             "eligible": len(eligible),
+            "gate_false_dropped": gate_false_dropped,
             "ineligible": len(ineligible),
             "by_reason": dict(sorted(by_reason.items(),
                                      key=lambda kv: -kv[1])),
@@ -6606,6 +6913,9 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "swap_fallback": swap_fallback,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
+        # P8 presentation: not slip-eligible, with reasons.
+        "no_bet_list": _contract.no_bet_list(
+            verdicts, booking_time=_parse_time(regen_time)),
     }
 
 
@@ -6738,7 +7048,7 @@ def slips_document(built, display=None):
     for name, info in built.items():
         legs = [leg_object(v) for v in info["legs"]]
         hit = None
-        if legs:
+        if legs and name != "singles_basket":
             hit = 1.0
             for v in legs:
                 hit *= float(v.get("confidence") or 0) / 100.0
@@ -6752,7 +7062,8 @@ def slips_document(built, display=None):
                                if info.get("shortfall") else []))
                  if s]),
             "legs": legs,
-            "combined_odds": info.get("combined_odds"),
+            "combined_odds": (None if name == "singles_basket"
+                              else info.get("combined_odds")),
             "hit_rate": hit,
             "empty_reason": info.get("empty_reason"),
             "pool_counts": info.get("pool_counts"),
@@ -6764,6 +7075,16 @@ def slips_document(built, display=None):
             "overlap": info.get("overlap"),
             "concentration": info.get("concentration"),
             "speculative": bool(info.get("speculative")),
+            "slip_metrics": info.get("slip_metrics"),
+            "metrics_line": info.get("metrics_line"),
+            "label_class": info.get("label_class"),
+            "exclusions": info.get("exclusions") or [],
+            "step_up_only": bool(info.get("step_up_only")),
+            "singles": [
+                {"legs": [leg_object(s["legs"][0])],
+                 "metrics": s.get("metrics"),
+                 "metrics_line": s.get("metrics_line")}
+                for s in info.get("singles") or []],
         })
     return {"build_flags": build_flags(),
             "ranking_flags": ranking_flags(), "slips": slips,
