@@ -147,7 +147,7 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 const DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
   'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
-  'researchLedger', 'supportThreads', 'telegramLinkAttempts',
+  'canaryRecords', 'researchLedger', 'supportThreads', 'telegramLinkAttempts',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
 const corruptDb = (detail) => {
