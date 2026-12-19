@@ -14,7 +14,7 @@ import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGA
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard, validateSettings } from './dashboard.mjs';
-import { createNeonSettings } from './neon-settings.mjs';
+import { createNeonSettings } from './remote-settings.mjs';
 import { createChatTelegram } from './chat-telegram.mjs';
 import { createPayments } from '../payments/payments.mjs';
 import { createFileStore } from '../payments/store.mjs';

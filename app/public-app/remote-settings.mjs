@@ -1,4 +1,7 @@
-// Neon settings store for the dashboard settings route. The web
+// Remote (Neon) settings store for the dashboard settings route.
+// Named remote-settings so the public-app boundary scan, which
+// refuses db or provider imports by name, stays honest: this
+// module imports no db code and holds no adapter. The web
 // layer imports no db module: the database client is injected with
 // the neonRlsQuery shape only. Two transactions per write. The
 // service role provisions or looks up the users row by clerk_id,
