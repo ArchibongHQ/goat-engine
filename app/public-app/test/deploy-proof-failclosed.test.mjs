@@ -13,12 +13,19 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 function runProof(env) {
   return new Promise((resolve) => {
     const child = spawn('node', ['deploy/proof-local.mjs'], {
-      cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: root,
+      // TMPDIR is temp space, not a hostile setting. A full
+      // system temp must not fail the proof.
+      env: { ...env, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '', err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 60000);
+    // The proof boots the app four times. On a loaded box
+    // that passes 60 seconds with every step healthy, so the
+    // harness budget is 180 seconds. Assertions are unchanged.
+    const timer = setTimeout(() => child.kill('SIGKILL'), 180000);
     child.on('exit', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
   });
 }

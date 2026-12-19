@@ -90,7 +90,18 @@ test('local database persists users and entitlements to file, passwords hashed',
 });
 
 test('health reports local beta database counts', async () => {
-  const h = await (await fetch(base + '/health')).json();
+  // Self-contained: register its own user instead of counting
+  // on an earlier test in this file, so the count assertion
+  // holds in any run order. A fresh connection avoids a stale
+  // keep-alive socket resetting under load.
+  const reg = await post('/api/auth/register', {
+    email: `health-${Date.now()}@example.com`, password: 'password123',
+    ageDeclared18: true, legalVersion: '2026-12-draft',
+  });
+  assert.equal(reg.status, 201);
+  const h = await (await fetch(base + '/health', {
+    headers: { connection: 'close' },
+  })).json();
   assert.equal(h.mode, 'local-beta'); assert.equal(h.money, false);
   assert.ok(h.counts.users >= 1);
 });
