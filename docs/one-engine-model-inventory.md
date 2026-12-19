@@ -50,21 +50,47 @@ Both arms are built and logged on every leg through
 `fit_blend_weight` fits the model weight by Brier score on scored
 rows at 300 rows or more. Below that the prior stands and the
 result is flagged unfitted. No fitted claim is made on thin data.
+Owner and schedule: the calibration scoring owner wires the call
+at the C merge into the weekly calibration run that follows morning
+scoring, first run once 300 or more scored rows carry both blend
+arms. Until that caller lands the fitter is built and tested only,
+the logged 35/65 arm is scored by nobody, and any live weight
+change stays a proposal for Peter, never an automatic switch.
 
 ## One published score
 
 Formula `published-score-v1`, 0 to 100: chance 40, headline EV 25
 capped, story strength 20, coverage 10, odds freshness 5.
-Components print beside the score. It ranks inside slip
-eligibility only through `rank_slip_eligible`. It never selects a
-market and never admits a gate-failed leg to a slip.
+Components print beside the score. It never selects a market and
+never admits a gate-failed leg to a slip.
+
+Ranking is built but not live yet. `rank_slip_eligible` ranks by
+the score inside slip eligibility only, and no live slip code calls
+it on this branch. Eligibility itself is gate truth: the stamp
+records unknown (null, state unknown_until_gates) or known
+ineligible, never a default true, and the later board and pricing
+gates set the real value. Exact C merge step: in
+`files/slip_builder.py` `build_slips`, after the board gate and
+pricing fences have set `slip_eligible` on the gated board records
+and before pool ordering, order the eligible pool through
+`rank_slip_eligible` with the existing order as tie-break, admit
+only records whose gate eligibility is true (unknown and false
+stay out), and add a slip builder test proving a high-score
+gate-failed record cannot enter. Until that step lands, nothing in
+the live slip path ranks by the published score.
 
 ## Model inputs, layers and coverage
 
 Free data only. Missing is recorded as missing in the coverage
 vector on every one-engine record, with present flags, a missing
-list, a tier of full, partial or thin, and odds age in hours for
-card use. Aggregate coverage counts must be read from the same
+list, a tier of full, partial, thin or missing, and odds age in
+hours for card use. Missing means no feature packet was available
+at stamp time, for example an early record merged from an older
+folder; it is labelled missing, never thin, and scores a neutral
+coverage midpoint rather than the measured-low thin value. Line
+distance from central is recorded only for full-match goal-total
+lines; Asian Handicap, corners and other lines record not
+applicable instead of a number against expected total goals. Aggregate coverage counts must be read from the same
 feature table the cards read, never a second count.
 
 | Input | Source in packet | Layer | Weight or gate | When missing |
@@ -98,8 +124,8 @@ this doc does not invent a percentage no run produced.
   selector. It is not assumed to be the HP PC file of the same
   name in the DeepSeek plan. Its Dixon-Coles grid is cross-checked
   against the story selector grid in tests.
-- Oracle copy routes tried 19 Dec 2026: the HP file server at
-  100.94.79.0 port 8000 did not connect. The GitHub route
+- Oracle copy routes tried 19 Dec 2026: the HP file server did
+  not connect. The GitHub route
   ArchibongHQ/ORACLE-Agent answered, HEAD 40ddf8a, ahead of the
   184ce80d the port cites. A shallow clone was taken to scratch
   for reference only. Nothing was copied into this branch, so no
