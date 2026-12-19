@@ -57,6 +57,26 @@ ROOT_SURFACES = (
 )
 
 
+def _surface_hash(path, rel):
+    """Hash a root surface, ignoring saved-job binding lines.
+
+    Live cron copies carry the scheduler binding
+    (originating_chat_context_json) for the chat that owns the job;
+    the repo copy carries its own. That line is deployment state,
+    not prose drift, and syncing it byte-identical would retarget
+    deliveries. Everything else must match exactly.
+    """
+    if rel.startswith("crons/") and rel.endswith(".md"):
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for line in fh:
+                if b"originating_chat_context_json:" in line:
+                    continue
+                h.update(line)
+        return h.hexdigest()
+    return _hash(path)
+
+
 def root_surface_drift(live_root, repo_root):
     """Repo root surfaces missing or differing in the live root."""
     out = []
@@ -66,7 +86,7 @@ def root_surface_drift(live_root, repo_root):
             live_path = os.path.join(live_root, rel)
             if not os.path.exists(live_path):
                 out.append(rel + " (missing live)")
-            elif _hash(full) != _hash(live_path):
+            elif _surface_hash(full, rel) != _surface_hash(live_path, rel):
                 out.append(rel + " (differs)")
     return out
 
