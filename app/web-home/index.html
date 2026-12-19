@@ -1742,6 +1742,14 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 .reel-d-fill.filled i{height:112%}
 .reel-d-fill b{position:relative;z-index:1;mix-blend-mode:difference}
 body.site-motion-paused .reel-d-fill i{transition:none}
+/* Reel residuals: fixed Pause pill never covers hero note or page end. */
+html{scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+@media(max-width:600px){
+ .hero{padding-bottom:calc(112px + env(safe-area-inset-bottom,0px))}
+ .hero-note{max-width:min(520px,calc(100vw - 184px))}
+ .motion-pause-btn{max-width:calc(100vw - 24px)}
+}
 @media(max-width:600px){#stackBlock.reel-exploded .stack-layer{grid-template-columns:80px 12px minmax(0,1fr)}.stack-block.is-scroll .stack-runway{height:200vh}}
 </style>
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}, {"@type": "WebSite", "name": "GOAT AI", "description": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes.", "inLanguage": "en-NG"}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can GOAT AI guarantee a win?", "acceptedAnswer": {"@type": "Answer", "text": "No. No pick is a guaranteed win. GOAT AI shows win probability, confidence and value, labels weak signals, and refuses picks the data does not support. Only stake what you can afford to lose. 18+ only. Bet responsibly."}}, {"@type": "Question", "name": "What is GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "GOAT AI is a football analysis and ticket-building service to help Nigerian football punters build checked slips with a story-directed engine that explains every pick, labels weak signals, and returns ready-to-load bookmaker codes."}}, {"@type": "Question", "name": "Why we built this", "acceptedAnswer": {"@type": "Answer", "text": "Bookies had the data. Bettors often had rushed picks and no time to check form, injuries, odds and risk. GOAT AI shows the reasoning and flags weak legs before any stake. It cannot promise a win. 18+ only."}}, {"@type": "Question", "name": "What does Free Trial include?", "acceptedAnswer": {"@type": "Answer", "text": "The next day strongest ranked 3.0 odds pick by email and Telegram, with the reasoning shown. One day only. No queries, chat or support."}}, {"@type": "Question", "name": "What are the plans, quotas and response times?", "acceptedAnswer": {"@type": "Answer", "text": "Pricing shows every price and published quota. Instant acknowledgement for all tiers: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours. Chat is instant, delayed 10 seconds and delayed 60 seconds in that order. Free Trial has neither."}}, {"@type": "Question", "name": "Which bookies are supported?", "acceptedAnswer": {"@type": "Answer", "text": "SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only. Betway conversion is refused and no Betway link is offered. 0 live routes are proven."}}, {"@type": "Question", "name": "How does conversion work?", "acceptedAnswer": {"@type": "Answer", "text": "Conversion is being built and tested locally first. SportyBet is the source and the 6 named targets run in local shape only, so no live conversion code is minted yet. When a route is proven live, substitutions must be equivalent and flagged, and a leg with no equivalent drops and is named."}}, {"@type": "Question", "name": "Can GOAT AI analyse games for me?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, on paid plans. It uses sourced stats, form and injuries, reads the match story and can book picks by league, market or odds shape. It never adds a leg the data did not approve."}}, {"@type": "Question", "name": "What is our gate for slip builders?", "acceptedAnswer": {"@type": "Answer", "text": "The engine first picks the market that fits each fixture from the combined data. The slip builder is a filler, not a second engine: it fills each slip up to its name, such as 1000 odds, 40 legs or a theme like corners, from the day's ranked picks, with goal-rich leagues first. A clean slip can take legs down to a lower-bound expected value of -21.8% (our cautious estimate of value after allowing for uncertainty), ranked in order. Legs below that floor go on the Lottery ticket only, labelled as such, and only inside the Lottery sanity fence: odds 1.10 to 2.50, confidence at least 50%, a story-aligned pick, and a lower-bound expected value no worse than -35%. If a slip cannot be filled above its floor, it ships short. It is never padded with legs below the floor. Two more checks guard every slip: if the live price at booking has moved more than 25% from the analysed price, the leg drops and is replaced unless its value still passes at the live price; and a pick whose confidence disagrees with the market's de-vigged implied chance by more than 25 points is quarantined and never books that day."}}, {"@type": "Question", "name": "What does importing mean?", "acceptedAnswer": {"@type": "Answer", "text": "Send a ticket screenshot, paste the text, or paste an X post link. GOAT AI extracts the games and markets, flags weak legs, and returns a ready-to-load code."}}, {"@type": "Question", "name": "Where do I use GOAT AI?", "acceptedAnswer": {"@type": "Answer", "text": "One account in the web app and Telegram, with one plan and one history. WhatsApp carries board delivery for subscribers."}}, {"@type": "Question", "name": "How do I pay?", "acceptedAnswer": {"@type": "Answer", "text": "Pay in Naira or stablecoins in the web app. JJC is local payment rails only. Access starts after payment is confirmed."}}, {"@type": "Question", "name": "Can I get a refund?", "acceptedAnswer": {"@type": "Answer", "text": "Payments are final. Start with Free Trial or JJC. If payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "How to Cancel", "acceptedAnswer": {"@type": "Answer", "text": "Chat with support to cancel. There is no self-serve cancel button. Open support chat from your account and ask support to cancel your plan. Support confirms the cancellation in chat. Payments are final and no refunds are paid. If a payment succeeds but access does not start, support will fix it or credit your account."}}, {"@type": "Question", "name": "Which sports are supported?", "acceptedAnswer": {"@type": "Answer", "text": "Football only. Every fixture, market, example and report is football."}}]}]}</script>
@@ -2582,26 +2590,6 @@ function setWay(i){
 wayEls.forEach(function(el,i){
  el.querySelector('.way-head').addEventListener('click',function(){setWay(i)});
 });
-
-var VOICES=[
-["The reasoning under every pick is the whole point. Probability, confidence, value, all labelled before I stake anything.","Adaeze O.","@adaezeplays","Lagos","Ọbọñg Owo (Pro)","#4ade80"],
-["Sent a screenshot of a slip a friend shared. GOAT AI read the games, flagged the weak legs, and sent back a clean code.","Tunde B.","@tundebooks","Ibadan","JJC","#93b39c"],
-["Converted my code to my bookie in seconds. The leg with no equivalent was dropped and named, not quietly swapped.","Chiamaka N.","@chiamakapicks","Enugu","Ọbọñg Owo (Pro)","#8fd8dc"],
-["Short honest slips beat long padded ones. When the data is thin, the slip stays short and says why.","Funmi A.","@funmi_abuja","Abuja","Òdógwú (Premium)","#ffd98a"],
-["Split my long ticket into balanced parts, then trimmed the riskiest legs to my target odds. No leg repeated.","Emeka I.","@emekaslip","Port Harcourt","Ọbọñg Owo (Pro)","#4ade80"],
-["Code Hub shows the newest codes first, with the bookmaker on every card. I load the fresh one, not a stale screenshot.","Halima S.","@halima_kd","Kaduna","JJC","#93b39c"],
-["The weekly Challenge turned the daily report into a habit. My own picks, scored in the open, leaderboard and all.","Segun O.","@segunodds","Lagos","Òdógwú (Premium)","#8fd8dc"],
-["Started on the Free Trial pick, moved to JJC for matchdays, now Pro for the full report. The tiers fit how I actually play.","Ibrahim M.","@ibrahimkano","Kano","Ọbọñg Owo (Pro)","#ffd98a"]];
-function voiceCard(v){
- var fig=el('figure','voice');fig.style.setProperty('--vc',v[5]);
- var av=el('span','voice-av',v[1][0]);av.setAttribute('aria-hidden','true');
- var cap=el('figcaption');
- cap.append(el('b',null,v[1]),el('span',null,v[2]+' \u00b7 '+v[3]),
-  el('span','voice-tier',v[4]),el('span','voice-tier','Example testimonial'));
- fig.append(av,el('blockquote',null,'\u201c'+v[0]+'\u201d'),cap);
- return fig;
-}
-var voicesTrack=document.getElementById('voicesTrack');if(voicesTrack){VOICES.forEach(function(v){voicesTrack.appendChild(voiceCard(v))});var voicesDup=el('span','voices-dup');voicesDup.setAttribute('aria-hidden','true');VOICES.forEach(function(v){voicesDup.appendChild(voiceCard(v))});voicesTrack.appendChild(voicesDup);}
 
 /* Phone screen states, cycling inside the stationary frame. */
 var STATES=['● Pick','● Odds','● Slip','● Won ✓'],stateAt=0,statePill=document.getElementById('statePill'),
@@ -4341,8 +4329,7 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
 })();
 </script>
 <script>
-/* Dynamic enhancement: statement marquee, testimonial carousel
-   control, card tilt, orb parallax. */
+/* Dynamic enhancement: statement marquee, card tilt, orb parallax. */
 (function(){
  var header=document.querySelector('header');
  if(header){
@@ -4357,21 +4344,8 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   band.appendChild(track);
   header.parentNode.insertBefore(band,header.nextSibling);
  }
- var voices=document.getElementById('voicesRow');
- if(voices){
-  var controls=document.createElement('div');controls.className='voices-controls';
-  var toggle=document.createElement('button');toggle.type='button';
-  toggle.textContent='Pause testimonials';toggle.setAttribute('aria-pressed','false');
-  toggle.addEventListener('click',function(){
-   var held=voices.classList.toggle('held');
-   toggle.textContent=held?'Play testimonials':'Pause testimonials';
-   toggle.setAttribute('aria-pressed',held?'true':'false');
-  });
-  controls.appendChild(toggle);
-  voices.parentNode.insertBefore(controls,voices.nextSibling);
- }
  if(window.matchMedia('(pointer:fine)').matches){
-  document.querySelectorAll('.book,.voice').forEach(function(el){
+  document.querySelectorAll('.book').forEach(function(el){
    el.addEventListener('pointermove',function(e){
     var r=el.getBoundingClientRect();
     var x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5;
@@ -4475,11 +4449,6 @@ var ch=document.getElementById('challenge-rewards');
 if(ch){var dc=document.createElement('canvas');dc.id='reelDither';dc.setAttribute('aria-hidden','true');ch.appendChild(dc);
 new IntersectionObserver(function(es,o){if(!es[0].isIntersecting)return;o.disconnect();dc.width=ch.clientWidth;dc.height=ch.clientHeight;var c=dc.getContext('2d');c.fillStyle='#2E96FF';var start=performance.now();
 (function anim(t){var k=reduced||paused()?1:Math.min(1,((t||start)-start)/900);c.clearRect(0,0,dc.width,dc.height);for(var gy=0;gy<dc.height;gy+=11)for(var gx=0;gx<dc.width;gx+=11){var dx=gx-dc.width/2,dy=(gy-dc.height/2)*2.2,rr=Math.hypot(dx,dy),lim=k*Math.max(dc.width,dc.height);if(rr<lim&&((gx+gy)/11)%3===0){c.globalAlpha=.8*(1-k)+.1;var aa=Math.atan2(dy,dx);c.fillRect(gx,gy,3+Math.cos(aa)*7*k,3+Math.sin(aa)*3*k)}}if(k<1)requestAnimationFrame(anim)})(start)}).observe(ch);}
-/* Velocity tilt testimonials only */
-var voices=document.getElementById('voicesRow'),lastY=scrollY,vel=0;
-if(voices&&!reduced)addEventListener('scroll',function(){vel=Math.max(-3,Math.min(3,(scrollY-lastY)*.04));lastY=scrollY;if(paused())vel=0;
-voices.querySelectorAll('.voice').forEach(function(el){el.style.transform='rotate('+vel+'deg)'});clearTimeout(voices._vt);voices._vt=setTimeout(function(){voices.querySelectorAll('.voice').forEach(function(el){el.style.transform=''})},160)},{passive:true});
-
 /* Exploded view: slip layers pull apart, then assemble. */
 var stack=document.getElementById('stackBlock');
 if(stack){var exBtn=document.createElement('button');exBtn.type='button';exBtn.className='reel-explode-btn';exBtn.textContent='Explode the slip';exBtn.setAttribute('aria-pressed','false');exBtn.setAttribute('aria-controls','stackBlock');
