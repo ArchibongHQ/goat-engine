@@ -311,7 +311,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert clean["legs"] == []
 
 
-    def test_signed_booking_manifest_hash_verifies_and_tamper_fails(self):
+    def test_booking_manifest_hash_verifies_and_tamper_fails(self):
         legs = pool(3)
         manifest = sc.booking_manifest(
             date="2026-12-19", booker="fixture",
@@ -323,8 +323,11 @@ class TestDs19SlipContract(unittest.TestCase):
                                  "analysed_odds": 2.0,
                                  "bound_odds": 1.2}]}],
             generated_at="2026-12-19T06:00:00+00:00")
-        assert manifest["signature"]
-        assert manifest["signature_algorithm"] == "sha256"
+        # Edit leaving the old hash in place fails; a deliberate
+        # edit can recompute, so this is not tamper proof.
+        assert manifest["manifest_hash"]
+        assert manifest["hash_algorithm"] == "sha256"
+        assert "signature" not in manifest
         assert sc.verify_manifest(manifest) is True
         tampered = copy.deepcopy(manifest)
         tampered["slips"][0]["code"] = "ZZZ999"

@@ -86,7 +86,7 @@ class TestBookingManifest(unittest.TestCase):
         self.assertFalse(entry["is_default"])
         self.assertEqual(entry["p_category"], "P5")
 
-    def test_manifest_keyed_by_slip_id_and_signed(self):
+    def test_manifest_keyed_by_slip_id_and_hashed(self):
         log = {"slips": {
             "Top 3 by Slip Score": {
                 "category": "top_3_slip_score", "code": "ABC",
@@ -100,7 +100,8 @@ class TestBookingManifest(unittest.TestCase):
         manifest = BSA.booking_manifest_for_log(
             log, date="2026-12-19", booker="book_slips_api.py")
         self.assertTrue(sc.verify_manifest(manifest))
-        one = manifest["by_slip_id"]["top_3_slip_score"]
+        one = {e["slip_id"]: e for e in manifest["slips"]}[
+            "top_3_slip_score"]
         self.assertEqual(one["p_category"], "P3")
         self.assertEqual(one["legs"][0]["bound_odds"], 1.5)
         self.assertEqual(one["legs"][0]["analysed_odds"], 1.2)

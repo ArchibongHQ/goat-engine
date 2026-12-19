@@ -24,10 +24,21 @@ probability recompute from bound odds. A leg drops outside its
 category band (clean to minus 21.8 percent lower-bound EV, Lottery
 below that inside its fence), past the 25 percent bind drift fence,
 or past the 25 point coherence fence. Analysed versus bound odds
-and drop reasons publish in the signed booking manifest. The
-signature is a SHA-256 hash of the canonical manifest. No secret
-key is used or needed: the hash proves the record was not edited
-after signing, nothing more.
+and drop reasons publish in the booking manifest. The manifest
+carries a SHA-256 hash of its canonical form. No secret key is
+used: the hash catches a copy that was edited or corrupted
+without updating the hash. It does not prove who made the record,
+and a deliberate edit can recompute it. It is not tamper proof.
+
+Conventions pinned 19 Dec 2026. A naive kickoff_wat or booking
+time is WAT (Africa/Lagos, UTC+1, no daylight saving); aware
+times keep their own offset. Confidence, c_hat and raw_prob use
+the leg_parity percent-or-fraction rule: a value above 1 is a
+percent, a value at or below 1 is a fraction. A slip_id is a
+within-day join key only: join on date plus slip_id, never on
+slip_id alone across days. P2 Double Pick reuses steady_2
+(display name only); build_short_slips builds P1 and P3 to P7
+plus the P7 basket, and never a second Double Pick.
 
 P1-P8. Single, double, top-3, top-5, top-8 step-up only, non-Under
 3-leg (Over legs eligible: the ban is Under outcomes, not the
@@ -40,9 +51,11 @@ rather than substitute a non-qualifying leg.
 import copy
 import hashlib
 import hmac
+import importlib.util
 import json
 import math
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
 
 try:
     import leg_parity as _parity
@@ -83,6 +96,94 @@ SINGLES_BASKET = ("singles_basket", "Singles Basket (separate codes)", 10)
 SHORT_SLIP_NAMES = frozenset(
     [s[0] for s in SHORT_SLIP_SPECS] + [SINGLES_BASKET[0]])
 
+# P1 to P7 labels for the checker. P2 is steady_2 renamed, P8 is
+# presentation only and never books.
+P_CATEGORY = {"single_pick": "P1", "steady_2": "P2",
+              "top_3_slip_score": "P3", "top_5_slip_score": "P4",
+              "top_8_slip_score": "P5", "non_under_three": "P6",
+              "singles_basket": "P7"}
+
+WAT = timezone(timedelta(hours=1), "WAT")
+
+
+def stable_slip_id(category, singles_index=None):
+    """Within-day slip id. The same id recurs every day and a
+    basket position can hold a different leg on another run, so
+    history joins must use date plus slip_id (manifest slip_key
+    carries both). A renamed short slip keeps its category id."""
+    if singles_index:
+        return "singles_basket_%02d" % int(singles_index)
+    return str(category or "")
+
+
+def _singles_index_of(name, entry=None):
+    entry = entry or {}
+    idx = entry.get("singles_index")
+    if idx:
+        return int(idx)
+    text = str(name or entry.get("slip_id") or "")
+    tail = text.replace(" ", "_").rsplit("_", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+# Slice D release gates, guarded: the call activates when
+# release_gates is present (sequence D, A, B, C). It refuses
+# slips when the module should be present but is missing: the
+# GOAT_RELEASE_GATES_REQUIRED flag, or gate_modules_manifest.json
+# beside this module listing release_gates.py after the rebase.
+def _load_release_gates():
+    try:
+        spec = importlib.util.find_spec("release_gates")
+    except Exception:  # noqa: BLE001
+        spec = None
+    if spec is None:
+        return None, False
+    try:
+        import release_gates
+        return release_gates, False
+    except Exception:  # noqa: BLE001 - present but broken
+        return None, True
+
+
+_release_gates, _release_gates_broken = _load_release_gates()
+
+
+def _release_gates_is_required():
+    if os.environ.get("GOAT_RELEASE_GATES_REQUIRED", "").lower() \
+            in ("1", "true", "yes", "on"):
+        return True
+    manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "gate_modules_manifest.json")
+    try:
+        with open(manifest, encoding="utf-8") as fh:
+            return "release_gates.py" in fh.read()
+    except OSError:
+        return False
+
+
+_release_gates_required = _release_gates_is_required()
+
+
+def release_gate_reason(category, leg):
+    """Slice D slip_leg_violations for every category, Lottery
+    included, or None. Absent and not required yet: no call.
+    Present but broken, or required but missing: fail closed."""
+    if _release_gates is None:
+        if _release_gates_broken or _release_gates_required:
+            return "release_gates_missing"
+        return None
+    fn = getattr(_release_gates, "slip_leg_violations", None)
+    if fn is None:
+        return "release_gates_missing"
+    try:
+        violations = fn(category, leg, verdict=leg)
+    except TypeError:
+        violations = fn(category, leg, leg)
+    if violations:
+        return "release_gate:%s" % ",".join(
+            str(v) for v in violations)
+    return None
+
 
 class SlipContractError(ValueError):
     """A slip broke a hard contract assertion (Q12)."""
@@ -110,7 +211,8 @@ def _parse_time(value):
         except ValueError:
             return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        # Naive pipeline times are WAT, never UTC (pinned above).
+        dt = dt.replace(tzinfo=WAT)
     return dt
 
 
@@ -124,16 +226,17 @@ def is_under_direction(leg):
     low = outcome.lower()
     if low.startswith("under"):
         return True
-    if "or under" in market:
+    if "or under" in market and not low.startswith("over"):
         return True
     if "both halves under" in market and low == "yes":
         return True
     if "both halves over" in market and low == "no":
         return True
     if _is_gg_no is not None:
-        return bool(_is_gg_no((leg or {}).get("market"),
-                              outcome,
-                              (leg or {}).get("market_family")))
+        return bool(_is_gg_no(
+            (leg or {}).get("market")
+            or (leg or {}).get("bound_market"),
+            outcome, (leg or {}).get("market_family")))
     return ("gg/ng" in market or "both teams" in market) \
         and low == "no"
 
@@ -146,14 +249,25 @@ def leg_probability(leg):
     for key in ("confidence", "c_hat", "raw_prob"):
         pts = _num((leg or {}).get(key))
         if pts is not None and 0.0 < pts <= 100.0:
-            return pts / 100.0
+            # Percent-or-fraction, the leg_parity._pct rule.
+            return pts / 100.0 if pts > 1.0 else pts
     return None
+
+
+def _bound_map(bound_odds):
+    """Bound odds keyed by string eventId at every boundary, so
+    integer and string ids judge the same leg the same way."""
+    if not isinstance(bound_odds, dict):
+        return None
+    return {str(k): v for k, v in bound_odds.items()}
 
 
 def _odds_of(leg, bound_odds=None):
     if bound_odds is not None:
-        if isinstance(bound_odds, dict):
-            bound = _num(bound_odds.get((leg or {}).get("eventId")))
+        bound_map = _bound_map(bound_odds)
+        if bound_map is not None:
+            bound = _num(bound_map.get(
+                str((leg or {}).get("eventId"))))
             if bound is not None:
                 return bound
         else:
@@ -247,6 +361,9 @@ def metrics_line(category, legs, metrics=None, cfg=None):
             % (_fmt_pct(m["joint_hit_probability"]), one_in,
                _fmt_pct(m["implied_probability"]), ev, combined,
                m["n_legs"], label.replace("_", "-")))
+    if str(category or "").endswith("_slip_score"):
+        line += ("; Slip Score v1.0 weights provisional "
+                 "pending owner approval")
     if label == "lottery":
         line += ("; Lottery label: long shot, expect to lose "
                  "this stake, not low-variance, not safe")
@@ -267,6 +384,11 @@ def assert_label_honest(category, legs, display_name=None, cfg=None):
     """No slip is sold as low-variance or safe (Q11, Q12)."""
     display = str(display_name or category or "")
     low = display.lower()
+    # The metrics line itself says "not safe": a negated phrase
+    # is the honesty label, never a sales claim.
+    for negated in ("not low-variance", "not low variance",
+                    "not safe"):
+        low = low.replace(negated, "")
     for phrase in BANNED_LABEL_PHRASES:
         if phrase in low:
             raise SlipContractError(
@@ -310,9 +432,10 @@ def _kickoff_ok(leg, booking_time):
         return True
     kickoff = _parse_time((leg or {}).get("kickoff_wat")
                           or (leg or {}).get("kickoff"))
-    if kickoff is None:
+    start = _parse_time(booking_time)
+    if kickoff is None or start is None:
         return False
-    return (kickoff - booking_time).total_seconds() \
+    return (kickoff - start).total_seconds() \
         > KICKOFF_BUFFER_MIN * 60
 
 
@@ -324,6 +447,9 @@ def leg_contract_reason(category, leg, booking_time=None):
         return "under_direction"
     if booking_time is not None and not _kickoff_ok(leg, booking_time):
         return "kickoff_within_10_min"
+    gate = release_gate_reason(category, leg)
+    if gate:
+        return gate
     gate = _gate_reasons(category, leg)
     if gate:
         return "gate_failed:%s" % ",".join(gate)
@@ -340,10 +466,25 @@ def contract_violations(category, legs, requested=None,
         violations.append(
             "over_50_legs: %d legs exceeds the 50 leg cap"
             % len(legs))
+    if requested and len(legs) < requested:
+        # Short is honest only under a renamed display that says
+        # the achieved count. Under the full label it is a breach.
+        disp = str(display_name or "")
+        renamed = ("(%d legs)" % len(legs)) in disp \
+            or "no qualifying" in disp.lower()
+        if not renamed:
+            violations.append(
+                "short_of_requested: ships %d of %d legs under "
+                "the full label %r; rename to the achieved count"
+                % (len(legs), requested, disp or category))
     seen = set()
     for leg in legs:
         eid = str((leg or {}).get("eventId") or "")
-        if eid and eid in seen:
+        if not eid:
+            violations.append(
+                "missing_event_id: a leg with no fixture id "
+                "cannot prove one leg per fixture")
+        elif eid in seen:
             violations.append("duplicate fixture %s on one slip" % eid)
         seen.add(eid)
         reason = leg_contract_reason(category, leg, booking_time)
@@ -425,6 +566,10 @@ def enforce_slip_contract(category, legs, pool=None, requested=None,
 
     for leg in legs or []:
         eid = str((leg or {}).get("eventId") or "")
+        if not eid:
+            exclusions.append(_exclusion(leg, "missing_event_id",
+                                         replacement()))
+            continue
         if len(kept) >= MAX_LEGS:
             exclusions.append(_exclusion(leg, "over_50_legs",
                                          replacement()))
@@ -476,6 +621,9 @@ def _eligible_pool(category, verdicts, booking_time=None):
                     or "slip_score_null"))
     for leg in ranked:
         eid = str(leg.get("eventId") or "")
+        if not eid:
+            exclusions.append(_exclusion(leg, "missing_event_id"))
+            continue
         if eid in seen:
             exclusions.append(_exclusion(leg, "duplicate_fixture"))
             continue
@@ -489,12 +637,16 @@ def _eligible_pool(category, verdicts, booking_time=None):
 
 
 def build_short_slips(verdicts, booking_time=None, cfg=None):
-    """P1-P7 from the slip-eligible pool. P8 is no_bet_list.
+    """P1 and P3 to P7 from the slip-eligible pool.
 
-    Every slip ships short rather than padded, renames when short,
-    and carries metrics, the printed line and exclusions. The
-    singles basket is ten separate 1-leg entries under "singles",
-    never one 10-leg slip."""
+    P2 Double Pick reuses steady_2 (display name only) and is
+    built by the config builder, never here, so no second Double
+    Pick can appear. P8 is no_bet_list. Every slip ships short
+    rather than padded, renames when short, asserts its contract
+    under its shipped display name, and carries metrics, the
+    printed line and exclusions. The singles basket carries no
+    combined legs list and no combined metrics: ten separate
+    1-leg entries under "singles", never one 10-leg slip."""
     built = {}
     for name, display, n in SHORT_SLIP_SPECS:
         pool, exclusions = _eligible_pool(name, verdicts, booking_time)
@@ -503,15 +655,14 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             name, legs, pool=pool, requested=n,
             booking_time=booking_time)
         disp, note = honest_display_name(name, display, kept, n)
+        assert_slip_contract(name, kept, requested=n,
+                             booking_time=booking_time,
+                             display_name=disp, cfg=cfg)
         metrics = slip_metrics(kept)
         built[name] = {
             "category": name, "display_name": disp,
             "requested_legs": n, "legs": kept,
             "metrics": metrics,
-        "joint_p": metrics.get("joint_hit_probability"),
-        "implied_p": metrics.get("implied_probability"),
-        "ev": metrics.get("ev"),
-        "one_in_n": metrics.get("one_in_n"),
             "joint_p": metrics["joint_hit_probability"],
             "implied_p": metrics["implied_probability"],
             "ev": metrics["ev"],
@@ -527,6 +678,9 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
     pool, exclusions = _eligible_pool(name, verdicts, booking_time)
     singles = []
     for leg in pool[:n]:
+        assert_slip_contract(name, [leg], requested=1,
+                             booking_time=booking_time,
+                             display_name=display, cfg=cfg)
         metrics = slip_metrics([leg])
         singles.append({
             "category": name, "legs": [leg], "metrics": metrics,
@@ -535,9 +689,9 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
     disp, note = honest_display_name(name, display, singles, n)
     built[name] = {
         "category": name, "display_name": disp,
-        "requested_legs": n, "legs": [s["legs"][0] for s in singles],
-        "singles": singles,
-        "metrics": slip_metrics([s["legs"][0] for s in singles]),
+        "requested_legs": n, "legs": [], "singles": singles,
+        "metrics": None, "joint_p": None, "implied_p": None,
+        "ev": None, "one_in_n": None,
         "metrics_line": (
             "Singles Basket: %d separate 1-leg code(s); each code "
             "prints its own joint hit probability and 1-in-N; "
@@ -548,6 +702,43 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
         "step_up_only": False, "default": True,
     }
     return built
+
+
+def expand_singles_basket(slips):
+    """Singles Basket books as separate 1-leg codes, never one
+    combined slip. Reads the combined legs list or the per-single
+    entries, whichever the upstream writer shipped. Each single
+    keeps category singles_basket for gate and target rules, with
+    its own within-day slip id and P7 label."""
+    out = []
+    for slip in slips or []:
+        if not isinstance(slip, dict) or \
+                slip.get("category") != "singles_basket":
+            out.append(slip)
+            continue
+        legs = slip.get("legs") or [
+            s["legs"][0] for s in slip.get("singles") or []
+            if s.get("legs")]
+        if not legs:
+            empty = dict(slip)
+            empty["legs"] = []
+            empty["slip_id"] = stable_slip_id("singles_basket")
+            empty["p_category"] = "P7"
+            out.append(empty)
+            continue
+        for i, leg in enumerate(legs, 1):
+            one = dict(slip)
+            one["name"] = ("Singles Basket (separate codes) "
+                           "%02d" % i)
+            one["display_name"] = one["name"]
+            one["legs"] = [leg]
+            one.pop("singles", None)
+            one["singles_index"] = i
+            one["slip_id"] = stable_slip_id("singles_basket", i)
+            one["p_category"] = "P7"
+            one["is_default"] = True
+            out.append(one)
+    return out
 
 
 def no_bet_list(verdicts, booking_time=None):
@@ -719,40 +910,64 @@ def rank_by_slip_score(legs, category="top_3_slip_score",
 def reprice_slip(category, legs, bound_odds, booking_time=None):
     """Reprice at binding and drop outside the category band.
 
-    bound_odds maps eventId to the live bound price. Kept legs
-    carry analysed_odds, bound_odds and lb_ev repriced at the bound
-    price. Dropped legs publish analysed versus bound odds, drift
-    and the reason. Metrics recompute from bound odds."""
+    bound_odds maps eventId (string or integer keys alike) to the
+    live bound price. Kept legs carry analysed_odds, bound_odds
+    and lb_ev repriced at the bound price. Dropped legs publish
+    analysed versus bound odds, drift and the reason: missing
+    price, Under direction, kickoff buffer, Slice D release gate,
+    duplicate fixture, missing fixture id, over the 50 leg cap,
+    or the bound admission fences (clean floor to minus 21.8
+    percent, Lottery fence below it, 25 percent adverse drift,
+    coherence). Metrics recompute from bound odds."""
     kept, dropped = [], []
+    bound_map_in = _bound_map(bound_odds)
     bound_map = {}
+    seen = set()
     for leg in legs or []:
         eid = (leg or {}).get("eventId")
         analysed = _num((leg or {}).get("odds"))
-        bound = _num((bound_odds or {}).get(eid)) \
-            if isinstance(bound_odds, dict) else _num(bound_odds)
+        if analysed is None:
+            analysed = _num((leg or {}).get("analysed_odds"))
+        bound = _num(bound_map_in.get(str(eid))) \
+            if bound_map_in is not None else _num(bound_odds)
+        if bound is None:
+            bound = _num((leg or {}).get("bound_odds"))
         drift = (abs(bound - analysed) / analysed
                  if analysed and bound else None)
         record = {"eventId": eid,
                   "match": "%s v %s" % ((leg or {}).get("home"),
                                         (leg or {}).get("away")),
-                  "market": (leg or {}).get("market"),
-                  "outcome": (leg or {}).get("outcome"),
+                  "market": (leg or {}).get("market")
+                  or (leg or {}).get("bound_market"),
+                  "outcome": (leg or {}).get("outcome")
+                  or (leg or {}).get("bound_outcome"),
                   "analysed_odds": analysed, "bound_odds": bound,
                   "drift_pct": (round(drift * 100.0, 2)
                                 if drift is not None else None)}
+        exempt = _parity is not None and \
+            _parity.overnight_record_exempt(category, leg)
         reason = None
-        if bound is None or bound <= 1.0:
+        if not str(eid or ""):
+            reason = "missing_event_id"
+        elif str(eid) in seen:
+            reason = "duplicate_fixture"
+        elif len(kept) >= MAX_LEGS:
+            reason = "over_50_legs"
+        elif bound is None or bound <= 1.0:
             reason = "bound_odds_missing"
-        elif is_under_direction(leg):
+        elif not exempt and is_under_direction(leg):
             reason = "under_direction"
-        elif booking_time is not None and \
+        elif booking_time is not None and not exempt and \
                 not _kickoff_ok(leg, booking_time):
             reason = "kickoff_within_10_min"
+        elif not exempt and release_gate_reason(category, leg):
+            reason = release_gate_reason(category, leg)
         elif _parity is None:
             reason = "gate_unavailable"
         else:
             reason = _parity.bound_admission_reason(
                 category, leg, bound)
+        seen.add(str(eid or ""))
         if reason:
             dropped.append(dict(record, reason=reason))
             continue
@@ -762,14 +977,10 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
         probe["drift_flag"] = _parity.drift_flag(leg, bound)
         _parity.ensure_lb_fields(probe, odds=bound)
         kept.append(probe)
-        bound_map[eid] = bound
+        bound_map[str(eid)] = bound
     metrics = slip_metrics(kept, bound_odds=bound_map)
     return {"category": category, "legs": kept, "dropped": dropped,
             "metrics": metrics,
-        "joint_p": metrics.get("joint_hit_probability"),
-        "implied_p": metrics.get("implied_probability"),
-        "ev": metrics.get("ev"),
-        "one_in_n": metrics.get("one_in_n"),
             "joint_p": metrics["joint_hit_probability"],
             "implied_p": metrics["implied_probability"],
             "ev": metrics["ev"],
@@ -779,15 +990,20 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
             "bound_odds": bound_map}
 
 
-def _manifest_slip(entry):
+def _manifest_slip(entry, date=None):
     legs = entry.get("legs") or []
-    bound = entry.get("bound_odds") or {}
+    bound = _bound_map(entry.get("bound_odds")) or {}
     category = entry.get("category")
+    idx = _singles_index_of(entry.get("slip_id"), entry) \
+        if category == "singles_basket" else None
+    slip_id = stable_slip_id(category, idx)
     metrics = entry.get("metrics") or slip_metrics(
         legs, bound_odds=bound or None)
     return {
-        "slip_id": entry.get("slip_id") or category,
-        "p_category": entry.get("p_category"),
+        "slip_id": slip_id,
+        "slip_key": "%s:%s" % (date, slip_id) if date else slip_id,
+        "p_category": entry.get("p_category")
+        or P_CATEGORY.get(category),
         "category": category,
         "display_name": entry.get("display_name"),
         "code": entry.get("code"),
@@ -802,7 +1018,8 @@ def _manifest_slip(entry):
         or metrics_line(category, legs, metrics),
         "legs": [{
             "eventId": leg.get("eventId"),
-            "match": "%s v %s" % (leg.get("home"), leg.get("away")),
+            "match": leg.get("match") or "%s v %s" % (
+                leg.get("home"), leg.get("away")),
             "market": leg.get("market")
             or leg.get("bound_market"),
             "outcome": leg.get("outcome")
@@ -812,14 +1029,12 @@ def _manifest_slip(entry):
             "analysed_odds": _num(leg.get("analysed_odds"))
             if leg.get("analysed_odds") is not None
             else _num(leg.get("odds")),
-            "bound_odds": _num(
-                bound.get(leg.get("eventId"),
-                          bound.get(str(leg.get("eventId")))))
-            if isinstance(bound, dict)
-            and bound.get(str(leg.get("eventId"))) is not None
+            "bound_odds": _num(bound.get(str(leg.get("eventId"))))
+            if bound.get(str(leg.get("eventId"))) is not None
             else _num(leg.get("bound_odds")),
             "confidence": _num(leg.get("confidence")),
             "lb_ev_bound": _num(leg.get("lb_ev")),
+            "drift_flag": leg.get("drift_flag"),
         } for leg in legs],
         "dropped": list(entry.get("dropped") or []),
     }
@@ -832,33 +1047,117 @@ def _canonical(obj):
 
 def booking_manifest(date=None, booker=None, slips=None,
                      generated_at=None, drops=None):
-    """Signed booking manifest (Q17): hash signature, no secrets."""
+    """Booking manifest (Q17): SHA-256 hash record, no secrets.
+
+    The hash catches a copy edited or corrupted without updating
+    the hash. It does not prove who made the record, and a
+    deliberate edit can recompute it. Not tamper proof."""
     manifest = {
-        "manifest_version": 1,
+        "manifest_version": 2,
         "date": date, "booker": booker,
         "generated_at": generated_at,
-        "slips": [_manifest_slip(s) for s in slips or []],
+        "slips": [_manifest_slip(s, date) for s in slips or []],
         "drops": list(drops or []),
         "clean_lb_floor": CLEAN_LB_FLOOR,
         "bind_drift_max": BIND_DRIFT_MAX,
         "coherence_max_pts": COHERENCE_MAX_PTS,
-        "signature_algorithm": "sha256",
+        "hash_algorithm": "sha256",
+        "hash_claim": ("catches edits that left the old hash in "
+                       "place; not tamper proof, no secret key"),
     }
-    manifest["by_slip_id"] = {e["slip_id"]: e
-                              for e in manifest["slips"]}
-    manifest["signature"] = hashlib.sha256(
+    manifest["manifest_hash"] = hashlib.sha256(
         _canonical(manifest).encode("utf-8")).hexdigest()
     return manifest
 
 
 def verify_manifest(manifest):
-    """True when the hash signature matches the manifest body."""
+    """True when the manifest hash matches the manifest body.
+
+    That proves internal consistency only: an edit that left the
+    old hash in place fails, a deliberate edit can recompute."""
     if not isinstance(manifest, dict):
         return False
-    signature = manifest.get("signature")
-    if not signature:
+    manifest_hash = manifest.get("manifest_hash")
+    if not manifest_hash:
         return False
-    body = {k: v for k, v in manifest.items() if k != "signature"}
+    body = {k: v for k, v in manifest.items()
+            if k != "manifest_hash"}
     expect = hashlib.sha256(
         _canonical(body).encode("utf-8")).hexdigest()
-    return hmac.compare_digest(str(signature), expect)
+    return hmac.compare_digest(str(manifest_hash), expect)
+
+
+def manifest_entries_from_log(log, display_to_category=None):
+    """One manifest entry shape from either booker log.
+
+    Category resolves from the entry, the display map, or a
+    singles_basket_NN log key. A combined Singles Basket entry
+    expands to separate 1-leg entries. p_category is always set
+    (None outside P1 to P7) and slip_id is the stable within-day
+    id, so the same slip mints the same entry on both paths."""
+    display_to_category = display_to_category or {}
+    entries = []
+    for name, entry in ((log or {}).get("slips") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        category = entry.get("category") \
+            or display_to_category.get(name)
+        idx = _singles_index_of(name, entry)
+        if category is None and str(name).startswith(
+                "singles_basket"):
+            category = "singles_basket"
+        if category is None:
+            category = name
+        legs = []
+        for leg in entry.get("booked_legs") or []:
+            row = dict(leg)
+            row.setdefault("market", leg.get("bound_market"))
+            row.setdefault("outcome", leg.get("bound_outcome"))
+            row.setdefault("specifier",
+                           leg.get("bound_specifier"))
+            row.setdefault("odds", leg.get("analysed_odds"))
+            legs.append(row)
+        base = {
+            "category": category,
+            "display_name": entry.get("display_name") or name,
+            "code": entry.get("code"),
+            "dropped": entry.get("dropped_legs")
+            or entry.get("unmatched") or []}
+        if category == "singles_basket" and len(legs) > 1:
+            for i, leg in enumerate(legs, 1):
+                entries.append(dict(
+                    base, legs=[leg], singles_index=i,
+                    slip_id=stable_slip_id(category, i),
+                    p_category="P7",
+                    display_name=(
+                        "Singles Basket (separate codes) %02d" % i),
+                    bound_odds={str(leg.get("eventId")):
+                                leg.get("bound_odds")}
+                    if leg.get("bound_odds") else {}))
+            continue
+        if category == "singles_basket" and idx:
+            base["display_name"] = (
+                "Singles Basket (separate codes) %02d" % idx)
+        entries.append(dict(
+            base, legs=legs, singles_index=idx,
+            slip_id=stable_slip_id(category, idx),
+            p_category=P_CATEGORY.get(category),
+            bound_odds={str(l.get("eventId")): l.get("bound_odds")
+                        for l in legs if l.get("bound_odds")}))
+    return entries
+
+
+def booking_manifest_for_log(log, date=None, booker=None,
+                             display_to_category=None):
+    """Hashed per-slip booking manifest from a booker log.
+
+    Shared by both bookers. Verifies its own hash before return;
+    a mismatch raises instead of publishing a broken record."""
+    manifest = booking_manifest(
+        date=date, booker=booker,
+        slips=manifest_entries_from_log(log, display_to_category))
+    if not verify_manifest(manifest):
+        raise SlipContractError(
+            "booking manifest hash does not verify; refusing to "
+            "publish it")
+    return manifest
