@@ -323,6 +323,24 @@ def run_retry_pass(records, queue, free_search_fn,
 
 
 
+def _owed_treatment(fixture, index, top_set):
+    """True when rule 16 owes this fixture the 10-source treatment.
+
+    Same set retry_queue queues: top-ranked, near-gate selections
+    and thin-data selections. One definition for the deepen step
+    and the retry list, so the two cannot drift (line 46).
+    """
+    if index in top_set:
+        return True
+    if not isinstance(fixture, dict) \
+            or fixture.get("verdict") != "SELECTION":
+        return False
+    edge = fixture.get("raw_edge")
+    return bool(fixture.get("thin_data")) or (
+        isinstance(edge, (int, float))
+        and not isinstance(edge, bool) and abs(edge) <= 3)
+
+
 def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
                      limit=DEFAULT_LIMIT, fallback_queue_path=None,
                      free_search_fn=None, keyed_search_fn=None,
@@ -466,11 +484,17 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
     # Deepen owed fixtures now, in this pass, not in a queue nobody
     # consumes: top-ranked fixtures below 10 sources, searched-zero
     # fixtures, and unsearched fixtures when free search exists.
-    # Everyone else got the one search rule 16 owes them.
+    # Near-gate and thin-data selections are owed the same treatment
+    # retry_queue later queues them for (line 46); deepening only
+    # the top set left that debt unclearable (19 Dec 2026: retry
+    # owed on 367, none depth-exhausted). Everyone else got the
+    # one search rule 16 owes them.
     if free_search_fn is not None:
         for i, rec in enumerate(records):
             count = rec.get("previews_found") or 0
-            owed = (i in top_set and count < DEPTH_TARGET) \
+            fixture = fixtures[i] if i < len(fixtures) else {}
+            owed = (count < DEPTH_TARGET
+                    and _owed_treatment(fixture, i, top_set)) \
                 or count == 0
             if owed:
                 _deepen_record(rec, free_search_fn, limit)
@@ -498,8 +522,11 @@ def run_preview_pass(fixtures, search_fn=None, credit_fn=None,
              if not r.get("depth_exhausted")
              and (r["preview_status"] != "searched"
                   or not r.get("previews_found")
-                  or (i in top_set
-                      and (r.get("previews_found") or 0) < DEPTH_TARGET))]
+                  or (_owed_treatment(
+                      fixtures[i] if i < len(fixtures) else {},
+                      i, top_set)
+                      and (r.get("previews_found") or 0)
+                      < DEPTH_TARGET))]
     return {
         "records": records,
         "fallback_queue": queue,
