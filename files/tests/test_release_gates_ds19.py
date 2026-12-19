@@ -274,7 +274,8 @@ class TestCoordinatorRulings(unittest.TestCase):
         self.assertFalse(art["withheld"])
         self.assertEqual(set(art["release_gates"]), {
             "reconciliation", "cutoff", "freshness",
-            "audit_completeness", "threshold_violations"})
+            "audit_completeness", "threshold_violations",
+            "board_content"})
         self.assertEqual(art["cards"][0]["audit_status"],
                          "SUPPORTED")
         self.assertEqual(art["metrics"]["n_graded"], 1)
@@ -283,6 +284,169 @@ class TestCoordinatorRulings(unittest.TestCase):
             rg.structured_artefact(board([], {}), None)
         with self.assertRaises(FileNotFoundError):
             rg.load_config_strict("/nonexistent/gate_config.json")
+
+
+class TestGatesReviewFixes(unittest.TestCase):
+    def cfg(self):
+        return json.loads(json.dumps(rg.load_config()))
+
+    def test_checker_section_strict_and_hash(self):
+        cfg = rg.load_config()
+        self.assertEqual(cfg["version"], "1.2.0")
+        checker = cfg["checker"]
+        self.assertEqual(checker["audit_fresh_hours"], 4)
+        self.assertEqual(len(checker["approved_reason_codes"]), 7)
+        self.assertIn("pivot_failed",
+                      checker["approved_reason_codes"])
+        self.assertFalse(checker["allow_stale_date_copy"])
+        for key in ("audit_fresh_hours", "approved_reason_codes",
+                    "legacy_strings", "doctrine_sentence",
+                    "slip_criteria", "one_in_n_rel_tol"):
+            self.assertIn("checker." + key, cfg["provisional"])
+        changed = self.cfg()
+        changed["checker"]["audit_fresh_hours"] = 5
+        self.assertNotEqual(rg.config_hash(changed),
+                            rg.config_hash(cfg))
+        missing = self.cfg()
+        del missing["checker"]["legacy_strings"]
+        with self.assertRaisesRegex(ValueError, "checker.legacy_strings"):
+            rg.validate_config(missing)
+        bad = self.cfg()
+        bad["thresholds"]["never_under"] = "yes"
+        with self.assertRaisesRegex(ValueError, "never_under"):
+            rg.validate_config(bad)
+        missing = self.cfg()
+        del missing["thresholds"]["lottery_lb_ev_floor"]
+        with self.assertRaisesRegex(ValueError, "lottery_lb_ev_floor"):
+            rg.validate_config(missing)
+
+    def test_dead_keys_enforced_lottery_and_never(self):
+        leg = card(odds=3.0, confidence=40.0, lb_ev=-0.50,
+                   implied_prob=33.3)
+        leg["goal_verifier"]["evidence_audit"]["audited_odds"] = 3.0
+        v = rg.slip_leg_violations("lottery_ticket", leg)
+        self.assertIn("below_lottery_lb_ev_floor", v)
+        self.assertIn("lottery_confidence_below_min", v)
+        self.assertIn("lottery_odds_out_of_band", v)
+        ok = card(odds=2.0, confidence=55.0, lb_ev=-0.30,
+                  implied_prob=50.0)
+        ok["goal_verifier"]["evidence_audit"]["audited_odds"] = 2.0
+        self.assertEqual(
+            rg.slip_leg_violations("lottery_ticket", ok), [])
+        cfg = self.cfg()
+        cfg["thresholds"]["lottery_below_clean_floor"] = False
+        self.assertIn("below_clean_lb_ev_floor",
+                      rg.slip_leg_violations(
+                          "lottery_ticket", ok, cfg=cfg))
+        under = card(outcome="Under 2.5")
+        under["goal_verifier"]["evidence_audit"][
+            "audited_outcome"] = "Under 2.5"
+        self.assertIn("under_or_gg_no",
+                      rg.slip_leg_violations("steady_2", under))
+        gg = card(market="GG", specifier="", outcome="GG No")
+        gg["goal_verifier"]["evidence_audit"].update(
+            audited_market="GG", audited_specifier="",
+            audited_outcome="GG No")
+        self.assertIn("under_or_gg_no",
+                      rg.slip_leg_violations("steady_2", gg))
+
+    def test_audit_keys_unknown_and_evidence_only_fail_closed(self):
+        c = card()
+        c["goal_verifier"]["evidence_audit"]["verdict"] = "MAYBE"
+        self.assertEqual(rg.audit_disposition(c)["status"],
+                         "watchlist")
+        self.assertTrue(rg.slip_leg_violations("steady_2", c))
+        only = card(goal_verifier={}, evidence_verdict="SUPPORTED")
+        self.assertEqual(rg.audit_disposition(only)["status"],
+                         "hard_block")
+        cfg = self.cfg()
+        cfg["thresholds"]["audit_stale_ineligible"] = False
+        stale = card()
+        stale["goal_verifier"]["evidence_audit"]["audited_odds"] = 1.7
+        self.assertEqual(
+            rg.audit_disposition(stale, cfg)["status"], "ok")
+        cfg["thresholds"]["audit_ineligible_verdicts"] = \
+            ["NOT_SUPPORTED", "UNVERIFIABLE", "WEAKLY_SUPPORTED"]
+        weak = card()
+        weak["goal_verifier"]["evidence_audit"]["verdict"] = \
+            "WEAKLY_SUPPORTED"
+        self.assertEqual(
+            rg.audit_disposition(weak, cfg)["status"], "hard_block")
+
+    def test_freshness_missing_age_fails_closed(self):
+        c = card()
+        del c["odds_age_hours"]
+        self.assertIn("odds_age_missing",
+                      rg.slip_leg_violations("steady_2", c))
+        r = rg.release_gate(board([c], {"steady_2": {"legs": [c]}}))
+        self.assertFalse(r["checks"]["freshness"]["passed"])
+
+    def test_quarantined_and_unverifiable_board_rules(self):
+        q = card(odds=250.0, confidence=60.0, implied_prob=0.4,
+                 verdict="SELECTION")
+        q["goal_verifier"]["evidence_audit"]["audited_odds"] = 250.0
+        r = rg.release_gate(board([q], {}))
+        self.assertFalse(r["passed"])
+        self.assertIn("quarantined",
+                      r["withheld_page"].lower())
+        u = card(verdict="SELECTION")
+        u["goal_verifier"]["evidence_audit"]["verdict"] = \
+            "UNVERIFIABLE"
+        r = rg.release_gate(board([u], {}))
+        self.assertFalse(r["passed"])
+        w = card(label="Watchlist")
+        w["goal_verifier"]["evidence_audit"]["verdict"] = \
+            "UNVERIFIABLE"
+        r = rg.release_gate(board([w], {}))
+        self.assertTrue(r["passed"], r)
+        self.assertTrue(rg.slip_leg_violations("steady_2", w))
+
+    def test_two_picks_one_fixture_and_probability_fields(self):
+        a = card()
+        b = card(market="1X2", specifier="", outcome="Home",
+                 odds=2.0, confidence=55.0, implied_prob=50.0)
+        b["goal_verifier"]["evidence_audit"].update(
+            audited_market="1X2", audited_specifier="",
+            audited_outcome="Home", audited_odds=2.0)
+        r = rg.release_gate(board(
+            [a, b], {"steady_2": {"legs": [a, b]}}))
+        self.assertTrue(r["passed"], r)
+        x = card(interim_probability=0.60, confidence=60.0)
+        y = card(interim_probability=0.60, confidence=55.0)
+        self.assertIn("probability_mismatch",
+                      rg.reconcile_leg(x, y))
+
+    def test_empty_board_withheld_and_lottery_alias_cap(self):
+        r = rg.release_gate(board([], {}))
+        self.assertFalse(r["passed"])
+        self.assertIn("empty", r["withheld_page"].lower())
+        many = [card(i, odds=2.0, confidence=55.0, lb_ev=-0.30,
+                     implied_prob=50.0) for i in range(1, 42)]
+        for c in many:
+            c["goal_verifier"]["evidence_audit"]["audited_odds"] = 2.0
+        r = rg.release_gate(board(many, {"lottery": {"legs": many}}))
+        self.assertFalse(
+            r["checks"]["zero_threshold_violating_slip_legs"]
+            ["passed"])
+
+    def test_board_line_provisional_and_metrics_hash(self):
+        line = rg.board_config_line()
+        self.assertIn("provisional", line)
+        self.assertIn("not Peter approved", line)
+        cfg = rg.load_config()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "metrics.json")
+            m = rg.write_metrics_artifact(
+                [{"date": "2026-12-18", "market": "1X2",
+                  "confidence": 60.0, "odds": 1.8,
+                  "outcome": "W"}], path, cfg=cfg)
+        self.assertEqual(m["config_version"], cfg["version"])
+        self.assertEqual(m["config_hash"], rg.config_hash(cfg))
+
+    def test_naive_datetime_rejected(self):
+        c = card(kickoff_wat="2026-12-19 20:00:00")
+        r = rg.release_gate(board([c], {"steady_2": {"legs": [c]}}))
+        self.assertFalse(r["checks"]["cutoff"]["passed"])
 
 
 if __name__ == "__main__":
