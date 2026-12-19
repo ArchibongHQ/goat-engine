@@ -586,7 +586,7 @@ def _xg_found_rate_evidence(cov):
         both = shadow.get("fixtures_both_teams")
         fixtures = shadow.get("fixtures")
         if _valid_count(both, fixtures):
-            parts.append(f"APWin shadow {both}/{fixtures} prep "
+            parts.append(f"APWin shadow {both}/{fixtures} full "
                          f"fixtures ({both / fixtures:.1%}, shadow "
                          "only, not pooled into real xG)")
             rec = shadow.get("reconciliation")
@@ -598,7 +598,7 @@ def _xg_found_rate_evidence(cov):
                         f"APWin shadow on verdict population "
                         f"{vb}/{vf} fixtures (unique eventIds; "
                         f"{rec.get('both_not_in_verdicts')} both-teams "
-                        f"prep fixture(s) not in verdicts)")
+                        f"full fixture(s) not in verdicts)")
     return ("; " + "; ".join(parts)) if parts else ""
 
 
