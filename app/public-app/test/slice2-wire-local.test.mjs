@@ -4,6 +4,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
+import { writeFeatureFlag } from '../../support/src/feature-flags.mjs';
+
 import { loadBoard, boardForTier } from '../board-feed.mjs';
 import { createVendorClients } from '../vendors.mjs';
 import { vendorTestEvents } from '../vendor-test-events.mjs';
@@ -24,8 +26,14 @@ writeFileSync(join(dir, 'feeling_lucky.json'), JSON.stringify({
 }));
 writeFileSync(join(dir, 'feeling_lucky_code.json'), JSON.stringify({ date: '2026-12-16', code: 'TESTFL', totalOdds: 1.82, booked: 1 }));
 
+const flagDir = mkdtempSync(join(tmpdir(), 'goat-flags-'));
+const flagPath = join(flagDir, 'flags.json');
+// Telegram parity defaults dark; this suite exercises the surface,
+// so it turns the flag on the way admin would.
+writeFeatureFlag(flagPath, 'telegram-parity', { enabled: true, owner: 'ops-owner',
+  expiresAt: '2027-06-01T00:00:00.000Z', cohort: 'all', rolloutPercent: 100 });
 async function withApp(fn, env = {}) {
-  const server = createApp({ env, boardDir: dir, now: () => new Date('2026-12-16T12:00:00Z') });
+  const server = createApp({ env: { GOAT_FEATURE_FLAGS_PATH: flagPath, ...env }, boardDir: dir, now: () => new Date('2026-12-16T12:00:00Z') });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   try { await fn(base); } finally { server.close(); }

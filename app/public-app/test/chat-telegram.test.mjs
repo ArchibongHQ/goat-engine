@@ -10,13 +10,21 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
+import { writeFeatureFlag } from '../../support/src/feature-flags.mjs';
+
 import { createChatTelegram } from '../chat-telegram.mjs';
 
 const hashCode = (code) => createHash('sha256').update(String(code)).digest('hex');
 
+const flagDir = mkdtempSync(join(tmpdir(), 'goat-flags-'));
+const flagPath = join(flagDir, 'flags.json');
+// Telegram parity defaults dark; this suite exercises the surface,
+// so it turns the flag on the way admin would.
+writeFeatureFlag(flagPath, 'telegram-parity', { enabled: true, owner: 'ops-owner',
+  expiresAt: '2027-06-01T00:00:00.000Z', cohort: 'all', rolloutPercent: 100 });
 function harness({ env = {}, fetchImpl, boardDir = '/nonexistent' } = {}) {
   let t = Date.parse('2026-12-16T12:00:00Z'); // 13:00 WAT
-  const server = createApp({ now: () => new Date(t), env, fetchImpl, boardDir });
+  const server = createApp({ now: () => new Date(t), env: { GOAT_FEATURE_FLAGS_PATH: flagPath, ...env }, fetchImpl, boardDir });
   return {
     server,
     advance: (ms) => { t += ms; },
