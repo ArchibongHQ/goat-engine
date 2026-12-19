@@ -1154,8 +1154,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       // BG-03: best price before booking. Per book prices from
       // bundle or conversion data only, best flagged, stale
-      // labelled, nothing fetched or invented. Stateless.
+      // labelled, nothing fetched or invented. Subscriber surface:
+      // signed in with current legal acceptance, like the dashboard.
+      // Stateless, so no account data is read, stored or returned.
       if (path === '/api/slip/best-price' && req.method === 'POST') {
+        const user = auth.verify(bearer(req));
+        if (!user) return json(res, 401, { error: 'auth_required' });
+        if (!user.legalAccepted)
+          return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['sourceBookmaker', 'legs']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });

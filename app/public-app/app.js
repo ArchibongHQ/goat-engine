@@ -189,6 +189,19 @@ const payload={plannedStakeNaira:Number($('tiltPlanned').value),recent};if($('ti
 const r=await api('/api/guardrail/tilt-check',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('tiltOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the planned stake, usual unit and recent bets.')}
 async function guardrailTool(){const payload={bankrollNaira:Number($('guardBankroll').value)};if($('guardUnitPct').value)payload.unitPct=Number($('guardUnitPct').value);if($('guardLimitPct').value)payload.dailyLossLimitPct=Number($('guardLimitPct').value);if($('guardTodayLoss').value)payload.todayLossNaira=Number($('guardTodayLoss').value);if($('guardLosingRun').value)payload.losingRun=Number($('guardLosingRun').value);if($('guardPlanned').value)payload.plannedStakeNaira=Number($('guardPlanned').value);
 const r=await api('/api/guardrail/bankroll',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('guardOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the bankroll and percents.')}
+async function bestPriceTool(){let legs;try{legs=JSON.parse($('bestLegs').value)}catch(e){$('bestPriceOut').textContent='Legs must be valid JSON, with a source and capturedAt time on every price.';return}
+const payload={legs};if($('bestSourceBook').value.trim())payload.sourceBookmaker=$('bestSourceBook').value.trim();
+const r=await api('/api/slip/best-price',{method:'POST',headers:authHeaders(),body:JSON.stringify(payload)});
+if(r.status===401){$('bestPriceOut').textContent='Sign in under Account first.';return}
+const b=r.body;
+if(!b.ok){$('bestPriceOut').textContent='Refused: '+(b.reason||b.error||r.status)+'. Every price needs a bookmaker, odds, source (bundle or conversion) and capturedAt time.';return}
+const detail=b.rows.flatMap(row=>row.prices.length?row.prices.map(p=>row.game+' - '+row.selection+': '+p.bookmaker+' '+p.odds+(p.best?' (best price)':'')+', source '+p.source+', captured '+p.capturedAt+(p.stale?', stale':', fresh')):[row.game+' - '+row.selection+': no price in bundle or conversion data, so no best price is shown.']);
+$('bestPriceOut').textContent=[...b.lines,'',...detail,'',b.label].join('\n')}
+async function personalRecordsTool(){const q=new URLSearchParams();if($('recordsFrom').value)q.set('from',$('recordsFrom').value);if($('recordsTo').value)q.set('to',$('recordsTo').value);
+const r=await api('/api/dashboard/personal-records'+(q.toString()?'?'+q.toString():''),{headers:authHeaders()});
+if(r.status===401){$('recordsOut').textContent='Sign in under Account first.';return}
+const b=r.body;
+$('recordsOut').textContent=b.ok?['Self-reported records, from your own ledger entries only. Not verified results.',...b.lines,b.note].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the dates.')}
 async function popularTool(){let slips;try{slips=JSON.parse($('popularSlips').value)}catch(e){$('popularOut').textContent='Slips must be valid JSON';return}
 const payload={slips};if($('popularDate').value)payload.date=$('popularDate').value;
 const r=await api('/api/slip/popular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
@@ -287,7 +300,7 @@ async function clerkComplete(){if(!clerkReady)return;if(!clerkRequireDeclaration
 async function clerkSignOut(){if(clerkReady&&window.Clerk)await Clerk.signOut();
 token='';localStorage.removeItem('goatToken');sessionStorage.removeItem('goatClerkAge18');
 clerkOut('Signed out. The app session on this device was cleared.')}
-const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
+const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,bestPriceTool,personalRecordsTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action;if(a==='go-account'){location.hash='#account';return}
 if(b.dataset.hold&&!b.dataset.holdDone){e.preventDefault();return}
 const f=ACTIONS[a];if(!f)return;
