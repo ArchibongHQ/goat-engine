@@ -1084,7 +1084,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               actor: session.account.id, now: now().getTime(),
             });
           } catch { return fail(res, 503, 'confirmation_unavailable'); }
-          if (!redeemed.ok) return fail(res, 403, 'confirmation_refused', { reason: redeemed.reason });
+          // 422, not 403: the role gate passed, the confirmation did not.
+          if (!redeemed.ok) return fail(res, 422, 'confirmation_refused', { reason: redeemed.reason });
           const before = state.killSwitches.get(seg[2]);
           if (killPath) {
             try {

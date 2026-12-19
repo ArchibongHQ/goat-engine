@@ -71,7 +71,7 @@ test('correct token moves the switch once; replay and missing token refuse', asy
   try {
     const token = await steppedUpAdmin(base);
     const noToken = await toggle(base, token, { engaged: true, reason: 'incident drill' });
-    assert.equal(noToken.status, 403, JSON.stringify(noToken.body));
+    assert.equal(noToken.status, 422, JSON.stringify(noToken.body));
     assert.equal(noToken.body.error, 'confirmation_refused');
     assert.equal(await engaged(base, token), false);
 
@@ -85,7 +85,7 @@ test('correct token moves the switch once; replay and missing token refuse', asy
     assert.equal(await engaged(base, token), true);
 
     const replay = await toggle(base, token, body);
-    assert.equal(replay.status, 403, JSON.stringify(replay.body));
+    assert.equal(replay.status, 422, JSON.stringify(replay.body));
     assert.equal(replay.body.error, 'confirmation_refused');
     assert.equal(replay.body.reason, 'already-used');
     assert.equal(await engaged(base, token), true, 'replay did not move it again');
@@ -102,7 +102,7 @@ test('payload swap and actor swap refuse; switch unmoved; token survives actor r
 
     const swapped = await toggle(base, token,
       { engaged: false, reason: 'incident drill', confirmationToken });
-    assert.equal(swapped.status, 403, JSON.stringify(swapped.body));
+    assert.equal(swapped.status, 422, JSON.stringify(swapped.body));
     assert.equal(swapped.body.reason, 'payload-mismatch');
     assert.equal(await engaged(base, token), false);
 
@@ -131,7 +131,7 @@ test('expired token refuses and the switch does not move', async () => {
     clock += 61_000;
     const t = await toggle(base, token, { engaged: true, reason: 'incident drill',
       confirmationToken: i.body.confirmationToken });
-    assert.equal(t.status, 403, JSON.stringify(t.body));
+    assert.equal(t.status, 422, JSON.stringify(t.body));
     assert.equal(t.body.reason, 'expired');
     assert.equal(await engaged(base, token), false);
   } finally { server.close(); }

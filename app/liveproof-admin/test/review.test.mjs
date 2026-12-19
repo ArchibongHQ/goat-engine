@@ -60,6 +60,15 @@ function raw(app, method, path, { token, body, rawBody, headers = {} } = {}) {
   });
 }
 
+// Test-change-reason: Q48 toggle needs a token issued for the exact
+// change, so audit-seed toggles issue first.
+async function confirmedToggle(app, token, body) {
+  const issued = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments/confirm', { token, body });
+  assert.equal(issued.status, 200, issued.text);
+  return raw(app, 'POST', '/api/kill-switches/feature%3Apayments',
+    { token, body: { ...body, confirmationToken: issued.body.confirmationToken } });
+}
+
 async function login(app, role) {
   const r = await raw(app, 'POST', '/api/auth/login', { body: { username: role, password: PASSWORD } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -452,9 +461,7 @@ test('blank reason: malformed and non-object JSON bodies refuse without state ch
 test('audit tamper: delete and rewrite shapes leave every entry intact', async (t) => {
   const { app } = await fresh(t);
   const admin = await stepped(app, 'admin');
-  const done = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', {
-    token: admin, body: { engaged: true, reason: 'entry to protect' },
-  });
+  const done = await confirmedToggle(app, admin, { engaged: true, reason: 'entry to protect' });
   assert.equal(done.status, 200, done.text);
   const before = auditSnapshot(app);
   const targetId = before.at(-1).id;
@@ -478,9 +485,7 @@ test('audit tamper: delete and rewrite shapes leave every entry intact', async (
 test('audit tamper: encoded delete shapes leave every entry intact', async (t) => {
   const { app } = await fresh(t);
   const admin = await stepped(app, 'admin');
-  await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', {
-    token: admin, body: { engaged: true, reason: 'entry to protect' },
-  });
+  await confirmedToggle(app, admin, { engaged: true, reason: 'entry to protect' });
   const before = auditSnapshot(app);
   const targetId = before.at(-1).id;
   const attempts = [
@@ -500,9 +505,7 @@ test('audit tamper: encoded delete shapes leave every entry intact', async (t) =
 test('audit tamper: method override headers and delete query change nothing', async (t) => {
   const { app } = await fresh(t);
   const admin = await stepped(app, 'admin');
-  await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', {
-    token: admin, body: { engaged: true, reason: 'entry to protect' },
-  });
+  await confirmedToggle(app, admin, { engaged: true, reason: 'entry to protect' });
   const before = auditSnapshot(app);
   for (const headers of [
     { 'x-http-method-override': 'DELETE' },
