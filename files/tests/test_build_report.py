@@ -374,5 +374,19 @@ class TestUseExistingSlips(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
 
+class TestSrlBadge(unittest.TestCase):
+    def test_srl_badge_uses_colon_not_em_dash(self):
+        v = verdict()
+        v.update({"home": "Home Srl", "verdict": "NO_BET", "market": None,
+                  "outcome": None, "odds": None, "confidence": None,
+                  "league": "Test League",
+                  "kickoff_wat": "2026-12-02 13:00:00+01:00",
+                  "rationale": "Simulated fixture."})
+        html = br.fixture_card(
+            1, v, {"home": v["home"], "away": v["away"]}, None)
+        self.assertIn("Simulated fixture (SRL): no bet", html)
+        self.assertNotIn("Simulated fixture (SRL) \u2014 no bet", html)
+
+
 if __name__ == "__main__":
     unittest.main()
