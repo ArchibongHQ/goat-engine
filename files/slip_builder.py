@@ -211,6 +211,10 @@ try:
     import direction_caps as _direction  # Slice 6: direction caps
 except Exception:  # noqa: BLE001 -- caps must never crash slips
     _direction = None
+try:
+    import slip_contract as _contract  # Q11/Q12/Q17, P1-P8
+except Exception:  # noqa: BLE001 - final pass records unavailable
+    _contract = None
 
 # Doctrine category context: rankers do not receive the category, so
 # build_slips sets this before each category build (lottery exempt
@@ -5044,7 +5048,13 @@ def apply_exact_duplicate_dedup(built):
     Generic-vs-generic dedup (the D-21 defect) is unchanged.
     """
     family_products = {"match_result_10", "halves_10",
-                       "corners_10", "xg_10", "defensible_10"}  # C-plus F-342 treatment
+                       "corners_10", "xg_10", "defensible_10",
+                       # P1-P7 accuracy family: nested by design,
+                       # each shape books under its own category
+                       # with the identity noted (19 Dec 2026).
+                       "single_best", "double_best", "top_3",
+                       "top_5_short", "top_8_step_up",
+                       "non_under_treble", "singles_basket"}
     seen = {}
     dups = []
     for name, info in built.items():
@@ -5623,7 +5633,13 @@ OVERLAP_PRIORITY = ("three_odds", "banker_treble", "verified_three", "steady_2",
 # Audit section 5: the three new slips sit after the existing
 # small and Bold slips in overlap priority, so adding them cannot
 # strip an existing slip; the Long bands absorb removals last.
-OVERLAP_EXEMPT = frozenset({"lottery_ticket", "overnight"})
+OVERLAP_EXEMPT = frozenset({
+    "lottery_ticket", "overnight",
+    # P1-P7 nested accuracy family: the top leg is inside the
+    # double inside the treble by design, so the overlap cap
+    # cannot judge it. Appearances still list in exposure.
+    "single_best", "double_best", "top_3", "top_5_short",
+    "top_8_step_up", "non_under_treble", "singles_basket"})
 
 
 def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
@@ -5772,6 +5788,103 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         else:
             info["legs"] = kept
     return removals
+
+def apply_slip_contract(built, cfg=None, eligible=None,
+                        verdicts=None, regen_time=None):
+    """Q11/Q12 final pass on every built slip.
+
+    Hard assertions shorten a slip and log exclusions with
+    replacement quality; nothing pads. Every slip then stamps
+    joint hit probability, 1-in-N, implied probability and EV
+    plus its label class, and the printed line joins the notes.
+    The carried Overnight record is already booked, so its legs
+    are stamped and labelled, never dropped here."""
+    if _contract is None:
+        for info in (built or {}).values():
+            info.setdefault("notes", []).append(
+                "slip contract unavailable: Q11/Q12 final pass "
+                "could not run")
+        return built
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+    booking_time = _parse_time(regen_time)
+    for name, info in (built or {}).items():
+        legs = list(info.get("legs") or [])
+        cat = cats.get(name) or info.get("category") or {}
+        build = cat.get("build") or {}
+        requested = build.get("n") or len(legs)
+        carried = name == "overnight" and any(
+            l.get("early_pass_done") for l in legs)
+        exclusions = []
+        if legs and not carried:
+            kept, exclusions = _contract.enforce_slip_contract(
+                name, legs, pool=eligible or [],
+                requested=requested, booking_time=booking_time)
+            if len(kept) != len(legs):
+                info["legs"] = kept
+                legs = kept
+                info["combined_odds"] = (
+                    combined_odds(kept) if kept else None)
+                disp, renamed, rnote = achieved_display_name(
+                    name, info["combined_odds"], cfg,
+                    n_legs=len(kept))
+                info["display_name"] = disp
+                info["renamed"] = renamed
+                notes = info.setdefault("notes", [])
+                notes.append(
+                    "slip contract (Q12): %d leg(s) excluded, "
+                    "slip ships short, never padded: %s"
+                    % (len(exclusions), "; ".join(
+                        "%s (%s)" % (e["match"], e["reason"])
+                        for e in exclusions)))
+                if rnote:
+                    notes.append(rnote)
+                if not info.get("shortfall"):
+                    info["shortfall"] = (
+                        "shortfall: ships %d/%d legs after slip "
+                        "contract exclusions; see exclusions"
+                        % (len(kept), requested))
+                if not kept and not info.get("empty_reason"):
+                    info["empty_reason"] = (
+                        "slip contract excluded every leg; ships "
+                        "empty, never padded")
+        info["exclusions"] = exclusions
+        metrics = _contract.slip_metrics(legs)
+        info["slip_metrics"] = metrics
+        info["label_class"] = _contract.label_class(name, legs, cfg)
+        if name == "singles_basket":
+            singles = []
+            for leg in legs:
+                m = _contract.slip_metrics([leg])
+                singles.append({
+                    "legs": [leg], "metrics": m,
+                    "metrics_line": _contract.metrics_line(
+                        name, [leg], m, cfg),
+                    "label_class": "clean"})
+            info["singles"] = singles
+            line = ("Singles Basket: %d separate 1-leg code(s); "
+                    "each code prints its own joint hit "
+                    "probability and 1-in-N; scored as wins "
+                    "out of %d" % (len(singles), len(singles)))
+        else:
+            line = _contract.metrics_line(name, legs, metrics, cfg)
+        info["metrics_line"] = line
+        if line not in (info.get("notes") or []):
+            info.setdefault("notes", []).append(line)
+        rates = dict(info.get("joint_rates") or {})
+        rates.update({
+            "joint_hit_probability":
+                metrics["joint_hit_probability"],
+            "one_in_n": metrics["one_in_n"],
+            "implied_probability": metrics["implied_probability"],
+            "ev": metrics["ev"],
+            "label_class": info["label_class"]})
+        info["joint_rates"] = rates
+        if cat.get("step_up_only"):
+            info["step_up_only"] = True
+            info["default"] = False
+    return built
+
+
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
@@ -6518,6 +6631,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
+    apply_slip_contract(out, cfg, eligible=eligible,
+                        verdicts=verdicts, regen_time=regen_time)
+    ensure_unique_display_names(out)
     return out
 
 
@@ -6606,6 +6722,10 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "swap_fallback": swap_fallback,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
+        # P8 presentation: not slip-eligible, with reasons.
+        "no_bet_list": (_contract.no_bet_list(
+            verdicts, booking_time=_parse_time(regen_time))
+            if _contract is not None else []),
     }
 
 
@@ -6764,6 +6884,16 @@ def slips_document(built, display=None):
             "overlap": info.get("overlap"),
             "concentration": info.get("concentration"),
             "speculative": bool(info.get("speculative")),
+            "slip_metrics": info.get("slip_metrics"),
+            "metrics_line": info.get("metrics_line"),
+            "label_class": info.get("label_class"),
+            "exclusions": info.get("exclusions") or [],
+            "step_up_only": bool(info.get("step_up_only")),
+            "singles": [
+                {"legs": [leg_object(s["legs"][0])],
+                 "metrics": s.get("metrics"),
+                 "metrics_line": s.get("metrics_line")}
+                for s in info.get("singles") or []],
         })
     return {"build_flags": build_flags(),
             "ranking_flags": ranking_flags(), "slips": slips,

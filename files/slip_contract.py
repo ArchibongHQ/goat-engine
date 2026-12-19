@@ -212,6 +212,8 @@ def label_class(category, legs, cfg=None):
     name = str(category or "").strip().lower()
     if name in LOTTERY_CATEGORIES:
         return "lottery"
+    if name == "singles_basket":
+        return "clean"  # ten 1-leg codes, not one long slip
     if name in ODDS_TARGET_CATEGORIES:
         return "odds_target"
     if cfg:
