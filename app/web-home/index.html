@@ -2936,13 +2936,13 @@ addEventListener('keydown',function(e){
  else if(!sheet.contains(document.activeElement)){e.preventDefault();first.focus()}
 });
 /* Bookies wall + marquee */
-var BOOKS=[['SportyBet','sportybet','Source bookmaker'],['Bet9ja','bet9ja','Local shape only'],['1xBet','1xbet','Local shape only'],['BetKing','betking','Local shape only'],['MSport','msport','Local shape only'],['Betano','betano','Local shape only'],['Premier Bet','premier-bet','Local shape only']];
+var BOOKS=[['SportyBet','sportybet','Source bookmaker'],['Bet9ja','bet9ja','Local shape only'],['1xBet','xbet','Local shape only'],['BetKing','betking','Local shape only'],['MSport','msport','Local shape only'],['Betano','betano','Local shape only'],['Premier Bet','premier-bet','Local shape only']];
 var bookGrid=document.getElementById('bookGrid');
 BOOKS.forEach(function(b,i){
  var card=el('div','book reveal');card.style.setProperty('--d',(i%4*.04)+'s');
- var logo=el('span','book-logo'),img=document.createElement('img');
- img.src='assets/'+b[1]+'-logo.png';img.alt=b[0]+' logo';img.loading='lazy';
- logo.appendChild(img);
+ var logo=el('span','book-logo');
+ var mark=el('span','text-logo '+b[1],b[0]);mark.setAttribute('role','img');mark.setAttribute('aria-label',b[0]+' logo');
+ logo.appendChild(mark);
  card.append(logo,el('b',null,b[0]),el('small',null,b[2]));
  bookGrid.insertBefore(card,bookGrid.firstChild);
 });
@@ -3719,7 +3719,7 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
     Leg prices are chosen first and the total odds on each card is the
     real product of its legs, so the arithmetic a punter checks holds
     up in the feed. */
- var LOGOS={'SportyBet':'sportybet','Bet9ja':'bet9ja','1xBet':'1xbet',
+ var LOGOS={'SportyBet':'sportybet','Bet9ja':'bet9ja','1xBet':'xbet',
   'BetKing':'betking','MSport':'msport','Betano':'betano',
   'Premier Bet':'premier-bet','Betway':'betway'};
  var FIXTURES=[
@@ -3811,10 +3811,9 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   legs:'Fewest legs',kickoff:'Kickoff soonest'};
 
  function bookBadge(book){
-  var badge=el('span','hub-book-badge'),logo=el('span','hub-book-logo'),
-      img=document.createElement('img');
-  img.src='assets/'+LOGOS[book]+'-logo.png';img.alt=book+' logo';
-  logo.appendChild(img);
+  var badge=el('span','hub-book-badge'),logo=el('span','hub-book-logo');
+  var mark=el('span','text-logo '+LOGOS[book],book);mark.setAttribute('role','img');mark.setAttribute('aria-label',book+' logo');
+  logo.appendChild(mark);
   badge.append(logo,el('b',null,book),el('small',null,'Bookmaker'));
   return badge;
  }
@@ -4328,28 +4327,6 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
    orbs.forEach(function(o,i){o.style.translate='0 '+(y*(0.04+i*0.02))+'px';});
   });
  },{passive:true});
-})();
-</script>
-<script>
-/* Logo restoration: bookmaker PNG assets are absent from the repo and
-   the single-file export, so broken asset images become clean
-   text-logos with the visible name and route label beside them.
-   Betway keeps its inline image. Payment providers get text chips. */
-(function(){
- var COLORS={'SportyBet':'sportybet','Bet9ja':'bet9ja','1xBet':'xbet','BetKing':'betking','MSport':'msport','Betano':'betano','Premier Bet':'premier-bet','Betway':'betway'};
- function toTextLogo(img){
-  var name=(img.getAttribute('alt')||'').replace(/ logo$/,'');
-  var span=document.createElement('span');
-  span.className='text-logo '+(COLORS[name]||'');
-  span.textContent=name;span.setAttribute('role','img');
-  span.setAttribute('aria-label',name+' logo');
-  img.replaceWith(span);
- }
- document.querySelectorAll('img[src^="assets/"]').forEach(toTextLogo);
- document.addEventListener('error',function(e){
-  var t=e.target;
-  if(t&&t.tagName==='IMG'&&(t.getAttribute('src')||'').indexOf('assets/')===0)toTextLogo(t);
- },true);
 })();
 </script>
 
