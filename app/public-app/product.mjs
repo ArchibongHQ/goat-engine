@@ -19,6 +19,7 @@ import { createFanOutJobs, wallHealth, PROVEN_WORDING } from '../conversion/src/
 import { trackSlip } from './live-tracking.mjs';
 import { createTrackingAlerts } from './tracking-alerts.mjs';
 import { parseStrictTimestampMs } from './strict-timestamp.mjs';
+import { runBookmakerCanary } from './canary-runner.mjs';
 
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
@@ -1365,6 +1366,17 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         bookmakers: [...FANOUT_TARGETS],
         refused: ['Betway'], source: 'SportyBet',
         label: `Proven wording: ${PROVEN_WORDING}. Health comes only from the last canary per direction. Directions with no canary are not checked yet.` };
+    },
+    // FK canary runner: checks every wall direction through the
+    // injected adapter and persists direction, status, time and
+    // source only. Internal only, no route exposes it. This
+    // slice wires a fake adapter in tests, so records read fake
+    // and the wall stays not checked yet. A live adapter is a
+    // later gated step.
+    async runBookmakerCanary(adapter, { timeoutMs } = {}) {
+      const directions = wallService.bookmakerWall().directions
+        .map((d) => d.direction);
+      return runBookmakerCanary({ db, adapter, directions, now, timeoutMs });
     },
     // Promise 7 tracking: no provider wired means unavailable, legs
     // unknown, nothing invented.
