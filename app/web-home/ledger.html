@@ -35,6 +35,36 @@ close). Closing-line value is not printed yet: it prints only when
 coverage passes the 80 percent bar, with the coverage beside it.</p>
 <div class="bar" role="img" aria-label="Closing-line value coverage 18.2 percent against an 80 percent bar"><i style="width:18.2%"></i></div>
 
+<h2 id="dated-chart">Dated chart: progress to the publishing bars</h2>
+<p>Chart data as at 2026-12-18, latest scored date
+2026-12-17, from app/web-home/calibration.json and the
+dated edition record in this repo. The chart shows counts and progress
+to each bar. It does not print a hit rate or a closing-line value
+figure, because those bars are not met yet.</p>
+<svg viewBox="0 0 640 150" width="100%" role="img"
+aria-label="Dated chart as at 2026-12-18: 17 of 30 scored days, closing-line coverage 18.2 percent against an 80 percent bar">
+<text x="0" y="18" font-size="14">Scored days to 2026-12-17: 17 of 30</text>
+<rect x="0" y="26" width="640" height="18" fill="#e3eae5"/>
+<rect x="0" y="26" width="362.9" height="18" fill="#0b6e3f"/>
+<text x="0" y="72" font-size="14">Closing-line coverage as at 2026-12-18: 18.2 percent, bar 80 percent</text>
+<rect x="0" y="80" width="640" height="18" fill="#e3eae5"/>
+<rect x="0" y="80" width="116.5" height="18" fill="#0b6e3f"/>
+<line x1="512" y1="76" x2="512" y2="102" stroke="#14201a" stroke-width="2"/>
+<text x="0" y="126" font-size="14">Edition 2026-12-15: 36 won, 15 lost, 1 push</text>
+<text x="0" y="146" font-size="14">Cumulative to 2026-12-17: 1,864 won, 756 lost</text>
+</svg>
+<table>
+<tr><th>Date</th><th>Scope</th><th>Won</th><th>Lost</th><th>Other</th></tr>
+<tr><td>2026-12-15</td><td>Edition, graded picks</td>
+<td>36 won</td><td>15 lost</td>
+<td>1 push, 52 graded</td></tr>
+<tr><td>2026-12-17</td><td>Cumulative decisive picks</td>
+<td>1,864 won</td><td>756 lost</td>
+<td>2,620 decisive, 17 of 30 scored days</td></tr>
+</table>
+<p>Updated 2026-12-18. The next dated row joins this chart when the
+calibration aggregate in this repo is regenerated from scored records.</p>
+
 <h2>How the ledger works</h2>
 <p>Each day bundle is fingerprinted with a hash chain before kickoff.
 The score is published against that fingerprint after results, and the

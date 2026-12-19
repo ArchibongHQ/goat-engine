@@ -135,8 +135,10 @@ claim before it prints, with a floor of 30 scored picks, a stated
 confidence, closing-line value with its coverage, flat-stake return,
 the date, and reproducibility from the ledger. The publishing bars on
 this page are stricter than that floor, and the stricter bar wins.</p>
-<p>Figures print with their date and interval. Dated charts join the
-<a href="ledger.html">ledger evidence page</a> when the bars are met.</p>
+<p>Figures print with their date and interval. The
+<a href="ledger.html#dated-chart">dated chart on the ledger evidence
+page</a> shows dated counts and progress to each bar. Performance
+figures join it only when the bars are met.</p>
 <h2 id="evidence-index">Evidence index for public numbers</h2>
 <table>
 <tr><th>Public number</th><th>Evidence</th></tr>
@@ -155,6 +157,49 @@ this page are stricter than that floor, and the stricter bar wins.</p>
 </table>"""
     (WEB / "claims-policy.html").write_text(page("Claims and Proof Policy", body))
     print("wrote claims-policy.html")
+
+
+
+def dated_chart(cal, ticker):
+    """Dated chart of progress to the claims bars, from repo data only.
+
+    No performance figure prints below its bar: the chart shows dated
+    counts and progress to each bar, with wins and losses together.
+    """
+    s = ticker["summary"]
+    days_pct = round(100 * cal["scored_days"] / cal["target_days"], 1)
+    clv_pct = cal["clv_coverage_pct"]
+    updated = html.escape(cal["updated_at"][:10])
+    return f"""<h2 id="dated-chart">Dated chart: progress to the publishing bars</h2>
+<p>Chart data as at {updated}, latest scored date
+{cal["latest_scored_date"]}, from app/web-home/calibration.json and the
+dated edition record in this repo. The chart shows counts and progress
+to each bar. It does not print a hit rate or a closing-line value
+figure, because those bars are not met yet.</p>
+<svg viewBox="0 0 640 150" width="100%" role="img"
+aria-label="Dated chart as at {updated}: {cal["scored_days"]} of {cal["target_days"]} scored days, closing-line coverage {clv_pct} percent against an 80 percent bar">
+<text x="0" y="18" font-size="14">Scored days to {cal["latest_scored_date"]}: {cal["scored_days"]} of {cal["target_days"]}</text>
+<rect x="0" y="26" width="640" height="18" fill="#e3eae5"/>
+<rect x="0" y="26" width="{round(6.4 * days_pct, 1)}" height="18" fill="#0b6e3f"/>
+<text x="0" y="72" font-size="14">Closing-line coverage as at {updated}: {clv_pct} percent, bar 80 percent</text>
+<rect x="0" y="80" width="640" height="18" fill="#e3eae5"/>
+<rect x="0" y="80" width="{round(6.4 * clv_pct, 1)}" height="18" fill="#0b6e3f"/>
+<line x1="512" y1="76" x2="512" y2="102" stroke="#14201a" stroke-width="2"/>
+<text x="0" y="126" font-size="14">Edition {ticker["date"]}: {s["n_win"]} won, {s["n_loss"]} lost, {s["n_push"]} push</text>
+<text x="0" y="146" font-size="14">Cumulative to {cal["latest_scored_date"]}: {cal["wins"]:,} won, {cal["losses"]:,} lost</text>
+</svg>
+<table>
+<tr><th>Date</th><th>Scope</th><th>Won</th><th>Lost</th><th>Other</th></tr>
+<tr><td>{ticker["date"]}</td><td>Edition, graded picks</td>
+<td>{s["n_win"]} won</td><td>{s["n_loss"]} lost</td>
+<td>{s["n_push"]} push, {s["n_graded"]} graded</td></tr>
+<tr><td>{cal["latest_scored_date"]}</td><td>Cumulative decisive picks</td>
+<td>{cal["wins"]:,} won</td><td>{cal["losses"]:,} lost</td>
+<td>{cal["decisive_picks"]:,} decisive, {cal["scored_days"]} of {cal["target_days"]} scored days</td></tr>
+</table>
+<p>Updated {updated}. The next dated row joins this chart when the
+calibration aggregate in this repo is regenerated from scored records.</p>
+"""
 
 
 def ledger_page():
@@ -196,6 +241,7 @@ close). Closing-line value is not printed yet: it prints only when
 coverage passes the 80 percent bar, with the coverage beside it.</p>
 <div class="bar" role="img" aria-label="Closing-line value coverage {cal["clv_coverage_pct"]} percent against an 80 percent bar"><i style="width:{cal["clv_coverage_pct"]}%"></i></div>
 
+{dated_chart(cal, ticker)}
 <h2>How the ledger works</h2>
 <p>Each day bundle is fingerprinted with a hash chain before kickoff.
 The score is published against that fingerprint after results, and the

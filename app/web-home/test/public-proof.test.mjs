@@ -78,3 +78,20 @@ test("homepage links legal, claims, ledger and per-number evidence", () => {
   }
   assert.ok(existsSync(join(web, "tools/generate_public_pages.py")), "generator exists");
 });
+
+test("ledger page carries a dated chart from repo calibration data, figures withheld below bars", () => {
+  const cal = JSON.parse(read(join(web, "calibration.json")));
+  const ticker = JSON.parse(read(join(here, "fixtures/ticker-hits-2026-12-15.json")));
+  const html = read(join(web, "ledger.html"));
+  assert.ok(html.includes('id="dated-chart"'), "dated chart section");
+  assert.ok(html.includes("<svg"), "chart is drawn, not only prose");
+  assert.ok(html.includes(ticker.date), "edition date on chart");
+  assert.ok(html.includes(cal.latest_scored_date), "latest scored date on chart");
+  assert.ok(html.includes(cal.updated_at.slice(0, 10)), "calibration update date on chart");
+  assert.ok(html.includes(cal.scored_days + " of " + cal.target_days), "scored days count");
+  assert.ok(html.includes(ticker.summary.n_win + " won") && html.includes(ticker.summary.n_loss + " lost"), "edition wins and losses together");
+  assert.ok(html.includes(cal.wins.toLocaleString("en-GB") + " won") && html.includes(cal.losses.toLocaleString("en-GB") + " lost"), "cumulative wins and losses together");
+  assert.ok(!html.includes(String(cal.hit_rate_pct)), "hit rate figure must not print below bars");
+  assert.ok(!html.includes(String(cal.claimed_confidence_pct)), "claimed confidence figure must not print below bars");
+  assert.ok(!html.includes(EM) && !BANNED.test(html));
+});
