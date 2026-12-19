@@ -1017,6 +1017,24 @@ def safe_load(path, default=None):
         return default, str(e)
 
 
+def choose_events_path(run, verdicts_path):
+    """Events file the checklist must verify against.
+
+    Early pass writes early_events.json; the main events.json may
+    not exist yet, or may be an empty placeholder while the main
+    acquisition is still running (19 Dec 2026: events.json was []
+    and four acq items FAILed corrupt on a sound early board).
+    An early verdicts file therefore pairs with early_events.json
+    when present. Main boards keep events.json exactly as before.
+    """
+    early = os.path.join(run, "early_events.json")
+    if (verdicts_path
+            and os.path.basename(verdicts_path).startswith("early_")
+            and os.path.exists(early)):
+        return early
+    return os.path.join(run, "events.json")
+
+
 def is_srl(e):
     league = (e.get("league") or "").lower()
     home = (e.get("home") or "").lower()
@@ -1429,13 +1447,14 @@ def main():
     # validator subprocess below (and checklist re-runs) hit the index
     # instead of re-parsing 41-68s against the 120s validator timeout.
     # Fallback-safe: a stale/corrupt index can never serve rows.
-    _ev_path = os.path.join(run, "events.json")
+    _ev_path = choose_events_path(run, opt["verdicts"])
     if os.path.exists(_ev_path):
         sys.path.insert(0, HERE)
         import fixture_stream
         events, _ev_source = fixture_stream.load_gate_events_cached(
             _ev_path, refresh_index=True)
-        ev_err = None if events else "events.json unreadable or empty (streamed)"
+        ev_err = None if events else ("%s unreadable or empty (streamed)"
+                                      % os.path.basename(_ev_path))
         if not events:
             events = []
     else:
@@ -1458,7 +1477,7 @@ def main():
             if sdata:
                 cmd += ["--slips", p(opt["slips"])]
             if events:
-                cmd += ["--events", os.path.join(run, "events.json")]
+                cmd += ["--events", _ev_path]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             val_lines = r.stdout.splitlines()
             val_stderr = r.stderr
