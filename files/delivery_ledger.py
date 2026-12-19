@@ -1123,6 +1123,27 @@ def _mark_whatsapp_job_registered(source_file, artifact, recorded_wat):
         return False
 
 
+def redact_feeling_lucky_code(text, run_dir=None):
+    """Scrub the Feeling Lucky booking code from evidence text.
+
+    The code belongs only in feeling_lucky_code.json and the
+    WhatsApp message file. Reconciliation, checklist, stage and
+    ledger evidence carry hashes, never the plaintext (19 Dec
+    2026 QA/security finding). Reads the code from the run
+    folder so the exact value is removed; no-op when absent."""
+    if not text or not run_dir:
+        return text
+    try:
+        with open(os.path.join(run_dir, "feeling_lucky_code.json"),
+                  encoding="utf-8") as f:
+            code = (json.load(f) or {}).get("code")
+    except (OSError, ValueError, AttributeError):
+        return text
+    if code and str(code) in str(text):
+        return str(text).replace(str(code), "[REDACTED]")
+    return text
+
+
 def _close_checklist_items(run_dir, updates):
     """Close checklist items and recompute the summary in the
     same atomic write (19 Dec 2026).
@@ -1143,7 +1164,8 @@ def _close_checklist_items(run_dir, updates):
         items = doc.get("items") or []
         closed = []
         for item in items:
-            evidence = updates.get(item.get("id"))
+            evidence = redact_feeling_lucky_code(
+                updates.get(item.get("id")), run_dir)
             if evidence and item.get("status") != "PASS":
                 item["status"] = "PASS"
                 item["evidence"] = evidence
@@ -1281,6 +1303,10 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
     """
     if not evidence or not str(evidence).strip():
         raise ValueError("record_channel_delivery requires evidence")
+    evidence = redact_feeling_lucky_code(
+        evidence,
+        run_dir or (os.path.dirname(os.path.abspath(source_file))
+                    if source_file else None))
     if channel_kind(channel) == "telegram" and ":" not in str(channel):
         raise ValueError("channel must be prefixed whatsapp:/main:/telegram:")
     if source_file is not None and content is None:
