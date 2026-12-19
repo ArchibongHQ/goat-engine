@@ -564,6 +564,59 @@ class TestAdversarialFixes(unittest.TestCase):
         self.assertIn("tick lock held", buf.getvalue())
         self.assertFalse(os.path.exists(self._out_path(run_dir)))
 
+    def test_lock_held_skips_loads(self):
+        # 19 Dec 2026: loads (verdicts + slim fixtures + dedupe scan)
+        # measured ~40s under CPU load and sit inside the tick
+        # deadline. A tick that will only skip on the lock must not
+        # pay them first: lock first, loads after.
+        import fcntl
+        run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
+        self._write_verdicts(run_dir, [_selection("sr:match:5", 5)])
+        fd = os.open(os.path.join(run_dir, ".t20.lock"),
+                     os.O_CREAT | os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            with mock.patch.object(
+                    co, "_existing_close_keys",
+                    side_effect=AssertionError("dedupe scan ran")), \
+                 mock.patch.object(
+                    co, "_load_json_list",
+                    side_effect=AssertionError("fixture load ran")):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = co.main(["--run-dir", run_dir,
+                                  "--now", "2026-12-02T11:40:00Z"])
+        finally:
+            os.close(fd)
+        self.assertEqual(rc, 0)
+        self.assertIn("tick lock held", buf.getvalue())
+
+    def test_existing_close_keys_exact(self):
+        # Dedupe keys must match full JSON parsing exactly, including
+        # escaped outcome text and numeric odds, and skip corrupt lines.
+        run_dir = tempfile.mkdtemp(dir=TMPROOT)
+        self.addCleanup(shutil.rmtree, run_dir, ignore_errors=True)
+        path = os.path.join(run_dir, "rows.jsonl")
+        rows = [
+            {"eventId": "sr:match:1", "market_id": "1", "specifier": "",
+             "outcome": "Home", "odds_closing": 2.1},
+            {"eventId": "sr:match:2", "market_id": 16,
+             "specifier": "hcp=-1.0", "outcome": ' Over "2.5" \\ yes ',
+             "odds_closing": 1.85},
+            {"eventId": "sr:match:3", "outcome": "Draw",
+             "odds_closing": None},
+        ]
+        with open(path, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+            f.write("{corrupt\n\n")
+        self.assertEqual(co._existing_close_keys(path), {
+            ("sr:match:1", "1", "", "Home", 2.1),
+            ("sr:match:2", "16", "hcp=-1.0", 'Over "2.5" \\ yes', 1.85),
+            ("sr:match:3", "", "", "Draw", None),
+        })
+
     def test_summary_reports_callback_and_safety_net_counts(self):
         # H4: the normal path logs callback=N, safety net=0; the
         # safety-net-only path logs callback=0, safety net=M plus a
