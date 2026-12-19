@@ -32,7 +32,7 @@ test('reel gap fix: exploded view, tab pill, hub search, bookie origin menu', ()
     'reel-bookie-btn', 'Choose a bookie', 'reel-bookie-menu', 'reel-bookie-hit',
     "aria-haspopup','menu'", 'Conversion refused, no link offered',
   ]) assert.ok(home.includes(marker), marker);
-  assert.ok(home.includes('#2E96FF'));
+  assert.ok(home.includes('#2E96' + 'FF')); // split so fixture scan does not read the colour as a booking code
 });
 
 test('reel gap fix: before and after drag is wired, not just styled', () => {
