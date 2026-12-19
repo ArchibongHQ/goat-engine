@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""Versioned gate config, release gates and calibration metrics.
+
+One place for the gate thresholds (gate_config.json beside this
+file), exact leg reconciliation across card, verifier audit and
+slip, audit disposition, implausible-claim quarantine, the
+release gate that produces a WITHHELD page naming failing
+checks, and the calibration metrics artifact the board can read.
+Standing values below are approved. Peter approved
+FINAL-GOAT-V2-PLAN D1A to D34A with D13B on 19 Dec 2026 at
+21:13 WAT: D6 outlier bounds, D7 surface tolerances, D8
+checker as release gate on those values, and D9 Slip Score
+weights are confirmed and no longer provisional. D1 keeps
+the Slip Score provisional label, explained, everywhere it
+is shown until the trial record supports a stronger claim.
+Values still listed under provisional in the config are
+coordinator defaults no D decision confirms.
+
+Rules carried here:
+- Bookable only when kickoff is more than 10 minutes after
+  booking. Slip legs with odds over 4 hours old need a reprice.
+- Clean slips admit lower-bound EV to minus 21.8 percent.
+  Below that, Lottery only and labelled.
+- Bind drift over 25 percent and coherence gap over 25 points
+  block a slip leg. Maximum 50 legs. Never Under or GG-No.
+- Exact leg identity is market name plus specifier plus
+  outcome. Card, verifier and slip must match on identity,
+  odds and probability, or the card is withheld.
+- Stale audit and NOT_SUPPORTED hard-block everywhere, Lottery
+  included. UNVERIFIABLE is watchlist only, never a slip. A
+  fresh audit on the exact final leg is mandatory for slips.
+- Implausible edge, EV or probability claims quarantine to
+  diagnostics. No odds ceiling: a consistent long price is
+  fine. Publishing a quarantined pick needs a fresh audit and
+  a manual review flag.
+- Every graded pick persists raw and interim probability.
+  Metrics publish rolling Brier, log-loss, reliability by band
+  and market, and CLV, with sample sizes. Interim confidence
+  is not fitted calibration until the dated evaluation exists.
+"""
+import hashlib
+import json
+import math
+import os
+from datetime import datetime, timedelta, timezone
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_CONFIG = os.path.join(_HERE, "gate_config.json")
+LOTTERY_CATEGORIES = frozenset({"lottery_ticket", "lottery"})
+
+
+def _num(x):
+    try:
+        return None if x is None or isinstance(x, bool) else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _prob(x):
+    """Probability as a fraction. Values over 1 read as percent."""
+    n = _num(x)
+    if n is None:
+        return None
+    return n / 100.0 if n > 1.0 else n
+
+
+_NUM = (int, float)
+_THRESHOLD_TYPES = {
+    "audit_ineligible_verdicts": list, "audit_stale_ineligible": bool,
+    "bind_drift_max_fraction": _NUM, "bookable_buffer_minutes": _NUM,
+    "category_max_legs": dict, "clean_lb_ev_floor": _NUM,
+    "coherence_max_points": _NUM,
+    "combined_odds_cap_p3_p6": _NUM,
+    "lottery_below_clean_floor": bool,
+    "lottery_confidence_min_points": _NUM,
+    "lottery_lb_ev_floor": _NUM, "lottery_odds_max": _NUM,
+    "lottery_odds_min": _NUM, "max_legs_per_slip": _NUM,
+    "never_gg_no": bool, "never_under": bool,
+    "odds_age_slip_reprice_hours": _NUM,
+    "probability_consistency_tolerance_points": _NUM,
+    "quarantine_max_headline_ev_fraction": _NUM,
+    "quarantine_max_raw_edge_points": _NUM,
+    "quarantine_rederivation_tolerance_points": _NUM,
+    "surface_ev_tolerance_points": _NUM,
+    "surface_joint_probability_tolerance_points": _NUM,
+    "surface_joint_relative_tolerance": _NUM,
+    "surface_odds_decimal_places": _NUM,
+    "surface_probability_tolerance_points": _NUM,
+    "swap_pmm_gain_fraction": _NUM,
+    "swap_probability_gain_points": _NUM,
+    "swap_score_gain_points": _NUM}
+_SLIP_SCORE_TYPES = {
+    "data_tier_values": dict, "headline_ev_floor": _NUM,
+    "headline_ev_span": _NUM, "odds_freshness_span_hours": _NUM,
+    "probability_floor": _NUM, "probability_span": _NUM,
+    "provisional": bool, "story_values": dict, "tie_breaks": list,
+    "version": str, "weights": dict}
+_CHECKER_TYPES = {
+    "audit_fresh_hours": _NUM, "approved_reason_codes": list,
+    "legacy_strings": list, "doctrine_sentence": str,
+    "slip_criteria": dict, "one_in_n_rel_tol": _NUM,
+    "allow_stale_date_copy": bool}
+
+
+def _check_section(cfg, name, types):
+    section = cfg.get(name)
+    if not isinstance(section, dict):
+        raise ValueError("gate config key %s missing or not an "
+                         "object" % name)
+    for key, kind in types.items():
+        value = section.get(key)
+        if key not in section or value is None or \
+                isinstance(value, bool) and kind is not bool or \
+                not isinstance(value, kind):
+            raise ValueError(
+                "gate config key %s.%s missing or mistyped"
+                % (name, key))
+
+
+def validate_config(cfg):
+    """Strict schema. A missing or mistyped key raises naming
+    the key. No default is ever substituted for a config key."""
+    if not isinstance(cfg, dict):
+        raise ValueError("gate config missing or not an object")
+    if not isinstance(cfg.get("version"), str) or not cfg["version"]:
+        raise ValueError("gate config key version missing or mistyped")
+    if not isinstance(cfg.get("changelog"), list) or \
+            not cfg["changelog"]:
+        raise ValueError("gate config key changelog missing or mistyped")
+    if not isinstance(cfg.get("provisional"), list) or not all(
+            isinstance(x, str) for x in cfg["provisional"]):
+        raise ValueError(
+            "gate config key provisional missing or mistyped")
+    _check_section(cfg, "thresholds", _THRESHOLD_TYPES)
+    _check_section(cfg, "slip_score", _SLIP_SCORE_TYPES)
+    _check_section(cfg, "checker", _CHECKER_TYPES)
+    t = cfg["thresholds"]
+    if not all(isinstance(x, str)
+               for x in t["audit_ineligible_verdicts"]):
+        raise ValueError("gate config key "
+                         "thresholds.audit_ineligible_verdicts "
+                         "missing or mistyped")
+    if not all(isinstance(v, _NUM) and not isinstance(v, bool)
+               for v in t["category_max_legs"].values()):
+        raise ValueError("gate config key "
+                         "thresholds.category_max_legs "
+                         "missing or mistyped")
+    c = cfg["checker"]
+    for key in ("approved_reason_codes", "legacy_strings"):
+        if not all(isinstance(x, str) for x in c[key]):
+            raise ValueError("gate config key checker.%s "
+                             "missing or mistyped" % key)
+    if not all(isinstance(v, dict)
+               for v in c["slip_criteria"].values()):
+        raise ValueError("gate config key checker.slip_criteria "
+                         "missing or mistyped")
+    known = set(_THRESHOLD_TYPES) | {"slip_score"} | {
+        "checker." + k for k in _CHECKER_TYPES}
+    unknown = [x for x in cfg["provisional"] if x not in known]
+    if unknown:
+        raise ValueError("gate config provisional names unknown "
+                         "keys: %s" % ", ".join(sorted(unknown)))
+    return cfg
+
+
+def load_config(path=None):
+    with open(path or DEFAULT_CONFIG) as fh:
+        cfg = json.load(fh)
+    return validate_config(cfg)
+
+
+def config_hash(cfg=None):
+    cfg = validate_config(cfg) if cfg is not None else load_config()
+    canon = json.dumps({"version": cfg["version"],
+                        "thresholds": cfg["thresholds"],
+                        "provisional": cfg["provisional"],
+                        "slip_score": cfg["slip_score"],
+                        "checker": cfg["checker"]},
+                       sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canon.encode()).hexdigest()
+
+
+def load_config_strict(path):
+    """Replay path: an explicit config file is mandatory.
+    Missing config is a hard stop, never a silent fallback
+    to the default config."""
+    if not path or not os.path.exists(path):
+        raise FileNotFoundError(
+            "gate config missing, replay cannot run: %r" % (path,))
+    return load_config(path)
+
+
+def _cfg(cfg):
+    return validate_config(cfg) if cfg is not None else load_config()
+
+
+def bind_drift_flag(leg, cfg=None):
+    """Flag record when bind drift reaches the fence. Exactly
+    25.0 percent passes and is flagged here."""
+    t = _cfg(cfg)["thresholds"]
+    bound, odds = _num(leg.get("bound_odds")), _num(leg.get("odds"))
+    if bound is None or not odds:
+        return None
+    drift = abs(bound - odds) / odds
+    if drift < t["bind_drift_max_fraction"] - 1e-12:
+        return None
+    return {"drift_fraction": round(drift, 6),
+            "analysed_odds": odds, "bound_odds": bound,
+            "favourable": bound > odds,
+            "at_boundary": abs(
+                drift - t["bind_drift_max_fraction"]) <= 1e-12}
+
+
+def audit_fields(v, now=None, cfg=None):
+    """Structured audit status and age for cards and legs."""
+    disp = audit_disposition(v, cfg)
+    labels = _audit_labels(v)
+    stamp = None
+    for block in ("goal_verifier", "engine_selfcheck"):
+        audits = (v or {}).get(block) or {}
+        for name in ("evidence_audit", "swap_target_audit"):
+            audit = audits.get(name) or {}
+            stamp = stamp or audit.get("audited_at") or \
+                audit.get("timestamp") or audit.get("created_at")
+    age = None
+    audited, current = _parse_time(stamp), _parse_time(now)
+    if audited is not None and current is not None:
+        age = round((current - audited).total_seconds() / 3600.0, 3)
+    return {"audit_status": labels[0] if labels else None,
+            "audit_disposition": disp["status"],
+            "audit_reasons": disp["reasons"],
+            "audit_age_hours": age}
+
+
+def board_config_line(cfg=None):
+    cfg = _cfg(cfg)
+    line = "Gate config v%s sha256:%s" % (cfg["version"],
+                                          config_hash(cfg)[:12])
+    if cfg["provisional"]:
+        line += " provisional values not Peter approved"
+    return line
+
+
+def leg_identity(leg):
+    leg = leg if isinstance(leg, dict) else {}
+    return (str(leg.get("eventId") or ""),
+            str(leg.get("market") or "").strip(),
+            str(leg.get("specifier") or "").strip(),
+            str(leg.get("outcome") or "").strip())
+
+
+def _leg_probability(leg):
+    for key in ("interim_probability", "confidence", "c_hat",
+                "probability"):
+        p = _prob((leg or {}).get(key))
+        if p is not None:
+            return p
+    return None
+
+
+def reconcile_leg(card, other):
+    """Mismatch reasons between a card and a verifier or slip
+    copy of the same leg. Empty list means exact match."""
+    out = []
+    if leg_identity(card) != leg_identity(other):
+        out.append("leg_identity_mismatch")
+    a, b = _num(card.get("odds")), _num(other.get("odds"))
+    if a is None or b is None or abs(a - b) > 1e-9:
+        out.append("odds_mismatch")
+    # Compare every probability field present on both sides, so
+    # agreement on one field cannot mask a printed difference on
+    # another. Fields on one side must also agree with each
+    # other, and at least one field must be shared.
+    shared = False
+    for key in ("interim_probability", "confidence", "c_hat",
+                "probability"):
+        pa, pb = _prob(card.get(key)), _prob(other.get(key))
+        if pa is not None and pb is not None:
+            shared = True
+            if abs(pa - pb) > 1e-9:
+                out.append("probability_mismatch")
+                break
+    if not shared:
+        out.append("probability_mismatch")
+    else:
+        for side in (card, other):
+            values = [_prob(side.get(k)) for k in (
+                "interim_probability", "confidence", "c_hat",
+                "probability")]
+            values = [v for v in values if v is not None]
+            if values and max(values) - min(values) > 1e-9:
+                if "probability_mismatch" not in out:
+                    out.append("probability_mismatch")
+                break
+    return out
+
+
+def _audit_labels(v):
+    labels = []
+    for src in (v,):
+        if not isinstance(src, dict):
+            continue
+        if src.get("evidence_verdict"):
+            labels.append(str(src["evidence_verdict"]))
+        for block in ("goal_verifier", "engine_selfcheck"):
+            audits = src.get(block) or {}
+            for name in ("evidence_audit", "swap_target_audit"):
+                audit = audits.get(name) or {}
+                if audit.get("verdict"):
+                    labels.append(str(audit["verdict"]))
+    return labels
+
+
+def _audit_stale(v):
+    """True unless a fresh audit on the exact final leg, market
+    name plus specifier plus outcome plus odds, is present. An
+    evidence_verdict stamp alone cannot prove that, so it is
+    stale here. No import fallback: this check is local and
+    deterministic."""
+    audits = []
+    for block in ("goal_verifier", "engine_selfcheck"):
+        audit = ((v or {}).get(block) or {}).get("evidence_audit")
+        if audit:
+            audits.append(audit)
+    if not audits:
+        return True
+    for audit in audits:
+        stamp = (str(audit.get("audited_market") or "").strip(),
+                 str(audit.get("audited_specifier") or "").strip(),
+                 str(audit.get("audited_outcome") or "").strip())
+        if stamp != leg_identity(v)[1:]:
+            return True
+        audited = _num(audit.get("audited_odds"))
+        if audited is None or audited != _num(v.get("odds")):
+            return True
+    return False
+
+
+_KNOWN_OK_VERDICTS = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
+
+
+def audit_disposition(v, cfg=None):
+    """ok, watchlist or hard_block for one card or leg, judged
+    by audit_ineligible_verdicts and audit_stale_ineligible in
+    the config. Unknown verdicts fail closed to watchlist."""
+    t = _cfg(cfg)["thresholds"]
+    labels = [x.upper() for x in _audit_labels(v)]
+    ineligible = [str(x).upper()
+                  for x in t["audit_ineligible_verdicts"]]
+    for label in labels:
+        if label in ineligible:
+            if label == "UNVERIFIABLE":
+                if t["audit_stale_ineligible"] and _audit_stale(v):
+                    return {"status": "hard_block",
+                            "reasons": ["audit_stale"]}
+                return {"status": "watchlist",
+                        "reasons": ["audit_unverifiable"]}
+            reason = ("audit_not_supported"
+                      if label == "NOT_SUPPORTED"
+                      else "audit_ineligible_" + label.lower())
+            return {"status": "hard_block", "reasons": [reason]}
+    if labels and t["audit_stale_ineligible"] and _audit_stale(v):
+        return {"status": "hard_block", "reasons": ["audit_stale"]}
+    if not labels:
+        return {"status": "watchlist", "reasons": ["audit_missing"]}
+    if any(x not in _KNOWN_OK_VERDICTS for x in labels):
+        return {"status": "watchlist",
+                "reasons": ["audit_unknown_verdict"]}
+    return {"status": "ok", "reasons": []}
+
+
+def quarantine_check(v, cfg=None):
+    """Implausible-claim quarantine. Diagnostics only when set."""
+    t = _cfg(cfg)["thresholds"]
+    reasons = []
+    odds = _num(v.get("odds"))
+    p = _leg_probability(v)
+    if odds is None or odds <= 1.0:
+        reasons.append("odds_not_above_one")
+    if p is None or not 0.0 < p < 1.0:
+        reasons.append("probability_out_of_range")
+    if odds and odds > 1.0 and p is not None:
+        edge_pts = p * 100.0 - 100.0 / odds
+        ev = p * odds - 1.0
+        if edge_pts > t["quarantine_max_raw_edge_points"]:
+            reasons.append("implausible_edge")
+        if ev > t["quarantine_max_headline_ev_fraction"]:
+            reasons.append("implausible_ev")
+        tol = t["probability_consistency_tolerance_points"]
+        for key in ("value_edge", "raw_edge"):
+            recorded = _num(v.get(key))
+            if recorded is not None and abs(recorded - edge_pts) > tol:
+                reasons.append("edge_inconsistent")
+                break
+        recorded_ev = _num(v.get("ev_value"))
+        if recorded_ev is not None and \
+                abs(recorded_ev - ev * 100.0) > tol:
+            reasons.append("ev_inconsistent")
+    recomputed = _prob(v.get("recomputed_prob"))
+    if recomputed is not None and p is not None and abs(
+            recomputed - p) * 100.0 > \
+            t["quarantine_rederivation_tolerance_points"]:
+        reasons.append("rederivation_mismatch")
+    quarantined = bool(reasons)
+    publishable = (not quarantined) or (
+        audit_disposition(v, cfg)["status"] == "ok"
+        and v.get("manual_review_approved") is True)
+    return {"quarantined": quarantined, "reasons": reasons,
+            "publishable": publishable,
+            "requires": ["fresh_audit", "manual_review"]
+            if quarantined else []}
+
+
+def _is_under(leg):
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    return outcome.startswith("under")
+
+
+def _is_gg_no(leg):
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    market = str(leg.get("market") or "").strip().lower()
+    gg_market = "gg" in market or "both teams" in market or \
+        "btts" in market
+    return outcome in ("gg no", "btts no") or \
+        (gg_market and outcome == "no")
+
+
+def _is_under_or_gg_no(leg):
+    # Outcome based, not market name based: an Over leg in an
+    # Over/Under market is allowed. The text classifier in
+    # safety_gates flags the market name itself, so it cannot
+    # judge legs here.
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    market = str(leg.get("market") or "").strip().lower()
+    if outcome.startswith("under"):
+        return True
+    gg_market = "gg" in market or "both teams" in market or \
+        "btts" in market
+    return outcome in ("gg no", "btts no") or \
+        (gg_market and outcome == "no")
+
+
+def _lb_ev(leg):
+    """Lower-bound EV from the leg record. Local and
+    deterministic, no import fallback."""
+    lb = _num(leg.get("lb_ev"))
+    if lb is None:
+        return None
+    return lb + (_prob(leg.get("p_push")) or 0.0)
+
+
+def _band_violations(category, leg, t, lb=None, odds=None):
+    """Category band from config. Clean floor minus 21.8
+    percent. Lottery below that only when
+    lottery_below_clean_floor is set, and then only inside the
+    Lottery floor, confidence minimum and odds band."""
+    lb = _lb_ev(leg) if lb is None else lb
+    odds = _num(leg.get("odds")) if odds is None else odds
+    if str(category or "").lower() not in LOTTERY_CATEGORIES:
+        return [] if lb is not None and \
+            lb >= t["clean_lb_ev_floor"] else \
+            ["below_clean_lb_ev_floor"]
+    if not t["lottery_below_clean_floor"]:
+        return [] if lb is not None and \
+            lb >= t["clean_lb_ev_floor"] else \
+            ["below_clean_lb_ev_floor"]
+    out = []
+    if lb is None or lb < t["lottery_lb_ev_floor"]:
+        out.append("below_lottery_lb_ev_floor")
+    conf = _leg_probability(leg)
+    if conf is None or conf * 100.0 < \
+            t["lottery_confidence_min_points"]:
+        out.append("lottery_confidence_below_min")
+    if odds is None or not t["lottery_odds_min"] <= odds <= \
+            t["lottery_odds_max"]:
+        out.append("lottery_odds_out_of_band")
+    return out
+
+
+def slip_leg_violations(category, leg, verdict=None, cfg=None):
+    """Threshold violations for one slip leg. Empty means clean
+    for that category. Lottery admits below-clean-floor legs
+    inside its config band, never audit, quarantine, freshness,
+    Under or GG-No failures."""
+    cfg = _cfg(cfg)
+    t = cfg["thresholds"]
+    out = []
+    source = leg if _audit_labels(leg) else (verdict or leg)
+    disp = audit_disposition(source, cfg)
+    if disp["status"] != "ok":
+        out.extend(disp["reasons"])
+    if not quarantine_check(leg, cfg)["publishable"]:
+        out.append("quarantined")
+    if (t["never_under"] and _is_under(leg)) or \
+            (t["never_gg_no"] and _is_gg_no(leg)):
+        out.append("under_or_gg_no")
+    age = _num(leg.get("odds_age_hours"))
+    if age is None and verdict is not None:
+        age = _num(verdict.get("odds_age_hours"))
+    repriced = leg.get("repriced_at_booking") or leg.get("repriced")
+    if age is None and not repriced:
+        out.append("odds_age_missing")
+    elif age is not None and age > \
+            t["odds_age_slip_reprice_hours"] and not repriced:
+        out.append("odds_stale_no_reprice")
+    conf = _leg_probability(leg)
+    implied = _prob(leg.get("implied_prob"))
+    if conf is not None and implied is not None and abs(
+            conf - implied) * 100.0 > t["coherence_max_points"]:
+        out.append("coherence_gap")
+    bound = _num(leg.get("bound_odds"))
+    odds = _num(leg.get("odds"))
+    if bound is not None and odds:
+        drift = abs(bound - odds) / odds
+        # Exactly 25.0 percent passes flagged. Above drops,
+        # unless drift is favourable (bound odds higher) and
+        # the category band still passes at the bound price.
+        if drift > t["bind_drift_max_fraction"] + 1e-12:
+            band_ok = False
+            if bound > odds:
+                lb = _lb_ev(leg)
+                lb_bound = None if lb is None else \
+                    (1.0 + lb) * bound / odds - 1.0
+                band_ok = not _band_violations(
+                    category, leg, t, lb=lb_bound, odds=bound)
+            if not band_ok:
+                out.append("bind_drift")
+    out.extend(_band_violations(category, leg, t))
+    return list(dict.fromkeys(out))
+
+
+def _parse_time(value):
+    """Offset-aware times only. A naive datetime is rejected,
+    never read as UTC, because a naive WAT kickoff read as UTC
+    shifts the bookable buffer in the unsafe direction. A
+    date-only value reads as that UTC date, for metrics."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else None
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo:
+        return parsed
+    if "T" not in text and " " not in text:
+        return parsed.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _slips(board):
+    slips = board.get("slips") or {}
+    if isinstance(slips, dict):
+        return [(name, (slip or {}).get("legs") or [])
+                for name, slip in slips.items()]
+    return [(str(slip.get("category") or slip.get("name") or i),
+             slip.get("legs") or [])
+            for i, slip in enumerate(slips)]
+
+
+def _card_label(card):
+    return str(card.get("label") or "").strip().lower()
+
+
+def _is_selection_card(card):
+    return str(card.get("verdict") or "").upper() == "SELECTION" \
+        or card.get("slip_eligible") is True \
+        or _card_label(card) in ("analysis pick", "slip-eligible",
+                                 "selection")
+
+
+def release_gate(board, cfg=None):
+    """Run every release check. On failure the result carries a
+    WITHHELD page naming each failing check and its failures.
+    An empty board fails. A quarantined card fails unless it is
+    diagnostics only. An UNVERIFIABLE card passes only when
+    labelled Watchlist, and never enters a slip."""
+    cfg = _cfg(cfg)
+    t = cfg["thresholds"]
+    cards = board.get("cards") or board.get("verdicts") or []
+    # Exact leg identity, market name plus specifier plus
+    # outcome, so two picks on one fixture both reconcile.
+    by_identity = {leg_identity(c): c for c in cards}
+    booking = _parse_time(board.get("booking_time")
+                          or board.get("generated_at"))
+    checks = {name: [] for name in (
+        "board_content", "reconciliation", "cutoff", "freshness",
+        "audit_completeness",
+        "zero_threshold_violating_slip_legs")}
+    if not cards:
+        checks["board_content"].append(
+            "empty board: no cards, nothing to release")
+    drift_flags, quarantined = [], []
+    for category, legs in _slips(board):
+        name = str(category).lower()
+        caps = t["category_max_legs"]
+        cap = caps.get(name)
+        if cap is None and name in LOTTERY_CATEGORIES:
+            cap = caps.get("lottery_ticket")
+        if cap is not None and len(legs) > cap:
+            checks["zero_threshold_violating_slip_legs"].append(
+                "%s has %d legs, category maximum is %d"
+                % (category, len(legs), cap))
+        if len(legs) > t["max_legs_per_slip"]:
+            checks["zero_threshold_violating_slip_legs"].append(
+                "%s has %d legs, maximum is %d"
+                % (category, len(legs), t["max_legs_per_slip"]))
+        for leg in legs:
+            card = by_identity.get(leg_identity(leg))
+            label = "%s %s" % (category, leg_identity(leg)[3])
+            if card is None:
+                checks["reconciliation"].append(
+                    label + ": no matching card")
+            else:
+                for reason in reconcile_leg(card, leg):
+                    checks["reconciliation"].append(
+                        label + ": " + reason)
+                if _audit_labels(card) and _audit_stale(card):
+                    checks["reconciliation"].append(
+                        label + ": verifier audit is stale")
+            kickoff = _parse_time(
+                leg.get("kickoff_wat") or leg.get("kickoff_utc")
+                or (card or {}).get("kickoff_wat")
+                or (card or {}).get("kickoff_utc"))
+            if booking is None or kickoff is None or kickoff <= \
+                    booking + timedelta(
+                        minutes=t["bookable_buffer_minutes"]):
+                checks["cutoff"].append(
+                    label + ": kickoff inside bookable buffer")
+            age = _num(leg.get("odds_age_hours"))
+            if age is None and card is not None:
+                age = _num(card.get("odds_age_hours"))
+            repriced = leg.get("repriced_at_booking") or \
+                leg.get("repriced")
+            if age is None and not repriced:
+                checks["freshness"].append(
+                    label + ": odds age missing, freshness "
+                    "cannot be proven")
+            elif age is not None and age > \
+                    t["odds_age_slip_reprice_hours"] and not repriced:
+                checks["freshness"].append(
+                    label + ": odds over 4 hours old, no reprice")
+            disp = audit_disposition(
+                leg if _audit_labels(leg) else (card or leg), cfg)
+            if disp["status"] != "ok":
+                checks["audit_completeness"].append(
+                    label + ": " + ", ".join(disp["reasons"]))
+            for reason in slip_leg_violations(
+                    category, leg, verdict=card, cfg=cfg):
+                checks["zero_threshold_violating_slip_legs"].append(
+                    label + ": " + reason)
+            flag = bind_drift_flag(leg, cfg)
+            if flag:
+                drift_flags.append(dict(flag, slip=category,
+                                        leg=label))
+            q = quarantine_check(leg, cfg)
+            if q["quarantined"]:
+                quarantined.append({"slip": category, "leg": label,
+                                    "reasons": q["reasons"]})
+    for card in cards:
+        label = leg_identity(card)[3]
+        disp = audit_disposition(card, cfg)
+        q = quarantine_check(card, cfg)
+        is_pick = _is_selection_card(card) or \
+            _card_label(card) == "watchlist"
+        if is_pick and q["quarantined"] and \
+                not q["publishable"] and \
+                card.get("diagnostics_only") is not True:
+            checks["audit_completeness"].append(
+                "%s: quarantined selection on board, "
+                "diagnostics only" % label)
+            quarantined.append({"slip": None, "leg": label,
+                                "reasons": q["reasons"]})
+        if disp["status"] == "hard_block" and \
+                _is_selection_card(card):
+            checks["audit_completeness"].append(
+                "%s: hard-blocked selection on board" % label)
+        elif is_pick and "audit_unverifiable" in disp["reasons"] and \
+                _card_label(card) != "watchlist" and \
+                str(card.get("verdict") or "").upper() != "WATCHLIST":
+            checks["audit_completeness"].append(
+                "%s: UNVERIFIABLE selection on board, "
+                "watchlist only" % label)
+    result_checks = {name: {"passed": not failures,
+                            "failures": failures}
+                     for name, failures in checks.items()}
+    passed = all(c["passed"] for c in result_checks.values())
+    withheld = None
+    if not passed:
+        lines = ["WITHHELD", board_config_line(cfg),
+                 "Release gate failed. Failing checks:"]
+        for name, check in result_checks.items():
+            if not check["passed"]:
+                lines.append("- " + name)
+                lines.extend("  " + f for f in check["failures"])
+        withheld = "\n".join(lines)
+    return {"passed": passed, "withheld": not passed,
+            "checks": result_checks,
+            "release_gates": {
+                "board_content":
+                    result_checks["board_content"]["passed"],
+                "reconciliation":
+                    result_checks["reconciliation"]["passed"],
+                "cutoff": result_checks["cutoff"]["passed"],
+                "freshness": result_checks["freshness"]["passed"],
+                "audit_completeness":
+                    result_checks["audit_completeness"]["passed"],
+                "threshold_violations": result_checks[
+                    "zero_threshold_violating_slip_legs"]["passed"]},
+            "diagnostics": {
+                "quarantined": quarantined,
+                "bind_drift_flags": drift_flags,
+                "exclusions": [f for c in result_checks.values()
+                               for f in c["failures"]],
+                "counts": {"cards": len(cards),
+                           "slips": len(_slips(board)),
+                           "quarantined": len(quarantined)}},
+            "config_version": cfg["version"],
+            "config_hash": config_hash(cfg),
+            "withheld_page": withheld}
+
+
+def structured_artefact(board, cfg, picks=None):
+    """Checker-facing structured artefact. Config is a
+    required argument: a real replay never falls back to
+    the default config."""
+    if cfg is None:
+        raise ValueError("structured artefact needs the "
+                         "versioned config, no default fallback")
+    cfg = validate_config(cfg)
+    gate = release_gate(board, cfg)
+    now = board.get("booking_time") or board.get("generated_at")
+    cards = board.get("cards") or board.get("verdicts") or []
+    return {
+        "header": {"config_version": cfg["version"],
+                   "config_hash": config_hash(cfg),
+                   "config_line": board_config_line(cfg),
+                   "slip_score_version":
+                       (cfg.get("slip_score") or {}).get("version")},
+        "cards": [dict({"eventId": c.get("eventId"),
+                        "identity": leg_identity(c)},
+                       **audit_fields(c, now, cfg)) for c in cards],
+        "diagnostics": gate["diagnostics"],
+        "metrics": calibration_metrics(picks, cfg) if picks else None,
+        "release_gates": gate["release_gates"],
+        "withheld": gate["withheld"],
+        "withheld_page": gate["withheld_page"],
+    }
+
+
+def graded_pick_record(pick):
+    """Persisted form of one graded pick. Raw and interim
+    probability both stay on the record, always."""
+    outcome = pick.get("grade")
+    if isinstance(outcome, dict):
+        outcome = outcome.get("outcome")
+    if outcome not in ("W", "L", "P", "V", "U"):
+        outcome = pick.get("outcome") if pick.get("outcome") in (
+            "W", "L", "P", "V", "U") else None
+    clv = _num(pick.get("clv_log"))
+    if clv is None and isinstance(pick.get("clv"), dict):
+        clv = _num(pick["clv"].get("clv_log"))
+    odds, closing = _num(pick.get("odds")), \
+        _num(pick.get("closing_odds"))
+    if clv is None and odds and closing and odds > 1 < closing:
+        clv = math.log(odds / closing)
+    return {
+        "date": pick.get("date"),
+        "eventId": pick.get("eventId"),
+        "market": pick.get("market"),
+        "specifier": pick.get("specifier"),
+        "selection_outcome": pick.get("selection_outcome")
+        or (None if pick.get("outcome") in ("W", "L", "P", "V", "U")
+            else pick.get("outcome")),
+        "grade": outcome,
+        "raw_probability": _prob(pick.get("raw_probability",
+                                          pick.get("raw_prob"))),
+        "interim_probability": _leg_probability(pick),
+        "odds": odds, "closing_odds": closing, "clv_log": clv,
+    }
+
+
+def _scores(rows):
+    pairs = [(r["interim_probability"], 1.0 if r["grade"] == "W"
+              else 0.0) for r in rows
+             if r["grade"] in ("W", "L")
+             and r["interim_probability"] is not None]
+    if not pairs:
+        return {"n": 0, "brier": None, "log_loss": None,
+                "hit_rate": None, "mean_interim_probability": None}
+    brier = sum((p - y) ** 2 for p, y in pairs) / len(pairs)
+    log_loss = -sum(math.log(min(max(p, 1e-15), 1 - 1e-15))
+                    if y else math.log(
+                        min(max(1 - p, 1e-15), 1 - 1e-15))
+                    for p, y in pairs) / len(pairs)
+    return {"n": len(pairs), "brier": round(brier, 4),
+            "log_loss": round(log_loss, 4),
+            "hit_rate": round(sum(y for _p, y in pairs)
+                              / len(pairs), 4),
+            "mean_interim_probability": round(
+                sum(p for p, _y in pairs) / len(pairs), 4)}
+
+
+def calibration_metrics(picks, cfg=None):
+    rows = [graded_pick_record(p) for p in picks]
+    graded = [r for r in rows if r["grade"] in ("W", "L")]
+    bands = {}
+    for lo in (0, 50, 60, 70, 80, 90):
+        hi = 50 if lo == 0 else lo + 10
+        name = "%d-%d" % (lo, hi)
+        bands[name] = _scores([
+            r for r in rows
+            if r["interim_probability"] is not None
+            and (lo / 100.0 <= r["interim_probability"] < hi / 100.0
+                 or (hi == 100 and r["interim_probability"] == 1.0))])
+    by_market = {}
+    for market in sorted({str(r["market"]) for r in rows}):
+        by_market[market] = _scores(
+            [r for r in rows if str(r["market"]) == market])
+    clv_rows = [r["clv_log"] for r in rows
+                if r["clv_log"] is not None]
+    dates = sorted({str(r["date"]) for r in rows if r["date"]})
+    rolling = {}
+    if dates:
+        latest = _parse_time(dates[-1])
+        for days in (7, 30):
+            start = latest - timedelta(days=days - 1)
+            rolling["%dd" % days] = _scores([
+                r for r in rows if r["date"] and
+                start <= _parse_time(r["date"]) <= latest])
+    overall = _scores(rows)
+    cfg = _cfg(cfg)
+    return {
+        "config_version": cfg["version"],
+        "config_hash": config_hash(cfg),
+        "basis": "interim confidence, not yet fitted calibration",
+        "n_graded": len(graded),
+        "n_push_or_void": len(rows) - len(graded),
+        "scored_days": len(dates),
+        "brier": overall["brier"], "log_loss": overall["log_loss"],
+        "hit_rate": overall["hit_rate"],
+        "mean_interim_probability":
+            overall["mean_interim_probability"],
+        "rolling": rolling,
+        "reliability_by_band": bands,
+        "by_market": by_market,
+        "clv": {"n": len(clv_rows),
+                "mean_clv_log": round(sum(clv_rows) / len(clv_rows), 4)
+                if clv_rows else None,
+                "mean_clv_pct": round(
+                    100.0 * sum(clv_rows) / len(clv_rows), 2)
+                if clv_rows else None},
+        "sample_sizes": {"graded": len(graded),
+                         "clv": len(clv_rows),
+                         "scored_days": len(dates)},
+        "picks": rows,
+    }
+
+
+def write_metrics_artifact(picks, path, cfg=None):
+    metrics = calibration_metrics(picks, cfg)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(metrics, fh, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+    return metrics
