@@ -191,6 +191,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // Founding: first 50 paid users. Assignment is idempotent and the
   // price lock is a snapshot of the decided prices at assignment, so
   // a later price rise cannot move a founding member.
+  // Pure read for read-only surfaces: foundingFor assigns the badge
+  // for a paid caller under the cap, so a GET must never call it.
+  const isFounding = (userId) => db.data.founding.some((x) => x.userId === userId);
   function foundingFor(userId) {
     const existing = db.data.founding.find((x) => x.userId === userId);
     if (existing) return { founding: true, ...existing };
@@ -315,7 +318,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       db.save();
       return { ok: true, giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, friend, referrer };
     },
-    foundingFor,
+    foundingFor, isFounding,
     cancelInfo() {
       return { ok: true, selfServeCancel: false, route: 'support-chat',
         faq: 'How to cancel: open support chat, say you want to cancel, support confirms in the same thread with a reference. Your pass runs to the end of the days you paid for. No refunds, credit only where the terms allow.',
