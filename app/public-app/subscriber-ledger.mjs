@@ -139,8 +139,10 @@ export function personalRecords(entries, { from = null, to = null } = {}) {
       avgClvPct: clv.length
         ? round2(clv.reduce((a, b) => a + b, 0) / clv.length) : null },
     lines,
-    note: 'Your own settled history only. This view never holds money '
-      + 'and never places a bet. 18+ only.' };
+    note: 'Self-reported: your own settled history only, from codes, '
+      + 'stakes and results you reported yourself. Not verified '
+      + 'results. This view never holds money and never places a '
+      + 'bet. 18+ only.' };
 }
 
 export function createSubscriberLedger({ db, now = () => Date.now() }) {

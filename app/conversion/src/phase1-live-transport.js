@@ -52,8 +52,10 @@ export function createFamilyTransport({ fetchImpl = fetch } = {}) {
   });
 }
 // BetKing (Cloudflare challenge) and Bet9ja (Akamai 403) block curl,
-// rechecked 19 Dec 2026. Browser codes RN1VRC and 66BCFRL prove the
-// UI route only; endpoint shapes were not captured, so refuse.
+// rechecked 19 Dec 2026. Browser codes RN1VRC, 66BCFRL and 66BDRFN
+// prove the UI route only, exact 2 of 2 each; Bet9ja page fields
+// txtPrenotatore, txtImporto and txtCodiceCoupon are recorded, but
+// endpoint shapes were not captured, so refuse. No bypass.
 export function createBet9jaTransport() {
   throw new Error('Bet9ja transport not captured yet: Akamai blocks curl, '
     + 'logged-out create and load requests must come from a browser capture');

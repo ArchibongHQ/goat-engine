@@ -21,12 +21,38 @@ id in the record, or alert_send_failed carries the send error. A
 record checked after 06:30 WAT is late and says so; it is never
 backdated. No record by 06:30 WAT means the watchdog did not fire.
 
-Manual re-run: check fixtures acquired and selections assigned
-first, then bundle publish state. Re-run the board only from the
-engine runbook (the daily pipeline cron steps), then re-run
-pipeline_watchdog.py --semantic --run-dir <run folder> and confirm
-the new record reads ok. A withheld board ships the WITHHELD notice
-and the credit path; never a fallback board. Record the cause.
+Every semantic run writes a dated result summary,
+watchdog_alerts/summary_<date>_<time>.json, OK and alert alike. The
+summary names the semantic state: board shipped, withheld or
+missing, delivery ledger counts for the day (counts only, never chat
+or message ids), and the pipeline health result with its reason. An
+alert artifact, watchdog_alerts/alert_<date>_<time>.json, is written
+only on semantic failure. A summary with no alert artifact means the
+check ran and passed. No summary by 06:30 WAT means the watchdog did
+not run, which is itself the defect to report.
+
+Manual re-run, step by step:
+
+1. Read the newest summary in watchdog_alerts/. Name the failed
+   check and the health reason in plain words before touching
+   anything. If there is no summary, say the watchdog did not run.
+2. Check fixtures acquired and selections assigned first, then
+   bundle publish state, then the delivery ledger counts in the
+   summary. Never resend, re-book or mint a code to clear a check.
+3. Re-run the board only from the engine runbook (the daily
+   pipeline cron steps), and only when the evidence shows the board
+   itself is missing or wrong. A withheld board ships the WITHHELD
+   notice and the credit path; never a fallback board.
+4. Re-run the watchdog by hand:
+   python3 files/pipeline_watchdog.py --semantic --run-dir <run folder>
+   It writes a fresh summary. Confirm the new summary reads ok, the
+   board state reads shipped, and no new alert artifact appeared.
+   A re-run never sends a second same-day alert: when an alert
+   already went out, the summary records alert_deduped with the
+   first message id instead of sending again. A re-run after a
+   failed send still alerts.
+5. Record the cause and the re-run time beside the summary. A late
+   summary stays late; never backdate it.
 
 ## dead-letter
 

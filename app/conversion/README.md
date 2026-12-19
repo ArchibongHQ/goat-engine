@@ -105,11 +105,14 @@ Design notes: `docs/DESIGN.md`. Tests: `node --test` (zero deps).
   20 of 20 both directions logged out: MSport created B2TXC8Z,
   Bangbet created M838c5, each reloaded exact event, market,
   specifier and outcome, odds current and outside identity.
-  Football.com load NDMN4P exact 2 of 2 repriced, create endpoint
-  absent from bundle, CloudFront 403 stopped live calls, create
-  unproven. BetKing RN1VRC and Bet9ja 66BCFRL browser codes only,
-  Cloudflare and Akamai block curl, endpoint shapes uncaptured,
-  transports refuse. Betway create needs login, link only; load
-  BW8AC99A94 returned invalid code on recheck, unproven.
+  Football.com loads NDMN4P and KSVSS0 exact 2 of 2 repriced
+  through the adapter, create endpoint absent from the fetched
+  bundle chunks, create refused and unproven. BetKing RN1VRC and
+  Bet9ja 66BCFRL and 66BDRFN browser codes only, exact 2 of 2 in
+  the UI, Cloudflare and Akamai block curl, endpoint shapes
+  uncaptured, transports refuse, no bypass. Betway create needs
+  login, link and load only; load BW8AC9AAC5 exact 8 of 8 through
+  the adapter, no public 20 outcome code, so Betway load is not
+  20 of 20 proven.
   Honest count: 2 new routes proven 20 of 20 both directions
   (MSport, Bangbet), plus betPawa load 20 of 20 pending shadow.

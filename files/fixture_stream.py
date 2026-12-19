@@ -290,6 +290,46 @@ def _fallback(path, transform=None, strict=False):
     return rows
 
 
+def _load_slim_index_fast(path):
+    """Scalar fixture rows from the slim index, or None to scan.
+
+    19 Dec 2026 T-30 timeout: _scan regex-reads the whole events
+    file (740 MB that day, ~19s idle, minutes under load) and the
+    closing tick did it twice, once for the due list and once in
+    maybe_finalize, outside the fetch deadline. The index beside
+    the source already holds the rows. Trust it only when the
+    manifest row count matches, the source size still matches the
+    manifest, and the index is at least as new as the source, so
+    a source rewritten after indexing falls back to the scan.
+    Hashing the source to verify (load_slim_index) costs as much
+    as the scan under load, so the gate path keeps the hash and
+    this closing-tick path uses size plus mtime. Any problem
+    returns None and the caller scans as before."""
+    try:
+        source = _resolve_source(path)
+        index_path = _default_index_path(path)
+        if os.path.getmtime(index_path) < os.path.getmtime(source):
+            return None
+        with open(index_path, encoding="utf-8") as f:
+            payload = json.load(f)
+        if not isinstance(payload, dict):
+            return None
+        manifest = payload.get("manifest")
+        rows = payload.get("rows")
+        if not isinstance(manifest, dict) or not isinstance(rows, list):
+            return None
+        if manifest.get("rows") != len(rows) or not rows:
+            return None
+        if manifest.get("source_size") != os.path.getsize(source):
+            return None
+        if not all(isinstance(row, dict) for row in rows):
+            return None
+        return [{k: v for k, v in row.items()
+                 if not isinstance(v, (dict, list))} for row in rows]
+    except (OSError, ValueError):
+        return None
+
+
 def load_slim_fixtures(path, strict=False):
     """Fixture file -> list of scalar-only fixture dicts. [] on error.
 
@@ -303,6 +343,9 @@ def load_slim_fixtures(path, strict=False):
         except OSError as exc:
             raise ValueError(
                 "cannot read fixture file %s: %s" % (path, exc)) from exc
+    indexed = _load_slim_index_fast(path)
+    if indexed:
+        return indexed
     try:
         rows = _scan(path)
         if rows:
