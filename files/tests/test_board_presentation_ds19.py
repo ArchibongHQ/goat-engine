@@ -206,10 +206,15 @@ def test_slip_eligible_needs_positive_proof():
                     lb_ev=-0.10, gate_labels=["negative_ev"])
     assert bp.pick_label(stamped_neg, NOW) == "Slip-eligible"
     assert "positive value" not in bp.value_wording(bp.headline_ev(stamped_neg))
-    # EV ranks categories; it is not a second presentation gate.
+    # Expected value ranks categories inside the clean band. A
+    # stamped pick whose lower bound expected value falls below
+    # the clean band floor of minus twenty one point eight points
+    # per one hundred staked is outside the clean slips, so the
+    # card stays on the watchlist and agrees with the slip pool.
     stamped_out = v(confidence=40.0, odds=2.0, slip_eligible=True,
                     lb_ev=-0.30)
-    assert bp.pick_label(stamped_out, NOW) == "Slip-eligible"
+    assert bp.pick_label(stamped_out, NOW) == \
+        "Analysis pick (watchlist)"
     assert "positive value" not in bp.value_wording(
         bp.headline_ev(stamped_out))
 
