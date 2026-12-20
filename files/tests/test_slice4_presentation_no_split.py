@@ -128,15 +128,17 @@ class NoSplitFullDataTest(unittest.TestCase):
                 os.path.join(run, "all_fixtures_%s_part1.html" % DATE)))
             self.assertFalse(os.path.exists(
                 os.path.join(run, "all_fixtures_%s_part2.html" % DATE)))
-            html = open(out, encoding="utf-8").read()
+            with open(out, encoding="utf-8") as f:
+                html = f.read()
             for eid in ("e1", "e2", "e3"):
                 self.assertEqual(html.count("id='%s'" % eid), 1, eid)
             # Full data: every market of every fixture, no truncation.
             self.assertEqual(html.count("Mkt79 &lt;x&gt;"), 3)
             self.assertIn("ENDTAIL", html)
-            manifest = json.load(open(
-                os.path.join(run, "all_fixtures_%s.manifest.json" % DATE),
-                encoding="utf-8"))
+            with open(os.path.join(
+                    run, "all_fixtures_%s.manifest.json" % DATE),
+                    encoding="utf-8") as f:
+                manifest = json.load(f)
             self.assertEqual(list(manifest["outputs"]),
                              ["all_fixtures_%s.html" % DATE])
 
@@ -147,8 +149,10 @@ class NoSplitFullDataTest(unittest.TestCase):
             out2 = os.path.join(run, "two.html")
             self.assertEqual(build(run, out1), 0)
             self.assertEqual(build(run, out2), 0)
-            html1 = open(out1, "rb").read()
-            html2 = open(out2, "rb").read()
+            with open(out1, "rb") as f:
+                html1 = f.read()
+            with open(out2, "rb") as f:
+                html2 = f.read()
             self.assertEqual(html1, html2)
             text = html1.decode("utf-8")
             self.assertNotIn(SECRET_CODE, text)
@@ -217,7 +221,8 @@ class MexicoLabelTest(unittest.TestCase):
     def test_mexico_label_is_informational_only(self):
         path = os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "acquire.py")
-        src = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
         self.assertNotIn("Bookable on Bookie Mexico:", src)
         self.assertIn("informational only", src.lower())
         self.assertIn("booking is against Nigeria", src)
