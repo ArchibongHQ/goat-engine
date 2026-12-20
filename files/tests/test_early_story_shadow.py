@@ -61,14 +61,12 @@ class TestEarlyStoryShadow(unittest.TestCase):
             self.assertTrue(os.path.exists(
                 os.path.join(d, "early_story_shadow.jsonl")))
 
-    def test_no_driver_imports_shadow(self):
+    def test_live_measurement_caller_is_named(self):
         here = os.path.dirname(__file__)
-        for name in os.listdir(os.path.join(here, "..")):
-            if name.endswith(".py") and name != "early_story_shadow.py":
-                src = open(os.path.join(here, "..", name),
-                           encoding="utf-8", errors="ignore").read()
-                self.assertNotIn("early_story_shadow", src, name)
-
+        src = open(os.path.join(here, "..", "merge_early.py"),
+                   encoding="utf-8").read()
+        self.assertIn("_run_early_story_measurement_or_report", src)
+        self.assertIn("early_story_shadow.run(run_dir)", src)
 
 if __name__ == "__main__":
     unittest.main()

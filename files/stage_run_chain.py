@@ -110,6 +110,18 @@ STAGE_FILES = (
     # extracted pure maths beside itself by explicit path. A run
     # folder without it cannot import the selector at all.
     "selector_maths.py",
+    # 20 Dec 2026: no-shadow ledger and live measurement sidecars.
+    # Unstaged, merge_main and merge_early would name a missing module
+    # instead of writing the corners, acceleration and early-story
+    # records on the live run.
+    "no_shadow_ledger.py",
+    "no_shadow_ledger.json",
+    "accel_shadow.py",
+    "accel_budget.py",
+    "corners_coverage_shadow.py",
+    "corners_pressure_shadow.py",
+    "early_story_shadow.py",
+    "sportybet_stats_shadow.py",
 )
 
 

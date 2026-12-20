@@ -1,0 +1,788 @@
+{
+ "dated": "2026-12-20",
+ "entries": [
+  {
+   "blocker": null,
+   "id": "arbiter-oracle-producers",
+   "live_caller_or_surface": "merge and board Arbiter stage",
+   "may_change": "final pick choice between GOAT and Oracle only",
+   "next_step": "Keep scoring both arms daily and prove the full Oracle producer separately.",
+   "owner": "Arbiter lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/arbiter_config.json",
+    "files/arbiter_producer.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "context-live",
+   "live_caller_or_surface": "enrichment and board context stage",
+   "may_change": "labelled context fields only where lawful",
+   "next_step": "Fresh board proof must show lawful context coverage or explicit unavailable states.",
+   "owner": "Context lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/context_live.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "servy-safety",
+   "live_caller_or_surface": "Servy worker and cron bodies",
+   "may_change": "delivery safety, restart and settlement guards",
+   "next_step": "Merge the front desk queue item and run the named drills.",
+   "owner": "Servy lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "crons/daily/daily-oracle-pipeline__daily@01:00:00.md"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "goals-rich-live-ranking",
+   "live_caller_or_surface": "slip_builder Goal Rush ranking",
+   "may_change": "Goal Rush ranking only",
+   "next_step": "Keep the paired harm monitor scored daily.",
+   "owner": "Slip lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/goals_rich.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "three-odds-enhanced-live",
+   "live_caller_or_surface": "slip_builder enhanced three odds method",
+   "may_change": "enhanced three odds slip composition",
+   "next_step": "Land the label rename already prepared on its branch and keep paired scoring.",
+   "owner": "No-shadow labels lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/three_odds_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "xg-and-nonsenior-slips",
+   "live_caller_or_surface": "slip_builder and Arbiter slip categories",
+   "may_change": "bookable slip categories",
+   "next_step": "Land the stale shadow flag correction already prepared on its branch.",
+   "owner": "No-shadow labels lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "slips_config:xg_10",
+    "slips_config:nonsenior"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "consumption-ledger",
+   "live_caller_or_surface": "ledger acceptance and full-data section",
+   "may_change": "classification and acceptance failure only",
+   "next_step": "Keep unexplained dead keys at zero on every fresh run.",
+   "owner": "Data lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/consumption_ledger.py",
+    "files/consumption_ledger.json"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "market-manifest",
+   "live_caller_or_surface": "board gate, validator and market proof",
+   "may_change": "market disposition and named reasons",
+   "next_step": "Fresh replay must reconcile every raw outcome to one disposition.",
+   "owner": "Market lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/market_manifest.py",
+    "files/market_register.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "full-data-display",
+   "live_caller_or_surface": "all-fixtures full-data section",
+   "may_change": "nothing in selection",
+   "next_step": "Fresh board must attach the full enrichment file and name unavailable fields.",
+   "owner": "Board lane",
+   "proof_bar": null,
+   "status": "lawful_display",
+   "surfaces": [
+    "files/fixture_full_data.py",
+    "files/stats_extras.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "rating-and-sharp-reference",
+   "live_caller_or_surface": "board rationale and reference price display",
+   "may_change": "nothing in selection",
+   "next_step": "Keep reference prices labelled and never let them choose a pick.",
+   "owner": "Board lane",
+   "proof_bar": null,
+   "status": "lawful_display",
+   "surfaces": [
+    "files/sharp_edge.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "banned-direction-record",
+   "live_caller_or_surface": "Arbiter producer disposition record",
+   "may_change": "nothing; Under and GG-No pivot live instead",
+   "next_step": "Fresh board proof must show zero banned selections and a pivot record where applicable.",
+   "owner": "Engine lane",
+   "proof_bar": null,
+   "status": "lawful_display",
+   "surfaces": [
+    "files/arbiter_producer.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "accel-measurement",
+   "live_caller_or_surface": "merge_main live measurement sidecar",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Compare modelled batch calls with real acquire call counts before changing pace.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/accel_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "corners-coverage-measurement",
+   "live_caller_or_surface": "merge_main live measurement sidecar",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "At least seven held days, Brier no worse than implied, ROI at least zero and fair CLV at least zero.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/corners_coverage_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "corners-pressure-measurement",
+   "live_caller_or_surface": "merge_main live measurement sidecar",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "At least seven held days, Brier no worse than implied, ROI at least zero and fair CLV at least zero.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/corners_pressure_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "devig-live-measurement",
+   "live_caller_or_surface": "p0_live and build_report",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Score fair-price error daily; the live devig arm remains the shipped method.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/devig_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "dixon-coles-measurement",
+   "live_caller_or_surface": "p1_shadow_wiring from merge_main",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Held-out scoreline Brier and ROI bars in promotion_bars.json.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/dixon_coles_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "early-integrity-measurement",
+   "live_caller_or_surface": "merge_early live measurement sidecar",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Integrity faults must be fixed at cause; this record never gates a leg by itself.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/early_integrity_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "early-story-measurement",
+   "live_caller_or_surface": "merge_early live measurement sidecar",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "At least seven nights, lower median claimed edge and gate-pass rate no worse than the early pick.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/early_story_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "gate-data35-measurement",
+   "live_caller_or_surface": "board_gate live measurement cohort",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Score the data tier cohort until the dated promotion bar is met or killed.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/gate_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "nb-corners-measurement",
+   "live_caller_or_surface": "p1_shadow_wiring from merge_main",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Corners negative-binomial bar in promotion_bars.json.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/nb_corners_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "p1-selector-measurement",
+   "live_caller_or_surface": "p1_shadow_wiring from merge_main",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Selector calibration and paired score bars before any ranking change.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/p1_selector_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "p1-wiring-measurement",
+   "live_caller_or_surface": "merge_main live measurement sidecars",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Each slice keeps its own dated bar and kill rule.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/p1_shadow_wiring.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "promotion-shadow-measurement",
+   "live_caller_or_surface": "promotion and scoring readers",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Promotion bars judge the live system and can kill or roll back an arm.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "shadow-books-measurement",
+   "live_caller_or_surface": "p0_live and paired_settlement",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Paired settlement score by book and market family.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/shadow_books.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "shadow-feed-measurement",
+   "live_caller_or_surface": "promotion_report live measurement section",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Feed rows must reconcile to settled learning rows before promotion use.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/shadow_feed.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "consensus-f8-measurement",
+   "live_caller_or_surface": "promotion_report live measurement section",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Paired log-loss and Brier improvement on the registered stratum.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/shadow_trial_f8.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "sportybet-stats-measurement",
+   "live_caller_or_surface": "fixture_full_data derived stats measurement section",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Derived fields need coverage and paired value proof before pricing use.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/sportybet_stats_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "story-shadow-measurement",
+   "live_caller_or_surface": "promotion_report live measurement section",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "owner": "No-shadow ledger lane",
+   "proof_bar": "Story promotion, suspension and kill bars on settled rows.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/story_shadow.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "b3-blocked-leg-measurement",
+   "live_caller_or_surface": "goal verifier blocked-leg recorder",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "Settle blocked legs and compare against shipped legs before any verifier change.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/engine/b3_driver.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "delta-measurement",
+   "live_caller_or_surface": "delta readings live measurement runner",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "Dated delta bars before any doctrine change.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/delta_measurement.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "news-ablation-measurement",
+   "live_caller_or_surface": "merge_main live measurement sidecar",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "Pick and rank change evidence before any news weight change.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/news_ablation.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "candidate-and-direction-measurement",
+   "live_caller_or_surface": "candidate log and direction cap recorder",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "Paired with-and-without settlement before cap changes.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/candidate_log.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "paired-slip-measurement",
+   "live_caller_or_surface": "morning scoring paired settlement",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "Paired units and harm bars before ranking changes.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/paired_settlement.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "market-record-families",
+   "live_caller_or_surface": "market coverage and manifest proof",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "A family needs a lawful data basis and held-out proof before selectable pricing.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/market_coverage.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "gismo-missing-fields-display",
+   "live_caller_or_surface": "enrichment full-data section",
+   "may_change": "nothing in selection, ranking, booking or delivery",
+   "next_step": "Keep the record named on the live surface and settle it against the named bar.",
+   "owner": "Engine lane",
+   "proof_bar": "Coverage and paired value proof before pricing use.",
+   "status": "lawful_display",
+   "surfaces": [
+    "files/gismo_missing_fields.py"
+   ]
+  },
+  {
+   "blocker": "APWin paid reliance is not licensed for the paid product.",
+   "id": "apwin-xg",
+   "live_caller_or_surface": "labelled provenance display only",
+   "may_change": "nothing in pricing and never called real xG",
+   "next_step": "Use lawful xG sources live and keep APWin out of pricing until written permission or a paid plan is approved.",
+   "owner": "Data lane",
+   "proof_bar": "At least fourteen scored days, agreement where lawful xG overlaps, hit and CLV bars, and owner decision.",
+   "status": "blocked_licence",
+   "surfaces": [
+    "files/apwin_xg_config.json",
+    "files/apwin_xg.py"
+   ]
+  },
+  {
+   "blocker": "News and results sources need feed-by-feed permission.",
+   "id": "context-licence-sources",
+   "live_caller_or_surface": "context live blocked_by_licence state",
+   "may_change": "nothing",
+   "next_step": "Replace each blocked source with a lawful substitute or obtain written permission.",
+   "owner": "Context lane",
+   "proof_bar": null,
+   "status": "blocked_licence",
+   "surfaces": [
+    "context:news",
+    "context:results-cross-check"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "best-price-exact-engine",
+   "live_caller_or_surface": "public best-price route is live but still uses the weaker table",
+   "may_change": "displayed best price only after exact identity and freshness checks",
+   "next_step": "Wire the exact-identity comparison and snapshot reconfirm step into the live route, then remove the shadow identity.",
+   "owner": "App lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "app/best-price-shadow"
+   ]
+  },
+  {
+   "blocker": "Per-book route proof is incomplete.",
+   "id": "best-price-unproven-books",
+   "live_caller_or_surface": "best-price display with capture time and stale state",
+   "may_change": "nothing; no booking claim",
+   "next_step": "Prove each book with twenty of twenty exact legs both ways and a coverage sample of at least twenty legs.",
+   "owner": "App lane",
+   "proof_bar": "Twenty of twenty exact legs both ways per book plus coverage sample.",
+   "status": "blocked_time",
+   "surfaces": [
+    "app/best-price-shadow:unproven-books"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "verifier-blend-frontdesk-examiner",
+   "live_caller_or_surface": "pull request queue",
+   "may_change": "verifier blend, Telegram front desk and examiner after merge",
+   "next_step": "Rebase, pass the exact-head gate, merge, sync live and run drills.",
+   "owner": "Verifier lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "PR889"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "board-coherence-queue",
+   "live_caller_or_surface": "pull request queue",
+   "may_change": "board labels, counts and empty-slip reasons after merge",
+   "next_step": "Reconcile overlaps with merged board fixes, pass exact-head gates, merge and rerun fresh.",
+   "owner": "Board lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "PR891",
+    "PR894"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "selector-extraction",
+   "live_caller_or_surface": "one_engine live maths core",
+   "may_change": "selection maths today; deletion only after extraction",
+   "next_step": "Extract the maths core, prove replay equality, run the full suite, merge and delete the standalone selector.",
+   "owner": "Engine lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "files/story_selector.py"
+   ]
+  },
+  {
+   "blocker": "Owner enablement and model route decision are pending.",
+   "id": "llm-advisor",
+   "live_caller_or_surface": "merge_main only when the owner enables the advisor",
+   "may_change": "nothing until enabled",
+   "next_step": "Peter decides whether the advisor trial starts and which lawful model route it uses.",
+   "owner": "Peter",
+   "proof_bar": null,
+   "status": "blocked_owner",
+   "surfaces": [
+    "files/llm_advisor.py",
+    "files/llm_check.py"
+   ]
+  },
+  {
+   "blocker": "Secure runtime token step belongs to Peter.",
+   "id": "servy-frontdesk-token",
+   "live_caller_or_surface": "front desk after secure token setup",
+   "may_change": "nothing until switch-on",
+   "next_step": "Peter completes the secure token step, then one polling consumer is proven.",
+   "owner": "Peter",
+   "proof_bar": null,
+   "status": "blocked_owner",
+   "surfaces": [
+    "servy:front-desk-token"
+   ]
+  },
+  {
+   "blocker": "HP machine access window belongs to Peter.",
+   "id": "oracle-hp-crawl",
+   "live_caller_or_surface": "Oracle producer method from the shared bucket today",
+   "may_change": "nothing from the HP tree until crawled",
+   "next_step": "Peter starts the short read-only HP probe window, then the live tree is crawled without secrets.",
+   "owner": "Peter",
+   "proof_bar": null,
+   "status": "blocked_owner",
+   "surfaces": [
+    "oracle:hp-live-tree"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "app-duplicate-surfaces",
+   "live_caller_or_surface": "public app is the live surface; duplicates refuse production start",
+   "may_change": "nothing in production",
+   "next_step": "Delete duplicate standalone servers after unique tools are proven in the public app, or record Peter keeping them.",
+   "owner": "App lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "app/user-dashboard",
+    "app/backend"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "admin-audit-store",
+   "live_caller_or_surface": "admin file and memory stores today",
+   "may_change": "admin audit persistence after Neon wiring",
+   "next_step": "Wire the Neon transactional audit store and replace throw tests with persistence and tamper tests.",
+   "owner": "App lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "app/admin-ui/audit-store.mjs"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "ticket-ocr-and-qqueue",
+   "live_caller_or_surface": "paste-text slip reading today",
+   "may_change": "nothing from images today",
+   "next_step": "Wire OCR and capture with image deletion proof, or delete every screenshot promise.",
+   "owner": "App lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "app/public-app/ticket-tools.mjs",
+    "app/qqueue/ai-security/src/screenshot.mjs"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "pay-button-contract",
+   "live_caller_or_surface": "public checkout route today",
+   "may_change": "nothing; entitlement only after verified webhook",
+   "next_step": "Remove the stale disabled-button contract and prove checkout state from the live route.",
+   "owner": "App lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "app/liveproof-userdash/contracts.mjs"
+   ]
+  },
+  {
+   "blocker": "Owner decision on analytics tools is pending.",
+   "id": "clarity-metabase",
+   "live_caller_or_surface": "not loaded",
+   "may_change": "nothing",
+   "next_step": "Peter confirms whether the 15 December decision stands; delete placeholders if it stands.",
+   "owner": "Peter",
+   "proof_bar": null,
+   "status": "blocked_owner",
+   "surfaces": [
+    "app/checklist-closeout/closeout.mjs",
+    "app/beta-gaps/gaps.mjs"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "auth-payment-fail-closed",
+   "live_caller_or_surface": "sign-in, legal acceptance and webhook entitlement gates",
+   "may_change": "nothing before proof",
+   "next_step": "Keep gates strict while wiring the live paths behind them.",
+   "owner": "App lane",
+   "proof_bar": null,
+   "status": "lawful_display",
+   "surfaces": [
+    "app/public-app/server.mjs"
+   ]
+  },
+  {
+   "blocker": "Scored sample is not yet large enough.",
+   "id": "calibration-fit",
+   "live_caller_or_surface": "live confidence labels with interim judgement wording",
+   "may_change": "nothing until fitted proof passes",
+   "next_step": "Fit only after about thirty scored days and dated evaluation.",
+   "owner": "Engine lane",
+   "proof_bar": "About thirty scored days plus Brier, log-loss and hit-rate bars.",
+   "status": "blocked_time",
+   "surfaces": [
+    "files/calibration_gate.py"
+   ]
+  },
+  {
+   "blocker": "Paired sample is still accumulating.",
+   "id": "blend-arm-choice",
+   "live_caller_or_surface": "live blend arm with logged measurement arms",
+   "may_change": "live arm only; logged arms change nothing",
+   "next_step": "Choose or roll back arms only after paired scored units meet the bar.",
+   "owner": "Engine lane",
+   "proof_bar": null,
+   "status": "blocked_time",
+   "surfaces": [
+    "files/fair_price_arm.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "joint-xg-measurement",
+   "live_caller_or_surface": "audit live wiring, report, scoring and slip builder labelled bucket",
+   "may_change": "nothing as real xG; labelled fallback bucket only",
+   "next_step": "Score the joint estimate against lawful xG and outcomes before any pricing promotion.",
+   "owner": "Data lane",
+   "proof_bar": "Agreement with lawful xG where both exist plus paired hit and CLV bars.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/p2_joint_xg.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "external-source-adapter",
+   "live_caller_or_surface": "no production caller today",
+   "may_change": "nothing today",
+   "next_step": "Wire it only behind a lawful source contract, or delete it after the source inventory is checked.",
+   "owner": "Data lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "files/external_source_adapter.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "venn-abers-measurement",
+   "live_caller_or_surface": "p1 shadow wiring and information test",
+   "may_change": "nothing in selection",
+   "next_step": "Keep eligibility counts until each occupied bin reaches the registered settled sample.",
+   "owner": "Engine lane",
+   "proof_bar": "At least three hundred settled rows per occupied bin.",
+   "status": "live_measurement",
+   "surfaces": [
+    "files/venn_abers_bins.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "oracle-panel-display",
+   "live_caller_or_surface": "scoring and Oracle settlement panels",
+   "may_change": "nothing in ranking or weights",
+   "next_step": "Keep sample sizes visible and review only after the reweight sample bar is met.",
+   "owner": "Board lane",
+   "proof_bar": null,
+   "status": "lawful_display",
+   "surfaces": [
+    "files/oracle_panel.py",
+    "files/panel.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "ladder-and-tier1-live",
+   "live_caller_or_surface": "goat pricing, grading, independent lambda and slip builder",
+   "may_change": "live pricing and rating inputs",
+   "next_step": "Correct stale staged headers in the label lane and keep regression tests green.",
+   "owner": "Engine lane",
+   "proof_bar": null,
+   "status": "live",
+   "surfaces": [
+    "files/ladder.py",
+    "files/tier1_ratings.py"
+   ]
+  },
+  {
+   "blocker": null,
+   "id": "integration-note",
+   "live_caller_or_surface": "documentation only",
+   "may_change": "nothing",
+   "next_step": "Replace the staged note with the live wiring truth or delete it after the selector extraction.",
+   "owner": "Engine lane",
+   "proof_bar": null,
+   "status": "queued_live",
+   "surfaces": [
+    "files/INTEGRATION.md"
+   ]
+  }
+ ],
+ "rule": "Every shadow, record-only, display-only or built-but-unwired surface must be live, live measurement, lawful display, queued live with an owner, or blocked by licence, time or owner. There is no unnamed third state.",
+ "version": "1.0.0"
+}

@@ -121,6 +121,46 @@ def is_under_direction(v):
         return bool(re.match(r'^\s*0\s*[-–]', out))
     return False
 
+def run_live_measurement_sidecars(run_dir, date):
+    """Run live measurement records that used to have no caller.
+
+    Corners coverage, corners pressure and acceleration call counts
+    now run on every main merge. They write records beside the board
+    and change no pick, rank, slip or booking. Each failure is named
+    in the returned report, because a measurement fault must not
+    block delivery and must not disappear silently either.
+    """
+    report = {}
+    for name, module_name in (
+            ("corners_coverage", "corners_coverage_shadow"),
+            ("corners_pressure", "corners_pressure_shadow")):
+        try:
+            module = __import__(module_name)
+            code = module.main(
+                ["--run-dir", run_dir, "--date", date])
+            report[name] = {"status": "ok" if code == 0 else "failed",
+                            "exit_code": code}
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            report[name] = {"status": "error",
+                            "error": "%s: %s"
+                            % (type(exc).__name__, exc)}
+    try:
+        import accel_shadow
+        report["accel"] = {
+            "status": "ok",
+            "measurement": accel_shadow.shadow(run_dir),
+        }
+        with open(os.path.join(run_dir, "accel_measurement.json"),
+                  "w", encoding="utf-8") as handle:
+            json.dump(report["accel"]["measurement"], handle,
+                      indent=1, sort_keys=True)
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        report["accel"] = {"status": "error",
+                           "error": "%s: %s"
+                           % (type(exc).__name__, exc)}
+    return report
+
+
 def main():
     problems, corrections = [], []
     want = []
@@ -808,6 +848,16 @@ def main():
     out["forty_best"] = [v['eventId'] for v in ranked[:40]]
     with open(os.path.join(RUN, 'verdicts.json'), 'w') as f:
         json.dump(out, f, indent=2)
+    _measurement = run_live_measurement_sidecars(RUN, run_date)
+    corrections.append((
+        'live_measurement_sidecars',
+        'corners coverage, corners pressure and acceleration '
+        'records written; no pick changed',
+        {name: row.get('status')
+         for name, row in _measurement.items()}))
+    print("live_measurement_sidecars: %s" % {
+        name: row.get('status')
+        for name, row in _measurement.items()})
     json.dump({"problems": problems, "corrections": corrections,
                "ne6": nrep["counts"],
                "story": story_report,

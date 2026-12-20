@@ -7,6 +7,11 @@ Percent-like keys are formatted; everything else raw-escaped.
 No truncation, no size cap."""
 import html
 
+try:
+    from sportybet_stats_shadow import derive_shadow_record
+except Exception:  # staged run folders may predate the module
+    derive_shadow_record = None
+
 PCT_SUFFIXES = ("_pct", "_share", "_rate")
 LABELS = {
     "eventId": "Event ID", "kickoff_wat": "Kickoff (WAT)", "league": "League",
@@ -63,6 +68,21 @@ def render_full_fixture_data(event, esc_fn=esc):
     if not isinstance(event, dict):
         return '<div class="full-fixture-data"></div>'
     parts = []
+    packet = event.get("sportybet_stats_packet")
+    if packet and derive_shadow_record is not None:
+        record = derive_shadow_record(packet)
+        lines = []
+        _walk("SportyBet derived stats measurement", record, lines,
+              esc_fn)
+        if lines:
+            body = "".join(
+                f'<div class="ff-line"><span class="ff-key">{esc_fn(k)}:</span> {v}</div>'
+                for k, v in lines)
+            parts.append(
+                '<details class="ff-block" open><summary><b>'
+                'SportyBet derived stats measurement</b>'
+                f' ({len(lines)} values)</summary>'
+                f'<div class="ff-lines">{body}</div></details>')
     for key in sorted(event.keys()):
         if key in ("odds",):          # already rendered in section (d)
             continue

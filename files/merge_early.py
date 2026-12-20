@@ -105,6 +105,26 @@ def _run_early_integrity_or_report(run_dir):
                 "error": "%s: %s" % (type(exc).__name__, exc)}
 
 
+def _run_early_story_measurement_or_report(run_dir):
+    """Live measurement for the early story comparison.
+
+    This runs on every early merge and writes its record beside the
+    verdicts. It changes no pick, rank, slip or booking. A failure is
+    named and returned, because a measurement fault must not block
+    the board and must not disappear silently either.
+    """
+    try:
+        import early_story_shadow
+        summary = early_story_shadow.run(run_dir)
+        print("early_story_measurement: %s" % summary)
+        return summary
+    except Exception as exc:
+        print("early_story_measurement FAILED to run: %s: %s"
+              % (type(exc).__name__, exc))
+        return {"status": "error",
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
 DATE = "2026-12-06"
 
@@ -433,6 +453,7 @@ def main():
                       "slips": [s, ns]})
         _run_early_artifacts_or_report(RUN, DATE)
         _run_early_integrity_or_report(RUN)
+        _run_early_story_measurement_or_report(RUN)
         print(f"merged {len(verdicts)} verdicts; Overnight: {len(senior_legs)} legs, "
               f"combined odds {s['combined_odds']}, est hit rate {s['estimated_hit_rate']:.2%}, "
               f"mean score {s['mean_combined_score']}; "
@@ -488,6 +509,7 @@ def main():
         atomic_write(os.path.join(RUN, "early_slip_rebuild.json"), report)
         _run_early_artifacts_or_report(RUN, DATE)
         _run_early_integrity_or_report(RUN)
+        _run_early_story_measurement_or_report(RUN)
         print(f"rebuild: {len(elig)} eligible, {len(inelig)} ineligible")
         for v, r in inelig:
             print(f"  INELIGIBLE {v['home']} v {v['away']} — {(v.get('bookAs') or {}).get('market_name') or v.get('market')} "
