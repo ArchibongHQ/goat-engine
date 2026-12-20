@@ -64,6 +64,10 @@ export const MUTATIONS = [
   { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.credit_recorded', status: 'ready' },
   { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'ready' },
   // Newer beta admin routes. Audit actions match the upstream handlers.
+  // Sign out everywhere confirms the password again upstream, and
+  // the guard still demands a written reason and a fresh step-up
+  // before forwarding, like every other guarded mutation.
+  { id: 'auth.logout-all', method: 'POST', path: '/api/auth/logout-all', minRole: 'viewer', auditAction: 'auth.logout_all', status: 'ready' },
   { id: 'auth.step-up', method: 'POST', path: '/api/auth/step-up', minRole: 'operator', auditAction: 'auth.step_up', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },
   // Sign out everywhere confirms the password again upstream under
   // the step-up lockout, so the guard exempts it like step-up itself

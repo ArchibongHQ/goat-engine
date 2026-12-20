@@ -240,7 +240,7 @@ const RENDER = {
         esc(i.title || i.id) + ph(i), esc(i.status),
         esc(Array.isArray(i.cause) ? i.cause.join('; ') : (i.cause || 'not recorded')),
         esc(i.fixAgentStatus || 'unknown'),
-        i.status === 'open' && i.placeholder ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '',
+        i.status === 'open' ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '',
       ]));
   },
   challenge(d) {
