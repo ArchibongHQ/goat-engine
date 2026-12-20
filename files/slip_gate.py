@@ -60,6 +60,22 @@ HANDICAP_FAMILIES = frozenset({
 FAMILY_CAP_EXEMPT = frozenset({
     "three_odds", "goal_rush", "match_result_10", "halves_10",
     "corners_10", "clean_sheet"})
+# Rollover guard (Peter, 20 Dec 2026): the 3 odds slip and its
+# Enhanced paired trial mint no code with a thin leg, a padded
+# filler leg, or a final product below the [3.00, 4.00) band.
+ROLLOVER_GUARD_CATEGORIES = frozenset(
+    {"three_odds", "three_odds_enhanced"})
+
+
+def _rollover_build(category, cfg):
+    if _norm(category) not in ROLLOVER_GUARD_CATEGORIES:
+        return None
+    build = (_cat_cfg(category, cfg).get("build") or {})
+    if cfg is not None and build and not build.get("rollover_guard"):
+        return None
+    return {"target": float(build.get("target") or 3.0),
+            "ceiling": float(build.get("ceiling") or 4.0),
+            "cap": int(build.get("cap") or 5)}
 
 
 def _norm(category):
@@ -128,7 +144,7 @@ def leg_definition_ok(category, leg, cfg=None):
     build = cat.get("build") or {}
     family = str(leg.get("market_family") or "")
     if build.get("pool_source") == "tier1_calibrated_pool" or \
-            category == "three_odds":
+            category in ROLLOVER_GUARD_CATEGORIES:
         # Tier 1 definition: match Over/Under, outcome Over 1.5 only.
         return _leg_market(leg) == "Over/Under" and outcome == "Over 1.5"
     if family == "corners" and category != "corners_10":
@@ -289,6 +305,20 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                 f"definition: {_leg_market(leg)} "
                 f"{_leg_outcome(leg)!r} is not a {category} leg "
                 f"({(leg or {}).get('home')} v {(leg or {}).get('away')})")
+        if _rollover_build(category, cfg) is not None:
+            if (leg or {}).get("thin_data"):
+                violations.append(
+                    f"rollover guard: thin-data leg on {category} "
+                    f"({(leg or {}).get('home')} v "
+                    f"{(leg or {}).get('away')}); no code")
+            if (leg or {}).get("slip_eligible") is False or \
+                    str((leg or {}).get("evidence_verdict") or "") \
+                    == "NOT_SUPPORTED":
+                violations.append(
+                    f"rollover guard: gate-failed or audit-blocked "
+                    f"filler leg on {category} "
+                    f"({(leg or {}).get('home')} v "
+                    f"{(leg or {}).get('away')}); no code")
         if _parity is not None:
             if _parity_required(leg):
                 record = (leg or {}).get("parity") or {}
@@ -372,8 +402,17 @@ def validate_post_backfill(category, legs, requested, cfg=None):
     total = _total_odds(pairs)
     renamed = None
     band = _band(category, cfg)
+    guard = _rollover_build(category, cfg)
+    if guard is not None and pairs:
+        if not (3 <= len(pairs) <= guard["cap"]) or total is None \
+                or not (guard["target"] <= total < guard["ceiling"]):
+            violations.append(
+                f"rollover guard: {len(pairs)} leg(s) at combined "
+                f"odds {total} outside the "
+                f"[{guard['target']:.2f}, {guard['ceiling']:.2f}) "
+                f"band; no slip, no code, never padded")
     if band is not None and total is not None and pairs:
-        if band[0] is not None and total < band[0]:
+        if guard is None and band[0] is not None and total < band[0]:
             renamed = f"{total:.2f} odds"
             # Strategy bands rename with the target named, exactly
             # as the builder names them.
@@ -397,6 +436,10 @@ def validate_post_backfill(category, legs, requested, cfg=None):
         notes.append(
             f"combined odds {total:.2f} below band floor {band[0]:g}, "
             f"renamed {renamed!r}")
+    if guard is not None and any(
+            v.startswith("rollover guard") for v in violations):
+        notes.append(
+            "rollover guard: no slip, no code, never padded")
     if notes:
         shortfall = "shortfall: " + "; ".join(notes)
     return {"category": category, "ok": not violations,
@@ -444,6 +487,14 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
         eid = str((leg or {}).get("eventId") or "")
         if eid and eid in seen_events:
             removed.append((leg, "duplicate_fixture"))
+        elif _rollover_build(category, cfg) is not None and \
+                (leg or {}).get("thin_data"):
+            removed.append((leg, "thin_data"))
+        elif _rollover_build(category, cfg) is not None and (
+                (leg or {}).get("slip_eligible") is False
+                or str((leg or {}).get("evidence_verdict") or "")
+                == "NOT_SUPPORTED"):
+            removed.append((leg, "audit_blocked"))
         elif not leg_definition_ok(category, leg, cfg):
             removed.append((leg, "slip_definition"))
         elif _parity is not None and _parity_required(leg) and not (
@@ -522,7 +573,27 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                 removed.append((kept.pop()[0], "overfill_cap"))
         if len(kept) == before:
             break
+    guard = _rollover_build(category, cfg)
+    if guard is not None and kept:
+        total = _total_odds(kept)
+        if not (3 <= len(kept) <= guard["cap"]) or total is None \
+                or not (guard["target"] <= total < guard["ceiling"]):
+            # Below the band there is no renamed short slip and
+            # no filler: every remaining leg drops with the
+            # rollover reason and the booker mints no code.
+            reason = ("rollover_below_target"
+                      if total is not None
+                      and total < guard["target"]
+                      else "rollover_guard")
+            removed.extend((leg, reason) for leg, _sel in kept)
+            kept = []
     record = validate_post_backfill(category, kept, requested, cfg)
+    if guard is not None and not kept and removed:
+        record["ok"] = False
+        record["shortfall"] = (
+            "shortfall: rollover guard: clean Tier 1 legs cannot "
+            "reach the [%.2f, %.2f) band; no slip, no code, "
+            "never padded" % (guard["target"], guard["ceiling"]))
     record["removed"] = [
         {"eventId": (leg or {}).get("eventId"), "reason": reason,
          "market": _leg_market(leg), "outcome": _leg_outcome(leg)}
