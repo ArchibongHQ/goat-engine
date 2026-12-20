@@ -152,10 +152,18 @@ def oracle_pick(row, cands, offered):
         blend = 0.2 * exact["probability"] + 0.8 * fair
         # Central estimate: Oracle prefers a line near its central
         # chance, not the shortest price. 0.62 is the stats-v1 centre.
+        # Raw chance must not be a reward term: at 0.45 * blend a
+        # near-certain 1.03 leg beat every central line, which filled
+        # the 20 Dec 2026 board with odds below 1.20. Central fit and
+        # value edge carry the weight instead. This is not an odds
+        # floor: a short leg still wins when nothing central exists.
         line_distance = abs(blend - 0.62)
+        central_fit = max(0.0, 1.0 - line_distance / 0.38)
         coherence = 1 - min(1.0, abs(exact["probability"] - fair) * 2)
         story_bonus = 0.18 if exact["family"] == story_family else 0.0
-        score = story_bonus + 0.45 * blend + 0.25 * coherence - 0.35 * line_distance
+        edge_term = max(-1.0, min(1.0, (blend - fair) / 0.05))
+        score = (story_bonus + 0.45 * central_fit + 0.25 * coherence
+                 + 0.15 * edge_term)
         scored.append((score, dict(exact, probability=min(0.99, max(0.01, blend)),
                                    oracle_score=round(score, 4),
                                    reason="Oracle story %s, central line distance %.3f, "

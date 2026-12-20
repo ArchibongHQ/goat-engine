@@ -136,7 +136,18 @@ def _eligible(leg, definition, cfg):
 
 
 def _ranked(picks):
-    return sorted(picks, key=lambda p: (-float(p.get("slip_score") or 0),
+    # Rank by slip score adjusted for lower-bound value. Slip score
+    # alone rewarded near-certain short legs on 20 Dec 2026, so
+    # every booked slip leg was below 1.50. The adjustment is the
+    # approved Slip Score edge term in spirit: value moves rank,
+    # odds alone never does, and no odds floor is introduced.
+    def rank_score(pick):
+        score = float(pick.get("slip_score") or 0)
+        ev = pick.get("lower_bound_ev")
+        if isinstance(ev, (int, float)):
+            score += 50.0 * max(-0.218, min(0.20, float(ev)))
+        return score
+    return sorted(picks, key=lambda p: (-rank_score(p),
                                         str(p["event_id"]),
                                         leg_identity(p)))
 

@@ -1316,8 +1316,15 @@ def produce_oracle_card(packet, event_id, now_ts):
             distance = abs(mu_total - line)
         elif line is not None and "handicap" in leg["market_name"].lower():
             distance = abs((mu_home - mu_away) + line)
-        score = (0.55 * final_p + 0.25 * alignment
-                 + 0.20 * max(0.0, min(1.0, edge / 0.10))
+        # Central-line fit, not raw chance. Rewarding final_p made
+        # the safest offered line (Over 0.5 at about 1.03) win almost
+        # every fixture on 20 Dec 2026. The stats-v1 centre is a
+        # blended chance near 0.62, with value edge as a second term.
+        # No odds floor is introduced: short legs remain selectable
+        # when no central line is offered.
+        central_fit = max(0.0, 1.0 - abs(final_p - 0.62) / 0.38)
+        score = (0.40 * alignment + 0.40 * central_fit
+                 + 0.20 * max(-1.0, min(1.0, edge / 0.05))
                  - 0.03 * min(distance, 3.0))
         candidates.append({
             "leg": leg, "odds": odds, "model_p": model_p, "fair": fair,
@@ -1408,8 +1415,13 @@ def produce_oracle_card(packet, event_id, now_ts):
         "pick_stable": True,
         "evidence_ids": evidence_ids,
         "lower_bound_ev": round(lower_bound_ev, 6),
-        "slip_score": round(100.0 * (0.6 * chosen["final_p"]
-                                     + 0.4 * chosen["alignment"]), 2),
+        # Value-aware slip score. The old form scored a 1.03 leg at
+        # 90.4 because it rewarded raw chance and ignored value, so
+        # slip filling ranked the shortest odds first.
+        "slip_score": round(100.0 * (
+            0.35 * max(0.0, 1.0 - abs(chosen["final_p"] - 0.62) / 0.38)
+            + 0.35 * chosen["alignment"]
+            + 0.30 * max(0.0, min(1.0, 0.5 + chosen["edge"] / 0.10))), 2),
         "tags": [],
         "lambda_home": round(mu_home, 4),
         "lambda_away": round(mu_away, 4),
