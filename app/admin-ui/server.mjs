@@ -1394,6 +1394,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (!sameSecret(body.password)) {
           recordLockoutFailure(stepUpFailures, session.account.id);
+          // A failed confirmation is audited like a failed sign-in,
+          // so guessing at the password is visible in the log. The
+          // guessed password itself is never recorded.
+          auditAuth('auth.logout_all_failed', session.account,
+            session.account.username, 'Failed sign out everywhere confirmation');
           return fail(res, 401, 'step_up_failed');
         }
         clearLockoutFailures(stepUpFailures, session.account.id);
@@ -1404,8 +1409,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           sessions.delete(oldToken);
           if (!sessionDead(oldSession, at)) sessionsEnded += 1;
         }
+        // The liveproof guard demands a written reason for this
+        // mutation and promises it is stored in the audit log, so a
+        // supplied reason is the recorded reason. The direct surface
+        // keeps the plain default when no reason is supplied.
         auditAuth('auth.logout_all', session.account, session.account.username,
-          'Signed out everywhere', { sessionsEnded });
+          writtenReason(body.reason) || 'Signed out everywhere', { sessionsEnded });
         return json(res, 200, { ok: true, sessionsEnded });
       }
       if (path === '/api/auth/me' && req.method === 'GET') {
@@ -1433,6 +1442,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (!sameSecret(body.password)) {
           recordLockoutFailure(stepUpFailures, session.account.id);
+          // A failed confirmation is audited like a failed sign-in,
+          // so guessing at the password is visible in the log. The
+          // guessed password itself is never recorded.
+          auditAuth('auth.step_up_failed', session.account,
+            session.account.username, 'Failed step-up confirmation');
           return fail(res, 401, 'step_up_failed');
         }
         clearLockoutFailures(stepUpFailures, session.account.id);

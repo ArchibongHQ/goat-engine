@@ -99,6 +99,10 @@ const CALLS = {
   'entitlement.extend': ['/api/entitlements/e2/extend', { days: 1 }],
   'payment.refund': ['/api/payments/p-refund/refund', {}],
   'user.role-change': ['/api/users/u1/role', { role: 'operator' }],
+  // Sign out everywhere confirms the password again and ends every
+  // session for the account, so the matrices handle it last with a
+  // dedicated token. The guard still demands step-up and a reason.
+  'auth.logout-all': ['/api/auth/logout-all', { password: PASSWORD }],
   'user.beta-cohort': ['/api/users/u1/beta-cohort', { cohort: 'founding' }],
   'user.founding-badge': ['/api/users/u1/founding-badge', { granted: true }],
   'user.beta-consent': ['/api/users/u1/beta-consent', {
@@ -172,16 +176,30 @@ test('RBAC read matrix: anon, viewer, operator, admin on every read', async () =
 });
 
 test('RBAC mutation refusal matrix: every ready mutation refuses anon, viewer, wrong role, no step-up, no reason', async () => {
-  const viewer = await login('viewer');
+  let viewer = await login('viewer');
   let operator = await stepped('operator');
-  const adminPlain = await login('admin');
-  const admin = await stepped('admin');
+  let adminPlain = await login('admin');
+  let admin = await stepped('admin');
+  // Live sessions are capped per account, and this matrix signs in
+  // again for plain operator probes, so a shared token can be ended
+  // by the cap mid-matrix. Refresh a dead shared token instead of
+  // reading its 401 as a mutation refusal.
+  const alive = async (token) => (await call('/api/auth/me', { token })).status === 200;
   for (const m of MUTATIONS.filter((x) => x.status === 'ready')) {
+    if (!(await alive(viewer))) viewer = await login('viewer');
+    if (!(await alive(operator))) operator = await stepped('operator');
+    if (!(await alive(adminPlain))) adminPlain = await login('admin');
+    if (!(await alive(admin))) admin = await stepped('admin');
     const [path, body] = CALLS[m.id];
     const withReason = { ...body, reason: 'matrix refusal rehearsal' };
     assert.equal((await call(path, { method: 'POST', body: withReason })).status, 401, `anon ${m.id}`);
     const v = await call(path, { method: 'POST', token: viewer, body: withReason });
     assert.equal(v.status, 403, `viewer ${m.id}`);
+    if (m.id === 'auth.logout-all') {
+      // A viewer may sign out everywhere in principle, but a viewer can
+      // never step up, so the guard refusal is the step-up refusal.
+      assert.equal(v.body.error, 'step_up_required', 'viewer logout-all step-up error');
+    }
     if (m.minRole === 'admin') {
       const o = await call(path, { method: 'POST', token: operator, body: withReason });
       assert.equal(o.status, 403, `operator on admin mutation ${m.id}`);
@@ -287,9 +305,15 @@ test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async 
 test('every ready mutation succeeds with step-up and reason, and writes its audit entry', async () => {
   const admin = await stepped('admin');
   const operator = await stepped('operator');
-  for (const m of MUTATIONS.filter((x) => x.status === 'ready')) {
+  // Sign out everywhere runs last with a dedicated token, because it
+  // really ends every session for that account, including the shared
+  // operator token the other operator mutations use.
+  const ready = MUTATIONS.filter((x) => x.status === 'ready')
+    .sort((a, b) => (a.id === 'auth.logout-all') - (b.id === 'auth.logout-all'));
+  for (const m of ready) {
     const [path, body] = CALLS[m.id];
-    const token = m.minRole === 'admin' ? admin : operator;
+    const token = m.id === 'auth.logout-all' ? await stepped('operator')
+      : m.minRole === 'admin' ? admin : operator;
     const reason = `live proof ${m.id}`;
     const r = await call(path, { method: 'POST', token, body: { ...body, reason } });
     assert.ok([200, 201].includes(r.status), `${m.id} got ${r.status} ${JSON.stringify(r.body)}`);
@@ -297,7 +321,14 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
     const entry = audit.body.entries.find((e) => e.reason === reason);
     assert.ok(entry, `audit entry for ${m.id}`);
     assert.equal(entry.action, m.auditAction);
-    assert.equal(entry.role, m.minRole);
+    // The audit entry names the actor role. That is the minimum role
+    // for every mutation except sign out everywhere, whose minimum is
+    // viewer but which only a stepped operator or admin can pass.
+    assert.equal(entry.role, m.id === 'auth.logout-all' ? 'operator' : m.minRole);
+    if (m.id === 'auth.logout-all') {
+      assert.equal((await call('/api/auth/me', { token })).status, 401,
+        'sign out everywhere ended the dedicated session');
+    }
     assert.ok(entry.actor && entry.target && entry.at, `audit fields for ${m.id}`);
   }
   // State actually changed, not just reported.

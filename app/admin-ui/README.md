@@ -139,9 +139,12 @@ articles, macros, tags, tier routes and the rota shape.
   failure counts and locks save with the durable admin records and load
   again at boot, with expired entries dropped, so restarting the admin
   does not clear a lock that still has minutes left.
-- Sign-in, failed sign-in, step-up, and sign-out each append an audit
-  entry, so the log shows who entered and who tried. The attempted
-  username is recorded, never the password. Sessions expire after
+- Sign-in, failed sign-in, step-up, failed step-up confirmation,
+  sign-out, sign out everywhere, and a failed sign out everywhere
+  confirmation each append an audit entry, so the log shows who
+  entered and who tried. The attempted username is recorded, never
+  the password, and a guessed password is never recorded. A written
+  reason supplied with sign out everywhere is the recorded reason. Sessions expire after
   8 hours and an expired session is removed, not merely refused.
   A session also ends after 30 idle minutes, well inside its
   8 hours, and the ending is audited. Real use refreshes the idle
