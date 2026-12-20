@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Keep localhost app (8788) and admin (8789) alive across crashes.
+# Bounded restart (GOAT v2 slice 8): backoff 5 15 45 120 300 seconds,
+# cap 5 restarts, then stop and page in the log. A clean run of
+# 30 minutes resets the count. Unbounded restart is rejected.
 # Each restarts on its own; killing one never takes the other down.
 # VM restart still needs one manual start:
 #   nohup scripts/localhost-supervisor.sh > /tmp/goat-localhost.log 2>&1 &
@@ -16,27 +19,44 @@ export GEMINI_HELPER_PATH="${GEMINI_HELPER_PATH:-$HOME/workspace/custom-connecto
 export PAYSTACK_HELPER_PATH="${PAYSTACK_HELPER_PATH:-$HOME/workspace/custom-connectors/custom.paystack-test/bin/paystack_test.py}"
 cd "$ROOT"
 
-run_app() {
-  while true; do
-    echo "[supervisor] app start $(date -Is) port ${PORT:-8788}"
-    PORT="${PORT:-8788}" node app/public-app/server.mjs
-    echo "[supervisor] app exit $? restart in 3s"
-    sleep 3
+BACKOFF=(5 15 45 120 300)
+RESTART_CAP=5
+CLEAN_RESET_SECONDS=1800
+
+# run_bounded NAME COMMAND... : restart with backoff, stop at cap.
+run_bounded() {
+  local name="$1"; shift
+  local restarts=0 started elapsed code delay
+  while [ "$restarts" -le "$RESTART_CAP" ]; do
+    started=$(date +%s)
+    echo "[supervisor] $name start $(date -Is)"
+    "$@"
+    code=$?
+    elapsed=$(( $(date +%s) - started ))
+    if [ "$elapsed" -ge "$CLEAN_RESET_SECONDS" ]; then
+      restarts=0
+    fi
+    if [ "$restarts" -ge "$RESTART_CAP" ]; then
+      echo "[supervisor] PAGE $name crash loop: exit $code after $restarts restarts, stopping. No further restart." >&2
+      return "$code"
+    fi
+    delay=${BACKOFF[$restarts]}
+    restarts=$((restarts + 1))
+    echo "[supervisor] $name exit $code restart $restarts/$RESTART_CAP in ${delay}s"
+    sleep "$delay"
   done
+}
+
+run_app() {
+  run_bounded app env PORT="${PORT:-8788}" node app/public-app/server.mjs
 }
 
 run_admin() {
   local hash_file="${ADMIN_UI_LOCAL_PASSWORD_HASH_FILE:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/admin-password-hash}"
-  while true; do
-    if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ] && [ ! -f "$hash_file" ]; then
-      echo "[supervisor] admin first-run setup mode: open http://127.0.0.1:${ADMIN_PORT:-8789} and set the admin password"
-    fi
-    echo "[supervisor] admin start $(date -Is) port ${ADMIN_PORT:-8789}"
-    ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" \
-      PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
-    echo "[supervisor] admin exit $? restart in 3s"
-    sleep 3
-  done
+  if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ] && [ ! -f "$hash_file" ]; then
+    echo "[supervisor] admin first-run setup mode: open http://127.0.0.1:${ADMIN_PORT:-8789} and set the admin password"
+  fi
+  run_bounded admin env ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
 }
 
 run_app &
