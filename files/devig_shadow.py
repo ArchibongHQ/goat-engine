@@ -131,7 +131,17 @@ def shadow_record(market):
         partition = _md.is_partition_book(odds)
     except Exception:
         partition = sum(1.0 / o for o in odds) <= 1.35
-    if not partition:
+    fam = str(market.get("family") or "").strip().lower()
+    if fam == "double_chance" and len(odds) == 3 and not partition:
+        # DC covers overlap and sum to 2, so the fair cover is
+        # 2q/sum(q) (goat_pricing.dc_margin_removed_implied). Raw
+        # 1/odds keeps the full margin in and fails validator R33
+        # on every DC pick (20 Dec 2026 board).
+        total_q = sum(1.0 / o for o in odds)
+        shadow = [2.0 / (o * total_q) for o in odds]
+        method = "dc_margin_removed"
+        prop, power = shadow, shadow
+    elif not partition:
         raw = [1.0 / o for o in odds]
         shadow, method = raw, "raw_implied_no_devig"
         prop, power = raw, raw
@@ -163,6 +173,8 @@ def shadow_record(market):
         "method": method, "fallback": fallback,
         "partition": partition,
         "basis": ("de-vigged fair (partition book)" if partition
+                  else "margin-removed DC cover, covers sum to 2"
+                  if method == "dc_margin_removed"
                   else "raw implied, margin included "
                        "(non-partition fallback)"),
         "shadow_p": [round(p, 6) for p in shadow],

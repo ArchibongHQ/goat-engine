@@ -589,6 +589,47 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
         verdict["ev_value"] = round(_c_hat * price + _push - 100.0, 1)
         verdict["negative_ev"] = bool(verdict["ev_value"] < 0)
         verdict["ev_basis"] = "c_hat_plus_push"
+    # Double Chance is non-partition, so find_market_implied
+    # returns None and the branches below used to overwrite the
+    # pricing stamp with analysis_implied_kept..., failing
+    # validator R33 on every DC pick (20 Dec 2026 board). Price
+    # DC from the fresh actual triple margin-removed instead,
+    # through the one canonical repair.
+    _fam = str(verdict.get("market_family") or "").strip().lower()
+    if _fam == "double_chance" or (
+            not _fam and "double chance"
+            in str(verdict.get("market") or "").lower()):
+        _keys = {"home or draw": "1X", "1x": "1X", "1 or x": "1X",
+                 "home or away": "12", "12": "12", "1 or 2": "12",
+                 "draw or away": "X2", "x2": "X2", "x or 2": "X2"}
+        _market = _find_market(payload, book_as) or {}
+        _triple = {}
+        for _o in _market.get("outcomes") or []:
+            if not isinstance(_o, dict):
+                continue
+            _k = _keys.get(str(_o.get("desc") or "").strip().lower())
+            try:
+                _odds = float(_o["odds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if _k and _odds > 1:
+                _triple[_k] = _odds
+        try:
+            import goat_pricing
+            verdict.update(goat_pricing.repair_verdict_pricing(
+                verdict,
+                dc_odds=_triple if len(_triple) == 3 else None))
+            verdict.pop("devig_stale_cleared", None)
+        except Exception:
+            # Never ship a stale DC edge claim unpriced: suppress.
+            verdict["edge_suppressed"] = True
+            verdict["edge_suppressed_reason"] = "dc_refresh_unpriced"
+            for _f in ("raw_edge", "value_edge", "edge_live_pts",
+                       "claimed_raw_edge_pts", "ev_value",
+                       "ev_printed_pts"):
+                verdict[_f] = None
+            verdict["slip_eligible"] = False
+        return "ok"
     # Odds/implied just moved: live de-vig fields must describe
     # this price, not the pre-refresh pick (14 Dec audit).
     if implied is not None:
