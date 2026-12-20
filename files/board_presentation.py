@@ -165,49 +165,227 @@ def _labels(v):
     return out
 
 
-def _audit_label(v):
+def _audit_key(audit):
+    """Stamped selection key of an audit, or None when unbound."""
+    if not isinstance(audit, dict):
+        return None
+    key = audit.get("evidence_key")
+    if not isinstance(key, dict):
+        if not audit.get("audited_market"):
+            return None
+        key = {"eventId": audit.get("audited_eventId"),
+               "market": audit.get("audited_market"),
+               "outcome": audit.get("audited_outcome"),
+               "specifier": audit.get("audited_specifier"),
+               "odds": audit.get("audited_odds")}
+    if not key.get("market") or not key.get("outcome") \
+            or _num(key.get("odds")) is None:
+        return None
+    return key
+
+
+def _audit_bound(audit, v):
+    """Exact final-selection binding: event, market, line
+    (specifier), outcome and odds must all match the shipped
+    pick. An odds refresh alone (1.45 to 1.46 on the same
+    market) makes the old audit stale, never fresh by
+    assumption: the cure is a fresh audit at the final price,
+    not a relaxed binding (Q4)."""
+    key = _audit_key(audit)
+    if key is None or not isinstance(v, dict):
+        return False
+    if key.get("eventId") and key.get("eventId") != v.get("eventId"):
+        return False
+    return (str(key.get("market") or "").strip()
+            == str(v.get("market") or "").strip()
+            and str(key.get("outcome") or "").strip()
+            == str(v.get("outcome") or "").strip()
+            and str(key.get("specifier") or "").strip()
+            == str(v.get("specifier") or "").strip()
+            and _num(key.get("odds")) == _num(v.get("odds")))
+
+
+def audit_state(v):
+    """The one audit truth for a shipped pick.
+
+    Returns {label, stale, bound, audit}. The audit bound to
+    the exact final selection judges it. A stale or unbound
+    audit never supports the pick: SUPPORTED and
+    WEAKLY_SUPPORTED read UNVERIFIABLE (watchlist, Q4) and
+    NOT_SUPPORTED stays NOT_SUPPORTED (hard block, Q4).
+    NOT_SUPPORTED recorded in any location wins, fail closed.
+    Header, cards, headline pool and slip pool all read this
+    one label, so they cannot disagree."""
     v = v or {}
-    # NOT_SUPPORTED in any recorded location blocks, fail closed.
-    labels = []
+    direct = []
     for key in ("evidence_audit_accepted_verdict",
                 "evidence_audit_verdict", "evidence_verdict",
                 "audit_label"):
         if v.get(key):
-            labels.append(str(v[key]))
-    for holder in (v, v.get("goal_verifier") or {},
-                   v.get("engine_selfcheck") or {}):
+            direct.append(str(v[key]).upper())
+    gv = v.get("goal_verifier") or {}
+    # Every recorded audit location counts (20 Dec drift port):
+    # top level, goal_verifier and engine_selfcheck, both audit
+    # names. Reading only goal_verifier let an exact-leg
+    # UNVERIFIABLE hide behind a WEAKLY_SUPPORTED stamp.
+    audits = []
+    for holder in (v, gv, v.get("engine_selfcheck") or {}):
         if isinstance(holder, dict):
-            audit = holder.get("evidence_audit")
-            if isinstance(audit, dict) and audit.get("verdict"):
-                labels.append(str(audit["verdict"]))
-    for label in labels:
-        if label.upper() in ("NOT_SUPPORTED", "UNVERIFIABLE"):
-            return label
-    return labels[0] if labels else None
+            audits += [holder.get(name) for name in
+                       ("evidence_audit", "swap_target_audit")
+                       if isinstance(holder.get(name), dict)
+                       and holder.get(name)]
+    bound = next((a for a in audits if _audit_bound(a, v)), None)
+    audit_labels = [str(a.get("verdict_before_downgrade")
+                        or a.get("verdict") or "").upper()
+                    for a in audits]
+    if "NOT_SUPPORTED" in direct or "NOT_SUPPORTED" in audit_labels:
+        # A NOT_SUPPORTED stamp in any recorded location is
+        # never dropped because the price moved after it.
+        return {"label": "NOT_SUPPORTED", "stale": bound is None,
+                "bound": bound is not None,
+                "audit": bound or (audits[0] if audits else None)}
+    if bound is not None and not v.get("evidence_audit_stale"):
+        # Fail closed on a conflicting UNVERIFIABLE recorded
+        # elsewhere, unless it is a stamped audit of a different
+        # (stale) selection that the fresh bound audit replaces.
+        conflict = "UNVERIFIABLE" in direct or any(
+            label == "UNVERIFIABLE" and a is not bound
+            and _audit_key(a) is None
+            for a, label in zip(audits, audit_labels))
+        if conflict:
+            return {"label": "UNVERIFIABLE", "stale": False,
+                    "bound": True, "audit": bound}
+        label = bound.get("verdict_before_downgrade") \
+            or bound.get("verdict")
+        return {"label": str(label).upper() if label else None,
+                "stale": False, "bound": True, "audit": bound}
+    if audits:
+        preferred = gv.get("swap_target_audit") \
+            if isinstance(gv, dict) and gv.get("action") == "SWAP" \
+            else (gv.get("evidence_audit")
+                  if isinstance(gv, dict) else None)
+        audit = preferred if isinstance(preferred, dict) \
+            and preferred else audits[0]
+        original = str(audit.get("verdict_before_downgrade")
+                       or audit.get("verdict") or "").upper()
+        stamped = any(_audit_key(a) is not None for a in audits)
+        if "UNVERIFIABLE" in direct and not stamped:
+            return {"label": "UNVERIFIABLE", "stale": False,
+                    "bound": False, "audit": audit}
+        if not stamped and not v.get("evidence_audit_stale"):
+            # An unstamped blocking audit in any location wins
+            # over a supported one elsewhere, fail closed.
+            for a, label in zip(audits, audit_labels):
+                if label in ("NOT_SUPPORTED", "UNVERIFIABLE"):
+                    return {"label": label, "stale": False,
+                            "bound": False, "audit": a}
+            # Legacy unstamped audit: no stamp proves it judged
+            # a different selection, and coherence normalise
+            # downgrades these in the pipeline. Accept the
+            # recorded label here so every reader agrees; a
+            # stamped audit that mismatches the shipped pick
+            # is the stale case below and never supports it.
+            return {"label": original or None, "stale": False,
+                    "bound": False, "audit": audit}
+        label = "NOT_SUPPORTED" if original == "NOT_SUPPORTED" \
+            else "UNVERIFIABLE"
+        return {"label": label, "stale": True, "bound": False,
+                "audit": audit}
+    if v.get("evidence_audit_stale"):
+        return {"label": "UNVERIFIABLE", "stale": True,
+                "bound": False, "audit": None}
+    label = next((x for x in direct if x), None)
+    return {"label": label, "stale": False, "bound": False,
+            "audit": None}
+
+
+def accepted_audit_label(v):
+    return audit_state(v)["label"]
+
+
+def _audit_label(v):
+    return accepted_audit_label(v)
 
 
 def audit_blocked(v):
-    # Every recorded audit location counts, fail closed. The
-    # accepted verdict can say WEAKLY_SUPPORTED while the exact-leg
-    # verifier audit says UNVERIFIABLE; labelling that card
-    # Slip-eligible withheld the 20 Dec 2026 board at release.
-    labels = []
+    return accepted_audit_label(v) in (
+        "NOT_SUPPORTED", "UNVERIFIABLE")
+
+
+def watchlist_reason(v, booking_time=None):
+    """Plain reason a selection is watchlist, or None when it
+    is slip-eligible. A rich fixture blocked by its audit is
+    named with the label, the stale state and the recomputed
+    probability, never buried silently behind a header count."""
     v = v or {}
-    for key in ("evidence_audit_accepted_verdict",
-                "evidence_audit_verdict", "evidence_verdict",
-                "audit_label"):
-        if v.get(key):
-            labels.append(str(v[key]).upper())
-    for holder in (v, v.get("goal_verifier") or {},
-                   v.get("engine_selfcheck") or {}):
-        if isinstance(holder, dict):
-            for name in ("evidence_audit", "swap_target_audit"):
-                audit = holder.get(name)
-                if isinstance(audit, dict) and audit.get("verdict"):
-                    labels.append(str(audit["verdict"]).upper())
-    return any(label in ("NOT_SUPPORTED", "UNVERIFIABLE")
-               for label in labels) \
-        or bool(v.get("evidence_audit_stale"))
+    if v.get("verdict") != "SELECTION":
+        return None
+    if booking_time is not None and started(v, booking_time):
+        return "started, not bookable"
+    if gate_pass(v, booking_time):
+        return None
+    state = audit_state(v)
+    if state["label"] in ("NOT_SUPPORTED", "UNVERIFIABLE"):
+        audit = state["audit"] or {}
+        bits = ["evidence audit %s" % state["label"]]
+        if state["stale"]:
+            key = _audit_key(audit) or {}
+            bits.append(
+                "stale: audited %s %s at %s, shipped at %s; "
+                "a fresh audit at the final price is required"
+                % (key.get("market") or "an unrecorded market",
+                   key.get("outcome") or "",
+                   key.get("odds"), v.get("odds")))
+        recomp = _num(audit.get("recomputed_prob"))
+        if recomp is not None:
+            bits.append("recomputed %.1f%%" % recomp)
+        if state["label"] == "NOT_SUPPORTED":
+            bits.append("hard block: no slip, Lottery included")
+        else:
+            bits.append("watchlist only: no slip")
+        return "; ".join(bits)
+    if (_is_corners(v) or _is_clean_sheet(v)) \
+            and state["label"] != "SUPPORTED":
+        kind = "corners" if _is_corners(v) else "clean-sheet"
+        return ("evidence audit %s; a %s leg needs a SUPPORTED "
+                "audit for slips, so this pick is watchlist only"
+                % (state["label"] or "not recorded", kind))
+    if _is_corners(v) and not _corners_lambda_sourced(v):
+        return ("corners lambda not sourced on record; "
+                "watchlist only")
+    if v.get("thin_data") or v.get("verdict_thin_data") \
+            or v.get("story_thin_data"):
+        return "thin data: speculative, not suitable for slips"
+    if v.get("slip_eligible") is False:
+        return "gate marked this pick slip-ineligible"
+    return "no positive gate proof recorded for this pick"
+
+
+def _is_corners(v):
+    fam = str((v or {}).get("market_family")
+              or (v or {}).get("family") or "").lower()
+    return fam == "corners" or "corners" in str(
+        (v or {}).get("market") or "").lower()
+
+
+def _is_clean_sheet(v):
+    fam = str((v or {}).get("market_family")
+              or (v or {}).get("family") or "").lower()
+    market = str((v or {}).get("market") or "").lower()
+    return fam == "clean_sheet" or "clean sheet" in market \
+        or "win to nil" in market
+
+
+def _corners_lambda_sourced(v):
+    rec = (v or {}).get("corners_lambda")
+    if isinstance(rec, dict) and rec.get("source") and (
+            _num(rec.get("total")) is not None
+            or _num(rec.get("home")) is not None):
+        return True
+    fam = ((v or {}).get("evaluated_families") or {}).get(
+        "corners") or {}
+    return "Corner lambdas" in str(fam.get("reason") or "")
 
 
 CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
@@ -248,8 +426,15 @@ def gate_pass(v, booking_time=None):
             return False
     if audit_blocked(v):
         return False
-    if (_audit_label(v) or "").upper() not in (
-            "SUPPORTED", "WEAKLY_SUPPORTED"):
+    # Corners and clean-sheet legs need a SUPPORTED audit in
+    # the slip pool (slip_builder.slip_admission). The card
+    # gate requires the same, so header, card and slip pool
+    # cannot split on a WEAKLY_SUPPORTED corners pick. A
+    # corners leg also needs its sourced lambda on record.
+    if (_is_corners(v) or _is_clean_sheet(v)) \
+            and accepted_audit_label(v) != "SUPPORTED":
+        return False
+    if _is_corners(v) and not _corners_lambda_sourced(v):
         return False
     labels = _labels(v)
     if "story_unaligned" in labels and not v.get("pivot_exception"):
@@ -470,16 +655,48 @@ def _present(*values):
         if isinstance(value, str) and value.strip().lower() in (
                 "", "none", "not publicly available", "unknown"):
             continue
+        if isinstance(value, (list, tuple, dict)) and not value:
+            continue
         if isinstance(value, (int, float)) and not _num(value):
             continue
         return True
     return False
 
 
-def coverage_vector(v, now=None):
+def _cell_value(cell):
+    """Value of an enrichment val() cell, or the raw value."""
+    if isinstance(cell, dict) and "value" in cell:
+        return cell.get("value")
+    return cell
+
+
+def _dig(block, *keys):
+    cur = block
+    for key in keys:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(key)
+    return cur
+
+
+def coverage_vector(v, now=None, enrich=None, event=None):
     """Q15: coverage vector plus plain tier replaces the data score
-    headline. Quality is capped when core inputs are missing."""
+    headline. Quality is capped when core inputs are missing.
+
+    The vector reads the fixture enrichment record and the
+    event packet, not only verdict fields: a rich Premier
+    League fixture carries xG, Elo, injuries, weather and
+    previews in enrichment_v2.json, and reading the verdict
+    alone printed every card as thin with an empty vector."""
     v = v or {}
+    enrich = enrich if isinstance(enrich, dict) else (
+        v.get("enrichment") if isinstance(v.get("enrichment"), dict)
+        else {})
+    inner = enrich.get("enrichment") \
+        if isinstance(enrich.get("enrichment"), dict) else {}
+    ext = (event or {}).get("external") \
+        if isinstance(event, dict) else {}
+    ext = ext if isinstance(ext, dict) else {}
     xg_kind = str(v.get("xg_kind") or "").strip().lower()
     xg = xg_kind in ("real", "measured", "proxy", "proxy_shots",
                      "shots-proxy", "mirrored", "copied") \
@@ -489,30 +706,58 @@ def coverage_vector(v, now=None):
         xg = _num(block.get("home")) is not None \
             and _num(block.get("away")) is not None \
             and "apwin" not in str(block.get("source") or "").lower()
-    nested = {}
-    for holder in (v.get("one_engine"), v.get("coverage"),
-                   v.get("enrichment")):
-        if isinstance(holder, dict):
-            nested.update(holder)
-            cov = holder.get("coverage")
-            if isinstance(cov, dict):
-                nested.update(cov)
-    elo = (_present(v.get("elo_home"), nested.get("elo_home"))
-           and _present(v.get("elo_away"), nested.get("elo_away"))) \
-        or (_num(v.get("elo_w")) or 0) > 0 \
-        or (_num(nested.get("elo_w")) or 0) > 0
+    if not xg:
+        # Enrichment attacking xG (FotMob val cells, both sides)
+        # or the event packet FotMob block.
+        xg = all(_num(_cell_value(_dig(
+            inner, "attacking", side, "xg"))) is not None
+            for side in ("home", "away")) or all(
+            _num(_dig(ext, "fotmob", "xg_" + side, "xg"))
+            is not None for side in ("home", "away"))
+    elo_home = _present(
+        v.get("elo_home"), _cell_value(_dig(inner, "elo", "home")),
+        _dig(ext, "elo", "home", "elo"))
+    elo_away = _present(
+        v.get("elo_away"), _cell_value(_dig(inner, "elo", "away")),
+        _dig(ext, "elo", "away", "elo"))
+    if isinstance(v.get("elo"), dict):
+        elo_home = elo_home or _present(
+            _cell_value(v["elo"].get("home")))
+        elo_away = elo_away or _present(
+            _cell_value(v["elo"].get("away")))
+    elif _present(v.get("elo")):
+        elo_home = elo_away = True
+    availability = _present(
+        v.get("availability"), v.get("injuries"), v.get("lineups")) \
+        or any(_present(_cell_value(_dig(
+            inner, "squad_availability", side, key)))
+            for side in ("home", "away")
+            for key in ("confirmed_injuries_fotmob",
+                        "confirmed_injuries", "injuries",
+                        "lineups", "availability"))
+    weather = _present(
+        v.get("weather"),
+        _cell_value(_dig(inner, "match_context", "weather")),
+        _dig(ext, "weather", "value"))
+    news_block = enrich.get("news") \
+        if isinstance(enrich.get("news"), dict) else {}
+    news_rows = sum(
+        len(_dig(news_block, side, "rows") or [])
+        for side in ("home", "away")
+        if isinstance(_dig(news_block, side, "rows"), list))
+    previews = _num(enrich.get("previews_found"))
+    if previews is None:
+        previews = _num(v.get("previews_found"))
+    news = (_num(v.get("news_rows_verified")) or 0) > 0 \
+        or _present(v.get("news")) or news_rows > 0 \
+        or (previews or 0) > 0 \
+        or _present(enrich.get("previews"))
     vector = {
         "xG": "present" if xg else "missing",
-        "Elo": "present" if elo else "missing",
-        "availability": "present" if _present(
-            v.get("availability"), v.get("injuries"), v.get("lineups"),
-            nested.get("availability"), nested.get("injuries"),
-            nested.get("lineups")) else "missing",
-        "weather": "present" if _present(
-            v.get("weather"), nested.get("weather")) else "missing",
-        "news": "present" if (_num(v.get("news_rows_verified")) or 0) > 0
-                or _present(v.get("news"), nested.get("news"))
-                else "missing",
+        "Elo": "present" if elo_home and elo_away else "missing",
+        "availability": "present" if availability else "missing",
+        "weather": "present" if weather else "missing",
+        "news": "present" if news else "missing",
         "odds age": "present" if _age_minutes(v, now) is not None
                     or v.get("odds_retrieved_at") else "missing",
     }
@@ -556,26 +801,32 @@ def coverage_vector(v, now=None):
             "capped_quality": capped, "text": text}
 
 
-def is_thin_tier(v, now=None):
+def is_thin_tier(v, now=None, enrich=None, event=None):
     """Thin-data rule mapped to the tier (Q15): the old score<40
     rule and the tier agree on thin, either one flags it."""
     v = v or {}
     if v.get("thin_data") or v.get("verdict_thin_data") \
             or v.get("story_thin_data"):
         return True
-    cov = coverage_vector(v, now)
+    cov = coverage_vector(v, now, enrich=enrich, event=event)
     return cov["tier"] == "thin" and (
         cov["capped_quality"] is None
         or cov["capped_quality"] <= THIN_QUALITY_CAP)
 
 
-def coverage_counts(verdicts, now=None):
-    """Dashboard counts from the same feature table as the cards."""
+def coverage_counts(verdicts, now=None, enrichment=None,
+                    events=None):
+    """Dashboard counts from the same feature table as the cards.
+    enrichment and events map eventId to the fixture record, the
+    same records the cards read, so counts and cards agree."""
     vs = [v for v in verdicts or [] if isinstance(v, dict)]
     tiers = {"full": 0, "partial": 0, "thin": 0}
     present = {}
     for v in vs:
-        cov = coverage_vector(v, now)
+        cov = coverage_vector(
+            v, now,
+            enrich=(enrichment or {}).get(v.get("eventId")),
+            event=(events or {}).get(v.get("eventId")))
         tiers[cov["tier"]] += 1
         for key, state in cov["vector"].items():
             present[key] = present.get(key, 0) \
@@ -679,7 +930,8 @@ def card_text(v, booking_time=None):
 
 
 def board_data(verdicts, build_time, delivery_time=None,
-               cutoff_time=None, scored_days=None, sample_size=None):
+               cutoff_time=None, scored_days=None, sample_size=None,
+               enrichment=None, events=None):
     """Structured board data beside the HTML (checker wiring).
 
     Percent fields stay percent in *_pct names and are divided by
@@ -691,7 +943,11 @@ def board_data(verdicts, build_time, delivery_time=None,
     for v in verdicts or []:
         if not isinstance(v, dict):
             continue
-        cov = coverage_vector(v, build_time)
+        cov = coverage_vector(
+            v, build_time,
+            enrich=(enrichment or {}).get(v.get("eventId")),
+            event=(events or {}).get(v.get("eventId")))
+        state = audit_state(v)
         ev = headline_ev(v)
         conf = _num(v.get("confidence"))
         reason = (no_bet_reason(v, build_time)
@@ -704,6 +960,9 @@ def board_data(verdicts, build_time, delivery_time=None,
             "data_tier": cov["tier"],
             "reason_code": reason["code"] if reason else None,
             "slip_eligible": gate_pass(v, build_time),
+            "audit_label": state["label"],
+            "audit_stale": state["stale"],
+            "watchlist_reason": watchlist_reason(v, build_time),
             "started": started(v, build_time),
             "story_status": ("story_unaligned"
                              if "story_unaligned" in _labels(v)
