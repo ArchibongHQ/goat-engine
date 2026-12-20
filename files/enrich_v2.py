@@ -110,6 +110,15 @@ try:
 except ImportError:  # pragma: no cover - module lands with this file
     _bs = None
 
+# Missing screenshot fields plus 13 gismo route rows (20 Dec 2026,
+# plan sections 3 to 5, section 9 step 4). Display or shadow only.
+# No pricing module reads these keys. Kill switch
+# GOAT_MISSING_FIELDS_GISMO=0.
+try:
+    import gismo_missing_fields as _gmf
+except ImportError:  # pragma: no cover - module lands with this file
+    _gmf = None
+
 WORK = os.environ.get("GOAT_RUN_DIR", "/home/hatch/workspace/daily-runs/2026-12-06")
 RAW = os.path.join(WORK, "raw")
 # F-355 APWin xG SHADOW sidecar (22:00 prep, apwin_xg.py): separate
@@ -200,6 +209,7 @@ _note_lock = threading.Lock()
 # names the steps with status missing or failed. A missing step is never
 # fatal — the chain records it and keeps going.
 STEP_ORDER = ["match_statistics", "match_timeline", "lastxextended",
+              "missing_fields_gismo",
               "livescore", "sportlist_validation", "enrichment_standard",
               "coverage"]
 _step_records = {}
@@ -1171,8 +1181,11 @@ def _season_teams_by_id(ev):
             out[m["_id"]] = m.get("teams") or {}
     return out
 
-def gismo_cached(kind, mid, counters):
-    """Fetch one gismo doc, cached forever under raw/gismo/. Returns doc[0].data or None."""
+def gismo_cached(kind, mid, counters, query=None):
+    """Fetch one gismo doc, cached forever under raw/gismo/. Returns doc[0].data or None.
+
+    query overrides the route path for sibling families that share
+    this memo and cache. The cache file stays kind_mid.json."""
     fname = f"{kind}_{mid}.json"
     path = os.path.join(GISMO_DIR, fname)
     cached = load_raw_json(path)
@@ -1185,9 +1198,10 @@ def gismo_cached(kind, mid, counters):
             counters["cache_hit"] += 1
             return None
         # cached but unusable shape: refetch
-    query = f"{kind}/{mid}" if kind == "match_statistics" else (
-        f"stats_team_lastxextended/{mid}" if kind == "lastxextended"
-        else f"stats_match_timeline/{mid}")
+    if query is None:
+        query = f"{kind}/{mid}" if kind == "match_statistics" else (
+            f"stats_team_lastxextended/{mid}" if kind == "lastxextended"
+            else f"stats_match_timeline/{mid}")
     js = fetch_json(GISMO.format(query), timeout=25)
     if not js or not isinstance(js, dict) or not js.get("doc"):
         counters["failed"] += 1
@@ -1285,6 +1299,118 @@ print(f"  lastxextended done: fetched={lastx_calls['fetched']} cache_hit={lastx_
 _step_end("lastxextended", _fetch_step_status(lastx_calls, len(_need_uids)),
           detail=dict(lastx_calls, needed=len(_need_uids)),
           note_text="nothing to fetch" if len(_need_uids) == 0 else None)
+
+# ---------------------------------------------------------------- missing fields: 13 gismo route rows (display or shadow only)
+# Same host and prefix as every route above, same pacing, same raw
+# cache memo. Jobs dedupe by query, so a shared season or team is
+# fetched once. A failure marks that route record failed or
+# exception. It never blocks the board and never moves a price.
+_step_begin("missing_fields_gismo")
+missing_fields_results = {}
+missing_fields_counters = {}
+missing_fields_totals = {"needed": 0, "fetched": 0, "cache_hit": 0,
+                         "failed": 0, "exception": 0}
+_missing_fields_enabled = (
+    _gmf is not None
+    and os.environ.get("GOAT_MISSING_FIELDS_GISMO", "1") != "0")
+if _missing_fields_enabled:
+    _mf_descriptors = []
+    for _ev in events:
+        _ids = (_ev.get("stats") or {}).get("ids") or {}
+        try:
+            _mid = int(str(_ev.get("eventId") or "").split(":")[-1])
+        except (TypeError, ValueError):
+            _mid = None
+        _prev = []
+        _last = per_fixture_last.get(_ev.get("eventId")) or {}
+        for _side in ("home", "away"):
+            _last5 = (_last.get(_side) or {}).get("last5") or []
+            if _last5:
+                _prev.append(_last5[0])
+        _mf_descriptors.append({
+            "event_id": _ev.get("eventId"), "match_id": _mid,
+            "season_id": _ids.get("season_id"),
+            "home_uid": _ids.get("home_uid"),
+            "away_uid": _ids.get("away_uid"),
+            "prev_match_ids": _prev})
+    _mf_jobs, _mf_skipped = _gmf.build_jobs(_mf_descriptors)
+    _mf_calls = {"fetched": 0, "cache_hit": 0, "failed": 0,
+                 "exception_doc": 0}
+    print(f"  missing_fields_gismo: {len(_mf_jobs)} unique route jobs, "
+          f"{_mf_skipped} invalid id skips", flush=True)
+
+    def _one_missing_field(item):
+        _query, _job = item
+        _c = {"fetched": 0, "cache_hit": 0, "failed": 0,
+              "exception_doc": 0}
+        _data = gismo_cached(_job["cache_kind"], _job["cache_key"], _c,
+                             query=_query)
+        if _c["exception_doc"]:
+            _outcome = "exception"
+        elif _c["failed"]:
+            _outcome = "failed"
+        elif _c["cache_hit"]:
+            _outcome = "cache_hit"
+        else:
+            _outcome = "fetched"
+        _record = _gmf.parse_route_payload(_job["row"], _data, _job.get("params"))
+        _record["query"] = _query
+        _record["outcome"] = _outcome
+        _record["source"] = "sportradar gismo " + _job["template"]
+        if _outcome in ("failed", "exception"):
+            _record["status"] = _outcome
+            _record["value"] = None
+        return (_query, _record, _c)
+
+    missing_fields_results = _parallel_collect(
+        "missing_fields_gismo",
+        [(j["query"], j) for j in _mf_jobs], _one_missing_field,
+        _mf_calls, "gismo_429_503", len(_mf_jobs))
+    for _job in _mf_jobs:
+        _rec = missing_fields_results.get(_job["query"])
+        if _rec is None:
+            # Throttle abort left this job unattempted. Record it
+            # explicit instead of leaving a silent hole.
+            _rec = _gmf.parse_route_payload(_job["row"], None)
+            _rec.update({"query": _job["query"], "outcome": "failed",
+                         "status": "failed",
+                         "source": "sportradar gismo " + _job["template"]})
+            missing_fields_results[_job["query"]] = _rec
+        _row_c = missing_fields_counters.setdefault(
+            _job["row"], {"needed": 0, "fetched": 0, "cache_hit": 0,
+                          "failed": 0, "exception": 0})
+        _row_c["needed"] += 1
+        _row_c[_rec["outcome"]] += 1
+        missing_fields_totals["needed"] += 1
+        missing_fields_totals[_rec["outcome"]] += 1
+    _mf_status = _fetch_step_status(
+        {"fetched": missing_fields_totals["fetched"],
+         "cache_hit": missing_fields_totals["cache_hit"],
+         "failed": missing_fields_totals["failed"]
+         + missing_fields_totals["exception"]},
+        missing_fields_totals["needed"])
+    if _mf_calls.get("throttle_aborted"):
+        _mf_status = "failed"
+    print(f"  missing_fields_gismo done: {missing_fields_totals}",
+          flush=True)
+    _step_end("missing_fields_gismo", _mf_status,
+              detail={"totals": missing_fields_totals,
+                      "by_row": missing_fields_counters,
+                      "skipped_invalid_ids": _mf_skipped,
+                      "shadow_only": True, "display_only": True,
+                      "pricing_promotion": "none"},
+              note_text="nothing to fetch"
+              if missing_fields_totals["needed"] == 0 else None)
+else:
+    _mf_reason = ("gismo_missing_fields module not importable"
+                  if _gmf is None else
+                  "disabled by GOAT_MISSING_FIELDS_GISMO=0")
+    note("missing_fields_gismo: " + _mf_reason)
+    _step_end("missing_fields_gismo", "missing",
+              detail={"totals": missing_fields_totals,
+                      "shadow_only": True, "display_only": True,
+                      "pricing_promotion": "none"},
+              note_text=_mf_reason)
 
 # ---------------------------------------------------------------- FIX2: livescore SSR HTML (referee/venue/position/form/matchday)
 # FIX2-LIVESCORE-FETCH-BEGIN
@@ -2898,6 +3024,149 @@ for ev in events:
                              "Verified" if add["top_assisters_season"] else NPA,
                              note_text="Season-wide top 5 assisters. NOT per-team: the payload carries no team uid per player."),
     }
+    # --- missing screenshot fields (display or shadow only) ---
+    # Position history, conversion, half time venue splits, highest
+    # win, manager country, usual lineup and commentary. No pricing
+    # reader consumes these keys. Promotion needs its own gate.
+    def _mf_record(template, **params):
+        if _gmf is None:
+            return None
+        try:
+            return missing_fields_results.get(
+                _gmf.query_for(template, **params))
+        except Exception:
+            return None
+
+    _mf_block = {"shadow_only": True, "display_only": True,
+                 "pricing_promotion": "none",
+                 "status": "ok" if _missing_fields_enabled else "disabled",
+                 "home": {}, "away": {}, "routes": {}}
+    _season_id_mf = ids.get("season_id")
+    _match_id_mf = _match_no(ev)
+    for _side in ("home", "away"):
+        _uid = ids.get(f"{_side}_uid")
+        _pos_rec = _mf_record(
+            "stats_season_teampositionhistory/{season}/{uid}",
+            season=_season_id_mf, uid=_uid) \
+            if isinstance(_season_id_mf, int) and isinstance(_uid, int) \
+            else None
+        _position_history = (_pos_rec or {}).get("value") \
+            if (_pos_rec or {}).get("status") == "ok" else None
+        _conversion = _gmf.conversion_pct(find_unique(ev, _uid)) \
+            if _gmf is not None and isinstance(_uid, int) else None
+        _ht_splits = _gmf.venue_result_splits(
+            season_matches(ev), _uid, ko_uts) \
+            if _gmf is not None and isinstance(_uid, int) else None
+        _highest = _gmf.highest_win(h2h.get("matches"), _uid) \
+            if _gmf is not None and isinstance(_uid, int) else None
+        try:
+            _team_info = (s.get(f"team_info_{_side}") or [{}])[0].get(
+                "data") or {}
+        except Exception:
+            _team_info = {}
+        _manager_country = _gmf.manager_country(_team_info) \
+            if _gmf is not None else None
+        try:
+            _avg_squad = (s.get(f"avg_squad_{_side}") or [{}])[0].get(
+                "data") or {}
+        except Exception:
+            _avg_squad = {}
+        _usual = _gmf.usual_lineup(_avg_squad) if _gmf is not None else None
+        if _usual is None:
+            _squad_rec = _mf_record("stats_team_squad/{uid}", uid=_uid) \
+                if isinstance(_uid, int) else None
+            if (_squad_rec or {}).get("status") == "ok":
+                _usual = (_squad_rec or {}).get("value")
+        _mf_block[_side] = {
+            "position_history": _position_history,
+            "conversion_pct": _conversion,
+            "ht_venue_splits": _ht_splits,
+            "highest_win": _highest,
+            "manager_country": _manager_country,
+            "usual_lineup": _usual,
+        }
+        mp[_side]["position_history"] = val(
+            _position_history,
+            "sportradar gismo stats_season_teampositionhistory",
+            "Verified" if _position_history else NPA,
+            note_text="Display or shadow only. No pricing promotion.")
+        mp[_side]["conversion_pct"] = val(
+            (_conversion or {}).get("pct"),
+            "computed: goals per shot, stats_season_uniqueteamstats",
+            "Verified" if _conversion else NPA,
+            note_text=(_conversion or {}).get("note")
+            or "Display or shadow only. No pricing promotion.")
+        mp[_side]["ht_venue_splits"] = val(
+            _ht_splits, "sportradar gismo stats_season_fixtures (cached)",
+            "Verified" if _ht_splits else NPA,
+            note_text="Half time win draw loss and venue splits. "
+                      "Display or shadow only. No pricing promotion.")
+        tac[_side]["manager_country"] = val(
+            _manager_country, "sportradar gismo stats_team_info",
+            "Verified" if _manager_country else NPA,
+            note_text="Presentation context only.")
+        tac[_side]["usual_lineup"] = val(
+            _usual, (_usual or {}).get("source")
+            or "sportradar gismo stats_team_averagesquad",
+            "Verified" if _usual else NPA,
+            note_text="Usual eleven, not confirmed. Display only.")
+    mp["highest_win"] = {
+        _side: val(_mf_block[_side]["highest_win"],
+                   "sportradar gismo stats_team_versusrecent",
+                   "Verified" if _mf_block[_side]["highest_win"] else NPA,
+                   note_text="Display only.")
+        for _side in ("home", "away")}
+    _insights_rec = _mf_record("match_insights/{match}",
+                               match=_match_id_mf) \
+        if isinstance(_match_id_mf, int) else None
+    _commentary = None
+    if _gmf is not None:
+        _commentary = _gmf.commentary_facts(
+            add.get("funfacts") or [], home_name=ev.get("home"),
+            away_name=ev.get("away"))
+        if _commentary is None and (_insights_rec or {}).get(
+                "status") == "ok":
+            _commentary = dict((_insights_rec or {}).get("value") or {})
+            _commentary["facts"] = [
+                str(_fact).replace("{home_competitor}",
+                                   str(ev.get("home") or "Home"))
+                .replace("{away_competitor}",
+                         str(ev.get("away") or "Away"))
+                for _fact in (_commentary.get("facts") or [])]
+    _mf_block["commentary_facts"] = _commentary
+    fam["commentary_facts"] = val(
+        _commentary, (_commentary or {}).get("source")
+        or "sportradar gismo match_funfacts",
+        "Verified" if _commentary else NPA,
+        note_text="Selected facts, not balanced evidence. Display only.")
+    # Route records that belong to this fixture, by row name. Season
+    # and team rows repeat across fixtures by design. The fetch
+    # itself was memoised once per query.
+    if _gmf is not None:
+        _prev_ids = []
+        _last = per_fixture_last.get(ev["eventId"]) or {}
+        for _side in ("home", "away"):
+            _last5 = (_last.get(_side) or {}).get("last5") or []
+            if _last5:
+                _prev_ids.append(_last5[0])
+        _fixture_jobs, _ = _gmf.build_jobs([{
+            "event_id": ev["eventId"], "match_id": _match_id_mf,
+            "season_id": _season_id_mf, "home_uid": ids.get("home_uid"),
+            "away_uid": ids.get("away_uid"),
+            "prev_match_ids": _prev_ids}])
+        for _job in _fixture_jobs:
+            _rec = missing_fields_results.get(_job["query"])
+            _mf_block["routes"].setdefault(_job["row"], []).append(
+                _rec if _rec is not None else {
+                    "row": _job["row"], "query": _job["query"],
+                    "status": "disabled" if not _missing_fields_enabled
+                    else "failed",
+                    "outcome": "disabled" if not _missing_fields_enabled
+                    else "failed",
+                    "value": None, "shadow_only": True,
+                    "display_only": True, "pricing_promotion": "none",
+                    "source": "sportradar gismo " + _job["template"]})
+    rec["missing_fields_shadow"] = _mf_block
     rec["enrichment"] = fam
     # --- LIVESCORE-PREP-JOIN (per fixture) ---
     # Join the 22:00 livescore prep file (referee season averages +
@@ -2944,6 +3213,7 @@ for ev in events:
         rec["livescore"], _ref_gismo, _table_pos, _form5s_all)
     rec["sources_used"] = (ev.get("sources_used") or []) + ["gismo:match_statistics", "gismo:stats_match_timeline",
                                                             "gismo:stats_team_lastxextended",
+                                                            "gismo:missing_fields_shadow",
                                                             "livescore.sportybet.com:match",
                                                             "fotmob:squad", "msport:comparison"]
     # --- RSS-NEWS-JOIN (per fixture; loader block above) ---
@@ -3017,6 +3287,21 @@ cov_families["goal_timing_bands_15min"] = {
 cov_families["goal_timing_halves"] = {
     "count": cnt(lambda e: (enr(e, "goal_timing_halves", "home") or {}).get("matches", 0) > 0),
     "of_180": N, "pct_of_180": pct_of(cnt(lambda e: (enr(e, "goal_timing_halves", "home") or {}).get("matches", 0) > 0), N)}
+cov_families["missing_fields_shadow"] = {
+    "count_any_team": cnt(lambda e: bool(
+        (enr(e, "missing_fields_shadow", "home") or {}).get("ht_venue_splits")
+        or (enr(e, "missing_fields_shadow", "away") or {}).get("ht_venue_splits"))),
+    "count_position_history_both_teams": cnt(lambda e: bool(
+        (enr(e, "missing_fields_shadow", "home") or {}).get("position_history")
+        and (enr(e, "missing_fields_shadow", "away") or {}).get("position_history"))),
+    "count_commentary": cnt(lambda e: bool(
+        enr(e, "missing_fields_shadow", "commentary_facts"))),
+    "route_totals": missing_fields_totals,
+    "route_by_row": missing_fields_counters,
+    "of_180": N,
+    "note": "Display or shadow only. No pricing promotion. Route "
+            "records carry explicit ok, empty, unparsed_shape, "
+            "failed or exception status."}
 cov_families["xg"] = {
     "count_any_team": cnt(lambda e: (enr(e, "enrichment", "attacking", "home", "xg", "value") is not None
                                      or enr(e, "enrichment", "attacking", "away", "xg", "value") is not None)),
