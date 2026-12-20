@@ -9,10 +9,17 @@ loading the full events.json, where season documents repeat inside
 every fixture of a league. The slim file keeps peak memory in line
 with what the stage actually reads.
 
+The slim pass itself streams: it parses one fixture at a time and
+writes its slim row before reading the next, so peak memory holds one
+fixture, not the file. Loading the whole file here was killed the
+same way on the real 788 MB events.json (20 Dec 2026, rc 137), which
+is the failure this step exists to prevent.
+
 Usage: python3 slim_events.py events.json events_story.json
 """
 import json
 import os
+import shutil
 import sys
 
 STORY_EVENT_KEYS = (
@@ -24,18 +31,131 @@ STORY_EVENT_KEYS = (
 STORY_STATS_KEYS = ("form", "h2h", "stats_season_goals",
                     "stats_season_injuries")
 
+_CHUNK = 1 << 20
+
+
+def slim_row(ev):
+    row = {k: ev[k] for k in STORY_EVENT_KEYS if k in ev}
+    st = ev.get("stats") or {}
+    row["stats"] = {k: st[k] for k in STORY_STATS_KEYS if k in st}
+    return row
+
 
 def slim_for_story(events):
     events = events.get("events", events) if isinstance(events, dict) else events
-    out = []
-    for ev in events or []:
-        if not isinstance(ev, dict):
-            continue
-        row = {k: ev[k] for k in STORY_EVENT_KEYS if k in ev}
-        st = ev.get("stats") or {}
-        row["stats"] = {k: st[k] for k in STORY_STATS_KEYS if k in st}
-        out.append(row)
-    return out
+    return [slim_row(ev) for ev in events or [] if isinstance(ev, dict)]
+
+
+class _Reader:
+    """Incremental JSON reader: raw_decode one value at a time from a
+    refilled buffer, so a huge array never sits in memory whole."""
+
+    def __init__(self, f):
+        self._f = f
+        self._buf = ""
+        self._pos = 0
+        self._eof = False
+        self._dec = json.JSONDecoder()
+
+    def _fill(self):
+        if self._eof:
+            return False
+        chunk = self._f.read(_CHUNK)
+        if not chunk:
+            self._eof = True
+            return False
+        if self._pos:
+            self._buf = self._buf[self._pos:]
+            self._pos = 0
+        self._buf += chunk
+        return True
+
+    def peek(self):
+        """Next non-space character, or '' at end of file."""
+        while True:
+            while self._pos < len(self._buf) and \
+                    self._buf[self._pos] in " \t\r\n":
+                self._pos += 1
+            if self._pos < len(self._buf):
+                return self._buf[self._pos]
+            if not self._fill():
+                return ""
+
+    def take(self, char):
+        if self.peek() != char:
+            raise ValueError(f"expected {char!r} in events file")
+        self._pos += 1
+
+    def value(self):
+        """Parse and return the next JSON value."""
+        self.peek()
+        while True:
+            try:
+                val, end = self._dec.raw_decode(self._buf, self._pos)
+                self._pos = end
+                return val
+            except json.JSONDecodeError:
+                if not self._fill():
+                    raise
+
+
+def _stream_array(reader, out):
+    """Parse a JSON array at the reader, writing slim rows to out.
+    Returns the fixture count."""
+    reader.take("[")
+    count = 0
+    if reader.peek() == "]":
+        reader.take("]")
+        return 0
+    while True:
+        ev = reader.value()
+        if isinstance(ev, dict):
+            if count:
+                out.write(",")
+            json.dump(slim_row(ev), out, ensure_ascii=False,
+                      separators=(",", ":"))
+            count += 1
+        nxt = reader.peek()
+        if nxt == ",":
+            reader.take(",")
+        elif nxt == "]":
+            reader.take("]")
+            return count
+        else:
+            raise ValueError("expected ',' or ']' in events array")
+
+
+def _stream_events(reader, out):
+    """Stream the top level, list or {date, events} dict, writing slim
+    rows to out. Returns (date, count)."""
+    first = reader.peek()
+    if first == "[":
+        return None, _stream_array(reader, out)
+    if first != "{":
+        raise ValueError("events file must be a list or an object")
+    reader.take("{")
+    date = None
+    count = 0
+    if reader.peek() == "}":
+        reader.take("}")
+        return date, count
+    while True:
+        key = reader.value()
+        reader.take(":")
+        if key == "events" and reader.peek() == "[":
+            count = _stream_array(reader, out)
+        else:
+            val = reader.value()
+            if key == "date":
+                date = val
+        nxt = reader.peek()
+        if nxt == ",":
+            reader.take(",")
+        elif nxt == "}":
+            reader.take("}")
+            return date, count
+        else:
+            raise ValueError("expected ',' or '}' in events object")
 
 
 def main(argv=None):
@@ -43,15 +163,25 @@ def main(argv=None):
     if len(argv) != 2:
         raise SystemExit("usage: slim_events.py events.json events_story.json")
     src, dst = argv
-    with open(src, encoding="utf-8") as f:
-        events = json.load(f)
-    slim = slim_for_story(events)
+    body_tmp = dst + ".body.tmp"
     tmp = dst + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"date": (events or {}).get("date") if isinstance(events, dict) else None,
-                   "events": slim}, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, dst)
-    print(f"slim_events: {len(slim)} fixtures -> {dst} "
+    try:
+        with open(src, encoding="utf-8") as f, \
+                open(body_tmp, "w", encoding="utf-8") as body:
+            date, count = _stream_events(_Reader(f), body)
+        with open(tmp, "w", encoding="utf-8") as out:
+            out.write('{"date":')
+            json.dump(date, out, ensure_ascii=False)
+            out.write(',"events":[')
+            with open(body_tmp, encoding="utf-8") as body:
+                shutil.copyfileobj(body, out, _CHUNK)
+            out.write("]}")
+        os.replace(tmp, dst)
+    finally:
+        for path in (body_tmp, tmp):
+            if os.path.exists(path):
+                os.remove(path)
+    print(f"slim_events: {count} fixtures -> {dst} "
           f"({os.path.getsize(dst) / 1e6:.1f} MB, "
           f"full {os.path.getsize(src) / 1e6:.1f} MB)")
 
