@@ -1828,7 +1828,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         "temperature_c": _num(wv.get("temperature_c")),
         "venue": wv.get("venue"),
         "retrieved_at": weather.get("retrieved_at"),
-        "source": weather.get("source") or "open-meteo",
+        "source": weather.get("source") or "not recorded",
         "weight": 0.0,
         "present": bool(wv),
     }
@@ -4379,10 +4379,11 @@ def data_citations(feats):
     wx = feats.get("weather") or {}
     if wx.get("present"):
         out.append(
-            "Weather (Open-Meteo, retrieved %s): %smm rain, %skm/h "
+            "Weather (%s, retrieved %s): %smm rain, %skm/h "
             "wind at kickoff; recorded at zero weight (1 Dec "
             "ruling -- weather never scales expected goals)."
-            % (wx.get("retrieved_at") or "not recorded",
+            % (wx.get("source") or "source not recorded",
+               wx.get("retrieved_at") or "not recorded",
                wx.get("precipitation_mm"), wx.get("wind_speed_kmh")))
     return out
 

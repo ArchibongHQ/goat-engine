@@ -21,6 +21,7 @@ import re
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 
 import weather_openmeteo as _shared
 
@@ -28,6 +29,9 @@ ATTRIBUTION = (
     "Weather data from MET Norway, CC BY 4.0 "
     "(https://creativecommons.org/licenses/by/4.0/); "
     "derived kickoff-hour values selected by this product")
+GEONAMES_ATTRIBUTION = (
+    "Geographic data from GeoNames (https://www.geonames.org/), "
+    "CC BY 4.0")
 TERMS_BLOCK = (
     "weather_unavailable: blocked_by_terms, MET Norway terms "
     "must be read and accepted by a human in authority and a "
@@ -45,7 +49,7 @@ def _valid_contact(contact):
         return None
     if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact):
         return contact
-    if contact.startswith(("https://", "http://")) and "." in contact:
+    if contact.startswith("https://") and "." in contact:
         return contact
     if re.fullmatch(r"github\.com/[^/\s]+/[^/\s]+", contact):
         return contact
@@ -163,6 +167,9 @@ def _value_from_row(event, row, point, coords_source):
     data = item.get("data") or {}
     instant = ((data.get("instant") or {}).get("details") or {})
     next_hour = ((data.get("next_1_hours") or {}).get("details") or {})
+    next_six = ((data.get("next_6_hours") or {}).get("details") or {})
+    coords = ((row or {}).get("geometry") or {}).get("coordinates") or []
+    elevation = coords[2] if len(coords) > 2 else None
     try:
         wind_ms = instant.get("wind_speed")
         stadium = ((event.get("stats") or {}).get("stadium") or {})
@@ -175,13 +182,23 @@ def _value_from_row(event, row, point, coords_source):
             "longitude": point[1],
             "coords_source": coords_source,
             "kickoff_hour_utc": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "elevation_m": elevation,
             "temperature_c": instant.get("air_temperature"),
+            # precipitation_mm is the hourly field every reader
+            # thresholds on. A 6 hour total must never pose as it.
             "precipitation_mm": next_hour.get("precipitation_amount"),
+            "precipitation_6h_mm": next_six.get("precipitation_amount"),
+            "precipitation_period_hours": (
+                1 if next_hour.get("precipitation_amount") is not None
+                else 6 if next_six.get("precipitation_amount") is not None
+                else None),
             "wind_speed_kmh": (
                 round(float(wind_ms) * 3.6, 1)
                 if wind_ms is not None else None),
             "humidity_pct": instant.get("relative_humidity"),
-            "attribution": ATTRIBUTION,
+            "attribution": (ATTRIBUTION + "; " + GEONAMES_ATTRIBUTION
+                            if coords_source == "geonames_city"
+                            else ATTRIBUTION),
             "licence": "CC BY 4.0",
             "derived": True,
         }
@@ -192,9 +209,60 @@ def _value_from_row(event, row, point, coords_source):
     return value, None
 
 
+_COUNTRY_ALIASES = {
+    "england": "united kingdom", "scotland": "united kingdom",
+    "wales": "united kingdom", "northern ireland": "united kingdom",
+    "usa": "united states", "united states of america": "united states",
+    "korea republic": "south korea", "republic of korea": "south korea",
+    "iran": "iran", "russia": "russia", "vietnam": "vietnam",
+    "czech republic": "czechia", "holland": "netherlands",
+}
+
+
+def _norm_place(value):
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+
+def _geonames_city(event, username, fetcher, headers, sleep, timeout):
+    """City coordinates from GeoNames, or (None, reason).
+
+    GeoNames terms, checked 20 Dec 2026: data and web services are
+    CC BY, commercial usage is allowed with credit, free service is
+    10,000 credits a day and 1,000 an hour per registered username.
+    One search per unknown stadium, cached by the caller. The demo
+    username is never used.
+    """
+    stadium = ((event.get("stats") or {}).get("stadium") or {})
+    city, country = stadium.get("city"), stadium.get("country")
+    if not city:
+        return None, ("weather_unavailable: no stadium coordinates "
+                      "or city held")
+    query = f"{city}, {country}" if country else str(city)
+    url = ("https://secure.geonames.org/searchJSON"
+           f"?q={quote(query)}&featureClass=P&maxRows=10"
+           f"&username={quote(str(username))}")
+    status, data, _headers, _attempts, error = _fetch(
+        url, fetcher, headers, sleep, timeout)
+    rows = (data or {}).get("geonames") if isinstance(data, dict) else None
+    if error or status != 200 or not rows:
+        return None, ("weather_unavailable: GeoNames city lookup "
+                      f"failed ({error or 'HTTP ' + str(status)})")
+    wanted = _COUNTRY_ALIASES.get(_norm_place(country),
+                                  _norm_place(country))
+    for row in rows:
+        if country and _norm_place(row.get("countryName")) != wanted:
+            continue
+        point = _shared._valid_point(row.get("lat"), row.get("lng"))
+        if point:
+            return _point(*point), None
+    return None, ("weather_unavailable: GeoNames found no populated "
+                  f"place matching {city}, {country}")
+
+
 def attach_weather(events, fetcher=None, cache_path=None,
                    forecast_cache_path=None, contact=None,
-                   terms_accepted=False, sleep=time.sleep,
+                   terms_accepted=False, geonames_username=None,
+                   sleep=time.sleep,
                    timeout=25, retrieved_at=None):
     """Attach MET Norway weather or explicit missing reasons."""
     events = [e for e in (events or []) if isinstance(e, dict)]
@@ -212,6 +280,7 @@ def attach_weather(events, fetcher=None, cache_path=None,
         else "blocked_by_terms",
         "licence": "CC BY 4.0", "attribution": ATTRIBUTION,
         "terms_accepted": bool(terms_accepted),
+        "geonames_configured": bool(geonames_username),
         "contact_configured": bool(valid_contact),
         "affects_selections": False,
     }
@@ -251,10 +320,25 @@ def attach_weather(events, fetcher=None, cache_path=None,
         if point:
             summary["cache_hits"] += 1
             resolved[id(event)] = (_point(*point), "stadium_cache")
+        elif geonames_username:
+            summary["geocode_calls"] += 1
+            point, error = _geonames_city(
+                event, geonames_username, fetcher,
+                {"User-Agent": user_agent(valid_contact)},
+                sleep, timeout)
+            if point:
+                resolved[id(event)] = (point, "geonames_city")
+                if key:
+                    coords_cache[key] = {
+                        "latitude": point[0], "longitude": point[1],
+                        "source": "geonames_city"}
+            else:
+                resolved[id(event)] = (None, error)
         else:
             resolved[id(event)] = (None, (
                 "weather_unavailable: no stadium coordinates held "
-                "or cached; MET Norway route does not geocode"))
+                "or cached and no GeoNames username configured "
+                "for the lawful city lookup"))
     _save_json(cache_path, coords_cache)
 
     points = sorted({point for point, _source in resolved.values()

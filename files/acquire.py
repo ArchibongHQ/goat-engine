@@ -848,6 +848,8 @@ try:
             contact=os.environ.get("GOAT_WEATHER_CONTACT"),
             terms_accepted=os.environ.get(
                 "GOAT_MET_NORWAY_TERMS_ACCEPTED") == "1",
+            geonames_username=os.environ.get(
+                "GOAT_GEONAMES_USERNAME"),
             retrieved_at=TS())
     else:
         raise ValueError(
@@ -945,7 +947,7 @@ for ev in today:
             "venue", "booking_status", "event_source", "top_team",
             "listing_markets", "listing_snapshot_at") if ev.get(k) is not None},
         "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
-                         "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
+                         "beyondelo", (ev.get("weather") or {}).get("source") or "weather"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
     rec["bookable_on_mexico"], rec["bookable_on_mexico_reason"] = mexico_flag(ev)
     rec["statscoverage"] = {

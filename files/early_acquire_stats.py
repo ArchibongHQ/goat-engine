@@ -346,6 +346,8 @@ try:
             contact=os.environ.get("GOAT_WEATHER_CONTACT"),
             terms_accepted=os.environ.get(
                 "GOAT_MET_NORWAY_TERMS_ACCEPTED") == "1",
+            geonames_username=os.environ.get(
+                "GOAT_GEONAMES_USERNAME"),
             retrieved_at=TS())
     else:
         raise ValueError(
@@ -430,7 +432,7 @@ for ev in events_in:
             "footymetrics_league": fm_rates.get(norm(ev["league"])),
         },
         "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
-                         "beyondelo", "open-meteo"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
+                         "beyondelo", (ev.get("weather") or {}).get("source") or "weather"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
     rec["statscoverage"] = {
         "odds_present": bool((ev.get("odds") or {}).get("market_count")),
