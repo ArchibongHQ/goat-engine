@@ -165,14 +165,27 @@ except ImportError:  # layout without goat_pricing.py alongside
     _gp = None
 WAT = ZoneInfo("Africa/Lagos")
 
-# NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed eventIds
-# have no Sportradar record and must be dropped at acquisition; a verdict
-# carrying one that reaches this validator is a structural FAIL.
+# NE6 (GOAT Neural Engine, adjudication fix 8): 11111111-prefixed
+# eventIds have no Sportradar record. A verdict carrying one is a
+# structural FAIL unless bindable markets were proved at
+# acquisition (20 Dec 2026: priced BET_GENIUS markets on 9 such
+# ids were silently dropped). Proof is the acquisition stamp on
+# the verdict or the event packet, or priced markets on the
+# packet itself, judged by the shared board_presentation probe.
 PHANTOM_RE = re.compile(r"^sr:match:11111111")
+try:
+    import board_presentation as _bp
+except ImportError:  # layout without the presentation module
+    _bp = None
 
 
 def _is_phantom(event_id):
     return bool(event_id) and bool(PHANTOM_RE.match(str(event_id)))
+
+
+def _placeholder_bindable(verdict, event):
+    return bool(_bp and (_bp.placeholder_markets_bind(verdict)
+                         or _bp.placeholder_markets_bind(event)))
 
 
 def gate_labels_of(v):
@@ -1024,11 +1037,15 @@ def main():
             continue
         tag = f"{x.get('home')} v {x.get('away')} ({x.get('eventId')})"
         in_slip = x.get("eventId") in slip_ids
-        # NE6 fix 8 backstop: a phantom 11111111 verdict is a structural
-        # FAIL — it must have been dropped at acquisition.
-        if _is_phantom(x.get("eventId")):
+        # NE6 fix 8 backstop: a placeholder 11111111 verdict with
+        # no bindable-market proof is a structural FAIL. It must
+        # have been dropped at acquisition as a named exclusion.
+        # With proof it is a real fixture and checks continue.
+        if _is_phantom(x.get("eventId")) and not _placeholder_bindable(
+                x, ev_by_id.get(x.get("eventId"))):
             fail(f"R11 {tag}: phantom 11111111 eventId (no Sportradar "
-                 f"record) — drop at acquisition, do not book")
+                 f"record, no bindable markets) - drop at "
+                 f"acquisition as a named exclusion, do not book")
             continue
         try:
             verdict = x.get("verdict")

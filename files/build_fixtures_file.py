@@ -46,9 +46,13 @@ error and non-zero exit -- never silently produce a partial file. A
 missing per-fixture comparison entry is tolerated and rendered with its
 reason.
 
-Determinism: fixtures are sorted by (kickoff, eventId); the dashboard
-generation timestamp is the only wall-clock value and is fixed with
---generated-at for byte-identical re-runs.
+Determinism: presentation order is future selections, future
+fixtures, then started fixtures, each by (kickoff, eventId) at
+the generated-at time; that timestamp is the only wall-clock
+value and is fixed with --generated-at for byte-identical
+re-runs. The future selections index and the listed = reported
++ excluded reconciliation, with every excluded fixture named,
+sit before the fixture blocks.
 
 Usage:
   python3 build_fixtures_file.py --run-dir ~/workspace/daily-runs/2026-12-02 \\
@@ -66,6 +70,9 @@ import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import board_presentation as _bp  # count truth, future-first order
 
 WAT = timezone(timedelta(hours=1))  # Africa/Lagos has no DST; UTC+1 always.
 
@@ -879,9 +886,115 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
 
 
 # ------------------------------------------------------------------- render
-def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
-    """Render the full document for a fixture list. Returns (html, stats)."""
+def _generated_now(generated_at):
+    """Build time from the generated-at stamp, for future-first
+    order. Determinism holds: the stamp is an input, so a fixed
+    stamp renders byte-identical output."""
+    text = str(generated_at or "").strip()
+    if text.endswith(" WAT"):
+        text = text[:-4].strip().replace(" ", "T") + "+01:00"
+    return _bp.parse_time(text)
+
+
+def future_selections_index_html(br, verdicts, now):
+    """Future selections first, linking to their fixture blocks."""
     esc = br.esc
+    rows = _bp.future_selection_index(
+        list(verdicts.values()), now,
+        anchor_by_id={eid: eid for eid in verdicts})
+    parts = ["<div class='card' id='future-selections'>"
+             "<h2>Future selections index (%d)</h2>"
+             "<p class='sub'>Selections kicking off outside the "
+             "10 minute booking buffer, earliest first. Started "
+             "fixtures follow the future ones below.</p>"
+             % len(rows)]
+    if not rows:
+        parts.append("<p>No future selections on this board.</p>")
+    else:
+        parts.append("<table><tr><th>Kickoff WAT</th>"
+                     "<th>Fixture</th><th>Selection</th>"
+                     "<th>Odds</th><th>Confidence</th></tr>")
+        for row in rows:
+            ko = str(row.get("kickoff_wat") or "")
+            selection = "%s %s%s" % (
+                row.get("market") or "", row.get("outcome") or "",
+                (" (%s)" % row["specifier"])
+                if row.get("specifier") else "")
+            parts.append(
+                "<tr><td>%s</td><td><a href='#%s'>%s v %s</a>"
+                "<br><span class='meta'>%s %s</span></td>"
+                "<td>%s</td><td>%s</td><td>%s</td></tr>"
+                % (esc(ko[11:16] if len(ko) >= 16 else ko),
+                   esc(row.get("eventId")), esc(row.get("home")),
+                   esc(row.get("away")), esc(row.get("league")),
+                   esc(row.get("eventId")),
+                   esc(selection.strip()),
+                   esc(br.fmt_odds(row.get("odds"))),
+                   esc(row.get("confidence"))))
+        parts.append("</table>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def excluded_fixtures_html(br, listed, verdicts, excluded):
+    """Count reconciliation and named exclusions, on the file."""
+    esc = br.esc
+    if listed is None:
+        return ("<div class='card' id='count-reconciliation'>"
+                "<h2>Fixture count reconciliation</h2>"
+                "<p><b>Listed fixtures not recorded</b>, so "
+                "listed = reported + excluded cannot be checked "
+                "here. The checklist records the same gap.</p>"
+                "</div>")
+    record = _bp.reconcile_fixture_counts(
+        listed, list(verdicts.values()), excluded)
+    counts = record["counts"]
+    by_reason = ", ".join(
+        "%s: %d" % kv for kv in
+        sorted(record["excluded_by_reason"].items())) or "none"
+    parts = ["<div class='card' id='count-reconciliation'>"
+             "<h2>Fixture count reconciliation</h2>"
+             "<p>Listed <b>%d</b> %s reported <b>%d</b> + "
+             "excluded <b>%d</b> (%s).</p>"
+             % (counts["listed"], "=" if record["ok"] else "!=",
+                counts["reported"],
+                counts["excluded"], esc(by_reason))]
+    if record["excluded"]:
+        parts.append("<p><b>Excluded fixtures, named:</b></p><ul>")
+        for rec in record["excluded"]:
+            parts.append(
+                "<li>%s v %s (%s, %s, kickoff %s, source %s, "
+                "markets %s, bindable %s) [%s] %s</li>"
+                % (esc(rec.get("home")), esc(rec.get("away")),
+                   esc(rec.get("league")), esc(rec.get("eventId")),
+                   esc(rec.get("kickoff_wat")),
+                   esc(rec.get("event_source") or "not recorded"),
+                   esc(rec.get("market_count")),
+                   esc(rec.get("bindable_markets")),
+                   esc(rec.get("reason_code")),
+                   esc(rec.get("reason"))))
+        parts.append("</ul>")
+    if record["problems"]:
+        parts.append("<p><b>Count reconciliation FAILED:</b></p><ul>")
+        for problem in record["problems"]:
+            parts.append("<li>%s</li>" % esc(problem))
+        parts.append("</ul>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
+    """Render the full document for a fixture list. Returns (html, stats).
+
+    Presentation order is future selections first, then future
+    fixtures, then started fixtures, each in kickoff order, so
+    a late board does not bury the bookable selections under
+    hundreds of started fixtures. The future selections index
+    and the count reconciliation sit before the fixture blocks.
+    """
+    esc = br.esc
+    now = _generated_now(generated_at)
+    fixtures = _bp.presentation_order(fixtures, ctx["verdicts"], now)
     blocks = []
     n_verdict = 0
     n_no_bet = 0
@@ -911,6 +1024,10 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
             n_xg += 1
         n_markets += nm
         n_outcomes += no
+    _listed = ctx.get("listed")
+    _recon = (_bp.reconcile_fixture_counts(
+        _listed, list(ctx["verdicts"].values()),
+        ctx.get("excluded")) if _listed is not None else None)
     stats = {
         "fixtures": len(fixtures),
         "with_verdict": n_verdict,
@@ -921,11 +1038,20 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "xg_covered": n_xg,
         "markets": n_markets,
         "outcomes": n_outcomes,
+        "listed": _recon["counts"]["listed"] if _recon else None,
+        "reported": _recon["counts"]["reported"] if _recon else None,
+        "excluded": _recon["counts"]["excluded"] if _recon else None,
+        "future_selections": len(_bp.future_selections(
+            list(ctx["verdicts"].values()), now)),
     }
     dash = (
         "<div class='card'><h2>Coverage dashboard — %s%s</h2>"
         "<table>"
         "<tr><td>Fixtures</td><td>%d</td></tr>"
+        "<tr><td>Listed</td><td>%s</td></tr>"
+        "<tr><td>Reported</td><td>%s</td></tr>"
+        "<tr><td>Excluded, named below</td><td>%s</td></tr>"
+        "<tr><td>Future selections</td><td>%d</td></tr>"
         "<tr><td>With a verdict</td><td>%d</td></tr>"
         "<tr><td>Selections</td><td>%d</td></tr>"
         "<tr><td>No bet</td><td>%d</td></tr>"
@@ -943,22 +1069,35 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "covered; "
         "FotMob xG is not presented as a live source.</p></div>"
         % (esc(date), esc(title_suffix), stats["fixtures"],
+           stats["listed"] if stats["listed"] is not None
+           else "not recorded",
+           stats["reported"] if stats["reported"] is not None
+           else "not recorded",
+           stats["excluded"] if stats["excluded"] is not None
+           else "not recorded",
+           stats["future_selections"],
            stats["with_verdict"], stats["selections"],
            stats["no_bets"], stats["without_verdict"],
            stats["msport_priced"], stats["xg_covered"], stats["markets"],
            stats["outcomes"], esc(generated_at)))
+    index_html = future_selections_index_html(
+        br, ctx["verdicts"], now)
+    excluded_html = excluded_fixtures_html(
+        br, _listed, ctx["verdicts"], ctx.get("excluded"))
     doc = ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
            "<title>GOAT AI — All fixtures %s%s</title><style>%s</style>"
            "</head><body><main>"
            "<h1>GOAT AI — All fixtures, %s%s</h1>"
-           "<p class='sub'>Every fixture acquired on %s, in kickoff order, "
+           "<p class='sub'>Every fixture acquired on %s, future "
+           "selections first, then future fixtures, then started "
+           "fixtures, each in kickoff order, "
            "with its enriched stats, odds comparison, xG &amp; missing "
            "info, and full market inventory. %d fixtures.</p>"
-           "%s%s"
+           "%s%s%s%s"
            "</main></body></html>"
            % (esc(date), esc(title_suffix), br.CSS, esc(date),
               esc(title_suffix), esc(date), stats["fixtures"], dash,
-              "".join(blocks)))
+              index_html, excluded_html, "".join(blocks)))
     return doc, stats
 
 def _sha256_file(path):
@@ -1105,6 +1244,36 @@ def main(argv=None):
     if dropped_ids:
         print("Acquisition fixtures with no verdict, not rendered: "
               "%d %s" % (len(dropped_ids), dropped_ids))
+    # Exclusion surface: explicit records from acquisition when
+    # present, otherwise classify every dropped listed fixture
+    # here so the file names it with a reason instead of only
+    # printing a count to stdout nobody reads.
+    excluded_records = []
+    _excluded_seen = set()
+    for _name, _key in (("excluded_fixtures.json",
+                         "excluded_fixtures"),
+                        ("early_board_stage.json",
+                         "dropped_phantoms")):
+        _path = os.path.join(run_dir, _name)
+        if not os.path.isfile(_path):
+            continue
+        try:
+            _doc = load_json(_path, _name)
+        except MissingInputError:
+            continue
+        _rows = (_doc.get(_key) if isinstance(_doc, dict)
+                 else _doc) or []
+        for _rec in _rows:
+            if isinstance(_rec, dict) and _rec.get("eventId") \
+                    and _rec["eventId"] not in _excluded_seen:
+                _excluded_seen.add(_rec["eventId"])
+                excluded_records.append(_rec)
+    _listed_by_id = {f.get("eventId"): f for f in fixtures_raw
+                     if isinstance(f, dict)}
+    for _eid in dropped_ids:
+        if _eid not in _excluded_seen and _eid in _listed_by_id:
+            excluded_records.append(
+                _bp.exclusion_record(_listed_by_id[_eid]))
     enrich = data[EARLY_INPUT_MAP["enrichment_v2.json"] if args.early else "enrichment_v2.json"]
     if not isinstance(enrich, dict):
         enrich = {}
@@ -1133,7 +1302,8 @@ def main(argv=None):
     ctx = {"events": events_by_id, "verdicts": verdicts_by_id,
            "enrich": enrich, "msport": msport, "fd_blocks": fd_blocks,
            "derived": derived, "team_news": team_news,
-           "fotmob_count": fotmob_count}
+           "fotmob_count": fotmob_count,
+           "listed": fixtures_raw, "excluded": excluded_records}
 
     generated_at = args.generated_at or datetime.now(WAT).strftime(
         "%Y-%m-%d %H:%M WAT")

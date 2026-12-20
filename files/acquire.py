@@ -255,6 +255,58 @@ def atomic_write(path, data):
 fixtures = json.load(open(os.path.join(WORK, "fixtures.json")))
 today = []
 dropped = {}
+excluded_fixtures = []
+
+try:
+    import board_presentation as _bp
+except ImportError:  # run folder without the module synced yet
+    _bp = None
+
+
+def _placeholder_bindable(r):
+    """Priced, active listing markets on a placeholder row.
+
+    The shared probe in board_presentation is the source of
+    truth. The fallback keeps the same rule, priced and active,
+    so a missing module never drops a real fixture silently.
+    """
+    if _bp is not None:
+        _bp.stamp_placeholder(r)
+        return bool(r.get("placeholder_markets_bind"))
+    count = 0
+    for m in r.get("listing_markets") or []:
+        if not isinstance(m, dict):
+            continue
+        inactive = {str(x) for x in (m.get("inactive_outcomes")
+                                     or [])}
+        outcomes = m.get("outcomes") or {}
+        if isinstance(outcomes, dict) and any(
+                str(d) not in inactive
+                and isinstance(o, (int, float)) and o > 1
+                for d, o in outcomes.items()):
+            count += 1
+    r["placeholder_id"] = True
+    r["placeholder_bindable_markets"] = count
+    r["placeholder_markets_bind"] = count > 0
+    return count > 0
+
+
+def _exclusion_record(r, reason_code, reason):
+    if _bp is not None:
+        return _bp.exclusion_record(r, reason_code, reason)
+    return {"eventId": r.get("eventId"), "home": r.get("home"),
+            "away": r.get("away"), "league": r.get("league"),
+            "kickoff_wat": r.get("kickoff_wat") or r.get("ko"),
+            "event_source": r.get("event_source"),
+            "market_count": r.get("markets"),
+            "bindable_markets":
+                r.get("placeholder_bindable_markets") or 0,
+            "reason_code": reason_code, "reason": reason}
+
+
+def _drop(r, reason_code, reason):
+    dropped[reason_code] = dropped.get(reason_code, 0) + 1
+    excluded_fixtures.append(_exclusion_record(r, reason_code, reason))
 
 # PERMANENT GUARD (Peter, 1 Dec 2026): SRL (simulated) fixtures are NEVER
 # acquired, analysed or booked. A fixture is SRL if its league contains
@@ -272,25 +324,37 @@ def is_srl(r):
 for r in fixtures:
     ko = r.get("ko", "")
     if not ko.startswith("2026-12-06"):
-        dropped["kickoff_not_2026-12-06"] = dropped.get("kickoff_not_2026-12-06", 0) + 1
+        _drop(r, "kickoff_not_2026-12-06",
+              "Kickoff is not on the run date")
         continue
     if not r.get("home") or not r.get("away") or not r.get("eventId"):
-        dropped["missing_identity"] = dropped.get("missing_identity", 0) + 1
+        _drop(r, "missing_identity",
+              "Listed fixture is missing home, away or eventId")
         continue
     if not re.match(r"^sr:match:\d+$", r["eventId"]):
-        dropped["bad_event_id"] = dropped.get("bad_event_id", 0) + 1
+        _drop(r, "bad_event_id",
+              "eventId is not a sr:match numeric id")
         continue
-    # NE6 fix 8 (adjudication defect 10): 11111111-prefixed eventIds have
-    # no Sportradar record -- phantom fixtures. Drop them here, at
-    # acquisition, so they never reach analysis, merge or booking. The
-    # same guard lives in goat_merge.is_phantom / drop_phantom_fixtures
-    # (the single source of truth) and validate_board.py fails any such
-    # verdict as a backstop.
-    if re.match(r"^sr:match:11111111", r["eventId"]):
-        dropped["phantom_11111111"] = dropped.get("phantom_11111111", 0) + 1
+    # NE6 fix 8, revised 20 Dec 2026: 11111111-prefixed eventIds
+    # have no Sportradar record, but a placeholder id with priced,
+    # active listing markets is a real bookable fixture (9 such
+    # ids with BET_GENIUS markets were silently dropped, listed
+    # 535 against reported 526). Probe the listing markets: bind
+    # means keep and stamp the proof; no bind means drop here as
+    # a named exclusion. The same probe lives in
+    # board_presentation and goat_merge.drop_phantom_fixtures,
+    # and validate_board.py fails an unproved verdict as a
+    # backstop.
+    if re.match(r"^sr:match:11111111", r["eventId"]) \
+            and not _placeholder_bindable(r):
+        _drop(r, "phantom_11111111",
+              "Placeholder id with no bindable market in the "
+              "listing, so there is nothing to price or book")
         continue
     if is_srl(r):
-        dropped["srl_simulated"] = dropped.get("srl_simulated", 0) + 1
+        _drop(r, "srl_simulated",
+              "Simulated fixture (SRL), excluded from analysis "
+              "by the standing guard")
         continue
     today.append(r)
 # Hard verification: zero SRL fixtures may remain in scope.
@@ -300,14 +364,33 @@ if survivors:
         "GUARD FAILURE: %d SRL fixture(s) survived the filter: %s"
         % (len(survivors),
            [(r.get("home"), r.get("away"), r.get("eventId")) for r in survivors]))
-# Hard verification: zero phantom 11111111 fixtures may remain in scope.
-phantoms = [r for r in today if re.match(r"^sr:match:11111111", r["eventId"])]
+# Hard verification: no placeholder fixture without bindable
+# markets may remain in scope. One with bindable markets is a
+# real fixture and stays, stamped placeholder_markets_bind.
+phantoms = [r for r in today
+            if re.match(r"^sr:match:11111111", r["eventId"])
+            and not r.get("placeholder_markets_bind")]
 if phantoms:
     raise SystemExit(
         "GUARD FAILURE: %d phantom 11111111 fixture(s) survived the filter: %s"
         % (len(phantoms),
            [(r.get("home"), r.get("away"), r.get("eventId")) for r in phantoms]))
+# Exclusion surface, written before any later stage can fail:
+# listed = in scope + excluded, every exclusion named. The
+# checklist reconciles listed against reported plus these
+# records and fails when the counts do not add up.
+atomic_write(os.path.join(WORK, "excluded_fixtures.json"), {
+    "listed_fixtures": len(fixtures),
+    "in_scope_fixtures": len(today),
+    "excluded_fixtures": excluded_fixtures,
+    "dropped_records_by_reason": dropped,
+})
 print(f"events in scope: {len(today)} (dropped: {dropped})", flush=True)
+for _rec in excluded_fixtures:
+    print(f"  EXCLUDED {_rec.get('eventId')} "
+          f"{_rec.get('home')} v {_rec.get('away')} "
+          f"[{_rec.get('reason_code')}] {_rec.get('reason')}",
+          flush=True)
 os.makedirs(os.path.join(RAW, "odds"), exist_ok=True)
 os.makedirs(os.path.join(RAW, "gismo"), exist_ok=True)
 os.makedirs(os.path.join(RAW, "fotmob"), exist_ok=True)
@@ -945,7 +1028,9 @@ for ev in today:
             "tournament_id", "tournament_name", "category_id",
             "category_name", "home_team_id", "away_team_id", "game_id",
             "venue", "booking_status", "event_source", "top_team",
-            "listing_markets", "listing_snapshot_at") if ev.get(k) is not None},
+            "listing_markets", "listing_snapshot_at",
+            "placeholder_id", "placeholder_bindable_markets",
+            "placeholder_markets_bind") if ev.get(k) is not None},
         "sources_used": ["bookie:listing", "bookie:event", "gismo", "fotmob",
                          "beyondelo", (ev.get("weather") or {}).get("source") or "weather"] + (["footymetrics"] if norm(ev["league"]) in fm_rates else []),
     }
@@ -1033,7 +1118,9 @@ cov = {
     "date": "2026-12-06",
     "generated_at_utc": TS(),
     "events_after_filters": n,
+    "listed_fixtures": len(fixtures),
     "dropped_records_by_reason": dropped,
+    "excluded_fixtures": excluded_fixtures,
     "odds_present_share": round(sum(1 for e in events if e["statscoverage"]["odds_present"]) / n, 4),
     "odds_present_count": sum(1 for e in events if e["statscoverage"]["odds_present"]),
     "stats_present_share": round(sum(1 for e in events if e["statscoverage"]["match_info_present"]) / n, 4),

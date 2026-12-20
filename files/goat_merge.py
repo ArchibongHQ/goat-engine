@@ -92,9 +92,14 @@ Fix 6 (pivots): every pivoted verdict records pivot_original_market (the
     ("pivoted from <original> to <market> <outcome>").
 Fix 7 (Win Either Half): p_win_h1 / p_win_h2 / p_win_match required;
     missing -> flag_for_review.
-Fix 8 (phantoms): eventIds matching ^sr:match:11111111 are dropped at
-    acquisition (drop_phantom_fixtures, used by acquire.py) and are a
-    merge problem here; validate_board.py fails them as a backstop.
+Fix 8 (phantoms): eventIds matching ^sr:match:11111111 have no
+    Sportradar record. One with priced, active markets in the
+    listing is a real bookable fixture (20 Dec 2026: 9 such ids,
+    BET_GENIUS markets, silently dropped) and is kept, stamped
+    placeholder_markets_bind. One with no bindable market is
+    dropped at acquisition as a named exclusion
+    (drop_phantom_fixtures) and is a merge problem here;
+    validate_board.py fails it as a backstop.
 Fix 9 (best pick): every evaluated_families entry must record a numeric
     combined_score. The dict carries the 17 canonical whitelist families
     (5 Dec 2026, D-b B2 as amended A2/A3; + clean_sheet, D-27, 10 Dec 2026) PLUS the 2 cut families
@@ -140,6 +145,11 @@ try:
     # holds goat_scoring.py alongside this file) on sys.path.
 except ImportError:  # layout without goat_scoring.py alongside:
     goat_scoring = None  # _market_aware_implied falls back to plain de-vig
+
+try:
+    import board_presentation as _bp  # placeholder probe, count truth
+except ImportError:  # layout without the presentation module alongside
+    _bp = None
 
 PHANTOM_RE = re.compile(r"^sr:match:11111111")
 PROXY_RE = re.compile(r"[^.]*\bproxy\b[^.]*\.?", re.IGNORECASE)
@@ -490,13 +500,33 @@ def is_phantom(event_id):
     return bool(event_id) and bool(PHANTOM_RE.match(str(event_id)))
 
 
+def placeholder_bindable(row):
+    """True when a placeholder row carries bindable markets.
+
+    The probe lives in board_presentation so acquisition, merge,
+    validator and checklist all judge the same evidence. Without
+    that module the old guard stands: no proof, no keep.
+    """
+    return bool(_bp and _bp.placeholder_markets_bind(row))
+
+
 def drop_phantom_fixtures(fixtures):
     """Acquire-path guard (fix 8). Splits a fixture list into
-    (kept, dropped); dropped are the phantom 11111111 fixtures.
-    acquire.py calls this on the in-scope list and records the drop."""
+    (kept, dropped). A placeholder fixture with bindable
+    markets is real and kept, stamped with the probe result.
+    A placeholder fixture with none is dropped; the caller
+    records it as a named exclusion, never a silent count."""
     kept, dropped = [], []
     for r in fixtures:
-        (dropped if is_phantom(r.get("eventId")) else kept).append(r)
+        if is_phantom(r.get("eventId")):
+            if _bp is not None:
+                _bp.stamp_placeholder(r)
+            if placeholder_bindable(r):
+                kept.append(r)
+            else:
+                dropped.append(r)
+        else:
+            kept.append(r)
     return kept, dropped
 
 
@@ -1062,10 +1092,25 @@ def normalise_verdict(v, event=None, enrichment=None):
     corrections, flags, problems = [], [], []
     tag = "%s v %s (%s)" % (v.get("home"), v.get("away"), eid)
 
-    if is_phantom(eid):
+    if is_phantom(eid) and not (
+            placeholder_bindable(v) or placeholder_bindable(event)):
         problems.append("%s: phantom 11111111 eventId (no Sportradar "
-                        "record) — drop at acquisition" % tag)
+                        "record, no bindable markets) - drop at "
+                        "acquisition as a named exclusion" % tag)
         return {"corrections": corrections, "flags": flags, "problems": problems}
+    if is_phantom(eid):
+        # Real fixture, placeholder id: stamp the proof on the
+        # verdict so later gates do not need the event packet.
+        if _bp is not None:
+            _bp.stamp_placeholder(v)
+            if not v.get("placeholder_markets_bind") and event:
+                v["placeholder_bindable_markets"] = \
+                    _bp.bindable_market_count(event)
+                v["placeholder_markets_bind"] = \
+                    v["placeholder_bindable_markets"] > 0
+        corrections.append(
+            "%s: placeholder 11111111 eventId kept, bindable "
+            "markets proved at acquisition" % tag)
 
     if v.get("verdict") != "SELECTION":
         return {"corrections": corrections, "flags": flags, "problems": problems}

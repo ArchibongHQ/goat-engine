@@ -2663,6 +2663,101 @@ def dashboard_honesty_html(verdicts, now=None):
     return "\n".join(parts)
 
 
+def future_selections_index_html(verdicts, now, anchor_by_id=None):
+    """Future selections first, as an index into the cards.
+
+    A late board can carry hundreds of started fixtures. The
+    selections a reader can still act on are listed first, in
+    kickoff order, each linking to its fixture card. Started
+    selections never enter the index.
+    """
+    rows = board_presentation.future_selection_index(
+        verdicts, now, anchor_by_id=anchor_by_id)
+    parts = ["<h2 id='future-selections'>Future selections "
+             "index (%d)</h2>" % len(rows),
+             "<p class='sub'>Selections kicking off outside the "
+             "10 minute booking buffer, earliest first. Started "
+             "fixtures are listed after the future ones.</p>"]
+    if not rows:
+        parts.append("<p>No future selections on this board.</p>")
+        return "\n".join(parts)
+    parts.append("<table><tr><th>Kickoff WAT</th><th>Fixture</th>"
+                 "<th>Selection</th><th>Odds</th>"
+                 "<th>Confidence</th></tr>")
+    for row in rows:
+        label = "%s v %s" % (row.get("home"), row.get("away"))
+        if row.get("anchor"):
+            label = "<a href='#%s'>%s</a>" % (
+                esc(row["anchor"]), esc(label))
+        else:
+            label = esc(label)
+        selection = "%s %s%s" % (
+            row.get("market") or "", row.get("outcome") or "",
+            (" (%s)" % row["specifier"])
+            if row.get("specifier") else "")
+        parts.append(
+            "<tr><td>%s</td><td>%s<br><span class='meta'>%s "
+            "%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (esc(kickoff_short(
+                {"kickoff_wat": row.get("kickoff_wat") or ""})), label,
+               esc(row.get("league")), esc(row.get("eventId")),
+               esc(selection.strip()), esc(fmt_odds(row.get("odds"))),
+               esc(row.get("confidence"))))
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
+def count_reconciliation_html(listed, verdicts, excluded=None):
+    """Listed = reported + excluded, on the board itself.
+
+    Every excluded fixture is named with its reason. A count
+    that does not reconcile prints its problems here and
+    FAILs the checklist acq-count item.
+    """
+    parts = ["<h2 id='count-reconciliation'>Fixture count "
+             "reconciliation</h2>"]
+    if listed is None:
+        parts.append(
+            "<p><b>Listed fixtures not recorded</b> (no "
+            "fixtures.json beside this report), so listed = "
+            "reported + excluded cannot be checked here. The "
+            "checklist records the same gap.</p>")
+        return "\n".join(parts)
+    record = board_presentation.reconcile_fixture_counts(
+        listed, verdicts, excluded)
+    counts = record["counts"]
+    by_reason = ", ".join(
+        "%s: %d" % kv for kv in
+        sorted(record["excluded_by_reason"].items())) or "none"
+    parts.append(
+        "<p>Listed <b>%d</b> %s reported <b>%d</b> + excluded "
+        "<b>%d</b> (%s).</p>"
+        % (counts["listed"], "=" if record["ok"] else "!=",
+           counts["reported"],
+           counts["excluded"], esc(by_reason)))
+    if record["excluded"]:
+        parts.append("<p><b>Excluded fixtures, named:</b></p><ul>")
+        for rec in record["excluded"]:
+            parts.append(
+                "<li>%s v %s (%s, %s, kickoff %s, source %s, "
+                "markets %s, bindable %s) [%s] %s</li>"
+                % (esc(rec.get("home")), esc(rec.get("away")),
+                   esc(rec.get("league")), esc(rec.get("eventId")),
+                   esc(rec.get("kickoff_wat")),
+                   esc(rec.get("event_source") or "not recorded"),
+                   esc(rec.get("market_count")),
+                   esc(rec.get("bindable_markets")),
+                   esc(rec.get("reason_code")),
+                   esc(rec.get("reason"))))
+        parts.append("</ul>")
+    if record["problems"]:
+        parts.append("<p><b>Count reconciliation FAILED:</b></p><ul>")
+        for problem in record["problems"]:
+            parts.append("<li>%s</li>" % esc(problem))
+        parts.append("</ul>")
+    return "\n".join(parts)
+
+
 def coverage_manifest(coverage, census, verdicts):
     """One coverage manifest for dashboard, fixture header and Notes.
     Every share carries its denominator."""
@@ -4606,6 +4701,35 @@ def main(argv=None):
     # not-NOT_SUPPORTED pool; value means EV. See dashboard_honesty_html.
     ev_pos = [v for v in bookable if (_ev_pts(v) or 0) > 0]
     dashboard_html = dashboard_honesty_html(verdicts_sorted, build_time)
+    # Future selections index first (20 Dec 2026): on a late
+    # board most fixtures have started, so the bookable
+    # selections are indexed before the slip codes and the
+    # fixture cards, each linking to its card. The count
+    # reconciliation beside it names every excluded fixture.
+    _anchor_by_id = {v["eventId"]: "f%d" % i
+                     for i, v in enumerate(verdicts_sorted, 1)}
+    future_index_html = future_selections_index_html(
+        verdicts_sorted, build_time, anchor_by_id=_anchor_by_id)
+    _listed_raw = load("fixtures.json", None)
+    if isinstance(_listed_raw, list):
+        _listed = _listed_raw
+    elif isinstance(_listed_raw, dict) and isinstance(
+            _listed_raw.get("fixtures")
+            or _listed_raw.get("events"), list):
+        _listed = (_listed_raw.get("fixtures")
+                   or _listed_raw.get("events"))
+    else:
+        _listed = None
+    _excluded_doc = load("excluded_fixtures.json", None)
+    _excluded = []
+    if isinstance(_excluded_doc, dict):
+        _excluded = _excluded_doc.get("excluded_fixtures") or []
+    elif isinstance(_excluded_doc, list):
+        _excluded = _excluded_doc
+    if not _excluded and isinstance(coverage, dict):
+        _excluded = coverage.get("excluded_fixtures") or []
+    reconciliation_html = count_reconciliation_html(
+        _listed, verdicts_sorted, _excluded)
     membership = slip_membership(slips)
 
     # Group fixtures by time block
@@ -4800,7 +4924,7 @@ def main(argv=None):
 <title>{revised_title}GOAT AI — Daily report — {report_date_long}</title>
 <style>{CSS}</style></head>
 <body><main>
-<nav><a href="#dashboard">Dashboard</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
+<nav><a href="#dashboard">Dashboard</a><a href="#future-selections">Future selections</a><a href="#count-reconciliation">Count reconciliation</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
 <a href="#block-early">Early</a><a href="#block-morning">Morning</a>
 <a href="#block-afternoon">Afternoon</a><a href="#block-evening">Evening</a>
 <a href="#p0-live">Claims &amp; edge</a><a href="#notes">Notes</a></nav>
@@ -4833,6 +4957,10 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 <p><b>Coverage.</b> {esc(cov_line)}</p>
 {verifier_line}
 {_ss_note}
+
+{future_index_html}
+
+{reconciliation_html}
 
 <h2 id="codes">Slip codes — SportyBet</h2>
 {slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted)}
