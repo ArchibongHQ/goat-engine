@@ -119,13 +119,13 @@ DEFAULT_RUN = "/home/hatch/workspace/daily-runs/2026-12-02"
 # the board. (The acquire/enrich/analyse batch scripts themselves are
 # invoked exactly as the daily cron invokes them.)
 STEPS = [
-    ("acquire", ["python3", "acquire.py"]),
-    ("enrich", ["python3", "enrich_v2.py"]),
-    ("analyse", ["python3", "merge_main.py"]),  # merge analysed batches
+    ("acquire", [sys.executable, "acquire.py"]),
+    ("enrich", [sys.executable, "enrich_v2.py"]),
+    ("analyse", [sys.executable, "merge_main.py"]),  # merge analysed batches
     ("story", None),      # story engine run_board --live
     ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
     ("verify", None),     # engine self-check — command from --verifier-cmd
-    ("report", ["python3", "build_report.py"]),
+    ("report", [sys.executable, "build_report.py"]),
     ("book", None),       # book_slips_api.py --book / --dry-run (D-77)
     ("checklist", None),  # run_checklist.py --verifier (final gate)
 ]
@@ -462,7 +462,7 @@ def build_slips_file(run_dir, env_extra=None):
     the booker books exactly the verified board this rebuild produces.
     """
     run_step("slips (rebuild slips.json from the new builder)",
-             ["python3", "build_report.py", "--slips-only"],
+             [sys.executable, "build_report.py", "--slips-only"],
              run_dir, env_extra)
 
 
@@ -483,7 +483,7 @@ def apply_post_verify_gate(run_dir, env_extra=None):
                          "board_gate.py")
     if not os.path.isfile(_gate):
         _gate = os.path.join(LIVE_FILES, "board_gate.py")
-    gate_cmd = ["python3", _gate,
+    gate_cmd = [sys.executable, _gate,
                 os.path.join(run_dir, "verdicts.json"),
                 "--run-dir", run_dir,
                 "--out", os.path.join(run_dir, "verdicts.json")]
@@ -507,7 +507,7 @@ def default_verifier_cmd(run_dir, verdicts, slips, date):
     fresh = os.path.join(run_dir, "events_fresh_%s.json" % date)
     events = fresh if os.path.isfile(fresh) else os.path.join(
         run_dir, "events.json")
-    return ["python3", os.path.join(LIVE_FILES, "engine_selfcheck.py"),
+    return [sys.executable, os.path.join(LIVE_FILES, "engine_selfcheck.py"),
             "--date", date, "--run-dir", run_dir,
             "--verdicts", verdicts, "--slips", slips,
             "--events", events,
@@ -586,7 +586,7 @@ def _main(argv=None):
     if not args.skip_suite_check:
         print("[regen] pre-flight: live test suite must be green")
         suite = subprocess.run(
-            ["python3", "tests/run_tests.py"], cwd=LIVE_FILES,
+            [sys.executable, "tests/run_tests.py"], cwd=LIVE_FILES,
             capture_output=True, text=True)
         if suite.returncode != 0:
             print(suite.stdout[-3000:], file=sys.stderr)
@@ -638,16 +638,16 @@ def _main(argv=None):
             # slim file is still over 400 MB, then run the stage on
             # the slim file. No sharding until that gate trips.
             run_step("slim (events_story.json)",
-                     ["python3",
+                     [sys.executable,
                       os.path.join(LIVE_FILES, "slim_events.py"),
                       "events.json", "events_story.json"],
                      run_dir, env_extra)
             run_step("preflight-story (400 MB gate)",
-                     ["python3",
+                     [sys.executable,
                       os.path.join(LIVE_FILES, "pipeline_health.py"),
                       "preflight-story", "--path", "events_story.json"],
                      run_dir, env_extra)
-            story_cmd = ["python3",
+            story_cmd = [sys.executable,
                          os.path.join(LIVE_FILES, "one_engine.py"),
                          "events_story.json",
                          "--football-data", "football_data.json"]
@@ -663,7 +663,7 @@ def _main(argv=None):
             # — if it cannot build, S6 stays disabled and the fact is
             # logged; it never blocks the regen. A non-zero exit is
             # therefore caught here instead of aborting.
-            consensus_cmd = ["python3",
+            consensus_cmd = [sys.executable,
                              os.path.join(LIVE_FILES, "build_consensus.py"),
                              "--run-dir", run_dir, "--date", date]
             try:
@@ -708,7 +708,7 @@ def _main(argv=None):
             # are PENDING by design and --final would abort the preview.
             # A checklist failure (run_step raises on non-zero exit)
             # aborts the regen as undelivered.
-            checklist_cmd = ["python3",
+            checklist_cmd = [sys.executable,
                              os.path.join(LIVE_FILES, "run_checklist.py"),
                              run_dir,
                              "--verdicts", "verdicts.json",
@@ -739,7 +739,7 @@ def _main(argv=None):
                 # booker lives in the parent files dir.
                 _booker = os.path.join(os.path.dirname(_here),
                                        "book_slips_api.py")
-            book_cmd = ["python3", _booker,
+            book_cmd = [sys.executable, _booker,
                         "--config", cfg_path, "--run-dir", run_dir,
                         "--journal", regen_journal,
                         "--out-dir", regen_dir]
@@ -759,7 +759,7 @@ def _main(argv=None):
                 # before codes.json existed and never re-rendered).
                 place_regen_codes(run_dir, regen_dir, date)
                 run_step("report (re-render with codes)",
-                         ["python3", "build_report.py"], run_dir, env_extra)
+                         [sys.executable, "build_report.py"], run_dir, env_extra)
                 ok, problems = verify_report_codes(
                     run_dir, os.path.join(regen_dir, "codes.json"),
                     os.path.join(run_dir, "report.html"), cfg)
@@ -782,7 +782,7 @@ def _main(argv=None):
             # coordinator's landing step copies the staged build_report.py
             # + slips_config.json into the run folder / live files first);
             # the merged copy resolves slips_config.json next to itself.
-            run_step("report", ["python3", "build_report.py"], run_dir,
+            run_step("report", [sys.executable, "build_report.py"], run_dir,
                      env_extra)
             continue
         run_step(name, cmd, run_dir, env_extra)

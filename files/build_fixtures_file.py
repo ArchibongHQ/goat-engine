@@ -3,9 +3,9 @@
 
 One self-contained HTML file with every fixture acquired on the run date:
 a header (home v away, league, day, date, kickoff WAT, level, eventId)
-plus one "Fixture data" dropdown per fixture with four nested sections:
+plus one "Fixture data" dropdown per fixture with five nested sections:
 (a) enriched stats, (b) odds comparison, (c) xG & missing info,
-(d) all markets & odds.
+(d) all markets & odds, (e) full data every captured field.
 
 Spec: ~/workspace/your_files/daily-oracle-plan/goat-fixtures-html-plan-2026-12-02.md
 as approved by Peter 2 Dec 2026 ~21:05 WAT, AS AMENDED ~21:06 WAT:
@@ -73,6 +73,8 @@ LIVE_FILES_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files")
 
 NOT_AVAILABLE = "Not publicly available"
+DEFAULT_SPLIT_MB = 0.0  # Peter zip: split disabled by default
+FULL_DATA_CSS = ".ff-line{font-size:12px}.ff-key{font-weight:600}.ff-block{margin:4px 0}"
 
 # Standing "not publicly available" list (plan SS3c): no source has these.
 NPA_LIST = ["npxG", "PSxG", "set-piece xG", "lower-league injuries",
@@ -841,7 +843,7 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
                     "events.json, so no Bookie stats or market "
                     "inventory exist for it.</p>")
 
-    # Four nested sub-sections inside one parent dropdown.
+    # Five nested sub-sections inside one parent dropdown.
     srows = stats_rows(br, event, enrich, team_news_entry) \
         if event is not None or enrich else None
     if srows is None:
@@ -865,6 +867,15 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     else:
         m_html, n_markets, n_outcomes = markets_html(br, event, verdict)
 
+    try:
+        import fixture_full_data as _ffd
+        full_payload = dict(event or {})
+        if enrich:
+            full_payload["enrichment"] = enrich
+        full_html = _ffd.render_full_fixture_data(full_payload, esc_fn=esc) \
+            if full_payload else "<p>Full data unavailable: no acquisition record.</p>"
+    except Exception as exc:  # fail visible, never silently omit section (e)
+        full_html = "<p>Full data renderer unavailable: %s</p>" % esc(str(exc))
     head.append(
         "<details><summary>Fixture data</summary>"
         "<details><summary>(a) Enriched stats</summary>%s</details>"
@@ -873,8 +884,10 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
         "<details><summary>(c) xG &amp; missing info</summary>%s</details>"
         "<details><summary>(d) All markets &amp; odds (%d markets)</summary>"
         "%s</details>"
+        "<details><summary>(e) Full data - every captured field</summary>"
+        "%s</details>"
         "</details></section>"
-        % (stats_html, odds_html, xg_html, n_markets, m_html))
+        % (stats_html, odds_html, xg_html, n_markets, m_html, full_html))
     return "".join(head), n_markets, n_outcomes
 
 
@@ -956,7 +969,7 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
            "info, and full market inventory. %d fixtures.</p>"
            "%s%s"
            "</main></body></html>"
-           % (esc(date), esc(title_suffix), br.CSS, esc(date),
+           % (esc(date), esc(title_suffix), br.CSS + FULL_DATA_CSS, esc(date),
               esc(title_suffix), esc(date), stats["fixtures"], dash,
               "".join(blocks)))
     return doc, stats

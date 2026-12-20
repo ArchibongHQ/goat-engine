@@ -1,7 +1,7 @@
 {
   "_doc": "R12 pre-registered promotion bars for every P0 shadow, dated and hashed before shadows start. Changing a bar requires a new dated registry version and re-hash; the hash test fails otherwise. ROI is never the gate.",
   "dated": "2026-12-20",
-  "version": 4,
+  "version": 6,
   "bars": [
     {
       "id": "p0-band-map",
@@ -211,7 +211,11 @@
       "clv_tiers_unpooled": true,
       "roi_is_gate": false,
       "roi_reporting": "CI only",
-      "doctrine_change": true
+      "doctrine_change": true,
+      "consumption_keys": [
+        "ht_win_pct",
+        "conversion_pct"
+      ]
     },
     {
       "id": "slice5-referee",
@@ -226,7 +230,11 @@
       "clv_tiers_unpooled": true,
       "roi_is_gate": false,
       "roi_reporting": "CI only",
-      "doctrine_change": true
+      "doctrine_change": true,
+      "consumption_keys": [
+        "referee_averages",
+        "referee_avg"
+      ]
     },
     {
       "id": "slice5-travel",
@@ -241,7 +249,10 @@
       "clv_tiers_unpooled": true,
       "roi_is_gate": false,
       "roi_reporting": "CI only",
-      "doctrine_change": true
+      "doctrine_change": true,
+      "consumption_keys": [
+        "travel_distance"
+      ]
     },
     {
       "id": "slice5-altitude",
@@ -256,9 +267,12 @@
       "clv_tiers_unpooled": true,
       "roi_is_gate": false,
       "roi_reporting": "CI only",
-      "doctrine_change": true
+      "doctrine_change": true,
+      "consumption_keys": [
+        "altitude_m"
+      ]
     }
   ],
-  "registry_hash": "ab7593e0642a64a65faadda633badaf42fba44c2cf9757ba93022b2b9281bd8c",
-  "decision_note": "Owner decision 15 Dec 2026: promotion bar 7 scored days, not 28 or 30; other bars unchanged. 16 Dec 2026 (Slice F items 10-11): calibration-edge-claim, corners-nb and apwin-xg bars registered here, mirroring their existing scattered bars; no bar lowered, no promotion. 20 Dec 2026 (Slice 5): ht conversion, referee, travel and altitude bars registered before any further pricing promotion; referee capped adjustment is traced by the consumption ledger and stays unpromoted until its bar clears; no bar lowered, no promotion."
+  "registry_hash": "83668694aa835d5f9fcf62c032ffbf49cca9c656edb9af6ee3d17f764cfa871b",
+  "decision_note": "Owner decision 15 Dec 2026: promotion bar 7 scored days, not 28 or 30; other bars unchanged. 16 Dec 2026 (Slice F items 10-11): calibration-edge-claim, corners-nb and apwin-xg bars registered here, mirroring their existing scattered bars; no bar lowered, no promotion. 20 Dec 2026 (Slice 5): ht conversion, referee, travel and altitude bars registered before any further pricing promotion; referee capped adjustment is traced by the consumption ledger and stays unpromoted until its bar clears; no bar lowered, no promotion. 20 Dec 2026 Peter zip hybrid: consumption-ht-win-conv, consumption-referee-averages and consumption-conditions registered beside slice5 bars; no bar lowered, no promotion, no pricing change. v6: consumption bars consolidated onto slice5 ids (duplicate consumption-* registrations retired, keys preserved)."
 }

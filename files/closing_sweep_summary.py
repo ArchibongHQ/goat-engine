@@ -28,7 +28,14 @@ day's closing_odds jsonl and closing_prices.json for events kicking
 off before 01:00.
 """
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    try:
+        import msvcrt
+    except ImportError:
+        msvcrt = None
 import gzip
 import json
 import os
@@ -481,7 +488,15 @@ def _acquire_summary_lock(run_dir):
     lock_path = os.path.join(run_dir, LOCKFILE_NAME)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif msvcrt is not None:
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            raise OSError("no file locking available (fcntl/msvcrt)")
     except OSError:
         os.close(fd)
         return None
@@ -508,7 +523,11 @@ def finalize(run_dir, now=None):
         return summary
     finally:
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            elif msvcrt is not None:
+                os.lseek(lock_fd, 0, os.SEEK_SET)
+                msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
         except OSError:
             pass
         os.close(lock_fd)
