@@ -2,7 +2,7 @@
 """Stage the run-folder support files at run start (D-70).
 
 Why this exists, in plain words: the pipeline copies its scripts into
-the day's run folder and runs them from there. Four small helper files
+the day's run folder and runs them from there. Small helper files
 that the rating and checking scripts need were never copied along, so
 the run folder is not self-contained and the checker dies there:
 
@@ -18,8 +18,8 @@ instead. The 10 Dec folder only had the two chain files because someone
 copied them by hand mid-run (02:37) — no cron step does it, so it can
 go missing again on any later day.
 
-Why four files, not the two the D-70 item names — each one is proven
-needed by a real import, not guessed:
+Why these files: each one is proven needed by a real import or by
+the Arbiter shadow replay seam, not guessed:
 
   goat_scoring.py   engine/goat_verifier_swap.py hard-imports it (the 9 Dec
                     failure); tier1_ratings.py imports it too.
@@ -35,8 +35,8 @@ needed by a real import, not guessed:
                     fails on ``ModuleNotFoundError: xg_provenance``.
                     Neither the 9 Dec nor the 10 Dec run folder has it.
 
-All four are stdlib-only (xg_provenance imports os only), so staging
-them adds no new dependency. The engine/goal_verifier_evidence.py and
+The support files are stdlib-only, so staging them adds no new
+dependency. The engine/goal_verifier_evidence.py and
 engine/goal_verifier_story.py modules the verifier also imports were already
 in both run folders — they are not staged here.
 
@@ -64,7 +64,7 @@ import os
 import shutil
 import sys
 
-# The four run-folder support files (see the module docstring for the
+# The run-folder support files (see the module docstring for the
 # evidence behind each one). All stdlib-only.
 STAGE_FILES = (
     "goat_scoring.py",
@@ -74,6 +74,11 @@ STAGE_FILES = (
     # Issue #489: acquire.py runs this beside itself to emit the
     # football-data proof; unstaged, every run skipped the proof.
     "verify_football_data_uses.py",
+    # Arbiter shadow seam: staged so a run folder can replay the
+    # frozen bucket record with no live caller and zero codes.
+    "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
+    "arbiter_booking.py", "karpathy_audit.py", "arbiter_shadow.py",
+    "arbiter_config.json",
 )
 
 

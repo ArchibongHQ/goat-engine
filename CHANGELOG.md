@@ -8,6 +8,10 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Arbiter slip set, booking guard and Karpathy audit layer built in
+  shadow with seeded tests. No live booking change.
+- Arbiter shadow seam wires bucket, cards, core, presentation,
+  slips and manifest with zero codes. No live caller or booking.
 - Release gate wiring: the report build runs the Slice D
   release gate before slips.json is rewritten, fail closed
   with a WITHHELD page on failure, and the daily pipeline

@@ -1,0 +1,410 @@
+"""Arbiter shadow wiring: frozen bucket to record, slips, manifest.
+
+This is the seam between the card contract, the deterministic core,
+the final slip set and the booking guard. It is shadow only. It
+never books, mints a code, places a stake, publishes a board or
+changes a live pick.
+
+Input is one bundle dict:
+  packet        arbiter_card bucket packet, hash verified
+  goat_cards    one card per fixture, card contract shape
+  oracle_cards  one raw or contract card per fixture, untrusted
+  now_ts        evaluation time, epoch seconds
+  booking_ts    booking time used for the kickoff buffer
+  board_id      manifest identity for the shadow record
+
+Each card may carry a core dict with the evidence the scorecard
+needs: engine version, odds age, raw probability, story and
+coherence readings, honesty prior, evidence ids, fresh audit,
+lower bound EV, slip score and pool tags. Missing evidence is not
+invented. The core hard gates name it and that card cannot stand.
+Fair probability is derived only from the frozen raw market odds
+by removing the bookmaker margin across that market outcomes.
+
+CLI: python3 arbiter_shadow.py bundle.json [out.json]
+Default output is arbiter_shadow.json beside the bundle. No checker
+is injected by the CLI, so a low margin split rejects both and says
+why. A caller with a registered checker route may pass one to
+run_shadow. Keys stay in the Secure Vault, never in a bundle.
+"""
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+
+import arbiter_booking
+import arbiter_card
+import arbiter_core
+import arbiter_slips
+
+CORE_FIELDS = (
+    "engine_version", "odds_age_s", "raw_probability", "fair_probability",
+    "ev_pct", "raw_edge_points", "claim_mismatch_points", "story_code",
+    "story_alignment", "coherence", "honesty_prior", "pick_stable",
+    "evidence_ids", "pivot_record", "lower_bound_ev", "slip_score", "tags",
+)
+SECRET_KEY = re.compile(r"(key|token|secret|password|credential|auth)", re.I)
+
+
+def _clean_core(raw):
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for name in CORE_FIELDS:
+        if name in raw and not SECRET_KEY.search(name):
+            out[name] = raw[name]
+    audit = raw.get("audit")
+    if isinstance(audit, dict):
+        out["audit"] = {k: audit[k] for k in ("status", "ts")
+                        if k in audit and not SECRET_KEY.search(k)}
+    return out
+
+
+def _kickoff_ts(fixture):
+    value = fixture.get("kickoff")
+    if isinstance(value, (int, float)):
+        return float(value)
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _core_bucket(packet, fixture):
+    legs = []
+    for market in fixture["raw_markets"]:
+        for outcome in market["outcomes"]:
+            legs.append({"market": market["market_name"],
+                         "specifier": market["specifier"],
+                         "outcome": outcome["outcome"]})
+    return {
+        "event_id": str(fixture["event_id"]),
+        "home": fixture["home"], "away": fixture["away"],
+        "kickoff_ts": _kickoff_ts(fixture),
+        "bucket_hash": packet["bucket_hash"],
+        "legs": legs,
+        "evidence_ids": list(fixture.get("evidence_ids") or []),
+    }
+
+
+def _fair_probability(fixture, leg):
+    if not leg:
+        return None
+    for market in fixture["raw_markets"]:
+        if (market["market_name"], market["specifier"]) != (
+                leg["market_name"], leg["specifier"]):
+            continue
+        implied = {o["outcome"]: 1.0 / float(o["odds"])
+                   for o in market["outcomes"]}
+        total = sum(implied.values())
+        if leg["outcome"] in implied and total > 0:
+            return implied[leg["outcome"]] / total
+    return None
+
+
+def _coverage_for_core(coverage):
+    out = {}
+    for name, value in (coverage or {}).items():
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            out[name] = "missing"
+            continue
+        out[name] = "fresh" if number >= 0.75 else (
+            "proxy" if number >= 0.25 else "missing")
+    return out
+
+
+def _core_card(clean, fixture, core):
+    leg = clean.get("leg")
+    core_leg = None
+    if leg:
+        core_leg = {"market": leg["market_name"],
+                    "specifier": leg["specifier"],
+                    "outcome": leg["outcome"]}
+    audit = dict(core.get("audit") or {})
+    if core_leg:
+        audit["leg"] = core_leg
+    out = {
+        "engine": clean["engine"],
+        "engine_version": core.get("engine_version"),
+        "event_id": clean["event_id"],
+        "home": fixture["home"], "away": fixture["away"],
+        "kickoff_ts": _kickoff_ts(fixture),
+        "bucket_hash": clean["bucket_hash"],
+        "verdict": clean["decision"],
+        "leg": core_leg,
+        "odds": clean.get("odds"),
+        "odds_age_s": core.get("odds_age_s"),
+        "raw_probability": core.get("raw_probability"),
+        "interim_probability": clean.get("probability"),
+        "fair_probability": core.get("fair_probability")
+        or _fair_probability(fixture, leg),
+        "story_code": core.get("story_code"),
+        "story_alignment": core.get("story_alignment"),
+        "coherence": core.get("coherence"),
+        "honesty_prior": core.get("honesty_prior"),
+        "pick_stable": core.get("pick_stable"),
+        "coverage": _coverage_for_core(clean.get("coverage")),
+        "evidence_ids": list(core.get("evidence_ids") or []),
+        "audit": audit,
+        "no_bet_reason": clean.get("no_bet_reason"),
+        "pivot_from": clean.get("pivot_from"),
+        "pivot_record": core.get("pivot_record"),
+    }
+    for name in ("ev_pct", "raw_edge_points", "claim_mismatch_points"):
+        if name in core:
+            out[name] = core[name]
+    return out
+
+
+def _cards_by_event(cards, engine, packet):
+    out = {}
+    for raw in cards or []:
+        if not isinstance(raw, dict):
+            raise ValueError("%s card is not an object" % engine)
+        core = _clean_core(raw.get("core"))
+        if engine == "oracle":
+            clean = arbiter_card.adapt_oracle_card(raw, packet)
+        else:
+            clean = arbiter_card.validate_card(raw, packet, engine)
+        event_id = clean["event_id"]
+        if event_id in out:
+            raise ValueError("duplicate %s card for event %s" % (engine, event_id))
+        out[event_id] = (clean, core)
+    return out
+
+
+KNOWN_TAGS = {
+    "verified", "singles", "over_1_5", "paired_scoring", "goals",
+    "corners", "halves", "clean_sheet_yes", "plus_line_away", "value",
+    "ev_plus", "lottery", "nonsenior", "overnight", "xg",
+}
+
+
+def _tags(clean, core, record):
+    tags = {str(t) for t in (core.get("tags") or [])} & KNOWN_TAGS
+    leg = clean.get("leg") or {}
+    market = str(leg.get("market_name") or "").lower()
+    specifier = str(leg.get("specifier") or "").lower()
+    outcome = str(leg.get("outcome") or "").lower()
+    tags.update(("singles", "lottery"))
+    if (core.get("audit") or {}).get("status") == "SUPPORTED":
+        tags.add("verified")
+    if outcome == "over" and "1.5" in specifier:
+        tags.update(("over_1_5", "paired_scoring"))
+    if any(word in market for word in (
+            "over/under", "total goals", "both teams to score", "btts", "gg")):
+        tags.add("goals")
+    if "corner" in market:
+        tags.add("corners")
+    if "half" in market:
+        tags.add("halves")
+    if "clean sheet" in market and outcome == "yes":
+        tags.add("clean_sheet_yes")
+    lower = core.get("lower_bound_ev")
+    if isinstance(lower, (int, float)) and lower > 0:
+        tags.update(("value", "ev_plus"))
+    if record.get("badge") == "agreement":
+        tags.add("verified")
+    return sorted(tags)
+
+
+def _final_pick(clean, core, record, fixture):
+    if not record.get("chosen") or clean.get("decision") != "pick":
+        return None
+    leg = clean["leg"]
+    score = core.get("slip_score")
+    if not isinstance(score, (int, float)):
+        chosen = record["chosen"]
+        score = record["scores"][chosen]["total"]
+    return {
+        "source": "arbiter_final",
+        "event_id": clean["event_id"],
+        "market": leg["market_name"], "specifier": leg["specifier"],
+        "outcome": leg["outcome"], "odds": clean["odds"],
+        "probability": clean["probability"],
+        "lower_bound_ev": core.get("lower_bound_ev"),
+        "slip_score": score,
+        "tags": _tags(clean, core, record),
+        "kickoff": fixture.get("kickoff"),
+        "chosen_engine": clean["engine"],
+        "agreement": record.get("badge") == "agreement",
+        "taxonomy": record.get("taxonomy"),
+    }
+
+
+def _arm(clean, core, fixture):
+    if clean.get("decision") != "pick":
+        return None
+    return {
+        "probability": clean["probability"], "odds": clean["odds"],
+        "closing_odds": None, "result": None,
+        "fair_probability": core.get("fair_probability")
+        or _fair_probability(fixture, clean.get("leg")),
+    }
+
+
+def _reason(record):
+    path = record.get("path")
+    if path == "agreement":
+        return "Both engines chose the same exact leg from the same frozen bucket."
+    if path == "agreement_no_bet":
+        return "Both engines said No bet from the same frozen bucket."
+    if path == "deterministic":
+        return "The deterministic scorecard separated the two cards past the margin."
+    if path == "factcheck":
+        return "The fact check killed the weaker premise and the other card stands."
+    return "Neither card stands in shadow: %s." % (
+        record.get("reason") or "reject_both")
+
+
+def run_shadow(bundle, checker=None, routes=None):
+    """Run one frozen bucket through Arbiter in shadow. Zero codes."""
+    if not isinstance(bundle, dict):
+        raise ValueError("shadow bundle is not an object")
+    packet = bundle.get("packet")
+    arbiter_card.verify_bucket_packet(packet)
+    goat = _cards_by_event(bundle.get("goat_cards"), "goat", packet)
+    oracle = _cards_by_event(bundle.get("oracle_cards"), "oracle", packet)
+    now_ts = bundle.get("now_ts")
+    booking_ts = bundle.get("booking_ts", now_ts)
+    if not isinstance(now_ts, (int, float)):
+        raise ValueError("shadow bundle needs numeric now_ts")
+    if not isinstance(booking_ts, (int, float)):
+        raise ValueError("shadow bundle needs numeric booking_ts")
+
+    fixtures, final_picks, engine_picks, scored_rows = [], [], [], []
+    core_fixtures = []
+    prepared = []
+    for fixture in packet["fixtures"]:
+        event_id = str(fixture["event_id"])
+        if event_id not in goat:
+            raise ValueError("goat card missing for event %s" % event_id)
+        if event_id not in oracle:
+            raise ValueError("oracle card missing for event %s" % event_id)
+        goat_clean, goat_core = goat[event_id]
+        oracle_clean, oracle_core = oracle[event_id]
+        bucket = _core_bucket(packet, fixture)
+        a = _core_card(goat_clean, fixture, goat_core)
+        b = _core_card(oracle_clean, fixture, oracle_core)
+        prepared.append((fixture, goat_clean, goat_core,
+                         oracle_clean, oracle_core, bucket, a, b))
+        core_fixtures.append({
+            "bucket": bucket, "a": a, "b": b,
+            "now_ts": now_ts, "booking_ts": booking_ts,
+            "seed": "%s:%s" % (packet["bucket_hash"], event_id),
+        })
+
+    board = arbiter_core.arbitrate_board(core_fixtures, checker, routes=routes)
+    for item, record in zip(prepared, board["records"]):
+        fixture, goat_clean, goat_core, oracle_clean, oracle_core = item[:5]
+        chosen_engine = {"a": "goat", "b": "oracle"}.get(record.get("chosen"))
+        presentation = arbiter_card.render_presentation(
+            goat_clean, oracle_clean, chosen_engine or "none", _reason(record))
+        chosen_clean = goat_clean if chosen_engine == "goat" else oracle_clean
+        chosen_core = goat_core if chosen_engine == "goat" else oracle_core
+        final_pick = (_final_pick(chosen_clean, chosen_core, record, fixture)
+                      if chosen_engine else None)
+        if final_pick:
+            final_picks.append(final_pick)
+        for clean in (goat_clean, oracle_clean):
+            if clean.get("decision") == "pick":
+                leg = clean["leg"]
+                engine_picks.append({
+                    "source": clean["engine"], "event_id": clean["event_id"],
+                    "market": leg["market_name"], "outcome": leg["outcome"],
+                    "odds": clean["odds"],
+                })
+        goat_arm = _arm(goat_clean, goat_core, fixture)
+        oracle_arm = _arm(oracle_clean, oracle_core, fixture)
+        arbiter_arm = None
+        if final_pick:
+            arbiter_arm = {
+                "probability": final_pick["probability"],
+                "odds": final_pick["odds"], "closing_odds": None,
+                "result": None,
+            }
+        fair_arm = None
+        fair_source = (goat_arm if chosen_engine == "goat" else
+                       oracle_arm if chosen_engine == "oracle" else
+                       goat_arm or oracle_arm)
+        if fair_source and fair_source.get("fair_probability"):
+            fair_arm = {
+                "probability": fair_source["fair_probability"],
+                "odds": fair_source["odds"], "closing_odds": None,
+                "result": None,
+            }
+        scored_rows.append({
+            "event_id": str(fixture["event_id"]),
+            "taxonomy": record.get("taxonomy"),
+            "market_family": (final_pick or {}).get("market"),
+            "cost": (record.get("factcheck") or {}).get("cost", 0.0),
+            "goat": goat_arm, "oracle": oracle_arm,
+            "arbiter": arbiter_arm, "fair": fair_arm,
+        })
+        fixtures.append({
+            "event_id": str(fixture["event_id"]),
+            "record": record, "presentation": presentation,
+            "goat_card": goat_clean, "oracle_card": oracle_clean,
+            "final_pick": final_pick,
+        })
+
+    slips = arbiter_slips.build_slips(final_picks)
+    bookable = [s for s in slips if s.get("bookable") and s["legs"]]
+    manifest = arbiter_booking.manifest_for(
+        bookable, bundle.get("board_id") or packet["bucket_hash"])
+    summary = {
+        "fixtures": len(fixtures),
+        "chosen": sum(1 for f in fixtures if f["final_pick"]),
+        "agreements": sum(1 for f in fixtures
+                          if f["record"].get("badge") == "agreement"),
+        "disagreements": sum(1 for f in fixtures
+                             if f["record"].get("taxonomy") not in (
+                                 "agreement", "both_no_bet")),
+        "reject_both": sum(1 for f in fixtures if not f["final_pick"]),
+        "factcheck_needed": board["factcheck_needed"],
+        "factcheck_failed": board["factcheck_failed"],
+        "factcheck_cost": board["factcheck_cost"],
+        "withheld": board["withheld"],
+    }
+    return {
+        "schema": "arbiter-shadow-v1", "mode": "shadow",
+        "booking_allowed": False, "codes_minted": 0,
+        "bucket_hash": packet["bucket_hash"],
+        "board_id": bundle.get("board_id"),
+        "summary": summary, "fixtures": fixtures,
+        "final_picks": final_picks,
+        "engine_picks": arbiter_slips.print_engine_picks(engine_picks),
+        "slips": slips, "scored_rows": scored_rows,
+        "booking": {
+            "status": "shadow_refused", "reason": "shadow_only_zero_codes",
+            "codes": [], "minted": False, "manifest": manifest,
+        },
+    }
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) not in (1, 2):
+        print("usage: arbiter_shadow.py bundle.json [out.json]",
+              file=sys.stderr)
+        return 2
+    bundle_path = os.path.abspath(argv[0])
+    out_path = os.path.abspath(argv[1]) if len(argv) == 2 else os.path.join(
+        os.path.dirname(bundle_path), "arbiter_shadow.json")
+    with open(bundle_path, encoding="utf-8") as fh:
+        bundle = json.load(fh)
+    result = run_shadow(bundle)
+    tmp_path = out_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(result, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp_path, out_path)
+    print(json.dumps(result["summary"], sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
