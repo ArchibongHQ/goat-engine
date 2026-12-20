@@ -1,0 +1,1 @@
+{"_note":"Bring your own key. Every source is off by default. Put the key named in external_source_adapter.REGISTRY into your secret store, set enabled true for that source, and inject a lawful transport. Conflict sources stay off as-is; use their substitute. Kill switch stops all of them at once.","enabled":{},"kill_switch":false}
