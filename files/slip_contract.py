@@ -954,17 +954,22 @@ def _data_tier_value(leg, tier_values):
                "sparse": "sparse"}
     candidates = []
     leg = leg or {}
-    for key in ("data_tier", "coverage_tier", "tier"):
-        candidates.append(leg.get(key))
-    for holder in (leg.get("coverage"), leg.get("one_engine")):
-        if isinstance(holder, dict):
-            candidates.append(holder.get("tier"))
-            cov = holder.get("coverage")
-            if isinstance(cov, dict):
-                candidates.append(cov.get("tier"))
-    for raw in candidates:
-        if isinstance(raw, str):
-            name = aliases.get(raw.strip().lower())
+    raws = [leg.get(key) for key in
+            ("data_tier", "coverage_tier", "tier")]
+    cov = leg.get("coverage")
+    if isinstance(cov, dict):
+        raws.append(cov.get("tier"))
+    one = leg.get("one_engine")
+    if isinstance(one, dict):
+        ocov = one.get("coverage")
+        if isinstance(ocov, dict):
+            raws.append(ocov.get("tier"))
+        raws.append(one.get("coverage_tier"))
+        raws.append(one.get("tier"))
+    for raw in raws:
+        if isinstance(raw, str) and raw.strip():
+            name = _TIER_ALIASES.get(raw.strip().lower(),
+                                     raw.strip().lower())
             if name in tier_values:
                 return tier_values[name], name.title()
         elif _num(raw) is not None:
@@ -972,19 +977,16 @@ def _data_tier_value(leg, tier_values):
             value, name = _tier_from_data_100(raw, tier_values)
             if value is not None:
                 return value, name
-    score = None
-    for key in ("data_100", "story_data_100", "data_score_published",
-                "data_score"):
-        score = _num(leg.get(key))
-        if score is not None:
-            break
-    if score is None and isinstance(leg.get("score_breakdown"), dict):
-        score = _num(leg["score_breakdown"].get("data"))
-    if score is not None:
-        name = "full" if score >= 70 else (
-            "standard" if score >= 40 else "sparse")
-        if name in tier_values:
-            return tier_values[name], name.title()
+    for key in ("data_100", "story_data_100",
+                "data_score_published", "data_score"):
+        value, name = _tier_from_data_100(leg.get(key), tier_values)
+        if value is not None:
+            return value, name
+    if isinstance(leg.get("score_breakdown"), dict):
+        value, name = _tier_from_data_100(
+            leg["score_breakdown"].get("data"), tier_values)
+        if value is not None:
+            return value, name
     for block_key in ("selection", "score"):
         block = leg.get(block_key)
         if isinstance(block, dict):

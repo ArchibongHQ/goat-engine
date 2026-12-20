@@ -1,5 +1,13 @@
-"""Board faults 20 Dec 2026: phantom count, coverage, label pool,
-stale audit, Slip Score tier wiring and empty-slip reasons."""
+"""Sibling PR 893 real-data fixes, integrated 20 Dec 2026.
+
+Kept: rich fixture not thin, stale audit named on the card,
+Slip Score tier aliases and derivation, nine qualified legs
+rank. Superseded parts are pinned as superseded: placeholder
+reconciliation is Slice B (probe bindable markets, keep real
+fixtures, named exclusions), a WEAKLY_SUPPORTED corners leg
+stays watchlist (Slice A, slip pool needs SUPPORTED), and a
+lower-bound EV below the clean band stays watchlist (Q11).
+"""
 import os
 import sys
 import unittest
@@ -24,6 +32,8 @@ def verdict(**kw):
         "evidence_audit_accepted_verdict": "WEAKLY_SUPPORTED",
         "data_score_published": 65.0, "story_data_100": 65.0,
         "previews_found": 5, "thin_data": False,
+        "corners_lambda": {"source": "non_goal_rates last 5",
+                           "home": 5.0, "away": 4.65, "total": 9.65},
         "story_data_score_components": {
             "last5": 20.0, "h2h": 10.0, "stats": 10.0,
             "venue": 15.0, "corners_rates": 10.0},
@@ -35,19 +45,42 @@ def verdict(**kw):
 
 
 class BoardLabelPoolPhantomTest(unittest.TestCase):
-    def test_rich_fixture_not_thin_and_label_matches_pool(self):
-        v = verdict()
-        cov = bp.coverage_vector(v, NOW)
+    def test_rich_fixture_not_thin(self):
+        cov = bp.coverage_vector(verdict(), NOW)
         self.assertEqual(cov["tier"], "partial")
         self.assertEqual(cov["quality"], 65.0)
         self.assertEqual(cov["capped_quality"], 65.0)
-        self.assertTrue(bp.gate_pass(v, NOW))
-        self.assertEqual(bp.pick_label(v, NOW), "Slip-eligible")
+
+    def test_weakly_corners_watchlist_supported_eligible(self):
+        # Slice A wins over PR 893 here: the slip pool needs a
+        # SUPPORTED corners audit, so the card must agree.
+        self.assertFalse(bp.gate_pass(verdict(), NOW))
+        self.assertEqual(bp.pick_label(verdict(), NOW),
+                         "Analysis pick (watchlist)")
+        ok = verdict(evidence_audit_accepted_verdict="SUPPORTED")
+        self.assertTrue(bp.gate_pass(ok, NOW))
+        self.assertEqual(bp.pick_label(ok, NOW), "Slip-eligible")
+
+    def test_lb_below_clean_band_stays_watchlist(self):
+        # Q11 wins over PR 893: EV ranks, but the clean band
+        # floor still gates a stamped negative pick.
+        v = verdict(market="Over 1.5 Goals", outcome="Over 1.5",
+                    confidence=40.0, odds=2.0, lb_ev=-0.30,
+                    evidence_audit_accepted_verdict="SUPPORTED")
+        self.assertEqual(bp.pick_label(v, NOW),
+                         "Analysis pick (watchlist)")
+
+    def test_under_never_slip_eligible(self):
+        v = verdict(market="Total Goals", outcome="Under 2.5",
+                    evidence_audit_accepted_verdict="SUPPORTED")
+        self.assertFalse(bp.gate_pass(v, NOW))
 
     def test_over_in_over_or_under_market_is_not_under(self):
-        over = verdict(market="Over or Under", outcome="Over 2.5")
+        over = verdict(market="Over or Under", outcome="Over 2.5",
+                       evidence_audit_accepted_verdict="SUPPORTED")
         self.assertTrue(bp.gate_pass(over, NOW))
-        under = verdict(market="Over or Under", outcome="Under 2.5")
+        under = verdict(market="Over or Under", outcome="Under 2.5",
+                        evidence_audit_accepted_verdict="SUPPORTED")
         self.assertFalse(bp.gate_pass(under, NOW))
 
     def test_stale_audit_watchlist_with_plain_reason(self):
@@ -60,28 +93,34 @@ class BoardLabelPoolPhantomTest(unittest.TestCase):
                          "Analysis pick (watchlist)")
         self.assertIn("Evidence audit is stale", bp.card_text(v, NOW))
 
-    def test_phantom_nine_reconcile_named(self):
-        fixtures = [{"eventId": "sr:match:1", "home": "A", "away": "B"}]
+    def test_placeholder_nine_reconcile_named(self):
+        # Slice B supersedes the phantom drop: no bindable
+        # market means a named exclusion, listed equals
+        # reported plus excluded.
+        fixtures = [{"eventId": "sr:match:1", "home": "A",
+                     "away": "B"}]
         fixtures += [{
             "eventId": "sr:match:11111111481596%d" % i,
             "home": "H%d" % i, "away": "A%d" % i,
             "league": "Cup", "ko": "2026-12-20 17:00:00+01:00",
         } for i in range(9)]
-        recon = bp.excluded_reconciliation(
-            fixtures, [verdict()], {})
-        self.assertTrue(recon["ok"])
-        self.assertEqual(recon["listed"], 10)
-        self.assertEqual(recon["reported"], 1)
-        self.assertEqual(recon["excluded_count"], 9)
-        self.assertTrue(all(r["reason"] == "phantom_11111111"
-                            for r in recon["excluded"]))
+        recon = bp.reconcile_fixture_counts(
+            fixtures, [verdict()], [])
+        self.assertTrue(recon["ok"], recon["problems"])
+        self.assertEqual(recon["counts"],
+                         {"listed": 10, "reported": 1,
+                          "excluded": 9})
+        self.assertTrue(all(
+            r["reason_code"]
+            == "placeholder_id_no_bindable_markets"
+            for r in recon["excluded"]))
 
     def test_unexplained_fixture_fails_reconciliation(self):
-        recon = bp.excluded_reconciliation(
+        recon = bp.reconcile_fixture_counts(
             [{"eventId": "sr:match:2", "home": "A", "away": "B"}],
-            [], {})
+            [], [])
         self.assertFalse(recon["ok"])
-        self.assertEqual(len(recon["unexplained"]), 1)
+        self.assertEqual(len(recon["unexplained_ids"]), 1)
 
     def test_slip_score_tier_aliases_and_derivation(self):
         values = {"full": 1.0, "standard": 0.65, "sparse": 0.3}
@@ -100,8 +139,13 @@ class BoardLabelPoolPhantomTest(unittest.TestCase):
             sc._data_tier_value({"story_data_100": 65.0}, values),
             (0.65, "Standard"))
         self.assertEqual(
-            sc._data_tier_value({"data_score_published": 75.0}, values),
+            sc._data_tier_value({"data_score_published": 75.0},
+                                values),
             (1.0, "Full"))
+        self.assertEqual(
+            sc._data_tier_value(
+                {"score_breakdown": {"data": 30.0}}, values),
+            (0.3, "Sparse"))
 
     def test_slip_score_nine_qualified_legs_rank(self):
         legs = []

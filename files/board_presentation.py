@@ -440,15 +440,56 @@ def gate_pass(v, booking_time=None):
     labels = _labels(v)
     if "story_unaligned" in labels and not v.get("pivot_exception"):
         return False
+    # Standing direction rule, same as the slip pool: never
+    # Under or GG-No on a card labelled slip-eligible.
     outcome = str(v.get("outcome") or "").strip().lower()
     market = str(v.get("market") or "").lower()
     if outcome.startswith("under") or (
             "or under" in market
             and not outcome.startswith("over")) or (
-            ("gg" in market or "btts" in market or "both teams" in market)
-            and outcome == "no"):
+            ("gg" in market or "btts" in market
+             or "both teams" in market) and outcome == "no"):
         return False
-    return headline_ev(v) is not None
+    ev = headline_ev(v)
+    # A negative_ev label is the expected stamp on a stamped
+    # clean-band pick, not an extra blocker on that path (Q11).
+    lb = _num(v.get("lb_ev"))
+    clean_band = (v.get("slip_eligible") is True and ev is not None
+                  and ev <= 0 and lb is not None
+                  and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS)
+    blocking = {"negative_ev", "negative_value_edge", "data_thin",
+                "raw_edge_quarantine", "below_confidence_floor",
+                "raw_edge_nonpositive"}
+    if clean_band or (v.get("slip_eligible") is True
+                      and ev is not None and ev > 0):
+        # A stale negative label on a stamped pick whose final
+        # price is positive, or inside the clean band, ranks
+        # the pick; it is not a second gate the slip pool does
+        # not apply (20 Dec label/pool split).
+        blocking.discard("negative_ev")
+        blocking.discard("negative_value_edge")
+    if blocking & set(labels):
+        return False
+    if v.get("slip_eligible") is True:
+        if ev is not None and ev <= 0:
+            lb = _num(v.get("lb_ev"))
+            lb_pts = lb * 100.0 if lb is not None else None
+            return lb_pts is not None and lb_pts >= CLEAN_BAND_LB_EV_PTS
+        return ev is not None
+    # No stamp: every gate input must be present and EV positive.
+    if ev is None or ev <= 0:
+        return False
+    if _num(v.get("implied_prob")) is None:
+        return False
+    if (_audit_label(v) or "").upper() not in (
+            "SUPPORTED", "WEAKLY_SUPPORTED"):
+        return False
+    if not v.get("odds_retrieved_at"):
+        return False
+    if v.get("story_aligned") is not True and \
+            "story_aligned" not in labels:
+        return False
+    return True
 
 
 def pick_label(v, booking_time=None):
@@ -1081,12 +1122,25 @@ def coverage_vector(v, now=None, enrich=None, event=None):
             for side in ("home", "away")) or all(
             _num(_dig(ext, "fotmob", "xg_" + side, "xg"))
             is not None for side in ("home", "away"))
+    nested = {}
+    for holder in (v.get("one_engine"), v.get("coverage"),
+                   v.get("enrichment")):
+        if isinstance(holder, dict):
+            nested.update(holder)
+            cov = holder.get("coverage")
+            if isinstance(cov, dict):
+                nested.update(cov)
     elo_home = _present(
-        v.get("elo_home"), _cell_value(_dig(inner, "elo", "home")),
+        v.get("elo_home"), nested.get("elo_home"),
+        _cell_value(_dig(inner, "elo", "home")),
         _dig(ext, "elo", "home", "elo"))
     elo_away = _present(
-        v.get("elo_away"), _cell_value(_dig(inner, "elo", "away")),
+        v.get("elo_away"), nested.get("elo_away"),
+        _cell_value(_dig(inner, "elo", "away")),
         _dig(ext, "elo", "away", "elo"))
+    if (_num(v.get("elo_w")) or 0) > 0 or \
+            (_num(nested.get("elo_w")) or 0) > 0:
+        elo_home = elo_away = True
     if isinstance(v.get("elo"), dict):
         elo_home = elo_home or _present(
             _cell_value(v["elo"].get("home")))
@@ -1095,7 +1149,9 @@ def coverage_vector(v, now=None, enrich=None, event=None):
     elif _present(v.get("elo")):
         elo_home = elo_away = True
     availability = _present(
-        v.get("availability"), v.get("injuries"), v.get("lineups")) \
+        v.get("availability"), v.get("injuries"), v.get("lineups"),
+        nested.get("availability"), nested.get("injuries"),
+        nested.get("lineups")) \
         or any(_present(_cell_value(_dig(
             inner, "squad_availability", side, key)))
             for side in ("home", "away")
@@ -1103,7 +1159,7 @@ def coverage_vector(v, now=None, enrich=None, event=None):
                         "confirmed_injuries", "injuries",
                         "lineups", "availability"))
     weather = _present(
-        v.get("weather"),
+        v.get("weather"), nested.get("weather"),
         _cell_value(_dig(inner, "match_context", "weather")),
         _dig(ext, "weather", "value"))
     news_block = enrich.get("news") \
@@ -1116,7 +1172,8 @@ def coverage_vector(v, now=None, enrich=None, event=None):
     if previews is None:
         previews = _num(v.get("previews_found"))
     news = (_num(v.get("news_rows_verified")) or 0) > 0 \
-        or _present(v.get("news")) or news_rows > 0 \
+        or _present(v.get("news"), nested.get("news")) \
+        or news_rows > 0 \
         or (previews or 0) > 0 \
         or _present(enrich.get("previews"))
     vector = {
@@ -1130,26 +1187,25 @@ def coverage_vector(v, now=None, enrich=None, event=None):
     }
     present = sum(1 for s in vector.values() if s == "present")
     core_missing = [k for k in ("xG", "Elo") if vector[k] == "missing"]
-    score = None
-    for key in ("data_score_published", "story_data_100", "data_100",
-                "data_score"):
-        score = _num(v.get(key))
-        if score is not None:
-            break
+    score = next((_num(v.get(key)) for key in (
+        "data_score_published", "story_data_100", "data_100",
+        "data_score") if _num(v.get(key)) is not None), None)
     if score is None and isinstance(v.get("score_breakdown"), dict):
         score = _num(v["score_breakdown"].get("data"))
     components = v.get("story_data_score_components") or {}
     rich_stats = isinstance(components, dict) and sum(
         _num(components.get(k)) or 0
-        for k in ("last5", "h2h", "stats", "venue", "corners_rates")) >= 40
-    previews = _num(v.get("previews_found")) or 0
+        for k in ("last5", "h2h", "stats", "venue",
+                  "corners_rates")) >= 40
     if present >= 5 and not core_missing:
         tier = "full"
     elif present >= 3 and len(core_missing) < 2:
         tier = "partial"
-    elif score is not None and score >= 55 and (rich_stats or previews):
-        # Rich form, head to head, venue and preview data is not
-        # thin merely because xG and Elo fields were not stamped.
+    elif score is not None and score >= 55 and (
+            rich_stats or (previews or 0) > 0):
+        # Rich form, head to head, venue and preview data is
+        # not thin merely because xG and Elo were not stamped
+        # on the verdict (20 Dec rich fixture read thin).
         tier = "partial"
     else:
         tier = "thin"
@@ -1272,14 +1328,14 @@ def card_text(v, booking_time=None):
     lb = _num(v.get("lb_ev"))
     audit_note = ""
     if v.get("evidence_audit_stale"):
-        audit_note = (" Evidence audit is stale for the final pick "
-                      "and odds, so this pick is watchlist until a "
-                      "fresh exact audit passes.")
-    elif (_audit_label(v) or "").upper() in (
+        audit_note = (" Evidence audit is stale for the final "
+                      "pick and odds, so this pick is watchlist "
+                      "until a fresh exact audit passes.")
+    elif accepted_audit_label(v) in (
             "NOT_SUPPORTED", "UNVERIFIABLE"):
         audit_note = (" Evidence audit is %s, so this pick is "
                       "watchlist and not in slips."
-                      % (_audit_label(v) or "").upper())
+                      % accepted_audit_label(v))
     return ("%s: %s%s \u2014 %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
             "Implied (de-vigged fair) %s \u00b7 Value edge %s \u00b7 "
             "Headline EV %s points per 100 staked (%s) \u00b7 "
