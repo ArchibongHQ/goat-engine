@@ -1,6 +1,7 @@
 // GOAT AI user dashboard core logic. Standalone local beta slice.
 // No network, no vendor keys, no invented users, wins or slip codes.
-// Board feed, Telegram bot, OCR, X import and live scores are honest
+// The board feed is wired to the delivered daily bundle through the
+// public-app loader. Telegram bot, OCR and X import stay honest
 // placeholders until their providers are wired at deploy. Everything
 // that can run locally for real does: responsible-betting controls,
 // tier meters, split and reshape maths, typed picks, export, delete.
@@ -48,7 +49,7 @@ export const TIERS = Object.freeze({
 });
 
 export const REPORT_CATALOGUE = Object.freeze([
-  { id: 'early-report', name: 'Early report', promise: 16, note: 'First look before the full board. Board feed not wired locally yet.' },
+  { id: 'early-report', name: 'Early report', promise: 16, note: 'First look before the full board, for the top tier.' },
   { id: 'daily-board', name: 'Daily board', promise: 13, note: 'Every analysed fixture with a plain selection or No bet and the reason.' },
   { id: 'all-fixtures', name: 'All fixtures', promise: 14, note: 'Two picks per fixture across the full fixture list.' },
   { id: 'odds-2', name: '2 odds slip', promise: 14, note: 'Short clean slip. Ships short or empty, never padded.' },
@@ -56,8 +57,8 @@ export const REPORT_CATALOGUE = Object.freeze([
   { id: 'odds-5', name: '5 odds slip', promise: 14, note: 'Clean slip in the 5 odds band.' },
   { id: 'goal-rush', name: 'Goal Rush', promise: 14, note: 'Goals-rich leagues first, measured-low leagues excluded.' },
   { id: 'specialist', name: 'Specialist slips', promise: 15, note: 'Themed slips where every leg agrees with the verdict.' },
-  { id: 'corners', name: 'Corners slip', promise: 15, note: 'Shadow only. Corners flag is OFF until promotion bars pass, so no corners slip ships.' },
-  { id: 'feeling-lucky', name: 'Feeling Lucky', promise: 17, note: 'Once daily. No code is shown until a real board issues one.' },
+  { id: 'corners', name: 'Corners slip', promise: 15, note: 'Corners slip from the daily board when it qualifies. Empty days ship empty, never padded.' },
+  { id: 'feeling-lucky', name: 'Feeling Lucky', promise: 17, note: 'Once daily on WhatsApp only. It is never served in the app or dashboard.' },
   { id: 'free-trial-pick', name: 'Free Trial pick', promise: 22, note: 'One queued pick for the trial day. No chat.' },
 ]);
 
@@ -106,16 +107,40 @@ export function formatWAT(ms) {
   }).format(new Date(ms)) + ' WAT';
 }
 
-export function reportsForTier(tierId) {
+const REPORT_SLIP_MATCH = {
+  'odds-2': /steady_2|steady 2|double|\b2 odds/i,
+  'odds-3': /three_odds|\b3 odds/i,
+  'odds-5': /steady_5|steady 5|\b5 odds/i,
+  'goal-rush': /goal_rush|goal rush/i,
+  specialist: /banker|verified|non-under|singles|short|top|bold|lottery|halves|value|clean/i,
+  corners: /corners/i,
+};
+// boardView is the tier-fenced view from the public-app board loader
+// (boardForTier). Without it, or without a published board, reports
+// say so plainly and no code is shown. Codes only ever come from the
+// delivered bundle, and only for reports the tier includes.
+export function reportsForTier(tierId, boardView = null) {
   const tier = tierById(tierId);
   if (!tier) return null;
-  return REPORT_CATALOGUE.map((r) => ({
-    ...r,
-    included: tier.reports.includes(r.id),
-    // Corners never ships while the flag is off, even on the top tier.
-    status: r.id === 'corners' ? 'shadow-flag-off' : (tier.reports.includes(r.id) ? 'included-awaiting-board-feed' : 'not-in-tier'),
-    slipCode: null,
-  }));
+  const published = boardView?.status === 'published';
+  const slips = published && Array.isArray(boardView.slips) ? boardView.slips : [];
+  return REPORT_CATALOGUE.map((r) => {
+    const included = tier.reports.includes(r.id);
+    let status; let slipCode = null;
+    if (!included) status = 'not-in-tier';
+    else if (r.id === 'feeling-lucky') status = 'whatsapp-only';
+    else if (!published) status = 'included-awaiting-board';
+    else if (r.id === 'free-trial-pick') status = boardView.freeTrialPick ? 'available' : 'included-empty-today';
+    else if (r.id === 'daily-board' || r.id === 'all-fixtures' || r.id === 'early-report') {
+      status = (boardView.counts?.fixtures || 0) > 0 ? 'available' : 'included-empty-today';
+    } else {
+      const match = REPORT_SLIP_MATCH[r.id];
+      const slip = match ? slips.find((x) => x.code && match.test(`${x.category || ''} ${x.name || ''}`)) : null;
+      slipCode = slip?.code || null;
+      status = slipCode ? 'available' : 'included-empty-today';
+    }
+    return { ...r, included, status, slipCode };
+  });
 }
 
 export function tierMeters({ tierId, usage = {}, nowMs } = {}) {

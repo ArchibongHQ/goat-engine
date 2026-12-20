@@ -3,8 +3,9 @@
 Standalone subscriber dashboard, built and tested locally end to end.
 No hosting, no domain, no real money, no subscriber data, no new
 dependencies. Vendor keys plug in through env at deploy, never in code.
-Board feed, Telegram bot, screenshot OCR and X import are honest
-placeholders. Live scores run by AI search, injected into createApp. Everything that can run locally for real does.
+Board feed is wired to the delivered daily bundle through the
+public-app loader (GOAT_BOARD_DIR or the newest daily run). Telegram
+bot, screenshot OCR and X import are honest placeholders. Live scores run by AI search, injected into createApp. Everything that can run locally for real does.
 
 ## Run
 
@@ -22,11 +23,14 @@ node --test test/*.test.mjs        # tests
   nothing. Real entitlement comes from the signed payment webhook in
   the public app.
 - Slip codes: save your own code or typed legs, bookmaker compulsory,
-  copy button on every saved code. Board codes land here once the board
-  feed is wired. No code is ever invented.
-- Feeling Lucky: once daily from the real board. Locally it shows no
-  code and says why.
-- Board feed: empty honest state with the tiered delivery shape ready.
+  copy button on every saved code. Board codes come from the delivered
+  daily bundle on the Board feed screen. No code is ever invented.
+- Feeling Lucky: once daily on WhatsApp only. It is never served in
+  the app or dashboard, so this screen shows no code and says why.
+- Board feed: the delivered daily board, tier-fenced by the same
+  loader the public app uses. Free Trial sees counts and one pick,
+  paid tiers see slip codes with copy buttons. No board received is
+  an honest empty state, never a hidden board.
 - Ticket tools: typed picks parser with per-line errors, split slip
   with balanced parts and even stake, edit or swap a market with odds
   movement, reshape to a target combined odds, strategy search over the
@@ -79,7 +83,7 @@ against the daily meters.
 
 ## Launch gates remaining
 
-Rebrand name, then logo, CAC registration, board feed wiring, Telegram
+Rebrand name, then logo, CAC registration, Telegram
 bot connection, Clerk and Neon wiring, Paystack and Bachs live keys,
 OCR provider, founding cohort, hosting. Each plugs into
 the routes already wired and tested here.
