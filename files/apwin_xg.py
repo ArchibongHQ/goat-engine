@@ -595,7 +595,15 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
                 "away": row["away"]["apwin_xg"],
                 "home_xga": row["home"]["apwin_xga"],
                 "away_xga": row["away"]["apwin_xga"],
-                "source": SOURCE, "label": "shadow_only_unpromoted"}
+                "source": SOURCE, "label": "shadow_only_unpromoted",
+                "affects_selections": False,
+                "fallback_order": ["footystats", "fotmob",
+                                   "apwin_shadow"],
+                "provenance": {
+                    side: {k: row[side].get(k) for k in
+                           ("slug", "url", "as_of", "source",
+                            "method", "season", "matches_played")}
+                    for side in ("home", "away")}}
             for key in ("shadow_lambda_home", "shadow_lambda_away"):
                 if _valid_shadow_value(row.get(key)):
                     v[key] = row[key]

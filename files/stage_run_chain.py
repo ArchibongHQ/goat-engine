@@ -79,6 +79,10 @@ STAGE_FILES = (
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "karpathy_audit.py", "arbiter_shadow.py",
     "arbiter_config.json",
+    # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
+    # cached, retry aware weather. Unstaged, weather would read
+    # missing with a named module error instead of fetching.
+    "weather_openmeteo.py",
 )
 
 
