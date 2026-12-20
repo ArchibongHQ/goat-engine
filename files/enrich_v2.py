@@ -2191,6 +2191,27 @@ try:
         note("livescore_prep: %s" % _ls_prep_note)
     if _ls_packet_note:
         note("livescore_packet: %s" % _ls_packet_note)
+    # Morning referee fill (20 Dec 2026): prep rows left pending at
+    # 22:00 resolve now from the morning match_info identities.
+    # Fail-open, kill switch GOAT_REFEREE_FILL=0, rate-limit stop
+    # inside the fill; unfilled rows stay pending and neutral.
+    if _ls_prep:
+        try:
+            import livescore_referee as _ls_ref
+            _ref_idents = {}
+            for _ev in events:
+                _mi = ((_ev.get("stats") or {}).get("match_info") or [{}])
+                _data = (_mi[0] or {}).get("data") if _mi else None
+                if isinstance(_data, dict) and _ev.get("eventId"):
+                    _ref_idents[_ev["eventId"]] = \
+                        _ls_ref.extract_fixture_identity(_data)
+            _ls_prep, _ref_counts = _ls_ref.fill_pending_referee_rows(
+                _ls_prep, _ref_idents,
+                cache_dir=os.path.join(WORK, "livescore_cache"))
+            note("referee morning fill: %s" % _ref_counts)
+        except Exception as _ref_e:
+            note("referee morning fill skipped (%s); rows stay pending"
+                 % _ref_e)
 except Exception as _ls_e:
     note("livescore_join: livescore_join not importable (%s); referee averages + top cards will stay NPA" % _ls_e)
     _ls_join = None

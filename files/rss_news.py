@@ -66,6 +66,47 @@ FEEDS = [
     {"name": "the_athletic", "url": "https://www.nytimes.com/athletic/rss/football/"},
 ]
 
+# Source list and per-source kill switches live in the user repo config
+# beside this module (rss_sources_config.json). Verified public feeds
+# (20 Dec 2026, one paced call each): ESPN soccer 200/18 items, Sky
+# Sports football 200/20, Standard football 200/22. Goal candidate
+# 404; OneFootball, FootballCritic and Ole have no exact public feed
+# route proven, so they ship disabled with the reason recorded and
+# become live only when a proven URL is put in the config. Env kill
+# switch per source: GOAT_RSS_DISABLE_<NAME>=1.
+CONFIG_NAME = "rss_sources_config.json"
+PACE_SECONDS = 2.5
+
+
+def load_source_config(path=None):
+    """Config dict; falls back to the two original feeds when the
+    config file is missing or malformed (never blocks a run)."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                CONFIG_NAME)
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        if isinstance(cfg.get("sources"), list) and cfg["sources"]:
+            return cfg
+    except Exception:
+        pass
+    return {"pace_seconds_between_feeds": PACE_SECONDS,
+            "sources": [dict(f, enabled=True) for f in FEEDS]}
+
+
+def enabled_feeds(env=None, config=None):
+    env = os.environ if env is None else env
+    cfg = config or load_source_config()
+    out = []
+    for src in cfg.get("sources") or []:
+        if not src.get("enabled") or not src.get("url"):
+            continue
+        kill = "GOAT_RSS_DISABLE_" + str(src["name"]).upper()
+        if str(env.get(kill, "")).strip() in ("1", "true", "yes"):
+            continue
+        out.append({"name": src["name"], "url": src["url"]})
+    return out
+
 # ---------------------------------------------------------------- slugify
 # Rule (documented): the pipeline has no gismo "slug" field — events.json
 # carries plain team names, and enrich_v2.py's norm() is the pipeline's
@@ -224,6 +265,9 @@ def fetch_feed(feed):
             return status, body, None
         except urllib.error.HTTPError as e:
             status, last_error = e.code, "HTTP %s %s" % (e.code, e.reason)
+            if e.code == 429:
+                # Rate limit is a hard stop for this host: no retry.
+                return status, None, last_error + " (rate limited, not retried)"
         except urllib.error.URLError as e:
             status, last_error = None, "URLError: %s" % e.reason
         except Exception as e:  # timeout etc.
@@ -420,7 +464,11 @@ def fetch_feeds(run_dir, date, fixtures_name="fixtures.json", delta_from=None):
     feed_reports = []
     teams = {}
 
-    for feed in FEEDS:
+    feeds = enabled_feeds()
+    pace = load_source_config().get("pace_seconds_between_feeds", PACE_SECONDS)
+    for i, feed in enumerate(feeds):
+        if i:
+            time.sleep(pace)
         status, body, error = fetch_feed(feed)
         report = {
             "name": feed["name"],

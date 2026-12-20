@@ -1233,3 +1233,63 @@ PREP_FAMILY_HANDLERS = {
     "referee": fetch_referee_seasonstats,
     "topcards": fetch_topcards,
 }
+
+
+def fill_pending_referee_rows(prep, identities, cache_dir=None,
+                              limiter=None, sleep_fn=None, fetcher=None,
+                              env=None):
+    """Morning fill for referee_pending_enrich prep rows.
+
+    identities: {event_id: extract_fixture_identity shape} from the
+    morning match_info cache. One call per distinct referee+season
+    (cache dedupes further), paced by the shared limiter. A 429 or
+    bizCode 19411 error stops the fill at once; rows already filled
+    stay filled, the rest stay pending and neutral downstream.
+    Kill switch: GOAT_REFEREE_FILL=0. Returns (prep, counts); prep is
+    mutated in place and also returned. Never invents an identity:
+    fixtures without a referee id and season stay pending.
+    """
+    import copy
+    import os as _os
+    env = _os.environ if env is None else env
+    counts = {"filled": 0, "still_pending": 0, "calls": 0,
+              "stopped_rate_limit": False, "disabled": False}
+    rows = ((prep or {}).get("livescore") or {}).get("referee_avg") or {}
+    if str(env.get("GOAT_REFEREE_FILL", "1")).strip() == "0":
+        counts["disabled"] = True
+        counts["still_pending"] = len(rows)
+        return prep, counts
+    fetched = {}
+    for eid, row in list(rows.items()):
+        if not isinstance(row, dict) or row.get("coverage") not in (
+                "referee_pending_enrich", "deferred_wall_cap"):
+            continue
+        ident = (identities or {}).get(eid) or {}
+        referee = ident.get("referee") or {}
+        ref_id, season_id = referee.get("id"), ident.get("season_id")
+        if ref_id is None or season_id is None or ident.get("season_mismatch"):
+            counts["still_pending"] += 1
+            continue
+        key = (int(ref_id), int(season_id))
+        if key not in fetched:
+            try:
+                fetched[key], _info = fetch_referee_seasonstats(
+                    ref_id, season_id, cache_dir, limiter=limiter,
+                    sleep_fn=sleep_fn, fetcher=fetcher)
+                counts["calls"] += 1
+            except Exception as exc:  # fill never blocks the run
+                counts["calls"] += 1
+                if "429" in str(exc) or "19411" in str(exc):
+                    counts["stopped_rate_limit"] = True
+                    counts["still_pending"] += 1
+                    break
+                fetched[key] = None
+        if fetched.get(key) is None:
+            counts["still_pending"] += 1
+            continue
+        new_row = copy.deepcopy(fetched[key])
+        new_row["event_id"] = eid
+        new_row["resolution"] = "morning_fill_gismo_id"
+        rows[eid] = new_row
+        counts["filled"] += 1
+    return prep, counts
