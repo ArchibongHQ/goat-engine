@@ -90,6 +90,14 @@ WAT = ZoneInfo("Africa/Lagos")
 CF_TIMEOUT = 180
 CF_ATTEMPTS = 3
 CF_BACKOFF = (45, 90)
+# Worker upload timing: on 20 Dec 2026 the 19 Dec archive failed
+# with "upload response: not json" and no HTTP status was recorded,
+# so the cause was invisible and one transient reply killed the
+# whole day. Uploads of the same key and bytes are idempotent, so
+# a bounded retry is safe. Signature rejection still raises at
+# once for the re-mint path in upload_split().
+UPLOAD_ATTEMPTS = 3
+UPLOAD_BACKOFF = (5, 20)
 
 
 def log(m):
@@ -164,26 +172,54 @@ def mint(keys):
 
 
 def upload(path, key, token):
-    r = subprocess.run(
-        ["curl", "-sS", "-m", "3600", "-X", "PUT",
-         WORKER + "/upload?key=" + urllib.parse.quote(key),
-         "-H", "x-upload-token: " + token,
-         "-H", "content-type: application/octet-stream",
-         "--data-binary", "@" + str(path)],
-        capture_output=True, text=True, timeout=3700)
-    if r.returncode:
-        if "signature" in (r.stdout + r.stderr).lower():
+    """PUT one part to the worker, bounded retry.
+
+    The HTTP status is captured and logged with the attempt and a
+    fixed category only. The reply body and the token never reach
+    a log line or an exception. Retries cover a curl failure, a
+    non-JSON reply, and a 429 or 5xx status. Signature rejection
+    raises at once so upload_split() can re-mint once.
+    """
+    last = "unknown"
+    for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+        r = subprocess.run(
+            ["curl", "-sS", "-m", "3600", "-X", "PUT",
+             "-w", "\n%{http_code}",
+             WORKER + "/upload?key=" + urllib.parse.quote(key),
+             "-H", "x-upload-token: " + token,
+             "-H", "content-type: application/octet-stream",
+             "--data-binary", "@" + str(path)],
+            capture_output=True, text=True, timeout=3700)
+        raw, _, status_text = r.stdout.rpartition("\n")
+        status = int(status_text) if status_text.isdigit() else 0
+        if "signature" in (raw + r.stderr).lower():
             raise RuntimeError("upload rejected: signature")
-        raise RuntimeError("upload failed: curl error")
-    try:
-        body = json.loads(r.stdout)
-    except ValueError:
-        raise RuntimeError("upload response: not json")
-    if isinstance(body, dict) and body.get("error"):
-        if "signature" in str(body["error"]).lower():
-            raise RuntimeError("upload rejected: signature")
-        raise RuntimeError("upload rejected by worker")
-    return body
+        body = None
+        category = None
+        if r.returncode:
+            category = "curl_error"
+        else:
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                category = "not_json"
+        if category is None and isinstance(body, dict) \
+                and body.get("error"):
+            if status == 429 or status >= 500:
+                category = "worker_error"
+            else:
+                raise RuntimeError(
+                    f"upload rejected by worker http={status}")
+        if category is None and (status == 429 or status >= 500):
+            category = "http_error"
+        if category is None:
+            return body
+        last = f"{category} http={status}"
+        log(f"upload {key} attempt={attempt} {last}")
+        if attempt < UPLOAD_ATTEMPTS:
+            time.sleep(UPLOAD_BACKOFF[attempt - 1])
+    raise RuntimeError(
+        f"upload failed after {UPLOAD_ATTEMPTS} attempts: {last}")
 
 
 def list_r2():
