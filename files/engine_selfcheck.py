@@ -409,13 +409,22 @@ def verify_booked_codes(run_dir, date):
                 or codes_map.get(entry.get("display_name"))
                 or codes_map.get(entry.get("name"))
                 or codes_map.get(name))
+        if entry.get("category") == "singles_basket":
+            _singles = [v for k, v in code_by_category.items()
+                        if str(k).startswith("singles_basket_") and v]
+            if _singles and len(set(_singles)) == len(_singles) \
+                    and len(_singles) == len(entry.get("legs") or []):
+                code = _singles[0]
         if name is None:
             problems.append("slips[] entry has no category/display_name")
         elif not code:
             names = {entry.get("category"), entry.get("display_name"),
                      entry.get("name")} - {None}
             explicit_empty = any(
-                n in codes_map and not codes_map[n] for n in names)
+                n in codes_map and not codes_map[n] for n in names) or (
+                entry.get("category") == "singles_basket"
+                and not codes_map.get(
+                    "Singles Basket (separate codes)"))
             if not (explicit_empty and names & recorded_no_code):
                 problems.append("slip %r has no code in codes.json" % name)
         legs = entry.get("legs") or []
@@ -483,6 +492,8 @@ def verify_booked_codes(run_dir, date):
         if isinstance(centry, dict) and centry.get("display_name"):
             mapped_names.add(centry["display_name"])
     for name in codes_map:
+        if name == "Singles Basket (separate codes)":
+            continue
         if name not in mapped_names:
             problems.append("codes.json entry %r has no slips[] entry "
                             "(orphan code)" % name)

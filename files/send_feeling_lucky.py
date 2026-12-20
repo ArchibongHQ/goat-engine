@@ -38,6 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import booking_links
+import board_presentation  # dash guard for the message
 
 # Gate approved by Peter 16 Dec 2026. Mirrors build_feeling_lucky
 # constants; a parity test ties the two so the printed gate can
@@ -86,7 +87,7 @@ def build_message(slip, code_rec, revised=False):
             top = sorted(exc.items(), key=lambda kv: -kv[1])[:4]
             lines.append("Closest misses: " +
                          ", ".join(f"{k} ({n})" for k, n in top) + ".")
-        return "\n".join(lines)
+        return board_presentation.clean_dashes("\n".join(lines))
 
     code = (code_rec or {}).get("code")
     total = (code_rec or {}).get("totalOdds") or slip.get("total_odds")
@@ -116,7 +117,7 @@ def build_message(slip, code_rec, revised=False):
         lines.append("Dropped at booking:")
         for u in unmatched:
             lines.append(f"  - {u.get('match')} — {u.get('reason')}")
-    return "\n".join(lines)
+    return board_presentation.clean_dashes("\n".join(lines))
 
 
 def main():

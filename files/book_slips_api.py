@@ -2025,7 +2025,7 @@ def backfill_after_gate(final_slip_legs, slip_backfill, slips,
             want = exact_legs_for(category, cfg) \
                 or info.get("original_count") \
                 or len(slip.get("legs") or [])
-            if want and len(final_slip_legs.get(name, [])) < want:
+            if category != "singles_basket" and want and len(final_slip_legs.get(name, [])) < want:
                 short.append((name, category, want, slip))
         if not short or _round == rounds:
             break
@@ -2999,22 +2999,37 @@ def _validate_merged_codes(log, order, display, merged_codes):
     disp_to_cat = {}
     for name in order:
         entry = log["slips"].get(name) or {}
+        _disp_cat = entry.get("category") or name
+        if _disp_cat == "singles_basket":
+            _disp_cat = name
         disp_to_cat[entry.get("display_name")
                     or display.get(entry.get("category") or name, name)] = \
-            entry.get("category") or name
+            _disp_cat
     for cat, disp_name in display.items():
         disp_to_cat.setdefault(disp_name, cat)
     products = []
+    _code_legsets = {}
     for name in order:
         entry = log["slips"].get(name) or {}
+        _legs = entry.get("booked_legs") or None
+        if entry.get("code") and _legs:
+            _code_legsets.setdefault(entry["code"], set()).add(
+                frozenset(_booked_leg_key(v) for v in _legs))
+    for name in order:
+        entry = log["slips"].get(name) or {}
+        _cat = entry.get("category") or name
+        if _cat == "singles_basket":
+            _cat = name
+        _shared = bool(entry.get("shared_identical_leg_set")) or (
+            bool(entry.get("code"))
+            and len(_code_legsets.get(entry.get("code"), ())) == 1)
         products.append({
-            "category": entry.get("category") or name,
-            "name": entry.get("display_name")
-                    or display.get(entry.get("category") or name, name),
+            "category": _cat,
+            "name": name if entry.get("category") == "singles_basket" else (entry.get("display_name")
+                    or display.get(entry.get("category") or name, name)),
             "code": entry.get("code") or "",
             "legs": entry.get("booked_legs") or None,
-            "shared_identical_leg_set": bool(
-                entry.get("shared_identical_leg_set")),
+            "shared_identical_leg_set": _shared,
         })
     order_cats = {p["category"] for p in products}
     for disp_name, code in (merged_codes or {}).items():
@@ -3495,9 +3510,9 @@ def main():
                 total_now = 1.0
                 for _l, _s in current:
                     total_now *= float(_s["odds"])
-                needs_refill = bool(original_drops) or (
+                needs_refill = category != "singles_basket" and (bool(original_drops) or (
                     floor is not None and total_now < floor) or (
-                    floor is None and len(current) < want)
+                    floor is None and len(current) < want))
                 if needs_refill:
                     _slip_t0 = time.monotonic()
                     pool = backfill_pool_for_category(
@@ -3956,7 +3971,7 @@ def main():
                 _want, _floor, _ceiling, _max, _hex, _rank = \
                     slip_target(_category,
                                 {"legs": [None] * _requested}, cfg)
-                _pool = [l for l in backfill_pool_for_category(
+                _pool = [] if _category == "singles_basket" else [l for l in backfill_pool_for_category(
                     _category, verdicts_for_pool, cfg,
                     slips_by_category)
                     if str(l.get("eventId") or "") not in _mint_tried]
@@ -4017,7 +4032,7 @@ def main():
                                 {"legs": [None] * _requested}, cfg)
                 _excluded = {d.get("eventId") for d in unmatched
                              if isinstance(d, dict)}
-                _pool = [l for l in backfill_pool_for_category(
+                _pool = [] if _category == "singles_basket" else [l for l in backfill_pool_for_category(
                     _category, verdicts_for_pool, cfg,
                     slips_by_category)
                     if str(l.get("eventId") or "")
@@ -4459,6 +4474,14 @@ def main():
                         _entry["singles_index"] = int(_tail)
                 stamp_booking_integrity(
                     _entry, _entry.get("display_name"))
+        _merged_drops = []
+        for _mn, _me in (merged.get("slips") or {}).items():
+            if isinstance(_me, dict):
+                for _u in _me.get("unmatched") or []:
+                    if isinstance(_u, dict):
+                        _merged_drops.append(dict(_u, slip=_mn))
+        merged["drops"] = _merged_drops
+        merged["drop_summary"] = drop_summary(_merged_drops)
         # Manifest failure must never strand a completed booking:
         # codes and booking writes below still land, the failure
         # is recorded in both files and the run exits loud.
@@ -4502,11 +4525,15 @@ def main():
                 name, entry.get("totalOdds"), cfg, internal_by_name)
             internal = entry.get("category") or _internal_name_for(
                 name, internal_by_name)
-            if internal == "singles_basket" and \
-                    entry.get("slip_id"):
-                # Each single is its own code record; the set
-                # label stays on display_name and p_category.
-                internal = entry["slip_id"]
+            if internal == "singles_basket":
+                # Each single is its own code record. The log
+                # slip_id is the set id, so derive the numbered
+                # identity and display key from the booked name;
+                # otherwise nine codes overwrite one another.
+                _tail = str(name).rsplit(" ", 1)[-1]
+                internal = ("singles_basket_%s" % _tail
+                            if _tail.isdigit() else name)
+                disp = name
             code = entry.get("code") or ""
             _drop_stale_code_keys(merged_codes, internal, disp,
                                   display_by_internal,
@@ -4547,8 +4574,9 @@ def main():
                                display_by_internal, merged_codes)
         codes_doc = {"date": date,
                      "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-                     "drop_summary": drop_summary(all_drop_instances),
-                     "drops": dropped_leg_ledger(all_drop_instances),
+                     "drop_summary": merged.get("drop_summary"),
+                     "drops": dropped_leg_ledger(
+                         merged.get("drops") or all_drop_instances),
                      "codes": merged_codes, "slips": slips_arr}
         # CP-19/B30: carry the fixture universe in codes.json too, so
         # the board coverage audit can prove every fixture was

@@ -503,11 +503,25 @@ def build(run_dir, date, old_code_specs=None, now=None):
                         key=lambda _s: len(_s.get("legs") or []),
                         default=None)
     _emitted_codes = set()
+    _emitted_heading_codes = set()
     for name in order:
         raw_code = codes.get(name)
         if not raw_code:
             _sl = slips_by_name.get(name) or {}
-            if _sl.get("category"):
+            if _sl.get("category") == "singles_basket":
+                _numbered = []
+                for _k in sorted(codes):
+                    _tail = str(_k).rsplit(" ", 1)[-1]
+                    _itail = str(_k).rsplit("_", 1)[-1]
+                    if codes.get(_k) and (
+                            (str(_k).startswith("Singles Basket")
+                             and _tail.isdigit())
+                            or (str(_k).startswith("singles_basket_")
+                                and _itail.isdigit())):
+                        if codes[_k] not in _numbered:
+                            _numbered.append(codes[_k])
+                raw_code = ", ".join(_numbered)
+            elif _sl.get("category"):
                 raw_code = codes.get(_sl["category"])
         code = raw_code.strip() if isinstance(raw_code, str) else ""
         slip = slips_by_name.get(name) or {}
@@ -589,12 +603,19 @@ def build(run_dir, date, old_code_specs=None, now=None):
             seen_slip_score = True
         # One name, one code, one line: a code already emitted is
         # never emitted again, whatever name carries it second.
-        if code and code in _emitted_codes:
+        _code_parts = [c.strip() for c in code.split(",") if c.strip()]
+        if code and str(name).startswith("Singles Basket") \
+                and str(name).rsplit(" ", 1)[-1].isdigit() \
+                and _code_parts and all(
+                    c in _emitted_codes for c in _code_parts):
+            continue
+        if code and (heading, code) in _emitted_heading_codes:
             continue
         if is_lottery and heading not in lottery_names:
             lottery_names.append(heading)
         if code:
-            _emitted_codes.add(code)
+            _emitted_codes.update(_code_parts)
+            _emitted_heading_codes.add((heading, code))
         if not code:
             # F-267: an explicitly unbooked slip renders its reason
             # instead of refusing — checked before the no-legs branch,
@@ -630,15 +651,17 @@ def build(run_dir, date, old_code_specs=None, now=None):
             legs_text = "%d/%d legs" % (n_legs, n_intended)
         else:
             legs_text = "%d legs" % n_legs
-        line = "%s — %s — %s @%s" % (
+        _odds_text = ("separate 1-leg codes"
+                      if slip_cat == "singles_basket"
+                      else "@%s" % (fmt_odds(odds)
+                                    if odds is not None else "?"))
+        line = "%s — %s — %s %s" % (
             heading,
             booking_links.codes_text(
                 code, (_entry or {}).get("loadUrl")
                 or (booked.get("loadUrl")
                     if isinstance(booked, dict) else None)),
-            legs_text,
-                                     fmt_odds(odds) if odds is not None
-                                     else "?")
+            legs_text, _odds_text)
         if is_lottery:
             line += " — lottery ticket"
         _short = _entry.get("shortfall") or (
@@ -717,7 +740,7 @@ def build(run_dir, date, old_code_specs=None, now=None):
     if missing:
         raise SystemExit("codes lost while building the message: %s"
                          % ", ".join(missing))
-    return text
+    return board_presentation.clean_dashes(text)
 
 
 def main(argv):

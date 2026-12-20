@@ -740,12 +740,17 @@ _LEG_FIELDS = (
     # or the booker fence fails every projected leg closed.
     "story_exact_match", "story_aligned_fallthrough",
     "story_pick", "story_disagrees",
-    # NE27 reconciliation (mirror slip_builder.LEG_FIELDS): the
-    # exact-leg audit, odds age, synthetic marker, confidence
-    # basis and claimed edge ride on the leg, or the release
-    # gate reconciles a synthetic leg against the wrong card.
-    "goal_verifier", "odds_age_hours", "evaluated_not_selected",
-    "confidence_basis", "claimed_raw_edge_pts",
+    # Exact-leg audit and odds age must ride into slips.json.
+    # Dropping them made the booker release gate drop every
+    # audit-clean slip leg as audit_missing/odds_age_missing and
+    # backfill repeated legs (20 Dec 2026 booking).
+    "goal_verifier", "engine_selfcheck", "evidence_verdict",
+    "evidence_audit_accepted_verdict", "evidence_audit_stale",
+    "odds_age_hours", "odds_retrieved_at", "odds_snapshot_id",
+    "evaluated_not_selected", "confidence_basis",
+    "claimed_raw_edge_pts", "board_pick", "slip_leg",
+    "alt_reason", "is_alt", "speculative",
+    "speculative_labels", "corners_lambda",
 )
 
 
@@ -2256,6 +2261,20 @@ def slip_table(slips, codes, display=None, booked_names=None,
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
             code = _slip_code(codes, s, display) or codes.get(str(i)) or ""
+            if s.get("category") == "singles_basket":
+                _numbered = []
+                for _k in sorted(codes):
+                    _tail = str(_k).rsplit(" ", 1)[-1]
+                    _itail = str(_k).rsplit("_", 1)[-1]
+                    if codes.get(_k) and (
+                            (str(_k).startswith("Singles Basket")
+                             and _tail.isdigit())
+                            or (str(_k).startswith("singles_basket_")
+                                and _itail.isdigit())):
+                        if codes[_k] not in _numbered:
+                            _numbered.append(codes[_k])
+                if _numbered:
+                    code = ", ".join(_numbered)
         hit = fmt_hitrate(s["hit_rate"])
         below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
         # NE27: the code cell must never show a "not booked yet"
@@ -4306,9 +4325,14 @@ def _run_release_gate(verdicts_sorted, slips):
     rerun is not blocked forever. release_gate.json is written
     either way: the artefact the gate judged."""
     _gate_cfg = release_gates.load_config()
+    _booking_time = datetime.now(timezone.utc).isoformat()
+    for _card in verdicts_sorted:
+        if isinstance(_card, dict):
+            _card["card_label"] = board_presentation.pick_label(
+                _card, _booking_time)
     _gate = release_gates.release_gate(
         {"cards": verdicts_sorted, "slips": slips,
-         "booking_time": datetime.now(timezone.utc).isoformat()},
+         "booking_time": _booking_time},
         cfg=_gate_cfg)
     with open(os.path.join(BASE, "release_gate.json"), "w",
               encoding="utf-8") as _fh:
@@ -4864,7 +4888,7 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
         json.dump(_board_data, f, indent=2)
     out = os.path.join(BASE, "report.html")
     with open(out, "w", encoding="utf-8") as f:
-        f.write(doc)
+        f.write(board_presentation.clean_dashes(doc))
     print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
     if getattr(args, "checklist_closeout", None):
         rc = run_checklist_closeout(

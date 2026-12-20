@@ -1606,7 +1606,11 @@ def _r21_cross_check(code, x, ev_by_id, tag, fail):
         now = datetime.now(timezone.utc).astimezone(WAT)
         if code == "kicked_off" and kickoff > now:
             fail(f"R21 {tag}: no-bet reason is 'kicked_off' but the kickoff ({kw}) is in the future")
-        elif code == "buffer" and abs((kickoff - now).total_seconds()) > 3600:
+        elif code == "buffer" and (kickoff - now).total_seconds() > 3600:
+            # Past kickoff is not stale: buffer was true at
+            # assembly and the fixture still cannot book
+            # (20 Dec 2026 afternoon checklist). Far-future
+            # buffer still fails: it was never in the buffer.
             fail(f"R21 {tag}: no-bet reason is 'buffer' but the kickoff ({kw}) is more than "
                  f"an hour from now")
 

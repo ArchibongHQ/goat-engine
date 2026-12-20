@@ -308,33 +308,46 @@ def convert_dead_to_no_bet(verdicts, now=None,
     gated_original_pick. Past kickoff codes kicked_off; a future
     kickoff inside the buffer codes buffer (validator R21 fails a
     future kicked_off); both carry bucket kicked_off. Returns the
-    converted eventIds. Idempotent: NO_BETs are untouched."""
+    converted eventIds. Idempotent. A buffer NO_BET whose kickoff
+    has since passed relabels kicked_off (20 Dec 2026: buffer
+    stamps from the 11:30 WAT kickoffs failed R21 as stale at
+    the afternoon checklist); other NO_BETs are untouched."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     converted = []
     for verdict in verdicts:
-        if not isinstance(verdict, dict) \
-                or verdict.get("verdict") != "SELECTION":
+        if not isinstance(verdict, dict):
+            continue
+        stale_buffer = (
+            verdict.get("verdict") == "NO_BET"
+            and verdict.get("no_bet_reason_code") == "buffer")
+        if verdict.get("verdict") != "SELECTION" \
+                and not stale_buffer:
             continue
         kickoff = _parse_kickoff(verdict.get("kickoff_wat"))
         if kickoff is None:
             continue
+        if stale_buffer and kickoff > now:
+            continue
         if kickoff > now + timedelta(minutes=buffer_minutes):
             continue
         code = "kicked_off" if kickoff <= now else "buffer"
-        verdict["gated_original_pick"] = {
-            "market": verdict.get("market"),
-            "outcome": verdict.get("outcome"),
-            "odds": verdict.get("odds"),
-            "bookAs": verdict.get("bookAs"),
-        }
+        if not stale_buffer:
+            verdict["gated_original_pick"] = {
+                "market": verdict.get("market"),
+                "outcome": verdict.get("outcome"),
+                "odds": verdict.get("odds"),
+                "bookAs": verdict.get("bookAs"),
+            }
         verdict["verdict"] = "NO_BET"
         for key in _GONE_NULL_FIELDS:
             verdict[key] = None
         verdict["specifier"] = ""
         verdict["no_bet_reason_code"] = code
         verdict["no_bet_bucket"] = "kicked_off"
+        if verdict.get("no_bet_root_cause") == "buffer":
+            verdict["no_bet_root_cause"] = code
         verdict["no_bet_reason"] = (
             "No bet (%s): kickoff %s is %s at revised-board "
             "assembly; fixture retained, selection removed before "
@@ -412,7 +425,11 @@ def build_fresh_snapshot(base_events, payloads, verdicts=None):
     order = []
     for event in base_events or []:
         if isinstance(event, dict) and event.get("eventId"):
-            by_id[event["eventId"]] = copy.deepcopy(event)
+            # No deepcopy: base_events is freshly loaded by the
+            # caller and not reused; copying a full-day inventory
+            # (788MB on 20 Dec 2026) OOM-killed the refresh (rc137)
+            # before verdicts were written.
+            by_id[event["eventId"]] = event
             order.append(event["eventId"])
     verdict_by_id = {v.get("eventId"): v for v in verdicts or []
                      if isinstance(v, dict) and v.get("eventId")}
@@ -589,6 +606,17 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
         verdict["ev_value"] = round(_c_hat * price + _push - 100.0, 1)
         verdict["negative_ev"] = bool(verdict["ev_value"] < 0)
         verdict["ev_basis"] = "c_hat_plus_push"
+        # Printed claims must move with the repriced EV and raw edge.
+        # Leaving the pre-refresh stamps shipped ev_printed_pts and
+        # claimed_raw_edge_pts from the old price (validator R33,
+        # 20 Dec 2026 Getafe v Levante).
+        verdict["ev_printed_pts"] = verdict["ev_value"]
+        _raw = verdict.get("raw_prob")
+        _implied = verdict.get("implied_prob")
+        if isinstance(_raw, (int, float)) and isinstance(
+                _implied, (int, float)):
+            verdict["raw_edge"] = round(float(_raw) - float(_implied), 4)
+            verdict["claimed_raw_edge_pts"] = verdict["raw_edge"]
     # Double Chance is non-partition, so find_market_implied
     # returns None and the branches below used to overwrite the
     # pricing stamp with analysis_implied_kept..., failing
@@ -661,7 +689,7 @@ def _rescue_gone(verdict, payload, retrieved_at=None, source=None,
     payload; True when assigned. Board-gate import is lazy and
     defensive: a missing sibling falls back to mark_gone."""
     try:
-        from board_gate import assign_replacement
+        from board_gate import assign_replacement, reconcile_reasons
     except Exception:
         return False
 
@@ -682,6 +710,50 @@ def _rescue_gone(verdict, payload, retrieved_at=None, source=None,
         assigned = bool(assign_replacement(
             verdict, price_fn=price_fn, market_gone=True))
         if assigned:
+            # A rescued DC leg is priced from this payload's actual
+            # triple, like _apply_payload; without it the final
+            # sweep suppresses the edge and R30 FAILs the ineligible
+            # selection (20 Dec 2026: Arnedo, Teungueth).
+            _fam = str(verdict.get("market_family") or "").strip().lower()
+            if _fam == "double_chance" or (
+                    not _fam and "double chance"
+                    in str(verdict.get("market") or "").lower()):
+                _keys = {"home or draw": "1X", "1x": "1X",
+                         "home or away": "12", "12": "12",
+                         "draw or away": "X2", "x2": "X2"}
+                _ba = {"market_id": verdict.get("market_id"),
+                       "specifier": verdict.get("specifier") or "",
+                       "selection_desc": verdict.get("outcome"),
+                       "market_name": verdict.get("market")}
+                _market = _find_market(payload, _ba) or {}
+                _triple = {}
+                for _o in _market.get("outcomes") or []:
+                    if not isinstance(_o, dict):
+                        continue
+                    _k = _keys.get(
+                        str(_o.get("desc") or "").strip().lower())
+                    try:
+                        _odds = float(_o["odds"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if _k and _odds > 1:
+                        _triple[_k] = _odds
+                try:
+                    import goat_pricing
+                    verdict.update(
+                        goat_pricing.repair_verdict_pricing(
+                            verdict,
+                            dc_odds=_triple
+                            if len(_triple) == 3 else None))
+                    verdict.pop("devig_stale_cleared", None)
+                except Exception:
+                    pass
+            # Reason text must name the shipped replacement, not
+            # the gone pick (R27 structural FAIL, 20 Dec 2026).
+            try:
+                reconcile_reasons(verdict)
+            except Exception:
+                pass
             # The replacement was priced from this fresh payload:
             # stamp its odds check with this snapshot, never the
             # gone market's old checked_at (R32 span, 15 Dec).
@@ -1335,6 +1407,65 @@ def build_parser():
     return parser
 
 
+def _repair_dc_selections(verdicts):
+    """Final R33 sweep: every shipped DC pick is priced from its
+    actual triple margin-removed, or its edge claim is suppressed.
+
+    Covers DC legs assigned by rescue/regate after their snapshot
+    fetch. A stored triple is used only when its entry for the
+    shipped outcome still equals the shipped odds; a stale triple
+    suppresses the claim instead of pricing from old odds.
+    Returns (priced, suppressed) counts."""
+    priced = suppressed = 0
+    try:
+        import goat_pricing
+    except Exception:
+        goat_pricing = None
+    keys = {"home or draw": "1X", "1x": "1X", "1 or x": "1X",
+            "home or away": "12", "12": "12", "1 or 2": "12",
+            "draw or away": "X2", "x2": "X2", "x or 2": "X2"}
+    for v in verdicts:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        fam = str(v.get("market_family") or "").strip().lower()
+        if not (fam == "double_chance" or (
+                not fam and "double chance"
+                in str(v.get("market") or "").lower())):
+            continue
+        triple = v.get("dc_odds")
+        key = keys.get(str(v.get("outcome") or "").strip().lower())
+        odds = v.get("odds")
+        usable = (isinstance(triple, dict) and key
+                  and isinstance(odds, (int, float))
+                  and isinstance(triple.get(key), (int, float))
+                  and abs(float(triple[key]) - float(odds)) < 0.005
+                  and all(isinstance(triple.get(k), (int, float))
+                          and triple[k] > 1
+                          for k in ("1X", "12", "X2")))
+        if goat_pricing is not None:
+            v.update(goat_pricing.repair_verdict_pricing(
+                v, dc_odds=triple if usable else None))
+        else:
+            v["edge_suppressed"] = True
+            v["edge_suppressed_reason"] = "dc_refresh_unpriced"
+            for f in ("raw_edge", "value_edge", "edge_live_pts",
+                      "claimed_raw_edge_pts", "ev_value",
+                      "ev_printed_pts"):
+                v[f] = None
+            v["slip_eligible"] = False
+        if v.get("edge_suppressed"):
+            suppressed += 1
+        else:
+            priced += 1
+            # Pricing a previously suppressed leg restores the
+            # eligibility suppression took away (R30 C-plus).
+            if str(v.get("slip_ineligible_reason") or "").startswith(
+                    "edge suppressed"):
+                v["slip_eligible"] = True
+                v["slip_ineligible_reason"] = None
+    return priced, suppressed
+
+
 def main(argv=None, fetch_fn=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1469,6 +1600,12 @@ def main(argv=None, fetch_fn=None):
             if stats["pending_needs"] >= _before and \
                     not (_extra["ok"] or _extra["gone"]):
                 break
+    if not args.dry_run:
+        _dc_priced, _dc_suppressed = _repair_dc_selections(verdicts)
+        stats["dc_priced"] = _dc_priced
+        stats["dc_edge_suppressed"] = _dc_suppressed
+        print("dc repair sweep: priced=%d edge_suppressed=%d"
+              % (_dc_priced, _dc_suppressed), flush=True)
     stats.update(batch_stats)
     stats["dead_converted"] = len(dead_converted)
     stats["snapshot_fixtures"] = len(snapshot_payloads)

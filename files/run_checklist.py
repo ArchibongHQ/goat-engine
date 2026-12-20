@@ -116,6 +116,7 @@ from datetime import datetime, timezone, date, timedelta
 # ORACLE import item 2: the run manifest (machine-readable contract of
 # the run, written beside checklist.json). Same dir; stdlib only.
 from run_manifest import build_manifest, write_manifest_atomic, CostCapExceededError
+import board_presentation  # dash guard for the checklist fragment
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -652,6 +653,47 @@ def final_gate(out_items, final, closeout=False,
     return False, nonblocking_fails
 
 
+def proven_empty_inventory(run, vs):
+    """{eventId: proof} for board fixtures whose empty market
+    inventory was fetched and proven empty, not merely missing.
+
+    20 Dec 2026 sr:match:73258938: the listing claimed 14
+    markets, the detail payload returned markets [], and the
+    inventory widening refetch returned none again. Rule 21
+    allows that fixture a no-markets no-bet, so acq-count
+    FAILing it as a missing inventory withheld the board for
+    a proven fact. Proof is either the widening refetch record
+    (refetched_no_new_markets, detail_after 0) in
+    inventory_coverage.json, or a fresh-payload no_markets_proof
+    stamped on a NO_BET verdict. Anything else stays a FAIL.
+    """
+    by_id = {v.get("eventId"): v for v in vs or []
+             if isinstance(v, dict) and v.get("eventId")}
+    proof = {}
+    cov, _err = safe_load(os.path.join(run,
+                                       "inventory_coverage.json"))
+    results = (((cov or {}).get("widening") or {}).get("results")
+               if isinstance(cov, dict) else None) or []
+    for rec in results:
+        if not isinstance(rec, dict):
+            continue
+        eid = rec.get("eventId")
+        if rec.get("outcome") == "refetched_no_new_markets" \
+                and rec.get("detail_after") == 0 \
+                and (by_id.get(eid) or {}).get("verdict") == "NO_BET":
+            proof[eid] = ("inventory widening refetch returned "
+                          "no markets")
+    for eid, v in by_id.items():
+        stamp = v.get("no_markets_proof")
+        if v.get("verdict") == "NO_BET" \
+                and isinstance(stamp, dict) \
+                and stamp.get("checked_at"):
+            proof.setdefault(
+                eid, "fresh payload proof checked %s"
+                % stamp["checked_at"])
+    return proof
+
+
 def scored_share_status(census, board_fixtures=None):
     """(status, evidence) for an-scored-share from the census alone.
 
@@ -1169,6 +1211,7 @@ def drop_reason_allowed(reason):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
+                                    or reason.startswith("release_gate:")
                                     or reason.startswith("bind_error:")):
         return True
     return False
@@ -1789,12 +1832,30 @@ def main():
         # Board fixtures without inventory still FAIL at full strength.
         verdict_ids = {x.get("eventId") for x in vs}
         missing_board = [e for e in missing if e.get("eventId") in verdict_ids]
-        if missing_board:
+        # Proven-empty is not missing: a detail fetch (plus
+        # widening refetch, or a fresh-payload stamp) that
+        # returned zero markets is the rule 21 no-markets case.
+        # It WARNs by name; unproven empty still FAILs below.
+        proven = proven_empty_inventory(run, vs)
+        proven_board = [e for e in missing_board
+                        if e.get("eventId") in proven]
+        unproven_board = [e for e in missing_board
+                          if e.get("eventId") not in proven]
+        if unproven_board:
             set_("acq-count", "FAIL",
-                 f"{len(missing_board)} board events without a market inventory: "
-                 + ", ".join(str(e.get("eventId")) for e in missing_board[:8])
+                 f"{len(unproven_board)} board events without a market inventory: "
+                 + ", ".join(str(e.get("eventId")) for e in unproven_board[:8])
                  + (f"; sweep total {total} != {_ev_name} {len(events)}" if not count_ok else
                     f"; sweep {total or len(events)} = {_ev_name} {len(events)}"))
+        elif proven_board:
+            set_("acq-count", "WARN",
+                 f"{len(proven_board)} board event(s) with proven empty "
+                 f"market inventory (no markets offered, rule 21 "
+                 f"no-bet): "
+                 + ", ".join(
+                     f"{e.get('eventId')} ({proven[e.get('eventId')]})"
+                     for e in proven_board[:8])
+                 + f"; sweep {total or len(events)} = {_ev_name} {len(events)}")
         elif missing:
             set_("acq-count", "WARN",
                  f"{len(missing)} non-board events without a market inventory "
@@ -2840,6 +2901,11 @@ def main():
         booking_names_canon |= {
             v.get("category") for v in booking.get("slips", {}).values()
             if isinstance(v, dict) and v.get("category")}
+        for _bn, _bv in (booking.get("slips", {}) or {}).items():
+            if isinstance(_bv, dict) and _bv.get("category") == "singles_basket":
+                _tail = str(_bn).rsplit(" ", 1)[-1]
+                if _tail.isdigit():
+                    booking_names_canon.add("singles_basket_%s" % _tail)
         for c in codes_list:
             if isinstance(c, dict) and slip_canonical(c.get("category")) not in booking_names_canon:
                 problems.append(f"codes.json has {c.get('category')} with no matching booking slip (orphan code)")
@@ -2995,6 +3061,10 @@ def main():
                                 f"= {requested + _added_n + _cand_n - booked} but "
                                 f"{unmatched_n} unmatched legs recorded")
             _cat = b.get("category") or slip_canonical(name)
+            if _cat == "singles_basket":
+                _tail = str(name).rsplit(" ", 1)[-1]
+                if _tail.isdigit():
+                    _cat = "singles_basket_%s" % _tail
             c = code_by_cat.get(_cat)
             if c and c.get("code") != b.get("code"):
                 problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
@@ -3584,7 +3654,8 @@ def main():
             f"unless a ship-with-fail reason is recorded here. "
             f"Generated {result['generated_at_utc'][:19]}Z.</p>\n"
             f"<table><tr><th>#</th><th>Check</th><th>Status</th><th>Evidence</th></tr>{rows}</table>\n")
-    atomic_write_text(os.path.join(run, "checklist.html"), frag)
+    atomic_write_text(os.path.join(run, "checklist.html"),
+                      board_presentation.clean_dashes(frag))
     print(f"checklist: {n_pass} PASS, {n_fail} FAIL, {n_warn} WARN, {n_na} N/A, {n_pend} PENDING "
           f"(validator exit {val_exit})")
     for x in out_items:

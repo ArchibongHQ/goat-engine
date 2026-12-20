@@ -364,7 +364,7 @@ class TestUseExistingSlips(unittest.TestCase):
         br.main(["--use-existing-slips"])
         report = self._report()
         # The gated leg's summary (builder's format) is in the slip table.
-        self.assertIn("Morocco v Venezuela — Over/Under Over 1.5 @ 1.62 (67%)",
+        self.assertIn("Morocco v Venezuela - Over/Under Over 1.5 @ 1.62 (67%)",
                       report)
         self.assertIn("TEST01", report)
         # The gated file is byte-identical: the build never rewrote it.
@@ -377,7 +377,7 @@ class TestUseExistingSlips(unittest.TestCase):
         before = sha_file(os.path.join(self.dir, "slips.json"))
         br.main([])  # explicit argv: None would parse the test runner's sys.argv
         self.assertNotEqual(before, sha_file(os.path.join(self.dir, "slips.json")))
-        self.assertNotIn("Morocco v Venezuela — Over/Under Over 1.5 @ 1.62 (67%)",
+        self.assertNotIn("Morocco v Venezuela - Over/Under Over 1.5 @ 1.62 (67%)",
                          self._report())
 
     def test_missing_gated_file_fails_closed(self):
