@@ -22,6 +22,12 @@ Selection: a fixture qualifies only if ALL of these hold
   8. Kickoff more than 10 minutes after the booking time (--as-of,
      default now), re-checked at build time.
   9. Not SRL (defense check; SRL never reaches verdicts).
+ 10. Coherence fence (19 Dec 2026): confidence and de-vigged implied
+     must cohere with the booked price. A leg priced 250.00 cannot
+     carry 65.1 percent confidence or 33.0 percent implied; that is
+     a pricing identity failure, never value. Labels alone do not
+     exclude: every qualifying leg today carries quarantine labels,
+     so the fence judges the numbers, not the label.
 
 One pick per fixture (the board's selection). Legs rank by calibrated
 edge desc, then confidence desc, then combined score desc (flag OFF);
@@ -226,6 +232,20 @@ def select_legs(verdicts, cfg, as_of):
             excluded["under_direction"] = \
                 excluded.get("under_direction", 0) + 1
             continue
+        odds = v.get("odds")
+        try:
+            odds = float(odds)
+        except (TypeError, ValueError):
+            odds = None
+        if odds and odds > 1.0:
+            price_implied = 100.0 / odds
+            implied = v.get("implied_prob")
+            if (v.get("confidence") or 0) - price_implied > 25.0 or (
+                    implied is not None
+                    and float(implied) - price_implied > 5.0):
+                excluded["coherence_price_mismatch"] = \
+                    excluded.get("coherence_price_mismatch", 0) + 1
+                continue
         if _is_srl(v):
             excluded["srl"] = excluded.get("srl", 0) + 1
             continue
