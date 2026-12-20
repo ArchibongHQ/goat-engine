@@ -255,13 +255,19 @@ class TestRefillAndMintCaps(unittest.TestCase):
         # legs as the current slip. three_odds/goal_rush shipped
         # 0 legs with Defensible legs recorded as their unmatched,
         # so slip-merge shortfall accounting could not reconcile.
-        pairs = [(leg(f"t{i}", odds=1.25), {"odds": 1.25})
+        # Test-change-reason: the rollover guard (20 Dec 2026)
+        # mints no three_odds code below the [3.00, 4.00) band,
+        # so the old 1.25 cubed fixture (1.95) is now emptied by
+        # the guard before overlap is judged. The overlap claim
+        # needs a slip that is valid on its own: 1.45 cubed is
+        # 3.05, inside the band. The assertions are unchanged.
+        pairs = [(leg(f"t{i}", odds=1.45), {"odds": 1.45})
                  for i in range(3)]
         defensible = pairs + [(leg(f"d{i}", odds=1.25,
                                    family=f"f{i}"), {"odds": 1.25})
                               for i in range(7)]
         kept, drops, rec = booker.gate_mint_pairs(
-            "1.83 odds", "three_odds", pairs, 3, CFG,
+            "3 odds", "three_odds", pairs, 3, CFG,
             {"defensible_10": defensible})
         self.assertEqual([l["eventId"] for l, _s in kept],
                          ["t0", "t1", "t2"])
