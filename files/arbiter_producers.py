@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 
 import arbiter_card
 import oracle_adapter
+import oracle_bucket_stats
 
 SCHEMA = "arbiter-producers-v1"
 GOAT_VERSION = "goat-verdict-producer-v1"
@@ -357,10 +358,27 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
             + list(verdict.get("evidence_ids") or [])
         if isinstance(event.get("evidence"), list):
             supplied.extend(event["evidence"][:40])
+        # Oracle native statistics acquisition, joining work only:
+        # translate the statistics GOAT already acquired for this
+        # fixture into the native blocks Oracle as imported reads,
+        # so both engines read one frozen bucket from one
+        # acquisition. Missing blocks are named, never invented.
+        oracle_stats, oracle_missing, oracle_sources = \
+            oracle_bucket_stats.derive_oracle_stats(event)
+        oracle_xg, xg_missing = \
+            oracle_bucket_stats.derive_oracle_xg(event)
+        oracle_missing = list(oracle_missing) + list(xg_missing)
+        if not isinstance(event.get("oracle_fd_row"), dict):
+            oracle_missing.append(
+                "Oracle football-data row is missing because the "
+                "frozen bucket holds no football-data features row "
+                "for this fixture, so Oracle reads its native "
+                "statistics without that blend.")
         evidence = _evidence_records(
             event_id,
             [("identity", [event_id, home, away, str(kickoff)]),
              ("markets", markets), ("stats", stats),
+             ("oracle_stats", oracle_stats),
              ("verdict", verdict)],
             supplied)
         oracle_native = event.get("oracle_event")
@@ -374,12 +392,11 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
                                   or event.get("competition") or ""),
                     "kickoff_utc": event.get("kickoff_utc") or kickoff,
                     "odds": {"allMarkets": odds_block["allMarkets"]},
-                    "stats": event.get("oracle_stats")
-                    or event.get("stats") or {},
+                    "stats": oracle_stats,
                     "statscoverage": event.get("statscoverage") or {},
                 }
-                if isinstance(event.get("xg"), dict):
-                    oracle_native["xg"] = event["xg"]
+                if oracle_xg:
+                    oracle_native["xg"] = oracle_xg
             else:
                 oracle_native = None
         fixtures.append({
@@ -390,12 +407,14 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
             "raw_markets": markets, "invalid_markets": invalid,
             "oracle_native_event": _strip_secrets(oracle_native)
             if oracle_native else None,
-            "oracle_stats": _strip_secrets(event.get("oracle_stats"))
-            if isinstance(event.get("oracle_stats"), dict) else None,
+            "oracle_stats": _strip_secrets(oracle_stats)
+            if oracle_stats else None,
+            "oracle_stats_sources": oracle_sources,
+            "oracle_missing_features": oracle_missing,
             "oracle_fd_row": _strip_secrets(event.get("oracle_fd_row"))
             if isinstance(event.get("oracle_fd_row"), dict) else None,
-            "oracle_xg": _strip_secrets(event.get("xg"))
-            if isinstance(event.get("xg"), dict) else None,
+            "oracle_xg": _strip_secrets(oracle_xg)
+            if oracle_xg else None,
             "stats": stats, "statscoverage": statscoverage,
             "verdict": verdict,
             "evidence": evidence,
