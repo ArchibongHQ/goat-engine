@@ -313,8 +313,19 @@ class TestRationaleRegeneration(unittest.TestCase):
         leg = slip_builder._tier1_synthetic_leg(v, r)
         self.assertIn("Over 1.5", leg["rationale"])
         self.assertNotIn("verdict rationale", leg["rationale"])
-        self.assertEqual(leg["gate_labels"], ["story_unaligned"])
+        # Test-change-reason: claimed raw edge is p_model 78
+        # minus p_market 66 = +12.0, past the 10 point quarantine
+        # line. The old exact label list judged the c_hat value
+        # edge instead and let the claim escape its label.
+        self.assertEqual(leg["claimed_raw_edge_pts"], 12.0)
+        self.assertEqual(leg["gate_labels"],
+                         ["raw_edge_quarantine", "story_unaligned"])
         self.assertNotIn("data_thin", leg["gate_labels"])
+        # Haircut judges the same claimed edge: 2.0 excess points
+        # over the totals family haircut.
+        self.assertAlmostEqual(
+            slip_builder.haircut_pts(leg)
+            - slip_builder.family_haircut_pts(leg), 2.0)
 
 
 class TestLevelClassifier(unittest.TestCase):

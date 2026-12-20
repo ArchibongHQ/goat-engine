@@ -336,6 +336,57 @@ def _audit_stale(v):
     return False
 
 
+_SYNTHETIC_SOURCES = ("tier1_calibrated_pool", "totals_best_line")
+
+
+def _is_synthetic_leg(leg):
+    """True for a Tier 1/family synthetic leg, never a card pick.
+
+    Such a leg books a line the verdict did not select, so it
+    reconciles internally against its own exact-leg audit.
+    Reconciling it against the fixture card judges the wrong
+    market, probability and audit."""
+    if not isinstance(leg, dict):
+        return False
+    if leg.get("evaluated_not_selected") is True:
+        return True
+    sourced = str(leg.get("sourced_from") or "")
+    return sourced in _SYNTHETIC_SOURCES or \
+        sourced.startswith("family_best_line")
+
+
+def synthetic_leg_reconciliation(leg):
+    """Mismatch reasons for one synthetic leg, judged internally.
+
+    Fail closed: a missing exact-leg audit, an audit stamped on
+    a different market/specifier/outcome/odds, a missing odds
+    age, a missing synthetic marker or a missing confidence
+    basis each withhold the board. Nothing is borrowed from
+    the fixture verdict, whose audit judged a different leg."""
+    out = []
+    if leg.get("evaluated_not_selected") is not True:
+        out.append("synthetic_leg_marker_missing")
+    gv = leg.get("goal_verifier") or {}
+    audit = gv.get("evidence_audit") or {} \
+        if isinstance(gv, dict) else {}
+    if not audit:
+        out.append("synthetic_leg_audit_missing")
+    else:
+        stamp = (str(audit.get("audited_market") or "").strip(),
+                 str(audit.get("audited_specifier") or "").strip(),
+                 str(audit.get("audited_outcome") or "").strip())
+        audited_odds = _num(audit.get("audited_odds"))
+        if stamp != leg_identity(leg)[1:] or \
+                audited_odds is None or \
+                audited_odds != _num(leg.get("odds")):
+            out.append("synthetic_leg_audit_mismatch")
+    if _num(leg.get("odds_age_hours")) is None:
+        out.append("synthetic_leg_odds_age_missing")
+    if not str(leg.get("confidence_basis") or "").strip():
+        out.append("synthetic_leg_confidence_basis_missing")
+    return out
+
+
 _KNOWN_OK_VERDICTS = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
 
 
@@ -383,6 +434,14 @@ def quarantine_check(v, cfg=None):
         edge_pts = p * 100.0 - 100.0 / odds
         ev = p * odds - 1.0
         if edge_pts > t["quarantine_max_raw_edge_points"]:
+            reasons.append("implausible_edge")
+        # Judge the claim that was made too: a Tier 1 synthetic
+        # leg prints a c_hat edge here, while its claimed raw
+        # edge is p_model minus p_market.
+        claimed = _num(v.get("claimed_raw_edge_pts"))
+        if claimed is not None and \
+                claimed > t["quarantine_max_raw_edge_points"] and \
+                "implausible_edge" not in reasons:
             reasons.append("implausible_edge")
         if ev > t["quarantine_max_headline_ev_fraction"]:
             reasons.append("implausible_ev")
@@ -485,7 +544,11 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
     cfg = _cfg(cfg)
     t = cfg["thresholds"]
     out = []
-    source = leg if _audit_labels(leg) else (verdict or leg)
+    synthetic = _is_synthetic_leg(leg)
+    if synthetic:
+        out.extend(synthetic_leg_reconciliation(leg))
+    source = leg if synthetic or _audit_labels(leg) \
+        else (verdict or leg)
     disp = audit_disposition(source, cfg)
     if disp["status"] != "ok":
         out.extend(disp["reasons"])
@@ -495,7 +558,7 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
             (t["never_gg_no"] and _is_gg_no(leg)):
         out.append("under_or_gg_no")
     age = _num(leg.get("odds_age_hours"))
-    if age is None and verdict is not None:
+    if age is None and verdict is not None and not synthetic:
         age = _num(verdict.get("odds_age_hours"))
     repriced = leg.get("repriced_at_booking") or leg.get("repriced")
     if age is None and not repriced:
@@ -608,9 +671,18 @@ def release_gate(board, cfg=None):
                 "%s has %d legs, maximum is %d"
                 % (category, len(legs), t["max_legs_per_slip"]))
         for leg in legs:
-            card = by_identity.get(leg_identity(leg))
+            synthetic = _is_synthetic_leg(leg)
+            card = None if synthetic else \
+                by_identity.get(leg_identity(leg))
             label = "%s %s" % (category, leg_identity(leg)[3])
-            if card is None:
+            if synthetic:
+                # Internal exact-leg reconciliation, fail closed:
+                # missing or mismatched audit withholds, and the
+                # fixture card never substitutes for this leg.
+                for reason in synthetic_leg_reconciliation(leg):
+                    checks["reconciliation"].append(
+                        label + ": " + reason)
+            elif card is None:
                 checks["reconciliation"].append(
                     label + ": no matching card")
             else:
@@ -630,7 +702,7 @@ def release_gate(board, cfg=None):
                 checks["cutoff"].append(
                     label + ": kickoff inside bookable buffer")
             age = _num(leg.get("odds_age_hours"))
-            if age is None and card is not None:
+            if age is None and card is not None and not synthetic:
                 age = _num(card.get("odds_age_hours"))
             repriced = leg.get("repriced_at_booking") or \
                 leg.get("repriced")
@@ -643,7 +715,8 @@ def release_gate(board, cfg=None):
                 checks["freshness"].append(
                     label + ": odds over 4 hours old, no reprice")
             disp = audit_disposition(
-                leg if _audit_labels(leg) else (card or leg), cfg)
+                leg if synthetic or _audit_labels(leg)
+                else (card or leg), cfg)
             if disp["status"] != "ok":
                 checks["audit_completeness"].append(
                     label + ": " + ", ".join(disp["reasons"]))

@@ -771,8 +771,9 @@ def coherence_violations(v):
     claimed = claimed_raw_edge(v)
     if claimed is not None and claimed > RAW_EDGE_QUARANTINE_PTS:
         out.append("raw_edge_quarantine")
-    raw_edge = _num(v.get("raw_edge"))
-    if raw_edge is not None and raw_edge <= 0:
+    # Judge the claim that was made: on a Tier 1 synthetic leg
+    # raw_edge is the c_hat value edge, not the raw claim.
+    if claimed is not None and claimed <= 0:
         out.append("raw_edge_nonpositive")
     ev = _num(v.get("ev_value"))
     if ev is not None and ev < 0:
@@ -1150,8 +1151,8 @@ def leg_labels(leg, aligned=None):
         conf = _num(leg.get("confidence"))
     if conf is None or conf < 40.0:
         out.append("below_confidence_floor")
-    raw_edge = _num(leg.get("raw_edge"))
-    if raw_edge is not None and raw_edge <= 0:
+    # Judge the claim that was made (see coherence_violations).
+    if claimed is not None and claimed <= 0:
         out.append("raw_edge_nonpositive")
     # Ranking EV always recomputes from c_hat; a stale raw-basis
     # ev_value carried on the leg must not price or rank it.

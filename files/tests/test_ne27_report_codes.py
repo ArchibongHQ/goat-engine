@@ -41,6 +41,7 @@ sys.path.insert(0, STAGE)
 # file imports lives in STAGE or beside it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import release_gates  # noqa: E402
 import slip_builder  # noqa: E402
 import regenerate_board as rb  # noqa: E402
 from test_slip_structure import make_verdict  # noqa: E402
@@ -280,6 +281,89 @@ def _table_html(rows):  # F-333: honesty section required
             "coverage</h2>"
             "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
             "<th>Est. hit rate</th><th>Code</th></tr>" + body + "</table>")
+
+
+class SyntheticLegReconciliationCase(unittest.TestCase):
+    """NE27 code defect: synthetic Tier 1/family legs lost their
+    exact-leg audit in projection, so the release gate judged
+    them against the fixture card. The audit fields now ride
+    through both projections and the gate reconciles synthetic
+    legs internally, fail closed."""
+
+    def _tier1_leg(self):
+        v = board_verdicts()[0]
+        r = {"eventId": v["eventId"], "home": v["home"],
+             "away": v["away"], "league": v["league"],
+             "ft_over15_odds": 1.50, "p_model_pct": 82.0,
+             "p_market_pct": 78.0, "c_hat": 77.2}
+        return v, slip_builder._tier1_synthetic_leg(v, r)
+
+    def test_projections_carry_exact_leg_audit_fields(self):
+        _v, leg = self._tier1_leg()
+        for proj in (slip_builder.leg_object(leg),
+                     br._leg_object(leg)):
+            self.assertEqual(proj["goal_verifier"],
+                             leg["goal_verifier"])
+            self.assertEqual(proj["odds_age_hours"], 1.0)
+            self.assertIs(proj["evaluated_not_selected"], True)
+            self.assertEqual(proj["confidence_basis"],
+                             "calibrated_p_over15")
+            self.assertEqual(proj["claimed_raw_edge_pts"], 4.0)
+            self.assertEqual(
+                release_gates.synthetic_leg_reconciliation(proj),
+                [])
+
+    def test_family_leg_projection_reconciles_internally(self):
+        v = board_verdicts()[0]
+        line = {"market": "Corners - Over/Under",
+                "outcome": "Over 9.5", "specifier": "total=9.5",
+                "market_id": "99", "odds": 1.47, "raw_prob": 70.0,
+                "confidence": 65.0, "value_edge": 2.0,
+                "raw_edge": 2.0, "implied_prob": 68.0,
+                "odds_age_hours": 0.5,
+                "goal_verifier": {"evidence_audit": {
+                    "verdict": "SUPPORTED",
+                    "audited_market": "Corners - Over/Under",
+                    "audited_specifier": "total=9.5",
+                    "audited_outcome": "Over 9.5",
+                    "audited_odds": 1.47}}}
+        leg = slip_builder._family_synthetic_leg(v, "corners", line)
+        for proj in (slip_builder.leg_object(leg),
+                     br._leg_object(leg)):
+            self.assertEqual(proj["odds_age_hours"], 0.5)
+            self.assertIs(proj["evaluated_not_selected"], True)
+            self.assertTrue(proj["confidence_basis"])
+            self.assertEqual(
+                release_gates.synthetic_leg_reconciliation(proj),
+                [])
+
+    def test_missing_or_mismatched_audit_withholds(self):
+        v, leg = self._tier1_leg()
+        proj = br._leg_object(leg)
+        for broken, reason in (
+                (dict(proj, goal_verifier=None),
+                 "synthetic_leg_audit_missing"),
+                (dict(proj, odds_age_hours=None),
+                 "synthetic_leg_odds_age_missing"),
+                (dict(proj, confidence_basis=None),
+                 "synthetic_leg_confidence_basis_missing")):
+            self.assertIn(
+                reason,
+                release_gates.synthetic_leg_reconciliation(broken))
+            gate = release_gates.release_gate(
+                {"cards": [v],
+                 "slips": [{"category": "steady_5",
+                            "legs": [broken]}],
+                 "booking_time": "2027-12-02T10:00:00+00:00"})
+            self.assertTrue(gate["withheld"], gate["checks"])
+            self.assertFalse(
+                gate["checks"]["reconciliation"]["passed"])
+        mismatched = json.loads(json.dumps(proj))
+        mismatched["goal_verifier"]["evidence_audit"][
+            "audited_odds"] = 1.60
+        self.assertIn(
+            "synthetic_leg_audit_mismatch",
+            release_gates.synthetic_leg_reconciliation(mismatched))
 
 
 class PlaceRegenCodesCase(unittest.TestCase):
