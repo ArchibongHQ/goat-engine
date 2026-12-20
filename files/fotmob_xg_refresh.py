@@ -49,6 +49,16 @@ refresh that fetched teams but landed no rows. Success means data
 landed, never merely that the job ran (Batch F2).
 
 Free tier only. No purchase, no subscription, ever.
+
+403 route (20 Dec 2026 probe: FotMob api/data/matches answered 403
+with a code-only body from this egress): a 403 is a blocked surface,
+not empty data. No bypass, no fingerprint route, no retry storm.
+The refresh stops at the first 403 chunk, records status
+unavailable with "Not publicly available", and the board proceeds
+on football-data HxG/AxG plus APWin shadow. Kill switch:
+GOAT_FOTMOB_XG=off disables the refresh entirely with the same
+honest unavailable record. Re-enable only when a single paced
+probe answers 200 again.
 """
 
 import argparse
@@ -365,6 +375,15 @@ def _has_401(*values):
     return any("401" in str(v) for v in values if v is not None)
 
 
+def _has_403(*values):
+    return any("403" in str(v) for v in values if v is not None)
+
+
+def _kill_switch_on():
+    return os.environ.get("GOAT_FOTMOB_XG", "").strip().lower() in (
+        "off", "0", "disabled", "kill")
+
+
 def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         cache_dir=None, n=5, budget=DEFAULT_BUDGET,
         max_teams=DEFAULT_MAX_TEAMS, discover=True, cli_path=None,
@@ -399,6 +418,21 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
             pass
         print("FOTMOB_XG_REFRESH FAILED: %s" % reason)
         return 1, heartbeat
+
+    if _kill_switch_on():
+        heartbeat["status"] = "unavailable"
+        heartbeat["failure"] = (
+            "FotMob xG kill switch on (GOAT_FOTMOB_XG=off): "
+            "Not publicly available; board proceeds on "
+            "football-data HxG/AxG and APWin shadow")
+        heartbeat["rows_added"] = 0
+        try:
+            with open(heartbeat_path, "w") as f:
+                json.dump(heartbeat, f, indent=1)
+        except OSError:
+            pass
+        print("FOTMOB_XG_REFRESH UNAVAILABLE: %s" % heartbeat["failure"])
+        return 2, heartbeat
 
     # The refresh depends on the prep: no manifest / stale manifest /
     # refused prep means there is no rows file to append to.
@@ -533,6 +567,11 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         if _has_401(err, output.get("stopped_early"),
                     output.get("error"), output.get("status")):
             chunk_errors.append(f"chunk {ci}: FotMob 401 (unauthorised)")
+        if _has_403(err, output.get("stopped_early"),
+                    output.get("error"), output.get("status")):
+            chunk_errors.append(
+                f"chunk {ci}: FotMob 403 (blocked surface, "
+                "Not publicly available; no bypass, stopping)")
         all_rows.extend(output.get("rows", []))
         all_dropped.extend(output.get("dropped", []))
         all_merged.extend(output.get("merged", []))
@@ -544,6 +583,11 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         except OSError:
             pass
 
+    # 403 discipline: one blocked chunk ends the refresh. Further
+    # chunks would only repeat the block at pace; backoff is the
+    # next scheduled run after a single paced 200 probe, never a
+    # same-run retry loop.
+    _blocked_403 = _has_403(chunk_errors)
     heartbeat.update({
         "credit_before": credit_before,
         "credit_after": credit_after,
@@ -553,6 +597,17 @@ def run(run_dir, run_date, fixtures_path=None, team_urls_path=None,
         "chunk_errors": chunk_errors,
     })
 
+    if _blocked_403 and not all_rows:
+        heartbeat["status"] = "unavailable"
+        heartbeat["failure"] = (
+            "FotMob 403 blocked surface: Not publicly available; "
+            "no bypass attempted; board proceeds on football-data "
+            "HxG/AxG and APWin shadow")
+        heartbeat["rows_added"] = 0
+        with open(heartbeat_path, "w") as f:
+            json.dump(heartbeat, f, indent=1)
+        print("FOTMOB_XG_REFRESH UNAVAILABLE: %s" % heartbeat["failure"])
+        return 2, heartbeat
     if not all_rows and refused_chunks == len(chunks):
         # Refused: leave the prep's rows file and manifest untouched.
         heartbeat["status"] = "refused"

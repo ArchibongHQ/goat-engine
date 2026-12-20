@@ -1175,6 +1175,54 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         feats["xg_w_used"] = 0.0
         feats["xg_pair_complete"] = False
     feats["xg_source"] = "fotmob" if (_home_cls or _away_cls) else "none"
+    # Football-data HxG/AxG fallback (rule 20: FotMob first, then
+    # football-data where covered). The packet block carried these
+    # season rates for weeks while build_features read xG only from
+    # FotMob, so verdicts stamped xg_kind none on every fixture.
+    # Season rates are already per-game. Blend weight is capped at
+    # 0.5: the goals rates beside them are the same feed's season
+    # rates, so full weight would double-count one source. Missing
+    # xG stays neutral: weight 0, goals rates stand, board unblocked.
+    _fd_xg = None
+    if xg_home is None and xg_away is None:
+        for _src in (fd_row, event.get("football_data") or {}):
+            if isinstance(_src, dict) and isinstance(
+                    _src.get("xg"), dict):
+                _fd_xg = _src["xg"]
+                break
+    if _fd_xg:
+        _fh = _num(_fd_xg.get("home_season_xg_for"))
+        _fhc = _num(_fd_xg.get("home_season_xg_against"))
+        _fa = _num(_fd_xg.get("away_season_xg_for"))
+        _fac = _num(_fd_xg.get("away_season_xg_against"))
+        if _fh is not None or _fa is not None:
+            _cls = xg_provenance.classify_xg(
+                source=_fd_xg.get("xg_src") or "football-data",
+                kind=_fd_xg.get("xg_kind") or "real")
+            _w = min(_cls["weight"], 0.5)
+            if _fh is not None:
+                feats["xg_home_pg"] = _fh
+                feats["xg_home_conc_pg"] = _fhc
+                feats["xg_w_home"] = _w
+                feats["xg_home_kind"] = _cls["kind"]
+                played_h = played_h or _num(
+                    (fd_row.get("home") or {}).get("venue_n")) or 8
+            if _fa is not None:
+                feats["xg_away_pg"] = _fa
+                feats["xg_away_conc_pg"] = _fac
+                feats["xg_w_away"] = _w
+                feats["xg_away_kind"] = _cls["kind"]
+                played_a = played_a or _num(
+                    (fd_row.get("away") or {}).get("venue_n")) or 8
+            feats["xg_kind"] = _cls["kind"]
+            feats["xg_w_used"] = _w
+            feats["xg_pair_complete"] = bool(
+                _fh is not None and _fa is not None)
+            feats["xg_source"] = "football-data"
+            feats["xg_present"] = True
+    feats["xg_src"] = feats["xg_source"]
+    feats["xg_share"] = (1.0 if feats.get("xg_pair_complete") else
+                         0.5 if feats["xg_source"] != "none" else 0.0)
     if xg_home is not None and played_h:
         feats["xg_home_pg"] = xg_home / played_h
         feats["xg_home_conc_pg"] = (xg_home_c or 0.0) / played_h
@@ -5792,6 +5840,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["xg_w_used"] = feats["xg_w_used"]
     verdict["xg_kind"] = feats.get("xg_kind")
     verdict["xg_source"] = feats.get("xg_source")
+    verdict["xg_src"] = feats.get("xg_src") or feats.get("xg_source")
+    verdict["xg_share"] = feats.get("xg_share", 0.0)
     verdict["xg_w_home"] = feats.get("xg_w_home")
     verdict["xg_w_away"] = feats.get("xg_w_away")
     verdict["xg_pair_complete"] = bool(feats.get("xg_pair_complete"))

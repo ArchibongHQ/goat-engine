@@ -119,6 +119,9 @@ COUNTRY_LEAGUE_TO_DIV = {
     ("scotland", "championship"): "SC1",
     ("scotland", "league one"): "SC2",
     ("scotland", "league two"): "SC3",
+    ("scotland", "league 1"): "SC2",
+    ("scotland", "league 2"): "SC3",
+    ("england", "national league"): "EC",
     ("germany", "bundesliga"): "D1",
     ("germany", "2 bundesliga"): "D2",
     ("spain", "la liga"): "SP1",
@@ -850,6 +853,14 @@ def build_mapping(fd_names, sr_names, fd_divisions=None,
 
 
 def country_of_event(ev):
+    # Slim fixtures.json rows carry category_name and no stats block;
+    # enriched events.json rows carry the gismo countrycode. Both are
+    # the same identity field. Without the slim form every fixture
+    # mapped to no division and the HxG/AxG join joined 0 fixtures
+    # (19 and 20 Dec 2026) despite a 398-team cache.
+    for key in ("category_name", "country", "country_name"):
+        if ev.get(key):
+            return ev[key]
     try:
         return ev["stats"]["match_info"][0]["data"]["match"]["teams"]["home"]["countrycode"]["name"]
     except Exception:
@@ -943,8 +954,20 @@ def main():
         os.path.expanduser("~"), "workspace", "daily-runs",
         run_date.isoformat(), "events.json")
     events = []
+    # Never whole-load a huge enriched events.json (775 MB on 19 Dec
+    # 2026; the refresh was killed, exit -9, and joined nothing).
+    # The slim fixtures.json beside it carries every field this
+    # module reads: eventId, home, away, league, category_name.
+    if os.path.exists(events_path) and \
+            os.path.getsize(events_path) > 50 * 1024 * 1024:
+        slim = os.path.join(os.path.dirname(
+            os.path.abspath(events_path)), "fixtures.json")
+        if os.path.exists(slim):
+            events_path = slim
     if os.path.exists(events_path):
         events = json.load(open(events_path))
+        if isinstance(events, dict):
+            events = events.get("fixtures", [])
     sr_names = set()
     sr_divisions = defaultdict(set)
     for ev in events:

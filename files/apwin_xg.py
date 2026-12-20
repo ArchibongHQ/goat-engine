@@ -15,7 +15,7 @@ Charts). Rules enforced here:
 - failure = disclosed unavailable, never blocks the board, never invents.
 APWin ToS for paid-service reliance is a Peter/counsel call (shadow now).
 """
-import argparse, concurrent.futures, datetime, json, math, os, re
+import argparse, concurrent.futures, datetime, html, json, math, os, re
 import subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,7 +40,11 @@ def load_aliases(path=None):
         return {}
 
 def norm(name):
-    s = unicodedata.normalize("NFKD", str(name or ""))
+    s = html.unescape(str(name or ""))
+    for a, b in (("ı", "i"), ("ø", "o"), ("æ", "ae"), ("ß", "ss"),
+                 ("đ", "d"), ("ł", "l"), ("þ", "th")):
+        s = s.replace(a, b).replace(a.upper(), b)
+    s = unicodedata.normalize("NFKD", s)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
@@ -112,7 +116,7 @@ def slug_token_index(slug_index):
             index.setdefault(token, []).append(slug)
     return index
 
-def candidate_slugs(team, slug_index, aliases=None, limit=3, token_index=None):
+def candidate_slugs(team, slug_index, aliases=None, limit=5, token_index=None):
     """Ranked identity candidates: alias/exact/affix first, then slugs
     containing every distinctive team token, then first-token matches.
     Caller MUST league-verify fetched pages before accepting."""
@@ -130,19 +134,34 @@ def candidate_slugs(team, slug_index, aliases=None, limit=3, token_index=None):
     toks = [t for t in exact.split("-") if t not in ("fc", "cf", "sc", "afc") and len(t) > 2]
     if toks:
         token_index = token_index or slug_token_index(slug_index)
+        # Rank by distinctive-token overlap, then fewest extra slug
+        # tokens. First-token order put casa-sport ahead of
+        # casa-pia-ac for Casa Pia Lisbon and royal-antwerp ahead of
+        # any Charleroi slug; overlap ranking fixes both. Identity,
+        # title, league and freshness gates still decide acceptance:
+        # a ranked candidate is a fetch order, never a guess.
+        # Slugs containing every distinctive token first (the old
+        # behaviour that found most hits), then overlap-ranked fill.
         pools = [set(token_index.get(t, [])) for t in toks]
         common = set.intersection(*pools) if pools else set()
-        scored = [(len(set(slug.split("-"))), slug) for slug in common
-                  if identity_ok(team, slug)[0]]
-        for _, slug in sorted(scored):
-            if slug not in out:
+        for slug in sorted(common, key=lambda x: (len(x.split("-")), x)):
+            if slug not in out and identity_ok(team, slug)[0]:
                 out.append(slug)
-        if len(out) < limit:
-            first = [slug for slug in token_index.get(toks[0], [])
-                     if identity_ok(team, slug)[0]]
-            for slug in sorted(first, key=lambda x: (len(x.split("-")), x)):
-                if slug not in out:
-                    out.append(slug)
+        pool = set()
+        for t in toks:
+            if len(t) >= 4:
+                pool |= set(token_index.get(t, []))
+        tok_set = set(toks)
+        def _score(slug):
+            st = set(slug.split("-"))
+            return (-len(tok_set & st), len(st - tok_set),
+                    len(st), slug)
+        for slug in sorted(pool, key=_score):
+            if slug not in out and identity_ok(team, slug)[0] and \
+                    len(tok_set & set(slug.split("-"))) >= 1:
+                out.append(slug)
+            if len(out) >= limit:
+                break
     return out[:limit]
 
 _CUP = re.compile(r"\b(cup|coupe|copa|pokal|trophy|champions league|europa league|conference league|libertadores|sudamericana|caf |afc champions)\b")
@@ -155,14 +174,89 @@ _LEAGUE_ALIASES = [
 def _league_key(x):
     x = re.sub(r"20\d\d(/\d\d)?", "", str(x or ""))
     return norm(x.split(",")[0]).strip()
-def title_ok(team, title):
+_GENERIC = {"fc","cf","sc","sk","fk","afc","ac","as","ss","us","cd",
+            "sd","rc","ca","vv","bk","if","sv","tsv","vfl","vfb",
+            "bsc","gnk","hnk","standings","matches","stats","results",
+            "apwin","and","the","de","du","et","of","women"}
+_DISTINCT_SUFFIX = {"rangers","united","city","rovers","wanderers",
+                    "athletic","albion","hotspur","county","town"}
+def _core_tokens(text):
+    out = set()
+    for t in norm(str(text or "").replace("-", " ")).split():
+        if t in ("ii", "b", "reserve", "reserves"):
+            t = "reserve"
+        if t not in _GENERIC and not t.isdigit() and len(t) > 1:
+            out.add(t)
+    return out
+def title_ok(team, title, slug=None):
+    """Page title must name this team, allowing the short title form.
+
+    APWin titles use short names (Twente, Casa Pia, Albacete) while
+    fixture names carry city or legal suffixes (FC Twente Enschede,
+    Casa Pia Lisbon, Albacete Balompie). Requiring every fixture
+    token in the title rejected 180 teams on 20 Dec 2026. The gate
+    now requires: title core tokens inside team core tokens (or the
+    reverse), slug core tokens likewise when a slug is given, and
+    no distinctive suffix (Rangers, United, City...) missing from
+    both title and slug. Extra title tokens (Cardiff MU, Royal
+    Antwerp for Charleroi) still reject: wrong team is worse than
+    missing.
+    """
     if not title:
         return True
-    tt = set(norm(title).split()); tk = [t for t in norm(team).split() if len(t) > 2 and t not in ("fc","cf","sc","afc","women")]
-    return bool(tk) and all(t in tt for t in tk)
-def league_ok(performance, league):
+    team_core = _core_tokens(team)
+    title_core = _core_tokens(title)
+    if not team_core or not title_core:
+        return False
+    slug_core = _core_tokens(slug) if slug else set()
+    if not (title_core <= team_core or team_core <= title_core):
+        # Title may carry a city or full-name token the fixture
+        # abbreviates (Imortal Albufeira for Imortal DC, Etoile du
+        # Sahel for ES Sahel) when that token is in the slug and a
+        # distinctive token is shared. Wrong-team titles fail the
+        # shared-token or distinct-suffix checks below.
+        extra = title_core - team_core
+        shared = title_core & team_core
+        _weak = {"royal", "real", "club", "united", "city",
+                 "athletic", "sporting", "olympic", "national"}
+        if not (extra and extra <= slug_core
+                and any(len(t) >= 4 and t not in _weak
+                        for t in shared)):
+            return False
+    # Slug may carry legal or city tokens the fixture name omits
+    # (alkmaar-zaanstreek, etoile-sportive-du-sahel): it must share
+    # a distinctive token with the team, while the title gate above
+    # carries the strict identity check.
+    if slug_core and not (slug_core & team_core):
+        return False
+    missing = team_core - title_core - slug_core
+    if missing & _DISTINCT_SUFFIX:
+        return False
+    return bool(title_core & team_core)
+_LEAGUE_CATEGORY_ALIASES = {
+    ("turkiye", "super lig"): {"turkish league"},
+    ("turkey", "super lig"): {"turkish league"},
+    ("nigeria", "premier league"): {"npfl"},
+    ("romania", "superliga"): {"liga 1"},
+    ("greece", "super league"): {"greek super league"},
+    ("switzerland", "super league"): {"swiss super league"},
+    ("spain", "laliga 2"): {"la liga 2"},
+    ("scotland", "premiership"): {"scottish premiership", "premiership"},
+}
+def league_ok(performance, league, category=None):
     if not performance or not league:
         return True  # no page league shown: identity slug already gated
+    perf_key = _league_key(performance)
+    cat = norm(category or "")
+    # Category-aware aliases from miss-log evidence (20 Dec 2026:
+    # Turkish league for Super Lig, NPFL for Nigerian Premier
+    # League, Liga 1 for Romanian Superliga). NPFL under any other
+    # category is a wrong-country page and rejects outright.
+    if perf_key == "npfl" and cat != "nigeria":
+        return False
+    if perf_key in _LEAGUE_CATEGORY_ALIASES.get(
+            (cat, _league_key(league)), set()):
+        return True
     if _CUP.search(norm(league)):
         return True  # cup/continental: performance league is domestic league; title+seniority gate identity
     pk, lk = _league_key(performance), _league_key(league)
@@ -319,7 +413,8 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         for side in ("home", "away"):
             name = f.get(side)
             if name and name not in teams:
-                teams[name] = f.get("league", "")
+                teams[name] = (f.get("league", ""),
+                               f.get("category_name", ""))
     # cache
     cache_path = os.path.join(run_dir, "apwin_xg_cache.json")
     try:
@@ -330,7 +425,7 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
     results, misses, rejects = {}, [], []
     todo = []
     token_index = slug_token_index(slug_index)
-    for name, league in teams.items():
+    for name, (league, category) in teams.items():
         cands = candidate_slugs(name, slug_index, aliases, token_index=token_index)
         if not cands:
             misses.append({"team": name, "league": league, "reason": "no_slug"})
@@ -339,12 +434,15 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
         c = cache.get(slug)
         if c and time.time() - c.get("_fetched_epoch", 0) < ttl:
             row = dict(c)
-            if freshness_ok(row, run_date)[0] and row.get("apwin_xg") is not None:
+            if freshness_ok(row, run_date)[0] and row.get("apwin_xg") is not None \
+                    and title_ok(name, row.get("page_title"), slug=slug) \
+                    and league_ok(row.get("performance"), league,
+                                  category=category):
                 results[name] = row
                 continue
-        todo.append((name, league, cands))
+        todo.append((name, league, category, cands))
     def work(item):
-        name, league, cands = item
+        name, league, category, cands = item
         last_row, last_status, last_slug = None, "fetch_fail", cands[0]
         for slug in cands:
             if time.time() > deadline:
@@ -364,10 +462,10 @@ def run_shadow(fixtures, run_dir, run_date, config=None, slug_index=None,
             if row.get("apwin_xg") is None or row.get("apwin_xga") is None:
                 last_status = "page_no_xg"
                 continue
-            if not title_ok(name, row.get("page_title")):
+            if not title_ok(name, row.get("page_title"), slug=slug):
                 last_status = "identity_title_mismatch"
                 continue
-            if not league_ok(row.get("performance"), league):
+            if not league_ok(row.get("performance"), league, category=category):
                 last_status = "identity_league_mismatch"
                 continue
             ok, why = freshness_ok(row, run_date)
@@ -503,12 +601,24 @@ def stamp_shadow_on_verdicts(verdicts, shadow):
                     v[key] = row[key]
                 else:
                     v.pop(key, None)
+            # Shadow would-be lambda diff vs live lambda, logged per
+            # fixture. Shadow only: selections never read this.
+            for side in ("home", "away"):
+                live = v.get("lambda_" + side)
+                sh = row.get("shadow_lambda_" + side)
+                if _valid_shadow_value(sh) and isinstance(
+                        live, (int, float)):
+                    v["shadow_lambda_diff_" + side] = round(sh - live, 3)
+                else:
+                    v.pop("shadow_lambda_diff_" + side, None)
         else:
             # No both-teams shadow for this fixture: a stale stamp
             # would mint coverage the shadow file does not hold.
             v.pop("apwin_xg", None)
             v.pop("shadow_lambda_home", None)
             v.pop("shadow_lambda_away", None)
+            v.pop("shadow_lambda_diff_home", None)
+            v.pop("shadow_lambda_diff_away", None)
     return {
         "denominator_basis": "unique_event_id",
         "full_fixtures": len(full_ids),
