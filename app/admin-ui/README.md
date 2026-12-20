@@ -24,9 +24,13 @@ restart. Set `ADMIN_CONTROLS_PATH` to a file path and the kill switches,
 feature flags, cost feed, abuse rules, and harm controls are saved to that
 file on every change and loaded again at boot. A corrupt controls file is
 named in health and blocks control changes, so an engaged kill switch is
-never silently reset by a bad file. Without either path, that part stays
-in memory, as before. The localhost supervisor sets both paths inside the
-admin state folder.
+never silently reset by a bad file. Set `ADMIN_RECORDS_PATH` to a file
+path and the self-exclusions, announcements, and milestones are saved to
+that file on every change and loaded again at boot. A corrupt records
+file is named in health and blocks record changes, so an active
+self-exclusion is never silently dropped by a bad file. Without a path,
+that part stays in memory, as before. The localhost supervisor sets all
+three paths inside the admin state folder.
 
 ## Run
 
