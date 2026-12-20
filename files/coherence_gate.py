@@ -53,7 +53,15 @@ validator R27 via board_gate.selection_violations):
    printed as "calibrated_ev" with p_win_dc / p_push fields shown.
    DC has no push (p_push=0, P(win)=raw DC outcome probability);
    DNB push = P(draw) when recorded.
-6. Story-directed: when a story pick is recorded, the shipped market
+6. Claimed edge: quarantine and the ranking haircut judge the
+   claim that was made, not only the number that got printed.
+   A Tier 1 synthetic leg prints confidence, value_edge and
+   raw_edge on the c_hat basis, so it stamps
+   claimed_raw_edge_pts = p_model - p_market before its labels
+   are judged, and the haircut judges the larger of raw_edge
+   and claimed_raw_edge_pts. Printing on the c_hat basis never
+   launders a model claim past the 10 point line.
+7. Story-directed: when a story pick is recorded, the shipped market
    must be story-aligned (same market, family, or side) or carry a
    written override reason; fall-through candidates likewise.
    Odds-implied-only basis (lambda_source odds-implied) never ships.
@@ -771,8 +779,9 @@ def coherence_violations(v):
     claimed = claimed_raw_edge(v)
     if claimed is not None and claimed > RAW_EDGE_QUARANTINE_PTS:
         out.append("raw_edge_quarantine")
-    raw_edge = _num(v.get("raw_edge"))
-    if raw_edge is not None and raw_edge <= 0:
+    # Judge the claim that was made: on a Tier 1 synthetic leg
+    # raw_edge is the c_hat value edge, not the raw claim.
+    if claimed is not None and claimed <= 0:
         out.append("raw_edge_nonpositive")
     ev = _num(v.get("ev_value"))
     if ev is not None and ev < 0:
@@ -1150,8 +1159,8 @@ def leg_labels(leg, aligned=None):
         conf = _num(leg.get("confidence"))
     if conf is None or conf < 40.0:
         out.append("below_confidence_floor")
-    raw_edge = _num(leg.get("raw_edge"))
-    if raw_edge is not None and raw_edge <= 0:
+    # Judge the claim that was made (see coherence_violations).
+    if claimed is not None and claimed <= 0:
         out.append("raw_edge_nonpositive")
     # Ranking EV always recomputes from c_hat; a stale raw-basis
     # ev_value carried on the leg must not price or rank it.

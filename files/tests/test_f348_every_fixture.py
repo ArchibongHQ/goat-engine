@@ -54,10 +54,13 @@ class F348(unittest.TestCase):
      "ft_over15_odds":1.25,"p_model_pct":82.0,"p_market_pct":78.0,
      "c_hat":70.0}
   leg=slip_builder._tier1_synthetic_leg(x,r)
-  # F-351: leg-level labels for the Tier 1 leg itself (Over 1.5 vs
-  # story Handicap Away = unaligned), not inherited verdict labels.
-  # One-probability truth: c_hat 70 at 1.25 is EV -12.5, so
-  # negative_ev is a truthful leg label beside story_unaligned.
-  self.assertEqual(leg["gate_labels"],["negative_value_edge","raw_edge_nonpositive","negative_ev","story_unaligned"])
+  # Test-change-reason: the Tier 1 leg now stamps its claimed
+  # raw edge, p_model 82 minus p_market 78 = +4.0, and coherence
+  # judges that claim. raw_edge_nonpositive was false for this
+  # leg: raw_edge carried the c_hat value edge (-10), not the
+  # raw claim. One-probability truth: c_hat 70 at 1.25 is
+  # EV -12.5, so negative_value_edge and negative_ev stay.
+  self.assertEqual(leg["claimed_raw_edge_pts"],4.0)
+  self.assertEqual(leg["gate_labels"],["negative_value_edge","negative_ev","story_unaligned"])
   self.assertTrue(leg["board_slip_eligible"])
 if __name__=="__main__": unittest.main()

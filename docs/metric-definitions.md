@@ -33,7 +33,15 @@ describing a pick that had since changed (>5 pts stale on 46/68).
 ## Edges and EV
 
 - **value_edge** = c_hat_value_prob − implied_prob (points).
-- **raw_edge** = raw_prob − implied_prob (points).
+- **raw_edge** = raw_prob minus implied_prob (points). One named
+  exception: a Tier 1 synthetic leg prints raw_edge on the c_hat
+  basis, equal to its value_edge, so the printed number agrees with
+  its printed confidence and price.
+- **claimed_raw_edge_pts** = the model claim before any printing
+  basis is applied (points). On a Tier 1 synthetic leg it is
+  p_model minus p_market. Quarantine labels and the ranking haircut
+  judge the larger of raw_edge and claimed_raw_edge_pts, so the
+  c_hat print cannot hide a claim past the 10 point line.
 - **ev_value** = p_win×odds + p_push − 100 (points, unconditional).
   `None` when the payoff split is unknown.
 - **implied_prob** — de-vigged fair probability, percent, on the

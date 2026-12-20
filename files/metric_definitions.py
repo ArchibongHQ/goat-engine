@@ -29,7 +29,18 @@ value probability Calibrated probability on the implied basis:
 value_edge        c_hat_value_prob - implied_prob, points.
 raw_edge          raw_prob - implied_prob, points. raw_prob is the
                   uncalibrated value probability (conditional for
-                  DNB), NOT a hit rate on push markets.
+                  DNB), NOT a hit rate on push markets. One named
+                  exception: a Tier 1 synthetic leg prints raw_edge
+                  on the c_hat basis, equal to its value_edge, so
+                  the printed number agrees with its printed
+                  confidence and price.
+claimed_raw_edge  The model claim before any printing basis is
+                  applied, points. On a Tier 1 synthetic leg this
+                  is claimed_raw_edge_pts = p_model - p_market.
+                  Quarantine labels and the ranking haircut judge
+                  the larger of raw_edge and claimed_raw_edge_pts,
+                  so the c_hat print cannot hide a claim past the
+                  10 point line.
 ev_value          Unconditional EV per unit, points, from c_hat
                   plus the push split (15 Dec 2026 audit):
                   c_hat*odds + p_push - 100 (percents). Unknown
@@ -68,7 +79,13 @@ DEFINITIONS = {
                          "(DNB: calibrated conditional win) %",
     "value_edge": "c_hat_value_prob - implied_prob (pts)",
     "raw_edge": "raw_prob - implied_prob (pts); raw_prob is the "
-                "uncalibrated value probability, not a hit rate",
+                "uncalibrated value probability, not a hit rate; "
+                "Tier 1 synthetic legs print it on the c_hat basis, "
+                "equal to value_edge",
+    "claimed_raw_edge_pts": "model claim before printing basis "
+                "(pts); Tier 1 synthetic: p_model - p_market; "
+                "quarantine and haircut judge max(raw_edge, "
+                "claimed_raw_edge_pts)",
     "ev_value": "c_hat*odds + p_push - 100 (pts, unconditional); "
                 "None when the payoff split is unknown",
     "implied_prob": "de-vigged fair % on the value-probability basis; "

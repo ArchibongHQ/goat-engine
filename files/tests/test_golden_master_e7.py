@@ -31,6 +31,7 @@ What each test proves:
 
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -38,10 +39,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture, requires_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
+# ci_skip lives beside this file. Put HERE on the path first so
+# the import works from any runner (module, discover or direct),
+# not only when the tests dir is already on sys.path.
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from ci_skip import requires_fixture  # noqa: E402
 
 
 def _resolve(name, *candidates):
@@ -53,7 +59,10 @@ def _resolve(name, *candidates):
     for cand in candidates:
         if os.path.exists(cand):
             return cand
-    return candidates[0]
+    # Neither layout present: name the repo layout (last
+    # candidate), so a sparse checkout failure points at
+    # files/golden_master, the path actually excluded.
+    return candidates[-1]
 
 
 CORPUS = _resolve("corpus", os.path.join(STAGING, "corpus"),
@@ -120,8 +129,28 @@ def _lfs_pointer(path):
         return False
 
 
-@requires_path(CORPUS, GOLDEN)
 class TestGoldenMasterCorpus(unittest.TestCase):
+    # Test-change-reason: the corpus and golden_master.py are
+    # tracked in this repo, not VM-only fixtures. The old
+    # requires_path skip turned a sparse checkout (which
+    # excludes files/golden_master) into a silent green with
+    # zero golden proof. Missing corpus now fails fast naming
+    # the cause; the full-checkout run is the proof, and no
+    # hash in this file changes.
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        missing = [path for path, ok in (
+            (CORPUS, os.path.isdir(CORPUS)),
+            (GOLDEN, os.path.isfile(GOLDEN))) if not ok]
+        if missing:
+            raise AssertionError(
+                "golden corpus missing: %s. This is tracked "
+                "repo content, not a VM fixture, so it is not "
+                "skipped. A sparse checkout excluding "
+                "files/golden_master cannot prove the golden "
+                "master; run this module in a full checkout."
+                % ", ".join(missing))
     @requires_fixture("runs_2026_12_01")
     @unittest.skipIf(
         _lfs_pointer(os.path.join(CORPUS, "inputs", "events.json")),
@@ -324,8 +353,14 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         helpers by pointing it at a temp corpus whose frozen validate
         output differs from a fresh run is covered end-to-end above; here
         we assert the diff renderer itself names the file and the line."""
-        sys.path.insert(0, os.path.dirname(GOLDEN))
-        import golden_master as gm
+        # Test-change-reason: load by file path, never by module
+        # name. A sys.path import can resolve a different
+        # golden_master from an ambient directory and prove the
+        # wrong file; the tracked script at GOLDEN is the proof.
+        spec = importlib.util.spec_from_file_location(
+            "golden_master_e7", GOLDEN)
+        gm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gm)
         frozen = b"validate_board: 124 verdicts checked, 2 FAIL, 24 WARN\n  FAIL R25 X\n"
         fresh = (b"validate_board: 124 verdicts checked, 2 FAIL, 24 WARN\n"
                  b"  FAIL R25 X\n  FAIL R17 Y: Under-direction selection\n")

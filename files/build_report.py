@@ -740,6 +740,12 @@ _LEG_FIELDS = (
     # or the booker fence fails every projected leg closed.
     "story_exact_match", "story_aligned_fallthrough",
     "story_pick", "story_disagrees",
+    # NE27 reconciliation (mirror slip_builder.LEG_FIELDS): the
+    # exact-leg audit, odds age, synthetic marker, confidence
+    # basis and claimed edge ride on the leg, or the release
+    # gate reconciles a synthetic leg against the wrong card.
+    "goal_verifier", "odds_age_hours", "evaluated_not_selected",
+    "confidence_basis", "claimed_raw_edge_pts",
 )
 
 

@@ -2987,6 +2987,7 @@ def _family_synthetic_leg(v, fam, line):
                    "selection_desc": line["outcome"]},
         "sourced_from": "family_best_line:%s" % fam,
         "evaluated_not_selected": True,
+        "confidence_basis": "recorded_best_line",
     }
     for _k in ("p_push", "p_win", "p_draw", "raw_prob_unshrunk"):  # F-351: carry unshrunk claim so leg normalise is idempotent (no double halves shrink, R19)
         if line.get(_k) is not None:
@@ -3634,6 +3635,7 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
                    "market_id": line["market_id"]},
         "sourced_from": "totals_best_line",
         "evaluated_not_selected": True,
+        "confidence_basis": "recorded_best_line",
         "h2h_check": "unavailable",
         "story_agree_on_line": True,
     }
@@ -4103,6 +4105,16 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "board_slip_eligible": v.get("slip_eligible"),
     }
     leg["raw_edge"] = leg["value_edge"]
+    # Claimed raw edge is the model claim, p_model minus p_market.
+    # raw_edge/value_edge above stay on the c_hat basis, so without
+    # this stamp coherence, haircut and quarantine judged the
+    # calibrated edge and a >10 point claim escaped its label.
+    leg["claimed_raw_edge_pts"] = (
+        round(p_model - p_market, 1)
+        if isinstance(p_model, (int, float))
+        and not isinstance(p_model, bool)
+        and isinstance(p_market, (int, float))
+        and not isinstance(p_market, bool) else None)
     _leg_truth(leg, v, normalise=False)
     if not leg.get("goal_verifier"):
         # The totals best line may carry its own exact-leg audit
@@ -5525,6 +5537,19 @@ def family_haircut_pts(v):
     return 0.0
 
 
+def _claimed_edge_pts(v):
+    """Raw edge for haircut/quarantine judging, in points.
+
+    The larger of raw_edge and claimed_raw_edge_pts: on a
+    Tier 1 synthetic leg raw_edge is the c_hat value edge,
+    while the claim that was made is p_model minus p_market,
+    and neither number may hide the other past the line."""
+    values = [x for x in (_num(v.get("raw_edge")),
+                          _num(v.get("claimed_raw_edge_pts")))
+              if x is not None]
+    return max(values) if values else None
+
+
 def haircut_copy(v):
     """Copy with family haircut applied to ranking/gate edges.
     Originals preserved under family_haircut; verdict untouched."""
@@ -5533,7 +5558,7 @@ def haircut_copy(v):
     # 10pts is penalised point-for-point (dose-response ROI
     # -31.2% halves / -36.2% non-halves at 15pts+), not hard
     # exclusion, which emptied band slips on replay boards.
-    excess = max(0.0, (_num(v.get("raw_edge")) or 0)
+    excess = max(0.0, (_claimed_edge_pts(v) or 0)
                  - RAW_EDGE_QUARANTINE_PTS)
     h = h + excess
     if not h:
@@ -5558,8 +5583,8 @@ def haircut_copy(v):
 
 
 def haircut_pts(v):
-    """Family haircut + raw-edge-over-10 excess (F-333/F-351)."""
-    excess = max(0.0, (_num(v.get("raw_edge")) or 0)
+    """Family haircut + claimed-edge-over-10 excess (F-333/F-351)."""
+    excess = max(0.0, (_claimed_edge_pts(v) or 0)
                  - RAW_EDGE_QUARANTINE_PTS)
     return family_haircut_pts(v) + excess
 
@@ -7174,6 +7199,13 @@ LEG_FIELDS = (
     # sourced corners lambda ride into slips.json.
     "board_pick", "slip_leg", "alt_reason", "is_alt",
     "speculative", "speculative_labels", "corners_lambda",
+    # NE27 reconciliation: a synthetic Tier 1/family leg is judged
+    # internally on its exact-leg audit, so the audit, odds age,
+    # synthetic marker, confidence basis and claimed edge must
+    # survive projection or the release gate cannot tell a
+    # truthful synthetic leg from a missing-audit defect.
+    "goal_verifier", "odds_age_hours", "evaluated_not_selected",
+    "confidence_basis", "claimed_raw_edge_pts",
 )
 
 

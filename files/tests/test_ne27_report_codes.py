@@ -41,6 +41,7 @@ sys.path.insert(0, STAGE)
 # file imports lives in STAGE or beside it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import release_gates  # noqa: E402
 import slip_builder  # noqa: E402
 import regenerate_board as rb  # noqa: E402
 from test_slip_structure import make_verdict  # noqa: E402
@@ -108,19 +109,22 @@ def board_verdicts():
     final leg. The shared make_verdict defaults (confidence 92 against
     odds 1.50, value_edge 5.0, no audited_* stamp) are quarantined as
     implausible/stale, so every slip shipped empty and main() withheld
-    the board. Restamp each leg coherently (confidence = raw_prob =
-    70, edge and EV derived from the odds, audit stamped on market +
-    specifier + outcome + odds) instead of weakening either gate."""
+    the board. Restamp each card coherently on its own numbers
+    (confidence = raw_prob = 70, edge and EV derived from the odds,
+    audit stamped on market + specifier + outcome + odds). The card
+    probability is not matched to the Tier 1 synthetic leg c_hat:
+    that leg reconciles internally in the release gate, and faking
+    the card to match it would hide the real-board defect."""
     verdicts = []
     for i in range(1, 7):
-        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=73.8,
+        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=70.0,
                                           combined=60.0, edge=5.0,
                                           kickoff="20:45"))
-        conf, odds = 77.2, v["odds"]
-        v.update(confidence=conf, c_hat=conf, raw_prob=73.8,
+        conf, odds = 70.0, v["odds"]
+        v.update(confidence=conf, c_hat=conf, raw_prob=conf,
                  value_edge=round(conf - 100.0 / odds, 2),
                  ev_value=round(conf * odds - 100.0, 2),
-                 implied_prob=66.7, odds_age_hours=1.0,
+                 implied_prob=conf - 8.0, odds_age_hours=1.0,
                  lb_chance=round((v["lb_ev"] + 1.0) / odds, 4),
                  lb_basis="push_included", p_push=0.0,
                  data_tier="Standard", market_family="totals",
@@ -280,6 +284,115 @@ def _table_html(rows):  # F-333: honesty section required
             "coverage</h2>"
             "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
             "<th>Est. hit rate</th><th>Code</th></tr>" + body + "</table>")
+
+
+class SyntheticLegReconciliationCase(unittest.TestCase):
+    """NE27 code defect: synthetic Tier 1/family legs lost their
+    exact-leg audit in projection, so the release gate judged
+    them against the fixture card. The audit fields now ride
+    through both projections and the gate reconciles synthetic
+    legs internally, fail closed."""
+
+    def _tier1_leg(self):
+        v = board_verdicts()[0]
+        r = {"eventId": v["eventId"], "home": v["home"],
+             "away": v["away"], "league": v["league"],
+             "ft_over15_odds": 1.50, "p_model_pct": 82.0,
+             "p_market_pct": 78.0, "c_hat": 77.2}
+        return v, slip_builder._tier1_synthetic_leg(v, r)
+
+    def test_projections_carry_exact_leg_audit_fields(self):
+        _v, leg = self._tier1_leg()
+        for proj in (slip_builder.leg_object(leg),
+                     br._leg_object(leg)):
+            self.assertEqual(proj["goal_verifier"],
+                             leg["goal_verifier"])
+            self.assertEqual(proj["odds_age_hours"], 1.0)
+            self.assertIs(proj["evaluated_not_selected"], True)
+            self.assertEqual(proj["confidence_basis"],
+                             "calibrated_p_over15")
+            self.assertEqual(proj["claimed_raw_edge_pts"], 4.0)
+            self.assertEqual(
+                release_gates.synthetic_leg_reconciliation(proj),
+                [])
+
+    def test_family_leg_projection_reconciles_internally(self):
+        v = board_verdicts()[0]
+        line = {"market": "Corners - Over/Under",
+                "outcome": "Over 9.5", "specifier": "total=9.5",
+                "market_id": "99", "odds": 1.47, "raw_prob": 70.0,
+                "confidence": 65.0, "value_edge": 2.0,
+                "raw_edge": 2.0, "implied_prob": 68.0,
+                "odds_age_hours": 0.5,
+                "goal_verifier": {"evidence_audit": {
+                    "verdict": "SUPPORTED",
+                    "audited_market": "Corners - Over/Under",
+                    "audited_specifier": "total=9.5",
+                    "audited_outcome": "Over 9.5",
+                    "audited_odds": 1.47}}}
+        leg = slip_builder._family_synthetic_leg(v, "corners", line)
+        for proj in (slip_builder.leg_object(leg),
+                     br._leg_object(leg)):
+            self.assertEqual(proj["odds_age_hours"], 0.5)
+            self.assertIs(proj["evaluated_not_selected"], True)
+            self.assertTrue(proj["confidence_basis"])
+            self.assertEqual(
+                release_gates.synthetic_leg_reconciliation(proj),
+                [])
+
+    def test_missing_or_mismatched_audit_withholds(self):
+        v, leg = self._tier1_leg()
+        proj = br._leg_object(leg)
+        for broken, reason in (
+                (dict(proj, goal_verifier=None),
+                 "synthetic_leg_audit_missing"),
+                (dict(proj, odds_age_hours=None),
+                 "synthetic_leg_odds_age_missing"),
+                (dict(proj, confidence_basis=None),
+                 "synthetic_leg_confidence_basis_missing")):
+            self.assertIn(
+                reason,
+                release_gates.synthetic_leg_reconciliation(broken))
+            gate = release_gates.release_gate(
+                {"cards": [v],
+                 "slips": [{"category": "steady_5",
+                            "legs": [broken]}],
+                 "booking_time": "2027-12-02T10:00:00+00:00"})
+            self.assertTrue(gate["withheld"], gate["checks"])
+            self.assertFalse(
+                gate["checks"]["reconciliation"]["passed"])
+        mismatched = json.loads(json.dumps(proj))
+        mismatched["goal_verifier"]["evidence_audit"][
+            "audited_odds"] = 1.60
+        self.assertIn(
+            "synthetic_leg_audit_mismatch",
+            release_gates.synthetic_leg_reconciliation(mismatched))
+
+    def test_different_identity_card_passes_only_with_audit(self):
+        # Test-change-reason: the regression the probability-match
+        # fixture hid. The card selected a different market, so
+        # card reconciliation can never judge this synthetic leg.
+        # It passes on its own exact-leg audit and coherent
+        # numbers, and withholds without that audit.
+        v, leg = self._tier1_leg()
+        card = json.loads(json.dumps(v))
+        card.update(market="Handicap", specifier="hcp=1.0",
+                    outcome="Away (+1.0)")
+        card["goal_verifier"]["evidence_audit"].update(
+            audited_market="Handicap", audited_specifier="hcp=1.0",
+            audited_outcome="Away (+1.0)")
+        proj = dict(br._leg_object(leg), lb_ev=0.05)
+        board = {"cards": [card],
+                 "slips": [{"category": "steady_5",
+                            "legs": [proj]}],
+                 "booking_time": "2027-12-02T10:00:00+00:00"}
+        gate = release_gates.release_gate(board)
+        self.assertTrue(gate["passed"], gate["checks"])
+        board["slips"][0]["legs"] = [dict(proj, goal_verifier=None)]
+        gate = release_gates.release_gate(board)
+        self.assertTrue(gate["withheld"], gate["checks"])
+        self.assertFalse(
+            gate["checks"]["reconciliation"]["passed"])
 
 
 class PlaceRegenCodesCase(unittest.TestCase):
