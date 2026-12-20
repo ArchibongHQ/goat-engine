@@ -4672,6 +4672,37 @@ def main(argv=None):
                 enrich=(enrichment or {}).get(v["eventId"]),
                 membership=membership, now=build_time))
 
+    # Excluded fixtures are listed, never silently filtered.
+    _fixtures_list = load("fixtures.json", []) or []
+    _excluded_doc = load("excluded_fixtures.json", {}) or {}
+    _recon = board_presentation.excluded_reconciliation(
+        _fixtures_list if isinstance(_fixtures_list, list) else [],
+        verdicts_sorted, _excluded_doc)
+    if _recon["excluded"] or _recon["unexplained"]:
+        fixture_html.append(
+            "<h2 id='block-excluded'>Excluded fixtures (%d)</h2>"
+            "<p class='sub'>Listed %d = reported %d + excluded %d. "
+            "These fixtures were not analysed and are in no slip; "
+            "the reason is named for each one.</p><ul>%s</ul>"
+            % (len(_recon["excluded"]), _recon["listed"],
+               _recon["reported"], _recon["excluded_count"],
+               "".join(
+                   "<li>%s v %s, %s, kickoff %s, %s: %s</li>" % (
+                       esc(r.get("home") or "?"),
+                       esc(r.get("away") or "?"),
+                       esc(r.get("league") or "?"),
+                       esc(r.get("ko") or "?"),
+                       esc(r.get("eventId") or "?"),
+                       esc(r.get("reason_text") or r.get("reason")
+                           or "excluded"))
+                   for r in _recon["excluded"])))
+        if _recon["unexplained"]:
+            fixture_html.append(
+                "<p><b>Count fault:</b> %d listed fixture(s) have "
+                "neither a verdict nor a named exclusion: %s</p>"
+                % (len(_recon["unexplained"]),
+                   esc(", ".join(str(f.get("eventId"))
+                                 for f in _recon["unexplained"]))))
     notes = verdicts_data.get("notes") or []
     run_date_str = verdicts_data.get("date", "2026-12-01")
     verifier_swaps_html = verifier_swaps_section(run_date_str)

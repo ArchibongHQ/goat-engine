@@ -255,6 +255,21 @@ def atomic_write(path, data):
 fixtures = json.load(open(os.path.join(WORK, "fixtures.json")))
 today = []
 dropped = {}
+excluded_fixtures = []
+
+def _drop(r, reason):
+    dropped[reason] = dropped.get(reason, 0) + 1
+    excluded_fixtures.append({
+        "eventId": r.get("eventId"), "home": r.get("home"),
+        "away": r.get("away"), "league": r.get("league"),
+        "ko": r.get("ko") or r.get("kickoff_wat"),
+        "event_source": r.get("event_source"),
+        "markets": r.get("markets"), "reason": reason,
+        "reason_text": ("placeholder event id with no Sportradar "
+                        "record; excluded from analysis and slips, "
+                        "listed on the board"
+                        if reason == "phantom_11111111" else reason)})
+
 
 # PERMANENT GUARD (Peter, 1 Dec 2026): SRL (simulated) fixtures are NEVER
 # acquired, analysed or booked. A fixture is SRL if its league contains
@@ -272,13 +287,13 @@ def is_srl(r):
 for r in fixtures:
     ko = r.get("ko", "")
     if not ko.startswith("2026-12-06"):
-        dropped["kickoff_not_2026-12-06"] = dropped.get("kickoff_not_2026-12-06", 0) + 1
+        _drop(r, "kickoff_not_2026-12-06")
         continue
     if not r.get("home") or not r.get("away") or not r.get("eventId"):
-        dropped["missing_identity"] = dropped.get("missing_identity", 0) + 1
+        _drop(r, "missing_identity")
         continue
     if not re.match(r"^sr:match:\d+$", r["eventId"]):
-        dropped["bad_event_id"] = dropped.get("bad_event_id", 0) + 1
+        _drop(r, "bad_event_id")
         continue
     # NE6 fix 8 (adjudication defect 10): 11111111-prefixed eventIds have
     # no Sportradar record -- phantom fixtures. Drop them here, at
@@ -287,10 +302,10 @@ for r in fixtures:
     # (the single source of truth) and validate_board.py fails any such
     # verdict as a backstop.
     if re.match(r"^sr:match:11111111", r["eventId"]):
-        dropped["phantom_11111111"] = dropped.get("phantom_11111111", 0) + 1
+        _drop(r, "phantom_11111111")
         continue
     if is_srl(r):
-        dropped["srl_simulated"] = dropped.get("srl_simulated", 0) + 1
+        _drop(r, "srl_simulated")
         continue
     today.append(r)
 # Hard verification: zero SRL fixtures may remain in scope.
@@ -307,6 +322,9 @@ if phantoms:
         "GUARD FAILURE: %d phantom 11111111 fixture(s) survived the filter: %s"
         % (len(phantoms),
            [(r.get("home"), r.get("away"), r.get("eventId")) for r in phantoms]))
+atomic_write(os.path.join(WORK, "excluded_fixtures.json"), {
+    "listed": len(fixtures), "kept": len(today),
+    "excluded": excluded_fixtures, "dropped": dropped})
 print(f"events in scope: {len(today)} (dropped: {dropped})", flush=True)
 os.makedirs(os.path.join(RAW, "odds"), exist_ok=True)
 os.makedirs(os.path.join(RAW, "gismo"), exist_ok=True)

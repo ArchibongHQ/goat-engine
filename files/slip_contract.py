@@ -902,17 +902,44 @@ def _clamp01(x):
 
 
 def _data_tier_value(leg, tier_values):
-    for key in ("data_tier", "coverage_tier", "tier"):
-        raw = (leg or {}).get(key)
-        if isinstance(raw, str) and raw.strip().lower() in tier_values:
-            return tier_values[raw.strip().lower()], raw.strip().title()
-    cov = (leg or {}).get("coverage") or {}
-    if isinstance(cov, dict):
-        raw = cov.get("tier")
-        if isinstance(raw, str) and raw.strip().lower() in tier_values:
-            return tier_values[raw.strip().lower()], raw.strip().title()
-    return None, None
+    """Board tier names and Slip Score tier names are one truth.
 
+    full stays full, partial means standard, thin means sparse.
+    Nested one_engine.coverage.tier is read, then tier is derived
+    from the recorded data score at the existing 70 and 40 cuts.
+    """
+    aliases = {"full": "full", "partial": "standard",
+               "standard": "standard", "thin": "sparse",
+               "sparse": "sparse"}
+    candidates = []
+    leg = leg or {}
+    for key in ("data_tier", "coverage_tier", "tier"):
+        candidates.append(leg.get(key))
+    for holder in (leg.get("coverage"), leg.get("one_engine")):
+        if isinstance(holder, dict):
+            candidates.append(holder.get("tier"))
+            cov = holder.get("coverage")
+            if isinstance(cov, dict):
+                candidates.append(cov.get("tier"))
+    for raw in candidates:
+        if isinstance(raw, str):
+            name = aliases.get(raw.strip().lower())
+            if name in tier_values:
+                return tier_values[name], name.title()
+    score = None
+    for key in ("data_100", "story_data_100", "data_score_published",
+                "data_score"):
+        score = _num(leg.get(key))
+        if score is not None:
+            break
+    if score is None and isinstance(leg.get("score_breakdown"), dict):
+        score = _num(leg["score_breakdown"].get("data"))
+    if score is not None:
+        name = "full" if score >= 70 else (
+            "standard" if score >= 40 else "sparse")
+        if name in tier_values:
+            return tier_values[name], name.title()
+    return None, None
 
 def _odds_age_hours(leg, ranking_time=None):
     age = _num((leg or {}).get("odds_age_hours"))
@@ -920,7 +947,7 @@ def _odds_age_hours(leg, ranking_time=None):
         return age
     stamp = None
     for key in ("odds_timestamp", "odds_fetched_at", "odds_at",
-                "priced_at"):
+                "priced_at", "odds_retrieved_at"):
         stamp = _parse_time((leg or {}).get(key))
         if stamp is not None:
             break
@@ -940,7 +967,8 @@ def _story_value(leg, story_values):
         return None, None
     if leg.get("story_aligned") is True or \
             leg.get("story_exact_match") is True or \
-            leg.get("story_aligned_fallthrough") is True:
+            leg.get("story_aligned_fallthrough") is True or \
+            leg.get("story_fallthrough") is True:
         return aligned, "aligned"
     pick = leg.get("story_pick") or {}
     if pick.get("market") and leg.get("story_disagrees") is False and \

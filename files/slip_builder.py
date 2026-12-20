@@ -5530,6 +5530,12 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
         return ("0 eligible non-senior leg(s) from %d non-senior "
                 "selection(s)" % ns), counts
     shortfall = info.get("shortfall")
+    if name in ("top_3_slip_score", "top_5_slip_score",
+                "top_8_slip_score") and counts.get("qualified"):
+        return ("Slip Score wiring fault: %s qualified leg(s) but "
+                "0 scored legs shipped; check data tier, story "
+                "value and odds age inputs. Ships empty, never "
+                "padded" % counts["qualified"]), counts
     if shortfall:
         return shortfall, counts
     return ("0 qualified leg(s) from %d eligible selection(s)"
