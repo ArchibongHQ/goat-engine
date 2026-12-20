@@ -21,10 +21,14 @@ Every module still runs exactly once, the MIN_TESTS_RUN /
 MAX_SKIPPED guards apply to the aggregate, and the final
 "Ran N tests in Xs" + OK/FAILED lines keep the shape
 acceptance.parse_suite_result and CI grep for. Worker logs are
-kept under tests/tmp/suite_workers/ for failure detail.
+kept under a fresh tests/tmp/suite_workers/run-*/ dir per run
+for failure detail, so a second flag mode (or a concurrent
+suite in the same tree) cannot overwrite the first run's
+worker logs and result files (20 Dec 2026 nightly: mode 1
+failure detail was lost when mode 2 reused the fixed paths).
 
 Hermetic flags (14 Dec 2026): the canonical suite configuration is
-the seven rollout flags UNSET (pipeline cron rule) — flag-OFF tests
+the rollout flags UNSET (pipeline cron rule) — flag-OFF tests
 assert legacy behaviour and flag-ON tests pin their flag internally
 (mock.patch.dict). Exported rollout flags in the caller's shell
 therefore must not contaminate the run: the runner strips them
@@ -48,7 +52,16 @@ ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
                  "GOAT_PHASE3_EDGE_GATE",
                  "GOAT_PHASE4_PRICE_BLIND_RANKING",
                  "GOAT_PHASE5_VERIFIER_FOLDIN",
-                 "GOAT_D42_NON_SENIOR_EXCLUSION", "GOAT_PHASE7_OBJECTIVE")
+                 "GOAT_D42_NON_SENIOR_EXCLUSION", "GOAT_PHASE7_OBJECTIVE",
+                 # Corners too (20 Dec 2026): qa.toml flag-on mode
+                 # exports GOAT_BATCHC_CORNERS_NB=1 while flag-off
+                 # leaves it unset. Unset and 1 both mean corners
+                 # on in production code, but a test reading the
+                 # raw environ saw two different suites. Strip it
+                 # so both modes run the canonical unset state;
+                 # tests that pin corners on or off set it
+                 # internally and are unaffected.
+                 "GOAT_BATCHC_CORNERS_NB")
 for _flag in ROLLOUT_FLAGS:
     os.environ.pop(_flag, None)
 
@@ -239,6 +252,21 @@ def suite_lock(path=None, blocking=True, on_wait=None, poll_s=0.2):
         handle.close()
 
 
+def _worker_log_dir(base=None):
+    """A fresh worker log/result dir for one suite run.
+
+    Fixed worker_0.log / worker_0.json paths meant the second
+    flag mode overwrote the first mode's failure detail, and a
+    concurrent suite in the same tree could truncate or replace
+    a running suite's logs and results. Each run gets its own
+    directory; the path is printed with the worker summary.
+    """
+    if base is None:
+        base = os.path.join(HERE, "tmp", "suite_workers")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(prefix="run-", dir=base)
+
+
 def main():
     modules = [os.path.splitext(os.path.basename(p))[0]
                for p in glob.glob(os.path.join(HERE, "test_*.py"))]
@@ -257,8 +285,7 @@ def main():
                   "skipped": len(result.skipped)}
         elapsed = 0.0
     else:
-        log_dir = os.path.join(HERE, "tmp", "suite_workers")
-        os.makedirs(log_dir, exist_ok=True)
+        log_dir = _worker_log_dir()
         procs = []
         started = time.time()
         for i, shard in enumerate(shard_modules(modules, jobs)):

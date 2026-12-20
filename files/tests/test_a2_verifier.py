@@ -128,6 +128,15 @@ def test_audit_found_when_engine_selfcheck_block_present():
 import unittest as _unittest
 class _PlainFunctionTests(_unittest.TestCase):
     pass
-for _name, _fn in list(globals().items()):
-    if _name.startswith("test_") and callable(_fn):
-        setattr(_PlainFunctionTests, _name, lambda self, f=_fn: f())
+def _register_plain_tests():
+    # Register inside a function: a module-level loop leaves its
+    # last value bound in globals, and that value is this class
+    # itself, so the unittest loader finds the same TestCase
+    # under two names and runs every test twice (20 Dec 2026
+    # nightly: today_board_recompute errored twice).
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            setattr(_PlainFunctionTests, name,
+                    lambda self, f=fn: f())
+_register_plain_tests()
+del _register_plain_tests

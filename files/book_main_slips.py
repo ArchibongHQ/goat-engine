@@ -1076,7 +1076,7 @@ def load_journal(journal_path=None):
         raise SystemExit(2)
 
 
-def main():
+def _main():
     global RUN, JOURNAL, MAX_LEGS_PER_SLIP
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -1837,6 +1837,33 @@ def main():
               % _manifest_error)
         return 1
     return 0
+
+
+def main():
+    """Run the booker, then restore the shared slip_builder state.
+
+    _main pins the run-folder honesty-fallback context by setting
+    slip_builder._HONESTY_AVAILABLE False and swapping the
+    edge_winsorized ranker to plain edge. In a one-shot process
+    that pin is the point. In a long-lived process (the test
+    suite, any importer) it leaked: every later slip build in
+    the same process ranked by plain edge and recorded honesty
+    unavailable, whatever its own context (20 Dec 2026 suite
+    investigation: test_booking_driver left the ranker swapped
+    for the rest of its shard). Restore both on every exit,
+    including SystemExit, so the pin scopes to this run only.
+    Booking behaviour inside the run is unchanged.
+    """
+    honesty = slip_builder._HONESTY_AVAILABLE
+    ranker = slip_builder.RANKERS.get("edge_winsorized")
+    try:
+        return _main()
+    finally:
+        slip_builder._HONESTY_AVAILABLE = honesty
+        if ranker is None:
+            slip_builder.RANKERS.pop("edge_winsorized", None)
+        else:
+            slip_builder.RANKERS["edge_winsorized"] = ranker
 
 
 if __name__ == "__main__":

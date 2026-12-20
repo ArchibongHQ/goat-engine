@@ -201,11 +201,19 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                 "--regen-time", REGEN_TIME,
                 "--journal", self.journal,
                 "--out-dir", self.out_dir]
+        ranker_before = booker.slip_builder.RANKERS.get(
+            "edge_winsorized")
         with mock.patch.object(sys, "argv", argv), \
              mock.patch.object(booker, "SLIPS_JSON_MD5", self.slips_md5), \
              _honesty_fallback():
             rc = booker.main()
         self.assertEqual(rc, 0)
+        # The pinned run-folder context scopes to the booker run:
+        # the shared ranker must not stay swapped for later slip
+        # builds in this process (suite pollution, 20 Dec 2026).
+        self.assertIs(
+            booker.slip_builder.RANKERS.get("edge_winsorized"),
+            ranker_before)
         # Dry-run writes no journal and no booking/codes files (the
         # out-dir itself is created; it stays empty).
         self.assertFalse(os.path.exists(self.journal))
