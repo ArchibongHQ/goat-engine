@@ -102,6 +102,7 @@ class TestStageRunChainD70(unittest.TestCase):
         return src
 
     def test_stages_all_four_files_byte_identical(self):
+        self.assertIn("slim_events.py", stage_run_chain.STAGE_FILES)
         with tempfile.TemporaryDirectory() as tmp:
             src = self._fake_files_dir(tmp)
             run_dir = os.path.join(tmp, "run")

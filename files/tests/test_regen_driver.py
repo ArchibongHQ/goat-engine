@@ -280,6 +280,11 @@ class TestRegenDriverWiring(unittest.TestCase):
         self.assertIn("one_engine.py", " ".join(story_cmd))
         self.assertIn("events_story.json", story_cmd)
         self.assertNotIn("events.json", story_cmd)
+        for label in ("slim (events_story.json)",
+                      "preflight-story (400 MB gate)",
+                      "story (story engine --live)"):
+            cmd = [c for name, c in calls if name == label][0]
+            self.assertEqual(cmd[0], sys.executable, label)
         self.assertNotIn("story_selector.py", " ".join(story_cmd))
         consensus_cmd = [cmd for name, cmd in calls
                          if name == "consensus"][0]
