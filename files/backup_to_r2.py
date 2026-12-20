@@ -82,6 +82,9 @@ FREE_TIER_BYTES = 10_000_000_000
 WARN_BYTES = 8_000_000_000
 SETTLE_HOURS = 6
 WAT = ZoneInfo("Africa/Lagos")
+CF_TIMEOUT = 60
+CF_ATTEMPTS = 3
+CF_BACKOFF = (2, 5)
 
 
 def log(m):
@@ -91,19 +94,58 @@ def log(m):
         f.write(line + "\n")
 
 
-def cf(code):
-    r = subprocess.run(
-        ["/opt/hatch/bin/cloudflare", "execute",
-         "--arguments-json", json.dumps({"code": code})],
-        capture_output=True, text=True, timeout=300)
-    if r.returncode:
-        raise RuntimeError(r.stdout[-1000:] + r.stderr[-500:])
-    return json.loads(json.loads(r.stdout)["content"][0]["text"])
+def _safe_error(e):
+    """Error text safe to log: no token shape, no command argument."""
+    text = re.sub(r"\d+\.[0-9a-f]{16,}", "<redacted>", str(e))
+    text = re.sub(r"[0-9a-f]{32,}", "<redacted>", text)
+    return f"{type(e).__name__}: {text[:200]}"
+
+
+def cf(code, label):
+    """One Cloudflare connector execute call, bounded retry.
+
+    A hang is retried at 60 seconds a try, three tries, instead of
+    one 300 second wait. Timeout and the equivalent-write error are
+    retryable. Mint retry is safe in sequence: each try rotates the
+    secret and only the last tokens are used, and no upload has
+    started yet. List retry is a plain read. Logs carry label,
+    attempt, elapsed and error class only. Connector stdout and the
+    command argument never reach a log line or an exception.
+    """
+    for attempt in range(1, CF_ATTEMPTS + 1):
+        started = time.monotonic()
+        try:
+            r = subprocess.run(
+                ["/opt/hatch/bin/cloudflare", "execute",
+                 "--arguments-json", json.dumps({"code": code})],
+                capture_output=True, text=True, timeout=CF_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            elapsed = round(time.monotonic() - started)
+            log(f"cloudflare {label} attempt={attempt} "
+                f"elapsed={elapsed}s error=TimeoutExpired")
+            if attempt == CF_ATTEMPTS:
+                raise RuntimeError(
+                    f"cloudflare {label} timed out after "
+                    f"{CF_ATTEMPTS} attempts")
+            time.sleep(CF_BACKOFF[attempt - 1])
+            continue
+        if r.returncode:
+            equivalent = "equivalent" in (r.stdout + r.stderr).lower()
+            elapsed = round(time.monotonic() - started)
+            log(f"cloudflare {label} attempt={attempt} "
+                f"elapsed={elapsed}s error=ConnectorError "
+                f"equivalent_write={equivalent}")
+            if equivalent and attempt < CF_ATTEMPTS:
+                time.sleep(CF_BACKOFF[attempt - 1])
+                continue
+            raise RuntimeError(
+                f"cloudflare {label} failed attempt={attempt}")
+        return json.loads(json.loads(r.stdout)["content"][0]["text"])
 
 
 def mint(keys):
     code = f'''async () => {{ const secret=[...crypto.getRandomValues(new Uint8Array(32))].map(b=>b.toString(16).padStart(2,"0")).join(""); await cloudflare.request({{method:"PUT",path:`/accounts/${{accountId}}/workers/scripts/goat-backup-upload/secrets`,body:{{name:"UPLOAD_SECRET",text:secret,type:"secret_text"}}}}); const exp=Math.floor(Date.now()/1000)+7200; const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{{name:"HMAC",hash:"SHA-256"}},false,["sign"]); const out={{}}; for(const key of {json.dumps(keys)}){{const s=await crypto.subtle.sign("HMAC",k,new TextEncoder().encode(exp+":"+key)); out[key]=exp+"."+[...new Uint8Array(s)].map(b=>b.toString(16).padStart(2,"0")).join("")}} return out; }}'''
-    return cf(code)
+    return cf(code, "mint")
 
 
 def upload(path, key, token):
@@ -115,15 +157,22 @@ def upload(path, key, token):
          "--data-binary", "@" + str(path)],
         capture_output=True, text=True, timeout=3700)
     if r.returncode:
-        raise RuntimeError(r.stderr[-500:])
+        if "signature" in (r.stdout + r.stderr).lower():
+            raise RuntimeError("upload rejected: signature")
+        raise RuntimeError("upload failed: curl error")
     try:
-        return json.loads(r.stdout)
+        body = json.loads(r.stdout)
     except ValueError:
-        raise RuntimeError("upload response: " + r.stdout[:500])
+        raise RuntimeError("upload response: not json")
+    if isinstance(body, dict) and body.get("error"):
+        if "signature" in str(body["error"]).lower():
+            raise RuntimeError("upload rejected: signature")
+        raise RuntimeError("upload rejected by worker")
+    return body
 
 
 def list_r2():
-    return cf('async () => { let out=[],cursor; do{const q={prefix:"goat-backup/"}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }')
+    return cf('async () => { let out=[],cursor; do{const q={prefix:"goat-backup/"}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }', "list")
 
 
 def manifest():
@@ -336,10 +385,25 @@ def upload_split(path, key, extra=None, encryption=None):
                 keys.append(k)
                 parts.append((p, len(data), hashlib.sha256(data).hexdigest()))
                 i += 1
-    tokens = mint(keys + [key + ".manifest.json"])
+    all_keys = keys + [key + ".manifest.json"]
+    tokens = mint(all_keys)
+    reminted = False
+
+    def upload_once(path_, key_):
+        nonlocal tokens, reminted
+        try:
+            return upload(path_, key_, tokens[key_])
+        except RuntimeError as e:
+            if "signature" not in str(e).lower() or reminted:
+                raise
+            reminted = True
+            log(f"upload signature failure {key_}: re-minting once")
+            tokens = mint(all_keys)
+            return upload(path_, key_, tokens[key_])
+
     results = []
     for (p, sz, psha), k in zip(parts, keys):
-        r = upload(p, k, tokens[k])
+        r = upload_once(p, k)
         log(f"uploaded {k} size={r['size']} etag={r['etag']}")
         if int(r["size"]) != sz:
             raise RuntimeError(f"{k}: worker size {r['size']} != local {sz}")
@@ -356,7 +420,7 @@ def upload_split(path, key, extra=None, encryption=None):
         man.update(extra)
     mp = base.STAGING / (key.replace("/", "_") + ".manifest.json")
     mp.write_text(json.dumps(man, indent=2))
-    r = upload(mp, key + ".manifest.json", tokens[key + ".manifest.json"])
+    r = upload_once(mp, key + ".manifest.json")
     log(f"uploaded {key}.manifest.json etag={r['etag']}")
     man["manifest_size"] = mp.stat().st_size
     man["manifest_etag"] = _norm_etag(r["etag"])
@@ -367,6 +431,40 @@ def upload_split(path, key, extra=None, encryption=None):
     with open(MANIFEST, "a") as f:
         f.write(json.dumps(man) + "\n")
     return man
+
+
+def compress_day_reuse(day, total, latest):
+    """Reuse a staged day archive when hash and source still match.
+
+    A mint failure leaves the archive in staging. The sidecar records
+    its sha256 plus the source folder fingerprint at compression
+    time. Reuse needs both to still match, so a changed day or a
+    damaged archive recompresses. No sidecar means recompress.
+    """
+    out = base.STAGING / f"{day}.tar.xz"
+    sidecar = base.STAGING / f"{day}.tar.xz.sha256.json"
+    if out.exists() and sidecar.exists():
+        try:
+            side = json.loads(sidecar.read_text())
+        except ValueError:
+            side = {}
+        if (side.get("total") == total and side.get("latest") == latest
+                and side.get("size") == out.stat().st_size
+                and side.get("sha256") == base.sha256_file(out)):
+            log(f"reuse staged {day} size={side['size']} "
+                f"sha256={side['sha256']}")
+            return out, side["size"], side["sha256"]
+    out, sz, sha = base.compress_day(day, "1", False)
+    sidecar.write_text(json.dumps(
+        {"sha256": sha, "size": sz, "total": total, "latest": latest}))
+    return out, sz, sha
+
+
+def preflight():
+    """Prove the connector path answers before any compression."""
+    objects = list_r2()
+    log(f"preflight ok objects={len(objects)}")
+    return objects
 
 
 def engine_snapshot(repo, head):
@@ -525,17 +623,34 @@ def main():
         Path.home() / "workspace" / "goat-engine"))
     a = ap.parse_args()
     base.STAGING.mkdir(parents=True, exist_ok=True)
-    lock = open(HIDDEN / "backup_to_r2.lock", "w")
+    HIDDEN.mkdir(parents=True, exist_ok=True)
+    read_only = a.verify_only or bool(a.restore_check)
+    lock_path = HIDDEN / "backup_to_r2.lock"
+    lock = open(lock_path, "a+")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, (fcntl.LOCK_SH if read_only else fcntl.LOCK_EX)
+                    | fcntl.LOCK_NB)
     except OSError:
-        print("lock held")
-        return 0
+        lock.seek(0)
+        holder = lock.read().strip()[:120]
+        log(f"lock held holder={holder or 'unknown'}: doing nothing")
+        return 3
+    if not read_only:
+        lock.seek(0); lock.truncate()
+        lock.write(f"pid={os.getpid()} started="
+                   f"{datetime.now(timezone.utc).isoformat()}")
+        lock.flush()
     if a.verify_only:
         return verify_only()
     if a.restore_check:
         return restore_check(a.restore_check,
                              require_encryption=a.require_encryption)
+    if not read_only:
+        try:
+            preflight()
+        except Exception as e:
+            log(f"FAIL preflight: {_safe_error(e)}")
+            return 1
     if a.engine_snapshot:
         if not a.engine_repo or not a.engine_head:
             log("FAIL engine snapshot: --engine-repo and --engine-head required")
@@ -543,7 +658,7 @@ def main():
         try:
             man = engine_snapshot(a.engine_repo, a.engine_head)
         except Exception as e:
-            log(f"FAIL engine snapshot: {e}")
+            log(f"FAIL engine snapshot: {_safe_error(e)}")
             return 1
         log(f"done engine snapshot key={man['key']} size={man['size']} "
             f"sha256={man['sha256']} repo_head_sha={man['repo_head_sha']}")
@@ -555,7 +670,7 @@ def main():
             log(f"done repo bundle {man['key'] if man else 'skipped'}")
             return 0
         except Exception as e:
-            log(f"FAIL repo bundle: {e}")
+            log(f"FAIL repo bundle: {_safe_error(e)}")
             return 1
     man = manifest()
     only = {x.strip() for x in a.only_days.split(",") if x.strip()}
@@ -575,18 +690,20 @@ def main():
         key = f"goat-backup/runs/{day}.tar.xz"
         if key in man and not a.force:
             continue
-        _total, latest = base.folder_fingerprint(base.RUNS_ROOT / day)
+        total, latest = base.folder_fingerprint(base.RUNS_ROOT / day)
         if (time.time() - latest) / 3600 < SETTLE_HOURS:
             log(f"skip {day} not settled")
             continue
         try:
-            out, sz, sha = base.compress_day(day, "1", False)
+            out, sz, sha = compress_day_reuse(day, total, latest)
             log(f"compressed {day} {sz} sha256={sha}")
             upload_split(out, key)
             out.unlink(missing_ok=True)
+            (base.STAGING / f"{day}.tar.xz.sha256.json").unlink(
+                missing_ok=True)
             uploaded.append(day)
         except Exception as e:
-            log(f"FAIL {day}: {e}")
+            log(f"FAIL {day}: {_safe_error(e)}")
             failed.append(day)
     if not a.skip_db:
         try:
@@ -596,13 +713,13 @@ def main():
             out.unlink(missing_ok=True)
             uploaded.append("goat_history.db")
         except Exception as e:
-            log(f"FAIL db: {e}")
+            log(f"FAIL db: {_safe_error(e)}")
             failed.append("db")
     try:
         if repo_bundle(a.repo, today_wat.isoformat()):
             uploaded.append("repo-bundle")
     except Exception as e:
-        log(f"FAIL repo bundle: {e}")
+        log(f"FAIL repo bundle: {_safe_error(e)}")
         failed.append("repo-bundle")
     try:
         objects = list_r2()
@@ -613,7 +730,7 @@ def main():
             log(f"WARN R2 goat-backup total {total} >= {WARN_BYTES}: "
                 "retention decision needed, nothing pruned")
     except Exception as e:
-        log(f"FAIL final R2 list: {e}")
+        log(f"FAIL final R2 list: {_safe_error(e)}")
         failed.append("final-list")
     log(f"done uploaded={uploaded} failed={failed}")
     return 1 if failed else 0
