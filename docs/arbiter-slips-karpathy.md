@@ -73,9 +73,15 @@ booking and returns it to shadow or ends it.
 
 ## Wiring owed
 
-The Arbiter core slice must supply final picks in the shape
-files/arbiter_slips.py reads. Board presentation, run folder sync
-manifest entries and the live booker seam land after Phase 0 live
-proof, in the coordinator merge sequence. Until then this branch
-is built and seeded tested only, not merged, not live, not proven
-on a real board.
+files/arbiter_shadow.py is the shadow seam. It verifies the frozen
+bucket, validates GOAT and Oracle cards, runs the deterministic
+core, renders presentation, builds final slips, writes the scored
+row skeleton and fingerprints the manifest with zero codes. The
+run folder stage chain carries every Arbiter module and config.
+Missing core evidence fails closed and is named.
+
+Still owed: real GOAT and Oracle card producers from one approved
+pipeline bucket, the full live HP Oracle working tree crawl, a
+board caller, checker route wiring with cost cap, and scored
+shadow proof on real boards. Live booking stays gated on Phase 0
+proof, the shadow bars and owner approval.

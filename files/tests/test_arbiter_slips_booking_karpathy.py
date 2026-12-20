@@ -5,6 +5,7 @@ Shadow only. No bookmaker, no stakes, no live writes.
 import os
 import random
 import sys
+import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -319,3 +320,16 @@ def test_promoted_rollback_needs_owner():
     assert karpathy.rollback_record(
         change(), promoted=True, owner_approved=True)["verdict"] == \
         "rollback_ready"
+
+
+def load_tests(loader, tests, pattern):
+    """Collect the plain seeded functions in the unittest suite.
+
+    Without this hook the module imports cleanly and the full suite
+    silently runs none of these 21 tests.
+    """
+    suite = unittest.TestSuite()
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            suite.addTest(unittest.FunctionTestCase(fn))
+    return suite
