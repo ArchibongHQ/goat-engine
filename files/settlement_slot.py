@@ -8,8 +8,10 @@ win or loss. Postponed stays undecided for the retry while its
 fixture may still be played; void and abandoned close as void.
 Every run prints settled, skipped, not gradeable, by family.
 """
+import argparse
 import json
 import os
+import sys
 from datetime import time
 
 from worker_sequencer import atomic_write_json, read_json
@@ -99,3 +101,33 @@ def slot_due(moment_wat, last_run_date):
     """True at or after 23:59 WAT when today has not settled yet."""
     today = moment_wat.date().isoformat()
     return moment_wat.time() >= SLOT_TIME and last_run_date != today
+
+
+def main(argv=None):
+    """Live CLI. Write once per decided leg, retry undecided only."""
+    ap = argparse.ArgumentParser(description="Settlement slot, live")
+    ap.add_argument("--legs", required=True,
+                    help="JSON list of legs with status")
+    ap.add_argument("--store", required=True)
+    ap.add_argument("--run-date", required=True)
+    ap.add_argument("--retry", action="store_true",
+                    help="00:09 WAT retry, undecided legs only")
+    args = ap.parse_args(argv)
+    try:
+        with open(args.legs, encoding="utf-8") as fh:
+            legs = json.load(fh)
+        if isinstance(legs, dict):
+            legs = legs.get("legs") or []
+        store = SettlementStore(args.store)
+        out = (store.retry_undecided(legs, args.run_date)
+               if args.retry else store.settle(legs, args.run_date))
+    except (OSError, ValueError, KeyError) as exc:
+        print("settlement_slot: %s" % exc, file=sys.stderr)
+        return 1
+    print(out["line"])
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

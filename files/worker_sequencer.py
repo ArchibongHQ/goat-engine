@@ -88,12 +88,13 @@ def update_json_locked(path, mutate, default=None):
 
 
 class RunLock:
-    def __init__(self, state_dir, run_date, lease_seconds=600, now=None):
+    def __init__(self, state_dir, run_date, lease_seconds=600, now=None,
+                 token=None):
         self.path = os.path.join(state_dir, "run.lock")
         self.run_date = run_date
         self.lease_seconds = lease_seconds
         self.now = now
-        self.token = secrets.token_hex(8)
+        self.token = token or secrets.token_hex(8)
         self.took_over_from = None
 
     def acquire(self):
@@ -216,40 +217,72 @@ class RerunGuard:
         self.path = os.path.join(state_dir, "rerun-state.json")
 
     def claim(self, run_date):
-        state = read_json(self.path, {})
-        if state.get(run_date, 0) >= 1:
-            return False
-        state[run_date] = state.get(run_date, 0) + 1
-        atomic_write_json(self.path, state)
-        return True
+        claimed = []
+
+        def mutate(state):
+            if state.get(run_date, 0) >= 1:
+                claimed.append(False)
+                return state
+            state[run_date] = state.get(run_date, 0) + 1
+            claimed.append(True)
+            return state
+
+        update_json_locked(self.path, mutate, {})
+        return claimed[0]
 
 
 class AlertDedupe:
     def __init__(self, state_dir):
         self.path = os.path.join(state_dir, "alert-dedupe.json")
 
-    def should_send(self, run_date, problem):
-        key = "%s:%s" % (run_date, problem)
+    def _key(self, run_date, problem):
+        return "%s:%s" % (run_date, problem)
+
+    def peek(self, run_date, problem):
+        """True if an alert may be sent. Marks nothing.
+
+        A failed send must stay retryable, so the sent mark is
+        written only by mark_sent after a delivery receipt.
+        """
         state = read_json(self.path, {})
-        entry = state.get(key, {"count": 0, "sent": False,
-                                "healed_sent": False})
-        entry["count"] += 1
-        send = not entry["sent"]
-        entry["sent"] = True
-        state[key] = entry
-        atomic_write_json(self.path, state)
-        return send
+        return not state.get(self._key(run_date, problem),
+                             {}).get("sent")
+
+    def mark_sent(self, run_date, problem):
+        key = self._key(run_date, problem)
+
+        def mutate(state):
+            entry = state.get(key, {"count": 0, "sent": False,
+                                    "healed_sent": False})
+            entry["count"] += 1
+            entry["sent"] = True
+            state[key] = entry
+            return state
+
+        update_json_locked(self.path, mutate, {})
+
+    def should_send(self, run_date, problem):
+        if not self.peek(run_date, problem):
+            return False
+        self.mark_sent(run_date, problem)
+        return True
 
     def healed_note(self, run_date, problem):
-        key = "%s:%s" % (run_date, problem)
-        state = read_json(self.path, {})
-        entry = state.get(key)
-        if not entry or entry.get("healed_sent"):
-            return False
-        entry["healed_sent"] = True
-        state[key] = entry
-        atomic_write_json(self.path, state)
-        return True
+        key = self._key(run_date, problem)
+        result = []
+
+        def mutate(state):
+            entry = state.get(key)
+            if not entry or entry.get("healed_sent"):
+                result.append(False)
+                return state
+            entry["healed_sent"] = True
+            state[key] = entry
+            result.append(True)
+            return state
+
+        update_json_locked(self.path, mutate, {})
+        return result[0]
 
 
 class BoundedRestart:
@@ -350,17 +383,186 @@ def run_chain(steps, state_dir, run_date, config=None, qc_path=None,
         lock.release()
 
 
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_heartbeat(state_dir, run_date, verdict, stage=None,
+                    fault=None):
+    if verdict not in ("delivered", "withheld", "missing"):
+        raise ValueError("unknown heartbeat verdict %s" % verdict)
+    heartbeat = {"run_date": run_date, "verdict": verdict,
+                 "stage": stage, "fault": fault,
+                 "timezone": "Africa/Lagos",
+                 "written_wat": now_wat().isoformat()}
+    atomic_write_json(os.path.join(state_dir, "heartbeat.json"),
+                      heartbeat)
+    return heartbeat
+
+
+def gate_before_booking(state_dir, run_date, qc_path):
+    """Live gate. Pass writes a receipt bound to the QC file hash.
+
+    Missing QC, unreadable QC, or a QC status that is not a pass
+    is WITHHELD. Booking must call require_gate_receipt first.
+    """
+    fault = None
+    if not qc_path or not os.path.exists(qc_path):
+        fault = "missing QC file: WITHHELD, never a pass"
+    else:
+        try:
+            qc = read_json(qc_path, None)
+        except CorruptState as exc:
+            fault = "unreadable QC file: WITHHELD (%s)" % exc
+            qc = None
+        if fault is None:
+            status = ""
+            if isinstance(qc, dict):
+                status = str(qc.get("status") or qc.get("verdict")
+                             or qc.get("result") or "").lower()
+            if status not in ("pass", "passed", "ok", "green"):
+                fault = ("QC status %r is not a pass: WITHHELD"
+                         % (status or "missing"))
+    if fault:
+        write_heartbeat(state_dir, run_date, "withheld",
+                        stage="gate", fault=fault)
+        return EXIT_WITHHELD, {"verdict": "withheld", "fault": fault}
+    receipt = {"run_date": run_date, "qc_path": os.path.abspath(qc_path),
+               "qc_sha256": _file_sha256(qc_path),
+               "written_wat": now_wat().isoformat(),
+               "timezone": "Africa/Lagos"}
+    atomic_write_json(os.path.join(state_dir, "gate-receipt.json"),
+                      receipt)
+    write_heartbeat(state_dir, run_date, "missing", stage="gate")
+    return 0, receipt
+
+
+def require_gate_receipt(state_dir, run_date):
+    """Booking guard. No matching gate receipt means no booking."""
+    receipt = read_json(os.path.join(state_dir, "gate-receipt.json"),
+                        None)
+    fault = None
+    if not receipt:
+        fault = "no gate receipt: WITHHELD, booking refused"
+    elif receipt.get("run_date") != run_date:
+        fault = "gate receipt date mismatch: WITHHELD"
+    elif not os.path.exists(receipt.get("qc_path", "")):
+        fault = "gate QC file gone: WITHHELD"
+    elif _file_sha256(receipt["qc_path"]) != receipt.get("qc_sha256"):
+        fault = "gate QC file changed after gate: WITHHELD"
+    if fault:
+        write_heartbeat(state_dir, run_date, "withheld",
+                        stage="book", fault=fault)
+        return EXIT_WITHHELD, {"verdict": "withheld", "fault": fault}
+    return 0, receipt
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    commands = ("acquire", "renew", "release", "heartbeat", "gate",
+                "require-gate", "verdict", "rerun-claim")
+    if argv and argv[0] in commands:
+        command = argv[0]
+        parser = argparse.ArgumentParser(
+            description="Servy worker sequencer, live")
+        parser.add_argument("command")
+        parser.add_argument("--state-dir", required=True)
+        parser.add_argument("--run-date", required=True)
+        parser.add_argument("--token")
+        parser.add_argument("--lease-seconds", type=int, default=600)
+        parser.add_argument("--verdict",
+                            choices=("delivered", "withheld",
+                                     "missing"))
+        parser.add_argument("--stage")
+        parser.add_argument("--fault")
+        parser.add_argument("--qc-path")
+        parser.add_argument("--ledger-receipt-hash")
+        parser.add_argument("--board-hash")
+        parser.add_argument("--withheld-delivered",
+                            action="store_true")
+        args = parser.parse_args(argv)
+        try:
+            if command == "acquire":
+                lock = RunLock(args.state_dir, args.run_date,
+                               lease_seconds=args.lease_seconds)
+                payload = lock.acquire()
+                print(json.dumps(payload, sort_keys=True))
+                return 0
+            if command in ("renew", "release"):
+                if not args.token:
+                    print("--token is required", file=sys.stderr)
+                    return 2
+                lock = RunLock(args.state_dir, args.run_date,
+                               lease_seconds=args.lease_seconds,
+                               token=args.token)
+                if command == "renew":
+                    lock.renew()
+                    print(json.dumps({"renewed": True}))
+                    return 0
+                released = lock.release()
+                print(json.dumps({"released": released}))
+                return 0 if released else EXIT_LOCK_HELD
+            if command == "heartbeat":
+                if not args.verdict:
+                    print("--verdict is required", file=sys.stderr)
+                    return 2
+                print(json.dumps(write_heartbeat(
+                    args.state_dir, args.run_date, args.verdict,
+                    stage=args.stage, fault=args.fault),
+                    sort_keys=True))
+                return 0
+            if command == "gate":
+                code, record = gate_before_booking(
+                    args.state_dir, args.run_date, args.qc_path)
+                print(json.dumps(record, sort_keys=True))
+                return code
+            if command == "require-gate":
+                code, record = require_gate_receipt(
+                    args.state_dir, args.run_date)
+                print(json.dumps(record, sort_keys=True))
+                return code
+            if command == "verdict":
+                verdict = heartbeat_verdict(
+                    args.ledger_receipt_hash, args.board_hash,
+                    args.withheld_delivered)
+                write_heartbeat(args.state_dir, args.run_date,
+                                verdict, stage=args.stage)
+                print(json.dumps({"verdict": verdict}))
+                return 0 if verdict == "delivered" else 2
+            if command == "rerun-claim":
+                claimed = RerunGuard(args.state_dir).claim(
+                    args.run_date)
+                print(json.dumps({"rerun_claimed": claimed,
+                                  "run_date": args.run_date}))
+                return 0 if claimed else 2
+        except LockHeld as exc:
+            write_heartbeat(args.state_dir, args.run_date, "missing",
+                            stage=command,
+                            fault="lock held by %s" % exc.owner)
+            print(json.dumps({"verdict": "missing",
+                              "fault": "lock held"}))
+            return EXIT_LOCK_HELD
+        except CorruptState as exc:
+            write_heartbeat(args.state_dir, args.run_date, "withheld",
+                            stage=command, fault=str(exc))
+            print(json.dumps({"verdict": "withheld",
+                              "fault": str(exc)}))
+            return EXIT_CORRUPT_STATE
     parser = argparse.ArgumentParser(description="Worker sequencer")
     parser.add_argument("--state-dir", required=True)
     parser.add_argument("--run-date", required=True)
     parser.add_argument("--check-only", action="store_true",
                         help="print startup dump, run no steps")
-    args = parser.parse_args(argv)  # unknown flags fail loudly
+    args = parser.parse_args(argv)
     if args.check_only:
         print(json.dumps({"state_dir": args.state_dir,
                           "run_date": args.run_date,
-                          "timezone": "Africa/Lagos"}, sort_keys=True))
+                          "timezone": "Africa/Lagos",
+                          "mode": "live"}, sort_keys=True))
         return 0
     print("no steps registered in this entrypoint; WITHHELD",
           file=sys.stderr)

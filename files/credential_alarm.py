@@ -7,7 +7,10 @@ Secret values never enter code, files, logs or alerts. An alarm
 counts as sent only on a delivery receipt. A failed send stays
 unsent and tries the next channel. No silent fallback to health.
 """
+import argparse
+import json
 import os
+import sys
 
 from worker_sequencer import AlertDedupe, atomic_write_json, now_wat
 
@@ -48,7 +51,7 @@ def raise_alarm(failed_channel, fault_class, channels, senders,
     message = alarm_message(failed_channel, fault_class, run_date)
     dedupe = AlertDedupe(state_dir)
     problem = "credential:%s:%s" % (failed_channel, fault_class)
-    if not dedupe.should_send(run_date, problem):
+    if not dedupe.peek(run_date, problem):
         return {"sent": False, "reason": "duplicate alarm suppressed",
                 "channel": failed_channel, "fault_class": fault_class}
     tried = []
@@ -73,6 +76,7 @@ def raise_alarm(failed_channel, fault_class, channels, senders,
                         % (run_date, failed_channel, channel)))
                 except Exception:
                     heartbeat_ok = False
+            dedupe.mark_sent(run_date, problem)
             record = {"sent": True, "via": channel, "receipt": receipt,
                       "channel": failed_channel,
                       "fault_class": fault_class,
@@ -85,3 +89,66 @@ def raise_alarm(failed_channel, fault_class, channels, senders,
     return {"sent": False, "reason": "no channel delivered a receipt",
             "tried": tried, "channel": failed_channel,
             "fault_class": fault_class, "verdict": "withheld"}
+
+
+def main(argv=None):
+    """Live CLI for the cron agent.
+
+    Prints the alarm for the other channel and records it as
+    pending. It counts as sent only when the agent comes back
+    with a delivery receipt through --record-receipt. No secret
+    value is accepted or printed. Exit 2 means not yet sent.
+    """
+    ap = argparse.ArgumentParser(description="Credential alarm, live")
+    ap.add_argument("--failed-channel", required=True)
+    ap.add_argument("--fault-class", required=True,
+                    choices=FAULT_CLASSES)
+    ap.add_argument("--run-date", required=True)
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--record-receipt",
+                    help="receipt id from the other channel")
+    ap.add_argument("--via", help="channel that delivered")
+    args = ap.parse_args(argv)
+    if args.via and args.via == args.failed_channel:
+        print("alarm must use another channel", file=sys.stderr)
+        return 2
+    message = alarm_message(args.failed_channel, args.fault_class,
+                            args.run_date)
+    from worker_sequencer import AlertDedupe
+    dedupe = AlertDedupe(args.state_dir)
+    problem = "credential:%s:%s" % (args.failed_channel,
+                                    args.fault_class)
+    if args.record_receipt:
+        if not args.via:
+            print("--via is required with --record-receipt",
+                  file=sys.stderr)
+            return 2
+        dedupe.mark_sent(args.run_date, problem)
+        record = {"sent": True, "via": args.via,
+                  "receipt": args.record_receipt,
+                  "channel": args.failed_channel,
+                  "fault_class": args.fault_class,
+                  "written_wat": now_wat().isoformat()}
+        atomic_write_json(os.path.join(
+            args.state_dir,
+            "credential-alarm-%s.json" % args.run_date), record)
+        print(json.dumps(record, sort_keys=True))
+        return 0
+    if not dedupe.peek(args.run_date, problem):
+        print(json.dumps({"sent": False,
+                          "reason": "duplicate alarm suppressed"}))
+        return 0
+    pending = {"sent": False, "verdict": "withheld",
+               "channel": args.failed_channel,
+               "fault_class": args.fault_class,
+               "message": message,
+               "written_wat": now_wat().isoformat()}
+    atomic_write_json(os.path.join(
+        args.state_dir,
+        "credential-alarm-pending-%s.json" % args.run_date), pending)
+    print(json.dumps(pending, sort_keys=True))
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

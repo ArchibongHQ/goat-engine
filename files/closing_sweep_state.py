@@ -7,8 +7,11 @@ dedupe by fixture, one capture per fixture per duplicate tick.
 Coverage under the bar raises an alarm. Missed reasons are named
 per fixture. Closing sweep and closing line value are one pipeline.
 """
+import argparse
+import json
 import os
-from datetime import timedelta
+import sys
+from datetime import datetime, timedelta, timezone
 
 from worker_sequencer import atomic_write_json, read_json
 
@@ -85,3 +88,68 @@ class ClosingSweep:
         state = self._load()
         return [f["fixture_id"] for f in
                 due_fixtures(fixtures, state["captured"], now)]
+
+
+def main(argv=None):
+    """Live CLI run after each closing sweep tick.
+
+    Fixtures JSON: list of {fixture_id, kickoff} with kickoff in
+    ISO form. Captured JSON: list of fixture ids, or a map of
+    fixture id to price, from the sweep that just ran. State is
+    saved on disk, so a restart re-derives the same due set.
+    Exit 2 when coverage is under the bar and a window passed.
+    """
+    ap = argparse.ArgumentParser(description="Closing sweep state, live")
+    ap.add_argument("--fixtures", required=True)
+    ap.add_argument("--captured", required=True)
+    ap.add_argument("--state", required=True)
+    ap.add_argument("--now", help="ISO time, default now WAT")
+    args = ap.parse_args(argv)
+    wat = timezone(timedelta(hours=1))
+    try:
+        with open(args.fixtures, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if isinstance(raw, dict):
+            raw = raw.get("fixtures") or []
+        fixtures = []
+        for row in raw:
+            kickoff = row["kickoff"]
+            if isinstance(kickoff, str):
+                kickoff = datetime.fromisoformat(
+                    kickoff.replace("Z", "+00:00"))
+            if kickoff.tzinfo is None:
+                kickoff = kickoff.replace(tzinfo=wat)
+            fixtures.append({"fixture_id": row["fixture_id"],
+                             "kickoff": kickoff})
+        with open(args.captured, encoding="utf-8") as fh:
+            captured_doc = json.load(fh)
+        if isinstance(captured_doc, dict):
+            captured_doc = captured_doc.get("captured") or captured_doc
+        if isinstance(captured_doc, list):
+            captured = {fid: True for fid in captured_doc}
+        else:
+            captured = dict(captured_doc)
+        now = (datetime.fromisoformat(args.now.replace("Z", "+00:00"))
+               if args.now else datetime.now(wat))
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=wat)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print("closing_sweep_state: %s" % exc, file=sys.stderr)
+        return 1
+    sweep = ClosingSweep(args.state)
+    results = sweep.tick(
+        fixtures, now,
+        lambda fixture: captured.get(fixture["fixture_id"]))
+    coverage = sweep.coverage(fixtures)
+    print(json.dumps({"results": results, "coverage": coverage,
+                      "due_after_restart":
+                      sweep.due_after_restart(fixtures, now)},
+                     sort_keys=True))
+    missed = [f for f in fixtures
+              if (f["kickoff"] - now).total_seconds() / 60.0
+              < WINDOW_LATE_MINUTES]
+    return 2 if coverage["alarm"] and missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
