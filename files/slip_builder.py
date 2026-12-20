@@ -6302,6 +6302,10 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                     "lowest-ranked leg(s)" % len(cap_dropped))
                 if rnote:
                     info["notes"].append(rnote)
+                if not kept and not info.get("empty_reason"):
+                    info["empty_reason"] = (
+                        "combined-odds cap excluded every leg; "
+                        "ships empty, never padded")
         info["exclusions"] = exclusions
         if name in short_built:
             info["contract_short_slip"] = {
@@ -7235,6 +7239,13 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                    "ships empty, never padded")
         if isinstance(_info.get("pool_counts"), dict):
             _info["pool_counts"]["legs"] = 0
+    # Pool counts were stamped before the guardrails. Sync the leg
+    # count to the final slip so an empty slip never claims legs
+    # in its counts. Qualified stays the pool before guardrails.
+    for _info in out.values():
+        if isinstance(_info.get("pool_counts"), dict):
+            _info["pool_counts"]["legs"] = len(
+                _info.get("legs") or [])
     return out
 
 

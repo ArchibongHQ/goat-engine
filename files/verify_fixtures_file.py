@@ -40,6 +40,30 @@ def load_json(path):
         return json.load(f)
 
 
+def manifest_builder_path(run_dir, manifest, verifier_dir=None):
+    """Builder file the determinism manifest actually hashed.
+
+    The builder writes the manifest beside its output and hashes
+    itself, so the run folder copy is the proof. A closeout rerun
+    from the repo must hash that copy, not the newer builder beside
+    the verifier. The builder beside the verifier is the fallback
+    when the run folder carries no copy. The manifest name is
+    reduced to a basename so it cannot point outside either folder.
+    """
+    name = os.path.basename(
+        str((manifest or {}).get("builder")
+            or "build_fixtures_file.py"))
+    if not name:
+        name = "build_fixtures_file.py"
+    run_builder = os.path.join(run_dir, name)
+    if os.path.isfile(run_builder):
+        return run_builder
+    if verifier_dir is None:
+        verifier_dir = os.path.dirname(os.path.abspath(__file__))
+    beside = os.path.join(verifier_dir, name)
+    return beside if os.path.isfile(beside) else run_builder
+
+
 def section_blocks(html_text):
     """Split the HTML into per-fixture blocks keyed by eventId, in file order."""
     pat = re.compile(r"<section class='card' id='([^']+)'>")
@@ -672,11 +696,19 @@ def main():
                 got = _sha(path) if os.path.isfile(path) else None
                 if got != want:
                     problems.append("input %s changed since build" % rel)
-            builder = os.path.join(os.path.dirname(
-                os.path.abspath(__file__)), "build_fixtures_file.py")
-            if os.path.exists(builder) and \
-                    _sha(builder) != man.get("builder_sha256"):
-                problems.append("builder changed since build")
+            builder = manifest_builder_path(run, man)
+            if os.path.exists(builder):
+                builder_sha = _sha(builder)
+                ev9.append("builder hashed: %s sha256 %s"
+                           % (builder, builder_sha[:8]))
+                if builder_sha != man.get("builder_sha256"):
+                    problems.append(
+                        "builder changed since build: %s sha256 %s "
+                        "!= manifest %s"
+                        % (builder, builder_sha[:8],
+                           str(man.get("builder_sha256"))[:8]))
+            else:
+                problems.append("builder missing: %s" % builder)
             if not man.get("generated_at"):
                 problems.append("manifest has no generated_at")
             ev9.append("proof manifest: %s (generated_at %s, no rebuild)"
