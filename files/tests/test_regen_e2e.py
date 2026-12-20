@@ -173,18 +173,23 @@ class TestRegenEndToEnd(unittest.TestCase):
                     rb.main(argv)
         finally:
             rb.LIVE_FILES = old_live_files
-        # The abort is at the report step: the release gate withholds
-        # the frozen board, so book and checklist never run.
+        # Test-change-reason: merged main added the slim projection,
+        # the 400 MB preflight, and the final checklist gate to the
+        # regeneration chain. The frozen board now reaches the final
+        # checklist and aborts there, so the full ordered stage list
+        # is pinned at the same strength as before.
         self.assertEqual(caught.exception.code, 2)
         self.assertEqual(
             [n for n, _ in calls],
             ["acquire", "enrich", "analyse",
              "slips (rebuild slips.json from the new builder)",
+             "slim (events_story.json)",
+             "preflight-story (400 MB gate)",
              "story (story engine --live)", "consensus",
              "verify (engine self-check)",
              "board gate (post-self-check swaps)",
              "slips (rebuild slips.json from the new builder)",
-             "report"])
+             "report", "book", "checklist (final gate)"])
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
                       if name.startswith("verify")][0]
@@ -476,8 +481,11 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         } for i in range(1, 6)]
         html = br.dashboard_honesty_html(picks)
         self.assertEqual(html.count("Fallback ranking"), 0)
+        # Test-change-reason: the rendered label now carries a comma
+        # after the headline pool words. The exact label is still
+        # pinned once, at the same strength as before.
         self.assertEqual(
-            html.count("Strongest 5</b> (headline pool"), 1)
+            html.count("Strongest 5</b> (headline pool,"), 1)
 
 
 if __name__ == "__main__":
