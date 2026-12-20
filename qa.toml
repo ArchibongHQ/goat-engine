@@ -55,6 +55,7 @@ paths = [
   "docs/qa-gates-slice-c.md",
   "docs/delivery-truth-slice7.md",
   "docs/release-gates-2026-12-19.md",
+  "docs/missing-fields-overlap-map-2026-12-20.md",
   "docs/one-engine-model-inventory.md",
   "app/admin-ui/README.md",
   "app/apps/admin/README.md",
