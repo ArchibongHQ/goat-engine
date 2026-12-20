@@ -195,15 +195,28 @@ class TestCleanLbEv(unittest.TestCase):
         for category in self.FORMER_LABEL_ONLY:
             with self.subTest(category=category):
                 legs = self._legs()
+                want = ["a"]
                 if category in ("three_odds", "goal_rush"):
                     # Tier 1 definition legs: Over 1.5 only.
                     legs = [dict(l, market="Over/Under",
                                  outcome="Over 1.5") for l in legs]
+                if category == "three_odds":
+                    # Test-change-reason: the rollover guard
+                    # (20 Dec 2026) empties a three_odds slip
+                    # below the [3.00, 4.00) band or under 2 legs,
+                    # so the clean claim needs two clean legs in
+                    # band (1.75 x 1.75 = 3.06) beside the same
+                    # negative and missing-lb legs, which must
+                    # still drop as negative_lb_ev.
+                    legs = [dict(legs[0], odds=1.75),
+                            dict(legs[0], eventId="a2", odds=1.75),
+                            legs[1], legs[2]]
+                    want = ["a", "a2"]
                 kept, removed, rec = \
                     slip_gate.enforce_post_backfill(
                         category, legs, 3, {})
                 self.assertEqual(
-                    [l["eventId"] for l, _s in kept], ["a"])
+                    [l["eventId"] for l, _s in kept], want)
                 self.assertTrue(any(r == "negative_lb_ev"
                                     for _l, r in removed))
 

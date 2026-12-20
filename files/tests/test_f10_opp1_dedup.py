@@ -316,11 +316,17 @@ class TestDedupUnit(unittest.TestCase):
         self.assertIsNone(dup["combined_odds"])
         self.assertEqual(dup["duplicate_of"], "twenty_thousand_odds")
         self.assertEqual(len(dup["duplicate_legs"]), 3)
+        # Test-change-reason: joint_rates now also prints implied,
+        # 1-in-N, EV and leg count (20 Dec 2026 optimizer); the
+        # emptied duplicate must carry the exact empty-slip values
+        # for every field, not the old five.
         self.assertEqual(dup["joint_rates"],
                          {"joint_input": None, "joint_hit_rate": None,
                           "joint_c_hat": None,
                           "market_implied_joint": None,
-                          "break_even": None})
+                          "break_even": None, "implied": None,
+                          "one_in_n": None, "ev": None,
+                          "leg_count": 0})
         self.assertIn("Identical to twenty_thousand_odds — "
                       "not booked separately", dup["notes"])
 
