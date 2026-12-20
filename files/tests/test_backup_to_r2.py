@@ -718,5 +718,69 @@ class PreflightAndLock(unittest.TestCase):
             self.assertIn("lock held", log_text)
 
 
+class UploadRetry(unittest.TestCase):
+    # Live 20 Dec 2026: the 19 Dec archive failed with "upload
+    # response: not json", no HTTP status recorded, no retry, so
+    # one transient worker reply killed the whole day.
+    def run_upload(self, fake, td):
+        with patched_paths(td), \
+                mock.patch.object(r2.subprocess, "run", fake), \
+                mock.patch.object(r2.time, "sleep", lambda s: None):
+            return r2.upload(Path(td) / "p.part000",
+                             "goat-backup/runs/x.tar.xz.part000",
+                             "tok-secret-value")
+
+    def test_not_json_then_success_logs_status_not_body(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            if len(calls) == 1:
+                return _sp.CompletedProcess(
+                    [], 0, stdout="<html>busy</html>\n503", stderr="")
+            return _sp.CompletedProcess(
+                [], 0,
+                stdout='{"size": 5, "etag": "e0"}\n200', stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            body = self.run_upload(fake, td)
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(body, {"size": 5, "etag": "e0"})
+        self.assertEqual(len(calls), 2)
+        self.assertIn("attempt=1 not_json http=503", log_text)
+        self.assertNotIn("busy", log_text)
+        self.assertNotIn("tok-secret-value", log_text)
+
+    def test_not_json_exhausted_bounded(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            return _sp.CompletedProcess(
+                [], 0, stdout="gateway page\n502", stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(RuntimeError) as cm:
+                self.run_upload(fake, td)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("not_json http=502", str(cm.exception))
+        self.assertNotIn("gateway", str(cm.exception))
+
+    def test_signature_raises_at_once_for_remint(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            return _sp.CompletedProcess(
+                [], 0,
+                stdout='{"error": "bad signature"}\n403', stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(RuntimeError) as cm:
+                self.run_upload(fake, td)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("signature", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
