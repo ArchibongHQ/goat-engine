@@ -47,6 +47,7 @@ PRICING_FILES = {
     "ne2_packet_adapter.py", "learning.py", "corners_pricing.py",
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "arbiter_live.py", "arbiter_producer.py",
+    "arbiter_producers.py",
 }
 # Files whose reads only acquire, enrich, display or record.
 DISPLAY_FILES = {
