@@ -404,7 +404,7 @@ def validate_post_backfill(category, legs, requested, cfg=None):
     band = _band(category, cfg)
     guard = _rollover_build(category, cfg)
     if guard is not None and pairs:
-        if not (3 <= len(pairs) <= guard["cap"]) or total is None \
+        if not (2 <= len(pairs) <= guard["cap"]) or total is None \
                 or not (guard["target"] <= total < guard["ceiling"]):
             violations.append(
                 f"rollover guard: {len(pairs)} leg(s) at combined "
@@ -576,7 +576,7 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     guard = _rollover_build(category, cfg)
     if guard is not None and kept:
         total = _total_odds(kept)
-        if not (3 <= len(kept) <= guard["cap"]) or total is None \
+        if not (2 <= len(kept) <= guard["cap"]) or total is None \
                 or not (guard["target"] <= total < guard["ceiling"]):
             # Below the band there is no renamed short slip and
             # no filler: every remaining leg drops with the
