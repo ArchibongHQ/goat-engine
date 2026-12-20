@@ -2379,79 +2379,60 @@ def _num_or_none(x):
 
 
 def _audit_bound(audit, v):
-    """Exact-key binding: stamped market/outcome/specifier/odds
-    must match the shipped selection. No stamp is unbound."""
-    if not isinstance(audit, dict) or not isinstance(v, dict):
-        return False
-    key = audit.get("evidence_key")
-    if not isinstance(key, dict):
-        if not audit.get("audited_market"):
-            return False
-        key = {"eventId": audit.get("audited_eventId"),
-               "market": audit.get("audited_market"),
-               "outcome": audit.get("audited_outcome"),
-               "specifier": audit.get("audited_specifier"),
-               "odds": audit.get("audited_odds")}
-    if not key.get("market") or not key.get("outcome") \
-            or _num_or_none(key.get("odds")) is None:
-        return False
-    if key.get("eventId") and key.get("eventId") != v.get("eventId"):
-        return False
-    return (str(key.get("market") or "").strip()
-            == str(v.get("market") or "").strip()
-            and str(key.get("outcome") or "").strip()
-            == str(v.get("outcome") or "").strip()
-            and str(key.get("specifier") or "").strip()
-            == str(v.get("specifier") or "").strip()
-            and _num_or_none(key.get("odds"))
-            == _num_or_none(v.get("odds")))
+    """Exact-key binding, one truth in board_presentation."""
+    return board_presentation._audit_bound(audit, v)
 
 
 def _accepted_audit(v):
     """(audit, accepted label, stale) for the shipped selection.
 
-    The audit bound to the final pick judges it; a stale or
-    unbound SUPPORTED reads UNVERIFIABLE and never headlines or
-    counts as supported. NOT_SUPPORTED is kept."""
-    gv = v.get("goal_verifier") if isinstance(v, dict) else None
-    if not isinstance(gv, dict):
-        return None, None, False
-    audits = [gv.get(name) for name in
-              ("evidence_audit", "swap_target_audit")
-              if isinstance(gv.get(name), dict)]
-    if not audits:
-        return None, None, False
-    for audit in audits:
-        if _audit_bound(audit, v):
-            label = audit.get("verdict_before_downgrade") \
-                or audit.get("verdict")
-            return audit, str(label).upper() if label else None, False
-    preferred = gv.get("swap_target_audit") \
-        if gv.get("action") == "SWAP" else gv.get("evidence_audit")
-    audit = preferred if isinstance(preferred, dict) else audits[0]
-    original = str(audit.get("verdict_before_downgrade")
-                   or audit.get("verdict") or "").upper()
-    accepted = "NOT_SUPPORTED" if original == "NOT_SUPPORTED" \
-        else "UNVERIFIABLE"
-    return audit, accepted, True
+    One label truth: board_presentation.audit_state. The audit
+    bound to the exact final market, line, outcome and odds
+    judges it; a stamped audit that mismatches the shipped
+    pick reads UNVERIFIABLE (watchlist) and NOT_SUPPORTED
+    is kept (hard
+    block). Header, cards, headline pool and slip pool read
+    the same label."""
+    state = board_presentation.audit_state(v)
+    return state["audit"], state["label"], state["stale"]
 
 
 def _audit_verdict(v):
-    # A3 closeout: NOT_SUPPORTED can sit in the direct stamp or in
-    # engine_selfcheck, not only goal_verifier. Any location wins,
-    # fail closed, so a headline never crowns it.
-    labels = [str(v.get("evidence_verdict") or "").upper(),
-              str(v.get("evidence_audit_verdict") or "").upper()]
-    esc = v.get("engine_selfcheck") or {}
-    if isinstance(esc, dict):
-        labels.append(str((esc.get("evidence_audit") or {})
-                          .get("verdict") or "").upper())
-    if "NOT_SUPPORTED" in labels:
-        return "NOT_SUPPORTED"
-    _audit, accepted, _stale = _accepted_audit(v)
-    if accepted:
-        return accepted
-    return next((label for label in labels if label), None)
+    return board_presentation.accepted_audit_label(v)
+
+
+def reaudit_stale_verdicts(verdicts, enrichment):
+    """Fresh exact audit for stale rows, before slips build.
+
+    An odds refresh after verification (Arsenal v Man Utd
+    corners audited at 1.45, shipped at 1.46) left the audit
+    stale, so the card read watchlist and the header counted
+    zero slip-eligible while the verdict stamp said eligible.
+    The cure is a fresh audit on the final market, line,
+    outcome and odds with the fixture enrichment record, not
+    a relaxed binding: Q4 stays, NOT_SUPPORTED hard-blocks
+    every slip and UNVERIFIABLE is watchlist only. A re-audit
+    that fails leaves the row stale and downgraded, named on
+    the card, never silently supported. Picks never change;
+    the arbiter still only chooses GOAT, Oracle or reject.
+    Returns (verdicts, stats)."""
+    import repair_evidence
+
+    def _reaudit(verdict, record):
+        if not isinstance(record, dict) or not record:
+            # No enrichment record: a fresh audit would judge
+            # an empty packet, not the fixture. Stay stale and
+            # downgraded (watchlist) instead of inventing a
+            # NOT_SUPPORTED from missing inputs.
+            raise ValueError("no enrichment record for re-audit")
+        return repair_evidence._default_reaudit(verdict, record)
+
+    repaired, stats = repair_evidence.repair_verdicts(
+        {"verdicts": verdicts},
+        reaudit_fn=_reaudit,
+        enrichment=enrichment if isinstance(enrichment, dict)
+        else {})
+    return repaired.get("verdicts") or verdicts, stats
 
 
 def verifier_headline(result, swap_records=None,
@@ -2897,8 +2878,13 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
             _age = board_presentation.leg_odds_age(v, now or datetime.now(timezone.utc))
             body += f"<p class='meta'>{esc(_age['text'])}.</p>"
             _cov = board_presentation.coverage_vector(
-                v, now or datetime.now(timezone.utc))
+                v, now or datetime.now(timezone.utc),
+                enrich=enrich, event=event)
             body += f"<p class='meta'>{esc(_cov['text'])}</p>"
+            _watch = board_presentation.watchlist_reason(v, now)
+            if _watch:
+                body += (f"<p class='meta'>Watchlist reason: "
+                         f"{esc(_watch)}.</p>")
             _conflict = board_presentation.story_conflict_line(v)
             if _conflict:
                 body += f"<p class='meta'>{esc(_conflict)}</p>"
@@ -3348,7 +3334,8 @@ def evidence_direction_monitor_line(verdicts):
            share(plus, n), fam_text))
 
 
-def ad_wiring_section(verdicts, slips, events, coverage=None):
+def ad_wiring_section(verdicts, slips, events, coverage=None,
+                      enrichment=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
     pricing coverage table, and selection family distribution.
@@ -3402,7 +3389,7 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             comp = report.get("data_completeness") or {}
             parts.append(
                 f"<p>Data lines: coverage tiers "
-                f"{esc(str(board_presentation.coverage_counts(verdicts)['tiers']) if True else 'not recorded')}, "
+                f"{esc(str(board_presentation.coverage_counts(verdicts, enrichment=enrichment, events={e.get('eventId'): e for e in events or [] if isinstance(e, dict)})['tiers']))}, "
                 f"{comp.get('with_data_score')}/"
                 f"{comp.get('fixtures')} fixtures with a quality score, "
                 f"{comp.get('with_previews')} with preview count "
@@ -4431,6 +4418,19 @@ def main(argv=None):
     enrichment = load("enrichment_v2.json", None)
     if not isinstance(enrichment, dict):
         enrichment = None
+    if not args.use_existing_slips:
+        # Fresh exact audit at the final price before slips,
+        # cards and header read the label. Gated-slips mode
+        # renders the booked board as gated, so it never
+        # re-audits under a frozen slip table.
+        verdicts, _reaudit_stats = reaudit_stale_verdicts(
+            verdicts, enrichment)
+        verdicts_data["verdicts"] = verdicts
+        if _reaudit_stats.get("reaudited") \
+                or _reaudit_stats.get("reaudit_failed") \
+                or _reaudit_stats.get("stale"):
+            print("[build_report] evidence re-audit: %s"
+                  % _reaudit_stats, file=sys.stderr)
     codes_raw = load("codes.json", None)
     codes = None
     booked_names = {}
@@ -4738,7 +4738,8 @@ def main(argv=None):
     calibration_html = _calibration_line_html(BASE)
     information_html = _information_test_html(BASE)
     ad_html = ad_wiring_section(verdicts_sorted, slips, events,
-                                coverage=coverage)
+                                coverage=coverage,
+                                enrichment=enrichment)
     # A4/D4: one coverage manifest for dashboard, fixture header
     # and Notes; Notes generated from it, never hand-quoted shares.
     manifest = coverage_manifest(coverage, _ss_census, verdicts_sorted)
@@ -4792,7 +4793,8 @@ def main(argv=None):
         verdicts_sorted, build_time,
         delivery_time=verdicts_data.get("delivered_at"),
         cutoff_time=_cutoff_time, scored_days=_scored_days,
-        sample_size=_sample)
+        sample_size=_sample, enrichment=enrichment,
+        events=ev_by_id)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">

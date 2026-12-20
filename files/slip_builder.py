@@ -175,6 +175,10 @@ try:
 except Exception:  # noqa: BLE001
     _coherence_gate = None
 try:
+    import board_presentation as _board_presentation
+except Exception:  # noqa: BLE001
+    _board_presentation = None
+try:
     import family_calibration as _family_calibration  # F-358
 except Exception:  # noqa: BLE001 -- haircuts must never crash slips
     _family_calibration = None
@@ -1117,9 +1121,19 @@ def audit_verdict(v):
     Lottery because the label sat where this reader never looked.
     The label can live in the direct evidence_verdict stamp or in
     engine_selfcheck.evidence_audit, not only goal_verifier.
-    NOT_SUPPORTED in any of them wins, fail closed."""
+    NOT_SUPPORTED in any of them wins, fail closed.
+
+    One label truth (20 Dec 2026): the slip pool reads the same
+    accepted label as the header and the cards. A stale audit
+    (audited at 1.45, shipped at 1.46) reads UNVERIFIABLE here
+    too, never SUPPORTED, so a watchlist card cannot enter a
+    slip through a second reader. The cure for a stale audit
+    is a fresh audit at the final price, wired in build_report
+    before slips build."""
     if not isinstance(v, dict):
         return None
+    if _board_presentation is not None:
+        return _board_presentation.accepted_audit_label(v)
     labels = []
     if v.get("evidence_verdict"):
         labels.append(str(v["evidence_verdict"]))
