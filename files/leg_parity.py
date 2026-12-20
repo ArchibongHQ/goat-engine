@@ -96,6 +96,10 @@ CLEAN_CATEGORIES = frozenset({
     # Audit slips, 18 Dec 2026: clean floor in slips_config.json,
     # so they partition with the other clean categories.
     "ev_plus_six", "verified_three", "plus_line_away_five",
+    # P categories, 19 Dec 2026: clean floor, never label-only.
+    # Only lottery_ticket and overnight stay label-only.
+    "single_pick", "top_3_slip_score", "top_5_slip_score",
+    "top_8_slip_score", "non_under_three", "singles_basket",
     # Shadow slips stay clean; retired names stay listed so
     # historical boards are judged by the same floor.
     "xg_10", "nonsenior",

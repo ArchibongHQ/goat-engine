@@ -2805,10 +2805,43 @@ def _valid_best_line(line):
     return line
 
 
+def _carry_exact_leg_gate_fields(leg, v):
+    """Carry odds age and the exact-leg audit onto a synthetic leg.
+
+    The release gate (Q4/Q17) fails closed without a fresh audit
+    on the exact final leg and a known odds age. A synthetic leg
+    must not inherit the selected pick audit when it is a
+    different market, specifier, outcome or price: that audit
+    never judged this leg. It carries the audit only when the
+    stamp matches this leg exactly, and odds age only as
+    recorded on the source verdict or line. Nothing is invented:
+    a leg with no exact audit stays audit-missing and the gate
+    drops it."""
+    if leg.get("odds_age_hours") is None and \
+            (v or {}).get("odds_age_hours") is not None:
+        leg["odds_age_hours"] = v["odds_age_hours"]
+    if leg.get("goal_verifier"):
+        return leg
+    gv = (v or {}).get("goal_verifier") or {}
+    audit = gv.get("evidence_audit") or {}
+    stamp = (str(audit.get("audited_market") or "").strip(),
+             str(audit.get("audited_specifier") or "").strip(),
+             str(audit.get("audited_outcome") or "").strip())
+    identity = (str(leg.get("market") or "").strip(),
+                str(leg.get("specifier") or "").strip(),
+                str(leg.get("outcome") or "").strip())
+    if audit and stamp == identity and \
+            _num(audit.get("audited_odds")) is not None and \
+            _num(audit.get("audited_odds")) == _num(leg.get("odds")):
+        leg["goal_verifier"] = gv
+    return leg
+
+
 def _leg_truth(leg, v, normalise=True):
     """F-351: a non-verdict leg carries labels, penalty and
     rationale computed for THAT leg, never inherited from the
     fixture verdict (26/61 booked legs inherited both)."""
+    _carry_exact_leg_gate_fields(leg, v)
     leg.setdefault("odds_retrieved_at", v.get("odds_retrieved_at"))
     if _coherence_gate is not None:
         if normalise and leg.get("raw_prob") is not None \
@@ -2926,6 +2959,13 @@ def _family_synthetic_leg(v, fam, line):
                    line["market"], line["outcome"])
         if leg["is_alt"] else
         "family best line matches the board pick")
+    # A best line audited on its exact identity carries that
+    # audit and its odds age onto the leg; without them the
+    # release gate fails closed on this leg (Q4/Q17).
+    if line.get("goal_verifier"):
+        leg["goal_verifier"] = line["goal_verifier"]
+    if line.get("odds_age_hours") is not None:
+        leg["odds_age_hours"] = line["odds_age_hours"]
     _cl = _corners_lambda(v, leg)
     if _cl is not None:
         leg["corners_lambda"] = _cl
@@ -3485,10 +3525,13 @@ def _best_line_of(v):
         "odds": odds, "raw_prob": raw_prob,
         "combined_score": combined, "confidence": confidence,
     }
-    for key in ("implied_prob", "value_edge", "raw_edge"):
+    for key in ("implied_prob", "value_edge", "raw_edge",
+                "odds_age_hours"):
         num = _num(line.get(key))
         if num is not None:
             clean[key] = num
+    if isinstance(line.get("goal_verifier"), dict):
+        clean["goal_verifier"] = line["goal_verifier"]
     sb = line.get("score_breakdown")
     if isinstance(sb, dict):
         clean["score_breakdown"] = sb
@@ -3502,8 +3545,10 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
     The leg is NOT the verdict's selection: its market fields come from
     the line, its numbers are the line's, and it carries markers saying
     so (sourced_from, evaluated_not_selected, h2h_check,
-    story_agree_on_line). It deliberately carries NO goal_verifier
-    block: that block describes the SELECTED pick, not the line. The
+    story_agree_on_line). It carries a goal_verifier block only
+    when the line itself was audited on this exact identity: the
+    selected pick block describes a different leg and never
+    rides along (Q4/Q17 fail closed without an exact audit). The
     booking driver binds on bookAs (which describes the line), the
     validator checks the leg against the recorded best_line (the R26 /
     R19 best-line exception), and the verifier's _update_slip_leg
@@ -3540,6 +3585,10 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
         leg["implied_prob"] = line["implied_prob"]
     if line.get("raw_edge") is not None:
         leg["raw_edge"] = line["raw_edge"]
+    if line.get("goal_verifier"):
+        leg["goal_verifier"] = line["goal_verifier"]
+    if line.get("odds_age_hours") is not None:
+        leg["odds_age_hours"] = line["odds_age_hours"]
     if v.get("track") is not None:
         leg["track"] = v["track"]
     _leg_truth(leg, v)
@@ -3902,8 +3951,9 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
     inventory, via tier1_ratings), on a fixture that passed the §2.1 /
     §2.2 support test. Markers say so
     (sourced_from="tier1_calibrated_pool", evaluated_not_selected=True,
-    h2h_check="unavailable"); it carries NO goal_verifier block (that
-    block describes the selected pick, not the line). The leg's printed
+    h2h_check="unavailable"); it carries a goal_verifier block
+    only when that audit stamps this exact leg (that block
+    otherwise describes the selected pick, not the line). The leg's printed
     confidence is c_hat — the band-discounted calibrated P(Over 1.5) —
     never the raw model P (raw_prob carries the undiscounted p_model
     for reference); confidence_basis says so. value_edge is the model

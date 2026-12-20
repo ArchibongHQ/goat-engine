@@ -62,9 +62,16 @@ def make_verdict(i, league="Synthetic League", home=None, away=None,
         "action": "KEEP",
         "agreement": {"agree": True, "distance_pts": 1.0,
                       "evidence": "synthetic", "story_pick": None},
+        # Exact-leg audit stamp (Q4/Q17): the release gate fails
+        # closed without a fresh SUPPORTED audit on this market,
+        # specifier, outcome and price.
         "evidence_audit": {"verdict": "SUPPORTED", "delta_pts": 0.5,
                            "evidence": "synthetic", "flags": [],
-                           "recomputed_prob": raw_prob},
+                           "recomputed_prob": raw_prob,
+                           "audited_market": market,
+                           "audited_specifier": "total=1.5",
+                           "audited_outcome": outcome,
+                           "audited_odds": odds},
         "reason": "no strong disagreement",
         "swap": None,
     }
@@ -79,7 +86,11 @@ def make_verdict(i, league="Synthetic League", home=None, away=None,
         "ev_value": round(92.0 * odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
         "score_breakdown": {"edge": edge, "confidence": 65, "data": data,
                             "lowvar": 85, "news": 70, "total": combined},
-        "value_edge": edge, "thin_data": False, "early_pass_done": early,
+        # Probability truth consistent with confidence and odds,
+        # so the quarantine check judges routing, not arithmetic.
+        "value_edge": round(92.0 - 100.0 / odds, 2),
+        "odds_age_hours": 1.0,
+        "thin_data": False, "early_pass_done": early,
         "pivoted": False, "specifier": "total=1.5",
         "goal_verifier": gv,
     }
@@ -351,17 +362,19 @@ class TestEarlyPassSplit(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_nonsenior_is_twentieth_of_twenty_one_approved_slips(self):
+    def test_nonsenior_is_twenty_sixth_of_twenty_seven_approved_slips(self):
         # Test-change-reason: strategy slips (17 Dec 2026) made it
         # 16 approved slips; audit 18 Dec 2026 adds EV+ Six,
         # Verified Three and Plus-Line Away Five, and three_odds
         # was restored first and PR #719 added enhanced second,
-        # so 21 in total, nonsenior 20th,
-        # overnight last.
+        # so 21 in total. The approved P categories (19 Dec 2026)
+        # add single_pick, the three Slip Score slips,
+        # non_under_three and singles_basket before ev_plus_six,
+        # so 27 in total, nonsenior 26th, overnight last.
         cfg = slip_builder.load_config(CONFIG)
-        self.assertEqual(len(cfg["approved_slips"]), 21)
+        self.assertEqual(len(cfg["approved_slips"]), 27)
         self.assertEqual(cfg["approved_slips"][0], "three_odds")
-        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 19)
+        self.assertEqual(cfg["approved_slips"].index("nonsenior"), 25)
         self.assertIn("nonsenior", cfg["approved_slips"])
         self.assertEqual(cfg["global"]["board_order"][-2], "nonsenior")
         self.assertIn("nonsenior", cfg["global"]["build_order"])

@@ -40,15 +40,28 @@ def leg(eid, odds=1.25, family="totals", market="Over/Under",
          "market_id": "18", "specifier": "total=1.5",
          "outcome": outcome, "odds": odds,
          "kickoff_wat": "2099-01-01T00:00:00Z",
-         "c_hat": 95.0, "confidence": 95.0,
-         "confidence_calibrated": 95.0, "implied_prob": 88.0,
+         "c_hat": 88.0, "confidence": 88.0,
+         "confidence_calibrated": 88.0,
          "story_pick": {"market": market, "outcome": outcome},
          "story_disagrees": False,
-         # ev_value positive (16 Dec soften, Peter option 2):
-         # clean eligibility requires point EV positive as well
-         # as push-corrected lb_ev >= -0.10.
-         "ev_value": 18.8, "lb_ev": 0.1}
+         "lb_ev": 0.1}
     d.update(kw)
+    # Probability truth derived from the final confidence and
+    # odds, plus exact-leg audit and odds age (Q4/Q17), unless
+    # the caller set them: the release gate then judges parity
+    # and caps, not stale synthetic arithmetic. A caller-set
+    # value_edge or ev_value stands as the test claim.
+    conf = float(d.get("confidence") or 88.0)
+    d.setdefault("value_edge", round(conf - 100.0 / odds, 2))
+    d.setdefault("ev_value", round(conf * odds - 100.0, 1))
+    d.setdefault("implied_prob", round(conf - 8.0, 2))
+    d.setdefault("odds_age_hours", 1.0)
+    d.setdefault("goal_verifier", {"action": "KEEP",
+        "evidence_audit": {"verdict": "SUPPORTED",
+            "audited_market": d["market"],
+            "audited_specifier": d["specifier"],
+            "audited_outcome": d["outcome"],
+            "audited_odds": odds}})
     return d
 
 
@@ -193,12 +206,20 @@ class TestSlipGateCapsHoldAfterEnforce(unittest.TestCase):
 
 class TestRefillAndMintCaps(unittest.TestCase):
     def _current(self, n=6):
+        # Test-change-reason: D5 (19 Dec 2026) drops adverse
+        # bind drift over 25 percent even when the bound price
+        # passes the band, so a bound 1.1 against analysed 1.5
+        # would drop every current leg and the cap refill would
+        # have nothing to refill around. Bound equals analysed.
         return [(leg(f"c{i}", odds=1.5, family=f"f{i}",
                      market="1X2", outcome="Home"),
-                 {"odds": 1.1}) for i in range(n)]
+                 {"odds": 1.5}) for i in range(n)]
 
     def test_refill_respects_family_and_handicap_caps(self):
-        pool = [ah(f"p{i}", odds=1.5, value_edge=50.0)
+        # Handicap legs rank first on a consistent higher
+        # confidence; a 50 point edge claim is quarantined.
+        pool = [ah(f"p{i}", odds=1.5, confidence=91.0,
+                   c_hat=91.0, confidence_calibrated=91.0)
                 for i in range(4)] + \
             [leg(f"q{i}", odds=1.5, family=f"g{i}", market="1X2",
                  outcome="Home") for i in range(4)]

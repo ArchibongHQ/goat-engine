@@ -292,6 +292,16 @@ class TestBackfillRefill(unittest.TestCase):
                 "story_pick": {"market": "1X2",
                                "outcome": "Home"},
                 "story_disagrees": False, "thin_data": False,
+                # Exact-leg audit and odds age (Q4/Q17): Lottery
+                # admits the below-floor leg labelled, but never
+                # an audit-missing or stale-odds leg.
+                "odds_age_hours": 1.0,
+                "goal_verifier": {"action": "KEEP",
+                    "evidence_audit": {"verdict": "SUPPORTED",
+                        "audited_market": "1X2",
+                        "audited_specifier": "",
+                        "audited_outcome": "Home",
+                        "audited_odds": 2.0}},
                 "kickoff_wat": "2099-01-01T00:00:00Z"}
         binder = lambda c: ({"odds": 2.0}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
@@ -330,6 +340,15 @@ class TestBackfillRefill(unittest.TestCase):
                 "ev_value": 35.0,
                 "kickoff_wat": "2099-01-01T00:00:00Z",
                 "sourced_from": "family_best_line:draw_no_bet",
+                # Exact-leg audit and odds age (Q4/Q17), so the
+                # drop reason is the bind drift fence itself.
+                "odds_age_hours": 1.0,
+                "goal_verifier": {"action": "KEEP",
+                    "evidence_audit": {"verdict": "SUPPORTED",
+                        "audited_market": "Draw No Bet",
+                        "audited_specifier": "",
+                        "audited_outcome": "Away",
+                        "audited_odds": 2.25}},
                 "parity": {"ok": True, "reasons": []}}
         binder = lambda c: ({"odds": 1.40}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,

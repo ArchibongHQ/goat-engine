@@ -23,15 +23,31 @@ CONFIG = os.path.join(STAGE, "slips_config.json")
 
 
 def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier="",
-         raw_prob=95.0):
+         raw_prob=None):
+    # Probability truth consistent by construction (Q4/Q17):
+    # confidence is implied plus the claimed edge, capped, and
+    # the line carries its own exact-leg SUPPORTED audit and
+    # odds age, so the release gate judges the family pool
+    # mechanism, not stale synthetic arithmetic.
+    conf = min(92.0, round(100.0 / odds + edge, 2))
     return {"market": market, "market_id": str(market_id),
             "specifier": specifier, "outcome": outcome, "odds": odds,
-            "raw_prob": raw_prob, "combined_score": 60.0,
-            "confidence": 92.0,
-            "value_edge": edge, "raw_edge": edge,
+            "raw_prob": conf if raw_prob is None else raw_prob,
+            "combined_score": 60.0,
+            "confidence": conf, "c_hat": conf,
+            "value_edge": round(conf - 100.0 / odds, 2),
+            "raw_edge": round(conf - 100.0 / odds, 2),
+            "ev_value": round(conf * odds - 100.0, 1),
+            "odds_age_hours": 1.0,
+            "goal_verifier": {"action": "KEEP", "trigger": "NONE",
+                "evidence_audit": {"verdict": "SUPPORTED",
+                    "audited_market": market,
+                    "audited_specifier": specifier,
+                    "audited_outcome": outcome,
+                    "audited_odds": odds}},
             # De-vigged implied near confidence: coherent leg
             # (Option A coherence quarantine, 17 Dec 2026).
-            "implied_prob": 84.0,
+            "implied_prob": round(conf - 8.0, 2),
             "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                                 "data": 70, "lowvar": 85, "news": 70,
                                 "total": 60.0}}
@@ -41,6 +57,10 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
        audit="SUPPORTED", league="Synthetic League", level="Senior",
        early=False, market="Over/Under", outcome="Over 2.5",
        market_family="totals", families=None, xg=None):
+    # Confidence rises with the claimed edge but stays inside
+    # the quarantine caps; value_edge and ev_value are derived
+    # from confidence and odds so they always agree (Q4/Q17).
+    conf = round(min(92.0, 70.0 + edge * 0.5), 2)
     v = {
         "eventId": "sr:match:920000%02d" % i,
         "home": "Home %d" % i, "away": "Away %d" % i,
@@ -48,10 +68,12 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
         "kickoff_wat": "2026-12-12 12:00:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "market_family": market_family, "market_id": "18",
-        "specifier": "total=2.5", "odds": odds, "raw_prob": 70.0,
-        "combined_score": 60.0, "confidence": 92, "c_hat": 92.0,
-        "ev_value": round(92.0 * odds - 100.0, 1), "lb_ev": 0.05, # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
-        "implied_prob": 84.0, "value_edge": edge,
+        "specifier": "total=2.5", "odds": odds, "raw_prob": conf,
+        "combined_score": 60.0, "confidence": conf, "c_hat": conf,
+        "ev_value": round(conf * odds - 100.0, 1), "lb_ev": 0.05,
+        "implied_prob": round(conf - 8.0, 2),
+        "value_edge": round(conf - 100.0 / odds, 2),
+        "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
         "story_disagrees": False,
         "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
@@ -64,9 +86,14 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
             "action": action, "trigger": trigger,
             "agreement": {"agree": True, "distance_pts": 1.0,
                           "evidence": "synthetic", "story_pick": None},
+            # Exact-leg audit stamp (Q4/Q17), verdict as given.
             "evidence_audit": {"verdict": audit, "delta_pts": 0.5,
                                "evidence": "synthetic", "flags": [],
-                               "recomputed_prob": 70.0},
+                               "recomputed_prob": conf,
+                               "audited_market": market,
+                               "audited_specifier": "total=2.5",
+                               "audited_outcome": outcome,
+                               "audited_odds": odds},
             "reason": "%s: synthetic" % trigger, "swap": None,
             "swap_target_audit": None},
         "evaluated_families": families or {},
@@ -188,7 +215,7 @@ class TestFamilyPools(unittest.TestCase):
         self.addCleanup(self._corners_env.stop)
 
     def test_family_categories_fill_from_best_lines(self):
-        # Audit 18 Dec 2026: 21 slips share the overlap cap, so the
+        # Audit 18 Dec 2026: slips share the overlap cap, so the
         # board needs enough fixtures for every family to fill.
         out = build(family_board(30))
         for name, market, want in (
@@ -231,11 +258,21 @@ class TestFamilyPools(unittest.TestCase):
         # highest edge; it must appear once, as the final selection.
         # Doctrine EV ranking: the leg must also carry the best
         # lower-bound EV (confidence 75 @1.50), not edge alone.
+        # Gate-clean final leg (Q4/Q17): confidence, edge, EV and
+        # implied agree, and the audit stamp moves with the leg
+        # identity. A 50 point edge claim is quarantined as
+        # implausible and can never ship.
         vs[10].update(market="Corners - Over/Under", outcome="Over 9.5",
                       market_family="corners", market_id="900100",
-                      specifier="total=9.5", value_edge=50.0,
-                      confidence=92.0, c_hat=92.0, raw_prob=92.0,
-                      ev_value=38.0)
+                      specifier="total=9.5",
+                      value_edge=round(88.0 - 100.0 / 1.50, 2),
+                      confidence=88.0, c_hat=88.0, raw_prob=88.0,
+                      implied_prob=80.0,
+                      ev_value=round(88.0 * 1.50 - 100.0, 1))
+        vs[10]["goal_verifier"]["evidence_audit"].update(
+            audited_market="Corners - Over/Under",
+            audited_specifier="total=9.5",
+            audited_outcome="Over 9.5", audited_odds=1.50)
         vs[10]["bookAs"] = {"market_id": "900100",
                             "market_name": "Corners - Over/Under",
                             "specifier": "total=9.5",
@@ -291,7 +328,9 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         for v in vs:
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
-        self.assertEqual(len(out), 21)  # PR #719: enhanced slip, 21 total
+        # Test-change-reason: approved P categories (19 Dec
+        # 2026) take the board from 21 to 27 approved slips.
+        self.assertEqual(len(out), 27)
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)
