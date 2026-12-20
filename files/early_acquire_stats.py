@@ -300,15 +300,18 @@ print(f"  beyondELO teams indexed: {len(elo_by_team)}", flush=True)
 # cache second, one geocode per unknown stadium last. Forecasts batch
 # 50 points per call, 429/503 retry at most 3 attempts respecting
 # Retry-After, and every missing fixture says weather_unavailable.
-# Licence gate: the Open-Meteo free API is non commercial only for
-# this product on the licence record, so nothing fetches until
-# GOAT_WEATHER_LICENCE_CLEARED=1 records a lawful route or paid plan.
-def _weather_fetcher(url, timeout=25):
+# Lawful routes, verified 20 Dec 2026: MET Norway commercial use
+# under CC BY 4.0 after a human in authority accepts its terms and
+# GOAT_WEATHER_CONTACT identifies the client, or Open-Meteo paid
+# commercial API with GOAT_OPEN_METEO_API_KEY from secure runtime.
+# Open-Meteo free API remains non commercial only and never fetches
+# for this product. Provider defaults to met-norway.
+def _weather_fetcher(url, timeout=25, headers=None):
     dt = time.time() - _last_call[0]
     if dt < PACE:
         time.sleep(PACE - dt)
     _last_call[0] = time.time()
-    r = session.get(url, timeout=timeout)
+    r = session.get(url, timeout=timeout, headers=headers)
     try:
         data = r.json()
     except ValueError:
@@ -316,15 +319,35 @@ def _weather_fetcher(url, timeout=25):
     return r.status_code, data, dict(r.headers)
 
 try:
-    import weather_openmeteo as _wx
-    weather_summary = _wx.attach_weather(
-        events_in, fetcher=_weather_fetcher,
-        cache_path=os.environ.get(
-            "GOAT_STADIUM_COORDS_CACHE",
-            os.path.join(RAW, "stadium_coords_cache.json")),
-        licence_cleared=os.environ.get(
-            "GOAT_WEATHER_LICENCE_CLEARED") == "1",
-        retrieved_at=TS())
+    _weather_provider = os.environ.get(
+        "GOAT_WEATHER_PROVIDER", "met-norway").strip().lower()
+    _coords_cache = os.environ.get(
+        "GOAT_STADIUM_COORDS_CACHE",
+        os.path.join(RAW, "stadium_coords_cache.json"))
+    if _weather_provider == "open-meteo":
+        import weather_openmeteo as _wx
+        _open_meteo_key = os.environ.get("GOAT_OPEN_METEO_API_KEY")
+        weather_summary = _wx.attach_weather(
+            events_in, fetcher=_weather_fetcher,
+            cache_path=_coords_cache,
+            licence_cleared=bool(_open_meteo_key),
+            api_key=_open_meteo_key,
+            retrieved_at=TS())
+    elif _weather_provider == "met-norway":
+        import weather_metnorway as _wx
+        weather_summary = _wx.attach_weather(
+            events_in, fetcher=_weather_fetcher,
+            cache_path=_coords_cache,
+            forecast_cache_path=os.environ.get(
+                "GOAT_MET_NORWAY_FORECAST_CACHE",
+                os.path.join(RAW, "met_norway_forecast_cache.json")),
+            contact=os.environ.get("GOAT_WEATHER_CONTACT"),
+            terms_accepted=os.environ.get(
+                "GOAT_MET_NORWAY_TERMS_ACCEPTED") == "1",
+            retrieved_at=TS())
+    else:
+        raise ValueError(
+            "unknown GOAT_WEATHER_PROVIDER " + _weather_provider)
 except Exception as _wx_e:
     weather_summary = {
         "fixtures": len(events_in), "with_weather": 0,
@@ -335,12 +358,15 @@ except Exception as _wx_e:
             f"{type(_wx_e).__name__}: {_wx_e}")}
     for _ev in events_in:
         _ev["weather"] = {
-            "source": "open-meteo", "retrieved_at": TS(),
+            "source": os.environ.get(
+                "GOAT_WEATHER_PROVIDER", "met-norway"),
+            "retrieved_at": TS(),
             "value": None, "missing": True,
             "error": weather_summary["weather_unavailable"],
             "status": "missing"}
 if weather_summary.get("with_weather") == 0 and events_in:
-    note("open-meteo", weather_summary.get(
+    note(weather_summary.get("provider", "weather"),
+         weather_summary.get(
         "weather_unavailable",
         "weather_unavailable: 0 fixtures have weather"))
 print(f"  weather {weather_summary.get('with_weather')}/"
