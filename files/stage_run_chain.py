@@ -122,6 +122,11 @@ STAGE_FILES = (
     "corners_pressure_shadow.py",
     "early_story_shadow.py",
     "sportybet_stats_shadow.py",
+    "shadow.py",
+    "shadow_feed.py",
+    "story_shadow.py",
+    "promotion_report.py",
+    "shadow_trial_f8.py",
 )
 
 

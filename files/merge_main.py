@@ -762,6 +762,28 @@ def main():
         print("WARNING: news ablation shadow wiring failed (%s) - "
               "board stands" % type(_na_e).__name__)
 
+    # Family track stamp: the booking guard can only enforce what the
+    # board carries. Flags default live when no flags file exists.
+    # A disabled family is quarantined and named as a problem, because
+    # it needs a re-pick and must never ship silently.
+    try:
+        import shadow as _family_shadow
+        _flags = _family_shadow.load_flags(os.path.join(RUN, 'flags.json'))
+        verdicts, _flag_actions = _family_shadow.apply_flags_to_board(
+            verdicts, _flags)
+        _disabled = [a for a in _flag_actions
+                     if a.get('action', '').startswith('disabled')]
+        corrections.append(('family_flags', 'track stamped on verdicts',
+                            {'actions': len(_flag_actions),
+                             'disabled': len(_disabled)}))
+        if _disabled:
+            problems.append(
+                'disabled family selections need re-pick: %s'
+                % [a.get('eventId') for a in _disabled])
+    except Exception as _flag_e:  # noqa: BLE001 - fail closed below
+        problems.append('family flag stamping failed (%s) - do not book'
+                        % type(_flag_e).__name__)
+
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
     nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']

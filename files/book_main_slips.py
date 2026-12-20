@@ -1349,9 +1349,8 @@ def _main():
         import shadow as _shadow
         _shadow_ok = True
     except Exception as e:
-        print(f"WARNING: shadow guard unavailable ({e}) — proceeding without it")
-        _shadow = None
-        _shadow_ok = False
+        raise SystemExit(
+            f"shadow guard unavailable ({e}) - refusing to book")
 
     def _display_name_for(name, total_odds):
         """The booked display name for one slip (D-21).

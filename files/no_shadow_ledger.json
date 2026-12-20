@@ -167,7 +167,7 @@
    "id": "corners-coverage-measurement",
    "live_caller_or_surface": "merge_main live measurement sidecar",
    "may_change": "nothing in selection, ranking, booking or delivery",
-   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "next_step": "Score the daily log against settled results in the January retest, then promote, kill or roll back only by the named bar.",
    "owner": "No-shadow ledger lane",
    "proof_bar": "At least seven held days, Brier no worse than implied, ROI at least zero and fair CLV at least zero.",
    "status": "live_measurement",
@@ -180,7 +180,7 @@
    "id": "corners-pressure-measurement",
    "live_caller_or_surface": "merge_main live measurement sidecar",
    "may_change": "nothing in selection, ranking, booking or delivery",
-   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "next_step": "Score the daily log against settled results in the January retest, then promote, kill or roll back only by the named bar.",
    "owner": "No-shadow ledger lane",
    "proof_bar": "At least seven held days, Brier no worse than implied, ROI at least zero and fair CLV at least zero.",
    "status": "live_measurement",
@@ -232,10 +232,10 @@
    "id": "early-story-measurement",
    "live_caller_or_surface": "merge_early live measurement sidecar",
    "may_change": "nothing in selection, ranking, booking or delivery",
-   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "next_step": "Build the early story adapter so main-style story-aligned fall-through assigns the early pick before the board gate, with Under never shipped and missing story counted.",
    "owner": "No-shadow ledger lane",
    "proof_bar": "At least seven nights, lower median claimed edge and gate-pass rate no worse than the early pick.",
-   "status": "live_measurement",
+   "status": "queued_live",
    "surfaces": [
     "files/early_story_shadow.py"
    ]
@@ -295,7 +295,7 @@
   {
    "blocker": null,
    "id": "promotion-shadow-measurement",
-   "live_caller_or_surface": "promotion and scoring readers",
+   "live_caller_or_surface": "merge_main track stamp, book_main_slips fail-closed guard and promotion_report",
    "may_change": "nothing in selection, ranking, booking or delivery",
    "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
    "owner": "No-shadow ledger lane",
@@ -321,7 +321,7 @@
   {
    "blocker": null,
    "id": "shadow-feed-measurement",
-   "live_caller_or_surface": "promotion_report live measurement section",
+   "live_caller_or_surface": "morning_scoring promotion measurement publish step",
    "may_change": "nothing in selection, ranking, booking or delivery",
    "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
    "owner": "No-shadow ledger lane",
@@ -332,27 +332,27 @@
    ]
   },
   {
-   "blocker": null,
+   "blocker": "The frozen corpus has 1130 fixtures, below the registered 1500 settled fixtures, and the paired z bar is not met.",
    "id": "consensus-f8-measurement",
    "live_caller_or_surface": "promotion_report live measurement section",
    "may_change": "nothing in selection, ranking, booking or delivery",
    "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
    "owner": "No-shadow ledger lane",
    "proof_bar": "Paired log-loss and Brier improvement on the registered stratum.",
-   "status": "live_measurement",
+   "status": "blocked_time",
    "surfaces": [
     "files/shadow_trial_f8.py"
    ]
   },
   {
-   "blocker": null,
+   "blocker": "No live enrichment packet produces the normalised field definitions this module consumes, and several source definitions are unproven.",
    "id": "sportybet-stats-measurement",
    "live_caller_or_surface": "fixture_full_data derived stats measurement section",
    "may_change": "nothing in selection, ranking, booking or delivery",
-   "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
+   "next_step": "Peter approves field definitions and the adapter mapping, then the derived record renders live as measurement; delete it if he does not.",
    "owner": "No-shadow ledger lane",
    "proof_bar": "Derived fields need coverage and paired value proof before pricing use.",
-   "status": "live_measurement",
+   "status": "blocked_owner",
    "surfaces": [
     "files/sportybet_stats_shadow.py"
    ]
@@ -360,7 +360,7 @@
   {
    "blocker": null,
    "id": "story-shadow-measurement",
-   "live_caller_or_surface": "promotion_report live measurement section",
+   "live_caller_or_surface": "morning_scoring promotion measurement publish step",
    "may_change": "nothing in selection, ranking, booking or delivery",
    "next_step": "Record and score on the live run, then promote, kill or roll back only by the named bar.",
    "owner": "No-shadow ledger lane",
