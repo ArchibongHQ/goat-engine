@@ -1,9 +1,12 @@
 """Synthetic tests for Arbiter producers.
 
-Doctrine under test: Arbiter live must pick GOAT or Oracle, never
-reject both, never invent, never swap. Both producers always emit
-a pick from the same frozen bucket, even when the GOAT verdict
-label says No bet or the pick is not slip eligible.
+Doctrine under test: Oracle works exactly as imported, through
+the adapter, with no modifications. The Arbiter fact-checks and
+verifies both cards and chooses whichever pick aligns best with
+the data, at whatever odds GOAT or Oracle chose. It never rejects
+both, never invents, and never swaps. Oracle may honestly return
+no pick, and that decision travels unchanged while the GOAT
+analysis pick stands.
 """
 import copy
 import os
@@ -161,27 +164,22 @@ class GoatProducer(unittest.TestCase):
 
 
 class OracleProducer(unittest.TestCase):
-    def test_oracle_pick_from_bucket_stats_grid(self):
+    def test_oracle_without_native_stats_returns_honest_no_pick(self):
         packet = bucket()
         card = prod.produce_oracle_card(packet, "sr:match:1", NOW)
-        self.assertEqual(card["decision"], "pick")
-        self.assertEqual(card["core"]["engine_version"],
-                         prod.ORACLE_VERSION)
-        self.assertEqual(card["core"]["lambda_source"],
-                         "venue_split_rates_shrunk_to_league")
-        self.assertGreater(card["core"]["lambda_home"],
-                           card["core"]["lambda_away"])
-        self.assertFalse(prod.is_banned(card["leg"]))
+        self.assertEqual(card["decision"], "no_bet")
+        self.assertIsNone(card["leg"])
+        self.assertIn("insufficient stats",
+                      card["core"]["oracle_no_bet_reason"])
+        self.assertTrue(card["core"]["oracle_missing_features"])
+        self.assertEqual(card["core"]["oracle_imported_revision"],
+                         "40ddf8a")
         ac.validate_card(card, packet, "oracle")
         raw = {(m["market_name"], m["specifier"])
                for m in packet["fixtures"][0]["raw_markets"]}
         seen = {(r["market_name"], r["specifier"])
                 for r in card["market_manifest"]}
         self.assertEqual(seen, raw)
-        unmodeled = [r for r in card["market_manifest"]
-                     if r["disposition"] == "market_unmodeled"]
-        self.assertTrue(any(r["market_name"] == "Mystery Market"
-                            for r in unmodeled))
 
     def test_oracle_never_reads_goat_verdict(self):
         first = prod.produce_oracle_card(bucket(), "sr:match:1", NOW)
@@ -189,28 +187,9 @@ class OracleProducer(unittest.TestCase):
                                    "final_p": 0.9})
         second = prod.produce_oracle_card(bucket(verdicts=[other]),
                                           "sr:match:1", NOW)
-        self.assertEqual(first["leg"], second["leg"])
-        self.assertEqual(first["probability"], second["probability"])
-
-    def test_oracle_low_goals_pivots_off_under_and_gg_no(self):
-        low = event(stats={
-            "home": {"goals_for_home": 0.6, "goals_against_home": 0.5},
-            "away": {"goals_for_away": 0.5, "goals_against_away": 0.6},
-            "league_home_goals": 1.0, "league_away_goals": 0.8})
-        card = prod.produce_oracle_card(bucket(events=[low]),
-                                        "sr:match:1", NOW)
-        self.assertFalse(prod.is_banned(card["leg"]))
-        self.assertIsNotNone(card["pivot_from"])
-        self.assertTrue(prod.is_banned(card["pivot_from"]))
-
-    def test_oracle_market_implied_fallback_is_named(self):
-        bare = event(stats={})
-        card = prod.produce_oracle_card(bucket(events=[bare]),
-                                        "sr:match:1", NOW)
-        self.assertEqual(card["decision"], "pick")
-        self.assertIn("fallback", card["core"]["lambda_source"])
-        self.assertEqual(card["coverage"]["stats_rates"], 0.0)
-        self.assertIn("fallback is named", card["rationale"])
+        self.assertEqual(first["decision"], second["decision"])
+        self.assertEqual(first["no_bet_reason"],
+                         second["no_bet_reason"])
 
 
 class AuditStampAndPair(unittest.TestCase):
@@ -219,11 +198,14 @@ class AuditStampAndPair(unittest.TestCase):
         pair = prod.produce_pair(packet, "sr:match:1", NOW)
         self.assertTrue(pair["must_pick_one"])
         self.assertFalse(pair["reject_both_allowed"])
-        for card in (pair["goat_card"], pair["oracle_card"]):
-            self.assertEqual(card["decision"], "pick")
-            self.assertEqual(card["core"]["audit"]["status"], "SUPPORTED")
-            check = prod.verify_audit_stamp(packet, "sr:match:1", card, NOW)
-            self.assertEqual(check["status"], "SUPPORTED")
+        goat = pair["goat_card"]
+        self.assertEqual(goat["decision"], "pick")
+        self.assertEqual(goat["core"]["audit"]["status"], "SUPPORTED")
+        check = prod.verify_audit_stamp(packet, "sr:match:1", goat, NOW)
+        self.assertEqual(check["status"], "SUPPORTED")
+        # Oracle had no native statistics in this bucket, so its
+        # honest no pick stands and nothing was invented for it.
+        self.assertEqual(pair["oracle_card"]["decision"], "no_bet")
 
     def test_stale_and_mismatch_stamps_are_named(self):
         packet = bucket()
@@ -254,7 +236,8 @@ class AuditStampAndPair(unittest.TestCase):
         self.assertEqual(len(board), 2)
         for pair in board:
             self.assertEqual(pair["goat_card"]["decision"], "pick")
-            self.assertEqual(pair["oracle_card"]["decision"], "pick")
+            self.assertIn(pair["oracle_card"]["decision"],
+                          ("pick", "no_bet"))
             self.assertEqual(pair["bucket_hash"], packet["bucket_hash"])
 
 
