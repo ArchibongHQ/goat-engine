@@ -878,6 +878,37 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
     return { rows, alerts, invalidFeedLines, paidUsers, totalsByCurrency, costPerPaidUser, feedShape: 'vendor, spent, cap, currency, period, source, asOf' };
   };
+  const vendorReport = () => {
+    const costs = Object.fromEntries(costReport().rows.map((r) => [r.vendor, r]));
+    return VENDORS.map((v) => {
+      // Presence only. The setting value is never copied into the response,
+      // so this screen cannot leak a key, a token, or a connection string.
+      const configured = typeof env[v.envVar] === 'string' && env[v.envVar].trim().length > 0;
+      const cost = costs[v.name] ?? null;
+      const feedAt = cost?.asOf ? new Date(cost.asOf).getTime() : NaN;
+      const feedValid = Number.isFinite(feedAt);
+      const ageHours = feedValid ? Math.round(((now().getTime() - feedAt) / 3600e3) * 10) / 10 : null;
+      const health = feedValid
+        ? (ageHours <= 48 ? 'reporting' : 'stale')
+        : (configured ? 'unverified' : 'unknown');
+      return {
+        name: v.name, purpose: v.purpose, envVar: v.envVar, configured,
+        status: feedValid ? 'feed_reporting' : (configured ? 'configured_unverified' : 'placeholder_not_configured'),
+        health,
+        lastSuccessfulCall: feedValid ? cost.asOf : null,
+        lastFeedReport: feedValid ? cost.asOf : null,
+        feedAgeHours: ageHours,
+        feedSource: feedValid ? (cost.source ?? 'unlabelled') : null,
+        capHeadroom: cost?.headroom ?? null,
+        costStatus: cost?.status ?? 'not_configured',
+        note: feedValid
+          ? 'The labelled cost feed reported for this vendor. That proves reporting, not a live vendor call.'
+          : (configured
+            ? 'The named setting is present, but no labelled feed report proves this vendor yet.'
+            : 'The named setting is absent. It plugs in through the secure vault at deploy.'),
+      };
+    });
+  };
   const flagReport = () => {
     const flags = [...state.featureFlags.values()].map((f) => ({ ...f }));
     const alerts = [];
@@ -999,7 +1030,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ok: true, mode: 'local admin with real board and account records',
           joined: records.joined,
           billingJoined: records.billingJoined,
-          note: `${records.note} Board history below comes from the local daily run records. Vendor records remain local placeholder state until their real providers are wired.`,
+          note: `${records.note} Board history below comes from the local daily run records. Vendor status joins setting presence and the labelled cost feed, and it never shows a setting value.`,
           counts: counts(),
           boardHistory: {
             status: history.status,
@@ -1009,7 +1040,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           },
           tiers: TIERS.map((t) => ({ ...t, users: users.filter((u) => u.tier === t.code).length })),
           killSwitches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })),
-          vendorsNotConfigured: VENDORS.length,
+          vendorsNotConfigured: vendorReport().filter((v) => !v.configured).length,
         });
       }
       if (path === '/api/users' && req.method === 'GET') {
@@ -1163,14 +1194,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/vendors' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        const costs = Object.fromEntries(costReport().rows.map((r) => [r.vendor, r]));
+        const vendors = vendorReport();
         return json(res, 200, {
           ok: true,
-          vendors: VENDORS.map((v) => ({
-            ...v, health: 'unknown', lastSuccessfulCall: null,
-            capHeadroom: costs[v.name]?.headroom ?? null,
-            costStatus: costs[v.name]?.status ?? 'not_configured',
-          })),
+          note: 'Configured means only that the named setting is present. Its value is never read into this response. Health comes from the labelled cost feed report time, so a fresh feed proves reporting, not a live vendor call.',
+          summary: {
+            total: vendors.length,
+            configured: vendors.filter((v) => v.configured).length,
+            reporting: vendors.filter((v) => v.health === 'reporting').length,
+            stale: vendors.filter((v) => v.health === 'stale').length,
+            unknown: vendors.filter((v) => v.health === 'unknown').length,
+          },
+          vendors,
         });
       }
       if (path === '/api/feature-flags' && req.method === 'GET') {

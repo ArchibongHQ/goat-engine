@@ -140,7 +140,7 @@ const SUBS = {
   costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
   kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
   audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
-  vendors: 'Every vendor is a placeholder until its key is wired through the secure vault at deploy.',
+  vendors: 'Configured means the named setting is present and its value is never shown. Health comes from the labelled cost feed report time, with cap headroom beside it.',
   flags: 'Local feature flags with owner, expiry and rollout cohort. Toggling needs admin, step-up and a reason.',
   abuse: 'Threshold, action and owner per rule. Applying a rule needs the threshold met, a reason and an audit entry.',
   harm: 'Lower-variance first, Lottery tap gate, cooling-off. A self-exclusion cannot be reversed early by anyone.',
@@ -301,7 +301,7 @@ const RENDER = {
       table(['When', 'Actor', 'Role', 'Action', 'Reference', 'Reason', 'Hash'], d.entries.map((e) => [esc(e.at), esc(e.actor), esc(e.role), esc(e.action), esc(e.reference), esc(e.reason), esc(String(e.hash || '').slice(0, 12))]));
   },
   vendors(d) {
-    return table(['Vendor', 'Purpose', 'Env var', 'Status', 'Health', 'Last successful call', 'Cap headroom'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', badge(v.status), esc(v.health), esc(v.lastSuccessfulCall || 'unknown'), v.capHeadroom === null ? 'unknown' : v.capHeadroom]));
+    return '<p class="sub">' + esc(d.note) + '</p>' + table(['Vendor', 'Purpose', 'Env var', 'Configured', 'Status', 'Health', 'Last feed report', 'Cap headroom'], d.vendors.map((v) => [esc(v.name), esc(v.purpose), '<code>' + esc(v.envVar) + '</code>', v.configured ? 'yes' : 'no', badge(v.status), esc(v.health), esc(v.lastFeedReport || 'unknown'), v.capHeadroom === null ? 'unknown' : v.capHeadroom]));
   },
   flags(d) {
     return '<p class="sub">' + esc(d.note) + '</p>' +
