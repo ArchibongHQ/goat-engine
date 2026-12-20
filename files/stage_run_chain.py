@@ -89,6 +89,14 @@ STAGE_FILES = (
     # Weather runtime config is read through goat_env from the
     # secure project .env or GOAT_ENV_FILE, never from chat or code.
     "goat_env.py",
+    # 20 Dec 2026: story stage reads the slim projection. Stage the
+    # writer with the chain so a run folder cannot fall back to the
+    # full events file that OOM-killed the stage.
+    "slim_events.py",
+    "stats_extras.py",
+    "fixture_full_data.py",
+    "consumption_ledger.py",
+    "promotion_bars.json",
 )
 
 

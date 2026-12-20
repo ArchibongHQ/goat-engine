@@ -636,7 +636,8 @@ def _main(argv=None):
             # kernel (rc 137) loading the full events.json. Slim it
             # to the keys the story code reads, fail by name if the
             # slim file is still over 400 MB, then run the stage on
-            # the slim file. No sharding until that gate trips.
+            # the slim file. No fallback to events.json and no
+            # sharding until that gate trips.
             run_step("slim (events_story.json)",
                      [sys.executable,
                       os.path.join(LIVE_FILES, "slim_events.py"),
@@ -645,7 +646,8 @@ def _main(argv=None):
             run_step("preflight-story (400 MB gate)",
                      [sys.executable,
                       os.path.join(LIVE_FILES, "pipeline_health.py"),
-                      "preflight-story", "--path", "events_story.json"],
+                      "preflight-story", "--run-dir", run_dir,
+                      "--events-story", "events_story.json"],
                      run_dir, env_extra)
             story_cmd = [sys.executable,
                          os.path.join(LIVE_FILES, "one_engine.py"),

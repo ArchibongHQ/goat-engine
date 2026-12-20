@@ -23,7 +23,7 @@ this section and are now stated (B1).
 
 ```bash
 python3 <pipeline-dir>/slim_events.py events.json events_story.json
-python3 <pipeline-dir>/pipeline_health.py preflight-story --path events_story.json
+python3 <pipeline-dir>/pipeline_health.py preflight-story --run-dir <run-dir> --events-story events_story.json
 python3 <pipeline-dir>/one_engine.py events_story.json \
     --football-data football_data.json \
     --last5 last5.json \
@@ -34,9 +34,10 @@ python3 <pipeline-dir>/one_engine.py events_story.json \
 P0, 20 Dec 2026: the story stage was killed by the kernel (rc 137)
 loading the full events.json. It now loads events_story.json, the
 projection of the keys the story code reads. The preflight fails by
-name (events_story_too_large) if the slim file passes 400 MB. No
-sharding until that gate trips. The slim print line records both
-sizes, so each run proves the saving.
+name (events_story_missing or events_story_too_large) if the slim file
+is absent or passes 400 MB. No fallback to events.json. No sharding
+until that gate trips. The slim print line records both sizes, so each
+run proves the saving.
 
 Writes `story_picks_<date>.json` into the run folder. The story run
 produces `story_verdicts.json` in **live** mode (`"mode": "live"`); the
