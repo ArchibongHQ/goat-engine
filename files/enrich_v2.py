@@ -2824,6 +2824,22 @@ for ev in events:
                          (wx.get("source") or "weather") + " elevation",
                          "Verified" if wxv and wxv.get("elevation_m") is not None else NPA,
                          retrieved_at=wx.get("retrieved_at") or RUN_TS),
+        "live_context": val(
+            __import__("context_live").build_live_context(
+                weather=({"status": "present", "value": wxv,
+                          "provenance": wx.get("source"),
+                          "attribution": wx.get("attribution")}
+                         if wxv else None),
+                schedule={"status": "present" if add["travel_distance"] is not None else "missing",
+                          "value": {"travel_km": add["travel_distance"],
+                                    "altitude_m": wxv.get("elevation_m") if wxv else None},
+                          "provenance": "held_schedule_and_venue_records"},
+                xg={"status": "present", "kind": "apwin_labelled",
+                    "value": (APWIN_SHADOW.get(ev.get("eventId")) or {}),
+                    "provenance": "APWin season xG/xGA, method unknown, labelled, never blended into xg"}
+                if APWIN_SHADOW.get(ev.get("eventId")) else None),
+            "context_live live packet: MET Norway weather, held schedule arithmetic, labelled APWin xG provenance; news and results cross check blocked_by_licence, missing stays missing",
+            "Verified"),
         "travel_distance": val(add["travel_distance"], "sportradar gismo match_info match.distance",
                                "Verified" if add["travel_distance"] is not None else NPA,
                                note_text="FIX2: distilled from already-fetched match_info (was hardcoded NPA). "
