@@ -567,8 +567,10 @@ def parse_route_payload(row_name, data, params=None):
                 record["value"] = _value
                 record["parser"] = "stats_extras." + _fn.__name__
                 return record
-    except Exception:
-        pass
+    except Exception as exc:
+        record["status"] = "parser_error"
+        record["parser_error"] = "%s: %s" % (type(exc).__name__, exc)
+        return record
     # Other rows: shape not yet verified field by field, so the
     # honest record is the payload summary. No semantics invented.
     if isinstance(data, (dict, list)):

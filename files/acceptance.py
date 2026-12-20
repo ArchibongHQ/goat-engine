@@ -1012,9 +1012,16 @@ def main():
         ev.append(f"{label}: {'present' if present else 'not present at ' + p + '; advisory only'}")
     results["ledger-manifest"] = step("6/7 ledger/manifest", "SKIP", ev)
     try:
-        import consumption_ledger as _cl
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "gate_consumption_ledger",
+            os.path.join(gate, "consumption_ledger.py"))
+        if _spec is None or _spec.loader is None:
+            raise ImportError("consumption_ledger.py missing in gate dir")
+        _cl = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_cl)
         _payload, _problems = _cl.write_broad_ledger(
-            os.path.dirname(os.path.abspath(__file__)))
+            gate, out_path=os.path.join(run, "consumption_ledger.json"))
         _ev = [_cl.broad_summary_line(_payload, _problems)]
         _ev += [str(x) for x in _problems[:10]]
         results["consumption-ledger"] = step(

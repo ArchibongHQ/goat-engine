@@ -711,6 +711,25 @@ def _arg_value(argv, name):
     return None
 
 
+def _ledger_gate(run_dir):
+    """Write+validate broad consumption ledger into run_dir (fail closed)."""
+    try:
+        import consumption_ledger as _cl
+        out = (os.path.join(run_dir, "consumption_ledger.json")
+               if run_dir else None)
+        payload, problems = _cl.write_broad_ledger(
+            os.path.dirname(os.path.abspath(__file__)), out_path=out)
+        print("engine_selfcheck: " + _cl.broad_summary_line(payload, problems))
+        if problems:
+            print("engine_selfcheck: consumption ledger unexplained: %s"
+                  % "; ".join(str(x) for x in problems[:10]))
+            return 2
+    except Exception as exc:
+        print("engine_selfcheck: consumption ledger failed: %s" % exc)
+        return 2
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--verify-codes" in argv:
@@ -782,8 +801,9 @@ def main(argv=None):
             except ValueError as exc:
                 print("engine_selfcheck: %s" % exc)
                 return 2
-            return _gv.run_p3(args, params,
-                              _gv._now_iso(args["fixed_timestamp"]))
+            rc = _gv.run_p3(args, params,
+                            _gv._now_iso(args["fixed_timestamp"]))
+            return _ledger_gate(run_dir) if rc == 0 else rc
         if not args["date"] or not args["run_dir"] \
                 or not args["verdicts"] or not args["slips"] \
                 or not args["events"] or not args["enrichment"]:
@@ -798,19 +818,7 @@ def main(argv=None):
         rc = _gv.run_goal_verifier(
             args, params, _gv._now_iso(args["fixed_timestamp"]))
     if rc == 0:
-        try:
-            import consumption_ledger as _cl
-            _payload, _problems = _cl.write_broad_ledger(
-                os.path.dirname(os.path.abspath(__file__)))
-            print("engine_selfcheck: " +
-                  _cl.broad_summary_line(_payload, _problems))
-            if _problems:
-                print("engine_selfcheck: consumption ledger unexplained: %s"
-                      % "; ".join(str(x) for x in _problems[:10]))
-                return 2
-        except Exception as exc:
-            print("engine_selfcheck: consumption ledger failed: %s" % exc)
-            return 2
+        rc = _ledger_gate(run_dir)
     if not promote:
         return rc
     if rc != 0:

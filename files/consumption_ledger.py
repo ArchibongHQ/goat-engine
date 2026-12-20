@@ -176,6 +176,10 @@ BROAD_DECISION_MODULES = (
     "slip_builder.py",
     "run_checklist.py",
     "goat_verify_reader.py",
+    "one_engine.py",
+    "goat_merge.py",
+    "ne2_packet_adapter.py",
+    "learning.py",
 )
 
 # Report / analysis modules: reads here count as presentation use, not
@@ -191,6 +195,9 @@ PRESENTATION_MODULES = (
     "board_honesty.py",
     "build_early_analysis.py",
     "build_scorecard.py",
+    "arbiter_card.py",
+    "arbiter_shadow.py",
+    "arbiter_core.py",
 )
 
 # Internal HTTP / scraper constants that appear as dict keys in enrich_v2.py
@@ -230,8 +237,8 @@ def _broad_dict_reads(source, filename="<module>"):
     """String keys read from dicts: get/pop/setdefault, subscript, `in`."""
     try:
         tree = ast.parse(source, filename=filename)
-    except SyntaxError:
-        return set()
+    except SyntaxError as exc:
+        raise ValueError("syntax error in %s: %s" % (filename, exc)) from exc
     reads = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
@@ -260,6 +267,7 @@ def broad_scan_readers(files_dir, modules=None):
         modules = BROAD_DECISION_MODULES + PRESENTATION_MODULES
     readers = {}
     scanned = []
+    parse_failures = []
     for name in modules:
         path = os.path.join(files_dir, name)
         if not os.path.isfile(path):
@@ -267,9 +275,15 @@ def broad_scan_readers(files_dir, modules=None):
         with open(path, encoding="utf-8", errors="replace") as fh:
             source = fh.read()
         scanned.append(name)
-        for key in _broad_dict_reads(source, name):
+        try:
+            reads = _broad_dict_reads(source, name)
+        except ValueError as exc:
+            parse_failures.append(str(exc))
+            continue
+        for key in reads:
             readers.setdefault(key, set()).add(name)
-    return ({k: sorted(v) for k, v in readers.items()}, scanned)
+    return ({k: sorted(v) for k, v in readers.items()}, scanned,
+            parse_failures)
 
 
 def broad_display_route_available(files_dir):
@@ -320,7 +334,7 @@ def build_broad_ledger(files_dir=None):
     if not os.path.isfile(enrich_path):
         raise FileNotFoundError("enrich_v2.py not found in %s" % files_dir)
     keys = broad_extract_output_keys(enrich_path)
-    readers, scanned = broad_scan_readers(files_dir)
+    readers, scanned, parse_failures = broad_scan_readers(files_dir)
     shadow, bars = broad_load_shadow_candidates(files_dir)
     route = broad_display_route_available(files_dir)
     decision_set = set(BROAD_DECISION_MODULES)
@@ -364,6 +378,7 @@ def build_broad_ledger(files_dir=None):
         "_shadow_candidates": shadow_candidates,
         "_unexplained_dead": unexplained_dead,
         "_bars_loaded": len(bars),
+        "_parse_failures": parse_failures,
     }
     for key in sorted(keys):
         payload[key] = readers.get(key, [])
@@ -385,6 +400,8 @@ def validate_broad_ledger(payload, files_dir=None):
     for key in keys:
         if not isinstance(payload.get(key), list):
             problems.append("key %r does not map to a reader list" % key)
+    for fail in payload.get("_parse_failures") or []:
+        problems.append("parse failure: %s" % fail)
     counts = payload.get("_status_counts") or {}
     if counts.get("dead", 0):
         problems.append("status_counts dead=%s" % counts.get("dead"))
@@ -415,6 +432,8 @@ def write_broad_ledger(files_dir=None, out_path=None):
 
 
 def broad_summary_line(payload, problems=None):
+    for fail in payload.get("_parse_failures") or []:
+        problems.append("parse failure: %s" % fail)
     counts = payload.get("_status_counts") or {}
     keys = sum(1 for k in payload if not str(k).startswith("_"))
     line = ("consumption ledger: %d keys (%d decision, %d display_only, "
