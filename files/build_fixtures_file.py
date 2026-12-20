@@ -21,8 +21,10 @@ Decisions as approved (plan SS8):
          timestamp; never silently extend the morning file after
          delivery). The midday path itself is NOT built here.
   D5 (a) Engine self-check label per fixture header, where a verdict exists.
-  D6 (a) Split at ~40 MB by time of day into two files; never truncate
-         markets silently. Implemented via --split-mb (default 40).
+  D6 amended (Slice 4, 20 Dec 2026): no split. One full-data file
+         at any size, never part files, never truncated markets.
+         --split-mb is still accepted so old callers do not break,
+         and it is ignored.
   D7 (a) Accept live-download xG coverage (football-data.co.uk
          current-season download; ~9% on a cup-heavy weekday).
 
@@ -51,7 +53,7 @@ generation timestamp is the only wall-clock value and is fixed with
 Usage:
   python3 build_fixtures_file.py --run-dir ~/workspace/daily-runs/2026-12-02 \\
       --out all_fixtures_2026-12-02.html [--date 2026-12-02]
-      [--split-mb 40] [--generated-at "2026-12-02 06:00 WAT"]
+      [--generated-at "2026-12-02 06:00 WAT"]
 Defaults: --run-dir is the current directory; --out defaults to
 all_fixtures_<date>.html inside the run dir; --date defaults to the
 date of the first fixture's kickoff.
@@ -75,9 +77,6 @@ NOT_AVAILABLE = "Not publicly available"
 # Standing "not publicly available" list (plan SS3c): no source has these.
 NPA_LIST = ["npxG", "PSxG", "set-piece xG", "lower-league injuries",
             "PPDA", "field tilt"]
-
-# Split threshold default (D6 (a)): ~40 MB.
-DEFAULT_SPLIT_MB = 40.0
 
 
 # ------------------------------------------------------------------ imports
@@ -519,13 +518,13 @@ def stats_rows(br, event, enrich, team_news_entry):
         else:
             add(metric, None)
 
-    return [(m, esc(v)) for m, v in rows]
+    return [(esc(m), esc(v)) for m, v in rows]
 
 
 # ------------------------------------------------------------- odds section
 def msport_row(br, msport_entry):
-    """MSport 1X2 trio + margin ONLY (amended spec). Returns HTML text."""
-    esc = br.esc
+    """MSport 1X2 trio + margin ONLY (amended spec). Plain text;
+    the caller escapes it once."""
     if not msport_entry:
         return ("MSport: no comparison entry for this fixture — "
                 "no price, not evidence of anything.")
@@ -533,7 +532,7 @@ def msport_row(br, msport_entry):
     if not trio or _num(trio.get("Home")) is None:
         note = msport_entry.get("note") or ""
         return ("MSport: no price — fixture not listed, or 0 markets at "
-                "retrieval" + (" (%s)" % esc(note) if note else "") + ".")
+                "retrieval" + (" (%s)" % note if note else "") + ".")
     try:
         parts = []
         inv_sum = 0.0
@@ -597,9 +596,9 @@ def xg_rows(br, event, fd_block, derived, fotmob_count):
         rows.append(("Provenance",
                      "Season-to-date xG, football-data.co.uk, %s, data "
                      "through %s; %s matches per team"
-                     % (esc(fd_block.get("division_label") or
-                            fd_block.get("division") or "?"),
-                        esc(fd_block.get("data_through") or "?"),
+                     % (fd_block.get("division_label") or
+                        fd_block.get("division") or "?",
+                        fd_block.get("data_through") or "?",
                         home_rates.get("matches", "?"))))
         if fd_block.get("stale"):
             rows.append(("Stale warning",
@@ -609,7 +608,7 @@ def xg_rows(br, event, fd_block, derived, fotmob_count):
     elif fd_block:
         reason = fd_block.get("reason") or fd_block.get("note") or \
             "league not covered by football-data"
-        rows.append(("xG", "xG not available — %s" % esc(reason)))
+        rows.append(("xG", "xG not available: %s" % reason))
     else:
         rows.append(("xG",
                      "xG not available — no football-data block for this "
@@ -621,7 +620,7 @@ def xg_rows(br, event, fd_block, derived, fotmob_count):
                  "xG above where covered." % fotmob_count))
     rows.append(("Not publicly available (no source has these)",
                  ", ".join(NPA_LIST) + " — recorded as such, never invented."))
-    return rows
+    return [(esc(label), esc(value)) for label, value in rows]
 
 
 def _league_avg_xg(derived, division):
@@ -962,32 +961,6 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
               "".join(blocks)))
     return doc, stats
 
-
-def split_parts(fixtures):
-    """D6 (a): split by time of day. Morning (< 12:00 WAT) vs the rest;
-    if either side is empty, split the kickoff-ordered list at its
-    midpoint so both parts are non-empty."""
-    morning_ids = set()
-    morning = []
-    for f in fixtures:
-        h = _hour(f)
-        if h is not None and h < 12:
-            morning.append(f)
-            morning_ids.add(f.get("eventId"))
-    rest = [f for f in fixtures if f.get("eventId") not in morning_ids]
-    if morning and rest:
-        return [("morning", morning), ("afternoon/evening", rest)]
-    mid = len(fixtures) // 2
-    return [("part 1", fixtures[:mid]), ("part 2", fixtures[mid:])]
-
-
-def _hour(fx):
-    try:
-        return int((fx.get("ko") or "")[11:13])
-    except (ValueError, TypeError):
-        return None
-
-
 def _sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -1030,9 +1003,6 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
                  "without rebuilding (F-336)",
     }
     stem = os.path.splitext(written[0])[0]
-    # all_fixtures_<date>_part1 -> manifest beside the base name
-    if stem.endswith("_part1"):
-        stem = stem[:-len("_part1")]
     path = stem + ".manifest.json"
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -1056,9 +1026,9 @@ def main(argv=None):
     ap.add_argument("--date", default=None,
                     help="Run date (YYYY-MM-DD). Default: date of the "
                          "first fixture's kickoff.")
-    ap.add_argument("--split-mb", type=float, default=DEFAULT_SPLIT_MB,
-                    help="Split into two time-of-day files if the output "
-                         "would exceed this many MB (D6 (a), default 40).")
+    ap.add_argument("--split-mb", type=float, default=None,
+                    help="Deprecated and ignored: the file is never "
+                         "split. Accepted so old callers do not break.")
     ap.add_argument("--generated-at", default=None,
                     help="Dashboard generation timestamp (WAT). Default: "
                          "now. Pass a fixed value for byte-identical "
@@ -1175,28 +1145,13 @@ def main(argv=None):
 
     doc, stats = render(br, fixtures, ctx, date, generated_at)
     size_mb = len(doc.encode("utf-8")) / 1024 / 1024
-    written = []
-    if size_mb > args.split_mb:
-        # D6 (a): split by time of day into two files, never truncate.
-        parts = split_parts(fixtures)
-        stem, ext = os.path.splitext(out)
-        for i, (label, part) in enumerate(parts, 1):
-            pdoc, pstats = render(br, part, ctx, date, generated_at,
-                                  title_suffix=" — %s" % label)
-            pout = "%s_part%d%s" % (stem, i, ext)
-            with open(pout, "w", encoding="utf-8") as f:
-                f.write(pdoc)
-            written.append(pout)
-            print("Wrote %s: %.2f MB (%d fixtures, %s)"
-                  % (pout, len(pdoc.encode("utf-8")) / 1024 / 1024,
-                     pstats["fixtures"], label))
-        print("Split at %.1f MB (full file would be %.2f MB); "
-              "no markets truncated." % (args.split_mb, size_mb))
-    else:
-        with open(out, "w", encoding="utf-8") as f:
-            f.write(doc)
-        written.append(out)
-        print("Wrote %s: %.2f MB" % (out, size_mb))
+    if args.split_mb is not None:
+        print("Note: --split-mb is ignored; one full-data file, "
+              "never split, never truncated.")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(doc)
+    written = [out]
+    print("Wrote %s: %.2f MB" % (out, size_mb))
     manifest_path = write_determinism_manifest(
         run_dir, date, generated_at, written, stats, early=args.early)
     print("Determinism manifest: %s" % manifest_path)

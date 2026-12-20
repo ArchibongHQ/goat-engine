@@ -1134,7 +1134,7 @@ else:
     report.append("Payload coverage (non-empty share per family): UNAVAILABLE — coverage_honesty module failed; present/file-count shares above overstate usable coverage")
 report.append(f"xG enrichment: {cov['xg_share']:.1%} | Weather: {cov['weather_share']:.1%} | Elo: {cov['elo_share']:.1%}")
 report.append(f"Leagues: {cov['leagues_total']} | FotMob teams indexed: {cov['fotmob_teams_indexed']} | beyondELO teams: {cov['beyondelo_teams_indexed']} | FootyMetrics leagues matched: {cov['footymetrics_leagues_matched']}")
-report.append(f"Bookable on Bookie Mexico: yes={cov['bookable_on_mexico']['yes']} no={cov['bookable_on_mexico']['no']} unknown={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; no fixture dropped from analysis)")
+report.append(f"Bookie Mexico catalogue (informational only; booking is against Nigeria Bookie, no fixture dropped): confirmed offered={cov['bookable_on_mexico']['yes']} confirmed absent={cov['bookable_on_mexico']['no']} unverified={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; Jamaica Premier League and Romania Cup confirmed offered; all else unverified)")
 report.append("## 5 leagues with worst coverage")
 for w in cov["worst_5_leagues"]:
     report.append(f"- {w['league']}: score {w['coverage_score']} — {w['counts']}")
