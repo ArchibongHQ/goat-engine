@@ -59,6 +59,16 @@ try:
 except ImportError:
     clv_mod = None
 
+# Combined reports calibration ladder (DeepSeek recommendation seven,
+# ordered live 20 Dec 2026): the calibration method is chosen by the
+# number of resolved picks per family, never by calendar days. The
+# ladder is printed in this review so the sample size behind every
+# family method is visible. It never changes a pick by itself.
+try:
+    import calibration_ladder as calib_ladder
+except ImportError:
+    calib_ladder = None
+
 OUTCOMES_MIN_N = 1500   # ORACLE absolute; ~8 days at ~180 fixtures/day
 H2H_SKILL_MIN_N = 300   # unchanged from ORACLE
 CLV_SUSPICIOUS_PCT = 30.0   # |mean CLV| > 30% (log pct) = WARN suspicious
@@ -266,7 +276,13 @@ def run_health(scores_path):
                     "ALL": {"status": "module_unavailable", "n_decisive": 0},
                     "note": "calibration_diagnostics.py not on the path "
                             "-- triptych skipped, exit code unaffected"}
+    ladder = (calib_ladder.ladder_for_picks(picks)
+              if calib_ladder is not None else
+              {"families": {}, "note": "calibration ladder module "
+               "unavailable, so every family stays on the interim "
+               "band map and that gap is named, not hidden"})
     return {
+        "calibration_ladder": ladder,
         "scores_file": scores_path,
         "date": scores.get("date"),
         "primary_score": "log_loss",
@@ -332,6 +348,8 @@ def main(argv=None):
     else:
         print(f"  predictability trend: not available ({tr.get('reason', 'no data')})")
     print(f"  {report['roi_postmortem']['note']}")
+    if calib_ladder is not None:
+        print(calib_ladder.render_text(report.get("calibration_ladder")))
     if calib_diag is not None and report.get("triptych", {}).get("families") is not None:
         print(calib_diag.render_text(report["triptych"], date=report.get("date")))
     else:
