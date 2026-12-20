@@ -52,6 +52,18 @@ TRIAL_SLIP_LINE = (
     "approved permanent.")
 
 
+def clean_dashes(text):
+    """Generated board text carries no em dash or en dash.
+
+    Generators call this at the output boundary, so template
+    text and recorded reason text alike ship with a plain
+    hyphen. None renders as empty, never invented.
+    """
+    if text is None:
+        return ""
+    return str(text).replace("\u2014", "-").replace("\u2013", "-")
+
+
 def slip_display_name(category=None, name=None):
     """Approved board name for a slip (D1/D4). An old or booked
     name never drops the provisional label, and P4 never prints
@@ -175,9 +187,27 @@ def _audit_label(v):
 
 
 def audit_blocked(v):
-    label = (_audit_label(v) or "").upper()
-    return label in ("NOT_SUPPORTED", "UNVERIFIABLE") \
-        or bool((v or {}).get("evidence_audit_stale"))
+    # Every recorded audit location counts, fail closed. The
+    # accepted verdict can say WEAKLY_SUPPORTED while the exact-leg
+    # verifier audit says UNVERIFIABLE; labelling that card
+    # Slip-eligible withheld the 20 Dec 2026 board at release.
+    labels = []
+    v = v or {}
+    for key in ("evidence_audit_accepted_verdict",
+                "evidence_audit_verdict", "evidence_verdict",
+                "audit_label"):
+        if v.get(key):
+            labels.append(str(v[key]).upper())
+    for holder in (v, v.get("goal_verifier") or {},
+                   v.get("engine_selfcheck") or {}):
+        if isinstance(holder, dict):
+            for name in ("evidence_audit", "swap_target_audit"):
+                audit = holder.get(name)
+                if isinstance(audit, dict) and audit.get("verdict"):
+                    labels.append(str(audit["verdict"]).upper())
+    return any(label in ("NOT_SUPPORTED", "UNVERIFIABLE")
+               for label in labels) \
+        or bool(v.get("evidence_audit_stale"))
 
 
 CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here

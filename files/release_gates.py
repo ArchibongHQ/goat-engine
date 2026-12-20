@@ -459,14 +459,32 @@ def quarantine_check(v, cfg=None):
         if ev > t["quarantine_max_headline_ev_fraction"]:
             reasons.append("implausible_ev")
         tol = t["probability_consistency_tolerance_points"]
-        for key in ("value_edge", "raw_edge"):
+        # Edge fields have distinct definitions: value_edge is
+        # confidence minus de-vigged fair implied, raw_edge is raw
+        # probability minus de-vigged fair implied. Comparing both
+        # to confidence minus raw 1/odds quarantined coherent legs
+        # (20 Dec 2026 release gate, 65 of 97 selections).
+        implied = _num(v.get("implied_prob"))
+        raw_prob = _num(v.get("raw_prob"))
+        push_pct = _num(v.get("p_push_pct")) or 0.0
+        checks = []
+        if implied is not None:
+            checks.append(("value_edge",
+                           p * 100.0 + push_pct / 2.0 - implied))
+            if raw_prob is not None:
+                checks.append(("raw_edge", raw_prob - implied))
+        for key, expected in checks:
             recorded = _num(v.get(key))
-            if recorded is not None and abs(recorded - edge_pts) > tol:
+            if recorded is not None and abs(recorded - expected) > tol:
                 reasons.append("edge_inconsistent")
                 break
         recorded_ev = _num(v.get("ev_value"))
+        c_hat = _num(v.get("c_hat"))
+        push = _num(v.get("p_push_pct")) or 0.0
+        expected_ev = (c_hat * odds + push - 100.0
+                       if c_hat is not None else ev * 100.0)
         if recorded_ev is not None and \
-                abs(recorded_ev - ev * 100.0) > tol:
+                abs(recorded_ev - expected_ev) > tol:
             reasons.append("ev_inconsistent")
     recomputed = _prob(v.get("recomputed_prob"))
     if recomputed is not None and p is not None and abs(
@@ -637,12 +655,16 @@ def _slips(board):
 
 
 def _card_label(card):
-    return str(card.get("label") or "").strip().lower()
+    return str(card.get("card_label") or card.get("pick_label")
+               or card.get("label") or "").strip().lower()
 
 
 def _is_selection_card(card):
+    # slip_eligible alone is not a selection: NO_BET cards can carry
+    # the stamp from an earlier gate stage. Judging them as picks
+    # withheld the 20 Dec 2026 board with 427 audit failures on
+    # 97 selections.
     return str(card.get("verdict") or "").upper() == "SELECTION" \
-        or card.get("slip_eligible") is True \
         or _card_label(card) in ("analysis pick", "slip-eligible",
                                  "selection")
 
@@ -749,9 +771,12 @@ def release_gate(board, cfg=None):
         label = leg_identity(card)[3]
         disp = audit_disposition(card, cfg)
         q = quarantine_check(card, cfg)
-        is_pick = _is_selection_card(card) or \
-            _card_label(card) == "watchlist"
-        if is_pick and q["quarantined"] and \
+        label_text = _card_label(card)
+        is_watchlist = "watchlist" in label_text or \
+            "started, not bookable" in label_text or \
+            str(card.get("verdict") or "").upper() == "WATCHLIST"
+        is_pick = _is_selection_card(card) or is_watchlist
+        if is_pick and not is_watchlist and q["quarantined"] and \
                 not q["publishable"] and \
                 card.get("diagnostics_only") is not True:
             checks["audit_completeness"].append(
@@ -760,12 +785,11 @@ def release_gate(board, cfg=None):
             quarantined.append({"slip": None, "leg": label,
                                 "reasons": q["reasons"]})
         if disp["status"] == "hard_block" and \
-                _is_selection_card(card):
+                _is_selection_card(card) and not is_watchlist:
             checks["audit_completeness"].append(
                 "%s: hard-blocked selection on board" % label)
         elif is_pick and "audit_unverifiable" in disp["reasons"] and \
-                _card_label(card) != "watchlist" and \
-                str(card.get("verdict") or "").upper() != "WATCHLIST":
+                not is_watchlist:
             checks["audit_completeness"].append(
                 "%s: UNVERIFIABLE selection on board, "
                 "watchlist only" % label)

@@ -77,8 +77,10 @@ def leg(**kw):
     x.update(kw)
     # Gate-clean under the armed release gate (19 Dec 2026):
     # consistent edge and a fresh audit stamp on the exact leg.
+    # value_edge is confidence minus de-vigged implied (20 Dec
+    # 2026 release gate correction), not minus raw 100/odds.
     x.setdefault("value_edge",
-                 round(x["confidence"] - 100.0 / x["odds"], 2))
+                 round(x["confidence"] - x["implied_prob"], 2))
     x.setdefault("goal_verifier", {"evidence_audit": {
         "verdict": "SUPPORTED",
         "audited_market": x["market"],

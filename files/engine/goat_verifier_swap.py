@@ -308,7 +308,7 @@ def _original_block(verdict, leg, rederived):
     block["bookAs"] = _copy.deepcopy(exact_book_as)
     if isinstance(exact_book_as, dict):
         block["book_as"] = {
-            "market_id": str(exact_book_as.get("market_id") or ""),
+            "market_id": str(exact_book_as.get("market_id") or market_id or ""),
             "market_name": exact_book_as.get("market_name"),
             "specifier": exact_book_as.get("specifier") or "",
             "selection_desc": exact_book_as.get("selection_desc"),
