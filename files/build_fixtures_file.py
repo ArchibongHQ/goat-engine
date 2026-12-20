@@ -463,7 +463,7 @@ def stats_rows(br, event, enrich, team_news_entry):
         else:
             add("Elo rating — %s" % side, "Elo %s" % v)
 
-    # Weather at kickoff (Open-Meteo via event external)
+    # Weather at kickoff (source recorded on the weather block)
     w = ext.get("weather") or {}
     wv = w.get("value") or {}
     wval = None

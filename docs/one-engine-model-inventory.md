@@ -106,7 +106,7 @@ feature table the cards read, never a second count.
 | Head to head | stats block | context | weight n over n plus 20, move capped 10 percent | no pull |
 | Goal timing halves | enrichment goal timing | context | first half share | default share 0.45 |
 | Corners rates | last5 and extended rates | story, corners | negative binomial count model | market implied corners blend only |
-| Weather | Open-Meteo external block | none | zero weight by ruling, recorded only | recorded missing, never scales goals |
+| Weather | MET Norway external block, GeoNames city lookup where stadium coordinates are missing | none | zero weight by ruling, recorded only | recorded missing, never scales goals |
 | Previews and news | preview search rows | news component | plus 0.2 news score when present | neutral 0.5, count never invented |
 | Livescore form and position | livescore block | story signal | cited when present | nothing consumed, stated on card |
 
