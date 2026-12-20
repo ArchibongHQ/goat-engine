@@ -632,9 +632,24 @@ def _main(argv=None):
             # exists; otherwise omit it (the story engine falls back to
             # football-data / FotMob / gismo-form sources, as the morning
             # shadow run and the NE2 live run did).
+            # P0 (20 Dec 2026): the story stage was killed by the
+            # kernel (rc 137) loading the full events.json. Slim it
+            # to the keys the story code reads, fail by name if the
+            # slim file is still over 400 MB, then run the stage on
+            # the slim file. No sharding until that gate trips.
+            run_step("slim (events_story.json)",
+                     ["python3",
+                      os.path.join(LIVE_FILES, "slim_events.py"),
+                      "events.json", "events_story.json"],
+                     run_dir, env_extra)
+            run_step("preflight-story (400 MB gate)",
+                     ["python3",
+                      os.path.join(LIVE_FILES, "pipeline_health.py"),
+                      "preflight-story", "--path", "events_story.json"],
+                     run_dir, env_extra)
             story_cmd = ["python3",
                          os.path.join(LIVE_FILES, "one_engine.py"),
-                         "events.json",
+                         "events_story.json",
                          "--football-data", "football_data.json"]
             if os.path.exists(os.path.join(run_dir, "last5.json")):
                 story_cmd += ["--last5", "last5.json"]
