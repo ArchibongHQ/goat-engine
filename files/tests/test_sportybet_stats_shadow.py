@@ -102,22 +102,13 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(row["h2h_d25"]["qualifying_meetings"], 2)
         self.assertFalse(row["h2h_d25"]["usable_for_total"])
 
-    def test_no_live_caller_in_engine_files(self):
+    def test_live_full_data_caller_is_named(self):
         root = os.path.join(os.path.dirname(__file__), "..")
-        offenders = []
-        for name in os.listdir(root):
-            if not name.endswith(".py") or name == "sportybet_stats_shadow.py":
-                continue
-            with open(os.path.join(root, name), encoding="utf-8", errors="ignore") as fh:
-                text = fh.read()
-                # The ledger naming this file display only is tracing,
-                # not a caller. Any import of it anywhere still fails.
-                if "import sportybet_stats_shadow" in text or (
-                    name != "consumption_ledger.py"
-                    and "sportybet_stats_shadow" in text
-                ):
-                    offenders.append(name)
-        self.assertEqual(offenders, [])
+        with open(os.path.join(root, "fixture_full_data.py"),
+                  encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("derive_shadow_record", text)
+        self.assertIn("sportybet_stats_packet", text)
 
     def test_quarantine(self):
         row = derive_shadow_record(PACKET)

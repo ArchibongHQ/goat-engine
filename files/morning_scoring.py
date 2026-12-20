@@ -1066,6 +1066,59 @@ def results_fetch_argv(run_dir, date_iso):
     return argv
 
 
+def publish_promotion_measurement(run_dir, date_iso):
+    """Write promotion and story measurement beside the scored board.
+
+    This is the live caller for the shadow feed, promotion report and
+    story promotion record. It recommends only. It flips no flag,
+    changes no pick and books nothing. Missing settled rows produce
+    an explicit empty report instead of silence.
+    """
+    import glob as _glob
+    import learning as _learning
+    import promotion_report as _promotion
+    import shadow as _shadow
+    import shadow_feed as _feed
+    import story_shadow as _story
+
+    learning_rows = _learning.load_outcomes(
+        os.path.join(run_dir, "outcomes.jsonl"))
+    promotion_rows, skipped = _feed.to_promotion_rows(learning_rows)
+    story_rows = []
+    for path in sorted(_glob.glob(
+            os.path.join(run_dir, "story_shadow_rows_*.json"))):
+        doc = load_json(path) or []
+        rows = doc.get("rows") if isinstance(doc, dict) else doc
+        if isinstance(rows, list):
+            story_rows.extend(rows)
+    flags = _shadow.load_flags(os.path.join(run_dir, "flags.json"))
+    report = _promotion.build_report(
+        promotion_rows, flags=flags, report_date=date_iso,
+        learning_rows=learning_rows, story_rows=story_rows)
+    atomic_write_json(
+        os.path.join(run_dir, "promotion_report.json"), report)
+    atomic_write_text(
+        os.path.join(run_dir, "promotion_report.md"),
+        _promotion.render_markdown(report))
+    story_report = report["live_measurement"]["story_report"]
+    per_story = {}
+    for entry in story_report.get("stories") or []:
+        per_story[entry.get("story")] = {
+            "kill_switch": entry.get("kill_switch") == "kill",
+            "promotion": entry.get("promotion"),
+            "suspension": entry.get("suspension"),
+            "n_decided": entry.get("n_decided"),
+        }
+    atomic_write_json(
+        os.path.join(run_dir, "story_shadow_scores.json"),
+        {"date": date_iso, "per_story": per_story,
+         "story_report": story_report})
+    return {"learning_rows": len(learning_rows),
+            "promotion_rows": len(promotion_rows),
+            "skipped": skipped,
+            "story_rows": len(story_rows)}
+
+
 # ---------------------------------------------------------------- main
 def main(argv=None):
     ap = argparse.ArgumentParser(description="GOAT AI morning scoring loop")
@@ -1248,6 +1301,16 @@ def main(argv=None):
         print("warning: paired/shadow settlement failed: %r" % (_exc,),
               file=sys.stderr)
 
+
+    # Promotion measurement: feed, family report and story report run
+    # on settled rows every morning. Recommendations only; no flag
+    # flips itself and no pick changes.
+    try:
+        _promo = publish_promotion_measurement(run_dir, date_iso)
+        print("Promotion measurement: %s" % (_promo,))
+    except Exception as _exc:  # noqa: BLE001 - named, never silent
+        print("warning: promotion measurement failed: %r" % (_exc,),
+              file=sys.stderr)
 
     # P2 day-effect nightly refit (14 Dec 2026): after the final
     # morning scores land, refit rho/day_sd from every settled

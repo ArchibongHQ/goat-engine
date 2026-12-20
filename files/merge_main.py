@@ -121,6 +121,46 @@ def is_under_direction(v):
         return bool(re.match(r'^\s*0\s*[-–]', out))
     return False
 
+def run_live_measurement_sidecars(run_dir, date):
+    """Run live measurement records that used to have no caller.
+
+    Corners coverage, corners pressure and acceleration call counts
+    now run on every main merge. They write records beside the board
+    and change no pick, rank, slip or booking. Each failure is named
+    in the returned report, because a measurement fault must not
+    block delivery and must not disappear silently either.
+    """
+    report = {}
+    for name, module_name in (
+            ("corners_coverage", "corners_coverage_shadow"),
+            ("corners_pressure", "corners_pressure_shadow")):
+        try:
+            module = __import__(module_name)
+            code = module.main(
+                ["--run-dir", run_dir, "--date", date])
+            report[name] = {"status": "ok" if code == 0 else "failed",
+                            "exit_code": code}
+        except Exception as exc:  # noqa: BLE001 - named, never silent
+            report[name] = {"status": "error",
+                            "error": "%s: %s"
+                            % (type(exc).__name__, exc)}
+    try:
+        import accel_shadow
+        report["accel"] = {
+            "status": "ok",
+            "measurement": accel_shadow.shadow(run_dir),
+        }
+        with open(os.path.join(run_dir, "accel_measurement.json"),
+                  "w", encoding="utf-8") as handle:
+            json.dump(report["accel"]["measurement"], handle,
+                      indent=1, sort_keys=True)
+    except Exception as exc:  # noqa: BLE001 - named, never silent
+        report["accel"] = {"status": "error",
+                           "error": "%s: %s"
+                           % (type(exc).__name__, exc)}
+    return report
+
+
 def main():
     problems, corrections = [], []
     want = []
@@ -722,6 +762,28 @@ def main():
         print("WARNING: news ablation shadow wiring failed (%s) - "
               "board stands" % type(_na_e).__name__)
 
+    # Family track stamp: the booking guard can only enforce what the
+    # board carries. Flags default live when no flags file exists.
+    # A disabled family is quarantined and named as a problem, because
+    # it needs a re-pick and must never ship silently.
+    try:
+        import shadow as _family_shadow
+        _flags = _family_shadow.load_flags(os.path.join(RUN, 'flags.json'))
+        verdicts, _flag_actions = _family_shadow.apply_flags_to_board(
+            verdicts, _flags)
+        _disabled = [a for a in _flag_actions
+                     if a.get('action', '').startswith('disabled')]
+        corrections.append(('family_flags', 'track stamped on verdicts',
+                            {'actions': len(_flag_actions),
+                             'disabled': len(_disabled)}))
+        if _disabled:
+            problems.append(
+                'disabled family selections need re-pick: %s'
+                % [a.get('eventId') for a in _disabled])
+    except Exception as _flag_e:  # noqa: BLE001 - fail closed below
+        problems.append('family flag stamping failed (%s) - do not book'
+                        % type(_flag_e).__name__)
+
     verdicts.sort(key=lambda v: v.get('kickoff_wat') or '')
     sels = [v for v in verdicts if v.get('verdict') == 'SELECTION']
     nbs = [v for v in verdicts if v.get('verdict') != 'SELECTION']
@@ -808,6 +870,16 @@ def main():
     out["forty_best"] = [v['eventId'] for v in ranked[:40]]
     with open(os.path.join(RUN, 'verdicts.json'), 'w') as f:
         json.dump(out, f, indent=2)
+    _measurement = run_live_measurement_sidecars(RUN, run_date)
+    corrections.append((
+        'live_measurement_sidecars',
+        'corners coverage, corners pressure and acceleration '
+        'records written; no pick changed',
+        {name: row.get('status')
+         for name, row in _measurement.items()}))
+    print("live_measurement_sidecars: %s" % {
+        name: row.get('status')
+        for name, row in _measurement.items()})
     json.dump({"problems": problems, "corrections": corrections,
                "ne6": nrep["counts"],
                "story": story_report,

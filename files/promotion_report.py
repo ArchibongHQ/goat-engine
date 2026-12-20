@@ -47,6 +47,9 @@ from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shadow  # noqa: E402
+import shadow_feed  # noqa: E402
+import story_shadow  # noqa: E402
+import shadow_trial_f8  # noqa: E402
 
 
 def load_scores(path):
@@ -92,7 +95,7 @@ def days_to_150(n, rows):
     return remaining / per_day
 
 
-def build_report(rows, flags=None, report_date=None):
+def build_report(rows, flags=None, report_date=None, learning_rows=None, story_rows=None, f8_rows=None):
     """Build the per-family promotion/demotion report (pure; no I/O).
 
     ``flags`` maps family -> live|shadow|disabled (shadow.load_flags
@@ -170,9 +173,20 @@ def build_report(rows, flags=None, report_date=None):
                     f"\"demote per promotion report "
                     f"{report_date or ''}\"".strip())
         entries.append(entry)
+    feed_rows, feed_skipped = shadow_feed.to_promotion_rows(
+        learning_rows or [])
     return {
         "date": report_date,
         "generated_by": "promotion_report.py (item 7)",
+        "live_measurement": {
+            "shadow_feed_rows": len(feed_rows),
+            "shadow_feed_skipped": feed_skipped,
+            "story_report": story_shadow.build_story_report(
+                story_rows or [], report_date=report_date),
+            "consensus_f8": (
+                shadow_trial_f8.run_stratum_a(f8_rows)
+                if f8_rows else {"status": "no_rows"}),
+        },
         "note": ("Recommendations only. No flag was flipped, no slip was "
                  "built, nothing was booked. Owner approval is required "
                  "for every flip."),
@@ -221,7 +235,7 @@ def main(argv=None):
               "[--out-dir DIR] [--date YYYY-MM-DD]")
         return 2
     scores_path = args[0]
-    flags_path = out_dir = report_date = None
+    flags_path = out_dir = report_date = learning_path = story_path = f8_path = None
     i = 1
     while i < len(args):
         if args[i] == "--flags" and i + 1 < len(args):
@@ -229,6 +243,15 @@ def main(argv=None):
             i += 2
         elif args[i] == "--out-dir" and i + 1 < len(args):
             out_dir = args[i + 1]
+            i += 2
+        elif args[i] == "--learning" and i + 1 < len(args):
+            learning_path = args[i + 1]
+            i += 2
+        elif args[i] == "--story-rows" and i + 1 < len(args):
+            story_path = args[i + 1]
+            i += 2
+        elif args[i] == "--f8-rows" and i + 1 < len(args):
+            f8_path = args[i + 1]
             i += 2
         elif args[i] == "--date" and i + 1 < len(args):
             report_date = args[i + 1]
@@ -243,7 +266,12 @@ def main(argv=None):
         return 2
     flags = shadow.load_flags(flags_path) if flags_path else {}
     report_date = report_date or scored_date
-    report = build_report(rows, flags=flags, report_date=report_date)
+    learning_rows = load_scores(learning_path)[0] if learning_path else []
+    story_rows = load_scores(story_path)[0] if story_path else []
+    f8_rows = load_scores(f8_path)[0] if f8_path else []
+    report = build_report(
+        rows, flags=flags, report_date=report_date,
+        learning_rows=learning_rows, story_rows=story_rows, f8_rows=f8_rows)
     out_dir = out_dir or os.path.dirname(os.path.abspath(scores_path))
     os.makedirs(out_dir, exist_ok=True)
     json_path = os.path.join(out_dir, "promotion_report.json")
