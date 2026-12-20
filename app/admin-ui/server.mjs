@@ -630,29 +630,39 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     ];
   };
   // Failed sign-in and step-up attempts lock for fifteen minutes
-  // after ten failures, then the lock expires on its own. The old
-  // shape counted failures with no expiry, so the screen said wait
-  // and retry while waiting never unlocked anything, and only a
-  // restart cleared the count. Each entry holds the failure count
-  // and the time the lock ends, and an expired entry is dropped
-  // before the next attempt is judged.
-  const loginFailures = new Map(); // ip -> { count, lockedUntil }
-  const stepUpFailures = new Map(); // account id -> { count, lockedUntil }
+  // after ten failures inside one fifteen minute window, then the
+  // lock expires on its own. Failures older than that window stop
+  // counting, so nine old mistakes and one new mistake do not lock
+  // the path. Each entry holds the failure count, the time its
+  // window started, and the time the lock ends. An expired lock or
+  // an expired failure window is dropped before the next attempt
+  // is judged.
+  const loginFailures = new Map(); // ip -> { count, windowStartedAt, lockedUntil }
+  const stepUpFailures = new Map(); // account id -> { count, windowStartedAt, lockedUntil }
   const lockoutRetryMinutes = (failures, key) => {
     const entry = failures.get(key);
-    if (!entry?.lockedUntil) return 0;
-    const remaining = entry.lockedUntil - now().getTime();
-    if (remaining <= 0) {
-      failures.delete(key);
-      return 0;
+    if (!entry) return 0;
+    const at = now().getTime();
+    if (entry.lockedUntil) {
+      const remaining = entry.lockedUntil - at;
+      if (remaining <= 0) {
+        failures.delete(key);
+        return 0;
+      }
+      return Math.ceil(remaining / 60000);
     }
-    return Math.ceil(remaining / 60000);
+    if (at - entry.windowStartedAt >= LOCKOUT_MS) failures.delete(key);
+    return 0;
   };
   const recordLockoutFailure = (failures, key) => {
-    const entry = failures.get(key) ?? { count: 0, lockedUntil: null };
+    const at = now().getTime();
+    let entry = failures.get(key);
+    if (!entry || (!entry.lockedUntil && at - entry.windowStartedAt >= LOCKOUT_MS)) {
+      entry = { count: 0, windowStartedAt: at, lockedUntil: null };
+    }
     entry.count += 1;
     if (entry.count >= LOCKOUT_FAILURE_LIMIT) {
-      entry.lockedUntil = now().getTime() + LOCKOUT_MS;
+      entry.lockedUntil = at + LOCKOUT_MS;
     }
     failures.set(key, entry);
   };
@@ -1198,6 +1208,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           });
         }
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        // Judge the lock again after the body arrives. A request
+        // that started before the lock must not test its password
+        // after other failures have locked the path.
+        const loginRetryMinutesAfterBody = lockoutRetryMinutes(loginFailures, ip);
+        if (loginRetryMinutesAfterBody > 0) {
+          return fail(res, 429, 'login_locked', {
+            retryAfterMinutes: loginRetryMinutesAfterBody,
+            hint: `Too many failed sign-ins from this address. Wait ${loginRetryMinutesAfterBody} minute${loginRetryMinutesAfterBody === 1 ? '' : 's'} and retry.`,
+          });
+        }
         const account = ACCOUNTS[String(body.username || '').trim().toLowerCase()];
         if (!account || !sameSecret(body.password)) {
           recordLockoutFailure(loginFailures, ip);
@@ -1226,6 +1246,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           });
         }
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        // Judge the lock again after the body arrives, for the
+        // same reason as sign-in above.
+        const stepUpRetryMinutesAfterBody = lockoutRetryMinutes(stepUpFailures, session.account.id);
+        if (stepUpRetryMinutesAfterBody > 0) {
+          return fail(res, 429, 'step_up_locked', {
+            retryAfterMinutes: stepUpRetryMinutesAfterBody,
+            hint: `Too many failed step-up confirmations for this account. Wait ${stepUpRetryMinutesAfterBody} minute${stepUpRetryMinutesAfterBody === 1 ? '' : 's'} and retry.`,
+          });
+        }
         if (!sameSecret(body.password)) {
           recordLockoutFailure(stepUpFailures, session.account.id);
           return fail(res, 401, 'step_up_failed');
