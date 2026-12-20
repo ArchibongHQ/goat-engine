@@ -925,6 +925,34 @@ def _is_srl(v):
         or (v.get("away") or "").endswith("Srl")
 
 
+def _gate_now(now=None):
+    """The clock this gate run is judged at.
+
+    The regeneration driver states its regeneration time in the
+    GOAT_REGEN_TIME_WAT environment value for every step it runs,
+    and its kickoff filter already excludes fixtures at or before
+    that stated time. The gate must judge kickoff against the same
+    stated time, never against the wall clock alone. Judging a
+    replayed board against the wall clock marked every fixture as
+    already kicked off, stripped every selection as a data honesty
+    block, emptied every slip, and let an empty report render
+    instead of the withheld board the release gate owed. A live
+    regeneration states the current time, so live behaviour is
+    unchanged. A malformed stated time fails loudly, because a
+    silent fall back to the wall clock is the defect itself.
+    """
+    if now is not None:
+        return now
+    stated = os.environ.get("GOAT_REGEN_TIME_WAT")
+    if stated:
+        parsed = datetime.fromisoformat(str(stated))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(
+                tzinfo=timezone(timedelta(hours=1)))  # WAT
+        return parsed
+    return datetime.now(timezone.utc)
+
+
 def _kickoff_passed(v, now=None):
     """True when kickoff_wat parses and is not in the future."""
     raw = v.get("kickoff_wat")
@@ -937,7 +965,7 @@ def _kickoff_passed(v, now=None):
     if kickoff.tzinfo is None:
         kickoff = kickoff.replace(
             tzinfo=timezone(timedelta(hours=1)))  # WAT
-    return kickoff <= (now or datetime.now(timezone.utc))
+    return kickoff <= _gate_now(now)
 
 
 def _no_market_or_data(v, cand_record=None):

@@ -4311,6 +4311,33 @@ def run_checklist_closeout(run_dir, delivered_evidence,
     return subprocess.run(cmd).returncode
 
 
+def _release_gate_booking_time():
+    """The clock the release gate is judged at.
+
+    The regeneration driver states its regeneration time in the
+    GOAT_REGEN_TIME_WAT environment value for every step it runs,
+    and the board gate already judges kickoff against that stated
+    time. The release gate must use the same stated time. Judging
+    a replayed board against the wall clock marked every card as
+    already started, which exempted every selection from the
+    audit completeness check and let a stale board render instead
+    of being withheld. A live regeneration states the current
+    time, and a build with no stated time uses the wall clock, so
+    live behaviour is unchanged. A malformed stated time fails
+    loudly, because a silent fall back to the wall clock is the
+    defect itself.
+    """
+    stated = os.environ.get("GOAT_REGEN_TIME_WAT")
+    if stated:
+        parsed = datetime.fromisoformat(str(stated))
+        if parsed.tzinfo is None:
+            from datetime import timedelta
+            parsed = parsed.replace(
+                tzinfo=timezone(timedelta(hours=1)))  # WAT
+        return parsed.isoformat()
+    return datetime.now(timezone.utc).isoformat()
+
+
 def _run_release_gate(verdicts_sorted, slips):
     """Slice D release gate, fail closed (19 Dec 2026 wiring).
 
@@ -4325,7 +4352,7 @@ def _run_release_gate(verdicts_sorted, slips):
     rerun is not blocked forever. release_gate.json is written
     either way: the artefact the gate judged."""
     _gate_cfg = release_gates.load_config()
-    _booking_time = datetime.now(timezone.utc).isoformat()
+    _booking_time = _release_gate_booking_time()
     for _card in verdicts_sorted:
         if isinstance(_card, dict):
             _card["card_label"] = board_presentation.pick_label(

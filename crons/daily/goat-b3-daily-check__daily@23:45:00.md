@@ -1,6 +1,6 @@
 ---
 id: goat-b3-daily-check
-title: GOAT AI — B3 shadow daily check, 23:45
+title: GOAT AI, B3 live measurement daily check, 23:45
 enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task
