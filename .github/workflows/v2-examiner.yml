@@ -1,0 +1,39 @@
+name: v2-examiner
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v2-examiner-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  examiner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Exact head binding and fork guard
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+        run: |
+          echo "head=$HEAD_SHA base=$BASE_SHA fork=$IS_FORK"
+          echo "hosted runner, no secrets are passed to this job"
+          test -f files/tests/test_v2_phase34_prep.py || { echo "missing artifact: live tests"; exit 1; }
+      - name: Targeted live tests
+        run: |
+          python3 -m pip install --quiet pytest==8.3.4
+          python3 -m pytest files/tests/test_v2_phase34_prep.py -q
+      - name: Rejected shapes grep on live surface
+        run: >-
+          python3 scripts/rejected_grep.py
+          files/v2_blend_live.py files/v2_verifier.py
+          files/v2_front_desk.py .github/workflows/v2-examiner.yml
+          docs/v2-phase34-live.md
