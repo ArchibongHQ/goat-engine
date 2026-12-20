@@ -229,6 +229,22 @@ def _stub_events():
                                 "total=8.5",
                                 [("o1", "Over 8.5", odds),
                                  ("o2", "Under 8.5", 2.50)])]}
+    # Test-change-reason: the rollover guard (20 Dec 2026) mints
+    # no three_odds code below the [3.00, 4.00) band, and the old
+    # two-leg fixture priced 1.50 x 1.80 = 2.70, so the re-book
+    # correctly minted 8 codes, not 9. A third clean Over 1.5 leg
+    # at 1.20 puts the slip in band (3.24) and the merge claim is
+    # judged on a bookable slip again.
+    evs["sr:match:11"] = {
+        "eventId": "sr:match:11", "gameId": "g11",
+        "estimateStartTime": future_ms(), "matchStatus": "Not start",
+        "markets": [_market("18", "Over/Under", "total=1.5",
+                            [("o1", "Over 1.5", 1.20),
+                             ("o2", "Under 1.5", 4.50)]),
+                    _market("1", "1X2", "",
+                            [("o1", "Home", 1.20),
+                             ("o2", "Draw", 5.50),
+                             ("o3", "Away", 9.00)])]}
     return evs
 
 
@@ -239,7 +255,7 @@ TEAMS = {
     "sr:match:73806178": ("Bugesera FC", "Mukura VS"),
     "sr:match:76772772": ("AC Leon", "Milan Futuro"),
 }
-for _k in range(2, 11):
+for _k in range(2, 12):
     TEAMS[f"sr:match:{_k}"] = (f"SideA{_k} FC", f"SideB{_k} FC")
 
 
@@ -300,6 +316,9 @@ def _slips_9dec():
     for i, (disp, cat) in enumerate(SLIPS_9DEC):
         legs = [_leg_for("sr:match:1", cat),
                 _leg_for(f"sr:match:{i + 2}", cat)]
+        if cat == "three_odds":
+            # In-band third leg (see _stub_events): 3.24 total.
+            legs.append(_leg_for("sr:match:11", cat))
         if disp == "Lottery ticket":
             legs = legs + [dict(BUGESEERA), dict(AC_LEON)]
         slips.append({"name": disp, "category": cat, "legs": legs})
@@ -572,11 +591,12 @@ class D77Case(unittest.TestCase):
         audit = self._audit(booking)
         self.assertEqual(audit["booker"], "book_slips_api.py")
         self.assertEqual(audit["mode"], "book")
-        # 16 unique bind tuples: the themed slips now carry their
+        # 17 unique bind tuples: the themed slips now carry their
         # own markets (slice B definition), so sr:match:1 binds in
-        # four shapes instead of one.
-        self.assertEqual(audit["legs"], 16)
-        self.assertEqual(audit["bound"], 14)
+        # four shapes instead of one, plus the in-band third
+        # three_odds leg on sr:match:11.
+        self.assertEqual(audit["legs"], 17)
+        self.assertEqual(audit["bound"], 15)
         self.assertEqual(audit["dropped"], 2)
         by_eid = {r["eventId"]: r for r in audit["records"]}
         bug = by_eid["sr:match:73806178"]

@@ -139,7 +139,13 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "model_core.py", "xg_provenance.py",
                      "booking_links.py", "p2_joint_xg.py",
                      "tomorrow_close.py",
-                     "league_base_rates.json", "three_odds_shadow.py"):
+                     "league_base_rates.json", "three_odds_shadow.py",
+                     # Test-change-reason: slip_builder imports
+                     # three_odds_optimizer beside itself since
+                     # the 20 Dec 2026 hit-rate optimizer; stage
+                     # it or the slips step dies on
+                     # ModuleNotFoundError in this layout.
+                     "three_odds_optimizer.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
         calls = []
