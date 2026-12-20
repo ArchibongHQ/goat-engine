@@ -45,7 +45,9 @@ def leg(eid="e1", home="Home", away="Away", odds=1.80, conf=62.0,
         "confidence": conf, "c_hat": conf,
         "confidence_calibrated": conf,
         "implied_prob": implied,
-        "value_edge": round(conf - implied, 1),
+        # Edge claim agrees with confidence and odds (Q4/Q17),
+        # so the quarantine judges the fence mechanism.
+        "value_edge": round(conf - 100.0 / odds, 2),
         "ev_value": round(conf * odds - 100.0, 1),
         "lb_ev": lb_ev,
         "lb_chance": (None if lb_ev is None
@@ -57,7 +59,15 @@ def leg(eid="e1", home="Home", away="Away", odds=1.80, conf=62.0,
         "story_pick": {"market": market, "outcome": outcome}
         if aligned else {"market": "1X2", "outcome": "Home"},
         "story_disagrees": not aligned,
-        "goal_verifier": {"evidence_audit": {"verdict": "SUPPORTED"}},
+        "odds_age_hours": 1.0,
+        # Exact-leg SUPPORTED audit stamp (Q4/Q17, PR855
+        # pattern): the release gate fails closed without it.
+        "goal_verifier": {"action": "KEEP",
+            "evidence_audit": {"verdict": "SUPPORTED",
+                "audited_market": market,
+                "audited_specifier": "total=2.5",
+                "audited_outcome": outcome,
+                "audited_odds": odds}},
     }
     return v
 

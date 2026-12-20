@@ -74,10 +74,26 @@ CFG = json.load(open(os.path.join(HERE, "slips_config.json")))
 
 
 def leg(eid, odds=1.5):
+    # Gate-clean probability truth (Q4/Q17, PR855 pattern):
+    # confidence, edge and EV agree, with a SUPPORTED exact-leg
+    # audit and odds age, so backfill judges the ledger
+    # mechanism, not a stale synthetic claim.
+    conf = round(100.0 / odds + 10.0, 2)
     return {"eventId": eid, "home": "H" + eid, "away": "A" + eid,
             "market": "Over/Under", "market_id": "18",
             "specifier": "total=1.5", "outcome": "Over 1.5",
-            "odds": odds, "ranking_penalty_pts": 0}
+            "odds": odds, "ranking_penalty_pts": 0,
+            "confidence": conf, "c_hat": conf, "lb_ev": 0.05,
+            "implied_prob": round(conf - 8.0, 2),
+            "value_edge": 10.0,
+            "ev_value": round(conf * odds - 100.0, 1),
+            "odds_age_hours": 1.0,
+            "goal_verifier": {"action": "KEEP",
+                "evidence_audit": {"verdict": "SUPPORTED",
+                    "audited_market": "Over/Under",
+                    "audited_specifier": "total=1.5",
+                    "audited_outcome": "Over 1.5",
+                    "audited_odds": odds}}}
 
 
 def sel(eid, odds=1.5):
