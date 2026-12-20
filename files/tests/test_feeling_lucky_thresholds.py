@@ -58,6 +58,31 @@ class ThresholdTests(unittest.TestCase):
         self.assertEqual(legs[0]["home"], "T11")
         self.assertEqual(legs[-1]["home"], "T4")
 
+    def test_coherence_fence_excludes_price_mismatch(self):
+        # Live fence ported 20 Dec 2026: a 250.00 leg cannot carry
+        # 65.1 percent confidence or 33.0 percent implied.
+        v = leg("Mismatch", odds=250.0, confidence=65.1,
+                implied_prob=33.0)
+        legs, ex = fl.select_legs([v], CFG, AS_OF)
+        self.assertEqual(legs, [])
+        self.assertEqual(ex.get("coherence_price_mismatch"), 1)
+
+    def test_coherence_fence_excludes_implied_mismatch_alone(self):
+        # Confidence within 25 points of price, implied more than
+        # 5 points above price implied: still excluded.
+        v = leg("Implied", odds=2.0, confidence=70,
+                implied_prob=56.0)
+        legs, ex = fl.select_legs([v], CFG, AS_OF)
+        self.assertEqual(legs, [])
+        self.assertEqual(ex.get("coherence_price_mismatch"), 1)
+
+    def test_coherence_fence_passes_coherent_leg(self):
+        v = leg("Coherent", odds=1.9, confidence=65,
+                implied_prob=52.0)
+        legs, ex = fl.select_legs([v], CFG, AS_OF)
+        self.assertEqual([x["home"] for x in legs], ["Coherent"])
+        self.assertNotIn("coherence_price_mismatch", ex)
+
     def test_constants(self):
         self.assertEqual((fl.EDGE_MIN, fl.CONF_MIN, fl.COMBINED_MIN,
                           fl.MAX_LEGS), (5.0, 65, 55, 8))
