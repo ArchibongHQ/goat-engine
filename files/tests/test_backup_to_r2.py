@@ -374,7 +374,7 @@ class CfRetry(unittest.TestCase):
                 mock.patch.object(r2.subprocess, "run", fake_run):
             return r2.cf("SECRET-CODE-TEXT", label)
 
-    def test_timeout_once_then_success_shorter_timeout(self):
+    def test_timeout_once_then_success(self):
         calls = []
 
         def fake(cmd, **kw):
@@ -386,7 +386,7 @@ class CfRetry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(self.run_cf(fake, td), {"k": "tok"})
             log_text = (Path(td) / "r2_backup.log").read_text()
-        self.assertEqual(calls, [60, 60])
+        self.assertEqual(calls, [180, 180])
         self.assertIn("mint", log_text)
         self.assertNotIn("SECRET-CODE-TEXT", log_text)
 
@@ -461,6 +461,22 @@ class CfRetry(unittest.TestCase):
                 self.run_cf(fake, td, label="list")
         self.assertEqual(len(calls), 3)
 
+    def test_list_and_mint_use_long_timeout(self):
+        # List and mint calls took 8 to 16s live, then passed 60s
+        # on 20 Dec 2026. Both get the longer bound.
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(kw.get("timeout"))
+            return cf_ok([])
+
+        with tempfile.TemporaryDirectory() as td:
+            self.run_cf(fake, td, label="list")
+            self.run_cf(fake, td, label="mint")
+        self.assertEqual(calls, [r2.CF_TIMEOUT, r2.CF_TIMEOUT])
+        self.assertEqual(r2.CF_TIMEOUT, 180)
+        self.assertEqual(r2.CF_BACKOFF, (45, 90))
+
     def test_list_requests_large_page(self):
         # Default R2 list page is 20 objects; at 88 objects the
         # cursor loop passed the 60s connector bound live on
@@ -477,7 +493,7 @@ class CfRetry(unittest.TestCase):
         self.assertEqual(seen["label"], "list")
         self.assertIn("per_page:1000", seen["code"])
 
-    def test_other_error_not_retried_and_redacted(self):
+    def test_other_error_retried_bounded_and_redacted(self):
         calls = []
 
         def fake(cmd, **kw):
@@ -489,7 +505,7 @@ class CfRetry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(RuntimeError) as cm:
                 self.run_cf(fake, td)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 3)
         self.assertNotIn("abcdef", str(cm.exception))
         self.assertNotIn("SECRET-CODE-TEXT", str(cm.exception))
 

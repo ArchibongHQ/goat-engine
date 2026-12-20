@@ -82,9 +82,14 @@ FREE_TIER_BYTES = 10_000_000_000
 WARN_BYTES = 8_000_000_000
 SETTLE_HOURS = 6
 WAT = ZoneInfo("Africa/Lagos")
-CF_TIMEOUT = 60
+# Connector execute timing is variable: live on 20 Dec 2026 list
+# and mint calls took 8 to 16 seconds, then passed 60. After a
+# timeout the next tries errored in 0 seconds, as if the timed-out
+# call still held the connector. So every call gets a 180 second
+# bound and a real wait between tries.
+CF_TIMEOUT = 180
 CF_ATTEMPTS = 3
-CF_BACKOFF = (2, 5)
+CF_BACKOFF = (45, 90)
 
 
 def log(m):
@@ -104,14 +109,12 @@ def _safe_error(e):
 def cf(code, label):
     """One Cloudflare connector execute call, bounded retry.
 
-    A hang is retried at 60 seconds a try, three tries, instead of
-    one 300 second wait. Timeout and the equivalent-write error are
-    retryable. Mint retry is safe in sequence: each try rotates the
-    secret and only the last tokens are used, and no upload has
-    started yet. List is a plain read, so any connector error on it
-    is retryable within the same bound: a list timeout followed by
-    a fast connector error must not fail a day whose parts and
-    manifest already uploaded. Logs carry label,
+    Three tries at CF_TIMEOUT, CF_BACKOFF between them. Timeout
+    and any connector error are retryable. Mint retry is safe in
+    sequence: each try rotates the secret and only the last tokens
+    are used, and no upload has started yet. List is a plain read.
+    A timeout followed by a fast connector error must not fail a
+    day whose parts and manifest already uploaded. Logs carry label,
     attempt, elapsed and error class only. Connector stdout and the
     command argument never reach a log line or an exception.
     """
@@ -138,8 +141,7 @@ def cf(code, label):
             log(f"cloudflare {label} attempt={attempt} "
                 f"elapsed={elapsed}s error=ConnectorError "
                 f"equivalent_write={equivalent}")
-            if (equivalent or label == "list") \
-                    and attempt < CF_ATTEMPTS:
+            if attempt < CF_ATTEMPTS:
                 time.sleep(CF_BACKOFF[attempt - 1])
                 continue
             raise RuntimeError(
