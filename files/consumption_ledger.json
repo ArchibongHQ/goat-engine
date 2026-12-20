@@ -363,7 +363,9 @@
    "slip_honesty.py",
    "board_honesty.py",
    "build_early_analysis.py",
-   "build_scorecard.py"
+   "build_scorecard.py",
+   "arbiter_card.py",
+   "arbiter_core.py"
   ]
  },
  "_parse_failures": [],
@@ -443,6 +445,8 @@
   "build_report.py"
  ],
  "away": [
+  "arbiter_card.py",
+  "arbiter_core.py",
   "board_gate.py",
   "board_honesty.py",
   "board_presentation.py",
@@ -651,6 +655,8 @@
   "validate_board.py"
  ],
  "event_id": [
+  "arbiter_card.py",
+  "arbiter_core.py",
   "build_report.py",
   "build_scorecard.py",
   "ladder.py"
@@ -698,6 +704,7 @@
   "build_report.py"
  ],
  "fixtures": [
+  "arbiter_card.py",
   "board_honesty.py",
   "board_presentation.py",
   "build_batch5.py",
@@ -828,6 +835,8 @@
  "has_non_goal_market": [],
  "highest_win": [],
  "home": [
+  "arbiter_card.py",
+  "arbiter_core.py",
   "board_gate.py",
   "board_honesty.py",
   "board_presentation.py",
@@ -964,6 +973,7 @@
  ],
  "manager_country": [],
  "margin": [
+  "arbiter_core.py",
   "build_early_analysis.py",
   "build_report.py"
  ],
@@ -1132,6 +1142,8 @@
  "opening_odds": [],
  "opening_odds_clv_movement": [],
  "outcome": [
+  "arbiter_card.py",
+  "arbiter_core.py",
   "board_gate.py",
   "board_honesty.py",
   "board_presentation.py",
@@ -1156,6 +1168,7 @@
   "validate_board.py"
  ],
  "outcomes": [
+  "arbiter_card.py",
   "build_batch5.py",
   "build_early_analysis.py",
   "build_fixtures_file.py",
@@ -1243,6 +1256,8 @@
  "qualifying_meetings": [],
  "query": [],
  "reason": [
+  "arbiter_card.py",
+  "arbiter_core.py",
   "board_gate.py",
   "build_batch5.py",
   "build_early_analysis.py",
@@ -1283,6 +1298,7 @@
   "story_selector.py"
  ],
  "result": [
+  "arbiter_card.py",
   "build_report.py",
   "build_scorecard.py",
   "learning.py",
@@ -1358,6 +1374,7 @@
  "source": [
   "board_honesty.py",
   "board_presentation.py",
+  "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
   "corners_pricing.py",
@@ -1396,6 +1413,7 @@
  "statscoverage_missing": [],
  "statscoverage_present": [],
  "status": [
+  "arbiter_core.py",
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
@@ -1469,6 +1487,7 @@
  ],
  "top_scorers_season": [],
  "total": [
+  "arbiter_core.py",
   "build_early_analysis.py",
   "build_report.py",
   "build_scorecard.py",
