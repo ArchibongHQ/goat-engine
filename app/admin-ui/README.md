@@ -138,8 +138,11 @@ articles, macros, tags, tier routes and the rota shape.
   entry, so the log shows who entered and who tried. The attempted
   username is recorded, never the password. Sessions expire after
   8 hours and an expired session is removed, not merely refused.
-  The heartbeat stream ends when its session signs out or expires,
-  so counts never keep flowing to a dead session.
+  One account holds at most five live sessions, and a further
+  sign-in ends that account oldest session, with the number ended
+  recorded on the sign-in audit entry. The heartbeat stream ends
+  when its session signs out or expires, so counts never keep
+  flowing to a dead session.
 - Every mutation appends a hash-chained audit entry with actor, role,
   action, reference and reason. Entries are frozen, the log is admin only,
   filterable by actor, reference and action, and has no update or delete
