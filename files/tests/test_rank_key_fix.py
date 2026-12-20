@@ -12,7 +12,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-os.chdir(HERE)
+# No os.chdir(HERE): importing this module must not move the
+# whole suite process into files/ (20 Dec 2026 suite
+# investigation). Config reads resolve beside their script,
+# and relative-path fallbacks in later tests must see the
+# caller's cwd, not this module's.
 
 import board_gate  # noqa: E402
 import merge_early  # noqa: E402

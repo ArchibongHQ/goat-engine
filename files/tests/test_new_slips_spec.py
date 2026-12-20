@@ -1,18 +1,24 @@
 """Spec test: audit section 5 new slips (18 Dec 2026).
 
-Staging only. Loads the patched slip_builder.py beside this file;
-sibling engine modules resolve from the live files directory.
-No booking, no writes outside this folder.
+Loads the slip_builder.py beside this file. No booking.
+The today-board recompute reads the recorded 18 Dec 2026 board,
+an external artefact by design: archival gzips it in place
+(20 Dec 2026 nightly, flags on, FileNotFoundError on the plain
+path), so the read is gzip-aware and the test skips by name
+only when neither the plain nor the archived form exists.
 """
 import copy
 import importlib.util
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE_FILES = os.path.dirname(HERE)
 sys.path.insert(0, ENGINE_FILES)
+sys.path.insert(0, HERE)
+from ci_skip import load_json_file, requires_path  # noqa: E402
 spec = importlib.util.spec_from_file_location(
     "slip_builder_patched", os.path.join(ENGINE_FILES, "slip_builder.py"))
 sb = importlib.util.module_from_spec(spec)
@@ -55,8 +61,11 @@ def test_unknown_filter_key_fails_closed(tmp_path=None):
     for c in cfg["categories"]:
         if c["name"] == "ev_plus_six":
             c["build"]["filters"]["min_ev_typo"] = 0
-    path = os.path.join(HERE, "_bad_config.json")
-    json.dump(cfg, open(path, "w"))
+    # A fixed name in the tests folder races any other process
+    # running this module at the same time; use a private file.
+    fd, path = tempfile.mkstemp(prefix="bad-config-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh)
     try:
         sb.load_config(path)
         raise AssertionError("unknown filter key accepted")
@@ -90,9 +99,10 @@ def test_filter_semantics():
         leg(gate_labels=["raw_edge_quarantine"]), f_gate)
 
 
+@requires_path(VERDICTS)
 def test_today_board_recompute():
     cfg = sb.load_config(CFG_PATH)
-    verdicts = json.load(open(VERDICTS))["verdicts"]
+    verdicts = load_json_file(VERDICTS)["verdicts"]
     by_name = sb.build_slips(copy.deepcopy(verdicts), cfg=cfg)
     out = {}
     for name in ("ev_plus_six", "verified_three", "plus_line_away_five",
@@ -121,6 +131,15 @@ if __name__ == "__main__":
 import unittest as _unittest
 class _PlainFunctionTests(_unittest.TestCase):
     pass
-for _name, _fn in list(globals().items()):
-    if _name.startswith("test_") and callable(_fn):
-        setattr(_PlainFunctionTests, _name, lambda self, f=_fn: f())
+def _register_plain_tests():
+    # Register inside a function: a module-level loop leaves its
+    # last value bound in globals, and that value is this class
+    # itself, so the unittest loader finds the same TestCase
+    # under two names and runs every test twice (20 Dec 2026
+    # nightly: today_board_recompute errored twice).
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            setattr(_PlainFunctionTests, name,
+                    lambda self, f=fn: f())
+_register_plain_tests()
+del _register_plain_tests

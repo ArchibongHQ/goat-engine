@@ -53,12 +53,23 @@ def _stage_run(tmp, markets):
 
 
 def _load_driver(run):
+    # build_batch5 captures GOAT_RUN_DIR at import (BASE). Scope
+    # the variable to the load and restore the caller value:
+    # leaving it set pointed every later test in the shard at
+    # this deleted staging dir (suite pollution, 20 Dec 2026).
+    old = os.environ.get("GOAT_RUN_DIR")
     os.environ["GOAT_RUN_DIR"] = run
-    spec = importlib.util.spec_from_file_location(
-        "build_batch5_f233", os.path.join(STAGE, "build_batch5.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "build_batch5_f233", os.path.join(STAGE, "build_batch5.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        if old is None:
+            os.environ.pop("GOAT_RUN_DIR", None)
+        else:
+            os.environ["GOAT_RUN_DIR"] = old
 
 
 class TestHandicap3waySpecifier(unittest.TestCase):

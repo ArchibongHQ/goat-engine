@@ -38,6 +38,26 @@ class ShardModulesTest(unittest.TestCase):
                 os.environ["GOAT_SUITE_JOBS"] = old
 
 
+class WorkerLogDirTest(unittest.TestCase):
+    def test_each_run_gets_its_own_log_dir(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            first = run_tests._worker_log_dir(tmp)
+            second = run_tests._worker_log_dir(tmp)
+            self.assertNotEqual(first, second)
+            self.assertTrue(os.path.isdir(first))
+            self.assertTrue(os.path.isdir(second))
+            # A result file in the first run survives the second
+            # run starting: no fixed-path overwrite.
+            marker = os.path.join(first, "worker_0.json")
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            self.assertTrue(os.path.exists(marker))
+            shutil.rmtree(first)
+            shutil.rmtree(second)
+
+
 class SuiteLockTest(unittest.TestCase):
     def test_second_suite_queues_behind_first(self):
         import tempfile

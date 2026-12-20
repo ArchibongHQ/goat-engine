@@ -33,7 +33,11 @@ sys.path.insert(0, STAGE)
 sys.path.insert(0, NE6)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # INTEGRATION: tests/golden_check.py
 
-os.environ["TMPDIR"] = TMP
+# No import-time TMPDIR assignment: importing this module must
+# not redirect every later test and subprocess in the suite
+# process into this fixed scratch dir (20 Dec 2026 suite
+# investigation). setUpModule scopes TMPDIR to the golden
+# run that needs it and restores the caller value after.
 
 # Phase 1 (10 Dec 2026): the 22-key union — the 21 whitelist keys
 # D-27 (10 Dec 2026): clean_sheet joins the whitelist.
@@ -60,7 +64,19 @@ require_fixture_or_skip("runs_2026_12_02")
 def setUpModule():
     global GOLDEN
     import golden_check
-    rc = golden_check.main()
+    os.makedirs(TMP, exist_ok=True)
+    old_tmpdir = os.environ.get("TMPDIR")
+    old_tempdir = tempfile.tempdir
+    os.environ["TMPDIR"] = TMP
+    tempfile.tempdir = TMP
+    try:
+        rc = golden_check.main()
+    finally:
+        if old_tmpdir is None:
+            os.environ.pop("TMPDIR", None)
+        else:
+            os.environ["TMPDIR"] = old_tmpdir
+        tempfile.tempdir = old_tempdir
     assert rc == 0, "golden_check failed (see its output)"
     with open(os.path.join(SCRATCH, "golden_report.json")) as f:  # INTEGRATION: golden_check writes the report to SCRATCH, never into the tree
         GOLDEN = json.load(f)
