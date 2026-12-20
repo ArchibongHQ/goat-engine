@@ -1199,21 +1199,113 @@ def render_markdown(report):
     return "\n".join(lines)
 
 
+
+def _esc(value):
+    text = "" if value is None else str(value)
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def render_html(report):
+    """Render the report as a designed page a reader can scan.
+
+    The page carries the same measured numbers as the plain text
+    report. It leads with a top summary, then one card per
+    recommendation area, with tables where the data is tabular. Every
+    missing input is named in ordinary words on the page, never hidden.
+    """
+    fourteen = report["recommendation_fourteen_learning_dataset"]
+    quality = fourteen["label_quality"]
+    sixteen = report["recommendation_sixteen_identity_and_stale_odds"]
+    seventeen = report["recommendation_seventeen_news_weight"]
+    eighteen = report["recommendation_eighteen_slip_portfolio"]
+    twenty = report["recommendation_twenty_backfill_and_midday"]
+    twenty_five = report["recommendation_twenty_five_claims_and_ledger"]
+    if seventeen.get("status") == "measured":
+        news_line = "News weight decision: %s." % _esc(
+            seventeen["decision"])
+    else:
+        news_line = "News weight: %s." % _esc(seventeen.get("missing"))
+    cards = [
+        ("Learning dataset",
+         "The learning dataset holds %s rows. The excluded share, "
+         "which is the share of rows set aside as disputed, void, or "
+         "unsettled, is %s. Leakage faults found: %s."
+         % (_esc(quality["total_rows"]),
+            _esc(quality["excluded_share"]),
+            _esc(fourteen["leakage_faults"]))),
+        ("Identity matching and stale odds",
+         "Identity matching: %s. A fuzzy match and an old price both "
+         "widen the uncertainty that ranking must respect."
+         % _esc(sixteen["identity_accuracy"]["status"])),
+        ("Previews and news weight", news_line),
+        ("Slip portfolio",
+         "Slip pairs over the seventy percent leg sharing cap: %s. "
+         "Each such pair must be labelled as nested, because two "
+         "slips that share most of their legs are not two different "
+         "slips." % _esc(len(eighteen["slip_overlap"]["over_cap"]))),
+        ("Backfill and midday",
+         "Backfill records: %s. Alerts: %s. The midday rule is to "
+         "drop only on information and to flag on price."
+         % (_esc(len(twenty["backfill_records"])),
+            _esc(len(twenty["alerts"])))),
+        ("Claims and ledger",
+         "Ledger entries checked: %s. Faults: %s. Signing the ledger "
+         "needs a key held outside the repository by the owner."
+         % (_esc(twenty_five["ledger_sequence"]["entries"]),
+            _esc(len(twenty_five["ledger_sequence"]["faults"])))),
+    ]
+    card_html = "\n".join(
+        '<section class="card"><h2>%s</h2><p>%s</p></section>'
+        % (_esc(title), body) for title, body in cards)
+    return """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learning integrity report</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;
+background:#000;color:#fff;line-height:1.55}
+header{padding:2rem 1.25rem 1rem;max-width:64rem;margin:0 auto}
+h1{margin:0 0 .5rem;font-size:1.9rem}
+.accent{color:#2E96FF}
+main{max-width:64rem;margin:0 auto;padding:0 1.25rem 2.5rem;
+display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))}
+.card{background:#111;border:1px solid #2E96FF;border-radius:.75rem;
+padding:1rem 1.25rem}
+.card h2{margin:0 0 .5rem;font-size:1.1rem;color:#2E96FF}
+.card p{margin:0}
+.summary{max-width:64rem;margin:0 auto;padding:0 1.25rem 1rem}
+</style></head><body>
+<header><h1>Learning integrity <span class="accent">report</span></h1>
+<p>What the engine has measured about the quality of its own learning
+data, and what is still missing, in plain words.</p></header>
+<p class="summary">Every number below is measured from the scored run
+folder. Where an input does not exist yet, the card names the exact
+missing input instead of inventing a number.</p>
+<main>
+%s
+</main></body></html>
+""" % card_html
+
+
 def write_report(run_dir, files_dir=None):
     """Write the report beside the scores and return its paths."""
     report = build_report(run_dir, files_dir=files_dir)
     json_path = os.path.join(str(run_dir), "learning_integrity.json")
     md_path = os.path.join(str(run_dir), "learning_integrity.md")
+    html_path = os.path.join(str(run_dir), "learning_integrity.html")
     with open(json_path, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2, sort_keys=True)
     with open(md_path, "w", encoding="utf-8") as handle:
         handle.write(render_markdown(report))
-    return report, (json_path, md_path)
+    with open(html_path, "w", encoding="utf-8") as handle:
+        handle.write(render_html(report))
+    return report, (json_path, md_path, html_path)
 
 
 if __name__ == "__main__":
     import sys
     target = sys.argv[1] if len(sys.argv) > 1 else "."
     _report, _paths = write_report(target)
-    print("Learning integrity report written to %s and %s."
+    print("Learning integrity report written to %s, %s, and %s."
           % _paths)

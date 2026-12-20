@@ -316,37 +316,52 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
         odds_age = delta_measurement.annotate_odds_age(rows)
     except Exception as exc:  # measurement never breaks the log
         odds_age = {"status": "not_available", "error": type(exc).__name__}
-    # Combined reports staging layer (20 Dec 2026): stamp every row
-    # with its as-of snapshot facts and widened uncertainty, so the
-    # learning record can refuse leakage and price stale odds honestly.
-    # Measurement only. A failure here never breaks the log.
+    # Learning integrity stamps (Claude recommendations fourteen and
+    # sixteen, 20 December 2026): every row carries when its features
+    # were known, which model version and parameters produced it, its
+    # identity confidence when one exists, and an uncertainty value
+    # that widens for a fuzzy identity match and for stale odds.
+    # Measurement only: no pick, rank, or slip reads these stamps to
+    # change a selection, and a missing identity confidence stays null
+    # and is named as missing in the morning report, never invented.
+    learning = {"status": "not_available"}
     try:
         import learning_integrity as _li
+        from datetime import datetime, timezone
+        _here = os.path.dirname(os.path.abspath(__file__))
         _params = {}
+        _version = None
         for _name in ("story_params.json", "gate_config.json"):
             try:
-                with open(os.path.join(os.path.dirname(
-                        os.path.abspath(__file__)), _name)) as _fh:
-                    _params[_name] = json.load(_fh)
-            except Exception:
+                with open(os.path.join(_here, _name),
+                          encoding="utf-8") as _handle:
+                    _doc = json.load(_handle)
+                _params[_name] = _doc
+                if _version is None and isinstance(_doc, dict):
+                    _version = _doc.get("version") or _doc.get(
+                        "model_version")
+            except (OSError, ValueError):
                 pass
-        _version = str(_params.get("gate_config.json", {}).get(
-            "version") or "unknown")
+        _as_of = used_at or datetime.now(
+            timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         _stamped = []
         for r in rows:
-            _row = _li.stamp_as_of(
-                r, r.get("odds_used_at") or used_at, _version, _params)
+            _row = _li.stamp_as_of(r, _as_of, _version, _params)
             _row["identity_confidence"] = r.get("identity_confidence")
             _row["uncertainty_sd"] = _li.widened_sd(
-                0.05, r.get("identity_confidence"),
-                r.get("odds_age_min"))
+                0.04, identity_confidence=r.get("identity_confidence"),
+                odds_age_min=r.get("odds_age_min"))
             _stamped.append(_row)
         rows = _stamped
-    except Exception:
-        pass
+        learning = {"status": "stamped", "rows": len(rows),
+                    "model_version": _version}
+    except Exception as exc:  # measurement never breaks the log
+        learning = {"status": "not_available",
+                    "error": type(exc).__name__}
     return rows, {"unmatched_candidates": len(unmatched_cands),
                   "unmatched_selections": len(selected_keys),
-                  "odds_age": odds_age}
+                  "odds_age": odds_age,
+                  "learning_integrity": learning}
 
 
 def validate_rows(rows, events, verdicts=None):

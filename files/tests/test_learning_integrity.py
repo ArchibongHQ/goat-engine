@@ -10,7 +10,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
 import learning_integrity as li
 
 
@@ -184,6 +185,45 @@ class TestLedgerAndReport(unittest.TestCase):
             self.assertTrue(all(os.path.exists(p) for p in paths))
             self.assertIn("recommendation_twenty_five_claims_and_ledger",
                           report)
+
+
+
+class TestLiveWiring(unittest.TestCase):
+    """The measurement layer must be wired, not built and left idle."""
+
+    def test_candidate_rows_carry_as_of_stamps(self):
+        import candidate_log
+        events = [{"eventId": "e1", "odds": {"retrieved_at":
+                   "2026-12-20T06:00:00Z", "markets": [
+                       {"name": "Over/Under", "id": 18, "status": 0,
+                        "outcomes": {"Over 2.5": 1.9, "Under 2.5": 1.9}}]}}]
+        rows, meta = candidate_log.build_rows(
+            events, [], [], run_date="2026-12-20",
+            used_at="2026-12-20T06:05:00Z")
+        self.assertEqual(meta["learning_integrity"]["status"], "stamped")
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(row["as_of_snapshot"],
+                             "2026-12-20T06:05:00Z")
+            self.assertEqual(len(row["parameters_hash"]), 64)
+            self.assertIn("identity_confidence", row)
+            self.assertIsNotNone(row["uncertainty_sd"])
+
+    def test_report_page_is_designed_and_names_missing_inputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report, paths = li.write_report(folder)
+            page = [p for p in paths if p.endswith(".html")]
+            self.assertEqual(len(page), 1)
+            with open(page[0], encoding="utf-8") as handle:
+                html = handle.read()
+            self.assertIn("#2E96FF", html)
+            self.assertIn("Learning integrity", html)
+            self.assertIn("hand labelling", html)
+
+    def test_module_is_registered_for_staging(self):
+        import stage_run_chain
+        self.assertIn("learning_integrity.py",
+                      stage_run_chain.STAGE_FILES)
 
 
 if __name__ == "__main__":
