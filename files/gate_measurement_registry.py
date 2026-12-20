@@ -79,6 +79,53 @@ GATE_DECISIONS = (
 )
 
 
+# The lawful coverage definition counts real expected goals only.
+# The provenance rule in the expected goals provenance module names
+# four kinds. Real means measured expected goals from a model
+# source, and the spelling measured is its alias. Proxy means an
+# estimate derived from shots. Mirrored means one side copied to
+# the other, and the spelling copied is its alias. Proxy and
+# mirrored values may help the engine at a reduced weight, but
+# they are not lawful real coverage and must never lift the
+# printed lawful share above zero. They are counted and named
+# separately instead. A shadow source share never counts either.
+REAL_EXPECTED_GOALS_KINDS = ("real", "measured")
+PROXY_OR_MIRRORED_KINDS = ("proxy", "proxy_shots", "shots-proxy",
+                           "mirrored", "copied")
+
+
+def expected_goals_coverage_counts(selections):
+    """Count lawful and separate expected goals coverage.
+
+    The lawful share is the share of selections whose expected
+    goals kind is real, with the measured spelling counted as
+    real, and whose source is not the shadow source. The separate
+    share is the share whose kind is proxy or mirrored, again
+    excluding the shadow source, and it never counts toward the
+    lawful share. With no selections both shares are missing,
+    because a coverage share is never invented.
+    """
+    rows = [v for v in selections or [] if isinstance(v, dict)]
+    real = 0
+    separate = 0
+    for row in rows:
+        if str(row.get("xg_source") or "").strip().lower() == "apwin":
+            continue
+        kind = str(row.get("xg_kind") or "none").strip().lower()
+        if kind in REAL_EXPECTED_GOALS_KINDS:
+            real += 1
+        elif kind in PROXY_OR_MIRRORED_KINDS:
+            separate += 1
+    total = len(rows)
+    return {
+        "selection_count": total,
+        "real_count": real,
+        "proxy_or_mirrored_count": separate,
+        "lawful_share": (real / total) if total else None,
+        "proxy_or_mirrored_share": (separate / total) if total else None,
+    }
+
+
 def _share(value):
     """A coverage share in the closed interval from zero to one.
 
@@ -92,15 +139,18 @@ def _share(value):
 
 
 def gate_report(scored_days=None, expected_goals_coverage=None,
-                free_feed_coverage=None, registry=None):
+                free_feed_coverage=None, registry=None,
+                proxy_or_mirrored_coverage=None):
     """Report every gate decision against its registered bar.
 
     The scored days count is the number of days with a scores file.
-    The expected goals coverage is the lawful engine expected goals
-    share of selections, never a shadow source share. The free feed
-    coverage is the lawful free event feed share for tactical
-    profiles and the staged shot model. Any of the three may be
-    missing, and a missing input is named rather than guessed.
+    The expected goals coverage is the lawful real expected goals
+    share of selections, never a proxy share, a mirrored share, or
+    a shadow source share. The proxy or mirrored coverage is named
+    separately and never counts toward the lawful share. The free
+    feed coverage is the lawful free event feed share for tactical
+    profiles and the staged shot model. Any input may be missing,
+    and a missing input is named rather than guessed.
     """
     registry = registry if registry is not None else promotion_bars.load()
     problems = promotion_bars.check_registry(registry)
@@ -108,6 +158,7 @@ def gate_report(scored_days=None, expected_goals_coverage=None,
     days = scored_days if isinstance(scored_days, int) \
         and not isinstance(scored_days, bool) and scored_days >= 0 else None
     xg_share = _share(expected_goals_coverage)
+    separate_share = _share(proxy_or_mirrored_coverage)
     feed_share = _share(free_feed_coverage)
     rows = []
     for entry in GATE_DECISIONS:
@@ -138,10 +189,18 @@ def gate_report(scored_days=None, expected_goals_coverage=None,
                                  "coverage above zero is not proven "
                                  "and no value is invented")
             else:
-                row["reason"] = ("lawful expected goals coverage is "
-                                 "zero percent on this board, so this "
-                                 "decision is blocked by the lawful "
-                                 "source licence and credit decision")
+                row["reason"] = ("lawful real expected goals "
+                                 "coverage is zero percent on this "
+                                 "board, so this decision is blocked "
+                                 "by the lawful source licence and "
+                                 "credit decision")
+                if separate_share:
+                    row["reason"] += (
+                        ". Proxy or mirrored values cover %.1f "
+                        "percent of selections and are named "
+                        "separately, because they do not count "
+                        "toward lawful real coverage"
+                        % (separate_share * 100.0))
             rows.append(row)
             continue
         if entry.get("needs_free_feed") and not feed_share:
@@ -187,13 +246,15 @@ def gate_report(scored_days=None, expected_goals_coverage=None,
         "scored_days": days,
         "gate_scored_days": GATE_SCORED_DAYS,
         "expected_goals_coverage": xg_share,
+        "proxy_or_mirrored_coverage": separate_share,
         "free_feed_coverage": feed_share,
         "decisions": rows,
     }
 
 
 def gate_section_html(scored_days=None, expected_goals_coverage=None,
-                      free_feed_coverage=None, registry=None):
+                      free_feed_coverage=None, registry=None,
+                      proxy_or_mirrored_coverage=None):
     """The board section that publishes the gate measurement.
 
     The section is designed for the public report surface. It opens
@@ -201,15 +262,22 @@ def gate_section_html(scored_days=None, expected_goals_coverage=None,
     status and the reason in ordinary words. It never claims a gate
     decision is live before its bar clears.
     """
-    report = gate_report(scored_days, expected_goals_coverage,
-                         free_feed_coverage, registry)
+    report = gate_report(
+        scored_days, expected_goals_coverage, free_feed_coverage,
+        registry, proxy_or_mirrored_coverage=proxy_or_mirrored_coverage)
     days = report["scored_days"]
     days_text = ("%d scored days recorded" % days if days is not None
                  else "the scored days count is not recorded")
     xg = report["expected_goals_coverage"]
-    xg_text = ("lawful expected goals coverage is %.1f percent"
+    xg_text = ("lawful real expected goals coverage is %.1f percent"
                % (xg * 100.0) if xg is not None else
-               "lawful expected goals coverage is not recorded")
+               "lawful real expected goals coverage is not recorded")
+    separate = report["proxy_or_mirrored_coverage"]
+    if separate is not None:
+        xg_text += (". Proxy or mirrored values cover %.1f percent "
+                    "of selections, are named separately, and do "
+                    "not count toward lawful real coverage"
+                    % (separate * 100.0))
     rows = "".join(
         "<tr><td>Decision %d: %s</td><td>%s</td><td>%s</td></tr>" % (
             row["decision"], html.escape(row["name"]),

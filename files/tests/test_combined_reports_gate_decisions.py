@@ -59,6 +59,64 @@ def test_zero_expected_goals_coverage_is_reported_loudly():
         assert "licence" in row["reason"]
 
 
+def test_only_real_expected_goals_count_toward_lawful_coverage():
+    # The lawful definition counts real expected goals only. The
+    # measured spelling is real. Proxy and mirrored values, with
+    # their alias spellings, are named separately. A shadow source
+    # value never counts in either share.
+    selections = [
+        {"xg_kind": "real", "xg_source": "fotmob"},
+        {"xg_kind": "measured", "xg_source": "football-data"},
+        {"xg_kind": "proxy", "xg_source": "shots"},
+        {"xg_kind": "proxy_shots", "xg_source": "shots"},
+        {"xg_kind": "mirrored", "xg_source": "venue"},
+        {"xg_kind": "copied", "xg_source": "venue"},
+        {"xg_kind": "none", "xg_source": ""},
+        {"xg_kind": "real", "xg_source": "apwin"},
+    ]
+    counts = gate.expected_goals_coverage_counts(selections)
+    assert counts["selection_count"] == 8
+    assert counts["real_count"] == 2
+    assert counts["proxy_or_mirrored_count"] == 4
+    assert counts["lawful_share"] == 0.25
+    assert counts["proxy_or_mirrored_share"] == 0.5
+    assert gate.expected_goals_coverage_counts([])[
+        "lawful_share"] is None
+
+
+def test_proxy_only_board_still_reports_zero_lawful_coverage():
+    # A future board carrying only proxy or mirrored values must
+    # still print lawful real coverage at zero percent, name the
+    # weaker values separately, and keep the expected goals gate
+    # decisions blocked.
+    selections = [
+        {"xg_kind": "proxy", "xg_source": "shots"},
+        {"xg_kind": "mirrored", "xg_source": "venue"},
+    ]
+    counts = gate.expected_goals_coverage_counts(selections)
+    assert counts["lawful_share"] == 0.0
+    assert counts["proxy_or_mirrored_share"] == 1.0
+    report = gate.gate_report(
+        scored_days=30,
+        expected_goals_coverage=counts["lawful_share"],
+        proxy_or_mirrored_coverage=counts["proxy_or_mirrored_share"],
+        free_feed_coverage=0.5)
+    for decision in (9, 32):
+        row = _row(report, decision)
+        assert row["status"] == "blocked"
+        assert "zero percent" in row["reason"]
+        assert "named separately" in row["reason"]
+        assert "do not count toward lawful real coverage" in \
+            row["reason"]
+    section = gate.gate_section_html(
+        scored_days=30,
+        expected_goals_coverage=counts["lawful_share"],
+        proxy_or_mirrored_coverage=counts["proxy_or_mirrored_share"])
+    assert "lawful real expected goals coverage is 0.0 percent" \
+        in section
+    assert "Proxy or mirrored values cover 100.0 percent" in section
+
+
 def test_missing_expected_goals_coverage_is_never_invented():
     report = gate.gate_report(scored_days=19)
     row = _row(report, 9)
@@ -120,6 +178,8 @@ def test_board_builder_and_staging_wiring_present():
     builder = open(os.path.join(here, "..", "build_report.py"),
                    encoding="utf-8").read()
     assert "import gate_measurement_registry" in builder
+    assert "expected_goals_coverage_counts" in builder
+    assert "proxy_or_mirrored_coverage" in builder
     assert "gate_section_html" in builder
     assert "{gate_html}" in builder
     chain = open(os.path.join(here, "..", "stage_run_chain.py"),

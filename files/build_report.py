@@ -5065,22 +5065,21 @@ def main(argv=None):
         sample_size=_sample, enrichment=enrichment,
         events=ev_by_id)
     # Combined reports gate decisions: publish the measurement on
-    # every board. The lawful expected goals share counts engine
-    # expected goals selections only, never a shadow source share,
-    # so zero coverage is reported loudly and never invented.
+    # every board. The lawful share counts real expected goals
+    # selections only. Proxy or mirrored values are named
+    # separately and never count toward lawful coverage, and a
+    # shadow source share never counts either, so zero real
+    # coverage is reported loudly and never invented.
     _sels = [v for v in verdicts_sorted if isinstance(v, dict)
              and v.get("verdict") == "SELECTION"]
-    _engine_xg = sum(
-        1 for v in _sels
-        if str(v.get("xg_kind") or "none").strip().lower()
-        in ("real", "measured", "proxy", "proxy_shots",
-            "shots-proxy", "mirrored", "copied")
-        and str(v.get("xg_source") or "").strip().lower() != "apwin")
-    _xg_share = (_engine_xg / len(_sels)) if _sels else None
+    _xg_counts = gate_measurement_registry. \
+        expected_goals_coverage_counts(_sels)
     gate_html = gate_measurement_registry.gate_section_html(
         scored_days=_scored_days
         if isinstance(_scored_days, int) else None,
-        expected_goals_coverage=_xg_share)
+        expected_goals_coverage=_xg_counts["lawful_share"],
+        proxy_or_mirrored_coverage=_xg_counts[
+            "proxy_or_mirrored_share"])
 
     hero_html = public_hero(
         "Today's football board, clear at a glance.",
