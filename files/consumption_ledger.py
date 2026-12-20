@@ -172,6 +172,7 @@ BROAD_DECISION_MODULES = (
     "corners_pricing.py",
     "ladder.py",
     "morning_scoring.py",
+    "learning_integrity.py",
     "scoring.py",
     "story_selector.py",
     "selector_maths.py",
