@@ -113,14 +113,14 @@ def board_verdicts():
     specifier + outcome + odds) instead of weakening either gate."""
     verdicts = []
     for i in range(1, 7):
-        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=70.0,
+        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=73.8,
                                           combined=60.0, edge=5.0,
                                           kickoff="20:45"))
-        conf, odds = 70.0, v["odds"]
-        v.update(confidence=conf, c_hat=conf, raw_prob=conf,
+        conf, odds = 77.2, v["odds"]
+        v.update(confidence=conf, c_hat=conf, raw_prob=73.8,
                  value_edge=round(conf - 100.0 / odds, 2),
                  ev_value=round(conf * odds - 100.0, 2),
-                 implied_prob=conf - 8.0, odds_age_hours=1.0,
+                 implied_prob=66.7, odds_age_hours=1.0,
                  lb_chance=round((v["lb_ev"] + 1.0) / odds, 4),
                  lb_basis="push_included", p_push=0.0,
                  data_tier="Standard", market_family="totals",

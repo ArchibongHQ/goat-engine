@@ -37,15 +37,15 @@ LIVE = os.path.expanduser(
 #       no new use, verified by grep + scan.
 EXPECTED_LIVE_HITS = {
     "model_core.py": [],
-    "story_selector.py": [(1755, "league_position"),
-                          (1758, "league_position"),
-                          (4199, "league_position"),
-                          (4200, "league_position"),
-                          (4202, "league_position"),
-                          (4203, "league_position")],  # 14 Dec livescore wiring
+    "story_selector.py": [(1829, "league_position"),
+                          (1832, "league_position"),
+                          (4275, "league_position"),
+                          (4276, "league_position"),
+                          (4278, "league_position"),
+                          (4279, "league_position")],  # 14 Dec livescore wiring
                         # (d4ba4c4): position read into feats["livescore"]
-                        # (1755/1758) and cited in rationale only
-                        # (4199-4203); form_rating is the story signal,
+                        # (1829/1832) and cited in rationale only
+                        # (4275-4279); form_rating is the story signal,
                         # league_position never feeds a rating/probability.
                         # Verified by grep: no other league_position use
                         # in story_selector.py. Re-pinned 16 Dec 2026

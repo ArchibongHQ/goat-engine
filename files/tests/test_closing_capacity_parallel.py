@@ -100,6 +100,7 @@ class _FakeFetch:
         self._lock = threading.Lock()
         self.trip_breaker = trip_breaker
         self._batch_full = threading.Event()
+        self._pair_active = threading.Event()
         self._tripped = threading.Event()
 
     def __call__(self, event_id, deadline=None, breaker=None,
@@ -117,6 +118,8 @@ class _FakeFetch:
             self.active += 1
             self.max_active = max(self.max_active, self.active)
             first = len(self.calls) == 1
+            if self.active >= 2:
+                self._pair_active.set()
             if self.active >= 4:
                 self._batch_full.set()
         if self.trip_breaker:
@@ -135,6 +138,15 @@ class _FakeFetch:
                     self.active -= 1
                 return None
             self._tripped.wait(timeout=5)
+        else:
+            # Hold the first fetch until a second is active. The
+            # start gate paces on the fake clock (instant), so real
+            # overlap otherwise depends on thread scheduling: under
+            # load the first 0.02s fetch ended before the second
+            # thread ran and max_active read 1. If production ever
+            # goes sequential this times out and the max_active
+            # assertion still fails, as it should.
+            self._pair_active.wait(timeout=5)
         time.sleep(0.02)
         with self._lock:
             self.active -= 1
