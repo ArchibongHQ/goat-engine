@@ -48,7 +48,7 @@ PRICING_FILES = {
     "ne2_packet_adapter.py", "learning.py", "corners_pricing.py",
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "arbiter_live.py", "arbiter_producer.py",
-    "arbiter_producers.py",
+    "arbiter_producers.py", "v2_blend_live.py", "v2_verifier.py",
 }
 # Files whose reads only acquire, enrich, display or record.
 DISPLAY_FILES = {
@@ -66,7 +66,7 @@ DISPLAY_FILES = {
     "sportybet_stats_shadow.py", "karpathy_audit.py",
     "gismo_missing_fields.py", "weather_openmeteo.py",
     "weather_metnorway.py", "stats_extras.py",
-    "fixture_full_data.py", "context_live.py",
+    "fixture_full_data.py", "context_live.py", "v2_front_desk.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")

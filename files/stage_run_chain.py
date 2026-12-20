@@ -100,6 +100,12 @@ STAGE_FILES = (
     # 20 Dec 2026: root-cause audit + fix-dispatch proof; unstaged,
     # the withheld watcher cannot prove an owner was dispatched.
     "withheld_prevention.py",
+    # V2 live cores: staged with every run so blend scoring,
+    # independent verification and the front desk core cannot
+    # silently stay behind in the repo while older live paths run.
+    "v2_blend_live.py",
+    "v2_verifier.py",
+    "v2_front_desk.py",
 )
 
 

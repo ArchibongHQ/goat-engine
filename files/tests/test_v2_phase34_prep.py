@@ -11,6 +11,8 @@ import v2_blend_live as blend
 import v2_front_desk as desk
 import v2_verifier as verifier
 import rejected_grep
+import consumption_ledger as ledger
+import stage_run_chain
 
 
 def rows(n=300, days=30, cand_better=True):
@@ -142,6 +144,8 @@ def test_examiner_workflow_hosted_fork_guard():
     assert ("self" + "-hosted") not in text
     assert ("pull_request" + "_target") not in text
     assert "secrets." not in text
+    assert "workflow_dispatch" in text
+    assert "\n  pull_request:" not in text
 
 
 def test_rejected_grep_clean_and_seeded(tmp_path):
@@ -175,3 +179,11 @@ def test_front_desk_refuses_secrets_and_stakes(tmp_path):
     assert bot.handle(1, 1, "config", "token abc")["ok"] is False
     assert bot.handle(2, 1, "book", "ABC123 stake 500")["ok"] is False
     assert bot.handle(3, 2, "book", "ABC123")["load_only"] is True
+
+
+def test_live_cores_are_staged_and_classified():
+    for name in ("v2_blend_live.py", "v2_verifier.py", "v2_front_desk.py"):
+        assert name in stage_run_chain.STAGE_FILES
+    assert "v2_blend_live.py" in ledger.PRICING_FILES
+    assert "v2_verifier.py" in ledger.PRICING_FILES
+    assert "v2_front_desk.py" in ledger.DISPLAY_FILES

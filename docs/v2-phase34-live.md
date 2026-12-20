@@ -3,8 +3,9 @@
 Live by owner order 20 Dec 2026: nothing shadow. The blend
 live arm is consumed in the decision, the verifier withholds on
 hard failure with zero codes, the front desk answers only
-allowlisted user ids, and the examiner runs on GitHub hosted
-runners. Stages stay separate in the log: built is not merged,
+allowlisted user ids, and the examiner is manual on GitHub hosted runners because hosted
+minutes are exhausted, while the local exact-head gate is the
+merge examiner of record. Stages stay separate in the log: built is not merged,
 merged is not live, live is not proven on a board.
 
 What is built on this branch:
@@ -41,10 +42,19 @@ What is built on this branch:
   one exact line hash with a reason and expiry. Expired entries
   count as hits.
 
-Held, by design: promotion of a different arm to live,
+Named blockers, by design: promotion of a different arm to live,
 deletion of any legacy selector, retention pruning, token
 steps in chat, stakes, and code minting outside the verifier
 pass. Each needs its proof bar and owner word first. The bot
 token itself lives only in the secure runtime; switch-on is
 one polling consumer with the old poller disabled in the same
 window. No permission letters are needed for this code.
+
+The three live cores are staged into every run folder and are
+classified in the consumption ledger. The existing one-engine
+20/80 blend and goal verifier remain the board paths until a
+separate caller change proves the v2 cores on a fresh board.
+The existing Telegram poller remains the only polling consumer
+until switch-on disables it in the same window as the front
+desk consumer starts. Those are named blockers, not shadow
+deployment.

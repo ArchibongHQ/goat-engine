@@ -1,6 +1,5 @@
 name: v2-examiner
 on:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,9 +19,9 @@ jobs:
           python-version: "3.12"
       - name: Exact head binding and fork guard
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-          IS_FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.sha }}
+          IS_FORK: false
         run: |
           echo "head=$HEAD_SHA base=$BASE_SHA fork=$IS_FORK"
           echo "hosted runner, no secrets are passed to this job"
