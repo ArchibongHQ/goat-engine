@@ -19,7 +19,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_checklist  # noqa: E402
 import slip_builder  # noqa: E402
 import slip_contract as sc  # noqa: E402
-from test_ds19_slip_contract import BOOKING, leg  # noqa: E402
+from test_ds19_slip_contract import BOOKING, leg as _leg  # noqa: E402
+
+
+def leg(i, **kw):
+    # value_edge is confidence minus de-vigged implied, the
+    # definition the release gate checks. The shared fixture
+    # raw 1/odds value now quarantines every leg as incoherent.
+    one = _leg(i, **kw)
+    one["value_edge"] = one["confidence"] - one["implied_prob"]
+    return one
 
 
 def nine_legs():
@@ -72,6 +81,8 @@ class TestTierMapping(unittest.TestCase):
 
     def test_missing_tier_still_null_with_named_reason(self):
         one = leg(0, data_tier=None)
+        # No tier stamp and no score to derive one from.
+        one.pop("score_breakdown", None)
         self.assertIsNone(
             sc.compute_slip_score(one, booking_time=BOOKING))
         self.assertEqual(
