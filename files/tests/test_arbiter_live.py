@@ -1,7 +1,7 @@
-"""Shadow wiring tests: packet and cards to Arbiter record and slips.
+"""Live wiring tests: packet and cards to Arbiter record and slips.
 
-No live caller, no booking, no codes, no stakes. Missing core evidence
-fails closed and is named. Nothing is invented to fill a gap.
+Live must-pick. Missing core evidence is named and lowers slip
+eligibility. Arbiter still chooses GOAT or Oracle. Nothing invented.
 """
 import copy
 import os
@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import arbiter_card as ac
-import arbiter_shadow as shadow
+import arbiter_live as live
 import consumption_ledger as ledger
 import stage_run_chain
 
@@ -35,7 +35,7 @@ def packet():
 
 def core(**over):
     out = {
-        "engine_version": "shadow-1", "odds_age_s": 60,
+        "engine_version": "live-1", "odds_age_s": 60,
         "raw_probability": 0.56, "story_code": "goals",
         "story_alignment": 0.9, "coherence": 0.9,
         "honesty_prior": 0.9, "pick_stable": True,
@@ -76,16 +76,15 @@ def bundle(p=None, goat=None, oracle=None):
         "goat_cards": [goat or card(p, "goat")],
         "oracle_cards": [oracle or card(p, "oracle")],
         "now_ts": NOW, "booking_ts": BOOK,
-        "board_id": "2026-12-20-shadow",
+        "board_id": "2026-12-20-live",
     }
 
 
-class ShadowWiring(unittest.TestCase):
-    def test_agreement_to_final_pick_slips_manifest_zero_codes(self):
-        out = shadow.run_shadow(bundle())
-        self.assertEqual(out["mode"], "shadow")
-        self.assertFalse(out["booking_allowed"])
-        self.assertEqual(out["codes_minted"], 0)
+class LiveWiring(unittest.TestCase):
+    def test_agreement_to_final_pick_slips_manifest_live(self):
+        out = live.run_live(bundle())
+        self.assertEqual(out["mode"], "live")
+        self.assertTrue(out["booking_allowed"])
         self.assertEqual(out["summary"]["chosen"], 1)
         self.assertEqual(out["summary"]["agreements"], 1)
         rec = out["fixtures"][0]
@@ -96,7 +95,7 @@ class ShadowWiring(unittest.TestCase):
         self.assertEqual(rec["final_pick"]["market"], "Over/Under")
         self.assertIn("verified", rec["final_pick"]["tags"])
         self.assertTrue(any(s["legs"] for s in out["slips"]))
-        self.assertEqual(out["booking"]["status"], "shadow_refused")
+        self.assertEqual(out["booking"]["status"], "ready")
         self.assertEqual(out["booking"]["codes"], [])
         self.assertEqual(
             out["booking"]["manifest"]["manifest_hash_kind"],
@@ -107,8 +106,8 @@ class ShadowWiring(unittest.TestCase):
     def test_missing_core_evidence_fails_closed_named(self):
         p = packet()
         goat = card(p, "goat")
-        goat["core"] = {"engine_version": "shadow-1"}
-        out = shadow.run_shadow(bundle(p, goat=goat))
+        goat["core"] = {"engine_version": "live-1"}
+        out = live.run_live(bundle(p, goat=goat))
         rec = out["fixtures"][0]
         self.assertIn("audit_not_supported", rec["record"]["gate_failures"]["a"])
         self.assertTrue(any("evidence" in f
@@ -120,7 +119,7 @@ class ShadowWiring(unittest.TestCase):
         p = packet()
         oracle = card(p, "oracle")
         oracle.update({"api_key": "must-not-travel", "extra": "drop"})
-        out = shadow.run_shadow(bundle(p, oracle=oracle))
+        out = live.run_live(bundle(p, oracle=oracle))
         self.assertNotIn("must-not-travel", str(out))
         self.assertNotIn("extra", str(out["fixtures"][0]["oracle_card"]))
 
@@ -129,33 +128,33 @@ class ShadowWiring(unittest.TestCase):
         bad = copy.deepcopy(bundle(p))
         bad["packet"]["fixtures"][0]["raw_markets"][0]["outcomes"][0]["odds"] = 9.9
         with self.assertRaises(ac.CardError):
-            shadow.run_shadow(bad)
+            live.run_live(bad)
         missing = bundle(p)
         missing["oracle_cards"] = []
         with self.assertRaisesRegex(ValueError, "oracle card missing"):
-            shadow.run_shadow(missing)
+            live.run_live(missing)
 
-    def test_no_bet_split_without_checker_rejects_both(self):
+    def test_no_bet_split_pick_stands_must_pick(self):
         p = packet()
         oracle = card(p, "oracle", decision="no_bet", leg=None,
                       odds=None, probability=None, no_bet_reason="thin_data")
-        out = shadow.run_shadow(bundle(p, oracle=oracle))
+        out = live.run_live(bundle(p, oracle=oracle))
         rec = out["fixtures"][0]
-        self.assertIsNone(rec["record"]["chosen"])
+        self.assertEqual(rec["record"]["chosen"], "a")
         self.assertEqual(rec["record"]["taxonomy"], "no_bet_vs_pick")
-        self.assertEqual(rec["presentation"]["chosen"], "none")
-        self.assertEqual(out["summary"]["reject_both"], 1)
-        self.assertEqual(out["codes_minted"], 0)
+        self.assertEqual(rec["presentation"]["chosen"], "goat")
+        self.assertEqual(out["summary"]["chosen"], 1)
+        self.assertEqual(out["summary"]["producer_faults"], 0)
 
-    def test_stage_chain_and_ledger_classify_shadow_modules(self):
+    def test_stage_chain_and_ledger_classify_live_modules(self):
         for name in ("arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
                      "arbiter_booking.py", "karpathy_audit.py",
-                     "arbiter_shadow.py", "arbiter_config.json"):
+                     "arbiter_live.py", "arbiter_producer.py", "arbiter_config.json"):
             self.assertIn(name, stage_run_chain.STAGE_FILES)
         for name in ("arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
-                     "arbiter_booking.py", "karpathy_audit.py",
-                     "arbiter_shadow.py"):
-            self.assertIn(name, ledger.DISPLAY_FILES)
+                     "arbiter_booking.py", "arbiter_live.py",
+                     "arbiter_producer.py"):
+            self.assertIn(name, ledger.PRICING_FILES)
         self.assertEqual(ledger.unexplained(ledger.build_ledger()), [])
 
 

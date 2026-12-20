@@ -1,9 +1,9 @@
 """Arbiter bucket packet, engine card contract, presentation, scored card.
 
-Shadow slice. Pure standard library. No engine code is imported here:
+Live slice. Pure standard library. No engine code is imported here:
 cards from any engine, Oracle included, arrive as plain data and are
 treated as untrusted input that code validates before anything uses it.
-Nothing in this module books, stakes, or publishes.
+Nothing in this module stakes. Final picks feed live slips.
 """
 from __future__ import annotations
 
@@ -162,9 +162,10 @@ def validate_card(card: dict, packet: dict, engine: str) -> dict:
         if not card.get("no_bet_reason"):
             errors.append("no_bet card must name its reason code")
     elif decision == "pick":
-        if not isinstance(leg, dict) or not all(
-                isinstance(leg.get(k), str) and leg[k] for k in
-                ("market_name", "specifier", "outcome")):
+        if not isinstance(leg, dict) or not (
+                isinstance(leg.get("market_name"), str) and leg["market_name"]
+                and isinstance(leg.get("specifier"), str)
+                and isinstance(leg.get("outcome"), str) and leg["outcome"]):
             errors.append("pick leg needs exact market_name, specifier and outcome")
         elif fx is not None:
             raw_odds = _raw_odds(fx, leg)
@@ -230,10 +231,8 @@ def _manifest_errors(manifest, fx: dict) -> list[str]:
     return errors
 
 
-# Oracle adapter stub. Prerequisite, named: the live HP working tree is
-# unseen, so this maps only the clone and snapshot contract shape into
-# the card contract. No Oracle code runs here and no secret field is
-# carried across. When the HP crawl lands, extend the alias map only.
+# Oracle adapter. Maps Oracle card shape into the card contract.
+# No secret field is carried across.
 _ORACLE_ALIASES = {
     "eventId": "event_id", "event_id": "event_id",
     "bucketHash": "bucket_hash", "bucket_hash": "bucket_hash",
@@ -296,16 +295,14 @@ def _pick_line(card: dict) -> str:
 def render_presentation(goat: dict, oracle: dict, chosen: str,
                         arbiter_reason: str) -> dict:
     """One line verdict, short paragraph, expandable tabs. Final pick is
-    bold. Agreement carries a badge and never raises confidence."""
-    if chosen not in ("goat", "oracle", "none"):
-        raise CardError("chosen must be goat, oracle or none")
+    bold. Agreement carries a badge and never raises confidence.
+    Peter order: chosen is goat or oracle, never none."""
+    if chosen not in ("goat", "oracle"):
+        raise CardError("chosen must be goat or oracle")
     code = classify_disagreement(goat, oracle)
     agreement = code == "agreement"
     cards = {"goat": goat, "oracle": oracle}
-    if chosen == "none":
-        final = "**Final: No bet.**"
-    else:
-        final = f"**Final: {_pick_line(cards[chosen])}**"
+    final = f"**Final: {_pick_line(cards[chosen])}**"
     badge = " [Both engines agree]" if agreement else ""
     one_line = final + badge
     paragraph = (

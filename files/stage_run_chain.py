@@ -19,7 +19,7 @@ copied them by hand mid-run (02:37) — no cron step does it, so it can
 go missing again on any later day.
 
 Why these files: each one is proven needed by a real import or by
-the Arbiter shadow replay seam, not guessed:
+the Arbiter live seam, not guessed:
 
   goat_scoring.py   engine/goat_verifier_swap.py hard-imports it (the 9 Dec
                     failure); tier1_ratings.py imports it too.
@@ -74,10 +74,11 @@ STAGE_FILES = (
     # Issue #489: acquire.py runs this beside itself to emit the
     # football-data proof; unstaged, every run skipped the proof.
     "verify_football_data_uses.py",
-    # Arbiter shadow seam: staged so a run folder can replay the
-    # frozen bucket record with no live caller and zero codes.
+    # Arbiter live seam: staged so a run folder chooses GOAT or
+    # Oracle final picks before slips, report and booking.
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
-    "arbiter_booking.py", "karpathy_audit.py", "arbiter_shadow.py",
+    "arbiter_booking.py", "karpathy_audit.py", "arbiter_live.py",
+    "arbiter_producer.py",
     "arbiter_config.json",
     # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
     # cached, retry aware weather. Unstaged, weather would read

@@ -1,5 +1,5 @@
 {
- "approved": "Owner approved all A slip and Arbiter decisions 19 Dec 2026 23:30 WAT. Merge and live promotion stay gated on Phase 0 live proof and the shadow bars in this file.",
+ "approved": "Owner order 20 Dec 2026 17:44 WAT: Arbiter live, not shadow. Must choose GOAT or Oracle, never reject both as No bet, never invent or swap.",
  "booking": {
   "bind_drift_max_fraction": 0.25,
   "kickoff_buffer_seconds": 600,
@@ -10,7 +10,8 @@
  "clean_floor_lower_bound_ev": -0.218,
  "exposure_cap_codes_per_leg": 3,
  "karpathy": {
-  "auto_keep_ranges_provisional_shadow": {
+  "auto_keep_live": true,
+  "auto_keep_ranges_live": {
    "arbiter.agreement_audit_sample": [
     0.0,
     0.2
@@ -28,7 +29,6 @@
     5
    ]
   },
-  "auto_keep_shadow_only": true,
   "forbidden_targets": [
    "verifier",
    "scorer",
@@ -69,9 +69,8 @@
    "roi": -0.15
   }
  },
- "layout_version": "arbiter-v1",
- "max_legs_per_code": 50,
- "shadow_proof": {
+ "layout_version": "arbiter-v2",
+ "live_proof": {
   "calibrated_wording_min_decided_chosen_legs": 1000,
   "calibrated_wording_min_scored_days": 30,
   "clv_min_coverage": 0.9,
@@ -79,7 +78,11 @@
   "min_fixtures": 1000,
   "min_scored_days": 14
  },
- "status": "shadow",
+ "max_legs_per_code": 50,
+ "mode": "live",
+ "must_pick_one": true,
+ "reject_both_allowed": false,
+ "status": "live",
  "trial": {
   "duplicate_match_days_kill": 10,
   "integrity_fault_kills_immediately": true,
@@ -87,5 +90,5 @@
   "min_full_days_of_14": 8,
   "scored_days": 14
  },
- "version": "arbiter-v1.0.0"
+ "version": "arbiter-v2.0.0"
 }

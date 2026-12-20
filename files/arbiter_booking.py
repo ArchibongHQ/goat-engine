@@ -1,4 +1,4 @@
-"""Arbiter booking guard, shadow.
+"""Arbiter booking guard, live.
 
 Arbiter books final picks only. Engine picks print unbooked.
 Every leg rebinds and reprices at booking. Drift drops the leg.
@@ -45,7 +45,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
 
     live_lookup(identity) returns the live leg dict or None.
     mint_code(legs) returns one load code string. Both are seams
-    so shadow tests never touch a bookmaker.
+    so tests never touch a bookmaker.
     """
     cfg = cfg or load_config()
     booking_cfg = cfg["booking"]

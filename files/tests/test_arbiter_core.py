@@ -1,4 +1,8 @@
-"""Seeded fault tests for the shadow arbiter core."""
+"""Seeded fault tests for the live Arbiter core.
+
+Peter order 20 Dec 2026: live, must choose GOAT or Oracle, never
+reject both as No bet, never invent or swap.
+"""
 import copy
 import os
 import sys
@@ -46,7 +50,8 @@ class Gates(unittest.TestCase):
         r = run(card(), card("oracle"))
         self.assertEqual((r["path"], r["badge"]), ("agreement", "agreement"))
         self.assertEqual(r["confidence"], 0.60)
-        self.assertFalse(r["booking_allowed"])
+        self.assertTrue(r["booking_allowed"])
+        self.assertEqual(r["mode"], "live")
 
     def test_bucket_hash_mismatch_rejects_that_card(self):
         r = run(card(), card("oracle", bucket_hash="other"))
@@ -62,12 +67,14 @@ class Gates(unittest.TestCase):
         self.assertIn("exact_leg_not_offered", r["gate_failures"]["b"])
         self.assertEqual(r["chosen_leg"], LEG_A)  # never a third pick
 
-    def test_kickoff_exactly_600_refused_601_bookable(self):
+    def test_kickoff_exactly_600_not_bookable_601_bookable(self):
         r = run(card(), card("oracle"), booking=KICK - 600)
-        self.assertIsNone(r["chosen"])
+        self.assertIsNotNone(r["chosen"])
+        self.assertFalse(r["booking_allowed"])
         self.assertIn("kickoff_cutoff", r["gate_failures"]["a"])
         r = run(card(), card("oracle"), booking=KICK - 601)
         self.assertEqual(r["path"], "agreement")
+        self.assertTrue(r["booking_allowed"])
 
     def test_never_under_or_gg_no_and_pivot_record(self):
         under = {"market": "Over/Under", "specifier": "2.5", "outcome": "Under"}
@@ -116,12 +123,12 @@ class ScoreAndPaths(unittest.TestCase):
         self.assertEqual((r["chosen"], r["path"]), ("a", "deterministic"))
         self.assertIsNone(r["factcheck"])
 
-    def test_low_evidence_floor_rejects_both(self):
+    def test_low_evidence_still_must_pick_one(self):
         thin = dict(honesty_prior=0.0, story_alignment=0.0, coherence=0.0,
                     coverage={"form": "missing"}, odds_age_s=14000)
         r = run(card(**thin), card("oracle", **thin))
-        self.assertIsNone(r["chosen"])
-        self.assertEqual(r["reason"], "arbiter_low_evidence")
+        self.assertIn(r["chosen"], ("a", "b"))
+        self.assertFalse(r["booking_allowed"])
 
     def test_taxonomy_codes(self):
         b = card("oracle", leg=LEG_B, story_code="home_win")
@@ -137,17 +144,19 @@ class Factcheck(unittest.TestCase):
         b["audit"] = {"status": "SUPPORTED", "leg": LEG_B, "ts": NOW}
         return card(), b
 
-    def test_low_margin_checker_down_rejects_both(self):
+    def test_low_margin_checker_down_scorecard_picks_one(self):
         a, b = self.split()
         r = run(a, b, checker=None)
-        self.assertIsNone(r["chosen"])
-        self.assertEqual(r["reason"], "factcheck_unavailable")
+        self.assertIn(r["chosen"], ("a", "b"))
+        self.assertEqual(r["path"], "deterministic_fallback")
 
         def down(packet, feedback=None, route=None):
             raise TimeoutError("down")
-        self.assertEqual(run(a, b, checker=down)["reason"], "factcheck_unavailable")
+        r = run(a, b, checker=down)
+        self.assertIn(r["chosen"], ("a", "b"))
+        self.assertEqual(r["path"], "deterministic_fallback")
 
-    def test_abstain_twice_rejects_both(self):
+    def test_abstain_twice_scorecard_picks_one(self):
         a, b = self.split()
         calls = []
 
@@ -158,7 +167,8 @@ class Factcheck(unittest.TestCase):
                     "reason": "Cannot tell from the packet."}
         r = run(a, b, checker=abstain)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(r["reason"], "factcheck_abstain_twice")
+        self.assertIn(r["chosen"], ("a", "b"))
+        self.assertEqual(r["path"], "deterministic_fallback")
 
     def test_blinded_packet_and_stands_mapping_cost_logged(self):
         a, b = self.split()
@@ -185,7 +195,7 @@ class Factcheck(unittest.TestCase):
 
     def test_uncited_kill_and_third_leg_output_invalid(self):
         packet, _ = arb.build_factcheck_packet(bucket(), card(), card("oracle"), "s")
-        bad = {"verdict": "both_killed",
+        bad = {"verdict": "abstain",
                "killed_premises": [{"candidate": "A", "claim": "x",
                                     "evidence_id": "nope",
                                     "taxonomy": "contradicted_premise"}],
@@ -195,11 +205,19 @@ class Factcheck(unittest.TestCase):
         self.assertIn("uncited_kill", errors)
         self.assertIn("unexpected_key:leg", errors)
 
-    def test_no_bet_vs_pick_always_checks(self):
+    def test_no_bet_vs_pick_pick_stands(self):
         nb = card("oracle", verdict="no_bet", no_bet_reason="thin_data")
         r = run(card(), nb, checker=None)
-        self.assertIsNone(r["chosen"])
+        self.assertEqual(r["chosen"], "a")
         self.assertEqual(r["taxonomy"], "no_bet_vs_pick")
+
+    def test_both_no_bet_is_producer_fault_not_arbiter_no_bet(self):
+        a = card(verdict="no_bet", no_bet_reason="thin_data")
+        b = card("oracle", verdict="no_bet", no_bet_reason="thin_data")
+        r = run(a, b)
+        self.assertTrue(r["producer_fault"])
+        self.assertEqual(r["path"], "producer_fault")
+        self.assertNotEqual(r["reason"], "both_no_bet")
 
     def test_model_routing_cheapest_clearing_bar(self):
         routes = [{"model": "cheap", "cost_per_check": 0.001, "bar": 0.8,
@@ -213,19 +231,20 @@ class Factcheck(unittest.TestCase):
                for i in range(200)]
         self.assertTrue(0 < sum(due) < 40)  # about 5 percent
 
-    def test_systemic_failure_withholds_board_zero_codes(self):
+    def test_checker_failure_never_withholds_live_board(self):
         fixtures = []
         for i in range(5):
             a, b = self.split()
             fixtures.append({"bucket": bucket(), "a": a, "b": b,
                              "now_ts": NOW, "booking_ts": BOOK, "seed": str(i)})
         board = arb.arbitrate_board(fixtures, checker=None)
-        self.assertTrue(board["withheld"])
-        self.assertEqual(board["codes_minted"], 0)
-        self.assertFalse(board["booking_allowed"])
+        self.assertFalse(board["withheld"])
+        self.assertEqual(board["chosen"], 5)
+        self.assertTrue(board["booking_allowed"])
+        self.assertEqual(board["mode"], "live")
 
-    def test_shadow_mode_enforced(self):
-        cfg = dict(arb.DEFAULT_CONFIG, mode="live")
+    def test_live_mode_enforced(self):
+        cfg = dict(arb.DEFAULT_CONFIG, mode="shadow")
         with self.assertRaises(AssertionError):
             arb.arbitrate(bucket(), card(), card("oracle"), NOW, BOOK, config=cfg)
 

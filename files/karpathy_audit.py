@@ -1,8 +1,8 @@
-"""Karpathy Loop in the audit layer only, shadow.
+"""Karpathy Loop in the audit layer only, live.
 
 One change per cycle. Walk-forward on scored history. Auto-keep
 only config values inside owner ranges, past bars, with reviewer
-tests green and rollback ready, in shadow only. Gates, scorer
+tests green and rollback ready, live inside owner ranges. Gates, scorer
 weights outside range, proof bars, spend, promotion, rollback of
 a promoted change and standing rules need the owner first. The
 Loop never touches the verifier or scorer and never scores itself.
@@ -61,7 +61,7 @@ def classify_change(change, cfg=None):
     if change.get("kind") in karpathy["peter_gates"]:
         return {"allowed": False, "reason": "owner_gate_%s" % change["kind"],
                 "peter_gate": True}
-    ranges = karpathy["auto_keep_ranges_provisional_shadow"]
+    ranges = karpathy["auto_keep_ranges_live"]
     if target not in ranges:
         return {"allowed": False, "reason": "no_owner_range_for_target",
                 "peter_gate": True}
@@ -69,12 +69,12 @@ def classify_change(change, cfg=None):
     if not (low <= float(change["value"]) <= high):
         return {"allowed": False, "reason": "value_outside_owner_range",
                 "peter_gate": True}
-    return {"allowed": True, "reason": "inside_owner_range_shadow",
+    return {"allowed": True, "reason": "inside_owner_range_live",
             "peter_gate": False}
 
 
 def decide_cycle(change, rows, reviewer, scorer, cfg=None):
-    """One change, one verdict. Shadow keep is not promotion."""
+    """One change, one verdict. Live keep inside owner ranges."""
     cfg = cfg or load_config()
     if isinstance(change, list):
         if len(change) != 1:
@@ -97,7 +97,7 @@ def decide_cycle(change, rows, reviewer, scorer, cfg=None):
     bars = cfg["karpathy"]["walk_forward_bars"]
     if (result["rows"] < bars["min_rows"]
             or result["distinct_days"] < bars["min_distinct_days"]):
-        return {"verdict": "shadow_continue", "reason": "bars_not_met_yet",
+        return {"verdict": "live_continue", "reason": "bars_not_met_yet",
                 "walk_forward": result}
     if not result["candidate"]["brier"] < result["baseline"]["brier"]:
         return {"verdict": "rejected", "reason": "brier_not_improved",
@@ -105,17 +105,17 @@ def decide_cycle(change, rows, reviewer, scorer, cfg=None):
     if result["candidate"]["log_loss"] > result["baseline"]["log_loss"]:
         return {"verdict": "rejected", "reason": "log_loss_worsened",
                 "walk_forward": result}
-    return {"verdict": "auto_keep_shadow", "reason": "bars_passed_shadow_only",
-            "promotion_requires_owner": True,
+    return {"verdict": "auto_keep_live", "reason": "bars_passed_live",
+            "promotion_requires_owner": False,
             "rollback": {"target": change["target"],
                          "restore_value": change["previous_value"]},
             "walk_forward": result}
 
 
-def shadow_proof(record, cfg=None):
-    """Promotion eligibility and kill bars. Eligibility is not promotion."""
+def live_proof(record, cfg=None):
+    """Live proof and kill bars. Kill bars stop booking."""
     cfg = cfg or load_config()
-    proof, kill = cfg["shadow_proof"], cfg["kill_bars"]
+    proof, kill = cfg["live_proof"], cfg["kill_bars"]
     kill_reasons = []
     if record.get("integrity_fault"):
         kill_reasons.append("integrity_fault_immediate")
@@ -139,7 +139,7 @@ def shadow_proof(record, cfg=None):
             and record.get("fact_check_overturn_value", 0) < 0):
         kill_reasons.append("fact_check_overturn_negative")
     if kill_reasons:
-        return {"verdict": "kill_or_demote_to_shadow", "reasons": kill_reasons,
+        return {"verdict": "kill_live_booking", "reasons": kill_reasons,
                 "booking_stops": True}
     ready = (record.get("scored_days", 0) >= proof["min_scored_days"]
              and record.get("fixtures", 0) >= proof["min_fixtures"]
@@ -149,9 +149,9 @@ def shadow_proof(record, cfg=None):
              and record.get("chosen_beats_rejected_paired") is True
              and record.get("integrity_drills_zero_faults") is True)
     if ready:
-        return {"verdict": "promotion_eligible_owner_decides", "reasons": [],
-                "promotion_requires_owner": True}
-    return {"verdict": "shadow_continue", "reasons": ["proof_bars_not_met"]}
+        return {"verdict": "live_proof_passed", "reasons": [],
+                "promotion_requires_owner": False}
+    return {"verdict": "live_continue", "reasons": ["proof_bars_not_met"]}
 
 
 def rollback_record(change, promoted, owner_approved=False):
