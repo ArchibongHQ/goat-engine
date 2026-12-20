@@ -43,7 +43,8 @@ CANDIDATES = {
 
 # Files whose reads can move a price, a rank or a pick.
 PRICING_FILES = {
-    "story_selector.py", "selector_maths.py", "one_engine.py",
+    "story_selector.py", "selector_maths.py", "selector_grid.py",
+    "one_engine.py",
     "slip_builder.py",
     "model_core.py", "goat_scoring.py", "goat_merge.py",
     "ne2_packet_adapter.py", "learning.py", "corners_pricing.py",
@@ -173,6 +174,7 @@ BROAD_DECISION_MODULES = (
     "scoring.py",
     "story_selector.py",
     "selector_maths.py",
+    "selector_grid.py",
     "validate_board.py",
     "board_gate.py",
     "gate_enrichment_v2.py",
