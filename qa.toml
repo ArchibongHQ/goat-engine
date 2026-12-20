@@ -276,5 +276,6 @@ paths = [
   "docs/CHALLENGE-SETTLEMENT-B51-2026-12-18.md",
   "docs/settlement-policy.md",
   "docs/servy-safety-live.md",
+  "docs/v2-phase1-safety-a.md",
 ]
 exclude = []
