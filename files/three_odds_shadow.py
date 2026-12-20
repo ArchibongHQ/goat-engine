@@ -210,7 +210,35 @@ def paired_report(rows):
                  and live["legs"] >= PROOF_MIN_LEGS
                  and edge is not None and edge >= PROOF_MIN_EDGE_PTS
                  and shadow_slip["won"] >= live_slip["won"])
+    # Hit rate against claimed joint by leg count (optimizer
+    # proof, 20 Dec 2026): fewer legs must prove they hit more.
+    def _slip_rows(key):
+        by_day = {}
+        for r in settled:
+            if r.get(key):
+                by_day.setdefault(r["date"], []).append(r)
+        rows = []
+        for day_rows in by_day.values():
+            claimed = 1.0
+            for r in day_rows:
+                claimed *= (r.get("p_model_pct")
+                            or r.get("c_hat") or 0) / 100.0
+            rows.append({
+                "leg_count": len(day_rows),
+                "claimed_joint": claimed,
+                "result": "W" if all(r["result"] == "W"
+                                     for r in day_rows) else "L"})
+        return rows
+    try:
+        import three_odds_optimizer as _opt
+        by_leg_count = {
+            "live": _opt.score_by_leg_count(_slip_rows("in_live")),
+            "shadow": _opt.score_by_leg_count(
+                _slip_rows("in_shadow"))}
+    except Exception:  # noqa: BLE001 record-only
+        by_leg_count = {}
     return {"days": len(days), "live": live, "shadow": shadow,
+            "by_leg_count": by_leg_count,
             "edge_pts": edge, "live_slip": live_slip,
             "shadow_slip": shadow_slip, "proof_bar_met": proof,
             "promotion": ("eligible for Peter approval" if proof

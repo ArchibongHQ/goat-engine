@@ -1324,7 +1324,7 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
                    if l.get("thin_data")
                    or l.get("market") != "Over/Under"
                    or l.get("outcome") != "Over 1.5"]
-            if bad or not (3 <= len(kept) <= cap) \
+            if bad or not (2 <= len(kept) <= cap) \
                     or total is None or not (target <= total < ceiling):
                 why = ("thin or non-Tier-1 filler leg present"
                        if bad else
@@ -3905,13 +3905,15 @@ def slip_joint_rates(legs, joint_input=None):
     decision) — the joint hit rate is prod(p_model), NOT prod(c_hat)."""
     out = {"joint_input": joint_input, "joint_hit_rate": None,
            "joint_c_hat": None, "market_implied_joint": None,
-           "break_even": None}
+           "break_even": None, "implied": None, "one_in_n": None,
+           "ev": None, "leg_count": len(legs or [])}
     if not legs:
         return out
     prod = 1.0
     for leg in legs:
         prod *= float(leg["odds"])
     out["break_even"] = round(1.0 / prod, 4) if prod > 0 else None
+    out["implied"] = out["break_even"]
     if joint_input is not None:
         jv = [_tier1_joint_value(leg, joint_input) for leg in legs]
         if all(v is not None for v in jv):
@@ -3919,6 +3921,8 @@ def slip_joint_rates(legs, joint_input=None):
             for v in jv:
                 joint *= v
             out["joint_hit_rate"] = round(joint, 4)
+            out["one_in_n"] = round(1.0 / joint, 2) if joint else None
+            out["ev"] = round(joint * prod - 1.0, 4)
     jv_ch = [_tier1_joint_value(leg, "c_hat") for leg in legs]
     if all(v is not None for v in jv_ch):
         joint_ch = 1.0
@@ -4901,6 +4905,33 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                 lambda: _tier1_accumulate(ranked, build)["legs"],
                 notes, run_dir=run_dir)
             ranked = _shadow_ranked
+
+    def _optimizer_acc(pool_ranked, label):
+        """Hit-rate optimizer acc for three_odds / Enhanced.
+
+        Same clean pool and guard for both; Enhanced ranks its pool
+        by the A-D blend first, then the same combination search
+        judges it, so the paired comparison stays honest. Arbiter
+        agreement is read shadow-safe from verdict stamps when
+        present; absent stamps change nothing.
+        """
+        import three_odds_optimizer as _opt
+        agreement = set()
+        for _eid, _v in (verdict_by_id or {}).items():
+            if isinstance(_v, dict) and (
+                    _v.get("arbiter_agreement")
+                    or _v.get("oracle_agreement")
+                    or (_v.get("arbiter") or {}).get("agreement")):
+                agreement.add(str(_eid))
+        acc = _opt.optimize(
+            pool_ranked, build, agreement_ids=agreement or None,
+            priority_fn=(_goals_rich.priority
+                         if _goals_rich is not None else None),
+            bonus_fn=(lambda r: _goals_rich.bonus("three_odds", r)
+                      if _goals_rich is not None else 0.0))
+        acc["notes"] = [label] + list(acc.get("notes") or [])
+        return acc
+
     if cat["name"] == "three_odds_enhanced" and ranked:
         # Peter 18 Dec 2026: 3.0 Odds Enhanced ships daily beside
         # live three_odds, booked with code. Same pool and gates,
@@ -4910,35 +4941,50 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         _eranked = _tos_e.rank_shadow(_tos_e.enrich_pool(
             ranked, _events_by_id(events),
             enrichment if isinstance(enrichment, dict) else None))
-        _eacc = _tos_e.accumulate_shadow(_eranked, build)
-        _legs_e = _eacc["legs"]
-        _joint_ch = 1.0
-        _mjoint = 1.0
-        for _l in _legs_e:
-            _joint_ch *= (_l.get("c_hat") or 0) / 100.0
-            _mjoint *= (_l.get("p_market_pct") or 0) / 100.0
-        _failed = []
-        if len(_legs_e) < 3:
-            _failed.append("legs %d below 3" % len(_legs_e))
-        if (_eacc["joint"] or 0) < build.get("joint_floor", 0.25):
-            _failed.append("joint below floor")
-        if (_eacc["product"] or 0) < build.get("product_floor", 3.0):
-            _failed.append(
-                "rollover guard: product %.2f below the %.2f band "
-                "floor; no slip, no code, never padded"
-                % (_eacc["product"] or 0,
-                   build.get("product_floor", 3.0)))
-        acc = {"legs": _legs_e, "product": _eacc["product"],
-               "joint": _eacc["joint"], "joint_c_hat": _joint_ch,
-               "market_joint": _mjoint,
-               "break_even": (1.0 / _eacc["product"]
-                              if _eacc["product"] else None),
-               "book": not _failed, "failed_tests": _failed,
-               "notes": ["3.0 Odds Enhanced: blend rank A-D, "
-                         "band reached %s, ships short %s"
-                         % (_eacc["band_reached"],
-                            _eacc["ships_short"])]}
+        if build.get("optimizer"):
+            acc = _optimizer_acc(
+                _eranked,
+                "3.0 Odds Enhanced: blend rank A-D, then hit-rate "
+                "optimizer, same guard as 3 odds, paired comparison")
+            ranked = _eranked
+            _eacc = None
+        else:
+            _eacc = _tos_e.accumulate_shadow(_eranked, build)
+        if _eacc:
+            _legs_e = _eacc["legs"] if _eacc else []
+            _joint_ch = 1.0
+            _mjoint = 1.0
+            for _l in _legs_e:
+                _joint_ch *= (_l.get("c_hat") or 0) / 100.0
+                _mjoint *= (_l.get("p_market_pct") or 0) / 100.0
+            _failed = []
+            if len(_legs_e) < 3:
+                _failed.append("legs %d below 3" % len(_legs_e))
+            if (_eacc["joint"] or 0) < build.get("joint_floor", 0.25):
+                _failed.append("joint below floor")
+            if (_eacc["product"] or 0) < build.get("product_floor", 3.0):
+                _failed.append(
+                    "rollover guard: product %.2f below the %.2f band "
+                    "floor; no slip, no code, never padded"
+                    % (_eacc["product"] or 0,
+                       build.get("product_floor", 3.0)))
+            if _eacc:
+                acc = {"legs": _legs_e, "product": _eacc["product"],
+                       "joint": _eacc["joint"], "joint_c_hat": _joint_ch,
+                       "market_joint": _mjoint,
+                       "break_even": (1.0 / _eacc["product"]
+                                      if _eacc["product"] else None),
+                       "book": not _failed, "failed_tests": _failed,
+                       "notes": ["3.0 Odds Enhanced: blend rank A-D, "
+                                 "band reached %s, ships short %s"
+                                 % (_eacc["band_reached"],
+                                    _eacc["ships_short"])]}
         ranked = _eranked
+    elif build.get("optimizer") and ranked:
+        acc = _optimizer_acc(
+            ranked,
+            "3 odds hit-rate optimizer (20 Dec 2026): clean 2 to "
+            "5 leg search, highest joint inside the band wins")
     else:
         acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
@@ -4980,7 +5026,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             notes.append(
                 "three_odds enhanced shadow FAILED to record (%r); "
                 "live slip unaffected" % (_exc,))
-    would_be = acc["legs"]
+    would_be = acc.get("would_be") or acc["legs"]
     joint_key = build.get("joint_input", "p_model")
     if acc["joint"] is not None:
         joint_txt = "joint prod(%s) %.1f%%" % (
