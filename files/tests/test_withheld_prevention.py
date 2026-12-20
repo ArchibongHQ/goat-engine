@@ -159,3 +159,51 @@ class TestDispatchProof(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSendBoundaryBypasses(unittest.TestCase):
+    """20 Dec 2026 P0 audit: exemptions must never clear a hard gate."""
+
+    def test_empty_checklist_withholds(self):
+        import withheld_page
+        decision = withheld_page.delivery_decision(
+            [], checklist={"validator_exit": 0})
+        self.assertTrue(decision["withhold"])
+        self.assertIn("checklist-empty",
+                      [i["id"] for i in decision["blocking"]])
+
+    def test_missing_fingerprint_withholds(self):
+        import withheld_page
+        with tempfile.TemporaryDirectory() as run:
+            decision = withheld_page.delivery_decision(
+                [{"id": "acq-count", "status": "PASS"}],
+                checklist={"validator_exit": 0}, run_dir=run)
+            self.assertTrue(decision["withhold"])
+            self.assertIn("board-fingerprint",
+                          [i["id"] for i in decision["blocking"]])
+
+    def test_whatsapp_fixtures_notice_never_clears_board_gate(self):
+        src = open(os.path.join(FILES, "create_whatsapp_jobs.py"),
+                   encoding="utf-8").read()
+        self.assertNotIn("decision, error = None, None", src)
+
+    def test_telegram_exemption_is_exact_not_name_based(self):
+        src = open(os.path.join(FILES, "send_telegram.py"),
+                   encoding="utf-8").read()
+        self.assertNotIn('"withheld" not in artifact', src)
+        self.assertIn("_exact_withheld", src)
+        self.assertIn("assert_code_free", src)
+
+    def test_resolve_refuses_without_passing_checklist(self):
+        import emit_withheld
+        with tempfile.TemporaryDirectory() as run:
+            write(run, "withheld_%s.json" % DATE,
+                  {"status": "withheld", "fixed": False})
+            write(run, "checklist.json", {
+                "validator_exit": 1,
+                "items": [{"id": "slip-validate", "status": "FAIL"}]})
+            self.assertEqual(
+                emit_withheld.cmd_resolve(run, DATE, "corrected"), 1)
+            event = json.load(open(os.path.join(
+                run, "withheld_%s.json" % DATE)))
+            self.assertEqual(event["status"], "withheld")

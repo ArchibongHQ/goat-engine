@@ -405,6 +405,32 @@ def cmd_resolve(run_dir, run_date, superseded_by):
     except (ValueError, OSError) as exc:
         print("ERROR: withheld event unreadable: %s" % exc, file=sys.stderr)
         return 1
+    # 20 Dec 2026 P0: resolve is proof-gated, never free text alone.
+    # The corrected board must have a passing, fingerprinted
+    # checklist before the event may clear.
+    try:
+        checklist = _load_checklist(run_dir)
+    except (ValueError, OSError) as exc:
+        print("ERROR: resolve refused, checklist unreadable: %s" % exc,
+              file=sys.stderr)
+        return 1
+    if checklist is None:
+        print("ERROR: resolve refused, no checklist.json proof in %s"
+              % run_dir, file=sys.stderr)
+        return 1
+    failing = gate_failure_items(checklist.get("items", []),
+                                 checklist=checklist)
+    fp_problem = _fingerprint_failure(run_dir, checklist)
+    if failing or fp_problem:
+        print("ERROR: resolve refused, gate still failing: %s%s"
+              % (", ".join(str(i.get("id")) for i in failing),
+                 ("; " + fp_problem) if fp_problem else ""),
+              file=sys.stderr)
+        return 1
+    if not str(superseded_by or "").strip():
+        print("ERROR: resolve refused, superseded-by proof is empty",
+              file=sys.stderr)
+        return 1
     event["status"] = "fixed"
     event["fixed"] = True
     event["fixed_at_utc"] = _now_iso()
