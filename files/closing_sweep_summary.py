@@ -28,7 +28,10 @@ day's closing_odds jsonl and closing_prices.json for events kicking
 off before 01:00.
 """
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 import gzip
 import json
 import os

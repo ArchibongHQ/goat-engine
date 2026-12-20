@@ -276,13 +276,17 @@ ENDPOINT_DECISIONS = [
                      "and no data API for them has been "
                      "identified from the SSR page the pipeline "
                      "already parses (referee, matchday, stadium, "
-                     "league position, form). The per-match "
-                     "statistics it would show for played matches "
-                     "are already acquired from gismo "
+                     "league position, form). Probed 20 Dec 2026: "
+                     "https://livescore.sportybet.com/en/match/{id} "
+                     "is a ~500 KB React SPA; its JS assets return "
+                     "HTTP 403 (Akamai) to plain HTTP, so the tab "
+                     "data needs a browser-context capture. The "
+                     "SSR page enrich_v2.py already parses stays the "
+                     "supported path; do not chase the tab API. The "
+                     "per-match statistics it would show for played "
+                     "matches are already acquired from gismo "
                      "match_statistics / stats_match_timeline in "
-                     "enrichment, so the marginal value is low "
-                     "and identifying the API needs a browser "
-                     "network capture, not a logged-out GET.",
+                     "enrichment, so the marginal value is low.",
         "revisit_trigger": "A browser network capture identifies "
                            "a stable logged-out endpoint AND a "
                            "statistic it carries is shown missing "
@@ -290,7 +294,31 @@ ENDPOINT_DECISIONS = [
         "evidence": "files/enrich_v2.py parse_livescore_html "
                     "docstring (statistics-tab deliberately not "
                     "parsed, API unidentified); 13 Dec 2026 "
-                    "audit endpoint inventory.",
+                    "audit endpoint inventory; 20 Dec 2026 probe "
+                    "(~500 KB React SPA, JS assets 403 Akamai to "
+                    "plain HTTP).",
+    },
+    {
+        "id": "sportybet_win_probability_74_16_10",
+        "endpoint": "SportyBet match win-probability split "
+                    "(74/16/10 style stats screen, screenshot #16)",
+        "status": "unavailable",
+        "pick_input": False,
+        "independent_book": False,
+        "rationale": "Out of scope: proprietary opponent model; "
+                     "no endpoint returns it. It can be benchmarked "
+                     "against GOAT's own probabilities and closing "
+                     "odds via clv.py if the owner ever orders it, "
+                     "but it is never a pick input and never an "
+                     "independent book.",
+        "revisit_trigger": "Owner explicitly orders a reference-only "
+                           "benchmark of the displayed split against "
+                           "clv.py; even then it stays display/"
+                           "benchmark only, never a selection input.",
+        "evidence": "20 Dec 2026 audit "
+                    "(GOAT-AUDIT-REVISED-IMPLEMENTATION-PLAN-2026-"
+                    "12-20.md section 8): SportyBet win probability "
+                    "74/16/10 screenshot #16; no endpoint returns it.",
     },
 ]
 

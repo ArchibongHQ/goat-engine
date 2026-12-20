@@ -797,6 +797,20 @@ def main(argv=None):
             return 2
         rc = _gv.run_goal_verifier(
             args, params, _gv._now_iso(args["fixed_timestamp"]))
+    if rc == 0:
+        try:
+            import consumption_ledger as _cl
+            _payload, _problems = _cl.write_broad_ledger(
+                os.path.dirname(os.path.abspath(__file__)))
+            print("engine_selfcheck: " +
+                  _cl.broad_summary_line(_payload, _problems))
+            if _problems:
+                print("engine_selfcheck: consumption ledger unexplained: %s"
+                      % "; ".join(str(x) for x in _problems[:10]))
+                return 2
+        except Exception as exc:
+            print("engine_selfcheck: consumption ledger failed: %s" % exc)
+            return 2
     if not promote:
         return rc
     if rc != 0:

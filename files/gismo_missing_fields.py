@@ -542,6 +542,33 @@ def parse_route_payload(row_name, data, params=None):
         record["status"] = "ok"
         record["value"] = {"stats": data["stats"]}
         return record
+    # Peter zip hybrid: broader stats_extras parsers for remaining rows.
+    try:
+        import stats_extras as _se
+        _parsers = {
+            "scoring_conceding": _se.parse_scoring_conceding,
+            "disciplinary": _se.parse_team_disciplinary,
+            "league_summary": _se.parse_league_summary,
+            "formtable": _se.parse_formtable,
+            "season_meta": _se.parse_season_meta,
+            "match_stats": _se.parse_match_stats,
+            "match_goalminutes": _se.parse_goal_minutes,
+            "season_goalminutes": _se.parse_goal_minutes,
+            "match_lineup": _se.parse_match_lineup,
+            "team_transfers": _se.parse_team_transfers,
+            "team_injuries": _se.parse_injuries,
+            "season_injurylist": _se.parse_injuries,
+        }
+        _fn = _parsers.get(row_name)
+        if _fn is not None:
+            _value = _fn(data)
+            if _value:
+                record["status"] = "ok"
+                record["value"] = _value
+                record["parser"] = "stats_extras." + _fn.__name__
+                return record
+    except Exception:
+        pass
     # Other rows: shape not yet verified field by field, so the
     # honest record is the payload summary. No semantics invented.
     if isinstance(data, (dict, list)):
