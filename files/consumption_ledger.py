@@ -59,6 +59,7 @@ DISPLAY_FILES = {
     # Record only shadow derivations and shadow scorecard: traced
     # here so a merge in either order stays classified, never pricing.
     "sportybet_stats_shadow.py", "arbiter_core.py",
+    "gismo_missing_fields.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")

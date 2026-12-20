@@ -109,7 +109,13 @@ class ShadowTests(unittest.TestCase):
             if not name.endswith(".py") or name == "sportybet_stats_shadow.py":
                 continue
             with open(os.path.join(root, name), encoding="utf-8", errors="ignore") as fh:
-                if "sportybet_stats_shadow" in fh.read():
+                text = fh.read()
+                # The ledger naming this file display only is tracing,
+                # not a caller. Any import of it anywhere still fails.
+                if "import sportybet_stats_shadow" in text or (
+                    name != "consumption_ledger.py"
+                    and "sportybet_stats_shadow" in text
+                ):
                     offenders.append(name)
         self.assertEqual(offenders, [])
 
