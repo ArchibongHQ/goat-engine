@@ -142,6 +142,116 @@ def closing_source_tier(entry):
     return TIER_UNKNOWN
 
 
+# R13 (Claude audit, 14 Dec 2026): closing line value under degraded
+# capture. Three reporting completions, all additive and none of them
+# a selection, pricing, booking, or delivery input:
+#   * chance-space CLV for refund-bearing markets, where raw odds
+#     compare the wrong quantity because a push refunds the stake;
+#   * capture-time buckets, so a close captured long before kickoff
+#     is never silently pooled with a close captured at the last
+#     tick, and a missed late tick is counted rather than imputed;
+#   * a sample-size-aware confidence interval beside the headline
+#     mean in mean_clv below.
+# The Oracle arithmetic in oracle_clv.py is untouched.
+
+
+def _prob(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
+
+
+def chance_space_clv(pick_win, pick_push, close_win, close_push):
+    """Push-adjusted chance-space CLV for a refund-bearing market.
+
+    Each side is a win probability and a push probability from the
+    same de-vigging method, at pick time and at close. The compared
+    quantity is the conditional chance of winning given no push,
+    win / (win + lose), where lose is one minus win minus push.
+    Returns the conditional chances, their difference in percentage
+    points, and the log ratio of the closing conditional chance to
+    the pick-time conditional chance, so a positive value means the
+    market moved toward the pick. Impossible inputs return
+    not_available with the reason named; nothing is invented."""
+    parts = [_prob(v) for v in (pick_win, pick_push,
+                                close_win, close_push)]
+    if any(v is None for v in parts):
+        return {"clv_chance_space": NOT_AVAILABLE,
+                "reason": "win and push probabilities must be finite "
+                          "numbers between zero and one"}
+    pick_win, pick_push, close_win, close_push = parts
+    if pick_win + pick_push > 1.0 or close_win + close_push > 1.0:
+        return {"clv_chance_space": NOT_AVAILABLE,
+                "reason": "win plus push probability exceeds one"}
+    pick_decided = 1.0 - pick_push
+    close_decided = 1.0 - close_push
+    if pick_decided <= 0.0 or close_decided <= 0.0:
+        return {"clv_chance_space": NOT_AVAILABLE,
+                "reason": "push probability of one leaves no decided "
+                          "outcome to compare"}
+    pick_chance = pick_win / pick_decided
+    close_chance = close_win / close_decided
+    if pick_chance <= 0.0 or close_chance <= 0.0:
+        return {"clv_chance_space": NOT_AVAILABLE,
+                "reason": "conditional chance of zero has no log ratio"}
+    return {
+        "clv_chance_space": "available",
+        "pick_conditional_chance": round(pick_chance, 6),
+        "close_conditional_chance": round(close_chance, 6),
+        "chance_space_clv_pp": round(
+            100.0 * (close_chance - pick_chance), 4),
+        "chance_space_clv_log": round(
+            math.log(close_chance / pick_chance), 6),
+        "note": ("Push-adjusted conditional chance at close minus "
+                 "the same quantity at pick time, both de-vigged "
+                 "with the same method. Reported per leg only."),
+    }
+
+
+def capture_bucket(minutes_before_kickoff):
+    """Name the capture-time bucket for a closing snapshot.
+
+    The last tick the audit names is thirty to twenty minutes before
+    kickoff, so that window is its own bucket. A capture at or after
+    kickoff is not a close at all and is named as such. An unknown
+    capture time stays unknown and is counted, never imputed."""
+    if isinstance(minutes_before_kickoff, bool) or not isinstance(
+            minutes_before_kickoff, (int, float)):
+        return "unknown"
+    minutes = float(minutes_before_kickoff)
+    if not math.isfinite(minutes):
+        return "unknown"
+    if minutes <= 0:
+        return "at_or_after_kickoff"
+    if minutes < 20:
+        return "under_20_minutes"
+    if minutes <= 30:
+        return "20_to_30_minutes"
+    if minutes <= 60:
+        return "30_to_60_minutes"
+    if minutes <= 180:
+        return "1_to_3_hours"
+    return "over_3_hours"
+
+
+def _capture_stamp(pick, closing_entry):
+    """Minutes between capture and kickoff, and its bucket.
+
+    Kickoff comes from the pick row and capture time from the
+    closing entry. Either side missing or unparseable returns an
+    unknown bucket with no minutes, so the row is counted in
+    coverage and never silently treated as a last-tick close."""
+    kickoff = oclv.parse_utc((pick or {}).get("kickoff_wat")
+                             or (pick or {}).get("kickoff"))
+    captured = oclv.parse_utc((closing_entry or {}).get("retrieved_at")
+                              or (closing_entry or {}).get("seen_at"))
+    if kickoff is None or captured is None:
+        return None, "unknown"
+    minutes = (kickoff - captured).total_seconds() / 60.0
+    return round(minutes, 2), capture_bucket(minutes)
+
+
 def match_closing_price(closing_prices, pick):
     """Find the closing price for one pick.
 
@@ -220,6 +330,9 @@ def clv_for_pick(pick, closing_entry):
         "usable": bool(closing_entry.get("usable", True)),
         "usable_why": closing_entry.get("usable_why"),
     }
+    minutes, bucket = _capture_stamp(pick, closing_entry)
+    out["capture_minutes_before_kickoff"] = minutes
+    out["capture_bucket"] = bucket
     if closing_entry.get("derived_from_closing_1x2_fair"):
         out["derived_from_closing_1x2_fair"] = True
         out["derivation_note"] = ("DC/DNB closing price is a FAIR price derived "
@@ -509,6 +622,36 @@ def mean_clv(clv_rows):
                 if closing_source_tier(r) == HEADLINE_TIER]
     logs = [r["clv_log"] for r in headline]
     mean_log = (sum(logs) / len(logs)) if logs else None
+    # R13: capture quality is reported, never pooled away. Every
+    # usable row lands in exactly one bucket, the unknown bucket is
+    # counted rather than dropped, and rows with no close at all are
+    # counted beside coverage instead of being imputed.
+    by_capture_bucket = {}
+    for bucket in sorted({capture_bucket(
+            r.get("capture_minutes_before_kickoff"))
+            if r.get("capture_bucket") is None
+            else r.get("capture_bucket") for r in available}):
+        vals = [r["clv_log"] for r in available
+                if (r.get("capture_bucket") or capture_bucket(
+                    r.get("capture_minutes_before_kickoff"))) == bucket]
+        by_capture_bucket[bucket] = {
+            "n": len(vals),
+            "coverage": round(len(vals) / n, 4) if n else 0.0,
+            "mean_clv_log": round(sum(vals) / len(vals), 4) if vals else None,
+            "mean_clv_pct": round(100.0 * sum(vals) / len(vals), 2)
+            if vals else None,
+        }
+    # R13: a sample-size-aware interval beside the headline mean.
+    # The standard error uses the sample standard deviation, so a
+    # mean built on few legs carries a wide interval and cannot be
+    # read as a precise claim. One leg has no interval.
+    headline_se = None
+    headline_ci95 = None
+    if mean_log is not None and len(logs) >= 2:
+        variance = sum((v - mean_log) ** 2 for v in logs) / (len(logs) - 1)
+        headline_se = math.sqrt(variance / len(logs))
+        headline_ci95 = [round(mean_log - 1.96 * headline_se, 4),
+                         round(mean_log + 1.96 * headline_se, 4)]
     return {
         "n_picks": n,
         "n_with_closing_price": len(available),
@@ -527,6 +670,11 @@ def mean_clv(clv_rows):
         else None,
         "by_reference": by_reference,
         "by_source_tier": by_source_tier,
+        "by_capture_bucket": by_capture_bucket,
+        "n_without_close": n - len(available) - n_available_but_unusable,
+        "headline_standard_error": (round(headline_se, 6)
+                                    if headline_se is not None else None),
+        "headline_ci95_log": headline_ci95,
         "note": ("Headline CLV is the SportyBet closing tier only; "
                  "sharp/soft tiers are in by_source_tier and are never "
                  "pooled into the headline."),
