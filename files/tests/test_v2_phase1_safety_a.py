@@ -91,11 +91,11 @@ class ScoringCallerTests(unittest.TestCase):
 
     def test_unread_ledger_row_fails_and_names_source(self):
         rows = [{"source": "fixtures", "consumer": "board"},
-                {"source": "weather_shadow"}]
+                {"source": "weather_feed"}]
         with self.assertRaises(scoring_caller.ScoringFault) as ctx:
             scoring_caller.check_data_ledger(rows)
-        self.assertIn("weather_shadow", str(ctx.exception))
-        ok = [{"source": "weather_shadow", "diagnostics": True}]
+        self.assertIn("weather_feed", str(ctx.exception))
+        ok = [{"source": "weather_feed", "diagnostics": True}]
         self.assertTrue(scoring_caller.check_data_ledger(ok))
 
     def test_artifact_written_only_after_runner_success(self):
@@ -155,18 +155,18 @@ class FairPriceArmTests(unittest.TestCase):
             self.assertEqual(report["arms"][arm]["n"], 2)
             self.assertIsNotNone(report["arms"][arm]["brier"])
             self.assertIsNotNone(report["arms"][arm]["log_loss"])
-        # fair price arm prob is 1 / fair_odds, shadow only
+        # fair price arm prob is 1 / fair_odds, live scored arm
         self.assertAlmostEqual(
             report["arms"]["fair_price"]["brier"],
             ((1 / 1.8 - 1) ** 2 + (0.5 - 0) ** 2) / 2)
 
-    def test_shadow_never_mutates_live_picks(self):
+    def test_live_arm_never_mutates_live_picks(self):
         rows = self.rows()
         before = copy.deepcopy(rows)
         logged = fair_price_arm.log_arm_rows(rows)
         self.assertEqual(rows, before)
-        self.assertTrue(all(r["shadow"] for r in logged))
-        self.assertTrue(all(r["mode"] == "scored_arm" for r in logged))
+        self.assertTrue(all(r["live"] for r in logged))
+        self.assertTrue(all(r["mode"] == "live_scored_arm" for r in logged))
 
     def test_bad_prob_and_duplicate_refused(self):
         bad = self.rows()
@@ -195,10 +195,10 @@ class CoverageManifestTests(unittest.TestCase):
         return [
             {"name": "fixtures", "rows": 40, "fixtures_covered": 40,
              "fetched_at": "2026-12-19T05:30:00+01:00"},
-            {"name": "weather_shadow", "rows": 0, "fixtures_covered": 0,
+            {"name": "weather_feed", "rows": 0, "fixtures_covered": 0,
              "fetched_at": "2026-12-19T05:30:00+01:00",
              "error": "empty response"},
-            {"name": "referee_shadow", "rows": 10, "fixtures_covered": 10,
+            {"name": "referee_feed", "rows": 10, "fixtures_covered": 10,
              "fetched_at": "2026-12-17T05:30:00+01:00"},
         ]
 
@@ -207,14 +207,14 @@ class CoverageManifestTests(unittest.TestCase):
             self.sources(), fixtures_total=40, now=self.now(),
             stale_after_hours=12)
         by_name = {s["name"]: s for s in man["sources"]}
-        self.assertEqual(by_name["weather_shadow"]["status"], "dead")
-        self.assertEqual(by_name["referee_shadow"]["status"], "stale")
+        self.assertEqual(by_name["weather_feed"]["status"], "dead")
+        self.assertEqual(by_name["referee_feed"]["status"], "stale")
         self.assertEqual(by_name["fixtures"]["status"], "ok")
         self.assertEqual(by_name["fixtures"]["coverage_percent"], 100.0)
-        self.assertEqual(by_name["referee_shadow"]["coverage_percent"],
+        self.assertEqual(by_name["referee_feed"]["coverage_percent"],
                          25.0)
         header = coverage_manifest.render_header(man)
-        self.assertIn("weather_shadow", header)
+        self.assertIn("weather_feed", header)
         self.assertIn("stale", header.lower())
 
     def test_fail_closed_inputs(self):

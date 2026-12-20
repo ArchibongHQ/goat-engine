@@ -1,73 +1,71 @@
-# GOAT v2 Phase 1 safety A: slices 1 to 4
+# Servy safety A: slices 1 to 4, live
 
-Date: 19 Dec 2026, WAT. Branch feat/v2-phase1-safety-a off
-main ab5c8f19. Built only. Not merged, not live, not
-delivered, not proven at the live head. Merges stay gated
-on Phase 0 live proof. Owner decisions D1A to D34A with
-D13B, locked 19 Dec 2026 21:13 WAT.
+Date: 20 Dec 2026, WAT. This is live wiring on top of the
+Servy safety B sequencer. Nothing here runs as a trial copy
+beside the real path. Owner decisions D1A to D34A with D13B,
+locked 19 Dec 2026 21:13 WAT.
 
 ## What each slice does
 
-Slice 1, files/scoring_caller.py. Scores one named date
+Slice 1, files/scoring_caller.py. Scores one named WAT date
 through the existing morning scoring entrypoint. A wrong
 date, a corrupt board manifest or a failed run writes no
 artifact. The artifact names the date, the sample dates
 and closing coverage. Coverage below 0.90 sets the alarm
-flag (D27A). No picks means coverage unknown and the
+flag and exits 2. No picks means coverage unknown and the
 alarm fires, never a silent full score. Pick identity is
 exact market name plus specifier plus outcome. A fetched
 source row with no consumer and no diagnostics tag fails
 the data ledger check and names the source.
 
-Slice 2, files/fair_price_arm.py. Shadow scored arm only
-(D15A). It logs live, model, blend and fair price
+Slice 2, files/fair_price_arm.py. Live scored arm, published
+nightly. It logs live, model, blend and fair price
 probabilities, fair price taken from fair odds, and
-prints nightly Brier and log loss per arm with sample
-dates and the pending count. Input rows are never
-mutated, so no live pick can move. The report makes no
-claim about the numbers. Promotion stays a later phase.
+prints Brier and log loss per arm with sample dates and
+the pending count. Input rows are never mutated, so no
+live pick can move. The report makes no claim about the
+numbers.
 
 Slice 3, files/coverage_manifest.py. Source rows with
 rows fetched, fixtures covered, fetched time in WAT and
 status ok, stale or dead. Percent is covered fixtures
 divided by total fixtures, exact, and validation
 recomputes it. The header line names dead and stale
-sources. This manifest is a different file from the gate
-module manifest and stays different.
+sources. A dead source exits 2. This manifest is a
+different file from the gate module manifest and stays
+different.
 
 Slice 4, files/heartbeat_arrival.py and
 files/alert_dedupe.py. Sent means received and hash
 matched. Verdicts are delivered, withheld or missing. A
-hash mismatch is withheld. A missing board reruns once
-under a duplicate lock (D34A), then alerts once for the
-day with a healed note when it clears (D17A). An alert
-counts as sent only on a recorded receipt. Stores are
-append only with a hash chain (D30A). A corrupt store is
-a named fault, never a fresh start.
+hash mismatch is withheld. A missing board claims the one
+rerun through the worker sequencer rerun guard and exits
+3, so the caller reruns the pipeline once under the run
+lock, then checks arrival again. A second missing verdict
+alerts once for the day, with a healed note when it
+clears. An alert counts as sent only on a recorded
+receipt. Stores are append only with a hash chain. A
+corrupt store is a named fault, never a fresh start.
 
-## Wiring owed after Phase 0, named plainly
+## Live wiring
 
-- Cron bodies point at the scoring caller and the
-  heartbeat check. The pipeline cron bodies belong to
-  Phase 0 slice A, so this branch does not edit them.
-- The heartbeat rerun callable is the worker sequencer
-  entrypoint from slice 8. Until that lands, callers
-  inject the rerun and the CLI refuses to rerun alone.
-- The coverage header line joins the board header after
-  Phase 0 slice B merges. This branch only renders it.
-- Gate module manifest and qa.toml entries are
-  coordinator owned. This branch edits neither.
-- Config keys for D15A, D17A, D27A, D30A and D34A join
-  the versioned gate config with the coordinator. The
-  values live as named constants here until then:
-  closing alarm below 0.90, rerun once, one alert per
-  problem per day, append hash, fair price scored arm
-  published nightly.
-- Alert delivery rides the same board channels (D17A).
-  This branch decides send or suppress and records the
-  receipt. It sends nothing itself and holds no secret.
-  Secret values stay in the Secure Vault and registered
-  connectors. Names only, never values.
+- The morning scoring cron runs the scoring caller with
+  yesterday's WAT date and run folder. The date guard is
+  the live path, not an extra check beside it.
+- The nightly scorecard cron publishes the fair price arm
+  report to fair_price_arm_nightly.json in the run folder.
+- The daily pipeline cron builds coverage_manifest.json
+  before delivery and puts the header line in the delivery
+  message and the board header area.
+- The daily pipeline cron checks heartbeat arrival after
+  delivery with the worker sequencer state dir, so the
+  rerun once claim and the run lock are one mechanism.
+- Alert delivery rides the same board channels. This code
+  decides send or suppress and records the receipt. It
+  holds no secret. Secret values stay in the Secure Vault
+  and registered connectors. Names only, never values.
+- Cron bodies reach the live jobs through the saved cron
+  sync, body only, with the enabled state preserved.
 
 ## Held items stay held
 
@@ -76,16 +74,19 @@ claim about the numbers, no Under selection, no odds
 floors, no consensus pick input, no AI Mode record.
 Nothing here fetches a new source, so no licence letter
 is needed for these slices. Sources arrive through the
-existing lawful routes or not at all.
+existing lawful routes or not at all. On a sign-in page
+that asks for a one time code, pause and ask the owner
+to provide it.
 
-## Proof on this branch
+## Proof
 
 Seeded drill tests in files/tests/test_v2_phase1_safety_a.py
-cover the Phase 1 bars for these slices: wrong date
-refused, closing alarm below the bar, unread ledger row
-named, dead source named with percent matching fixtures,
-stale header shown, missing board rerun once with no
-duplicate, one alert per day, healed note once, corrupt
-store named, hash mismatch withheld. Full suite and live
-drills are owed at merge time under the load cap, with a
-separate reviewer writing new tests.
+and files/tests/test_servy_safety_a_live.py cover the bars:
+wrong date refused, closing alarm below the bar, unread
+ledger row named, dead source named with percent matching
+fixtures, stale header shown, missing board rerun claimed
+once with no duplicate, one alert per day, healed note
+once, corrupt store named, hash mismatch withheld, live
+arm rows marked live and published nightly. The exact
+head gate on the merged head is the merge proof. Affected
+tests only are a named limit, never the whole proof.

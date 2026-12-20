@@ -12,7 +12,10 @@ a rerun outright.
 
 The rerun callable is injected by the caller. In production
 that callable is the worker sequencer entrypoint, never a
-second private rerun route. Attempts land in an append
+second private rerun route. The live CLI claims the one
+rerun through the worker sequencer rerun guard and exits 3,
+so the cron agent reruns the pipeline once under the run
+lock, then checks arrival again. Attempts land in an append
 hash ledger so both attempts stay visible (D30A).
 """
 import argparse
@@ -132,13 +135,17 @@ class HeartbeatArrival:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Heartbeat arrival check, no rerun in CLI mode")
+        description="Heartbeat arrival check, live")
     ap.add_argument("--date", required=True)
     ap.add_argument("--expected-hash", required=True)
     ap.add_argument("--arrival", required=True,
                     help="JSON file with date, hash, verdict")
     ap.add_argument("--state", required=True)
     ap.add_argument("--alert-store", required=True)
+    ap.add_argument("--rerun-state-dir",
+                    help="worker sequencer state dir. On a missing "
+                         "board, claim the one rerun there and "
+                         "exit 3 so the caller reruns once.")
     args = ap.parse_args(argv)
     try:
         with open(args.arrival, encoding="utf-8") as fh:
@@ -147,10 +154,42 @@ def main(argv=None):
         print("heartbeat_arrival: %s" % exc, file=sys.stderr)
         return 1
     hb = HeartbeatArrival(args.state, args.alert_store)
+    if args.rerun_state_dir:
+        verdict = hb._verdict(arrival_doc, args.date,
+                              args.expected_hash)
+        hb.ledger.append({"kind": "check_" + verdict,
+                          "date": args.date,
+                          "expected_hash": args.expected_hash})
+        if verdict == "missing":
+            from worker_sequencer import RerunGuard
+            claimed = RerunGuard(args.rerun_state_dir).claim(
+                args.date)
+            if claimed:
+                hb.ledger.append(
+                    {"kind": "rerun", "date": args.date,
+                     "expected_hash": args.expected_hash,
+                     "via": "worker_sequencer"})
+                print(json.dumps(
+                    {"verdict": "missing", "rerun_claimed": True,
+                     "action": "rerun pipeline once under the "
+                               "run lock, then check again"},
+                    sort_keys=True))
+                return 3
+            alert = hb.alerts.decide(args.date, "board_missing",
+                                     "alert")
+            print(json.dumps({"verdict": "missing",
+                              "rerun_claimed": False,
+                              "alert": alert}, sort_keys=True))
+            return 2
+        result = hb.check_and_rerun(
+            args.date, args.expected_hash, lambda: arrival_doc,
+            lambda: None)
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["verdict"] == "delivered" else 2
 
     def no_rerun():
         raise HeartbeatFault(
-            "CLI mode has no sequencer entrypoint wired")
+            "no rerun state dir wired: pass --rerun-state-dir")
 
     result = hb.check_and_rerun(args.date, args.expected_hash,
                                 lambda: arrival_doc, no_rerun)

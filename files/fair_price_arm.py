@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fair price arm logging and nightly Brier scoring.
 
-GOAT v2 Phase 1 slice 2, decision D15A. The arm is a scored
-shadow arm. It logs live, model, blend and fair price
+GOAT v2 Phase 1 slice 2, decision D15A. The arm is a
+live scored arm. It logs live, model, blend and fair price
 probabilities beside the settled outcome, then prints Brier
 and log loss per arm with the sample dates. It changes no
 live pick and makes no claim about the numbers. Promotion
@@ -75,7 +75,7 @@ def _settled_outcome(row):
 
 
 def log_arm_rows(rows):
-    """Shadow log rows. Input rows are never mutated."""
+    """Live log rows. Input rows are never mutated."""
     logged = []
     seen = set()
     for row in rows:
@@ -98,8 +98,8 @@ def log_arm_rows(rows):
         entry = copy.deepcopy(ident_row)
         entry["probabilities"] = arm_probabilities(row)
         entry["settled"] = _settled_outcome(ident_row)
-        entry["shadow"] = True
-        entry["mode"] = "scored_arm"
+        entry["live"] = True
+        entry["mode"] = "live_scored_arm"
         entry["publish"] = "nightly"
         logged.append(entry)
     return logged
@@ -128,8 +128,8 @@ def nightly_report(rows):
     dates = sorted(r["date"] for r in settled)
     return {
         "kind": "fair_price_arm_nightly",
-        "mode": "scored_arm",
-        "shadow": True,
+        "mode": "live_scored_arm",
+        "live": True,
         "arms": arms,
         "pending": pending,
         "sample_dates": [dates[0], dates[-1]] if dates else [],
