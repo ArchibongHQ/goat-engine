@@ -166,6 +166,48 @@ def _register_self_alias():
 
 _register_self_alias()
 
+
+def _load_selector_maths():
+    """Load the extracted pure maths module from this exact tree.
+
+    A plain import can resolve to another checkout when a shared
+    process has a foreign files directory on sys.path. The explicit
+    sibling path and path-derived alias keep this selector bound to
+    the maths module that shipped beside it.
+    """
+    here = os.path.realpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "selector_maths.py"))
+    alias = _path_alias("selector_maths", here)
+    existing = sys.modules.get(alias)
+    if existing is not None and os.path.realpath(
+            getattr(existing, "__file__", "")) == here:
+        return existing
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(alias, here)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[alias] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        if sys.modules.get(alias) is mod:
+            del sys.modules[alias]
+        raise
+    return mod
+
+
+_selector_maths = _load_selector_maths()
+norm_cdf = _selector_maths.norm_cdf
+poisson_pmf = _selector_maths.poisson_pmf
+binom_pmf = _selector_maths.binom_pmf
+nb_pmf = _selector_maths.nb_pmf
+clip = _selector_maths.clip
+time_weight = _selector_maths.time_weight
+devig_proportional = _selector_maths.devig_proportional
+devig_power = _selector_maths.devig_power
+devig_shin = _selector_maths.devig_shin
+legacy_devig_market = _selector_maths.legacy_devig_market
+implied_prob = _selector_maths.implied_prob
+
 _ONE_ENGINE = None
 
 
@@ -329,7 +371,7 @@ BAND_DISCOUNT = [
 ]
 
 # ORACLE core.py:134 -- the Shin insider-share cap (patch P-E5-B1-4).
-SHIN_Z_MAX = 0.35
+SHIN_Z_MAX = _selector_maths.SHIN_Z_MAX
 # the denominator of story-signal ratios (1.0 = typical) and as league-mean
 # fallbacks on the thin-data path.
 LEAGUE_DEFAULTS = {
@@ -385,7 +427,7 @@ CORNERS_MARKET_BLEND_W = 0.20  # cross-market odds input weight (paper)
 # carry no dates. The A8 fit grids around it. The log-pool-weight gate
 # itself (P1) lives in A4/C1, not here; B1 records the log-loss comparison
 # the gate needs (score_shadow, compare_devig_methods).
-TIME_DECAY_XI = 0.002  # per day; half-life ln(2)/0.002 ~= 347 days
+TIME_DECAY_XI = _selector_maths.TIME_DECAY_XI
 
 # Adapted story list (design SS4). CORRECT_SCORE is signal-only, never a
 # selection; PLAYER_SHOTS is dropped (no player-level data in GOAT AI).
@@ -510,61 +552,6 @@ def devig_method_for_family(family):
 
 
 # ---------------------------------------------------------------- maths
-def norm_cdf(x):
-    """Standard normal CDF (ORACLE `percentile` normal approximation)."""
-    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
-
-
-def poisson_pmf(k, lam):
-    if lam <= 0:
-        return 1.0 if k == 0 else 0.0
-    return math.exp(-lam + k * math.log(lam) - math.lgamma(k + 1))
-
-
-def binom_pmf(k, n, p):
-    if n < 0 or k < 0 or k > n:
-        return 0.0
-    if p <= 0:
-        return 1.0 if k == 0 else 0.0
-    if p >= 1:
-        return 1.0 if k == n else 0.0
-    return (math.exp(math.lgamma(n + 1) - math.lgamma(k + 1)
-                     - math.lgamma(n - k + 1)
-                     + k * math.log(p) + (n - k) * math.log(1 - p)))
-
-
-def nb_pmf(k, mu, var_ratio):
-    """Negative-binomial pmf with mean mu and var = mu * var_ratio.
-
-    ORACLE ``_nb_vec`` (hfpts_stats_story.py:507-510) is the NB pmf with a
-    fitted dispersion; here the dispersion is parameterised by the measured
-    variance ratio so the research grounding (Yip 2021) is explicit:
-    r = mu / (VR - 1), p = r / (r + mu), P(k) = C(k+r-1, k) p^r (1-p)^k.
-    A Poisson is the VR -> 1 limit (goals, VR 1.0396, stay near-Poisson).
-    """
-    if mu <= 0:
-        return 1.0 if k == 0 else 0.0
-    vr = max(var_ratio, 1.0001)
-    r = mu / (vr - 1.0)
-    p = r / (r + mu)
-    return math.exp(math.lgamma(k + r) - math.lgamma(r) - math.lgamma(k + 1)
-                    + r * math.log(p) + k * math.log(1 - p))
-
-
-def clip(x, lo, hi):
-    return lo if x < lo else hi if x > hi else x
-
-
-def time_weight(days_ago, xi=TIME_DECAY_XI):
-    """Exponential time weight w(dt) = exp(-xi * dt), dt in days.
-
-    P1 grid point (Pitcan 2026, confirmed in the full text): xi = 0.002/day
-    (half-life ~347 days). Starting grid point for the A8 fit; not wired
-    into live rate weighting yet (the packet's last-5 sequences carry no
-    dates -- see the TIME_DECAY_XI note above)."""
-    if days_ago is None:
-        return 1.0
-    return math.exp(-xi * max(0.0, float(days_ago)))
 
 
 # ---------------------------------------------------------------- de-vig
@@ -577,96 +564,6 @@ def time_weight(days_ago, xi=TIME_DECAY_XI):
 # Shin leaving longshots overrated; Goto et al. 2026 (arXiv:2604.17194)
 # found OO-EPC beats Multiplicative/Shin/Power for most books -- OO-EPC is
 # an E5 upgrade candidate, NOT silently substituted here (findings B1-F4).
-def devig_proportional(odds):
-    """p_i = q_i / sum(q), q_i = 1/odds_i. Assumption-light reference."""
-    q = [1.0 / o for o in odds]
-    s = sum(q)
-    return [x / s for x in q]
-
-
-def devig_power(odds):
-    """p_i = q_i ** k with k solved (bisection) so sum(p) == 1, k > 1.
-
-    Longshots give up more of the vig than favourites -- the
-    favourite-longshot-aware correction. Always returns valid probabilities.
-    """
-    q = [1.0 / o for o in odds]
-    if sum(q) <= 1.0:
-        return devig_proportional(odds)
-    lo, hi = 1.0, 10.0
-    for _ in range(100):
-        mid = 0.5 * (lo + hi)
-        if sum(x ** mid for x in q) > 1.0:
-            lo = mid
-        else:
-            hi = mid
-    k = 0.5 * (lo + hi)
-    return [x ** k for x in q]
-
-
-def devig_shin(odds):
-    """Shin (1992) insider-trading model, solved for z by bisection.
-
-    p_i = (sqrt(z^2 + 4(1-z) q_i^2 / S) - z) / (2(1-z)), z solved so the
-    p_i sum to 1. For a two-outcome market Shin == additive. Loads the
-    margin onto the longshot (protection against informed money).
-    z is CAPPED at SHIN_Z_MAX = 0.35 per ORACLE core.py:134 (patch
-    P-E5-B1-4): without the cap, heavy-overround books solve to z -> 1
-    and the probabilities collapse onto the longest shot. When the root
-    lies beyond the cap, the capped z is used and renormalised (E5's
-    documented fallback; the cap binds only on very heavy overrounds).
-    """
-    q = [1.0 / o for o in odds]
-    s = sum(q)
-    if s <= 1.0:
-        return devig_proportional(odds)
-
-    def probs(z):
-        if z >= 1.0:
-            return None
-        out = []
-        for qi in q:
-            disc = z * z + 4.0 * (1.0 - z) * qi * qi / s
-            out.append((math.sqrt(max(disc, 0.0)) - z) / (2.0 * (1.0 - z)))
-        return out
-
-    def gap(z):
-        return sum(probs(z)) - 1.0
-
-    if gap(0.0) <= 0:
-        return devig_proportional(odds)
-    if gap(SHIN_Z_MAX) > 0:
-        out = probs(SHIN_Z_MAX)
-        tot = sum(out)
-        return [x / tot for x in out] if tot > 0 else devig_proportional(odds)
-    lo, hi = 0.0, SHIN_Z_MAX
-    # sum(probs(z)) decreases as z increases; find z with sum == 1.
-    for _ in range(200):
-        mid = 0.5 * (lo + hi)
-        if gap(mid) > 0:
-            lo = mid
-        else:
-            hi = mid
-    z = 0.5 * (lo + hi)
-    out = probs(z)
-    tot = sum(out)
-    return [x / tot for x in out] if tot > 0 else devig_proportional(odds)
-
-
-def legacy_devig_market(odds, market_kind="two_way"):
-    """The pre-P3 ORACLE mapping (``hfpts_devig.devig_market``):
-    proportional for two-way / multi-winner, Shin for three-way, power
-    for many-way. The comparison arm of the per-family validation and
-    the fallback a family reverts to if OO-EPC loses on scored GOAT AI
-    fixtures (see devig_method_for_family / set_family_devig_method).
-    NOT the default."""
-    if not odds or any(o is None or o <= 1.0 for o in odds):
-        return None
-    if len(odds) == 2 or market_kind == "two_way":
-        return devig_proportional(odds)
-    if len(odds) == 3 or market_kind == "three_way":
-        return devig_shin(odds)
-    return devig_power(odds)
 
 
 def devig_market(odds, market_kind="two_way", devig_hook=None, method=None,
@@ -1030,9 +927,6 @@ def apply_family_devig_reversions(decisions):
             applied[family] = "oo_epc (default kept)"
     return applied
 
-
-def implied_prob(odds):
-    return 1.0 / odds if odds and odds > 0 else None
 
 # ---------------------------------------------------------------- features
 # ORACLE ``tools/hfpts_cs_model.py::stats_lambdas`` + ``blended`` +
@@ -5592,7 +5486,6 @@ def _line_rules_selectable(leg, legs):
     if isinstance(ld, (int, float)) and isinstance(ls, (int, float)):
         return ls >= ld - 1.0
     return True
-
 
 
 def _stamp_phase2_corners_exemption(leg):

@@ -106,6 +106,10 @@ STAGE_FILES = (
     "v2_blend_live.py",
     "v2_verifier.py",
     "v2_front_desk.py",
+    # Selector extraction stage one: story_selector.py loads the
+    # extracted pure maths beside itself by explicit path. A run
+    # folder without it cannot import the selector at all.
+    "selector_maths.py",
 )
 
 
