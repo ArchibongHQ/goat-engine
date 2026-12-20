@@ -228,7 +228,25 @@ def list_r2():
     # the 60 second connector bound on 20 Dec 2026, failing days
     # whose parts had uploaded. One 1000 page returned all 88 in
     # about 10 seconds. The cursor loop stays for larger buckets.
-    return cf('async () => { let out=[],cursor; do{const q={prefix:"goat-backup/",per_page:1000}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }', "list")
+    # Shape is validated here: later that day a verify list came
+    # back as a non-list payload with a zero return code, and
+    # verify_remote crashed with a type error after the parts and
+    # manifest had uploaded. A bad shape is a transient connector
+    # reply, so it gets the same bounded retry as a list error.
+    # Only the shape category is logged, never the payload.
+    code = 'async () => { let out=[],cursor; do{const q={prefix:"goat-backup/",per_page:1000}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }'
+    for attempt in range(1, CF_ATTEMPTS + 1):
+        out = cf(code, "list")
+        if isinstance(out, list) and all(
+                isinstance(o, dict) and "key" in o and "size" in o
+                and "etag" in o for o in out):
+            return out
+        log(f"cloudflare list attempt={attempt} "
+            f"error=BadShape type={type(out).__name__}")
+        if attempt < CF_ATTEMPTS:
+            time.sleep(CF_BACKOFF[attempt - 1])
+    raise RuntimeError(
+        f"cloudflare list bad shape after {CF_ATTEMPTS} attempts")
 
 
 def manifest():
