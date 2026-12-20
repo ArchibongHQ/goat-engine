@@ -114,16 +114,25 @@ def cf(code, label):
     sequence: each try rotates the secret and only the last tokens
     are used, and no upload has started yet. List is a plain read.
     A timeout followed by a fast connector error must not fail a
-    day whose parts and manifest already uploaded. Logs carry label,
+    day whose parts and manifest already uploaded. Each try carries
+    a nonce comment inside the code: the connector rejects an
+    identical execute while a timed-out one is still pending
+    (live 20 Dec 2026, 0 second errors on tries two and three),
+    and both mint rotation and list are safe to reissue. Logs
+    carry label,
     attempt, elapsed and error class only. Connector stdout and the
     command argument never reach a log line or an exception.
     """
+    nonce = time.time_ns()
     for attempt in range(1, CF_ATTEMPTS + 1):
         started = time.monotonic()
+        attempt_code = code.replace(
+            "{", f"{{ /*{label}-{attempt}-{nonce}*/", 1)
         try:
             r = subprocess.run(
                 ["/opt/hatch/bin/cloudflare", "execute",
-                 "--arguments-json", json.dumps({"code": code})],
+                 "--arguments-json",
+                 json.dumps({"code": attempt_code})],
                 capture_output=True, text=True, timeout=CF_TIMEOUT)
         except subprocess.TimeoutExpired:
             elapsed = round(time.monotonic() - started)
