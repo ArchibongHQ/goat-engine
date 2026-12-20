@@ -45,6 +45,8 @@ PRICING_FILES = {
     "story_selector.py", "one_engine.py", "slip_builder.py",
     "model_core.py", "goat_scoring.py", "goat_merge.py",
     "ne2_packet_adapter.py", "learning.py", "corners_pricing.py",
+    "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
+    "arbiter_booking.py", "arbiter_live.py", "arbiter_producer.py",
 }
 # Files whose reads only acquire, enrich, display or record.
 DISPLAY_FILES = {
@@ -56,11 +58,9 @@ DISPLAY_FILES = {
     "accel_dedup_stage.py", "acquire.py", "early_acquire_stats.py",
     "book_signals.py", "coverage_honesty.py", "history_lookup.py",
     "consumption_ledger.py", "promotion_bars.py", "rating_rules.py",
-    # Record only shadow derivations and shadow scorecard: traced
-    # here so a merge in either order stays classified, never pricing.
-    "sportybet_stats_shadow.py", "arbiter_core.py",
-    "arbiter_card.py", "arbiter_slips.py", "arbiter_booking.py",
-    "karpathy_audit.py", "arbiter_shadow.py",
+    # Record only derivations: traced here so a merge in either
+    # order stays classified, never pricing.
+    "sportybet_stats_shadow.py", "karpathy_audit.py",
     "gismo_missing_fields.py", "weather_openmeteo.py",
     "weather_metnorway.py",
 }

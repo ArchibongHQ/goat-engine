@@ -1,9 +1,8 @@
-"""Arbiter shadow wiring: frozen bucket to record, slips, manifest.
+"""Arbiter live wiring: frozen bucket to record, slips, manifest.
 
 This is the seam between the card contract, the deterministic core,
-the final slip set and the booking guard. It is shadow only. It
-never books, mints a code, places a stake, publishes a board or
-changes a live pick.
+the final slip set and the booking guard. It is live. It chooses GOAT or Oracle for every fixture and
+feeds final picks to slips and booking. It never places a stake.
 
 Input is one bundle dict:
   packet        arbiter_card bucket packet, hash verified
@@ -11,7 +10,7 @@ Input is one bundle dict:
   oracle_cards  one raw or contract card per fixture, untrusted
   now_ts        evaluation time, epoch seconds
   booking_ts    booking time used for the kickoff buffer
-  board_id      manifest identity for the shadow record
+  board_id      manifest identity for the live record
 
 Each card may carry a core dict with the evidence the scorecard
 needs: engine version, odds age, raw probability, story and
@@ -21,11 +20,12 @@ invented. The core hard gates name it and that card cannot stand.
 Fair probability is derived only from the frozen raw market odds
 by removing the bookmaker margin across that market outcomes.
 
-CLI: python3 arbiter_shadow.py bundle.json [out.json]
-Default output is arbiter_shadow.json beside the bundle. No checker
-is injected by the CLI, so a low margin split rejects both and says
-why. A caller with a registered checker route may pass one to
-run_shadow. Keys stay in the Secure Vault, never in a bundle.
+CLI: python3 arbiter_live.py bundle.json [out.json]
+Default output is arbiter_live.json beside the bundle. No checker
+is injected by the CLI, so a low margin split falls back to the
+deterministic scorecard and still chooses GOAT or Oracle. A caller
+with a registered checker route may pass one to run_live. Keys stay
+in the Secure Vault, never in a bundle.
 """
 import json
 import os
@@ -254,16 +254,16 @@ def _reason(record):
         return "Both engines said No bet from the same frozen bucket."
     if path == "deterministic":
         return "The deterministic scorecard separated the two cards past the margin."
-    if path == "factcheck":
+    if path in ("factcheck", "deterministic_fallback", "only_exact_pick", "agreement_sampled_audit"):
         return "The fact check killed the weaker premise and the other card stands."
-    return "Neither card stands in shadow: %s." % (
-        record.get("reason") or "reject_both")
+    return "Producer fault, no exact pick to choose: %s." % (
+        record.get("reason") or "producer_contract_fault")
 
 
-def run_shadow(bundle, checker=None, routes=None):
-    """Run one frozen bucket through Arbiter in shadow. Zero codes."""
+def run_live(bundle, checker=None, routes=None):
+    """Run one frozen bucket through live Arbiter. Must pick one."""
     if not isinstance(bundle, dict):
-        raise ValueError("shadow bundle is not an object")
+        raise ValueError("live bundle is not an object")
     packet = bundle.get("packet")
     arbiter_card.verify_bucket_packet(packet)
     goat = _cards_by_event(bundle.get("goat_cards"), "goat", packet)
@@ -271,9 +271,9 @@ def run_shadow(bundle, checker=None, routes=None):
     now_ts = bundle.get("now_ts")
     booking_ts = bundle.get("booking_ts", now_ts)
     if not isinstance(now_ts, (int, float)):
-        raise ValueError("shadow bundle needs numeric now_ts")
+        raise ValueError("live bundle needs numeric now_ts")
     if not isinstance(booking_ts, (int, float)):
-        raise ValueError("shadow bundle needs numeric booking_ts")
+        raise ValueError("live bundle needs numeric booking_ts")
 
     fixtures, final_picks, engine_picks, scored_rows = [], [], [], []
     core_fixtures = []
@@ -301,8 +301,12 @@ def run_shadow(bundle, checker=None, routes=None):
     for item, record in zip(prepared, board["records"]):
         fixture, goat_clean, goat_core, oracle_clean, oracle_core = item[:5]
         chosen_engine = {"a": "goat", "b": "oracle"}.get(record.get("chosen"))
-        presentation = arbiter_card.render_presentation(
-            goat_clean, oracle_clean, chosen_engine or "none", _reason(record))
+        presentation = (arbiter_card.render_presentation(
+            goat_clean, oracle_clean, chosen_engine, _reason(record))
+            if chosen_engine else {
+                "chosen": None, "producer_fault": True,
+                "one_line": _reason(record), "paragraph": _reason(record),
+                "tabs": {}, "agreement_badge": False})
         chosen_clean = goat_clean if chosen_engine == "goat" else oracle_clean
         chosen_core = goat_core if chosen_engine == "goat" else oracle_core
         final_pick = (_final_pick(chosen_clean, chosen_core, record, fixture)
@@ -363,15 +367,16 @@ def run_shadow(bundle, checker=None, routes=None):
         "disagreements": sum(1 for f in fixtures
                              if f["record"].get("taxonomy") not in (
                                  "agreement", "both_no_bet")),
-        "reject_both": sum(1 for f in fixtures if not f["final_pick"]),
+        "producer_faults": sum(1 for f in fixtures if not f["final_pick"]),
         "factcheck_needed": board["factcheck_needed"],
         "factcheck_failed": board["factcheck_failed"],
         "factcheck_cost": board["factcheck_cost"],
         "withheld": board["withheld"],
     }
     return {
-        "schema": "arbiter-shadow-v1", "mode": "shadow",
-        "booking_allowed": False, "codes_minted": 0,
+        "schema": "arbiter-live-v1", "mode": "live",
+        "booking_allowed": board["booking_allowed"],
+        "withheld": board["withheld"],
         "bucket_hash": packet["bucket_hash"],
         "board_id": bundle.get("board_id"),
         "summary": summary, "fixtures": fixtures,
@@ -379,7 +384,8 @@ def run_shadow(bundle, checker=None, routes=None):
         "engine_picks": arbiter_slips.print_engine_picks(engine_picks),
         "slips": slips, "scored_rows": scored_rows,
         "booking": {
-            "status": "shadow_refused", "reason": "shadow_only_zero_codes",
+            "status": "ready" if board["booking_allowed"] else "withheld",
+            "reason": "arbiter_final_picks_ready" if board["booking_allowed"] else "producer_contract_fault_zero_codes",
             "codes": [], "minted": False, "manifest": manifest,
         },
     }
@@ -388,15 +394,15 @@ def run_shadow(bundle, checker=None, routes=None):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) not in (1, 2):
-        print("usage: arbiter_shadow.py bundle.json [out.json]",
+        print("usage: arbiter_live.py bundle.json [out.json]",
               file=sys.stderr)
         return 2
     bundle_path = os.path.abspath(argv[0])
     out_path = os.path.abspath(argv[1]) if len(argv) == 2 else os.path.join(
-        os.path.dirname(bundle_path), "arbiter_shadow.json")
+        os.path.dirname(bundle_path), "arbiter_live.json")
     with open(bundle_path, encoding="utf-8") as fh:
         bundle = json.load(fh)
-    result = run_shadow(bundle)
+    result = run_live(bundle)
     tmp_path = out_path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as fh:
         json.dump(result, fh, indent=2, sort_keys=True)

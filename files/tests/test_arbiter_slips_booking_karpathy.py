@@ -1,6 +1,6 @@
 """Seeded tests: Arbiter slips, booking guard, Karpathy audit layer.
 
-Shadow only. No bookmaker, no stakes, no live writes.
+Live. No bookmaker in tests, no stakes.
 """
 import os
 import random
@@ -65,7 +65,7 @@ def test_final_set_one_name_one_definition():
     assert len(keys) == len(set(keys)) == 27
     assert "double_pick" in keys and "steady_2" not in keys
     assert "short_5" in keys and "top_5" not in keys
-    assert all(d["slip_key"].startswith("arbiter-v1:") for d in defs)
+    assert all(d["slip_key"].startswith("arbiter-v2:") for d in defs)
     assert all(d["pool"] == "arbiter_final_only" for d in defs)
     assert not set(keys) & set(slips_mod.PRESENTATION)
 
@@ -178,7 +178,7 @@ def test_withheld_and_stale_zero_codes():
 def test_drift_drop_never_substitutes_loser():
     final = pick(1, odds=2.0)
     loser = pick(2, odds=2.0, source="oracle")
-    slip = {"key": "single_pick", "slip_key": "arbiter-v1:single_pick",
+    slip = {"key": "single_pick", "slip_key": "arbiter-v2:single_pick",
             "display": "Single Pick", "bookable": True, "legs": [final]}
 
     def lookup(identity):
@@ -196,7 +196,7 @@ def test_drift_drop_never_substitutes_loser():
 
 def test_exactly_25_percent_drift_passes_flagged():
     final = pick(1, odds=2.0)
-    slip = {"key": "single_pick", "slip_key": "arbiter-v1:single_pick",
+    slip = {"key": "single_pick", "slip_key": "arbiter-v2:single_pick",
             "display": "Single Pick", "bookable": True, "legs": [final]}
     result = booking.book_final_slips(
         [slip], board(), live_from([final], odds_scale=0.75),
@@ -206,7 +206,7 @@ def test_exactly_25_percent_drift_passes_flagged():
 
 def test_kickoff_buffer_and_stake_refused():
     soon = pick(1, kickoff=(NOW + timedelta(seconds=600)).isoformat())
-    slip = {"key": "single_pick", "slip_key": "arbiter-v1:single_pick",
+    slip = {"key": "single_pick", "slip_key": "arbiter-v2:single_pick",
             "display": "Single Pick", "bookable": True, "legs": [soon]}
     result = booking.book_final_slips([slip], board(), live_from([soon]),
                                       lambda legs: "X", now=NOW)
@@ -255,12 +255,12 @@ def test_walk_forward_no_future_leak():
         assert max(fold["train_days"]) < fold["test_day"]
 
 
-def test_auto_keep_shadow_only_past_bars():
+def test_auto_keep_live_past_bars():
     verdict = karpathy.decide_cycle(
         change(), seeded_rows(), {"id": "reviewer", "tests_green": True},
         {"id": "scorer"})
-    assert verdict["verdict"] == "auto_keep_shadow"
-    assert verdict["promotion_requires_owner"] is True
+    assert verdict["verdict"] == "auto_keep_live"
+    assert verdict["promotion_requires_owner"] is False
     assert verdict["rollback"]["restore_value"] == 4.0
 
 
@@ -296,22 +296,22 @@ def test_never_verifier_scorer_and_owner_gates():
     assert verdict["verdict"] == "owner_gate"
 
 
-def test_shadow_proof_and_kill_bars():
+def test_live_proof_and_kill_bars():
     ready = {"scored_days": 14, "fixtures": 1000, "disagreements": 300,
              "clv_coverage": 0.9, "no_worse_than_parents_and_fair": True,
              "chosen_beats_rejected_paired": True,
              "integrity_drills_zero_faults": True}
-    assert karpathy.shadow_proof(ready)["verdict"] == \
-        "promotion_eligible_owner_decides"
+    assert karpathy.live_proof(ready)["verdict"] == \
+        "live_proof_passed"
     short = dict(ready, fixtures=999)
-    assert karpathy.shadow_proof(short)["verdict"] == "shadow_continue"
+    assert karpathy.live_proof(short)["verdict"] == "live_continue"
     killed = dict(ready, integrity_fault=True)
-    result = karpathy.shadow_proof(killed)
-    assert result["verdict"] == "kill_or_demote_to_shadow"
+    result = karpathy.live_proof(killed)
+    assert result["verdict"] == "kill_live_booking"
     assert result["booking_stops"] is True
     brier = dict(ready, decided=300,
                  brier_worse_than_both_parents_and_fair=True)
-    assert karpathy.shadow_proof(brier)["booking_stops"] is True
+    assert karpathy.live_proof(brier)["booking_stops"] is True
 
 
 def test_promoted_rollback_needs_owner():

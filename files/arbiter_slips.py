@@ -1,11 +1,10 @@
-"""Final Arbiter slip set, shadow build.
+"""Final Arbiter slip set, live build.
 
 Owner decision 19 Dec 2026 23:30 WAT: the recommended full set
 with trials (slip batch 1A to 10A, Arbiter batch 1A to 5A).
 Arbiter final picks are the only booked pool. Engine picks print
 unbooked. One name, one definition, one pool. Layout version is
-part of every slip key. Shadow only until Phase 0 live proof and
-the shadow bars in arbiter_config.json pass.
+part of every slip key. Live by owner order 20 Dec 2026.
 """
 import json
 import math
@@ -40,9 +39,9 @@ _DEFS = [
     ("top_8_slip_score", "Top 8 by Slip Score", "step_up", 8, 8, "trial", None),
     ("lottery_ticket", "Lottery ticket", "step_up", 40, 40, "booked", "lottery"),
     ("feeling_lucky", "Feeling Lucky", "special", 10, 10, "whatsapp_only", None),
-    ("nonsenior", "NONSENIOR", "special", 40, 40, "shadow", "nonsenior"),
+    ("nonsenior", "NONSENIOR", "special", 40, 40, "booked", "nonsenior"),
     ("overnight", "Overnight", "special", 40, 40, "early", "overnight"),
-    ("xg_10", "xG 10", "special", 10, 10, "shadow", "xg"),
+    ("xg_10", "xG 10", "special", 10, 10, "booked", "xg"),
 ]
 
 RETIRED_KEYS = frozenset([
