@@ -26,22 +26,22 @@ test('every tier builds all fifteen screens from bundle plus snapshot', () => {
   }
 });
 
-test('tier fencing: codes and bodies only inside the tier, corners never', () => {
+test('tier fencing: codes and bodies only inside the tier, corners top tier only', () => {
   const expectCopyable = {
     'free-trial': [],
     jjc: ['odds-2', 'odds-3'],
     'obong-owo': ['odds-2', 'odds-3', 'odds-5', 'goal-rush', 'specialist'],
-    odogwu: ['odds-2', 'odds-3', 'odds-5', 'goal-rush', 'specialist'],
+    odogwu: ['odds-2', 'odds-3', 'odds-5', 'goal-rush', 'specialist', 'corners'],
   };
   for (const tierId of TIER_IDS) {
     const out = build(tierId);
     const copyable = out.screens.slipCodes.filter((s) => s.copyable).map((s) => s.id).sort();
     assert.deepEqual(copyable, [...expectCopyable[tierId]].sort(), tierId);
     const corners = out.screens.reports.find((r) => r.id === 'corners');
-    assert.equal(corners.status, 'shadow-flag-off', tierId);
-    assert.equal(corners.slipCode, null, tierId);
+    assert.equal(corners.status, tierId === 'odogwu' ? 'included' : 'not-in-tier', tierId);
+    assert.equal(corners.slipCode === null, tierId !== 'odogwu', tierId);
     for (const r of out.screens.reports) {
-      if (!r.included || r.id === 'corners') {
+      if (!r.included) {
         assert.equal(r.slipCode, null, `${tierId}/${r.id}`);
         assert.equal(r.body, null, `${tierId}/${r.id}`);
         assert.equal(r.legCount, 0, `${tierId}/${r.id}`);

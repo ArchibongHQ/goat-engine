@@ -134,8 +134,9 @@ function validateBundleForDashboard(bundle) {
 const slipByReport = (bundle) => new Map(bundle.slips.map((s) => [s.name, s]));
 const reportBody = (bundle, id) => bundle.reports.find((r) => r.title === id)?.body ?? null;
 
-// Tier fencing is the core contract: a report outside the tier, and the
-// shadow corners report on every tier, carries no body, no legs, no code.
+// Tier fencing is the core contract: a report outside the tier carries
+// no body, no legs, no code. Corners is a top-tier report like any
+// other and ships only when the delivered board qualifies it.
 export function reportsScreen(bundle, tierId) {
   const reports = reportsForTier(tierId);
   if (!reports || !isObj(bundle) || !Array.isArray(bundle.slips) || !Array.isArray(bundle.reports)) return [];
@@ -148,7 +149,7 @@ export function reportsScreen(bundle, tierId) {
   const scrubBody = (body) => (typeof body !== 'string' ? null
     : codes.reduce((text, code) => text.split(code).join('[code redacted]'), body));
   return reports.map((r) => {
-    const entitled = r.included && r.status !== 'shadow-flag-off';
+    const entitled = r.included;
     const slip = entitled ? slips.get(r.id) : undefined;
     return {
       id: r.id, name: r.name, included: r.included, status: entitled ? 'included' : r.status,

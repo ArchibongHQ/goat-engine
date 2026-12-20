@@ -31,14 +31,15 @@ test('tier meters carry quotas, usage and Lagos reset time', () => {
   assert.equal(tierMeters({ tierId: 'nope', nowMs: T0 }), null);
 });
 
-test('reports by tier: early and corners top tier only, corners flag off', () => {
+test('reports by tier: early and corners top tier only, no board no codes', () => {
   const jjc = reportsForTier('jjc');
   assert.equal(jjc.find((r) => r.id === 'daily-board').included, true);
   assert.equal(jjc.find((r) => r.id === 'early-report').included, false);
   assert.equal(jjc.find((r) => r.id === 'feeling-lucky').included, false);
   const top = reportsForTier('odogwu');
   assert.equal(top.find((r) => r.id === 'early-report').included, true);
-  assert.equal(top.find((r) => r.id === 'corners').status, 'shadow-flag-off');
+  assert.equal(top.find((r) => r.id === 'corners').status, 'included-awaiting-board');
+  assert.equal(top.find((r) => r.id === 'feeling-lucky').status, 'whatsapp-only');
   assert.ok(top.every((r) => r.slipCode === null), 'no invented codes');
   const free = reportsForTier('free-trial');
   assert.deepEqual(free.filter((r) => r.included).map((r) => r.id), ['free-trial-pick']);
@@ -219,7 +220,7 @@ test('telegram link flow shape: code, expiry, confirm', () => {
 });
 
 test('HTTP: dashboard, feeling lucky never invents, blocked tools, delete gate', async (t) => {
-  const server = createApp({ now: () => T0 });
+  const server = createApp({ now: () => T0, boardLoader: () => null });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -261,4 +262,56 @@ test('HTTP: dashboard, feeling lucky never invents, blocked tools, delete gate',
   assert.match(page, /Feeling Lucky/);
   assert.match(page, /Responsible betting/);
   assert.ok(!page.includes('\u2014'), 'no em dash in page');
+});
+
+test('HTTP: board feed wired, tier fence, codes only from the bundle', async (t) => {
+  const board = {
+    status: 'published', date: '2026-12-20', generatedAt: '2026-12-20T05:00:00Z',
+    counts: { fixtures: 2, selections: 1, noBets: 1, bookedSlips: 2 },
+    slips: [
+      { category: 'steady_5', name: 'Steady 5', code: 'ABC123', bookmaker: 'SportyBet', loadUrl: 'https://www.sportybet.com/ng/?shareCode=ABC123', legs: 4, combinedOdds: 2.52, status: 'booked' },
+      { category: 'goal_rush', name: 'Goal Rush', code: 'DEF456', bookmaker: 'SportyBet', loadUrl: 'https://www.sportybet.com/ng/?shareCode=DEF456', legs: 7, combinedOdds: 3.82, status: 'booked' },
+      { category: 'corners_10', name: 'Corners 10', code: null, legs: 0, combinedOdds: null, status: 'empty' },
+    ],
+    fixtures: [
+      { eventId: 'sr:match:1', home: 'A', away: 'B', league: 'L', decision: 'selection', pick: 'Over 1.5', odds: 1.3, confidencePct: 80, lbEv: 2.5, rationale: 'Story supports goals.' },
+      { eventId: 'sr:match:2', home: 'C', away: 'D', league: 'L', decision: 'no_bet', pick: null, odds: null, confidencePct: null, lbEv: null, rationale: 'No market strongly supported.' },
+    ],
+  };
+  const server = createApp({ now: () => T0, boardLoader: () => board });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (path) => (await fetch(base + path)).json();
+  const post = async (path, body) => (await fetch(base + path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).json();
+
+  // Free Trial: counts and one pick, never a slip code.
+  const free = await get('/api/board-feed');
+  assert.equal(free.status, 'published');
+  assert.deepEqual(free.items, []);
+  assert.equal(free.freeTrialPick.home, 'A');
+  assert.ok(!JSON.stringify(free).includes('ABC123'), 'free tier must not leak codes');
+
+  // Paid tier preview: board codes with copy text, empty stays empty.
+  await post('/api/tier-preview', { tier: 'obong-owo' });
+  const dash = await get('/api/dashboard');
+  assert.equal(dash.boardFeed.status, 'published');
+  assert.equal(dash.boardFeed.date, '2026-12-20');
+  const steady = dash.boardFeed.items.find((i) => i.category === 'steady_5');
+  assert.equal(steady.code, 'ABC123');
+  assert.equal(steady.copyText, 'ABC123');
+  const corners = dash.boardFeed.items.find((i) => i.category === 'corners_10');
+  assert.equal(corners.code, null);
+  assert.equal(corners.status, 'empty');
+  const odds5 = dash.reports.find((r) => r.id === 'odds-5');
+  assert.equal(odds5.status, 'available');
+  assert.equal(odds5.slipCode, 'ABC123');
+  const rush = dash.reports.find((r) => r.id === 'goal-rush');
+  assert.equal(rush.slipCode, 'DEF456');
+  const lucky = await get('/api/feeling-lucky');
+  assert.equal(lucky.status, 'whatsapp_only');
+  assert.equal(lucky.code, null);
+  assert.equal(dash.feelingLucky.code, null);
 });

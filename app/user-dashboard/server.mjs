@@ -1,7 +1,8 @@
 // GOAT AI user dashboard, standalone local beta. Port 8790.
 // No new dependencies, no hosting, no money, no subscriber data.
-// Board feed, Telegram bot, screenshot OCR and X import are honest
-// placeholders. Live scores run by injected AI search, sourced only. Responsible controls, meters, ticket maths,
+// The board feed reads the delivered daily bundle through the
+// public-app loader. Telegram bot, screenshot OCR and X import are
+// honest placeholders. Live scores run by injected AI search, sourced only. Responsible controls, meters, ticket maths,
 // typed picks, export and delete run for real on local state.
 // Run: node server.mjs   (PORT env overrides 8790)
 import { createServer } from 'node:http';
@@ -12,10 +13,41 @@ import {
   scorePerformance, formatWAT,
 } from './dashboard-core.mjs';
 import { liveScoresFromSearch } from '../blocked-slice/index.mjs';
+import { loadBoard, boardForTier } from '../public-app/board-feed.mjs';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
-export function createApp({ now = () => Date.now(), env = process.env, liveScoresSearch = null } = {}) {
+export function createApp({ now = () => Date.now(), env = process.env, liveScoresSearch = null, boardLoader = null } = {}) {
+  // Board feed: the same loader the public app uses, so both surfaces
+  // read one delivered bundle with one tier fence. A loader failure
+  // fails closed to an empty board with a named reason.
+  const loadTierBoard = (tier) => {
+    try {
+      const board = boardLoader ? boardLoader() : loadBoard(env.GOAT_BOARD_DIR ? { dir: env.GOAT_BOARD_DIR } : {});
+      return boardForTier(board, tier);
+    } catch {
+      return boardForTier(null, tier);
+    }
+  };
+  const boardFeedView = (tier) => {
+    const view = loadTierBoard(tier);
+    return {
+      status: view.status === 'published' ? 'published' : (view.reason || view.status || 'empty'),
+      date: view.date || null, tier: view.tier, access: view.access,
+      counts: view.counts || null, coverage: view.coverage || null,
+      items: (view.slips || []).map((x) => ({
+        category: x.category, name: x.name, code: x.code || null,
+        bookmaker: x.bookmaker || null, loadUrl: x.loadUrl || null,
+        legs: x.legs || 0, combinedOdds: x.combinedOdds ?? null,
+        status: x.status, copyText: x.code || null,
+      })),
+      freeTrialPick: view.freeTrialPick || null,
+      note: view.status === 'published'
+        ? 'Codes come from the delivered daily board. Empty categories ship empty, never padded.'
+        : 'No board received yet. Empty here means no board, never a hidden board.',
+      view,
+    };
+  };
   // Data routes serve local placeholder state with no sign-in yet, so a
   // production start would expose them unauthenticated. Fail closed
   // until real auth is wired; local development is unchanged.
@@ -57,12 +89,12 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
           ok: true, accessBlock: store.accessBlock(),
           profile: s.profile, settings: s.settings, responsible: s.responsible,
           meters: s.deleted ? null : store.meters(),
-          reports: s.deleted ? [] : reportsForTier(s.profile.tier),
+          reports: s.deleted ? [] : reportsForTier(s.profile.tier, loadTierBoard(s.profile.tier)),
           slips: s.slips, history: s.history.slice(0, 50),
           telegram: { linked: s.telegram.linked, handle: s.telegram.handle },
           queue: s.queue,
-          boardFeed: { status: 'not-wired-locally', items: [], note: 'Daily bundle wiring is a later slice. Empty here means no board received, never a hidden board.' },
-          feelingLucky: { available: false, code: null, note: 'Once daily. No code until a real board issues one. Nothing is invented.' },
+          boardFeed: (() => { const { view, ...feed } = boardFeedView(s.profile.tier); return feed; })(),
+          feelingLucky: { available: false, code: null, status: 'whatsapp_only', note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
           liveScores: { status: 'unavailable', label: 'AI search result, not a licensed live feed.', matches: [] },
           community: { status: 'placeholder', members: null, note: 'Community opens with the founding cohort. No member count is invented.' },
         });
@@ -70,15 +102,17 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
       if (path === '/api/tiers') return json(res, 200, { tiers: Object.values(TIERS), reports: REPORT_CATALOGUE, bookmakers: BOOKMAKERS });
       if (path === '/api/reports') {
         const tier = url.searchParams.get('tier') || store.state.profile.tier;
-        const reports = reportsForTier(tier);
+        const view = loadTierBoard(tier);
+        const reports = reportsForTier(tier, view);
         if (!reports) return json(res, 422, { ok: false, reason: 'unknown_tier' });
-        return json(res, 200, { ok: true, tier, reports, boardFeedStatus: 'not-wired-locally' });
+        return json(res, 200, { ok: true, tier, reports, boardFeedStatus: view.status, boardDate: view.date || null });
       }
       if (path === '/api/board-feed') {
-        return json(res, 200, { ok: true, status: 'not-wired-locally', items: [], tier: store.state.profile.tier, deliveryNote: TIERS[store.state.profile.tier]?.deliveryNote || null, note: 'Tiered delivery shape is ready. The daily bundle plugs in here.' });
+        const { view, ...feed } = boardFeedView(store.state.profile.tier);
+        return json(res, 200, { ok: true, ...feed, deliveryNote: TIERS[store.state.profile.tier]?.deliveryNote || null });
       }
       if (path === '/api/feeling-lucky') {
-        return json(res, 200, { ok: true, available: false, code: null, reason: 'board_not_wired_locally', note: 'Feeling Lucky runs once daily from the real board. No code is invented in the dashboard.' });
+        return json(res, 200, { ok: true, available: false, code: null, status: 'whatsapp_only', reason: 'whatsapp_only', note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' });
       }
       if (path === '/api/live-scores') {
         // Day-one route: AI search, injected by the caller. No injected
