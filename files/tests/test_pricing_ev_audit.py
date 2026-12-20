@@ -164,5 +164,61 @@ class TestValidatorR33(unittest.TestCase):
         self.assertTrue(any("printed" in m for m in self._check(v2)))
 
 
+class TestDcProducerPricing(unittest.TestCase):
+    """20 Dec 2026 board: DC picks shipped raw_implied_no_devig at
+    merge, then refresh overwrote the stamp with
+    analysis_implied_kept_non_partition_refresh. Both producers must
+    price DC margin-removed from the actual triple (R33)."""
+
+    def test_devig_shadow_prices_dc_margin_removed(self):
+        import devig_shadow
+        rec = devig_shadow.shadow_record({
+            "odds": [1.30, 1.28, 2.10], "family": "double_chance",
+            "fixture_id": "sr:match:1", "date": "2026-12-20"})
+        self.assertEqual(rec["method"], "dc_margin_removed")
+        fair = gp.dc_margin_removed_implied(1.30, 1.28, 2.10)
+        self.assertAlmostEqual(rec["shadow_p"][0], fair["p_1x"], places=5)
+        self.assertAlmostEqual(sum(rec["shadow_p"]), 2.0, places=5)
+
+    def test_refresh_reprices_dc_from_fresh_triple(self):
+        import refresh_selection_odds as rso
+        import validate_board as vb
+        v = {
+            "home": "A", "away": "B", "eventId": "sr:match:1",
+            "verdict": "SELECTION", "market": "Double Chance",
+            "market_family": "double_chance",
+            "outcome": "Home or Draw", "odds": 1.30,
+            "raw_prob": 80.0, "c_hat": 72.6, "p_win_pct": 72.6,
+            "p_push_pct": 0.0, "implied_prob": 76.92,
+            "raw_edge": 3.08, "value_edge": -4.32,
+            "edge_live_pts": 3.08, "claimed_raw_edge_pts": 3.08,
+            "ev_value": -5.6, "slip_eligible": True,
+            "devig_method_live": "raw_implied_no_devig",
+            "bookAs": {"market_id": "10", "market_name": "Double Chance",
+                       "specifier": "",
+                       "selection_desc": "Home or Draw"},
+        }
+        payload = {"data": {"markets": [{
+            "id": "10", "name": "Double Chance", "specifier": "",
+            "outcomes": [
+                {"desc": "Home or Draw", "odds": "1.32"},
+                {"desc": "Home or Away", "odds": "1.28"},
+                {"desc": "Draw or Away", "odds": "2.10"}]}]}}
+        out = rso._apply_payload(
+            v, payload, "2026-12-20T10:00:00Z", "test",
+            lambda: "2026-12-20T10:00:00Z")
+        self.assertEqual(out, "ok")
+        self.assertEqual(v["devig_method_live"], "dc_margin_removed")
+        fair = gp.dc_margin_removed_implied(1.32, 1.28, 2.10)
+        self.assertAlmostEqual(
+            v["implied_prob"], fair["p_1x"] * 100.0, places=3)
+        self.assertEqual(v["dc_odds"],
+                         {"1X": 1.32, "12": 1.28, "X2": 2.10})
+        msgs = []
+        vb._check_pricing_ev(v, "tag", True,
+                             lambda m, in_slip: msgs.append(m))
+        self.assertEqual(msgs, [])
+
+
 if __name__ == "__main__":
     unittest.main()
