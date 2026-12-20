@@ -92,6 +92,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import clv as clv_mod
+import fixture_stream
 import closing_odds as co_mod  # noqa: F401  (kept for the closing-odds lineage)
 import learning
 import oracle_clv as oclv_mod
@@ -172,8 +173,183 @@ def _verdict_list(doc):
     return []
 
 
-def load_events(run_dir):
-    return _event_list(_load_json(os.path.join(run_dir, "events.json")))
+def _pick_keys(verdicts):
+    """Exact (eventId, market_id, specifier, outcome) of every pick."""
+    keys = set()
+    for v in verdicts or []:
+        if v.get("verdict") != "SELECTION":
+            continue
+        keys.add((str(v.get("eventId") or ""),
+                  str(v.get("market_id") or ""),
+                  str(v.get("specifier") or ""),
+                  str(v.get("outcome") or "").strip()))
+    return keys
+
+
+def _slim_event(ev, pick_keys):
+    """Scalar identity fields plus only the picked opening-odds rows.
+
+    events.json carries the full market inventory per fixture (740 MB
+    on 19 Dec 2026); whole-loading it OOM-killed the nightly run
+    (exit 137). Settlement reads identity fields and, via
+    learning._opening_odds, the picked market/outcome price only.
+    """
+    slim = {k: v for k, v in ev.items()
+            if not isinstance(v, (dict, list))}
+    eid = str(ev.get("eventId") or "")
+    wanted = {(mid, outcome) for (e, mid, _spec, outcome) in pick_keys
+              if e == eid}
+    if wanted:
+        markets = []
+        for m in ((ev.get("odds") or {}).get("markets") or []):
+            if not isinstance(m, dict):
+                continue
+            outs = {o: price for o, price in (m.get("outcomes") or {}).items()
+                    if (str(m.get("id") or ""), str(o).strip()) in wanted}
+            if outs:
+                markets.append({"id": m.get("id"), "outcomes": outs})
+        if markets:
+            slim["odds"] = {"markets": markets}
+    return slim
+
+
+def load_events(run_dir, verdicts=None):
+    """Stream events.json one fixture at a time, slimmed (see above).
+
+    A legacy wrapper object ({"events": [...]}) falls back to a whole
+    load; the acquire-written top-level array always streams.
+    """
+    path = os.path.join(run_dir, "events.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        head = f.read(4096)
+    pick_keys = _pick_keys(verdicts)
+    if head.lstrip().startswith("{"):
+        return [_slim_event(ev, pick_keys)
+                for ev in _event_list(_load_json(path))
+                if isinstance(ev, dict)]
+    return [_slim_event(ev, pick_keys)
+            for ev in fixture_stream.iter_json_array(path)
+            if isinstance(ev, dict)]
+
+
+def _closing_entry_wanted(entry, eid, pick_keys, verdict_eids):
+    if (eid, str(entry.get("market_id") or ""),
+            str(entry.get("specifier") or ""),
+            str(entry.get("outcome") or "").strip()) in pick_keys:
+        return True
+    if eid not in verdict_eids:
+        return False
+    market, outcome = _norm(entry.get("market")), _norm(entry.get("outcome"))
+    for want_market, want_outcome in DERIVABLE_CLOSING.values():
+        if (market in MARKET_ALIASES.get(want_market, (want_market,))
+                and outcome in OUTCOME_ALIASES.get(want_outcome,
+                                                   (want_outcome,))):
+            return True
+    return False
+
+
+def load_closing_prices(run_dir, verdicts=None):
+    """Stream closing_prices.json, keeping only rows settlement reads.
+
+    The file holds every market of every fixture (119 MB on 19 Dec
+    2026); settlement reads pick-exact rows (CLV) and derivable-alias
+    rows only. Entries are decoded one event at a time from the
+    "prices" object; order within an event is preserved, so
+    match_closing_price first-match behaviour is unchanged.
+    """
+    path = os.path.join(run_dir, "closing_prices.json")
+    if not os.path.exists(path):
+        return {}
+    pick_keys = _pick_keys(verdicts)
+    verdict_eids = {str(v.get("eventId") or "") for v in verdicts or []}
+    dec = json.JSONDecoder()
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        buf = f.read(1 << 20)
+        idx = buf.find('"prices"')
+        if idx < 0:
+            return {}
+        brace = buf.find("{", idx)
+        if brace < 0:
+            return {}
+        buf, pos, eof = buf[brace + 1:], 0, False
+
+        def fill():
+            nonlocal buf, pos, eof
+            chunk = f.read(1 << 20)
+            if not chunk:
+                eof = True
+                return False
+            buf, pos = buf[pos:] + chunk, 0
+            return True
+
+        def decode():
+            nonlocal pos
+            while True:
+                try:
+                    value, end = dec.raw_decode(buf, pos)
+                    pos = end
+                    return value
+                except ValueError:
+                    if eof or not fill():
+                        raise
+
+        while True:
+            while pos < len(buf) and buf[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= len(buf):
+                if eof or not fill():
+                    break
+                continue
+            if buf[pos] == "}":
+                break
+            eid = decode()
+            while pos < len(buf) and buf[pos] in " \t\r\n:":
+                pos += 1
+            if pos >= len(buf) and not fill():
+                break
+            entries = decode()
+            if isinstance(entries, dict):
+                entries = [entries]
+            if isinstance(entries, list):
+                kept = [e for e in entries if isinstance(e, dict)
+                        and _closing_entry_wanted(
+                            e, str(eid), pick_keys, verdict_eids)]
+                if kept:
+                    out[str(eid)] = kept
+            if pos > (1 << 20):
+                buf, pos = buf[pos:], 0
+    return out
+
+
+def load_closing_rows(run_dir, date, verdicts=None):
+    """Stream closing_odds/<date>.jsonl, keeping pick-exact rows only.
+
+    202 MB on 19 Dec 2026; latest_closing is only ever queried for a
+    pick's exact (eventId, market_id, specifier, outcome).
+    """
+    path = os.path.join(run_dir, "closing_odds", f"{date}.jsonl")
+    if not os.path.exists(path):
+        return []
+    pick_keys = _pick_keys(verdicts)
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if (str(r.get("eventId") or ""),
+                    str(r.get("market_id") or ""),
+                    str(r.get("specifier") or ""),
+                    str(r.get("outcome") or "").strip()) in pick_keys:
+                rows.append(r)
+    return rows
 
 
 def load_verdicts(run_dir):
@@ -519,13 +695,13 @@ def build_settlement(run_dir, date):
     market with no grading rule — loud, per D-12 — instead of going
     silently ungradeable.
     """
-    events = load_events(run_dir)
+    verdicts = load_verdicts(run_dir)
+    events = load_events(run_dir, verdicts)
     if not events:
         return None
-    verdicts = load_verdicts(run_dir)
     results_by_id, disputed = load_results(run_dir)
-    closing_prices = clv_mod.load_closing_prices(run_dir)
-    closing_rows = scoring.load_closing_rows(run_dir, date)
+    closing_prices = load_closing_prices(run_dir, verdicts)
+    closing_rows = load_closing_rows(run_dir, date, verdicts)
     slips = load_slips(run_dir)
     events_by_id = {}
     for ev in events:

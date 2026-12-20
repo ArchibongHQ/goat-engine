@@ -325,6 +325,48 @@ class TestNightlySettlement(unittest.TestCase):
         merged = ns.merge_settlement(first, second)
         self.assertEqual(self._pick(self._fixture(merged, "sr:match:1"))["closing_odds"], 1.75)
 
+    # -- streaming loaders (19 Dec 2026 OOM: events 740 MB whole-loaded) --
+
+    def test_streaming_loaders_keep_only_needed_rows(self):
+        events, verdicts, _results = self._base_run()
+        # Give match 1 a full odds payload: only the picked market/outcome
+        # (opening odds) may survive the streamed load.
+        events[0]["odds"] = {"markets": [
+            {"id": "1", "outcomes": {"Home": 2.05, "Draw": 3.40}},
+            {"id": "99", "outcomes": {"Whatever": 9.99}},
+        ]}
+        self._write("events.json", events)
+        slim = ns.load_events(self.run, verdicts)
+        by_id = {e["eventId"]: e for e in slim}
+        self.assertEqual(by_id["sr:match:1"]["odds"]["markets"],
+                         [{"id": "1", "outcomes": {"Home": 2.05}}])
+        self.assertNotIn("odds", by_id["sr:match:4"])
+        # Closing prices: pick-exact and derivable-alias rows survive,
+        # unrelated market rows are dropped while streaming.
+        prices = ns.load_closing_prices(self.run, verdicts)
+        kept = {(e["market_id"], e["outcome"])
+                for e in prices["sr:match:1"]}
+        self.assertIn(("1", "Home"), kept)       # pick + derivable
+        self.assertIn(("21", "No"), kept)        # derivable btts_no
+        # Closing jsonl: only pick-exact rows survive.
+        os.makedirs(os.path.join(self.run, "closing_odds"))
+        with open(os.path.join(self.run, "closing_odds",
+                               DATE + ".jsonl"), "w") as f:
+            f.write(json.dumps({"eventId": "sr:match:1", "market_id": "1",
+                                "specifier": "", "outcome": "Home",
+                                "odds_closing": 1.70,
+                                "seen_at": BEFORE_KO}) + "\n")
+            f.write(json.dumps({"eventId": "sr:match:1", "market_id": "99",
+                                "specifier": "", "outcome": "Whatever",
+                                "odds_closing": 9.99,
+                                "seen_at": BEFORE_KO}) + "\n")
+        rows = ns.load_closing_rows(self.run, DATE, verdicts)
+        self.assertEqual([r["market_id"] for r in rows], ["1"])
+        # End to end: opening odds still land on the settled pick.
+        s = ns.build_settlement(self.run, DATE)
+        self.assertEqual(self._pick(self._fixture(s, "sr:match:1"))
+                         ["odds_open"], 2.05)
+
     # -- CLI: dry-run, write, exit codes --------------------------------
 
     def test_exit_2_with_no_events(self):
