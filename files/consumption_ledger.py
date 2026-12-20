@@ -56,6 +56,9 @@ DISPLAY_FILES = {
     "accel_dedup_stage.py", "acquire.py", "early_acquire_stats.py",
     "book_signals.py", "coverage_honesty.py", "history_lookup.py",
     "consumption_ledger.py", "promotion_bars.py", "rating_rules.py",
+    # Record only shadow derivations and shadow scorecard: traced
+    # here so a merge in either order stays classified, never pricing.
+    "sportybet_stats_shadow.py", "arbiter_core.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")
