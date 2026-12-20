@@ -23,6 +23,17 @@ with no usable outcomes):
 
 Register failure fails closed: build_manifest raises, because
 coverage that cannot be computed must never read as full coverage.
+
+Expressibility, reconciled from the frozen completeness branch:
+grid predicates below price the shadow families the register calls
+grid priced (exact goals, odd or even, winning margin, which team
+to score) plus core families from one score grid, so they cannot
+contradict each other. Settlement is a five number vector (win,
+half win, push, half loss, loss) summing to 1. Integer lines fill
+push. Quarter lines fill the half fields. Pricing here adds no
+live caller and promotes no shadow family. A family with no grid
+predicate returns None, which means market_unmodeled, never a
+guessed price.
 """
 
 import hashlib
@@ -36,8 +47,16 @@ except Exception:  # fail closed, never read as full coverage
 
 __all__ = [
     "DISPOSITIONS", "build_manifest", "validate_manifest",
-    "board_manifest", "manifest_summary",
+    "board_manifest", "manifest_summary", "price_grid_market",
+    "settlement_vector", "GRID_PREDICATE_FAMILIES",
 ]
+
+GRID_PREDICATE_FAMILIES = frozenset({
+    "1x2", "btts", "totals", "asian_totals", "exact_goals",
+    "odd_even", "winning_margin", "which_team_to_score",
+    "goal_bounds", "excluded_number_of_goals", "double_chance",
+    "draw_no_bet", "clean_sheet", "win_to_nil",
+})
 
 DISPOSITIONS = (
     "priced_selectable", "priced_shadow", "evaluated_not_selected",
@@ -214,6 +233,11 @@ def validate_manifest(manifest):
             problems.append(
                 "unmapped market %r disposition %s, must be "
                 "market_unmodeled" % (r.get("market"), disp))
+        if disp == "banned_direction" and not _banned(
+                r.get("market"), r.get("outcome"), r.get("family")):
+            problems.append(
+                "row %s/%s banned_direction but outcome is not "
+                "Under or GG-No" % (r.get("market"), r.get("outcome")))
         if disp == "priced_selectable" and r.get("stage") != "selectable":
             problems.append("row %s priced_selectable but stage %s"
                             % (r.get("market"), r.get("stage")))
@@ -267,3 +291,160 @@ def manifest_summary(manifest):
                       if r["disposition"] == "market_unmodeled"],
         "problems": validate_manifest(manifest),
     }
+
+
+def settlement_vector(p_win, p_push=0.0, p_half_win=0.0,
+                      p_half_loss=0.0):
+    """Five number settlement vector summing to 1, push aware."""
+    p_loss = 1.0 - p_win - p_push - p_half_win - p_half_loss
+    if p_loss < -1e-9:
+        raise ValueError("settlement probabilities sum above 1")
+    return {"p_win": p_win, "p_half_win": p_half_win,
+            "p_push": p_push, "p_half_loss": p_half_loss,
+            "p_loss": max(p_loss, 0.0)}
+
+
+def _grid_sum(grid, pred):
+    total = 0.0
+    for h, row in enumerate(grid):
+        for a, p in enumerate(row):
+            if pred(h, a):
+                total += p
+    return total
+
+
+def price_grid_market(grid, family, outcome, line=None):
+    """Price one outcome from one score grid by predicate.
+
+    Returns a settlement vector, or None when this family has no grid
+    predicate. None means market_unmodeled, never a guessed price.
+    No odds floor or ceiling enters here. Under outcomes price the
+    same way and are then recorded banned_direction by the manifest.
+    """
+    o = (outcome or "").strip().lower()
+    if family == "1x2":
+        pred = {"home": lambda h, a: h > a,
+                "draw": lambda h, a: h == a,
+                "away": lambda h, a: h < a}.get(o)
+        return settlement_vector(_grid_sum(grid, pred)) if pred else None
+    if family == "double_chance":
+        pred = {"home or draw": lambda h, a: h >= a,
+                "1x": lambda h, a: h >= a,
+                "draw or away": lambda h, a: h <= a,
+                "x2": lambda h, a: h <= a,
+                "home or away": lambda h, a: h != a,
+                "12": lambda h, a: h != a}.get(o)
+        return settlement_vector(_grid_sum(grid, pred)) if pred else None
+    if family == "draw_no_bet":
+        if o == "home":
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h > a),
+                p_push=_grid_sum(grid, lambda h, a: h == a))
+        if o == "away":
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h < a),
+                p_push=_grid_sum(grid, lambda h, a: h == a))
+        return None
+    if family == "btts":
+        if o in ("yes", "gg", "gg yes"):
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h > 0 and a > 0))
+        if o in ("no", "ng", "gg no"):
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h == 0 or a == 0))
+        return None
+    if family in ("totals", "asian_totals"):
+        if line is None:
+            return None
+        over = o.startswith("over")
+        if not over and not o.startswith("under"):
+            return None
+        frac = abs(line * 4 - round(line * 4)) < 1e-9 and \
+            (round(line * 4) % 2 == 1)
+        if frac:  # quarter line: half stakes on the two neighbours
+            lo, hi = line - 0.25, line + 0.25
+            v_lo = price_grid_market(grid, family, outcome, lo)
+            v_hi = price_grid_market(grid, family, outcome, hi)
+            out = {k: (v_lo[k] + v_hi[k]) / 2.0 for k in v_lo}
+            # The integer neighbour push is half a stake refunded
+            # beside a half win (Under) or half loss (Over), so it
+            # belongs in the half fields, not in push.
+            if out["p_push"]:
+                key = "p_half_loss" if over else "p_half_win"
+                out[key] += out["p_push"]
+                out["p_push"] = 0.0
+            return out
+        win = _grid_sum(grid, lambda h, a: (h + a > line) == over
+                        and h + a != line)
+        push = _grid_sum(grid, lambda h, a: h + a == line)
+        return settlement_vector(win, p_push=push)
+    if family in ("exact_goals", "goal_bounds"):
+        label = o.split()[0] if o.split() else ""
+        try:
+            if "-" in label:
+                lo_s, hi_s = label.split("-", 1)
+                lo, hi = int(lo_s), int(hi_s)
+                return settlement_vector(_grid_sum(
+                    grid, lambda h, a: lo <= h + a <= hi))
+            k = int(label.rstrip("+"))
+        except ValueError:
+            return None
+        if label.endswith("+"):
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h + a >= k))
+        return settlement_vector(
+            _grid_sum(grid, lambda h, a: h + a == k))
+    if family == "excluded_number_of_goals":
+        try:
+            k = int(o.split()[0].rstrip("+"))
+        except (ValueError, IndexError):
+            return None
+        return settlement_vector(
+            _grid_sum(grid, lambda h, a: h + a != k))
+    if family == "odd_even":
+        if o == "odd":
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: (h + a) % 2 == 1))
+        if o == "even":
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: (h + a) % 2 == 0))
+        return None
+    if family == "winning_margin":
+        try:
+            k = int(o.split()[-1].rstrip("+"))
+        except (ValueError, IndexError):
+            return None
+        at_least = o.rstrip().endswith("+")
+        if "home" in o:
+            return settlement_vector(_grid_sum(
+                grid,
+                lambda h, a: h - a >= k if at_least else h - a == k))
+        if "away" in o:
+            return settlement_vector(_grid_sum(
+                grid,
+                lambda h, a: a - h >= k if at_least else a - h == k))
+        if "draw" in o:
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h == a))
+        return None
+    if family == "which_team_to_score":
+        pred = {"home": lambda h, a: h > 0,
+                "away": lambda h, a: a > 0,
+                "both": lambda h, a: h > 0 and a > 0,
+                "none": lambda h, a: h == 0 and a == 0}.get(o)
+        return settlement_vector(_grid_sum(grid, pred)) if pred else None
+    if family == "clean_sheet":
+        if "home" in o:
+            return settlement_vector(_grid_sum(grid, lambda h, a: a == 0))
+        if "away" in o:
+            return settlement_vector(_grid_sum(grid, lambda h, a: h == 0))
+        return None
+    if family == "win_to_nil":
+        if "home" in o:
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: h > a and a == 0))
+        if "away" in o:
+            return settlement_vector(
+                _grid_sum(grid, lambda h, a: a > h and h == 0))
+        return None
+    return None

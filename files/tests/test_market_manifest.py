@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import one_engine as oe  # noqa: E402
 from market_manifest import (  # noqa: E402
-    board_manifest, build_manifest, manifest_summary,
+    GRID_PREDICATE_FAMILIES, board_manifest, build_manifest,
+    manifest_summary, price_grid_market, settlement_vector,
     validate_manifest)
 
 
@@ -148,6 +149,101 @@ class TestIsolatedAliasCollect(unittest.TestCase):
                              capture_output=True, text=True, timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("isolated-ok", out.stdout)
+
+
+class TestGridPredicatesReconciled(unittest.TestCase):
+    """Frozen completeness branch grid pricing, ported onto main.
+
+    Shadow families stay shadow. This prices from one score grid so
+    families cannot contradict each other. No live caller is added.
+    """
+
+    def setUp(self):
+        raw = [[0.30, 0.12, 0.04], [0.18, 0.10, 0.04],
+               [0.08, 0.05, 0.03], [0.03, 0.02, 0.01]]
+        total = sum(sum(r) for r in raw)
+        self.grid = [[p / total for p in r] for r in raw]
+
+    def test_shadow_families_expressible_and_reconcile(self):
+        for family, outcome in [
+                ("exact_goals", "2"), ("odd_even", "Odd"),
+                ("winning_margin", "Home by 1"),
+                ("which_team_to_score", "Both"),
+                ("1x2", "Home"), ("btts", "Yes"),
+                ("clean_sheet", "Home"), ("win_to_nil", "Home"),
+                ("double_chance", "1X"), ("draw_no_bet", "Home")]:
+            v = price_grid_market(self.grid, family, outcome)
+            self.assertIsNotNone(v, family)
+            self.assertAlmostEqual(sum(v.values()), 1.0, places=9)
+            self.assertIn(family, GRID_PREDICATE_FAMILIES)
+
+    def test_odd_even_complement(self):
+        odd = price_grid_market(self.grid, "odd_even", "Odd")["p_win"]
+        even = price_grid_market(self.grid, "odd_even", "Even")["p_win"]
+        self.assertAlmostEqual(odd + even, 1.0, places=9)
+
+    def test_push_aware_integer_and_quarter(self):
+        v = price_grid_market(self.grid, "totals", "Over 2", line=2)
+        self.assertGreater(v["p_push"], 0)
+        self.assertAlmostEqual(sum(v.values()), 1.0, places=9)
+        q = price_grid_market(self.grid, "totals", "Over 2.25",
+                              line=2.25)
+        self.assertAlmostEqual(sum(q.values()), 1.0, places=9)
+        self.assertGreater(q["p_half_win"] + q["p_half_loss"], 0)
+        dnb = price_grid_market(self.grid, "draw_no_bet", "Home")
+        self.assertGreater(dnb["p_push"], 0)
+
+    def test_goal_bounds_and_excluded_number(self):
+        bounds = price_grid_market(self.grid, "goal_bounds", "1-3")
+        exact = sum(price_grid_market(self.grid, "exact_goals", str(k))
+                    ["p_win"] for k in (1, 2, 3))
+        self.assertAlmostEqual(bounds["p_win"], exact, places=9)
+        plus = price_grid_market(self.grid, "goal_bounds", "4+")
+        self.assertAlmostEqual(bounds["p_win"] + plus["p_win"]
+                               + price_grid_market(
+                                   self.grid, "exact_goals", "0")
+                               ["p_win"], 1.0, places=9)
+        excluded = price_grid_market(
+            self.grid, "excluded_number_of_goals", "2")
+        self.assertAlmostEqual(
+            excluded["p_win"] + price_grid_market(
+                self.grid, "exact_goals", "2")["p_win"], 1.0, places=9)
+
+    def test_winning_margin_plus_is_at_least(self):
+        plus = price_grid_market(
+            self.grid, "winning_margin", "Home by 2+")
+        exact2 = price_grid_market(
+            self.grid, "winning_margin", "Home by 2")
+        exact3 = price_grid_market(
+            self.grid, "winning_margin", "Home by 3")
+        self.assertAlmostEqual(
+            plus["p_win"], exact2["p_win"] + exact3["p_win"],
+            places=9)
+
+    def test_unmodeled_family_returns_none(self):
+        self.assertIsNone(price_grid_market(
+            self.grid, "player_props", "Player A"))
+        self.assertNotIn("player_props", GRID_PREDICATE_FAMILIES)
+
+    def test_settlement_vector_rejects_over_one(self):
+        with self.assertRaises(ValueError):
+            settlement_vector(0.8, p_push=0.3)
+
+    def test_banned_direction_must_be_under_or_gg_no(self):
+        mf = build_manifest(_event([
+            _mkt("Over/Under", {"Over 2.5": 1.9, "Under 2.5": 1.9},
+                 specifier="total=2.5")]))
+        self.assertEqual(validate_manifest(mf), [])
+        bad = dict(mf, rows=[dict(r) for r in mf["rows"]])
+        for r in bad["rows"]:
+            if r["outcome"] == "Over 2.5":
+                r["disposition"] = "banned_direction"
+            if r["outcome"] == "Under 2.5":
+                r["disposition"] = "market_unmodeled"
+        bad["counts"] = dict(mf["counts"])
+        problems = validate_manifest(bad)
+        self.assertTrue(any("banned_direction" in p for p in problems),
+                        problems)
 
 
 if __name__ == "__main__":
