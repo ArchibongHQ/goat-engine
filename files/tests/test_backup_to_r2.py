@@ -369,10 +369,10 @@ def cf_ok(payload):
 
 
 class CfRetry(unittest.TestCase):
-    def run_cf(self, fake_run, td):
+    def run_cf(self, fake_run, td, label="mint"):
         with patched_paths(td), \
                 mock.patch.object(r2.subprocess, "run", fake_run):
-            return r2.cf("SECRET-CODE-TEXT", "mint")
+            return r2.cf("SECRET-CODE-TEXT", label)
 
     def test_timeout_once_then_success_shorter_timeout(self):
         calls = []
@@ -423,6 +423,59 @@ class CfRetry(unittest.TestCase):
             log_text = (Path(td) / "r2_backup.log").read_text()
         self.assertEqual(len(calls), 2)
         self.assertNotIn("deadbeef", log_text)
+
+    def test_list_timeout_then_connector_error_then_success(self):
+        # Live 20 Dec 2026: list timed out at 60s, the retry failed
+        # in 1s with a plain connector error, and the day was marked
+        # failed after its parts and manifest had uploaded. List is
+        # a read, so that error gets the third bounded try.
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            if len(calls) == 1:
+                raise _sp.TimeoutExpired(cmd, kw.get("timeout"))
+            if len(calls) == 2:
+                return _sp.CompletedProcess(
+                    [], 1, stdout="connector busy", stderr="")
+            return cf_ok([{"key": "goat-backup/runs/x.tar.xz"}])
+
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(
+                self.run_cf(fake, td, label="list"),
+                [{"key": "goat-backup/runs/x.tar.xz"}])
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn("SECRET-CODE-TEXT", log_text)
+
+    def test_list_connector_errors_exhausted_bounded(self):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(1)
+            return _sp.CompletedProcess(
+                [], 1, stdout="connector busy", stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(RuntimeError):
+                self.run_cf(fake, td, label="list")
+        self.assertEqual(len(calls), 3)
+
+    def test_list_requests_large_page(self):
+        # Default R2 list page is 20 objects; at 88 objects the
+        # cursor loop passed the 60s connector bound live on
+        # 20 Dec 2026. One 1000 page returned all 88 in ~10s.
+        seen = {}
+
+        def fake_cf(code, label):
+            seen["code"] = code
+            seen["label"] = label
+            return []
+
+        with mock.patch.object(r2, "cf", fake_cf):
+            self.assertEqual(r2.list_r2(), [])
+        self.assertEqual(seen["label"], "list")
+        self.assertIn("per_page:1000", seen["code"])
 
     def test_other_error_not_retried_and_redacted(self):
         calls = []
