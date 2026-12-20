@@ -221,6 +221,7 @@ export const SUPPORT_ROTA = Object.freeze(SUPPORT_ROUTES.map((r) => Object.freez
 export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/auth/me', minRole: 'viewer' },
   { method: 'POST', path: '/api/auth/step-up', minRole: 'operator' },
+  { method: 'POST', path: '/api/auth/logout-all', minRole: 'viewer' },
   { method: 'GET', path: '/api/overview', minRole: 'viewer' },
   { method: 'GET', path: '/api/users', minRole: 'viewer' },
   { method: 'GET', path: '/api/entitlements', minRole: 'viewer' },
@@ -1346,6 +1347,47 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           auditAuth('auth.logout', session.account, session.account.username, 'Signed out');
         }
         return json(res, 200, { ok: true });
+      }
+      if (path === '/api/auth/logout-all' && req.method === 'POST') {
+        // Signing out ends only the current session, so a token
+        // left on another screen stayed usable with no way to
+        // revoke it. Signing out everywhere ends every live
+        // session for this account, including the current one,
+        // and nobody else is signed out. The password must be
+        // confirmed again, judged under the same lockout as
+        // step-up, so a borrowed session alone cannot lock the
+        // account holder out of every screen.
+        const session = gate(req, res); if (!session) return;
+        const retryMinutes = lockoutRetryMinutes(stepUpFailures, session.account.id);
+        if (retryMinutes > 0) {
+          return fail(res, 429, 'step_up_locked', {
+            retryAfterMinutes: retryMinutes,
+            hint: `Too many failed confirmations for this account. Wait ${retryMinutes} minute${retryMinutes === 1 ? '' : 's'} and retry.`,
+          });
+        }
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const retryMinutesAfterBody = lockoutRetryMinutes(stepUpFailures, session.account.id);
+        if (retryMinutesAfterBody > 0) {
+          return fail(res, 429, 'step_up_locked', {
+            retryAfterMinutes: retryMinutesAfterBody,
+            hint: `Too many failed confirmations for this account. Wait ${retryMinutesAfterBody} minute${retryMinutesAfterBody === 1 ? '' : 's'} and retry.`,
+          });
+        }
+        if (!sameSecret(body.password)) {
+          recordLockoutFailure(stepUpFailures, session.account.id);
+          return fail(res, 401, 'step_up_failed');
+        }
+        clearLockoutFailures(stepUpFailures, session.account.id);
+        const at = now().getTime();
+        let sessionsEnded = 0;
+        for (const [oldToken, oldSession] of sessions) {
+          if (oldSession.account.id !== session.account.id) continue;
+          sessions.delete(oldToken);
+          if (!sessionDead(oldSession, at)) sessionsEnded += 1;
+        }
+        auditAuth('auth.logout_all', session.account, session.account.username,
+          'Signed out everywhere', { sessionsEnded });
+        return json(res, 200, { ok: true, sessionsEnded });
       }
       if (path === '/api/auth/me' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
