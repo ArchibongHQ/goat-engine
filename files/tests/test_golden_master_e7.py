@@ -260,8 +260,15 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         """(c) The live gate reproduces the frozen outputs byte-for-byte,
         verify run twice (C1 12.3). Slow (~2.5 min): the gate parses the
         176 MB events packet three times."""
+        # Test-change-reason: the frozen corpus is the flag-OFF
+        # canonical board (run_tests.py strips rollout flags); with
+        # GOAT_PHASE* exported the validator adds 5 FAILs and the
+        # master fails on ambient state, not behaviour. Run the gate
+        # subprocess hermetically, as the as-of scenario already does.
+        # No promote: the corpus and hashes stay untouched.
         r = run([sys.executable, GOLDEN, "check",
-                 "--live-files", LIVE_FILES])
+                 "--live-files", LIVE_FILES],
+                env=_clean_subprocess_env())
         self.assertEqual(r.returncode, 0,
                          "golden master check failed:\n%s\n%s"
                          % (r.stdout, r.stderr))
@@ -299,7 +306,8 @@ class TestGoldenMasterCorpus(unittest.TestCase):
             # file; what this test proves is that the GATE-output
             # comparison also fails, with a named diff.
             r = run([sys.executable, GOLDEN, "check", "--corpus", corpus,
-                     "--live-files", LIVE_FILES, "--skip-manifest"])
+                     "--live-files", LIVE_FILES, "--skip-manifest"],
+                    env=_clean_subprocess_env())
             self.assertNotEqual(r.returncode, 0,
                                 "master PASSED on a mutated board — it is not "
                                 "a behaviour-lock:\n%s" % r.stdout)
@@ -332,7 +340,8 @@ class TestGoldenMasterCorpus(unittest.TestCase):
                   for rel in ("outputs_frozen/validate_v6_corrected.stdout.txt",
                               "outputs_frozen/verify_v6_corrected.json")}
         r = run([sys.executable, GOLDEN, "promote",
-                 "--live-files", LIVE_FILES])
+                 "--live-files", LIVE_FILES],
+                env=_clean_subprocess_env())
         self.assertEqual(r.returncode, 2)
         self.assertIn("--reason", r.stdout)
         after = {rel: sha256_file(os.path.join(CORPUS, rel)) for rel in before}

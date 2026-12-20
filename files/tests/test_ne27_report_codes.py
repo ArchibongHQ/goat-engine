@@ -101,11 +101,39 @@ def board_verdicts():
     """Six identical eligible goals legs: enough for the goals slips, none
     for the match-result / halves / corners / overnight pools (the
     Overnight pool is empty — no early verdicts — which is the (d) case).
-    Each also carries the NE25 totals best line so the 3-odds slip builds."""
-    return [with_totals_line(make_verdict(i, odds=1.50, raw_prob=70.0,
+    Each also carries the NE25 totals best line so the 3-odds slip builds.
+
+    Test-change-reason: the DS19 slip contract and release gate judge
+    every leg on coherent numbers and a fresh audit stamp on the exact
+    final leg. The shared make_verdict defaults (confidence 92 against
+    odds 1.50, value_edge 5.0, no audited_* stamp) are quarantined as
+    implausible/stale, so every slip shipped empty and main() withheld
+    the board. Restamp each leg coherently (confidence = raw_prob =
+    70, edge and EV derived from the odds, audit stamped on market +
+    specifier + outcome + odds) instead of weakening either gate."""
+    verdicts = []
+    for i in range(1, 7):
+        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=70.0,
                                           combined=60.0, edge=5.0,
                                           kickoff="20:45"))
-            for i in range(1, 7)]
+        conf, odds = 70.0, v["odds"]
+        v.update(confidence=conf, c_hat=conf, raw_prob=conf,
+                 value_edge=round(conf - 100.0 / odds, 2),
+                 ev_value=round(conf * odds - 100.0, 2),
+                 implied_prob=conf - 8.0, odds_age_hours=1.0,
+                 lb_chance=round((v["lb_ev"] + 1.0) / odds, 4),
+                 lb_basis="push_included", p_push=0.0,
+                 data_tier="Standard", market_family="totals",
+                 market_id="18")
+        v["score_breakdown"].update(edge=v["value_edge"],
+                                    confidence=conf)
+        v["goal_verifier"]["evidence_audit"].update(
+            audited_market=v["market"],
+            audited_specifier=v["specifier"],
+            audited_outcome=v["outcome"], audited_odds=odds,
+            recomputed_prob=conf)
+        verdicts.append(v)
+    return verdicts
 
 
 def events_for(verdicts):
@@ -178,7 +206,7 @@ class SlipTableCodeCellCase(unittest.TestCase):
 
     def test_legged_slip_without_code_uses_accurate_wording(self):
         html_out = br.slip_table(self.slips, REGEN_CODES)
-        # Steady 2 has legs but no code in REGEN_CODES.
+        # Double Pick (steady_2) has legs but no code in REGEN_CODES.
         self.assertIn("Code not yet booked", html_out)
         self.assertNotIn(STALE_WORDING, html_out)
 

@@ -8,19 +8,17 @@ Seeds a scratch run dir from the integration proof run (morning board:
 slips_config.json / slip_builder.py (the B6 layout), then drives the
 merged regenerate_board.py in dry-run with acquire / enrich / analyse /
 story / consensus faked (story + consensus are pre-seeded, as NE14's
-tests do) and slips / verify / report / book / checklist executed for
-real. Confirms: the driver imports from the run-folder layout, the
-verify step runs engine_selfcheck.py with --promote, the promoted
-verdicts.json carries goal_verifier blocks, the report renders GV
-blocks, and the checklist step records verifier_exit / verifier_result.
+tests do) and slips / verify / report executed for real. Confirms:
+the driver imports from the run-folder layout, the verify step runs
+engine_selfcheck.py with --promote, and the promoted verdicts.json
+carries goal_verifier blocks.
 
-The checklist step is EXPECTED to fail on this board: the 2 Dec board
-carries pre-existing blocking FAILs (R11 phantoms in slip-validate,
-st-story-rules V-L1 line steps — see PIPELINE_WIRING.md §5), so the
-driver aborts as undelivered with SystemExit(2) at the checklist step,
-after every prior step completed. The test asserts the abort happens
-AT the checklist step and then asserts the artifacts the completed
-steps produced.
+Test-change-reason: the DS19 release gate (19 Dec 2026) withholds
+this frozen 2 Dec board at the report step (audit_completeness), so
+the driver now aborts as undelivered with SystemExit(2) AT report,
+before book and checklist. That is the fail-closed behaviour under
+test, not a bypass: the test asserts the abort point, the withheld
+artefact, and the artifacts the completed steps produced.
 
 The verify step runs the real Goal Verifier over the 178 still-to-play
 fixtures (6 kicked off before the 08:47 regen time), so this test takes
@@ -55,6 +53,23 @@ import regenerate_board as rb  # noqa: E402
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
 REAL_STEPS = ("slips", "verify", "report", "book", "checklist")
+
+# Test-change-reason: this frozen-board replay pins flag-OFF numbers
+# (the canonical suite configuration; run_tests.py strips rollout
+# flags and flag-ON behaviour is covered by tests that pin their flag
+# internally). Ambient GOAT_PHASE* exports changed the verify step
+# and aborted the replay early, so both tests run hermetically.
+ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
+                 "GOAT_PHASE3_EDGE_GATE",
+                 "GOAT_PHASE4_PRICE_BLIND_RANKING",
+                 "GOAT_PHASE5_VERIFIER_FOLDIN",
+                 "GOAT_D42_NON_SENIOR_EXCLUSION", "GOAT_PHASE7_OBJECTIVE",
+                 "GOAT_BATCHC_CORNERS_NB")
+
+
+def _flags_off_env():
+    return {k: v for k, v in os.environ.items()
+            if k not in ROLLOUT_FLAGS}
 
 
 class TestRegenEndToEnd(unittest.TestCase):
@@ -109,8 +124,15 @@ class TestRegenEndToEnd(unittest.TestCase):
         # itself; stage it too or the staged build_report.py dies on
         # ModuleNotFoundError at the slips step and the driver never
         # reaches story/consensus/verify.
+        # Test-change-reason: DS19 made three imports mandatory and
+        # fail-loud (one_engine in slip_builder, board_presentation
+        # and release_gates in build_report, the last reading
+        # gate_config.json beside itself); stage all four or the
+        # staged layout dies on ModuleNotFoundError at the slips step.
         for name in ("build_report.py", "slips_config.json",
                      "slip_builder.py", "market_register.py",
+                     "one_engine.py", "board_presentation.py",
+                     "release_gates.py", "gate_config.json",
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
@@ -136,14 +158,16 @@ class TestRegenEndToEnd(unittest.TestCase):
         old_live_files = rb.LIVE_FILES
         rb.LIVE_FILES = STAGE  # staged modules for verify/checklist
         try:
-            with mock.patch.object(rb, "run_step",
-                                   side_effect=fake_run_step):
+            with mock.patch.dict(os.environ, _flags_off_env(),
+                                 clear=True), \
+                    mock.patch.object(rb, "run_step",
+                                      side_effect=fake_run_step):
                 with self.assertRaises(SystemExit) as caught:
                     rb.main(argv)
         finally:
             rb.LIVE_FILES = old_live_files
-        # The abort is at the checklist step (pre-existing board FAILs),
-        # after every prior step completed.
+        # The abort is at the report step: the release gate withholds
+        # the frozen board, so book and checklist never run.
         self.assertEqual(caught.exception.code, 2)
         self.assertEqual(
             [n for n, _ in calls],
@@ -153,8 +177,7 @@ class TestRegenEndToEnd(unittest.TestCase):
              "verify (engine self-check)",
              "board gate (post-self-check swaps)",
              "slips (rebuild slips.json from the new builder)",
-             "report", "book",
-             "checklist (final gate)"])
+             "report"])
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
                       if name.startswith("verify")][0]
@@ -254,14 +277,20 @@ class TestRegenEndToEnd(unittest.TestCase):
         for key in ("strongest_5", "top_3", "best_value_5",
                     "top_10_singles"):
             self.assertIn(key, promoted)
-        # The report renders a GV block per fixture from the promoted
-        # verdicts (no fallback label: the pool lists resolved).
-        with open(os.path.join(run_dir, "report.html"),
+        # The report step withheld the board instead of rendering it:
+        # withheld artefact present, gate record names the failed
+        # check, and no report.html was produced from this board.
+        self.assertTrue(os.path.isfile(
+            os.path.join(run_dir, "withheld_release_gate.txt")))
+        with open(os.path.join(run_dir, "release_gate.json"),
                   encoding="utf-8") as fh:
-            html = fh.read()
-        self.assertEqual(html.count("class='verifier'"), 178)
-        self.assertEqual(html.count("Fallback ranking"), 0)
-        # The report step rebuilt slips.json from the promoted board.
+            gate = json.load(fh)
+        self.assertFalse(gate["passed"])
+        self.assertFalse(gate["checks"]["audit_completeness"]["passed"])
+        self.assertFalse(os.path.exists(
+            os.path.join(run_dir, "report.html")))
+        # slips.json is the post-board-gate rebuild from the promoted
+        # board (the withheld report step leaves it untouched).
         # C2/C5 (4 Dec 2026): '3 odds' sources from the Tier 1
         # calibrated pool — fixtures rated by tier1_ratings, gated by
         # the §2.1/§2.2 support test, booked as FT Over 1.5 from
@@ -322,26 +351,27 @@ class TestRegenEndToEnd(unittest.TestCase):
         # (3 @3.05, 100 @104, 1000 @1105, 20,000 @20297 on this board);
         # xG and Overnight ship empty with written reasons. Top 5 is
         # Phase-4-only and absent with flags unset.
-        # Test-change-reason: strategy slips board landed 17 Dec
-        # 2026 with 16 display names; audit 18 Dec 2026 adds EV+ Six,
-        # Verified Three and Plus-Line Away Five, plus restored
-        # three_odds and PR #719 three_odds_enhanced, for 21 total.
+        # Test-change-reason: the 27 approved slips (19 Dec 2026,
+        # cc01b711) replace the 21-name board: steady_2 displays as
+        # Double Pick and Single Pick, the three slip-score slips,
+        # Non-Under Three and Singles Basket join. Pin all 27
+        # display names exactly.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["3 odds", "3.0 Odds Enhanced", "Banker Treble", "Bold 10", "Bold 20",
-                    "Clean Sheet",
-                    "Corners 10", "EV+ Six", "Goal Rush", "Halves 10",
-                    "Long 100+", "Long 50", "Lottery ticket", "NONSENIOR",
-                    "Overnight", "Plus-Line Away Five", "Steady 2",
-                    "Steady 5", "Value Picks", "Verified Three",
-                    "xG 10"]))
-        # The checklist step ran and recorded the verifier outcome
-        # (even though it then failed the run on pre-existing FAILs).
-        with open(os.path.join(run_dir, "checklist.json"),
-                  encoding="utf-8") as fh:
-            checklist = json.load(fh)
-        self.assertEqual(checklist.get("verifier_exit"), 0)
-        self.assertEqual(checklist.get("verifier_result"), "PASS_LABELLED")
+            sorted(["3 odds", "3.0 Odds Enhanced", "Banker Treble",
+                    "Bold 10", "Bold 20", "Clean Sheet", "Corners 10",
+                    "Double Pick", "EV+ Six", "Goal Rush", "Halves 10",
+                    "Long 100+", "Long 50", "Lottery ticket",
+                    "NONSENIOR", "Non-Under Three", "Overnight",
+                    "Plus-Line Away Five",
+                    "Short 5 by Slip Score (provisional)",
+                    "Single Pick", "Singles Basket (separate codes)",
+                    "Steady 5", "Top 3 by Slip Score (provisional)",
+                    "Top 8 by Slip Score (provisional, step-up only)",
+                    "Value Picks", "Verified Three", "xG 10"]))
+        # Book and checklist never ran on a withheld board.
+        self.assertFalse(os.path.exists(
+            os.path.join(run_dir, "checklist.json")))
 
 
 class TestStrongestFiveFallbackLabel(unittest.TestCase):
@@ -374,8 +404,13 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      "goat_verifier_market_model.py"):
             shutil.copy(os.path.join(STAGE, "engine", name),
                         os.path.join(_engine_dir, name))
+        # Test-change-reason: same DS19 mandatory-import staging as
+        # the e2e test above (one_engine, board_presentation,
+        # release_gates + gate_config.json).
         for name in ("build_report.py", "slip_builder.py",
                      "market_register.py", "tomorrow_close.py",
+                     "one_engine.py", "board_presentation.py",
+                     "release_gates.py", "gate_config.json",
                      "booking_links.py", "p2_joint_xg.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
@@ -399,11 +434,39 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
             json.dump(data, fh)
         proc = subprocess.run(
             [sys.executable, "build_report.py"], cwd=run_dir,
-            capture_output=True, text=True, timeout=300)
-        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
-        with open(os.path.join(run_dir, "report.html"),
-                  encoding="utf-8") as fh:
-            html = fh.read()
+            capture_output=True, text=True, timeout=300,
+            env=_flags_off_env())
+        # Test-change-reason: the DS19 release gate (19 Dec 2026)
+        # withholds this frozen 2 Dec board on the full render path
+        # (kickoffs past, odds stale, audits not stamped on the exact
+        # final legs), so main() must fail closed with the withheld
+        # artefact, never render. The m5 label proof therefore runs
+        # the dashboard renderer itself in the staged layout, with
+        # the same stripped config and pool keys: no crash, headline
+        # pool label, no fallback ranking label.
+        self.assertNotEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertIn("release gate failed, board withheld",
+                      proc.stderr)
+        self.assertTrue(os.path.isfile(
+            os.path.join(run_dir, "withheld_release_gate.txt")))
+        # The frozen board has no headline-pool picks (no positive
+        # gate proof), so the label proof feeds the staged renderer
+        # five coherent slip-eligible selections instead.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "build_report_m5", os.path.join(run_dir, "build_report.py"))
+        br = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(br)
+        picks = [{
+            "eventId": "sr:match:9100000%d" % i,
+            "home": "Home %d" % i, "away": "Away %d" % i,
+            "verdict": "SELECTION", "slip_eligible": True,
+            "market": "Over/Under", "outcome": "Over 1.5",
+            "odds": 1.50, "confidence": 70.0, "combined_score": 60.0,
+            "value_edge": 3.33, "lb_ev": 0.05,
+            "kickoff_wat": "2027-12-02 20:45:00+01:00",
+        } for i in range(1, 6)]
+        html = br.dashboard_honesty_html(picks)
         self.assertEqual(html.count("Fallback ranking"), 0)
         self.assertEqual(
             html.count("Strongest 5</b> (headline pool"), 1)

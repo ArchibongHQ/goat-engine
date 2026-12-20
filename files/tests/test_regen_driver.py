@@ -107,8 +107,12 @@ class TestRegenDriverWiring(unittest.TestCase):
             # slip_builder imports market_register (GG-No ban) beside
             # itself; the fake live dir must stage it too or the
             # run-folder import dies on ModuleNotFoundError.
-            shutil.copy(os.path.join(STAGE, "market_register.py"),
-                        os.path.join(live, "market_register.py"))
+            # Test-change-reason: slip_builder also imports one_engine
+            # unconditionally (Slice A published-score ranking, fail
+            # loud by design), so the fake live dir stages it too.
+            for mod in ("market_register.py", "one_engine.py"):
+                shutil.copy(os.path.join(STAGE, mod),
+                            os.path.join(live, mod))
             # NE25: slip_builder imports goal_verifier_story, which
             # imports goat_verifier_rederive -> goat_verifier_market_model
             # (stdlib only beyond that) — the fake live dir needs the
