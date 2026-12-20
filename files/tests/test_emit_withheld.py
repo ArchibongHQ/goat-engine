@@ -152,6 +152,10 @@ class TestEmitWithheld(unittest.TestCase):
         _stamp_run_date(os.path.join(
             d, "early_preflight_2026-12-18.log"))
         self.assertEqual(self._main(d), 0)
+        # 20 Dec 2026: resolve is proof-gated. The corrected board
+        # carries a passing fingerprinted checklist before resolve.
+        with open(os.path.join(d, "checklist.json"), "w") as f:
+            json.dump(_checklist([_item("an-dnb", "PASS")]), f)
         self.assertEqual(self._main(d, "--resolve",
              "--superseded-by", "corrected board 06:40"), 0)
         ev = json.load(open(os.path.join(d, "withheld_2026-12-02.json")))

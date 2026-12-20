@@ -194,6 +194,11 @@ def gate_failure_items(items, checklist=None):
     board withholds even when slip-validate was recorded WARN.
     """
     bad = []
+    if not items:
+        bad.append({"id": "checklist-empty", "blocking": True,
+                    "status": "FAIL", "title": "Checklist complete",
+                    "evidence": "checklist has no items; an empty or "
+                                "truncated checklist never passes"})
     for raw in items or []:
         it = _normalised(raw)
         if not it["blocking"]:
@@ -238,6 +243,9 @@ def fingerprint_failures(run_dir, checklist):
     fp = checklist.get("board_fingerprint") \
         if isinstance(checklist, dict) else None
     stale = []
+    if checklist is not None and not (isinstance(fp, dict) and fp):
+        stale.append("board fingerprint missing; checklist is not "
+                     "bound to the files being delivered")
     if isinstance(fp, dict) and fp:
         for key in ("verdicts", "slips"):
             entry = fp.get(key)

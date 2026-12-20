@@ -1023,7 +1023,31 @@ def main(argv):
     if getattr(args, "command", None) in ("send-text", "send-document"):
         artifact = str(getattr(args, "artifact", "") or "")
         fname = os.path.basename(getattr(args, "file", "") or "")
-        if "withheld" not in artifact and "withheld" not in fname:
+        # 20 Dec 2026 P0: exemption is exact, never name-based. Only
+        # the emitted withheld page or the all-fixtures withheld
+        # notice, code-free at the send boundary, may skip the gate.
+        _exact_withheld = (
+            (fname == "withheld.html"
+             and artifact in ("withheld.html", "withheld"))
+            or (artifact == "all_fixtures_withheld"
+                and fname.startswith("all_fixtures_withheld")
+                and fname.endswith(".txt")))
+        if _exact_withheld:
+            if _withheld_page is None:
+                print("send_telegram: WITHHELD -- withheld_page "
+                      "module absent; delivery refused",
+                      file=sys.stderr)
+                return 3
+            try:
+                with open(args.file, encoding="utf-8",
+                          errors="ignore") as fh:
+                    _withheld_page.assert_code_free(fh.read())
+            except Exception as exc:  # noqa: BLE001 - fail closed
+                print("send_telegram: WITHHELD -- withheld artifact "
+                      "not code-free at send boundary: %s" % exc,
+                      file=sys.stderr)
+                return 3
+        if not _exact_withheld:
             run_dir = getattr(args, "run_dir", None) or os.path.dirname(
                 os.path.abspath(args.file))
             checklist = os.path.join(run_dir, "checklist.json")

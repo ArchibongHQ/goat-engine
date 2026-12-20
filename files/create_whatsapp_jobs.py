@@ -838,12 +838,11 @@ def create(args):
     # A withheld-fixtures notice is the honest delivery when the
     # board is withheld; it must not be blocked by the very
     # checklist failure it discloses.
-    _withheld_notice = getattr(args, "fixtures_withheld", None) \
-        is not None or os.path.exists(os.path.join(
-            run_dir, f"all_fixtures_withheld_{date_str}.txt"))
+    # 20 Dec 2026 P0: a fixtures-withheld notice never clears the
+    # board gate. Board, main package and Feeling Lucky jobs need a
+    # passing checklist decision; the fixtures notice variant is
+    # created only when the board itself may ship.
     decision, error = checklist_delivery_decision(run_dir)
-    if _withheld_notice:
-        decision, error = None, None
     if error or (decision and decision["withhold"]):
         why = error or ("hard checklist failure(s): " + ", ".join(
             f"{i.get('id')} {i.get('status')}"

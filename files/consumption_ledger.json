@@ -614,7 +614,6 @@
   "build_report.py"
  ],
  "elo": [
-  "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
@@ -625,6 +624,7 @@
   "build_report.py"
  ],
  "enrichment": [
+  "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
@@ -925,6 +925,7 @@
  "lastxextended_teams_with_data": [],
  "league": [
   "board_gate.py",
+  "board_presentation.py",
   "build_batch5.py",
   "build_early_analysis.py",
   "build_fixtures_file.py",
