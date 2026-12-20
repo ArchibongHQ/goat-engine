@@ -1663,7 +1663,7 @@ def slip_target(category, slip, cfg):
             category in HALVES_EXEMPT_CATEGORIES, rank_mode)
 
 
-def _tier1_backfill_pool(verdicts):
+def _tier1_backfill_pool(verdicts, category="three_odds", cfg=None):
     """Tier 1 backfill candidates: exact FT Over 1.5 legs from each
     senior main-run fixture's evaluated totals best line.
 
@@ -1716,6 +1716,14 @@ def _tier1_backfill_pool(verdicts):
                        "specifier": line["specifier"],
                        "selection_desc": line["outcome"]},
         })
+        if _slip_builder_mod is not None:
+            # Rollover guard: a gate-failed, thin or audit-blocked
+            # fixture is padded filler on three_odds/Enhanced,
+            # never a backfill leg.
+            ok, _reasons = _slip_builder_mod.slip_admission(
+                leg, cfg, category, verdict=v)
+            if not ok:
+                continue
         if _parity_mod is not None:
             _parity_mod.stamp_parity(leg, v)
         pool.append(leg)
@@ -1747,7 +1755,7 @@ def backfill_pool_for_category(category, verdicts, cfg,
             # Goal Rush is the Tier 1 duplicate (Over 1.5 only);
             # drawing it from the generic eligible pool backfilled a
             # Handicap leg into it on 14 Dec 2026.
-            pool = _tier1_backfill_pool(verdicts)
+            pool = _tier1_backfill_pool(verdicts, category, cfg)
         elif sb._family_sources(cat):
             pool, _counts = sb._family_candidates(
                 cat, eligible, verdicts, cfg)

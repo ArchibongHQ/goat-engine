@@ -1060,6 +1060,29 @@ _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
 # Overnight record is already booked and is fenced by label only
 # in the final fence (it cannot be unbooked).
 LOTTERY_CATEGORY = "lottery_ticket"
+# Peter, 20 Dec 2026: the 3 odds rollover slip and its Enhanced
+# paired trial accept no thin leg and no padded filler. Only
+# slip-eligible Tier 1 Over 1.5 legs, max 5, may ship, and only
+# inside the [3.00, 4.00) band. Below the band the slip publishes
+# empty with the reason and mints no code, never a renamed short
+# slip and never a filler leg added to reach 3.00.
+ROLLOVER_GUARD_CATEGORIES = frozenset(
+    {"three_odds", "three_odds_enhanced"})
+
+
+def rollover_guard_build(name, cfg=None):
+    """Build config when `name` carries the rollover guard, else
+    None. The config flag and the category name must agree, so a
+    renamed or copied category cannot silently lose the guard."""
+    if name not in ROLLOVER_GUARD_CATEGORIES:
+        return None
+    for cat in (cfg or {}).get("categories") or []:
+        if isinstance(cat, dict) and cat.get("name") == name:
+            build = cat.get("build") or {}
+            return build if build.get("rollover_guard") else None
+    # No config supplied: the named categories are guarded by
+    # definition at the shipped band.
+    return {"target": 3.0, "ceiling": 4.0, "cap": 5}
 STORY_WEAK_DATA_TIER = 50.0
 STORY_WEAK_EXTRA_PENALTY_PTS = 25.0
 
@@ -1291,6 +1314,39 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
                 info["empty_reason"] = (
                     "slip blocking fence removed every leg; ships "
                     "empty, no code")
+        guard = rollover_guard_build(name, cfg)
+        if guard is not None and kept:
+            target = float(guard.get("target") or 3.0)
+            ceiling = float(guard.get("ceiling") or 4.0)
+            cap = int(guard.get("cap") or 5)
+            total = combined_odds(kept)
+            bad = [l for l in kept
+                   if l.get("thin_data")
+                   or l.get("market") != "Over/Under"
+                   or l.get("outcome") != "Over 1.5"]
+            if bad or not (3 <= len(kept) <= cap) \
+                    or total is None or not (target <= total < ceiling):
+                why = ("thin or non-Tier-1 filler leg present"
+                       if bad else
+                       "combined odds %s below the %.2f band floor"
+                       % (("%.2f" % total) if total else "unavailable",
+                          target)
+                       if total is not None and total < target else
+                       "leg count or band ceiling outside the "
+                       "rollover definition")
+                dropped[name] = dropped.get(name, 0) + len(kept)
+                info["legs"] = []
+                info["combined_odds"] = None
+                info["empty_reason"] = (
+                    "rollover guard: %s; no slip, no code, never "
+                    "padded" % why)
+                info.setdefault("notes", []).append(
+                    "rollover guard: %s; clean Tier 1 legs cannot "
+                    "reach the [%.2f, %.2f) band, so the slip "
+                    "publishes empty and mints no code, never "
+                    "padded with a thin or filler leg"
+                    % (why, target, ceiling))
+                kept = []
         spec_legs = [l for l in kept if l.get("speculative")]
         info["speculative"] = bool(spec_legs)
         if spec_legs and not any("speculative:" in n for n in
@@ -4265,6 +4321,14 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
             reasons["gate_false_slip_ineligible"] = reasons.get(
                 "gate_false_slip_ineligible", 0) + 1
             continue
+        if build.get("rollover_guard") and (
+                audit_verdict(v) == "NOT_SUPPORTED"
+                or speculative_labels(v)):
+            # Rollover guard: an audit-blocked or story-weak leg
+            # never enters the pool to pad the slip to 3.00.
+            reasons["audit_blocked"] = reasons.get(
+                "audit_blocked", 0) + 1
+            continue
         nv, was_list = _tier1_normalize_verdict(v)
         verdict_by_id[eid] = nv
         ev = inventory.get(eid)
@@ -4493,11 +4557,24 @@ def _tier1_accumulate(ranked, build):
     failed = []
     if len(legs) < 3:
         failed.append("legs %d < 3" % len(legs))
-    # Band rule (Peter 11 Dec): aim into [target, ceiling); if the
-    # band is unreachable ship closest below the floor with the
-    # reason (renamed to achieved odds) instead of emptying the
-    # slip. The hard book minimum stays the legacy 2.00.
-    if prod < min(product_floor, 2.00):
+    if build.get("rollover_guard"):
+        # Rollover guard (Peter, 20 Dec 2026): below the band
+        # floor there is no slip and no code. A renamed short
+        # slip is padding by another name on a rollover product.
+        if prod < target:
+            failed.append(
+                "rollover guard: product %.2f below the %.2f band "
+                "floor; no slip, no code, never padded"
+                % (prod, target))
+        if ceiling is not None and prod >= ceiling:
+            failed.append(
+                "rollover guard: product %.2f at or above the "
+                "%.2f band ceiling; no slip, no code"
+                % (prod, ceiling))
+    elif prod < min(product_floor, 2.00):
+        # Band rule (Peter 11 Dec) for non-rollover Tier 1 slips:
+        # aim into [target, ceiling); closest below the floor
+        # ships renamed. The hard minimum stays the legacy 2.00.
         failed.append("product %.2f < %.2f" % (prod, min(product_floor, 2.00)))
     elif prod < product_floor:
         acc_notes.append(
@@ -4815,8 +4892,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     if cat["name"] == "three_odds_enhanced" and ranked:
         # Peter 18 Dec 2026: 3.0 Odds Enhanced ships daily beside
         # live three_odds, booked with code. Same pool and gates,
-        # enhanced A-D ranking and accumulation. Ships short
-        # honestly named when band unreachable, never padded.
+        # enhanced A-D ranking and accumulation. Rollover guard:
+        # below the band no slip and no code, never padded.
         import three_odds_shadow as _tos_e
         _eranked = _tos_e.rank_shadow(_tos_e.enrich_pool(
             ranked, _events_by_id(events),
@@ -4833,8 +4910,12 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             _failed.append("legs %d below 3" % len(_legs_e))
         if (_eacc["joint"] or 0) < build.get("joint_floor", 0.25):
             _failed.append("joint below floor")
-        if (_eacc["product"] or 0) < build.get("product_floor", 1.5):
-            _failed.append("product below floor")
+        if (_eacc["product"] or 0) < build.get("product_floor", 3.0):
+            _failed.append(
+                "rollover guard: product %.2f below the %.2f band "
+                "floor; no slip, no code, never padded"
+                % (_eacc["product"] or 0,
+                   build.get("product_floor", 3.0)))
         acc = {"legs": _legs_e, "product": _eacc["product"],
                "joint": _eacc["joint"], "joint_c_hat": _joint_ch,
                "market_joint": _mjoint,
@@ -5909,6 +5990,14 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if build.get("exclude_thin_data") and \
                         cand.get("thin_data"):
                     continue
+                if rollover_guard_build(name, cfg) is not None and (
+                        cand.get("market") != "Over/Under"
+                        or cand.get("outcome") != "Over 1.5"
+                        or cand.get("thin_data")):
+                    # Rollover refill takes Tier 1 Over 1.5 legs
+                    # only; a selected leg of another market is
+                    # padded filler on this slip, never a refill.
+                    continue
                 if _parity is not None:
                     verdict = by_id.get(str(cand.get("eventId") or ""))
                     if verdict is None:
@@ -6898,6 +6987,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     ensure_unique_display_names(out)
     apply_slip_contract(out, cfg, eligible=ranked_eligible,
                         verdicts=verdicts, regen_time=regen_time)
+    # Contract exclusions can drop a rollover slip below its
+    # band after the earlier fence passed it. Judge the final
+    # composition once more: below band publishes empty, no code.
+    apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
     return out
 
