@@ -512,6 +512,45 @@ class CfRetry(unittest.TestCase):
         self.assertEqual(seen["label"], "list")
         self.assertIn("per_page:1000", seen["code"])
 
+    def test_list_bad_shape_then_success(self):
+        # Live 20 Dec 2026: a verify list returned a non-list
+        # payload with a zero return code and verify_remote
+        # crashed with a type error after upload. Bad shape is
+        # retried bounded, payload never logged.
+        replies = [{"pending": "secret-payload"},
+                   [{"key": "goat-backup/runs/x.tar.xz",
+                     "size": 5, "etag": "e0"}]]
+
+        def fake_cf(code, label):
+            return replies.pop(0)
+
+        with tempfile.TemporaryDirectory() as td:
+            with patched_paths(td), \
+                    mock.patch.object(r2, "cf", fake_cf), \
+                    mock.patch.object(r2.time, "sleep",
+                                      lambda s: None):
+                out = r2.list_r2()
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(len(out), 1)
+        self.assertIn("error=BadShape type=dict", log_text)
+        self.assertNotIn("secret-payload", log_text)
+
+    def test_list_bad_shape_exhausted_bounded(self):
+        calls = []
+
+        def fake_cf(code, label):
+            calls.append(1)
+            return "not-a-list"
+
+        with tempfile.TemporaryDirectory() as td:
+            with patched_paths(td), \
+                    mock.patch.object(r2, "cf", fake_cf), \
+                    mock.patch.object(r2.time, "sleep",
+                                      lambda s: None):
+                with self.assertRaises(RuntimeError):
+                    r2.list_r2()
+        self.assertEqual(len(calls), 3)
+
     def test_other_error_retried_bounded_and_redacted(self):
         calls = []
 
