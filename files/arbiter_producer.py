@@ -9,11 +9,17 @@ GOAT card: the verdict selection when present, else the story pick,
 else the best evaluated family line. That is GOAT analysis pick for
 every fixture, even when slip gates fail.
 
-Oracle card: Oracle stats-v1 method from the same bucket. Story
-family first, line distance from the central estimate, coherence
-with fair price, final chance 20 percent model plus 80 percent fair
-price. Candidates come from evaluated families in the same verdict
-row, so both engines read one bucket and exact offered legs only.
+Oracle card: the imported Oracle run supplies its own pick and its
+own evidence through oracle_evidence on the verdict row. Until that
+faithful import supplies it, the fallback card in this module is a
+copied producer card and is labelled plainly as not Oracle as
+imported, with Oracle evidence named missing. The joining layer
+never copies GOAT coverage, honesty, story, coherence, or audit
+values onto the Oracle card, and no audit is forced supported.
+
+Slips fill through the repository slip builder from the Arbiter
+final picks only, under the approved slip rules, with no padding
+and no run folder sorting.
 
 Output: arbiter_record.json plus verdicts_arbiter.json. The second
 file keeps the verdict shape slips and report already read, with
@@ -218,6 +224,7 @@ def _manifest(raw_markets, pick, cands):
 
 
 def _coverage(row):
+    """GOAT coverage from the GOAT verdict row only."""
     data = row.get("data_score_published") or row.get("data_score") or 50
     base = min(1.0, max(0.0, float(data) / 100.0))
     families = row.get("evaluated_families") or {}
@@ -233,47 +240,202 @@ def _coverage(row):
     }
 
 
-def _card(engine, row, pick, packet, raw_markets, cands, now_ts):
-    audit_ok = not any("audit" in str(g) and "supported" in str(g)
-                       for g in (row.get("gate_labels") or []))
-    if engine == "oracle":
-        audit_ok = True  # Oracle coherence check is its fresh audit here.
+def _engine_evidence(row, engine):
+    """Evidence supplied by that engine itself, never by the other.
+
+    The faithful Oracle import lane supplies oracle_evidence from the
+    imported Oracle run. Until it does, Oracle evidence is missing
+    and named missing. The joining layer must not copy GOAT coverage,
+    honesty, story, or audit values onto the Oracle card.
+    """
+    value = row.get("%s_evidence" % engine)
+    return value if isinstance(value, dict) else {}
+
+
+def _numeric_coverage(value):
+    out = {}
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, bool):
+                out[str(key)] = 1.0 if item else 0.0
+            elif isinstance(item, (int, float)):
+                out[str(key)] = min(1.0, max(0.0, float(item)))
+            elif str(item).lower() in ("fresh", "present"):
+                out[str(key)] = 1.0
+            elif str(item).lower() == "proxy":
+                out[str(key)] = 0.5
+            elif str(item).lower() == "missing":
+                out[str(key)] = 0.0
+    return out
+
+
+def _thin(row, event, coverage):
+    if row.get("thin_data") or row.get("listing_only"):
+        return True
+    if row.get("stats_enriched") is False:
+        return True
+    if event is not None and not event.get("stats") and \
+            not row.get("evaluated_families"):
+        return True
+    if coverage and sum(coverage.values()) / len(coverage) < 0.4:
+        return True
+    return False
+
+
+def _odds_age(row, evidence, now_ts):
+    for value in (evidence.get("odds_age_s"), row.get("odds_age_s")):
+        if isinstance(value, (int, float)):
+            return max(0.0, float(value))
+    stamp = evidence.get("odds_retrieved_at") or row.get("odds_retrieved_at")
+    try:
+        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=WAT)
+    return max(0.0, now_ts - parsed.timestamp())
+
+
+def _bound_audit(row, engine, pick, evidence):
+    """Real audit of the exact leg, or an honest unverifiable stamp.
+
+    A supported stamp is carried only when an audit record names the
+    exact market, specifier, outcome, and odds of this pick. No audit
+    is forced supported by the joining layer.
+    """
+    leg = {"market": pick["market"], "specifier": pick["specifier"],
+           "outcome": pick["outcome"]}
+    candidates = []
+    supplied = evidence.get("audit")
+    if isinstance(supplied, dict):
+        candidates.append(supplied)
+    if engine == "goat":
+        verifier = row.get("goal_verifier") or {}
+        for name in ("evidence_audit", "swap_target_audit"):
+            audit = verifier.get(name)
+            if isinstance(audit, dict):
+                candidates.append(audit)
+    for audit in candidates:
+        key = audit.get("evidence_key") if isinstance(
+            audit.get("evidence_key"), dict) else {}
+        audited_leg = audit.get("leg") if isinstance(audit.get("leg"), dict) else {}
+        market = (audited_leg.get("market") or audited_leg.get("market_name")
+                  or key.get("market") or audit.get("audited_market"))
+        specifier = (audited_leg.get("specifier") or key.get("specifier")
+                     or audit.get("audited_specifier") or "")
+        outcome = (audited_leg.get("outcome") or key.get("outcome")
+                   or audit.get("audited_outcome"))
+        odds = audit.get("odds") or key.get("odds") or audit.get("audited_odds")
+        status = str(audit.get("accepted_verdict") or audit.get("verdict")
+                     or audit.get("status") or "").upper()
+        if (str(market or "") == pick["market"]
+                and str(specifier or "") == pick["specifier"]
+                and str(outcome or "") == pick["outcome"]
+                and isinstance(odds, (int, float))
+                and abs(float(odds) - float(pick["odds"])) < 1e-9
+                and status in ("SUPPORTED", "WEAKLY_SUPPORTED",
+                               "NOT_SUPPORTED", "UNVERIFIABLE")):
+            ts = audit.get("ts") or audit.get("audited_at_ts")
+            return {"status": status, "leg": leg, "odds": pick["odds"],
+                    "ts": ts if isinstance(ts, (int, float)) else None,
+                    "evidence_ids": list(audit.get("evidence_ids") or []),
+                    "method": audit.get("method") or "engine_evidence_audit"}
+    return {"status": "UNVERIFIABLE", "leg": leg, "odds": pick["odds"],
+            "ts": None, "evidence_ids": [],
+            "method": "no_bound_audit_for_exact_leg"}
+
+
+def _card(engine, row, pick, packet, raw_markets, cands, now_ts, event=None):
+    evidence = _engine_evidence(row, engine)
+    supplied_coverage = _numeric_coverage(evidence.get("coverage"))
+    if supplied_coverage:
+        coverage = supplied_coverage
+    elif engine == "goat":
+        coverage = _coverage(row)
+    else:
+        coverage = {"oracle_evidence": 0.0}
+    coverage_mean = sum(coverage.values()) / len(coverage) if coverage else 0.0
+    thin = _thin(row, event, coverage if engine == "goat" else
+                 _coverage(row))
+    honesty = evidence.get("honesty_prior")
+    if not isinstance(honesty, (int, float)):
+        honesty = round(coverage_mean, 4) if engine == "goat" else None
+    story_alignment = evidence.get("story_alignment")
+    if not isinstance(story_alignment, (int, float)):
+        story_alignment = (
+            0.9 if pick["family"] == (row.get("story_pick") or {}).get("family")
+            else 0.6) if engine == "goat" else None
+    coherence = evidence.get("coherence")
+    if not isinstance(coherence, (int, float)):
+        coherence = max(0.0, 1 - abs(
+            pick["probability"] - pick["implied_prob"]) * 2) \
+            if engine == "goat" else None
+    evidence_ids = [str(x) for x in (evidence.get("evidence_ids") or [])]
+    if not evidence_ids and engine == "goat":
+        evidence_ids = ["verdict:%s" % row["eventId"]]
+    version = evidence.get("engine_version")
+    copied = engine == "oracle" and not version
+    if not version:
+        version = ("goat-live-20261220" if engine == "goat"
+                   else "copied-producer-not-oracle-import")
+    rationale = pick.get("reason") or ""
+    if len(str(rationale)) < 20:
+        rationale = ("%s pick from the same frozen bucket, exact offered "
+                     "leg, chosen by its own method." % engine)
+    if copied:
+        rationale = ("Copied producer card, not Oracle as imported. "
+                     + str(rationale))
+    if thin:
+        rationale = (str(rationale) + " Thin data: no statistics "
+                     "enrichment before ranking.")
     return {
         "engine": engine, "event_id": str(row["eventId"]),
         "bucket_hash": packet["bucket_hash"], "decision": "pick",
         "leg": {"market_name": pick["market"], "specifier": pick["specifier"],
                 "outcome": pick["outcome"]},
         "odds": pick["odds"], "probability": pick["probability"],
-        "rationale": (pick.get("reason") or
-                      "%s pick from the same frozen bucket, exact offered leg." % engine)[:500]
-                     if len(str(pick.get("reason") or "")) >= 20 else
-                     "%s pick from the same frozen bucket, exact offered leg, "
-                     "chosen by its own method." % engine,
-        "coverage": _coverage(row),
+        "rationale": str(rationale)[:500],
+        "coverage": coverage,
         "gates": {"identity": True, "exact_leg": True, "not_banned": True},
         "market_manifest": _manifest(raw_markets, pick, cands),
         "core": {
-            "engine_version": "goat-live-20261220" if engine == "goat" else "oracle-stats-v1-live",
-            "odds_age_s": max(0, int(now_ts - (now_ts - 300))),
-            "raw_probability": pick["probability"],
+            "engine_version": version,
+            "odds_age_s": _odds_age(row, evidence, now_ts),
+            "raw_probability": evidence.get("raw_probability")
+                               if isinstance(evidence.get("raw_probability"),
+                                             (int, float))
+                               else pick["probability"],
             "fair_probability": pick["implied_prob"],
-            "story_code": pick["family"],
-            "story_alignment": 0.9 if pick["family"] == (row.get("story_pick") or {}).get("family") else 0.6,
-            "coherence": max(0.0, 1 - abs(pick["probability"] - pick["implied_prob"]) * 2),
-            "honesty_prior": 0.75,
-            "pick_stable": True,
-            "evidence_ids": ["verdict:%s" % row["eventId"]],
-            "audit": {"status": "SUPPORTED" if audit_ok else "WEAKLY_SUPPORTED",
-                      "ts": int(now_ts)},
-            "lower_bound_ev": row.get("lb_ev") if engine == "goat" else
-                              round(pick["probability"] * pick["odds"] - 1, 4),
-            "slip_score": row.get("combined_score") or pick.get("combined_score"),
-            "tags": [],
+            "story_code": evidence.get("story_code") or pick["family"],
+            "story_alignment": story_alignment,
+            "coherence": coherence,
+            "honesty_prior": honesty,
+            "pick_stable": evidence.get("pick_stable")
+                           if isinstance(evidence.get("pick_stable"), bool)
+                           else None,
+            "evidence_ids": evidence_ids,
+            "audit": _bound_audit(row, engine, pick, evidence),
+            "lower_bound_ev": evidence.get("lower_bound_ev")
+                              if isinstance(evidence.get("lower_bound_ev"),
+                                            (int, float))
+                              else row.get("lb_ev") if engine == "goat"
+                              else None,
+            "slip_score": evidence.get("slip_score")
+                          if isinstance(evidence.get("slip_score"),
+                                        (int, float))
+                          else row.get("combined_score")
+                          or pick.get("combined_score")
+                          if engine == "goat" else None,
+            "tags": list(evidence.get("tags") or [])
+                    + (["copied_producer_not_oracle_import"] if copied else []),
+            "thin_data": thin,
+            "data_tier": "thin" if thin else "full",
+            "evidence_source": evidence.get("source") or (
+                "goat_verdict" if engine == "goat" else "missing"),
         },
     }
 
-
-def build(run_dir, now=None, future_only=True):
+def build(run_dir, now=None, future_only=True, checker=None):
     now = now or datetime.now(WAT)
     with open(os.path.join(run_dir, "verdicts.json"), encoding="utf-8") as fh:
         verdicts = json.load(fh)
@@ -313,35 +475,52 @@ def build(run_dir, now=None, future_only=True):
         oracle_missing = oracle is None
         goat = goat or dict(oracle, reason="GOAT exact candidate missing; Oracle exact pick stands for Arbiter choice.")
         oracle = oracle or dict(goat, reason="Oracle exact candidate missing; GOAT exact pick stands for Arbiter choice.")
+        evidence_ids = ["verdict:%s" % row["eventId"]]
+        for engine in ("goat", "oracle"):
+            for item in (_engine_evidence(row, engine).get("evidence_ids")
+                         or []):
+                if str(item) not in evidence_ids:
+                    evidence_ids.append(str(item))
         fixtures.append({
             "event_id": str(row["eventId"]),
             "kickoff": (_kickoff(row) or now).isoformat(),
             "home": row.get("home") or event.get("home") or "Home",
             "away": row.get("away") or event.get("away") or "Away",
-            "evidence_ids": ["verdict:%s" % row["eventId"]],
+            "evidence_ids": evidence_ids,
             "raw_markets": raw,
         })
-        prepared.append((row, raw, cands, goat, oracle, goat_missing, oracle_missing))
+        prepared.append((row, event, raw, cands, goat, oracle,
+                         goat_missing, oracle_missing))
     if not fixtures:
         raise ValueError("no future fixture with an exact GOAT or Oracle pick")
     packet = arbiter_card.make_bucket_packet(fixtures, now.isoformat())
     goat_cards, oracle_cards = [], []
-    for row, raw, cands, goat, oracle, goat_missing, oracle_missing in prepared:
-        g = _card("goat", row, goat, packet, raw, cands, now.timestamp())
-        o = _card("oracle", row, oracle, packet, raw, cands, now.timestamp())
+    for row, event, raw, cands, goat, oracle, goat_missing, oracle_missing in prepared:
+        g = _card("goat", row, goat, packet, raw, cands, now.timestamp(),
+                  event=event)
+        o = _card("oracle", row, oracle, packet, raw, cands, now.timestamp(),
+                  event=event)
         if goat_missing:
             g["core"]["honesty_prior"] = 0.1
+            g["core"]["tags"] = list(g["core"].get("tags") or []) + [
+                "goat_exact_candidate_missing"]
         if oracle_missing:
             o["core"]["honesty_prior"] = 0.1
+            o["core"]["tags"] = list(o["core"].get("tags") or []) + [
+                "oracle_exact_candidate_missing"]
         goat_cards.append(g)
         oracle_cards.append(o)
     bundle = {"packet": packet, "goat_cards": goat_cards,
               "oracle_cards": oracle_cards, "now_ts": now.timestamp(),
               "booking_ts": now.timestamp(),
               "board_id": "arbiter-live-%s" % now.strftime("%Y-%m-%d")}
-    result = arbiter_live.run_live(bundle)
+    result = arbiter_live.run_live(bundle, checker=checker)
     result["future_fixtures"] = len(fixtures)
     result["generated_at_wat"] = now.isoformat()
+    applied = apply_to_verdicts(result, rows)
+    result["repository_slips"] = repository_slips(
+        result, applied, now, run_dir=run_dir)
+    result["slips_source"] = "repository_slip_builder"
     return result, rows, selected
 
 
@@ -363,6 +542,24 @@ def apply_to_verdicts(result, rows):
             new["implied_prob"] = round(100 / final["odds"], 2)
             new["ev_value"] = round((final["probability"] * final["odds"] - 1) * 100, 2)
             new["slip_eligible"] = bool(record.get("slip_eligible"))
+            new["thin_data"] = bool(final.get("thin_data"))
+            new["data_tier"] = final.get("data_tier") or (
+                "thin" if final.get("thin_data") else "full")
+            chosen_card = (fixture["goat_card"]
+                           if final["chosen_engine"] == "goat"
+                           else fixture["oracle_card"])
+            audit_status = ((chosen_card.get("core") or {}).get("audit")
+                            or {}).get("status")
+            if audit_status:
+                verifier = dict(new.get("goal_verifier") or {})
+                verifier["evidence_audit"] = {
+                    "verdict": audit_status,
+                    "audited_market": final["market"],
+                    "audited_specifier": final["specifier"],
+                    "audited_outcome": final["outcome"],
+                    "audited_odds": final["odds"],
+                }
+                new["goal_verifier"] = verifier
             new["no_bet_reason"] = None
             new["no_bet_reason_code"] = None
             new["arbiter"] = {
@@ -384,6 +581,68 @@ def apply_to_verdicts(result, rows):
     return out
 
 
+def repository_slips(result, applied, now, run_dir=None):
+    """Fill slips through the repository slip builder only.
+
+    The pool is the Arbiter final picks and nothing else. Each final
+    pick row carries the Arbiter stamp, the thin data flag, and the
+    chosen engine audit verdict, so the repository builder applies
+    the approved slip rules, fences thin and unsupported legs, ships
+    short slips short, and never pads. There is no run folder sort
+    and no hand built category fill in this path. A builder failure
+    is named and fails closed with empty categories.
+    """
+    finals = [copy.deepcopy(row) for row in applied
+              if isinstance(row.get("arbiter"), dict)
+              and row.get("verdict") == "SELECTION"]
+    try:
+        import slip_builder
+        cfg = slip_builder.load_config()
+        events = enrichment = None
+        if run_dir:
+            for name, target in (("events.json", "events"),
+                                 ("enrichment_v2.json", "enrichment")):
+                path = os.path.join(run_dir, name)
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as fh:
+                        loaded = json.load(fh)
+                    if target == "events":
+                        events = loaded
+                    else:
+                        enrichment = loaded
+        built = slip_builder.build_slips(
+            finals, cfg=cfg, regen_time=now, events=events,
+            enrichment=enrichment, run_dir=run_dir)
+    except Exception as exc:
+        return {"source": "repository_slip_builder",
+                "pool": "arbiter_final_picks_only",
+                "status": "failed_closed",
+                "failure": "%s: %s" % (type(exc).__name__, exc),
+                "categories": {}}
+    categories = {}
+    for name, info in built.items():
+        legs = []
+        for leg in info.get("legs") or []:
+            legs.append({
+                "event_id": str(leg.get("eventId")),
+                "market": leg.get("market"),
+                "specifier": leg.get("specifier") or "",
+                "outcome": leg.get("outcome"),
+                "odds": leg.get("odds"),
+                "thin_data": bool(leg.get("thin_data")),
+            })
+        categories[name] = {
+            "legs": legs,
+            "empty_reason": info.get("empty_reason"),
+            "notes": info.get("notes"),
+        }
+    return {"source": "repository_slip_builder",
+            "pool": "arbiter_final_picks_only",
+            "status": "built",
+            "final_picks_in_pool": len(finals),
+            "categories": categories}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True)
@@ -397,6 +656,10 @@ def main(argv=None):
     applied = apply_to_verdicts(result, rows)
     with open(verdicts_path, "w", encoding="utf-8") as fh:
         json.dump({"verdicts": applied}, fh, ensure_ascii=False)
+    slips_path = os.path.join(args.run_dir, "slips_arbiter.json")
+    with open(slips_path, "w", encoding="utf-8") as fh:
+        json.dump(result.get("repository_slips") or {}, fh,
+                  ensure_ascii=False)
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],
                       "chosen": result["summary"]["chosen"],
                       "producer_faults": result["summary"]["producer_faults"],
