@@ -133,6 +133,7 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "slip_builder.py", "market_register.py",
                      "one_engine.py", "board_presentation.py",
                      "release_gates.py", "gate_config.json",
+                     "slip_contract.py",
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
@@ -411,6 +412,7 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      "market_register.py", "tomorrow_close.py",
                      "one_engine.py", "board_presentation.py",
                      "release_gates.py", "gate_config.json",
+                     "slip_contract.py",
                      "booking_links.py", "p2_joint_xg.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
