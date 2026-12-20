@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import three_odds_shadow as sh
+import three_odds_enhanced as sh
 
 
 def leg(eid, odds, c_hat, pm, pmod=None, btts=None, fh=None):
@@ -16,7 +16,7 @@ def leg(eid, odds, c_hat, pm, pmod=None, btts=None, fh=None):
             "kickoff_wat": "2026-12-19 20:00:00+01:00"}
 
 
-class TestShadow(unittest.TestCase):
+class TestEnhanced(unittest.TestCase):
     def test_blend_ranking_market_weighted(self):
         pool = [leg("a", 1.25, 90, 70), leg("b", 1.15, 80, 85)]
         ranked = sh.rank_shadow(pool)

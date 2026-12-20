@@ -639,7 +639,7 @@ def harm_report(run_dir):
     Loud-skip (14 Dec audit): n=0 must say WHY. Settled paired rows
     (goals_rich_paired.jsonl, cumulative) feed the monitor; today's
     ON/OFF recording lands in goals_rich_paired_pending.jsonl +
-    goals_rich_shadow_slips.jsonl at slip build (after merge), and
+    goals_rich_counterfactual_slips.jsonl at slip build, and
     settles at nightly/morning scoring. Absent files are named, never
     a silent INSUFFICIENT."""
     import goals_rich_harm_monitor as harm
@@ -660,7 +660,9 @@ def harm_report(run_dir):
             return sum(1 for l in f if l.strip())
 
     pending = _count("goals_rich_paired_pending.jsonl")
-    shadow = _count("goals_rich_shadow_slips.jsonl")
+    shadow = _count("goals_rich_counterfactual_slips.jsonl")
+    if shadow is None:
+        shadow = _count("goals_rich_shadow_slips.jsonl")
     result = harm.monitor(rows)
     result["kill_switch"] = "human-only: monitor recommends, never flips"
     result["paired_rows_found"] = len(rows)
@@ -677,7 +679,7 @@ def harm_report(run_dir):
             reason = ("NO paired feed in run folder: neither "
                       "goals_rich_paired.jsonl (settled) nor "
                       "goals_rich_paired_pending.jsonl / "
-                      "goals_rich_shadow_slips.jsonl (today's ON/OFF "
+                      "goals_rich_counterfactual_slips.jsonl (today's ON/OFF "
                       "recording) exists -- recording has not run "
                       "yet at merge time, or slip build skipped it "
                       "(GOAT_RUN_DIR unset / goals-rich not promoted); "

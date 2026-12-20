@@ -10,10 +10,11 @@ a small ranking-only bonus in three_odds / top_5.
 The bonus never changes confidence, probability, edge, EV, story or
 eligibility, and applies only inside the leg's C-plus penalty tier
 (clean legs still rank before labelled legs), so it cannot rescue a
-gated/labelled leg past a clean one. Shadow-first: slips_config
-global.goals_rich.shadow=true logs the would-be order without
-changing shipped slips; promotion needs backtest + 14 scored shadow
-days + Peter's decision. kill_switch=true restores prior ranking.
+gated/labelled leg past a clean one. Live: slips_config
+global.goals_rich has shadow=false and promoted_categories
+[goal_rush], so the goals-rich order ships on Goal Rush. Paired
+counterfactual rows are measurement only for the harm monitor.
+kill_switch=true restores prior ranking.
 
 League identity is canonical country+competition+seniority. Board
 league strings are bare names, so ambiguous names (Bundesliga =

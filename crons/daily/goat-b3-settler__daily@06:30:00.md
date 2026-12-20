@@ -1,6 +1,6 @@
 ---
 id: goat-b3-settler
-title: GOAT AI — B3 shadow settler, 06:30
+title: GOAT AI, B3 live measurement settler, 06:30
 enabled: false
 owner: goal:daily-oracle-report-pipeline
 mode: task

@@ -99,8 +99,8 @@ class MainTailParagraphs(unittest.TestCase):
         text = body(MAIN)
         self.assertIn("3.0 ODDS ENHANCED (Peter, 18 Dec 2026)", text)
         self.assertIn('"3.0 Odds Enhanced"', text)
-        self.assertIn("three_odds_shadow.py", text)
-        self.assertIn("three_odds_shadow_pending.jsonl", text)
+        self.assertIn("three_odds_enhanced.py", text)
+        self.assertIn("three_odds_enhanced_paired_pending.jsonl", text)
         self.assertIn("Live three_odds parameters unchanged.", text)
 
     def test_main_carries_report_access_paragraph(self):

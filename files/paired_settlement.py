@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Goals-rich paired feed + shadow-book settlement wiring (14 Dec 2026).
+"""Goals-rich paired feed + counterfactual settlement wiring (14 Dec 2026).
 
 The P0-6 harm monitor (goals_rich_harm_monitor) reads paired
 with/without rows, and shadow_books.settle_rows/evaluate settle the
@@ -33,10 +33,12 @@ the settlement. This module is that wiring, record-only throughout:
     profit; the harm monitor consumes profit_with/profit_without.
 
 Completion (14 Dec 2026, issue #277): record_shadow_slip() also
-auto-builds the goals-rich OFF shadow slip beside each live
-three_odds/goal_rush slip (goals_rich_shadow_slips.jsonl,
-record-only, bookable=False, booking_code=None -- never booked, no
-code); settle_run settles live+shadow legs leg-by-leg, writes a
+auto-builds the goals-rich OFF counterfactual slip beside each live
+three_odds/goal_rush slip (goals_rich_counterfactual_slips.jsonl,
+measurement only, bookable=False, booking_code=None, never booked,
+no code). The goals-rich ranking itself is live on Goal Rush; this
+counterfactual only feeds the harm monitor. settle_run settles
+live+counterfactual legs leg-by-leg, writes a
 same-day HARM flag record on HARM (goals_rich_harm_flag_<date>.json,
 kill switch never flipped -- human-only), and reconstruct_pairs()
 backfills labelled source="reconstructed" pairs from slips.json
@@ -60,8 +62,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 FLAG_ENV = "GOAT_PAIRED_SETTLEMENT"
 PENDING_NAME = "goals_rich_paired_pending.jsonl"
 PAIRED_NAME = "goals_rich_paired.jsonl"
-SHADOW_SLIPS_NAME = "goals_rich_shadow_slips.jsonl"
-SHADOW_SETTLED_NAME = "goals_rich_shadow_slips_settled.jsonl"
+COUNTERFACTUAL_SLIPS_NAME = "goals_rich_counterfactual_slips.jsonl"
+COUNTERFACTUAL_SETTLED_NAME = (
+    "goals_rich_counterfactual_slips_settled.jsonl")
+# Legacy names, read for rows recorded before the 20 Dec 2026
+# rename so no history is lost and no migration step is needed.
+LEGACY_SHADOW_SLIPS_NAME = "goals_rich_shadow_slips.jsonl"
+LEGACY_SHADOW_SETTLED_NAME = "goals_rich_shadow_slips_settled.jsonl"
+SHADOW_SLIPS_NAME = COUNTERFACTUAL_SLIPS_NAME
+SHADOW_SETTLED_NAME = COUNTERFACTUAL_SETTLED_NAME
 RECONSTRUCTED_NAME = "goals_rich_paired_reconstructed.jsonl"
 DAILY_COUNT_NAME = "goals_rich_paired_daily_count.json"
 TARGET_PAIRED_UNITS = 30
@@ -71,6 +80,16 @@ _GRADE_RESULT = {"W": "win", "V": "win", "L": "lose", "U": "lose",
                  "P": "push"}
 _SCORE_RE = re.compile(r"^(\d+)\s*[-:]\s*(\d+)$")
 _TOTALS_RE = re.compile(r"^(Over|Under)\s+(\d+(?:\.\d+)?)$")
+
+
+def _read_counterfactual_slips(run_dir):
+    """Counterfactual slip rows, legacy file merged under the new
+    name. New file wins on a duplicate (date, category)."""
+    by_key = {}
+    for name in (LEGACY_SHADOW_SLIPS_NAME, COUNTERFACTUAL_SLIPS_NAME):
+        for rec in _read_jsonl(os.path.join(run_dir, name)):
+            by_key[(rec.get("date"), rec.get("category"))] = rec
+    return list(by_key.values())
 
 
 def enabled(env=None):
@@ -344,7 +363,8 @@ def _combined_odds(recs):
 
 
 def shadow_slip_record(date, category, live_legs, without_legs):
-    """Goals-rich OFF shadow slip beside the live slip. Record-only:
+    """Goals-rich OFF counterfactual slip beside the live slip.
+    Measurement only:
     bookable is False and booking_code is None by construction --
     nothing downstream may book it or mint a code for it."""
     live = [r for r in (leg_record(l) for l in live_legs or []) if r]
@@ -365,13 +385,13 @@ def shadow_slip_record(date, category, live_legs, without_legs):
 
 def record_shadow_slip(run_dir, date, category, live_legs,
                        without_legs, env=None):
-    """Write/replace this (date, category)'s OFF shadow slip."""
+    """Write/replace this (date, category) OFF counterfactual slip."""
     if not enabled(env) or category not in CATEGORIES or not run_dir:
         return None
     record = shadow_slip_record(date, category, live_legs,
                                 without_legs)
-    path = os.path.join(run_dir, SHADOW_SLIPS_NAME)
-    kept = [r for r in _read_jsonl(path)
+    path = os.path.join(run_dir, COUNTERFACTUAL_SLIPS_NAME)
+    kept = [r for r in _read_counterfactual_slips(run_dir)
             if not (r.get("date") == str(date)
                     and r.get("category") == category)]
     _write_jsonl(path, kept + [record])
@@ -501,7 +521,7 @@ def record_from_shipped_board(run_dir, date, env=None):
         if slip.get("category") in CATEGORIES:
             shipped[slip["category"]] = slip.get("legs") or []
     shadows = {}
-    for rec in _read_jsonl(os.path.join(run_dir, SHADOW_SLIPS_NAME)):
+    for rec in _read_counterfactual_slips(run_dir):
         if rec.get("date") == str(date) and \
                 rec.get("category") in CATEGORIES:
             shadows[rec["category"]] = rec
@@ -541,8 +561,8 @@ def record_from_shipped_board(run_dir, date, env=None):
 def settle_shadow_slips(run_dir, lookup=None, scores_by_id=None):
     """Settle live + OFF shadow legs leg-by-leg (flat 1u per leg).
     Unsettled legs stay pending and are counted, never invented.
-    Writes SHADOW_SETTLED_NAME; returns a summary dict."""
-    records = _read_jsonl(os.path.join(run_dir, SHADOW_SLIPS_NAME))
+    Writes COUNTERFACTUAL_SETTLED_NAME; returns a summary dict."""
+    records = _read_counterfactual_slips(run_dir)
     if not records:
         return {"slips": 0, "legs_settled": 0, "legs_pending": 0}
     if lookup is None:
@@ -573,7 +593,8 @@ def settle_shadow_slips(run_dir, lookup=None, scores_by_id=None):
             "live_profit_units") is not None and settled.get(
             "shadow_profit_units") is not None else "pending")
         out.append(settled)
-    _write_jsonl(os.path.join(run_dir, SHADOW_SETTLED_NAME), out)
+    _write_jsonl(os.path.join(run_dir,
+                              COUNTERFACTUAL_SETTLED_NAME), out)
     return {"slips": len(out), "legs_settled": settled_legs,
             "legs_pending": pending_legs,
             "slips_settled": sum(1 for r in out
@@ -935,3 +956,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# Live names; shadow names stay as compatibility aliases.
+counterfactual_slip_record = shadow_slip_record
+record_counterfactual_slip = record_shadow_slip
+settle_counterfactual_slips = settle_shadow_slips

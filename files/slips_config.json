@@ -108,7 +108,7 @@
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -767,10 +767,10 @@
    "display": "xG 10",
    "max_legs": 10,
    "name": "xg_10",
-   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) among legs whose fixture carries xG data (any source \u2014 PREV_XG, Football Charts, APWin), supported only, cap 10. Books short, never pads: the xG pool is small until the fetchers land (the analysis must write verdict[\"xg\"] \u2014 issue #2 \u2014 or the slip builds empty). Peter-ordered 5 Dec 2026, issue #12. Provisional: verdict after the xG wires land + 7 scored days; retire if its legs duplicate Defensible 10's legs or it keeps failing to book. The verdict comes at the weekly review.",
+   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) among legs whose fixture carries xG data from a live source (PREV_XG, Football Charts). APWin is not an xG source for this pool: board_presentation.py excludes APWin, and APWin stays provenance only until Peter and counsel decide paid reliance. Supported only, cap 10. Books short, never pads. Peter-ordered 5 Dec 2026, issue #12. Live and booked; the shadow flag and draft trial were stale labels, fixed 20 Dec 2026 under Peter no-shadow order. Verdict after 7 scored days at the weekly review; retire if its legs duplicate other slips or it keeps failing to book.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
-   "shadow": true,
+   "shadow": false,
    "source": "top_n",
    "tier": 5,
    "trial": {
@@ -779,7 +779,7 @@
     "kill_profit_units": -3.5,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 7,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -792,10 +792,10 @@
    "display": "NONSENIOR",
    "max_legs": 40,
    "name": "nonsenior",
-   "note": "D-17 (Peter, 10 Dec 2026): junior / reserve / youth / women's fixtures get their own slip instead of mixing into the senior slips or being dropped silently. Top 40 non-senior eligible legs by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) (cap 40, a ceiling never a quota \u2014 books short, never pads). Women's senior internationals with Data >= 40 stay senior-eligible (OD2) and are NOT on this slip. Early-pass non-senior legs are booked by the early pass on its own NONSENIOR slip, never re-booked here. Tier 6, not Tier 5: its legs never enter the thousand_odds composite rest pool (the Tier 5 union).",
+   "note": "D-17 (Peter, 10 Dec 2026): junior / reserve / youth / women's fixtures get their own slip instead of mixing into the senior slips or being dropped silently. Top 40 non-senior eligible legs by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) (cap 40, a ceiling never a quota \u2014 books short, never pads). Women's senior internationals with Data >= 40 stay senior-eligible (OD2) and are NOT on this slip. Early-pass non-senior legs are booked by the early pass on its own NONSENIOR slip, never re-booked here. Tier 6, not Tier 5: its legs never enter the thousand_odds composite rest pool (the Tier 5 union). Live and booked; the shadow flag and draft trial were stale labels, fixed 20 Dec 2026 under Peter no-shadow order.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
-   "shadow": true,
+   "shadow": false,
    "source": "top_n",
    "tier": 6,
    "trial": {
@@ -804,7 +804,7 @@
     "kill_profit_units": -7.0,
     "review": "verdict at the weekly review after the trial window",
     "scored_days": 14,
-    "status": "draft-pending-owner-approval"
+    "status": "approved-trial"
    }
   },
   {
@@ -1097,9 +1097,11 @@
     "goal_rush"
    ],
    "promotion": {
-    "backtest_required": true,
-    "peter_decision_required": true,
-    "shadow_scored_days": 14
+    "status": "promoted-live",
+    "promoted_categories": [
+     "goal_rush"
+    ],
+    "note": "Goals-rich ranking is live on Goal Rush (shadow false). Paired counterfactual rows are measurement only and settle the harm monitor; they do not hold the ranking back."
    },
    "registry": "league_goals_registry.json",
    "shadow": false,
@@ -1379,6 +1381,6 @@
    "tier": 5
   }
  ],
- "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR shadow, Overnight early-pass only. 3 odds restored 18 Dec 2026 after Peter noticed removal, 20 categories. Retired: top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe. Short accuracy family P1-P7 added 19 Dec 2026 beside existing categories: Single Pick, Double Pick as steady_2 display name only, Top 3 by Slip Score, Short 5 by Slip Score (provisional, D4 rename), Top 8 by Slip Score step-up only, Non-Under Three, Singles Basket labelled set of separate codes. No slip is called safe or low-variance.",
+ "source": "Strategy slips Option C approved 17 Dec 2026 (12 categories plus user builder, deploy from that day board, no shadow for user categories): 6 odds bands (Steady 2, Steady 5, Bold 10, Bold 20, Long 50, Long 100+) plus 6 strategy slips (Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet), Lottery kept separate and labelled, xG 10 and NONSENIOR live and booked (shadow labels fixed 20 Dec 2026), Overnight early-pass only. 3 odds restored 18 Dec 2026 after Peter noticed removal, 20 categories. Retired: top_5, hundred_odds, thousand_odds, twenty_thousand_odds, defensible_10, match_result_10. No slip is called safe. Short accuracy family P1-P7 added 19 Dec 2026 beside existing categories: Single Pick, Double Pick as steady_2 display name only, Top 3 by Slip Score, Short 5 by Slip Score (provisional, D4 rename), Top 8 by Slip Score step-up only, Non-Under Three, Singles Basket labelled set of separate codes. No slip is called safe or low-variance.",
  "version": "slips_config 3.4 (3 odds rollover guard, 20 Dec 2026)"
 }

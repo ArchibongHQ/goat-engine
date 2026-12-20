@@ -44,11 +44,15 @@ def rows_by_name(card):
 
 
 # Test-change-reason: the approved P categories and Double Pick
-# (steady_2) carry an approved trial from 19 Dec 2026; every
-# other category stays draft pending owner approval.
+# (steady_2) carry an approved trial from 19 Dec 2026. xg_10,
+# nonsenior and three_odds_enhanced joined on 20 Dec 2026: they
+# already ship live and booked, so the draft label was stale
+# under Peter no-shadow order. Every other category stays draft
+# pending owner approval.
 APPROVED_TRIAL = {"steady_2", "single_pick", "top_3_slip_score",
                   "top_5_slip_score", "top_8_slip_score",
-                  "non_under_three", "singles_basket"}
+                  "non_under_three", "singles_basket", "xg_10",
+                  "nonsenior", "three_odds_enhanced"}
 
 
 class TestConfigThresholds(unittest.TestCase):

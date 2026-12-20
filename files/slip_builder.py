@@ -3214,7 +3214,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
             # pool, shape unchanged. Previous-method legs recorded
             # paired beside enhanced legs for scoring.
             try:
-                import three_odds_shadow as _tos_g
+                import three_odds_enhanced as _tos_g
                 _prev = list(legs)
                 ranked = _tos_g.rank_eligible(ranked)
                 legs = ranked[:n]
@@ -4682,7 +4682,7 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
     """P0-6 harm feed writer (record-only, fail-open, LOUD).
 
     Pairs shipped (with goals-rich) legs against the without
-    counterfactual and records pending pairs + the OFF shadow slip.
+    counterfactual and records pending pairs + the OFF counterfactual slip.
     ``run_dir`` is explicit (build_slips caller); GOAT_RUN_DIR is the
     fallback for cron shells. When neither is set the feed cannot be
     recorded -- that used to skip silently (14 Dec 2026 revised board:
@@ -4721,7 +4721,7 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
         _without = make_without()
         _rec = _paired.record_pending(
             _run_dir, _date, cat_name, shadow_legs, _without)
-        # Goals-rich OFF shadow slip beside the live slip (same
+        # Goals-rich OFF counterfactual slip beside the live slip (same
         # pool/gates/accumulate, pre-bonus ranking): record-only,
         # never booked, no code.
         _shadow = _paired.record_shadow_slip(
@@ -4742,9 +4742,9 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
                 "board (loud skip, 14 Dec audit)")
         if _shadow:
             notes.append(
-                "goals-rich OFF shadow slip (P0-6): %d shadow leg(s) "
+                "goals-rich OFF counterfactual slip (P0-6): %d counterfactual leg(s) "
                 "beside %d live leg(s) recorded to "
-                "goals_rich_shadow_slips.jsonl (record-only, never "
+                "goals_rich_counterfactual_slips.jsonl (measurement only, never "
                 "booked, no code; same legs as live: %s)"
                 % (_shadow["shadow_legs"], _shadow["live_legs"],
                    _shadow["same_legs"]))
@@ -4937,7 +4937,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         # live three_odds, booked with code. Same pool and gates,
         # enhanced A-D ranking and accumulation. Rollover guard:
         # below the band no slip and no code, never padded.
-        import three_odds_shadow as _tos_e
+        import three_odds_enhanced as _tos_e
         _eranked = _tos_e.rank_shadow(_tos_e.enrich_pool(
             ranked, _events_by_id(events),
             enrichment if isinstance(enrichment, dict) else None))
@@ -4988,12 +4988,13 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     else:
         acc = _tier1_accumulate(ranked, build)
     notes.extend(acc.get("notes") or [])
-    # 18 Dec 2026 (Peter): enhanced-method A-D shadow beside live
-    # three_odds, record-only, never books. Live untouched until
-    # proof bar + Peter approval. Fail-open, loud note.
+    # 18 Dec 2026 (Peter): enhanced-method A-D paired measurement
+    # beside live three_odds. The enhanced method itself ships
+    # live and booked as 3.0 Odds Enhanced; these paired rows only
+    # score it against the plain slip. Fail-open, loud note.
     if cat["name"] == "three_odds" and ranked:
         try:
-            import three_odds_shadow as _tos
+            import three_odds_enhanced as _tos
             _run_dir = run_dir or os.environ.get("GOAT_RUN_DIR")
             if _run_dir:
                 _base = os.path.basename(os.path.normpath(_run_dir))
@@ -5010,21 +5011,21 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                     enrichment=enrichment if isinstance(
                         enrichment, dict) else None)
                 notes.append(
-                    "three_odds enhanced shadow (A-D, record-only): "
-                    "pool %d, shadow %d leg(s) @%s beside live %d, "
+                    "three_odds enhanced paired measurement (A-D): "
+                    "pool %d, enhanced %d leg(s) @%s beside live %d, "
                     "band reached %s; paired rows in %s; live "
-                    "parameters untouched until proof bar"
+                    "parameters unchanged; keep both vs replace on proof bar"
                     % (_rec["pool"], _rec["shadow_legs"],
                        _rec["product"], _rec["live_legs"],
                        _rec["band_reached"],
-                       "three_odds_shadow_pending.jsonl"))
+                       "three_odds_enhanced_paired_pending.jsonl"))
             else:
                 notes.append(
-                    "three_odds enhanced shadow NOT recorded: "
+                    "three_odds enhanced paired rows NOT recorded: "
                     "GOAT_RUN_DIR unset and no run_dir passed")
         except Exception as _exc:  # noqa: BLE001 record-only
             notes.append(
-                "three_odds enhanced shadow FAILED to record (%r); "
+                "three_odds enhanced paired rows FAILED to record (%r); "
                 "live slip unaffected" % (_exc,))
     would_be = acc.get("would_be") or acc["legs"]
     joint_key = build.get("joint_input", "p_model")
