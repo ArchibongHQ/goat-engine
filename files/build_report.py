@@ -2026,55 +2026,51 @@ def inventory_rows(event, verdict):
 
 # ---------------------------------------------------------------- HTML
 CSS = """
-:root{--bg:#f7f7f5;--card:#fff;--text:#1a1a1a;--muted:#5c5c5c;--border:#ddd;
---good:#1d7a3d;--good-bg:#e2f3e8;--caution:#8a6100;--caution-bg:#fdf3d7;
---bad:#a12020;--bad-bg:#fbe4e4;--accent:#0b5cad;--accent-bg:#e3eefb}
-@media(prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--text:#ececec;
---muted:#a8a8a8;--border:#3a3a3a;--good:#5fd08a;--good-bg:#173a24;--caution:#e8b93e;
---caution-bg:#3d2f08;--bad:#f08a8a;--bad-bg:#3d1a1a;--accent:#7ab8f5;--accent-bg:#16283d}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-main{max-width:920px;margin:0 auto;padding:0 14px 40px}
-nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--border);
-padding:8px 0;z-index:10;display:flex;gap:14px;flex-wrap:wrap;font-size:14px}
-nav a{color:var(--accent);text-decoration:none}
-h1{font-size:26px;line-height:1.25;margin:18px 0 4px}
-h2{font-size:20px;margin:28px 0 10px;border-bottom:2px solid var(--border);padding-bottom:4px}
-h3{font-size:17px;margin:22px 0 8px}
-.sub{color:var(--muted);font-size:14px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:10px;
-padding:14px 16px;margin:12px 0}
-.badge{display:inline-block;padding:2px 10px;border-radius:20px;font-weight:700;font-size:13px}
-.badge.pick{background:var(--good-bg);color:var(--good)}
-.badge.nobet{background:var(--bad-bg);color:var(--bad)}
-.badge.bad{background:var(--bad-bg);color:var(--bad)}
-.badge.flag{background:var(--accent-bg);color:var(--accent)}
-.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
-.stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center}
-.stat b{font-size:24px;display:block}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
-th{background:var(--accent-bg);color:var(--text)}
-tr.sel td{background:var(--good-bg);font-weight:600}
-.num{font-variant-numeric:tabular-nums}
-.pos{color:var(--good);font-weight:700}.neg{color:var(--bad);font-weight:700}
-details{margin-top:10px}
-details summary{cursor:pointer;font-weight:600;color:var(--accent);padding:4px 0}
-details table{margin-top:6px}
-.fixture-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
-.fixture-head .teams{font-weight:700;font-size:17px}
-.meta{color:var(--muted);font-size:13px}
-.market-line{font-size:15px;margin:8px 0}
-.rationale{margin:8px 0}
-.note{background:var(--caution-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
-.warn{background:var(--bad-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
-.verifier{margin:10px 0 2px;padding:8px 12px;border:1px dashed var(--border);border-radius:8px;font-size:13px;color:var(--muted)}
-.verifier p{margin:4px 0}
-.verifier .verifier-title{font-weight:700;color:var(--text)}
-footer{color:var(--muted);font-size:13px;margin-top:30px}
-@media print{nav{display:none}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}
-details{open:true}details>summary{display:none}}
+:root{--black:#05070a;--ink:#101722;--text:#101722;--muted:#5b6b7d;--sky:#2e96ff;--sky-dark:#0874d8;--sky-soft:#e8f4ff;--white:#fff;--card:#fff;--bg:#f4f8fc;--line:#dbe7f3;--border:#dbe7f3;--good:#087a45;--good-bg:#e7f7ee;--caution:#9a6200;--caution-bg:#fff4d6;--bad:#b42318;--bad-bg:#fdeceb;--accent:#0874d8;--accent-bg:#e8f4ff}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+a{color:var(--sky-dark)}button{font:inherit}main,.wrap{max-width:1180px;margin:0 auto;padding:0 20px 56px}
+.hero{background:radial-gradient(circle at 88% 12%,rgba(46,150,255,.55),transparent 34%),linear-gradient(135deg,#05070a,#07182b 62%,#0a2c4d);color:var(--white);overflow:hidden;position:relative}
+.hero:before{content:"";position:absolute;inset:auto -10% -55% 45%;height:320px;background:repeating-linear-gradient(115deg,rgba(255,255,255,.13) 0 2px,transparent 2px 18px);transform:rotate(-4deg);animation:drift 14s linear infinite}
+@keyframes drift{to{transform:rotate(-4deg) translateX(54px)}}
+.hero-inner{max-width:1180px;margin:0 auto;padding:28px 20px 38px;position:relative}.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{display:flex;align-items:center;gap:12px;font-weight:900}.mark{width:44px;height:44px;border-radius:14px;background:var(--white);color:var(--black);display:grid;place-items:center;font-size:28px;font-weight:950;position:relative;box-shadow:0 14px 34px rgba(46,150,255,.35)}.mark:after{content:"";width:10px;height:10px;border-radius:50%;background:var(--sky);position:absolute;right:7px;bottom:7px;animation:pulse 1.8s ease-in-out infinite}@keyframes pulse{50%{transform:scale(1.45);opacity:.65}}
+.pause{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.1);color:var(--white);border-radius:999px;padding:10px 16px;min-height:44px;cursor:pointer;font-weight:800}.hero h1{font-size:clamp(38px,7vw,76px);line-height:.98;margin:34px 0 14px;max-width:860px;letter-spacing:-.04em}.hero p{max-width:780px;color:#d8ecff;font-size:clamp(17px,2.4vw,21px)}.hero-meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}.pill{border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.09);border-radius:999px;padding:8px 13px;font-weight:750}
+nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}nav .nav-inner{max-width:1180px;margin:0 auto;padding:10px 20px;display:flex;gap:8px;overflow-x:auto}nav a{white-space:nowrap;text-decoration:none;font-weight:850;color:var(--ink);padding:9px 13px;border-radius:999px}nav a:hover{background:var(--sky-soft)}
+section{margin-top:38px}h2{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.03em;margin:0 0 8px}h3{font-size:20px;margin:22px 0 8px}.lede,.sub{color:var(--muted);max-width:800px}.card,.tile,.panel,.slip,.fixture{background:var(--white);border:1px solid var(--line);border-radius:22px;box-shadow:0 12px 34px rgba(7,24,43,.07);padding:20px;margin:12px 0}
+.badge{display:inline-flex;align-items:center;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:900;letter-spacing:.02em;text-transform:uppercase}.badge.pick,.badge.pass{background:var(--good-bg);color:var(--good)}.badge.nobet,.badge.bad{background:var(--bad-bg);color:var(--bad)}.badge.flag,.badge.sky{background:var(--sky-soft);color:var(--sky-dark)}.badge.warn{background:var(--caution-bg);color:var(--caution)}
+.statgrid,.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:12px 0}.stat,.tile{padding:20px;position:relative;overflow:hidden}.stat b,.tile b{display:block;font-size:36px;line-height:1;letter-spacing:-.04em}.tile span{color:var(--muted);font-weight:750}.tile small{display:block;color:var(--muted);margin-top:8px}.tile:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(46,150,255,.14),transparent 62%);transform:translateX(-120%);animation:sheen 5s ease-in-out infinite}@keyframes sheen{45%,100%{transform:translateX(120%)}}
+table{width:100%;border-collapse:collapse;font-size:14px;display:block;overflow-x:auto}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:var(--sky-soft)}tr.sel td{background:var(--good-bg);font-weight:600}.num{font-variant-numeric:tabular-nums}.pos{color:var(--good);font-weight:700}.neg{color:var(--bad);font-weight:700}
+details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}details summary{cursor:pointer;font-weight:900;color:var(--sky-dark);min-height:32px}details table{margin-top:6px}
+.slips{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.slip{display:flex;flex-direction:column;gap:14px;margin:0}.slip h3,.fixture h3{margin:0;line-height:1.2}.slip-top{display:flex;justify-content:space-between;gap:12px;align-items:start}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.metric{background:#f4f8fc;border-radius:14px;padding:10px}.metric b{display:block;font-size:19px}.metric span{color:var(--muted);font-size:12px;font-weight:800;text-transform:uppercase}
+.code{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--black);color:var(--white);border-radius:16px;padding:13px 15px;overflow-wrap:anywhere}.code a{color:var(--white);font-weight:900}.copy{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.12);color:var(--white);border-radius:999px;padding:8px 12px;min-height:40px;cursor:pointer;font-weight:850}.empty{background:#fff8e6;border:1px solid #f2d492;color:#6b4a00;border-radius:16px;padding:13px 15px;font-weight:750}
+.fixtures{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.fixture{margin:0}.fixture-head{display:flex;justify-content:space-between;gap:14px;align-items:start}.fixture-head .teams{font-weight:850;font-size:20px;line-height:1.2}.meta{color:var(--muted);font-size:14px;font-weight:650}.final{background:linear-gradient(135deg,var(--sky-soft),#fff);border:1px solid #bcdcff;border-radius:18px;padding:16px;margin:16px 0}.final small{display:block;color:var(--sky-dark);font-weight:950;text-transform:uppercase;letter-spacing:.06em}.final strong{display:block;font-size:21px;line-height:1.3;margin:4px 0}.market-line{font-size:16px;margin:8px 0}.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.fact{background:#f4f8fc;border-radius:14px;padding:10px}.fact b{display:block}.fact span{color:var(--muted);font-size:12px;font-weight:800;text-transform:uppercase}.rationale{margin:8px 0}.note{background:var(--caution-bg);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:10px 0}.warn{background:var(--bad-bg);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:10px 0}.verifier{margin:10px 0;padding:10px 12px;border:1px dashed var(--line);border-radius:14px;font-size:13px;color:var(--muted)}.verifier p{margin:4px 0}.verifier .verifier-title{font-weight:800;color:var(--ink)}
+.reveal{animation:rise .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*55ms)}@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}body.paused *,body.paused *:before,body.paused *:after{animation-play-state:paused!important}.offscreen{animation-play-state:paused!important}footer{color:var(--muted);margin-top:44px;border-top:1px solid var(--line);padding-top:20px}
+@media(max-width:900px){.statgrid,.tiles{grid-template-columns:repeat(2,1fr)}.slips,.fixtures{grid-template-columns:1fr}.facts{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){main,.wrap{padding:0 14px 44px}.hero-inner{padding:22px 14px 32px}.statgrid,.tiles{gap:10px}.stat,.tile{padding:16px}.stat b,.tile b{font-size:30px}.code{align-items:flex-start;flex-direction:column}.topbar{align-items:flex-start}.pause{padding:9px 12px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+@media print{nav,.pause,.copy{display:none}.hero{background:#fff;color:#000}.hero p{color:#333}.card,.tile,.panel,.slip,.fixture{box-shadow:none;break-inside:avoid}details>summary{display:none}}
 """
+
+REPORT_JS = """
+const button=document.getElementById('pauseMotion');
+if(button){button.addEventListener('click',()=>{const paused=document.body.classList.toggle('paused');button.textContent=paused?'Play motion':'Pause motion';button.setAttribute('aria-pressed',String(paused));});}
+const observer=new IntersectionObserver(entries=>{entries.forEach(entry=>{entry.target.classList.toggle('offscreen',!entry.isIntersecting);});},{rootMargin:'120px'});
+document.querySelectorAll('.reveal,.tile,.hero').forEach(el=>observer.observe(el));
+document.querySelectorAll('[data-copy]').forEach(el=>{el.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(el.dataset.copy);el.textContent='Copied';setTimeout(()=>{el.textContent='Copy code';},1600);}catch(e){el.textContent='Select code';}});});
+"""
+
+
+def public_hero(title, intro, pills):
+    pill_html = "".join(
+        "<span class='pill'>%s</span>" % esc(pill) for pill in pills if pill)
+    return (
+        "<header class='hero'><div class='hero-inner'>"
+        "<div class='topbar'><div class='brand'><span class='mark'>D</span>"
+        "<span>Defter</span></div>"
+        "<button class='pause' id='pauseMotion' type='button' "
+        "aria-pressed='false'>Pause motion</button></div>"
+        "<h1>%s</h1><p>%s</p><div class='hero-meta'>%s</div>"
+        "</div></header>" % (esc(title), esc(intro), pill_html))
+
 
 
 def checklist_section():
@@ -2368,11 +2364,31 @@ def slip_table(slips, codes, display=None, booked_names=None,
         heading = board_presentation.slip_display_name(
             s.get("category"),
             (booked_names or {}).get(s.get("category")) or s["name"])
+        copy_buttons = "".join(
+            "<button class='copy' type='button' data-copy='%s'>"
+            "Copy code</button>" % esc(part)
+            for part in booking_links.split_codes(code))
+        code_panel = (
+            "<div class='code'><div>%s</div><div>%s</div></div>"
+            % (code_cell, copy_buttons)) if code else (
+            "<div class='empty'>%s</div>" % code_cell)
+        status = "Booked" if code else (
+            "Empty" if not s["legs"] else "Code pending")
         rows.append(
-            f"<tr><td>{i}. {esc(heading)}{note}{leg_list}</td>"
-            f"<td class='num'>{len(s['legs'])}</td>"
-            f"<td class='num'>{fmt_combined(s['combined_odds'])}</td>"
-            f"<td class='num'>{hit}</td><td>{code_cell}</td></tr>")
+            f"<article class='slip reveal' style='--i:{(i - 1) % 9}'>"
+            f"<div class='slip-top'><h3>{i}. {esc(heading)}</h3>"
+            f"<span class='badge {'sky' if code else 'warn'}'>"
+            f"{status}</span></div>"
+            f"<div class='metrics'>"
+            f"<div class='metric'><b>{len(s['legs'])}</b>"
+            f"<span>Legs</span></div>"
+            f"<div class='metric'><b>{fmt_combined(s['combined_odds'])}</b>"
+            f"<span>Combined odds</span></div>"
+            f"<div class='metric'><b>{hit}</b>"
+            f"<span>Estimated hit rate</span></div></div>"
+            f"{code_panel}"
+            + (f"<div class='meta'>{note}</div>" if note else "")
+            + leg_list + "</article>")
     head = ("<p><b>SportyBet codes only — no stake is placed by this "
             "report.</b> Each code carries its SportyBet load link. "
             "Odds are acquisition-time Bookie Nigeria prices (~00:40 WAT); booking re-reads live odds "
@@ -2381,9 +2397,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
     if codes_missing:
         head += ("<p class='note'>Booking codes are being generated now and will be added to this "
                  "table once booking completes. No code is shown here yet — none has been invented.</p>")
-    return (head + "<table><tr><th>Category</th><th>Legs</th><th>Combined odds</th>"
-            "<th>Est. hit rate</th><th>SportyBet code / load link</th></tr>"
-            + "".join(rows) + "</table>")
+    return head + "<div class='slips'>" + "".join(rows) + "</div>"
 
 
 # ------------------------------------------------- report honesty (A3 etc)
@@ -2984,8 +2998,8 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
 
     # The market line is card_text verbatim, so structured board
     # data copies the exact printed line.
-    body = ("<p class='market-line'>%s</p>"
-            % esc(board_presentation.card_text(v, now)))
+    final_text = board_presentation.card_text(v, now)
+    body = ""
     if v["verdict"] != "NO_BET":
         if True:
             _diag = board_presentation.raw_edge_diagnostic(v)
@@ -3070,11 +3084,35 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
                 + (f", selected: {esc(v['market'])} {esc(v['outcome'])}" if sel_count else ", selected market not in live inventory")
                 + ")</summary>" + "".join(ihtml) + "</details>")
 
-    return (f"<section class='card' id='f{n}'><div class='fixture-head'>"
-            f"<span class='teams'>{n}. {esc(v['home'])} v {esc(v['away'])}</span>"
-            f"<span class='badge {badge}'>{esc(pick_label)}</span></div>"
-            f"<div class='meta'>{esc(v['league'])} · Kickoff {esc(kickoff_short(v))} WAT · "
-            f"{esc(v['eventId'])}</div>{flag_html}{body}{raw_html}{inv_html}</section>")
+    confidence = v.get("confidence")
+    confidence_text = ("%.1f%%" % confidence
+                       if isinstance(confidence, (int, float))
+                       and not isinstance(confidence, bool)
+                       else "Not publicly available")
+    ev_value = _ev_pts(v)
+    ev_text = ("Value edge %s" % fmt_edge(v.get("value_edge"))
+               if v.get("value_edge") is not None
+               else "Not publicly available")
+    return (
+        f"<article class='fixture reveal' style='--i:{(n - 1) % 9}' "
+        f"id='f{n}'><div class='fixture-head'>"
+        f"<span class='teams'>{n}. {esc(v['home'])} v {esc(v['away'])}</span>"
+        f"<span class='badge {badge}'>{esc(pick_label)}</span></div>"
+        f"<div class='meta'>{esc(v['league'])} · Kickoff "
+        f"{esc(kickoff_short(v))} WAT · {esc(v['eventId'])}</div>"
+        f"{flag_html}"
+        f"<div class='final'><small>Final pick</small>"
+        f"<strong>{esc(final_text)}</strong></div>"
+        f"<div class='facts'>"
+        f"<div class='fact'><b>{esc(confidence_text)}</b>"
+        f"<span>Interim chance</span></div>"
+        f"<div class='fact'><b>{esc(fmt_odds(v.get('odds')))}</b>"
+        f"<span>Odds</span></div>"
+        f"<div class='fact'><b>{esc(ev_text)}</b><span>Value</span></div>"
+        f"<div class='fact'><b>{esc(pick_label)}</b>"
+        f"<span>Status</span></div></div>"
+        f"<details><summary>Why this pick</summary>{body}</details>"
+        f"{raw_html}{inv_html}</article>")
 
 
 def _load_gated_slips():
@@ -5004,74 +5042,89 @@ def main(argv=None):
         sample_size=_sample, enrichment=enrichment,
         events=ev_by_id)
 
+    hero_html = public_hero(
+        "Today's football board, clear at a glance.",
+        "Start with the summary. Use the slip cards when you want a code. "
+        "Use the fixture cards when you want the final pick and the reason. "
+        "Open a detail section only when you need the audit trail.",
+        [report_date_long, "%d fixtures" % len(verdicts_sorted),
+         "Future fixtures first",
+         "Codes load slips only. No stake is placed."])
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{revised_title}GOAT AI — Daily report — {report_date_long}</title>
+<title>{revised_title}GOAT AI, daily report, {report_date_long}</title>
 <style>{CSS}</style></head>
-<body><main>
-<nav><a href="#dashboard">Dashboard</a><a href="#future-selections">Future selections</a><a href="#count-reconciliation">Count reconciliation</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
-<a href="#block-early">Early</a><a href="#block-morning">Morning</a>
-<a href="#block-afternoon">Afternoon</a><a href="#block-evening">Evening</a>
-<a href="#p0-live">Claims &amp; edge</a><a href="#notes">Notes</a></nav>
-
-<h1>GOAT AI</h1>
+<body>{hero_html}
+<nav aria-label="Report sections"><div class="nav-inner">
+<a href="#summary">Summary</a><a href="#dashboard">Dashboard</a>
+<a href="#future-selections">Future selections</a>
+<a href="#count-reconciliation">Count reconciliation</a>
+<a href="#codes">Slip codes</a><a href="#fixtures">Fixtures</a>
+<a href="#checks">Checks</a><a href="#notes">Notes</a></div></nav>
+<main>
 {revised_banner}
-<p class="sub">Game Outcome AI Technologies — Daily report — {report_date_long}</p>
-<p class="sub">GOAT AI (Game Outcome AI Technologies), {len(verdicts_sorted)} fixtures from Bookie Nigeria, analysed with the
-engine (de-vigged fair implied probability, half-level Both Halves data, combined-score ranking).
-{esc(interim_line)}
-{esc(header_times)}
-{esc(_config_line)}
-Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.</p>
-{postmortem_html}
-{calibration_html}
-{information_html}
-
-<h2 id="dashboard">Dashboard</h2>
+<section id="summary"><h2>Summary</h2>
+<p class="lede">These numbers tell you what is on the board and what can
+still be booked. Warnings sit directly below the summary, before the codes,
+so the reader sees the limits in time.</p>
+<p class="sub">GOAT AI (Game Outcome AI Technologies), {len(verdicts_sorted)}
+fixtures from Bookie Nigeria. {esc(interim_line)} {esc(header_times)}
+{esc(_config_line)} Odds are acquisition-time Bookie Nigeria prices.
+Booking re-reads live odds.</p>
 <div class="statgrid">
-<div class="stat"><b>{_board_data['header']['counts']['slip_eligible']}</b>Slip-eligible</div>
-<div class="stat"><b>{_board_data['header']['counts']['watchlist']}</b>Analysis pick (watchlist)</div>
-<div class="stat"><b>{_board_data['header']['counts']['started']}</b>Started, not bookable</div>
-<div class="stat"><b>{_board_data['header']['counts']['no_bets']}</b>No bets</div>
-<div class="stat"><b>{mean_conf:.1f}%</b>Mean confidence</div>
-<div class="stat"><b>{len(ev_pos)} of {len(bookable)}</b>EV-positive picks</div>
+<div class="stat tile reveal" style="--i:0"><b>{_board_data['header']['counts']['slip_eligible']}</b><span>Slip eligible</span></div>
+<div class="stat tile reveal" style="--i:1"><b>{_board_data['header']['counts']['watchlist']}</b><span>Analysis pick (watchlist)</span></div>
+<div class="stat tile reveal" style="--i:2"><b>{_board_data['header']['counts']['started']}</b><span>Started, not bookable</span></div>
+<div class="stat tile reveal" style="--i:3"><b>{_board_data['header']['counts']['no_bets']}</b><span>No bets</span></div>
+<div class="stat tile reveal" style="--i:4"><b>{mean_conf:.1f}%</b><span>Mean confidence</span></div>
+<div class="stat tile reveal" style="--i:5"><b>{len(ev_pos)} of {len(bookable)}</b><span>Value positive picks</span></div>
 {_ss_stat}
 </div>
-{dashboard_html}
+<div class="panel"><h3>What needs care</h3>
 <p>{esc(odds_line)}</p>
 <p><b>Coverage.</b> {esc(cov_line)}</p>
 {verifier_line}
-{_ss_note}
+{_ss_note}</div>
+{dashboard_html}
+</section>
 
 {future_index_html}
 
 {reconciliation_html}
 
-<h2 id="codes">Slip codes — SportyBet</h2>
+<section id="codes"><h2>Slip codes, SportyBet</h2>
+<p class="lede">Each card has one job. It shows the slip name, the legs,
+the combined odds, the estimated hit rate, and the SportyBet code with its
+load link. Empty and short slips keep their plain reason on the card.</p>
 {slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted)}
-{ad_html}
+</section>
 
-{market_diversity_section(verdicts, events)}
-
-{p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
-
-{p1_shadow_section(run_dir=BASE, date=run_date_str)}
-
-{audit_live_section(run_dir=BASE, date=run_date_str)}
-
-<h2>Fixtures — {len(verdicts_sorted)} in kickoff order</h2>
+<section id="fixtures"><h2>Fixtures, {len(verdicts_sorted)} in kickoff order</h2>
+<p class="lede">The final pick is the large panel on each card. Reasoning,
+raw data, and the market inventory stay hidden until you open them.</p>
 <p class="sub">{esc(cov_line)}</p>
-{''.join(fixture_html)}
+<div class="fixtures">{''.join(fixture_html)}</div>
+</section>
 
-<h2 id="notes">Notes, data quality and sources</h2>
-<footer>
-{notes_section}
-</footer>
-
+<section id="checks"><h2>Checks and audit detail</h2>
+<p class="lede">This detail sits after the decisions. It supports the board
+without scattering audit tables through the main reading path.</p>
+{postmortem_html}
+{calibration_html}
+{information_html}
+{ad_html}
+{market_diversity_section(verdicts, events)}
+{p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
+{p1_shadow_section(run_dir=BASE, date=run_date_str)}
+{audit_live_section(run_dir=BASE, date=run_date_str)}
 {verifier_swaps_html}
 {checklist_html}
-</main></body></html>"""
+</section>
+
+<section id="notes"><h2>Notes, data quality and sources</h2>
+<footer>{notes_section}</footer></section>
+</main><script>{REPORT_JS}</script></body></html>"""
 
     with open(os.path.join(BASE, "board_data.json"), "w",
               encoding="utf-8") as f:
