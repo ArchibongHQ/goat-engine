@@ -109,3 +109,14 @@ class ShadowTests(unittest.TestCase):
             text = fh.read()
         self.assertIn("derive_shadow_record", text)
         self.assertIn("sportybet_stats_packet", text)
+
+    def test_quarantine(self):
+        row = derive_shadow_record(PACKET)
+        self.assertEqual(
+            row["quarantined"]["win_probability"],
+            "odds_derived_not_independent",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
