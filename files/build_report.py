@@ -1941,7 +1941,9 @@ def raw_rows(event, verdict, msport, enrich=None):
                 f"elevation {wv.get('elevation_m')} m")
         if wv.get("venue"):
             wval = f"{wv['venue']} — " + wval
-    add("Weather at kickoff", wval, "Open-Meteo", ts_w, wval is not None)
+    add("Weather at kickoff", wval,
+        w.get("source") or "source not recorded", ts_w,
+        wval is not None)
 
     # FootyMetrics
     fml = ext.get("footymetrics_league")

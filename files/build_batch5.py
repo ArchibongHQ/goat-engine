@@ -537,6 +537,7 @@ def build_model(eid):
     # retrieved_at over current values).
     _wx_cell = (enc.get("match_context", {}) or {}).get("weather") or {}
     weather_retrieved = _wx_cell.get("retrieved_at")
+    weather_source = _wx_cell.get("source")
     _elo_cell = (enc.get("elo", {}) or {}).get("home") or {}
     elo_retrieved = _elo_cell.get("retrieved_at")
     bad_weather = bool((isinstance(precip, (int, float)) and precip >= 4.0) or
@@ -575,6 +576,7 @@ def build_model(eid):
                 h1=h1s, h2=h2s, a1=a1s, a2=a2s, ch=ch, ca=ca, sh=sh, sa=sa, corners_provenance=corners_provenance, sot_provenance=sot_provenance,
                 precip=precip, wind=wind, bad_weather=bad_weather,
                 weather_retrieved=weather_retrieved,
+                weather_source=weather_source,
                 elo_retrieved=elo_retrieved,
                 elo_h=elo_h, elo_a=elo_a, covered=covered, adequate=adequate,
                 h_gf=h_gf, a_gf=a_gf, h_ga=h_ga, a_ga=a_ga,
@@ -1887,7 +1889,7 @@ def rationale_text(eid, M, pick_c, pivoted, orig_under, tier):
         fd_txt = " football-data.co.uk: not covered for this fixture."
     w_txt = ""
     if M["precip"] is not None:
-        w_txt = f" Weather (Open-Meteo, retrieved {M.get('weather_retrieved') or 'not recorded'}): {M['precip']}mm rain, {M['wind']}km/h wind at kickoff; zero weight (1 Dec ruling)."
+        w_txt = f" Weather ({M.get('weather_source') or 'source not recorded'}, retrieved {M.get('weather_retrieved') or 'not recorded'}): {M['precip']}mm rain, {M['wind']}km/h wind at kickoff; zero weight (1 Dec ruling)."
         if M["bad_weather"]: w_txt += " Heavy rain/wind drops confidence only (rule 20)."
     elo_txt = ""
     if M["elo_h"] is not None and M["elo_a"] is not None:

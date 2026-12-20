@@ -61,7 +61,8 @@ DISPLAY_FILES = {
     "sportybet_stats_shadow.py", "arbiter_core.py",
     "arbiter_card.py", "arbiter_slips.py", "arbiter_booking.py",
     "karpathy_audit.py", "arbiter_shadow.py",
-    "gismo_missing_fields.py",
+    "gismo_missing_fields.py", "weather_openmeteo.py",
+    "weather_metnorway.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")

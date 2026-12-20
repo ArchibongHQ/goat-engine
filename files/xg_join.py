@@ -292,6 +292,114 @@ def _apwin_shadow_block(run_dir, verdicts=None, stamp=False):
     return block
 
 
+def _apwin_fallback_block(verdicts, shadow):
+    """APWin fallback after FootyStats and FotMob, shadow only.
+
+    Counted only on fixtures with no real xG from either real
+    source. APWin values stay in apwin_xg under their shadow
+    label, never enter xg or xg_fotmob, and never change a pick.
+    Promotion still needs its shadow bars and an owner decision.
+    """
+    _raw, unique = _unique_verdicts(verdicts)
+    without_real = [v for v in unique if not (
+        _is_real_xg_block(v.get("xg"))
+        or _is_real_xg_block(v.get("xg_fotmob")))]
+    found = sum(1 for v in without_real
+                if _valid_xg_block(v.get("apwin_xg"))
+                and (v.get("apwin_xg") or {}).get("label")
+                == "shadow_only_unpromoted")
+    if not found and isinstance(shadow, dict):
+        # Failed gate path: verdicts stay untouched, so no stamp
+        # exists to count. The shadow reconciliation already
+        # counted both-teams fixtures on the verdict population.
+        reconciled = (shadow.get("reconciliation") or {}).get(
+            "verdict_both_teams")
+        if _valid_count(reconciled, len(unique)):
+            found = min(reconciled, len(without_real))
+    return {
+        "order": ["footystats", "fotmob", "apwin_shadow"],
+        "status": "found" if found else "unavailable",
+        "label": "shadow_only_unpromoted",
+        "affects_selections": False,
+        "fixtures": len(unique),
+        "fixtures_without_real_xg": len(without_real),
+        "fallback_found": found,
+        "fallback_found_rate": (
+            round(found / len(without_real), 4)
+            if without_real else None),
+        "provenance": {
+            "source": "APWin",
+            "method": "APWin season xG/xGA (method unknown, shadow)",
+            "file": "apwin_xg_shadow.json",
+            "per_fixture": "verdict apwin_xg.provenance home/away "
+                           "slug, url, as_of, source, method",
+        },
+        "promotion": "shadow bars first, then owner decision; "
+                     "never automatic",
+    }
+
+
+def _xg_zero_record(coverage, failures=None):
+    """Loud record when a non-empty board has zero real xG."""
+    total = coverage.get("verdicts") or 0
+    if not total or coverage.get("verdicts_with_real_xg"):
+        return None
+    fallback = coverage.get("apwin_fallback") or {}
+    return {
+        "status": "xg_enrichment_failed",
+        "fixtures": total,
+        "real_xg_found": 0,
+        "real_xg_rate": 0.0,
+        "sources_tried": ["footystats", "fotmob", "apwin_shadow"],
+        "apwin_shadow_fallback_found":
+            fallback.get("fallback_found", 0),
+        "apwin_shadow_label": "shadow_only_unpromoted",
+        "failures": list(failures or []),
+        "picks_unchanged": True,
+        "disclosure": (
+            "xG enrichment failed: 0 of "
+            f"{total} fixtures have real xG from FootyStats or "
+            "FotMob. APWin shadow fallback is reported beside "
+            "real xG only and does not change picks. The board "
+            "is goals only for xG inputs."),
+    }
+
+
+def _publish_xg_zero(run_dir, coverage, failures=None):
+    """Put the loud zero record in coverage, coverage.json, health.
+
+    coverage.json is merged only when acquire already wrote it;
+    a join must not mint a fake acquisition coverage file. The
+    join report and pipeline health always carry the record.
+    """
+    record = _xg_zero_record(coverage, failures=failures)
+    if record is None:
+        return None
+    coverage["xg_enrichment_failed"] = record
+    coverage_path = os.path.join(run_dir, "coverage.json")
+    record["coverage_json_updated"] = False
+    try:
+        existing = _load_json(coverage_path)
+        if isinstance(existing, dict):
+            record["coverage_json_updated"] = True
+            existing["xg_enrichment_failed"] = record
+            tmp = coverage_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(existing, f, indent=1)
+            os.replace(tmp, coverage_path)
+    except (OSError, ValueError):
+        record["coverage_json_updated"] = False
+    try:
+        import pipeline_health
+        pipeline_health.record_health_event(
+            run_dir, "xg_enrichment", "failed",
+            detail=record["disclosure"], record=record)
+    except Exception:
+        pass
+    print("XG_ENRICHMENT_FAILED: " + record["disclosure"])
+    return record
+
+
 def _failed_coverage(run_dir, verdicts_path):
     """Coverage block for a failed gate: honest zeros, labelled.
 
@@ -349,6 +457,8 @@ def _failed_coverage(run_dir, verdicts_path):
     shadow = _apwin_shadow_block(run_dir, verdicts=verdicts)
     if shadow is not None:
         coverage["apwin_shadow"] = shadow
+    coverage["apwin_fallback"] = _apwin_fallback_block(
+        verdicts, shadow)
     return coverage
 
 
@@ -416,6 +526,8 @@ def run(run_dir, run_date, source="footystats", n=5,
     }
     if not ok:
         report["coverage"] = _failed_coverage(run_dir, verdicts_path)
+        _publish_xg_zero(run_dir, report["coverage"],
+                         failures=failures)
         with open(report_path, "w") as f:
             json.dump(report, f, indent=1)
         print("XG_JOIN FAILED: " + "; ".join(failures))
@@ -481,6 +593,11 @@ def run(run_dir, run_date, source="footystats", n=5,
                                  stamp=True)
     if shadow is not None:
         coverage["apwin_shadow"] = shadow
+    # Third in order, after FootyStats then FotMob. Shadow only:
+    # counted on fixtures with no real xG, never pooled into it.
+    coverage["apwin_fallback"] = _apwin_fallback_block(
+        verdicts, shadow)
+    _publish_xg_zero(run_dir, coverage, failures=failures)
     report["coverage"] = coverage
 
     if wrap is None:
