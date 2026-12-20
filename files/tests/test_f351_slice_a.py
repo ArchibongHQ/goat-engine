@@ -313,7 +313,7 @@ class TestRationaleRegeneration(unittest.TestCase):
         leg = slip_builder._tier1_synthetic_leg(v, r)
         self.assertIn("Over 1.5", leg["rationale"])
         self.assertNotIn("verdict rationale", leg["rationale"])
-        self.assertIn("raw_edge_quarantine", leg["gate_labels"])
+        self.assertEqual(leg["gate_labels"], ["story_unaligned"])
         self.assertNotIn("data_thin", leg["gate_labels"])
 
 

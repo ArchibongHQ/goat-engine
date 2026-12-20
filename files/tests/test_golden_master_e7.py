@@ -38,7 +38,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import requires_fixture, requires_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -120,6 +120,7 @@ def _lfs_pointer(path):
         return False
 
 
+@requires_path(CORPUS, GOLDEN)
 class TestGoldenMasterCorpus(unittest.TestCase):
     @requires_fixture("runs_2026_12_01")
     @unittest.skipIf(

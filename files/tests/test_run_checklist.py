@@ -682,7 +682,7 @@ class TestSlipBuild(ChecklistCase):
     # borrowed from the verdict's totals family, not the Over 1.5 line.
     # The delivered leg carries c_hat as its confidence field.
     # Test-change-reason: "3 odds" left the board in the 17 Dec 2026
-    # strategy slips; Steady 2 ranks by confidence, which is the
+    # strategy slips; Double Pick ranks by confidence, which is the
     # c_hat the Tier 1 leg carries. Assertions unchanged in intent.
     def _tier1_leg(self, event_id, c_hat, combined_score):
         return dict(self.vs[0], eventId=event_id, home="Home " + event_id[-3:],
@@ -699,7 +699,7 @@ class TestSlipBuild(ChecklistCase):
         legs = [self._tier1_leg("sr:match:301", 69.4, 56.01),
                 self._tier1_leg("sr:match:302", 69.0, 56.93),
                 self._tier1_leg("sr:match:303", 68.6, 56.62)]
-        self.slips = {"Steady 2": {"legs": legs}}
+        self.slips = {"Double Pick": {"legs": legs}}
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS", items["slip-build"]["evidence"])
         self.assertIn("confidence", items["slip-build"]["evidence"])
@@ -708,7 +708,7 @@ class TestSlipBuild(ChecklistCase):
         legs = [self._tier1_leg("sr:match:301", 68.6, 56.62),
                 self._tier1_leg("sr:match:302", 69.4, 56.01),
                 self._tier1_leg("sr:match:303", 69.0, 56.93)]
-        self.slips = {"Steady 2": {"legs": legs}}
+        self.slips = {"Double Pick": {"legs": legs}}
         code, items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
         self.assertIn("confidence", items["slip-build"]["evidence"])

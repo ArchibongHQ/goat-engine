@@ -58,6 +58,6 @@ class F348(unittest.TestCase):
   # story Handicap Away = unaligned), not inherited verdict labels.
   # One-probability truth: c_hat 70 at 1.25 is EV -12.5, so
   # negative_ev is a truthful leg label beside story_unaligned.
-  self.assertEqual(leg["gate_labels"],["negative_ev","story_unaligned"])
+  self.assertEqual(leg["gate_labels"],["negative_value_edge","raw_edge_nonpositive","negative_ev","story_unaligned"])
   self.assertTrue(leg["board_slip_eligible"])
 if __name__=="__main__": unittest.main()
