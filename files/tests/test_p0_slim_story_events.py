@@ -93,6 +93,60 @@ class SlimProjection(unittest.TestCase):
             self.assertIn("slim_events: 1 fixtures", buf.getvalue())
 
 
+class StreamingSlim(unittest.TestCase):
+    """The slim step must not load the full file into memory: on
+    20 Dec 2026 it was itself killed (rc 137) on the real 788 MB
+    events.json, the same failure it exists to prevent."""
+
+    def test_list_shape_and_date_after_events(self):
+        slim = _load("slim_events")
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "events.json")
+            dst = os.path.join(td, "events_story.json")
+            with open(src, "w", encoding="utf-8") as f:
+                json.dump([_event(), _event()], f)
+            slim.main([src, dst])
+            doc = json.loads(pathlib.Path(dst).read_text(encoding="utf-8"))
+            self.assertIsNone(doc["date"])
+            self.assertEqual(len(doc["events"]), 2)
+            with open(src, "w", encoding="utf-8") as f:
+                f.write('{"events": [')
+                json.dump(_event(), f)
+                f.write('], "date": "2026-12-20"}')
+            slim.main([src, dst])
+            doc = json.loads(pathlib.Path(dst).read_text(encoding="utf-8"))
+            self.assertEqual(doc["date"], "2026-12-20")
+            self.assertEqual(len(doc["events"]), 1)
+
+    def test_peak_memory_stays_bounded(self):
+        import tracemalloc
+        slim = _load("slim_events")
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "events.json")
+            dst = os.path.join(td, "events_story.json")
+            big = "x" * 200_000
+            with open(src, "w", encoding="utf-8") as f:
+                f.write("[")
+                for i in range(200):
+                    ev = _event()
+                    ev["raw_gismo_dump"] = big
+                    if i:
+                        f.write(",")
+                    json.dump(ev, f)
+                f.write("]")
+            tracemalloc.start()
+            try:
+                slim.main([src, dst])
+                _cur, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            doc = json.loads(pathlib.Path(dst).read_text(encoding="utf-8"))
+            self.assertEqual(len(doc["events"]), 200)
+            # Whole-file load peaks well past the 40 MB input; a
+            # streaming pass holds one fixture at a time.
+            self.assertLess(peak, 20_000_000)
+
+
 class HealthGate(unittest.TestCase):
     def test_over_limit_fails_by_name(self):
         health = _load("pipeline_health")
