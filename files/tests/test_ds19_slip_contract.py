@@ -408,7 +408,10 @@ class TestDs19SlipContract(unittest.TestCase):
         thin = leg(0, thin_data=True)
         assert sc.compute_slip_score(thin, booking_time=BOOKING) is None
         missing = leg(1)
-        del missing["data_tier"]
+        for key in ("data_tier", "coverage_tier", "tier", "data_100",
+                    "story_data_100", "data_score_published",
+                    "data_score", "score_breakdown"):
+            missing.pop(key, None)
         assert sc.compute_slip_score(missing,
                                      booking_time=BOOKING) is None
         ranked = sc.rank_by_slip_score([thin, leg(2)],

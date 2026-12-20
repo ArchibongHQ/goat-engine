@@ -214,16 +214,18 @@ CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
 
 
 def gate_pass(v, booking_time=None):
-    """Slip-eligible needs positive proof, never absence of blockers.
+    """One eligibility truth for cards, header and slip pool.
 
-    Proof is either an explicit slip_eligible=True stamp from the
-    gate owner, or every gate input present on the card (odds,
-    confidence, implied probability, a SUPPORTED audit label, a
-    fresh odds stamp, story alignment recorded) with headline EV
-    above zero. Negative headline EV handling, stated plainly: a
-    negative-EV pick is watchlist unless it carries the explicit
-    stamp and its lower-bound EV stays inside the clean band
-    (-21.8 pts, Q11); even then its wording stays not value (Q2).
+    Hard blocks only: started or inside buffer, odds over 4h
+    without reprice, explicit thin data or data score under 40,
+    stale audit, NOT_SUPPORTED or UNVERIFIABLE audit, story
+    unaligned without pivot exception, and Under or GG-No
+    direction. Headline EV and lower-bound EV rank categories;
+    they are not a second presentation gate, because lb_ev is
+    computed in the slip builder and is not stamped on verdicts.
+    Other labels are ranking penalties under C-plus, never a
+    second hidden gate. A SUPPORTED or WEAKLY_SUPPORTED audit is
+    positive proof; no stamp alone can override a hard block.
     """
     v = v or {}
     if v.get("verdict") != "SELECTION":
@@ -236,7 +238,7 @@ def gate_pass(v, booking_time=None):
         age = _age_minutes(v, booking_time)
         if age is not None and age > ODDS_REPRICE_MINUTES \
                 and not v.get("repriced_at_booking"):
-            return False  # Q5: over 4h needs live reprice first
+            return False
     if v.get("thin_data") or v.get("verdict_thin_data") \
             or v.get("story_thin_data"):
         return False
@@ -246,42 +248,21 @@ def gate_pass(v, booking_time=None):
             return False
     if audit_blocked(v):
         return False
+    if (_audit_label(v) or "").upper() not in (
+            "SUPPORTED", "WEAKLY_SUPPORTED"):
+        return False
     labels = _labels(v)
     if "story_unaligned" in labels and not v.get("pivot_exception"):
         return False
-    ev = headline_ev(v)
-    # A negative_ev label is the expected stamp on a stamped
-    # clean-band pick, not an extra blocker on that path (Q11).
-    lb = _num(v.get("lb_ev"))
-    clean_band = (v.get("slip_eligible") is True and ev is not None
-                  and ev <= 0 and lb is not None
-                  and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS)
-    blocking = {"negative_ev", "negative_value_edge", "data_thin",
-                "raw_edge_quarantine", "below_confidence_floor",
-                "raw_edge_nonpositive"}
-    if clean_band:
-        blocking.discard("negative_ev")
-    if blocking & set(labels):
+    outcome = str(v.get("outcome") or "").strip().lower()
+    market = str(v.get("market") or "").lower()
+    if outcome.startswith("under") or (
+            "or under" in market
+            and not outcome.startswith("over")) or (
+            ("gg" in market or "btts" in market or "both teams" in market)
+            and outcome == "no"):
         return False
-    if v.get("slip_eligible") is True:
-        if ev is not None and ev <= 0:
-            lb = _num(v.get("lb_ev"))
-            lb_pts = lb * 100.0 if lb is not None else None
-            return lb_pts is not None and lb_pts >= CLEAN_BAND_LB_EV_PTS
-        return ev is not None
-    # No stamp: every gate input must be present and EV positive.
-    if ev is None or ev <= 0:
-        return False
-    if _num(v.get("implied_prob")) is None:
-        return False
-    if (_audit_label(v) or "").upper() != "SUPPORTED":
-        return False
-    if not v.get("odds_retrieved_at"):
-        return False
-    if v.get("story_aligned") is not True and \
-            "story_aligned" not in labels:
-        return False
-    return True
+    return headline_ev(v) is not None
 
 
 def pick_label(v, booking_time=None):
@@ -508,32 +489,61 @@ def coverage_vector(v, now=None):
         xg = _num(block.get("home")) is not None \
             and _num(block.get("away")) is not None \
             and "apwin" not in str(block.get("source") or "").lower()
+    nested = {}
+    for holder in (v.get("one_engine"), v.get("coverage"),
+                   v.get("enrichment")):
+        if isinstance(holder, dict):
+            nested.update(holder)
+            cov = holder.get("coverage")
+            if isinstance(cov, dict):
+                nested.update(cov)
+    elo = (_present(v.get("elo_home"), nested.get("elo_home"))
+           and _present(v.get("elo_away"), nested.get("elo_away"))) \
+        or (_num(v.get("elo_w")) or 0) > 0 \
+        or (_num(nested.get("elo_w")) or 0) > 0
     vector = {
         "xG": "present" if xg else "missing",
-        "Elo": "present" if _present(v.get("elo_home"), v.get("elo"))
-               and _present(v.get("elo_away"), v.get("elo")) else "missing",
+        "Elo": "present" if elo else "missing",
         "availability": "present" if _present(
-            v.get("availability"), v.get("injuries"),
-            v.get("lineups")) else "missing",
-        "weather": "present" if _present(v.get("weather")) else "missing",
+            v.get("availability"), v.get("injuries"), v.get("lineups"),
+            nested.get("availability"), nested.get("injuries"),
+            nested.get("lineups")) else "missing",
+        "weather": "present" if _present(
+            v.get("weather"), nested.get("weather")) else "missing",
         "news": "present" if (_num(v.get("news_rows_verified")) or 0) > 0
-                or _present(v.get("news")) else "missing",
+                or _present(v.get("news"), nested.get("news"))
+                else "missing",
         "odds age": "present" if _age_minutes(v, now) is not None
                     or v.get("odds_retrieved_at") else "missing",
     }
     present = sum(1 for s in vector.values() if s == "present")
     core_missing = [k for k in ("xG", "Elo") if vector[k] == "missing"]
+    score = None
+    for key in ("data_score_published", "story_data_100", "data_100",
+                "data_score"):
+        score = _num(v.get(key))
+        if score is not None:
+            break
+    if score is None and isinstance(v.get("score_breakdown"), dict):
+        score = _num(v["score_breakdown"].get("data"))
+    components = v.get("story_data_score_components") or {}
+    rich_stats = isinstance(components, dict) and sum(
+        _num(components.get(k)) or 0
+        for k in ("last5", "h2h", "stats", "venue", "corners_rates")) >= 40
+    previews = _num(v.get("previews_found")) or 0
     if present >= 5 and not core_missing:
         tier = "full"
     elif present >= 3 and len(core_missing) < 2:
         tier = "partial"
+    elif score is not None and score >= 55 and (rich_stats or previews):
+        # Rich form, head to head, venue and preview data is not
+        # thin merely because xG and Elo fields were not stamped.
+        tier = "partial"
     else:
         tier = "thin"
-    score = _num(v.get("data_score"))
-    if score is None and isinstance(v.get("score_breakdown"), dict):
-        score = _num(v["score_breakdown"].get("data"))
     cap = 100.0 if not core_missing else (
-        65.0 if len(core_missing) == 1 else THIN_QUALITY_CAP)
+        65.0 if len(core_missing) == 1 or tier == "partial"
+        else THIN_QUALITY_CAP)
     capped = min(score, cap) if score is not None else None
     text = ("Coverage tier: %s (%s). Quality %s%s."
             % (tier,
@@ -642,6 +652,16 @@ def card_text(v, booking_time=None):
             win, push, lose)
     implied = _num(v.get("implied_prob"))
     lb = _num(v.get("lb_ev"))
+    audit_note = ""
+    if v.get("evidence_audit_stale"):
+        audit_note = (" Evidence audit is stale for the final pick "
+                      "and odds, so this pick is watchlist until a "
+                      "fresh exact audit passes.")
+    elif (_audit_label(v) or "").upper() in (
+            "NOT_SUPPORTED", "UNVERIFIABLE"):
+        audit_note = (" Evidence audit is %s, so this pick is "
+                      "watchlist and not in slips."
+                      % (_audit_label(v) or "").upper())
     return ("%s: %s%s \u2014 %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
             "Implied (de-vigged fair) %s \u00b7 Value edge %s \u00b7 "
             "Headline EV %s points per 100 staked (%s) \u00b7 "
@@ -654,7 +674,8 @@ def card_text(v, booking_time=None):
                ("%.1f%%" % implied) if implied is not None else "n/a",
                _fmt_signed(v.get("value_edge")), _fmt_signed(ev),
                value_wording(ev),
-               _fmt_signed(lb * 100.0 if lb is not None else None)))
+               _fmt_signed(lb * 100.0 if lb is not None else None))
+            + audit_note)
 
 
 def board_data(verdicts, build_time, delivery_time=None,
@@ -725,3 +746,52 @@ def board_data(verdicts, build_time, delivery_time=None,
         },
         "cards": cards,
     }
+
+
+def excluded_reconciliation(fixtures, verdicts, excluded=None):
+    """Listed fixtures must equal reported plus named excluded.
+
+    No fixture may vanish between fixtures.json and the board.
+    Excluded rows carry identity and reason; a listed fixture
+    with neither verdict nor exclusion is unexplained and fails.
+    """
+    listed = [f for f in fixtures or [] if isinstance(f, dict)]
+    verdict_ids = {v.get("eventId") for v in verdicts or []
+                   if isinstance(v, dict)}
+    rows = []
+    if isinstance(excluded, dict):
+        excluded = excluded.get("excluded") or []
+    for row in excluded or []:
+        if isinstance(row, dict) and row.get("eventId"):
+            rows.append(row)
+    excluded_ids = {r.get("eventId") for r in rows}
+    listed_ids = [f.get("eventId") for f in listed]
+    unexplained = [f for f in listed
+                   if f.get("eventId") not in verdict_ids
+                   and f.get("eventId") not in excluded_ids]
+    # Derive named rows for phantom ids even on old run folders
+    # with no excluded file, so the surface never hides them.
+    derived = []
+    for f in unexplained:
+        eid = str(f.get("eventId") or "")
+        if eid.startswith("sr:match:11111111"):
+            derived.append({
+                "eventId": eid, "home": f.get("home"),
+                "away": f.get("away"), "league": f.get("league"),
+                "ko": f.get("ko") or f.get("kickoff_wat"),
+                "reason": "phantom_11111111",
+                "reason_text": "placeholder event id with no "
+                               "Sportradar record; excluded from "
+                               "analysis and slips, listed here"})
+    if derived:
+        rows.extend(derived)
+        excluded_ids.update(r["eventId"] for r in derived)
+        unexplained = [f for f in unexplained
+                       if f.get("eventId") not in excluded_ids]
+    return {"listed": len(listed_ids),
+            "reported": len([i for i in listed_ids if i in verdict_ids]),
+            "excluded": rows,
+            "excluded_count": len(rows),
+            "unexplained": unexplained,
+            "ok": not unexplained and len(listed_ids) == len(
+                [i for i in listed_ids if i in verdict_ids]) + len(rows)}

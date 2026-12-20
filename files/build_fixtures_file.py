@@ -924,8 +924,25 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
             n_xg += 1
         n_markets += nm
         n_outcomes += no
+    excluded = ctx.get("excluded") or []
+    if excluded:
+        blocks.append(
+            "<section class='card'><h2>Excluded fixtures (%d)</h2>"
+            "<p>Listed fixtures equal reported fixtures plus these "
+            "named exclusions. They were not analysed and are in "
+            "no slip.</p><ul>%s</ul></section>"
+            % (len(excluded), "".join(
+                "<li>%s v %s, %s, kickoff %s, %s: %s</li>" % (
+                    esc(r.get("home") or "?"), esc(r.get("away") or "?"),
+                    esc(r.get("league") or "?"), esc(r.get("ko") or "?"),
+                    esc(r.get("eventId") or "?"),
+                    esc(r.get("reason_text") or r.get("reason")
+                        or "excluded"))
+                for r in excluded)))
     stats = {
         "fixtures": len(fixtures),
+        "listed": len(fixtures) + len(excluded),
+        "excluded": len(excluded),
         "with_verdict": n_verdict,
         "selections": n_verdict - n_no_bet,
         "no_bets": n_no_bet,
@@ -938,7 +955,9 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
     dash = (
         "<div class='card'><h2>Coverage dashboard — %s%s</h2>"
         "<table>"
-        "<tr><td>Fixtures</td><td>%d</td></tr>"
+        "<tr><td>Listed fixtures</td><td>%d</td></tr>"
+        "<tr><td>Reported fixtures</td><td>%d</td></tr>"
+        "<tr><td>Excluded fixtures</td><td>%d</td></tr>"
         "<tr><td>With a verdict</td><td>%d</td></tr>"
         "<tr><td>Selections</td><td>%d</td></tr>"
         "<tr><td>No bet</td><td>%d</td></tr>"
@@ -955,7 +974,8 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "MSport 1X2 only. xG is football-data.co.uk season xG where "
         "covered; "
         "FotMob xG is not presented as a live source.</p></div>"
-        % (esc(date), esc(title_suffix), stats["fixtures"],
+        % (esc(date), esc(title_suffix), stats["listed"],
+           stats["fixtures"], stats["excluded"],
            stats["with_verdict"], stats["selections"],
            stats["no_bets"], stats["without_verdict"],
            stats["msport_priced"], stats["xg_covered"], stats["markets"],
@@ -1113,7 +1133,16 @@ def main(argv=None):
               "file renders verdicts only, so there is nothing to "
               "render.", file=sys.stderr)
         return 2
+    _listed_fixtures = list(fixtures)
     fixtures, dropped_ids = verdict_fixtures(fixtures, verdicts_by_id)
+    _excluded_doc = load_json(
+        os.path.join(run_dir, "excluded_fixtures.json"),
+        "excluded_fixtures.json") if os.path.isfile(
+            os.path.join(run_dir, "excluded_fixtures.json")) else {}
+    import board_presentation as _bp
+    _recon = _bp.excluded_reconciliation(
+        _listed_fixtures, verdicts_list or [], _excluded_doc)
+    _excluded_rows = _recon["excluded"]
     fixtures = sorted(fixtures, key=_ko_sort_key)
     if dropped_ids:
         print("Acquisition fixtures with no verdict, not rendered: "
@@ -1143,7 +1172,8 @@ def main(argv=None):
            (fm.get("xg_away") or {}).get("xg") is not None:
             fotmob_count += 1
 
-    ctx = {"events": events_by_id, "verdicts": verdicts_by_id,
+    ctx = {"excluded": _excluded_rows,
+           "events": events_by_id, "verdicts": verdicts_by_id,
            "enrich": enrich, "msport": msport, "fd_blocks": fd_blocks,
            "derived": derived, "team_news": team_news,
            "fotmob_count": fotmob_count}

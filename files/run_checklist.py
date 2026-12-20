@@ -1558,12 +1558,15 @@ def main():
         _early_cov, _early_cov_err = safe_load(
             os.path.join(run, "early_coverage.json"), {})
         fixtures, fx_err = {}, _early_cov_err
+        excluded_doc, excluded_err = {}, None
         sweep_total = early_sweep_total(_early_cov)
         coverage, cov_err = {}, None
     else:
         fixtures, fx_err = safe_load(os.path.join(run, "fixtures.json"), {})
         sweep_total = (fixtures.get("totalNum")
                        if isinstance(fixtures, dict) else None)
+        excluded_doc, excluded_err = safe_load(
+            os.path.join(run, "excluded_fixtures.json"), {})
         coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
     booking, bk_err = (safe_load(p(opt["booking"])) if opt["booking"] else (None, None))
     codes, cd_err = safe_load(p(opt["codes"]), {})
@@ -1841,7 +1844,32 @@ def main():
                         if e.get("eventId") in proven]
         unproven_board = [e for e in missing_board
                           if e.get("eventId") not in proven]
-        if unproven_board:
+        # Count reconciliation: listed = reported + named excluded.
+        _listed = fixtures if isinstance(fixtures, list) else []
+        _recon = None
+        if _listed and not _early_board:
+            sys.path.insert(0, HERE)
+            import board_presentation as _bp
+            _recon = _bp.excluded_reconciliation(
+                _listed, vs, excluded_doc)
+            if excluded_err:
+                _recon["ok"] = False
+                _recon["unexplained"] = _recon["unexplained"] or [{}]
+        _recon_note = ""
+        if _recon is not None:
+            _recon_note = ("; listed %d = reported %d + excluded %d"
+                           % (_recon["listed"], _recon["reported"],
+                              _recon["excluded_count"]))
+            if _recon["excluded"]:
+                _recon_note += " (" + ", ".join(
+                    "%s %s" % (r.get("eventId"), r.get("reason"))
+                    for r in _recon["excluded"][:12]) + ")"
+        if _recon is not None and not _recon["ok"]:
+            set_("acq-count", "FAIL",
+                 "fixture count does not reconcile%s; unexplained %s"
+                 % (_recon_note,
+                    [f.get("eventId") for f in _recon["unexplained"][:12]]))
+        elif unproven_board:
             set_("acq-count", "FAIL",
                  f"{len(unproven_board)} board events without a market inventory: "
                  + ", ".join(str(e.get("eventId")) for e in unproven_board[:8])
@@ -1863,7 +1891,7 @@ def main():
                  + ", ".join(str(e.get("eventId")) for e in missing[:8])
                  + f"; sweep {total or len(events)} = {_ev_name} {len(events)}")
         elif not count_ok:
-            set_("acq-count", "WARN", f"sweep total {total} != {_ev_name} {len(events)}")
+            set_("acq-count", "WARN", f"sweep total {total} != {_ev_name} {len(events)}" + _recon_note)
         else:
             set_("acq-count", "PASS", f"sweep {total or len(events)} = {_ev_name} {len(events)}; odds+inventory on all")
         ids = [e.get("eventId") for e in events]
@@ -2503,6 +2531,34 @@ def main():
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
         if unknown:
             fail_problems.append(f"category names not in the approved {len(APPROVED_CATEGORIES)}: {unknown}")
+        # Empty-slip gate: qualified legs with zero shipped legs is
+        # a wiring defect and fails. A high empty rate warns with
+        # every empty category named; empty is never padded.
+        _slip_rows = (sdata.get("slips")
+                      if isinstance(sdata, dict) else None) or []
+        _empty_rows = [r for r in _slip_rows if isinstance(r, dict)
+                       and not (r.get("legs") or [])]
+        for _r in _empty_rows:
+            _q = _r.get("qualified")
+            if _q is None:
+                _q = (_r.get("pool_counts") or {}).get("qualified")
+            if isinstance(_q, (int, float)) and _q > 0:
+                fail_problems.append(
+                    "empty slip %s has qualified %s but 0 legs: %s"
+                    % (_r.get("category") or _r.get("name"), _q,
+                       _r.get("empty_reason") or _r.get("note")
+                       or "no exact reason recorded"))
+            elif not (_r.get("empty_reason") or _r.get("note")):
+                warn_problems.append(
+                    "empty slip %s has no exact reason"
+                    % (_r.get("category") or _r.get("name")))
+        if _slip_rows and len(_empty_rows) * 2 > len(_slip_rows):
+            warn_problems.append(
+                "empty slips %d of %d categories (%.0f%%): %s"
+                % (len(_empty_rows), len(_slip_rows),
+                   100.0 * len(_empty_rows) / len(_slip_rows),
+                   ", ".join(str(r.get("category") or r.get("name"))
+                             for r in _empty_rows)))
         # Ranking: each category's effective rank_key from
         # slips_config.json (source of truth), verified with the exact
         # tuple/tie handling slip_builder ranks by (leg_rank_key).

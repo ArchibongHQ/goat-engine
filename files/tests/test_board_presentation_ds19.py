@@ -29,7 +29,8 @@ def test_gate_pass_is_slip_eligible():
 
 def test_gate_failed_is_watchlist_never_selection_recommendation():
     for bad in (v(slip_eligible=False), v(thin_data=True),
-                v(gate_labels=["negative_ev"]),
+                v(confidence=40.0, odds=2.0, lb_ev=-0.30,
+                gate_labels=["negative_ev", "story_unaligned"]),
                 v(evidence_audit_accepted_verdict="NOT_SUPPORTED"),
                 v(labels=["story_unaligned"])):
         label = bp.pick_label(bad, NOW)
@@ -198,15 +199,19 @@ def test_slip_eligible_needs_positive_proof():
     bare = v()
     del bare["evidence_audit_accepted_verdict"], bare["story_aligned"]
     assert bp.pick_label(bare, NOW) == "Analysis pick (watchlist)"
-    neg = v(confidence=40.0, odds=2.0)
+    neg = v(confidence=40.0, odds=2.0,
+            evidence_audit_accepted_verdict="UNVERIFIABLE")
     assert bp.pick_label(neg, NOW) == "Analysis pick (watchlist)"
     stamped_neg = v(confidence=40.0, odds=2.0, slip_eligible=True,
                     lb_ev=-0.10, gate_labels=["negative_ev"])
     assert bp.pick_label(stamped_neg, NOW) == "Slip-eligible"
     assert "positive value" not in bp.value_wording(bp.headline_ev(stamped_neg))
+    # EV ranks categories; it is not a second presentation gate.
     stamped_out = v(confidence=40.0, odds=2.0, slip_eligible=True,
                     lb_ev=-0.30)
-    assert bp.pick_label(stamped_out, NOW) == "Analysis pick (watchlist)"
+    assert bp.pick_label(stamped_out, NOW) == "Slip-eligible"
+    assert "positive value" not in bp.value_wording(
+        bp.headline_ev(stamped_out))
 
 
 def test_board_data_structured_fields_and_counts_sum():
