@@ -247,5 +247,117 @@ class WeatherBatchCacheRetry(unittest.TestCase):
                           event["weather"]["error"])
 
 
+def met_row():
+    return {"properties": {"meta": {"updated_at": "2026-12-20T10:00:00Z"},
+            "timeseries": [{
+                "time": "2026-12-20T14:00:00Z",
+                "data": {"instant": {"details": {
+                    "air_temperature": 8.5,
+                    "relative_humidity": 71.0,
+                    "wind_speed": 3.0}},
+                    "next_1_hours": {"details": {
+                        "precipitation_amount": 0.4}}}}]}}
+
+
+class WeatherLawfulMetNorway(unittest.TestCase):
+    def test_terms_gate_never_fetches_without_human_acceptance(self):
+        import weather_metnorway as wx
+        events = [weather_event(1)]
+        summary = wx.attach_weather(
+            events,
+            fetcher=lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("fetch must not run")),
+            contact="support@example.com", terms_accepted=False)
+        self.assertEqual(summary["status"], "blocked_by_terms")
+        self.assertEqual(summary["with_weather"], 0)
+        self.assertIn("human in authority", events[0]["weather"]["error"])
+
+    def test_contact_required_and_identifying_user_agent(self):
+        import weather_metnorway as wx
+        with self.assertRaises(ValueError):
+            wx.user_agent("")
+        self.assertIn("support@example.com",
+                      wx.user_agent("support@example.com"))
+
+    def test_met_forecast_attaches_attribution_and_truncates_coords(self):
+        import weather_metnorway as wx
+        calls = []
+        def fetcher(url, timeout=25, headers=None):
+            calls.append((url, headers))
+            return 200, met_row(), {
+                "Expires": "Wed, 01 Jan 2031 00:00:00 GMT",
+                "Last-Modified": "Sun, 20 Dec 2026 10:00:00 GMT"}
+        events = [weather_event(1, coords="51.50009,-0.12009")]
+        with tempfile.TemporaryDirectory() as td:
+            summary = wx.attach_weather(
+                events, fetcher=fetcher, contact="support@example.com",
+                terms_accepted=True,
+                forecast_cache_path=os.path.join(td, "met.json"),
+                retrieved_at="2026-12-20T11:00:00Z")
+        self.assertEqual(summary["with_weather"], 1)
+        self.assertEqual(summary["provider"], "met-norway")
+        self.assertIn("lat=51.5000", calls[0][0])
+        self.assertIn("lon=-0.1200", calls[0][0])
+        self.assertIn("support@example.com",
+                      calls[0][1]["User-Agent"])
+        value = events[0]["weather"]["value"]
+        self.assertEqual(value["temperature_c"], 8.5)
+        self.assertEqual(value["precipitation_mm"], 0.4)
+        self.assertEqual(value["wind_speed_kmh"], 10.8)
+        self.assertIn("MET Norway", value["attribution"])
+        self.assertIn("CC BY 4.0", value["attribution"])
+
+    def test_forecast_cache_honours_expires_and_if_modified_since(self):
+        import weather_metnorway as wx
+        calls = []
+        replies = [
+            (200, met_row(), {
+                "Expires": "Sun, 20 Dec 2026 10:30:00 GMT",
+                "Last-Modified": "Sun, 20 Dec 2026 10:00:00 GMT"}),
+            (304, None, {
+                "Expires": "Wed, 01 Jan 2031 00:00:00 GMT",
+                "Last-Modified": "Sun, 20 Dec 2026 10:00:00 GMT"}),
+        ]
+        def fetcher(url, timeout=25, headers=None):
+            calls.append(headers or {})
+            return replies.pop(0)
+        with tempfile.TemporaryDirectory() as td:
+            cache = os.path.join(td, "met.json")
+            first = [weather_event(1)]
+            wx.attach_weather(
+                first, fetcher=fetcher, contact="support@example.com",
+                terms_accepted=True, forecast_cache_path=cache,
+                retrieved_at="2026-12-20T10:15:00Z")
+            second = [weather_event(1)]
+            summary = wx.attach_weather(
+                second, fetcher=fetcher, contact="support@example.com",
+                terms_accepted=True, forecast_cache_path=cache,
+                retrieved_at="2026-12-20T10:15:00Z")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(summary["forecast_cache_hits"], 1)
+            third = [weather_event(1)]
+            summary = wx.attach_weather(
+                third, fetcher=fetcher, contact="support@example.com",
+                terms_accepted=True, forecast_cache_path=cache,
+                retrieved_at="2026-12-20T11:00:00Z")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(
+                calls[1]["If-Modified-Since"],
+                "Sun, 20 Dec 2026 10:00:00 GMT")
+            self.assertEqual(summary["with_weather"], 1)
+
+    def test_missing_coords_explicit_no_openmeteo_geocode(self):
+        import weather_metnorway as wx
+        events = [weather_event(1, coords=None)]
+        summary = wx.attach_weather(
+            events,
+            fetcher=lambda *a, **k: (_ for _ in ()).throw(
+                AssertionError("fetch must not run")),
+            contact="support@example.com", terms_accepted=True)
+        self.assertEqual(summary["with_weather"], 0)
+        self.assertIn("no stadium coordinates",
+                      events[0]["weather"]["error"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

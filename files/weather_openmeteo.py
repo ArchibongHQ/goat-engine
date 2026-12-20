@@ -158,16 +158,20 @@ def fetch_with_retry(url, fetcher, sleep=time.sleep, timeout=25,
     return None, None, attempts, "retry attempts exhausted"
 
 
-def _forecast_url(points):
+def _forecast_url(points, api_key=None):
     lats = ",".join(f"{p[0]:.5f}" for p in points)
     lons = ",".join(f"{p[1]:.5f}" for p in points)
-    return ("https://api.open-meteo.com/v1/forecast"
+    host = ("customer-api.open-meteo.com" if api_key
+            else "api.open-meteo.com")
+    key = f"&apikey={quote(api_key)}" if api_key else ""
+    return (f"https://{host}/v1/forecast"
             f"?latitude={lats}&longitude={lons}"
             "&hourly=temperature_2m,precipitation,wind_speed_10m,"
-            "relative_humidity_2m&forecast_days=2&timezone=GMT")
+            "relative_humidity_2m&forecast_days=2&timezone=GMT" + key)
 
 
-def openmeteo_batch(points, fetcher, sleep=time.sleep, timeout=25):
+def openmeteo_batch(points, fetcher, sleep=time.sleep, timeout=25,
+                    api_key=None):
     """Forecast rows for unique points, 50 points per call.
 
     Returns (rows, errors, calls): rows and errors keyed by point,
@@ -180,7 +184,7 @@ def openmeteo_batch(points, fetcher, sleep=time.sleep, timeout=25):
         chunk = unique[start:start + BATCH_SIZE]
         calls += 1
         status, data, _attempts, error = fetch_with_retry(
-            _forecast_url(chunk), fetcher, sleep=sleep,
+            _forecast_url(chunk, api_key=api_key), fetcher, sleep=sleep,
             timeout=timeout)
         if error or data is None:
             for point in chunk:
@@ -203,14 +207,17 @@ def openmeteo_batch(points, fetcher, sleep=time.sleep, timeout=25):
     return rows, errors, calls
 
 
-def _geocode(event, fetcher, sleep, timeout):
+def _geocode(event, fetcher, sleep, timeout, api_key=None):
     stadium = ((event.get("stats") or {}).get("stadium") or {})
     city, country = stadium.get("city"), stadium.get("country")
     if not city:
         return None, "weather_unavailable: no stadium city held"
     query = f"{city}, {country}" if country else str(city)
-    url = ("https://geocoding-api.open-meteo.com/v1/search"
-           f"?name={quote(query)}&count=1&language=en&format=json")
+    host = ("customer-geocoding-api.open-meteo.com" if api_key
+            else "geocoding-api.open-meteo.com")
+    key = f"&apikey={quote(api_key)}" if api_key else ""
+    url = (f"https://{host}/v1/search"
+           f"?name={quote(query)}&count=1&language=en&format=json{key}")
     _status, data, _attempts, error = fetch_with_retry(
         url, fetcher, sleep=sleep, timeout=timeout)
     results = (data or {}).get("results") or []
@@ -283,7 +290,7 @@ def _value_from_row(event, row, point, coords_source):
 
 def attach_weather(events, fetcher=None, cache_path=None,
                    licence_cleared=False, sleep=time.sleep,
-                   timeout=25, retrieved_at=None):
+                   timeout=25, retrieved_at=None, api_key=None):
     """Attach explicit weather to every event. Returns a summary.
 
     No licence clearance means no fetch at all. That is the
@@ -299,6 +306,8 @@ def attach_weather(events, fetcher=None, cache_path=None,
                "status": "ok" if licence_cleared
                else "blocked_by_licence",
                "licence_cleared": bool(licence_cleared),
+               "provider": "open-meteo",
+               "commercial_route": bool(api_key),
                "affects_selections": False}
     if not licence_cleared or fetcher is None:
         error = LICENCE_BLOCK if not licence_cleared else (
@@ -332,7 +341,8 @@ def attach_weather(events, fetcher=None, cache_path=None,
                                    "stadium_cache")
             continue
         summary["geocode_calls"] += 1
-        found, error = _geocode(event, fetcher, sleep, timeout)
+        found, error = _geocode(event, fetcher, sleep, timeout,
+                                api_key=api_key)
         if found:
             resolved[id(event)] = found
             if key:
@@ -347,7 +357,8 @@ def attach_weather(events, fetcher=None, cache_path=None,
               if v[0] is not None]
     summary["points"] = len(set(points))
     rows, errors, calls = openmeteo_batch(
-        points, fetcher, sleep=sleep, timeout=timeout)
+        points, fetcher, sleep=sleep, timeout=timeout,
+        api_key=api_key)
     summary["batch_calls"] = calls
     for event in events:
         lat, lon, source = resolved[id(event)]

@@ -83,6 +83,7 @@ STAGE_FILES = (
     # cached, retry aware weather. Unstaged, weather would read
     # missing with a named module error instead of fetching.
     "weather_openmeteo.py",
+    "weather_metnorway.py",
 )
 
 
