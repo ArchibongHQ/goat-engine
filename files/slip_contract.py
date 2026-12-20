@@ -652,9 +652,8 @@ def _eligible_pool(category, verdicts, booking_time=None):
         for leg in verdicts or []:
             if isinstance(leg, dict) and id(leg) not in ranked_ids:
                 exclusions.append(_exclusion(
-                    leg, leg_contract_reason(category, leg,
-                                             booking_time)
-                    or "slip_score_null"))
+                    leg, slip_score_null_reason(
+                        category, leg, booking_time)))
     for leg in ranked:
         eid = str(leg.get("eventId") or "")
         if not eid:
@@ -702,6 +701,20 @@ def apply_combined_odds_cap(category, legs, cfg=None):
     return kept, dropped
 
 
+def _empty_reason(qualified, exclusions):
+    """No silent empty: an empty slip names its qualified pool
+    and the exclusion reasons that emptied it."""
+    reasons = {}
+    for exc in exclusions or []:
+        key = str((exc or {}).get("reason") or "unknown")
+        reasons[key] = reasons.get(key, 0) + 1
+    detail = ("; exclusions: " + ", ".join(
+        "%s=%d" % kv for kv in sorted(reasons.items()))) \
+        if reasons else "; no exclusions recorded"
+    return ("0 legs shipped from %d qualified leg(s)%s; "
+            "ships empty, never padded" % (qualified, detail))
+
+
 def build_short_slips(verdicts, booking_time=None, cfg=None):
     """P1 and P3 to P7 from the slip-eligible pool.
 
@@ -728,9 +741,14 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
                              booking_time=booking_time,
                              display_name=disp, cfg=cfg)
         metrics = slip_metrics(kept)
+        all_exclusions = exclusions + dropped
         built[name] = {
             "category": name, "display_name": disp,
             "requested_legs": n, "legs": kept,
+            "qualified": len(pool),
+            "empty_reason": (None if kept else
+                             _empty_reason(len(pool),
+                                           all_exclusions)),
             "metrics": metrics,
             "joint_p": metrics["joint_hit_probability"],
             "implied_p": metrics["implied_probability"],
@@ -738,7 +756,7 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "one_in_n": metrics["one_in_n"],
             "metrics_line": metrics_line(name, kept, metrics, cfg),
             "label_class": label_class(name, kept, cfg),
-            "exclusions": exclusions + dropped,
+            "exclusions": all_exclusions,
             "shortfall": note,
             "step_up_only": name == "top_8_slip_score",
             "default": name != "top_8_slip_score",
@@ -759,6 +777,9 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
     built[name] = {
         "category": name, "display_name": disp,
         "requested_legs": n, "legs": [], "singles": singles,
+        "qualified": len(pool),
+        "empty_reason": (None if singles else
+                         _empty_reason(len(pool), exclusions)),
         "metrics": None, "joint_p": None, "implied_p": None,
         "ev": None, "one_in_n": None,
         "metrics_line": (
@@ -901,16 +922,64 @@ def _clamp01(x):
     return min(1.0, max(0.0, x))
 
 
+# Board coverage tiers (full/partial/thin, Q15) and Slip Score
+# tiers (full/standard/sparse, gate config) name the same three
+# levels. Without this map every partial/thin leg scored null
+# and the Slip Score slips shipped empty (20 Dec 2026).
+_TIER_ALIASES = {"partial": "standard", "thin": "sparse"}
+
+
+def _tier_from_data_100(value, tier_values):
+    """data_100 to Slip Score tier: 70+ full, 40+ standard,
+    below 40 sparse (the thin_data boundary)."""
+    score = _num(value)
+    if score is None:
+        return None, None
+    name = "full" if score >= 70 else \
+        "standard" if score >= 40 else "sparse"
+    if name in tier_values:
+        return tier_values[name], name.title()
+    return None, None
+
+
 def _data_tier_value(leg, tier_values):
-    for key in ("data_tier", "coverage_tier", "tier"):
-        raw = (leg or {}).get(key)
-        if isinstance(raw, str) and raw.strip().lower() in tier_values:
-            return tier_values[raw.strip().lower()], raw.strip().title()
-    cov = (leg or {}).get("coverage") or {}
+    leg = leg or {}
+    raws = [leg.get(key) for key in
+            ("data_tier", "coverage_tier", "tier")]
+    cov = leg.get("coverage")
     if isinstance(cov, dict):
-        raw = cov.get("tier")
-        if isinstance(raw, str) and raw.strip().lower() in tier_values:
-            return tier_values[raw.strip().lower()], raw.strip().title()
+        raws.append(cov.get("tier"))
+    one = leg.get("one_engine")
+    if isinstance(one, dict):
+        ocov = one.get("coverage")
+        if isinstance(ocov, dict):
+            raws.append(ocov.get("tier"))
+        raws.append(one.get("coverage_tier"))
+    for raw in raws:
+        if isinstance(raw, str) and raw.strip():
+            name = _TIER_ALIASES.get(raw.strip().lower(),
+                                     raw.strip().lower())
+            if name in tier_values:
+                return tier_values[name], name.title()
+        elif _num(raw) is not None:
+            # Some stamps carry the numeric data_100 in data_tier.
+            value, name = _tier_from_data_100(raw, tier_values)
+            if value is not None:
+                return value, name
+    for key in ("data_100", "story_data_100"):
+        value, name = _tier_from_data_100(leg.get(key), tier_values)
+        if value is not None:
+            return value, name
+    for block_key in ("selection", "score"):
+        block = leg.get(block_key)
+        if isinstance(block, dict):
+            inner = block.get("score") if block_key == "selection" \
+                else block
+            if isinstance(inner, dict):
+                value, name = _tier_from_data_100(
+                    inner.get("data_100"), tier_values)
+                if value is not None:
+                    return value, name
     return None, None
 
 
@@ -950,6 +1019,37 @@ def _story_value(leg, story_values):
             str(pick.get("outcome") or "").strip().lower():
         return aligned, "aligned"
     return None, None
+
+
+def slip_score_null_reason(category, leg, booking_time=None,
+                           gate_cfg=None):
+    """Why a leg has no Slip Score, named, never a bare null.
+
+    Contract failures keep their contract reason; otherwise the
+    first missing score input is named so an empty Slip Score
+    slip explains itself instead of shipping silent."""
+    reason = leg_contract_reason(category, leg, booking_time)
+    if reason:
+        return reason
+    try:
+        ss = _slip_score_config(gate_cfg)
+    except SlipContractError as exc:
+        return "slip_score_config:%s" % exc
+    if leg_probability(leg) is None:
+        return "slip_score_null:missing_probability"
+    odds = _num((leg or {}).get("odds"))
+    if odds is None or odds <= 1.0:
+        return "slip_score_null:missing_odds"
+    tier_value, _name = _data_tier_value(leg, ss["data_tier_values"])
+    if tier_value is None:
+        return "slip_score_null:missing_data_tier"
+    age = _odds_age_hours(leg, booking_time)
+    if age is None or age < 0:
+        return "slip_score_null:missing_odds_age"
+    story_value, _sname = _story_value(leg, ss["story_values"])
+    if story_value is None:
+        return "slip_score_null:missing_story_alignment"
+    return "slip_score_null:unexplained"
 
 
 def compute_slip_score(leg, category="top_3_slip_score",
