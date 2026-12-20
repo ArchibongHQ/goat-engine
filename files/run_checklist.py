@@ -174,12 +174,20 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "3 odds", "3.0 Odds Enhanced", "Steady 2", "Steady 5", "Bold 10", "Bold 20", "Long 50",
+    "3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5", "Bold 10", "Bold 20", "Long 50",
     "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
     "Value Picks", "Banker Treble", "Clean Sheet",
     # Audit 18 Dec 2026: 3 new slips plus restored 3 odds and
     # 3.0 Odds Enhanced beside it, 21 categories.
     "EV+ Six", "Verified Three", "Plus-Line Away Five",
+    # DS19 slips (PR #829): Steady 2 renamed Double Pick, plus
+    # Single Pick, slip-score Top 3 / Short 5 / Top 8, Non-Under
+    # Three and Singles Basket. 27 categories, matching
+    # slips_config.json approved_slips.
+    "Single Pick", "Top 3 by Slip Score (provisional)",
+    "Short 5 by Slip Score (provisional)",
+    "Top 8 by Slip Score (provisional, step-up only)",
+    "Non-Under Three", "Singles Basket (separate codes)",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
@@ -208,7 +216,14 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "xG 10": "xg_10",
     "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
-    "Steady 2": "steady_2", "Steady 5": "steady_5",
+    "Steady 2": "steady_2", "Double Pick": "steady_2",
+    "Single Pick": "single_pick",
+    "Top 3 by Slip Score (provisional)": "top_3_slip_score",
+    "Short 5 by Slip Score (provisional)": "top_5_slip_score",
+    "Top 8 by Slip Score (provisional, step-up only)": "top_8_slip_score",
+    "Non-Under Three": "non_under_three",
+    "Singles Basket (separate codes)": "singles_basket",
+    "Steady 5": "steady_5",
     "Bold 10": "bold_10", "Bold 20": "bold_20",
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
