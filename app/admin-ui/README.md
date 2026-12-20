@@ -26,8 +26,10 @@ file on every change and loaded again at boot. A corrupt controls file is
 named in health and blocks control changes, so an engaged kill switch is
 never silently reset by a bad file. Set `ADMIN_RECORDS_PATH` to a file
 path and the self-exclusions, announcements, milestones, beta consent
-records, local queue items and decisions, and local account actions are
-saved to that file on every change and loaded again at boot. A corrupt records
+records, local queue items and decisions, local account actions, and
+sign-in and step-up lockouts are saved to that file on every change and
+loaded again at boot, so a restart never hands back the password
+guesses a lock had already taken away. A corrupt records
 file is named in health and blocks record changes, so an active
 self-exclusion is never silently dropped by a bad file. Without a path,
 that part stays in memory, as before. The localhost supervisor sets all
@@ -128,7 +130,10 @@ articles, macros, tags, tier routes and the rota shape.
   counting. The refusal names the minutes left, and the lock expires
   on its own when they pass. A request that started before the lock
   cannot test its password after the lock. A successful sign-in or
-  step-up clears its failure count.
+  step-up clears its failure count. With `ADMIN_RECORDS_PATH` set, the
+  failure counts and locks save with the durable admin records and load
+  again at boot, with expired entries dropped, so restarting the admin
+  does not clear a lock that still has minutes left.
 - Every mutation appends a hash-chained audit entry with actor, role,
   action, reference and reason. Entries are frozen, the log is admin only,
   filterable by actor, reference and action, and has no update or delete
