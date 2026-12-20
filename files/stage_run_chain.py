@@ -74,6 +74,10 @@ STAGE_FILES = (
     # Issue #489: acquire.py runs this beside itself to emit the
     # football-data proof; unstaged, every run skipped the proof.
     "verify_football_data_uses.py",
+    # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
+    # cached, retry aware weather. Unstaged, weather would read
+    # missing with a named module error instead of fetching.
+    "weather_openmeteo.py",
 )
 
 

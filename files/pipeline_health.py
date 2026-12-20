@@ -401,6 +401,46 @@ def record_stage(run_dir, stage, status, detail="", now=None,
         return False
 
 
+def record_health_event(run_dir, name, status, detail="",
+                        record=None, now=None):
+    """Record a named health event beside the pipeline stages.
+
+    For loud data failures that are not a pipeline stage, such as
+    xg_enrichment_failed on a board that still ships goals only.
+    Health events never move stopped_at and never block delivery.
+    Returns True on write, False on any problem. Never raises.
+    """
+    try:
+        if not name or status not in STATUSES:
+            print(f"pipeline_health: unknown health event "
+                  f"{name!r}/{status!r}, not recorded",
+                  file=sys.stderr)
+            return False
+        if not os.path.isdir(run_dir):
+            print(f"pipeline_health: run dir missing {run_dir}, "
+                  f"health event {name} not recorded",
+                  file=sys.stderr)
+            return False
+        doc = load_stage_results(run_dir)
+        doc.setdefault("date",
+                       os.path.basename(os.path.normpath(run_dir)))
+        doc.setdefault("health_events", {})[name] = {
+            "status": status,
+            "detail": detail or "",
+            "record": record,
+            "recorded_at_wat":
+                _now_wat(now).isoformat(timespec="seconds"),
+        }
+        doc["stopped_at"] = stopped_at(doc)
+        _atomic_write_json(
+            os.path.join(run_dir, STAGE_RESULTS_FILENAME), doc)
+        return True
+    except Exception as exc:  # noqa: BLE001 - fail-open contract
+        print(f"pipeline_health: health event failed ({exc!r}); "
+              f"continuing", file=sys.stderr)
+        return False
+
+
 def _ledger_module():
     import importlib.util
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)),

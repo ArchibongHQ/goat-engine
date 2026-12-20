@@ -175,7 +175,8 @@ for i, ev in enumerate(events_in):
             "season": (mdata.get("season") or {}).get("name"),
         }
         stats["stadium"] = {"name": stadium.get("name"), "city": stadium.get("city"),
-                            "country": stadium.get("country"), "capacity": stadium.get("capacity")}
+                            "country": stadium.get("country"), "capacity": stadium.get("capacity"),
+                            "googlecoords": stadium.get("googlecoords")}
     except (KeyError, IndexError, TypeError) as e:
         stats["error"] = f"match_info parse failed: {e}"
         ev["stats"] = stats
@@ -294,84 +295,60 @@ if be and isinstance(be, dict):
                 "matched_name": t.get("name")}
 print(f"  beyondELO teams indexed: {len(elo_by_team)}", flush=True)
 
-# ---------------------------------------------------------------- stage 3c: weather (Open-Meteo)
-geo_cache = {}
-def geocode(city, country):
-    key = f"{city}|{country}"
-    if key in geo_cache:
-        return geo_cache[key]
-    q = f"{city}, {country}" if country else city
-    st, js, _ = fetch(f"https://geocoding-api.open-meteo.com/v1/search?name={quote(q)}&count=1&language=en&format=json",
-                      timeout=25, source="open-meteo:geocode")
-    res = None
-    if js and js.get("results"):
-        r0 = js["results"][0]
-        res = {"latitude": r0.get("latitude"), "longitude": r0.get("longitude"),
-               "name": r0.get("name"), "country": r0.get("country")}
-    geo_cache[key] = res
-    return res
+# ---------------------------------------------------------------- stage 3c: weather
+# Slice 2, 20 Dec 2026: stadium googlecoords first, on-disk stadium
+# cache second, one geocode per unknown stadium last. Forecasts batch
+# 50 points per call, 429/503 retry at most 3 attempts respecting
+# Retry-After, and every missing fixture says weather_unavailable.
+# Licence gate: the Open-Meteo free API is non commercial only for
+# this product on the licence record, so nothing fetches until
+# GOAT_WEATHER_LICENCE_CLEARED=1 records a lawful route or paid plan.
+def _weather_fetcher(url, timeout=25):
+    dt = time.time() - _last_call[0]
+    if dt < PACE:
+        time.sleep(PACE - dt)
+    _last_call[0] = time.time()
+    r = session.get(url, timeout=timeout)
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    return r.status_code, data, dict(r.headers)
 
-weather_cache = {}
-for ev in events_in:
-    stt = (ev.get("stats") or {}).get("stadium") or {}
-    city, country = stt.get("city"), stt.get("country")
-    ko = ev.get("kickoff_wat", "")
-    wx = {"source": "open-meteo", "retrieved_at": TS(), "value": None, "error": None}
-    if city:
-        g = geocode(city, country)
-        if g and g.get("latitude") is not None:
-            wkey = (round(g["latitude"], 2), round(g["longitude"], 2), ko[:13])
-            if wkey not in weather_cache:
-                url = ("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}"
-                       "&hourly=temperature_2m,precipitation,wind_speed_10m,relative_humidity_2m"
-                       "&forecast_days=2&timezone=GMT").format(g["latitude"], g["longitude"])
-                st, js, _ = fetch(url, timeout=25, source="open-meteo:forecast")
-                weather_cache[wkey] = js
-            js = weather_cache[wkey]
-            if js:
-                try:
-                    times = js["hourly"]["time"]
-                    ko_dt = parse_dt(ko.replace(" ", "T"))
-                    target = ko_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:00")
-                    idx = times.index(target) if target in times else None
-                    if idx is None:
-                        idx = min(range(len(times)),
-                                  key=lambda i: abs((parse_dt(times[i]) - ko_dt).total_seconds()))
-                    h = js["hourly"]
-                    wx["value"] = {
-                        "venue": f"{stt.get('name')}, {city}, {country}",
-                        "latitude": g["latitude"], "longitude": g["longitude"],
-                        "elevation_m": js.get("elevation"),
-                        "kickoff_hour_utc": times[idx],
-                        "temperature_c": h["temperature_2m"][idx],
-                        "precipitation_mm": h["precipitation"][idx],
-                        "wind_speed_kmh": h["wind_speed_10m"][idx],
-                        "humidity_pct": h["relative_humidity_2m"][idx],
-                    }
-                except (KeyError, IndexError, ValueError) as e:
-                    wx["error"] = f"forecast parse failed: {e}"
-            else:
-                wx["error"] = "forecast fetch failed"
-        else:
-            wx["error"] = f"geocode failed for {city}, {country}"
-    else:
-        wx["error"] = "no stadium city from gismo"
-    ev["weather"] = wx
-
-pairs = []
-for ev in events_in:
-    w = (ev.get("weather") or {}).get("value") or {}
-    if w.get("latitude") is not None:
-        pairs.append((ev, w))
-for ci in range(0, len(pairs), 20):
-    chunk = pairs[ci:ci + 20]
-    lats = ",".join(str(w["latitude"]) for _ev, w in chunk)
-    lons = ",".join(str(w["longitude"]) for _ev, w in chunk)
-    st, js, _ = fetch(f"https://api.open-meteo.com/v1/elevation?latitude={lats}&longitude={lons}",
-                      timeout=25, source="open-meteo:elevation")
-    if js and js.get("elevation"):
-        for (_ev, w), e in zip(chunk, js["elevation"]):
-            w["elevation_m"] = e
+try:
+    import weather_openmeteo as _wx
+    weather_summary = _wx.attach_weather(
+        events_in, fetcher=_weather_fetcher,
+        cache_path=os.environ.get(
+            "GOAT_STADIUM_COORDS_CACHE",
+            os.path.join(RAW, "stadium_coords_cache.json")),
+        licence_cleared=os.environ.get(
+            "GOAT_WEATHER_LICENCE_CLEARED") == "1",
+        retrieved_at=TS())
+except Exception as _wx_e:
+    weather_summary = {
+        "fixtures": len(events_in), "with_weather": 0,
+        "missing": len(events_in), "weather_share": 0.0 if events_in else None,
+        "status": "module_unavailable", "affects_selections": False,
+        "weather_unavailable": (
+            "weather_unavailable: weather module failed: "
+            f"{type(_wx_e).__name__}: {_wx_e}")}
+    for _ev in events_in:
+        _ev["weather"] = {
+            "source": "open-meteo", "retrieved_at": TS(),
+            "value": None, "missing": True,
+            "error": weather_summary["weather_unavailable"],
+            "status": "missing"}
+if weather_summary.get("with_weather") == 0 and events_in:
+    note("open-meteo", weather_summary.get(
+        "weather_unavailable",
+        "weather_unavailable: 0 fixtures have weather"))
+print(f"  weather {weather_summary.get('with_weather')}/"
+      f"{weather_summary.get('fixtures')} "
+      f"({weather_summary.get('status')}, "
+      f"batch calls {weather_summary.get('batch_calls', 0)}, "
+      f"cache hits {weather_summary.get('cache_hits', 0)})",
+      flush=True)
 
 # ---------------------------------------------------------------- stage 3d: FootyMetrics (best effort)
 print("  FootyMetrics league rates (best effort)", flush=True)
