@@ -1409,6 +1409,61 @@ def empty_slip_audit(sdata, slip_legs):
             silent.append(name)
     rate = len(empty) / len(slip_legs) if slip_legs else 0.0
     return empty, rate, silent
+def empty_slip_check(sdata):
+    """(status, evidence) for empty slip categories.
+
+    Empty is honest when the gates fail; padding is never the
+    fix. Silent is the defect: an empty category with no named
+    reason FAILs at any rate, a qualified-but-empty category
+    whose reason does not name the qualified count FAILs, and
+    over half the categories empty is a loud WARN naming the
+    rate and categories, never a quiet PASS (20 Dec 2026:
+    17 of 27 empty, 63 percent, found by Peter)."""
+    slips = []
+    if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
+        slips = [s for s in sdata["slips"] if isinstance(s, dict)]
+    elif isinstance(sdata, list):
+        slips = [s for s in sdata if isinstance(s, dict)]
+    elif isinstance(sdata, dict):
+        slips = [dict(s, category=name)
+                 for name, s in sdata.items()
+                 if isinstance(s, dict)
+                 and isinstance(s.get("legs"), list)]
+    if not slips:
+        return "N/A", "no slips to judge for empty categories"
+    empty = [s for s in slips if not (s.get("legs") or [])]
+    total = len(slips)
+    rate = len(empty) / total if total else 0.0
+    names = [str(s.get("category") or s.get("name") or "?")
+             for s in empty]
+    unnamed = [str(s.get("category") or s.get("name") or "?")
+               for s in empty
+               if not str(s.get("empty_reason") or "").strip()]
+    silent_qualified = []
+    for s in empty:
+        qualified = s.get("qualified")
+        if isinstance(qualified, (int, float)) and qualified > 0 \
+                and "%d qualified" % qualified not in str(
+                    s.get("empty_reason") or ""):
+            silent_qualified.append(
+                "%s (qualified %d, legs 0)"
+                % (s.get("category") or s.get("name") or "?",
+                   qualified))
+    base = ("%d of %d slip categories empty (%.0f%%)%s"
+            % (len(empty), total, rate * 100.0,
+               ": " + ", ".join(names) if names else ""))
+    if unnamed:
+        return "FAIL", (base + "; empty with no named reason: "
+                        + ", ".join(unnamed))
+    if silent_qualified:
+        return "FAIL", (base + "; qualified legs shipped none "
+                        "without naming the qualified count: "
+                        + ", ".join(silent_qualified))
+    if rate > 0.5:
+        return "WARN", (base + "; over half empty, every empty "
+                        "category carries its named reason, no "
+                        "padding added")
+    return "PASS", base + "; every empty category named"
 
 
 def file_sha256(path):
@@ -2746,6 +2801,11 @@ def main():
                         f"slip {_n} contains gate-labelled board-only "
                         f"leg {leg_event_id(_leg)} "
                         f"({_v.get('gate_labels') or 'slip_eligible=false'})")
+        _empty_status, _empty_evidence = empty_slip_check(sdata)
+        if _empty_status == "FAIL":
+            fail_problems.append("empty slips: " + _empty_evidence)
+        elif _empty_status == "WARN":
+            warn_problems.append("empty slips: " + _empty_evidence)
         st19, ev19 = val_status("R19")
         if fail_problems:
             ev = "; ".join(fail_problems)

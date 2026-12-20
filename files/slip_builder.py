@@ -5570,10 +5570,48 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
                 "0 scored legs shipped; check data tier, story "
                 "value and odds age inputs. Ships empty, never "
                 "padded" % counts["qualified"]), counts
+    qualified = info.get("qualified")
+    if isinstance(qualified, (int, float)) and qualified > 0:
+        detail = shortfall or (
+            "every qualified leg was excluded after ranking by "
+            "the slip contract, overlap cap or a later fence")
+        return ("%d qualified leg(s) but 0 shipped: %s"
+                % (qualified, detail)), counts
     if shortfall:
         return shortfall, counts
     return ("0 qualified leg(s) from %d eligible selection(s)"
             % len(eligible)), counts
+
+
+def empty_slip_summary(built):
+    """Board-level empty-slip count, rate and warning.
+
+    Empty is honest when the gates fail and slips are never
+    padded to fill. What must never happen is a mostly empty
+    board passing silently (20 Dec 2026: 17 of 27 categories
+    empty, found by Peter, not by the gate). The summary names
+    the rate and every empty category; run_checklist fails
+    unnamed empties and warns loudly over half empty."""
+    built = built or {}
+    empty = [name for name, info in built.items()
+             if not (info or {}).get("legs")]
+    unnamed = [name for name in empty
+               if not str((built[name] or {}).get(
+                   "empty_reason") or "").strip()]
+    total = len(built)
+    rate = (len(empty) / total) if total else 0.0
+    warning = None
+    if empty:
+        warning = ("%d of %d slip categories empty (%.0f%%): %s. "
+                   "Empty slips ship with their named reason and "
+                   "no code; they are never padded."
+                   % (len(empty), total, rate * 100.0,
+                      ", ".join(empty)))
+    return {"total": total, "empty": len(empty),
+            "empty_rate": round(rate, 4),
+            "empty_categories": empty,
+            "unnamed_empty": unnamed,
+            "warning": warning}
 
 
 # F-333: halves super-family concentration guard. Fresh board 11 Dec:
@@ -7172,6 +7210,31 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
     _finalize_empty_reasons(out)
+    # Final empty stamp, after every fence: an empty category
+    # always carries a named reason, and a qualified-but-empty
+    # category names its qualified count. No silent empties,
+    # no padding to hide them.
+    for _name, _info in out.items():
+        if _info.get("legs"):
+            _info["empty_reason"] = None
+            continue
+        _qualified = _info.get("qualified")
+        if isinstance(_qualified, (int, float)) and _qualified > 0 \
+                and "%d qualified" % _qualified not in str(
+                    _info.get("empty_reason") or ""):
+            _detail = _info.get("empty_reason") or _info.get(
+                "shortfall") or (
+                "every qualified leg was excluded after ranking")
+            _info["empty_reason"] = (
+                "%d qualified leg(s) but 0 shipped: %s"
+                % (_qualified, _detail))
+        elif not str(_info.get("empty_reason") or "").strip():
+            _info["empty_reason"] = (
+                _info.get("shortfall")
+                or "0 qualified leg(s) after every slip gate; "
+                   "ships empty, never padded")
+        if isinstance(_info.get("pool_counts"), dict):
+            _info["pool_counts"]["legs"] = 0
     return out
 
 
@@ -7268,6 +7331,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "swap_fallback": swap_fallback,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
+        "empty_slips": empty_slip_summary(slips),
         # P8 presentation: not slip-eligible, with reasons.
         "no_bet_list": _contract.no_bet_list(
             verdicts, booking_time=_parse_time(regen_time)),
@@ -7450,6 +7514,7 @@ def slips_document(built, display=None):
         })
     return {"build_flags": build_flags(),
             "ranking_flags": ranking_flags(), "slips": slips,
+            "empty_slips": empty_slip_summary(built),
             "fixture_appearances": (
                 _exposure_cap.fixture_appearances(built)
                 if _exposure_cap else {})}

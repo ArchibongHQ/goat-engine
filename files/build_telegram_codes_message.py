@@ -15,7 +15,7 @@ Rules, all deliberate:
   * Plain text, no parse mode. No markup, so nothing counts toward the
     4,096 UTF-16-unit limit except the visible text.
   * Strongest 5 draws from the headline pool only: positive gate
-    proof (board_presentation.gate_pass at build time, so started
+    proof (board_presentation.headline_pass at build time, so started
     and stale-odds picks are out), same pool as the report.
   * NEVER an Under-direction selection in the Strongest 5 (plan rule 17).
     The run folder's own strongest_5 list is the ranking, but any
@@ -204,23 +204,23 @@ def _is_thin(v):
 
 
 def headline_pool(verdicts, now=None):
-    """Selections fit to headline: positive gate proof only, the
-    same board_presentation.gate_pass that labels a card
-    Slip-eligible in the report, and never Under-direction
+    """Selections fit to headline: positive gate proof only
+    (board_presentation.headline_pass, a stricter subset of the
+    slip-eligible clean pool), and never Under-direction
     (rule 17). Slice AZ parity with build_report.headline_pool:
     a watchlist pick, stamped or not, never headlines Strongest 5
     here while the report excludes it. With now given, started,
-    inside-buffer and stale-odds picks drop out in gate_pass."""
+    inside-buffer and stale-odds picks drop out in headline_pass."""
     return [v for v in verdicts or []
             if isinstance(v, dict)
-            and board_presentation.gate_pass(v, now)
+            and board_presentation.headline_pass(v, now)
             and not is_under_direction(v)]
 
 
 def _excluded_reason(v, now):
     """One headline exclusion bucket per selection, in this order,
     so the printed counts sum to every selection outside the pool
-    exactly once. Classification only: gate_pass decides the pool."""
+    exactly once. Classification only: headline_pass decides the pool."""
     if _is_thin(v):
         return "thin"
     if _audit_not_supported(v):
