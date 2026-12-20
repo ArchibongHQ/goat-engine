@@ -175,7 +175,13 @@ const seedBtn = (kind, label) => '<button class="act ghost" data-seed="' + kind 
 const RENDER = {
   overview(d) {
     const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + v + '</b><span>' + esc(k) + '</span></div>').join('');
-    return '<div class="cards">' + cards + '</div>' +
+    const latest = d.boardHistory && d.boardHistory.latestRun;
+    const boardNote = '<p class="sub">' + esc(d.note || '') + '</p>' +
+      (latest ? '<p class="sub">Latest board run: ' + esc(latest.date) + ', status ' + esc(latest.status) +
+        ', fixtures ' + esc(latest.fixtures ?? 'unknown') + ', selections ' + esc(latest.selections ?? 'unknown') +
+        ', booked slips ' + esc(latest.bookedSlips ?? 'unknown') + '. Open withheld incidents: ' +
+        esc(d.boardHistory.openIncidents) + '.</p>' : '<p class="sub">No board run history is available yet.</p>');
+    return boardNote + '<div class="cards">' + cards + '</div>' +
       table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users])) +
       table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
   },
@@ -201,10 +207,19 @@ const RENDER = {
         (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record refund</button>' : '')]));
   },
   board(d) {
-    return '<h3>Runs</h3>' + table(['Run', 'Date', 'Status', 'Fixtures'], d.runs.map((r) => [esc(r.id), esc(r.date), esc(r.status), esc(r.fixtures ?? 'unknown')])) +
+    return '<p class="sub">' + esc(d.note || '') + '</p><h3>Runs</h3>' +
+      table(['Run', 'Date', 'Status', 'Fixtures', 'Selections', 'Booked slips', 'Checklist'], d.runs.map((r) => [
+        esc(r.id), esc(r.date), esc(r.status), esc(r.fixtures ?? 'unknown'),
+        esc(r.selections ?? 'unknown'), esc(r.bookedSlips ?? 'unknown'),
+        r.checklist ? esc((r.checklist.pass ?? 'unknown') + ' pass, ' + (r.checklist.fail ?? 'unknown') + ' fail, ' + (r.checklist.warn ?? 'unknown') + ' warn') : 'not recorded',
+      ])) +
       '<h3>Withheld incidents</h3>' + seedBtn('incident', 'Add local placeholder incident') +
-      table(['Incident', 'Status', 'Actions'], d.incidents.map((i) => [esc(i.title || i.id) + ph(i), esc(i.status),
-        i.status === 'open' ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '']));
+      table(['Incident', 'Status', 'Cause', 'Fix status', 'Actions'], d.incidents.map((i) => [
+        esc(i.title || i.id) + ph(i), esc(i.status),
+        esc(Array.isArray(i.cause) ? i.cause.join('; ') : (i.cause || 'not recorded')),
+        esc(i.fixAgentStatus || 'unknown'),
+        i.status === 'open' && i.placeholder ? '<button class="act" data-inc-ack="' + esc(i.id) + '">Acknowledge</button>' : '',
+      ]));
   },
   challenge(d) {
     return '<p class="sub">' + esc(d.note || '') + '</p>' + seedBtn('challenge', 'Add local placeholder entry') + ' ' + seedBtn('prize', 'Add local placeholder prize') +

@@ -3,9 +3,15 @@
 GOAT AI admin UI is local operations software to help beta operators run the
 service safely with role gates, reason-required actions and an audit log.
 
-Standalone. No dependencies. In-memory state seeded empty and labelled local
-placeholder on every screen. No invented users, wins or money. No vendor keys
-are read, and no money moves here. The audit log is the one durable part:
+Standalone. No dependencies. User, payment, and vendor state is seeded empty
+and labelled local placeholder until the real providers are wired. The
+overview and board runs screens read real summary history from the local
+daily run folders, showing run status, fixture and selection counts, booked
+slip count, checklist counts, withheld causes, and fix attempt status. Slip
+codes and fixture picks are not shown on those admin screens. Set
+`GOAT_DAILY_RUNS_DIR` when the daily run folders live somewhere else. No
+invented users, wins or money. No vendor keys are read, and no money moves
+here. The audit log is the one durable part:
 set `ADMIN_AUDIT_LOG_PATH` to a file path and the hash-chained audit entries
 are appended to that file (one JSON entry per line, fsynced) and survive
 restart. Without it the audit log stays in memory, as before.
