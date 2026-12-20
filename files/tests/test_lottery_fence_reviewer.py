@@ -38,7 +38,8 @@ def leg(eid="e1", odds=1.80, conf=62.0, implied=52.0, lb_ev=-0.10,
         "confidence": conf, "c_hat": conf,
         "confidence_calibrated": conf,
         "implied_prob": implied,
-        "value_edge": round(conf - implied, 1),
+        # Edge claim agrees with confidence and odds (Q4/Q17).
+        "value_edge": round(conf - 100.0 / odds, 2),
         "ev_value": round(conf * odds - 100.0, 1),
         "lb_ev": lb_ev,
         "lb_chance": round((lb_ev + 1.0) / odds, 4),
@@ -50,8 +51,14 @@ def leg(eid="e1", odds=1.80, conf=62.0, implied=52.0, lb_ev=-0.10,
                        "outcome": "Over 2.5"} if aligned else
         {"market": "1X2", "outcome": "Home"},
         "story_disagrees": not aligned,
-        "goal_verifier": {"evidence_audit":
-                          {"verdict": "SUPPORTED"}},
+        "odds_age_hours": 1.0,
+        # Exact-leg SUPPORTED audit stamp (Q4/Q17, PR855 pattern).
+        "goal_verifier": {"action": "KEEP",
+            "evidence_audit": {"verdict": "SUPPORTED",
+                "audited_market": "Over/Under",
+                "audited_specifier": "total=2.5",
+                "audited_outcome": "Over 2.5",
+                "audited_odds": odds}},
     }
 
 

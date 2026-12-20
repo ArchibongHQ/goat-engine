@@ -76,12 +76,21 @@ def _honesty_fallback():
 def _matching_slips_md5_inner(tmp, verdicts_doc, cfg, regen_time,
                               events=None):
     verdicts = verdicts_doc["verdicts"]
-    cats, _top10, _bookable = booker.categories(
+    cats, top10, _bookable = booker.categories(
         verdicts, verdicts_doc, cfg, regen_time=regen_time, events=events)
     display = booker.slip_builder.display_map(cfg)
     slips = [{"name": display.get(name, name),
               "legs": [x["eventId"] for x in legs]}
              for name, legs in cats.items()]
+    # categories() pops the Singles Basket into top10 (separate
+    # 1-leg codes), but slips.json carries it as one combined
+    # entry and the rebuild verification checks that entry
+    # leg-for-leg. Write it, or a non-empty basket reads as a
+    # drifted board and booking refuses.
+    for name in booker.slip_builder.singles_categories(cfg):
+        slips.append({"name": display.get(name, name),
+                      "category": name,
+                      "legs": [x["eventId"] for x in top10]})
     raw = json.dumps({"slips": slips}).encode("utf-8")
     with open(os.path.join(tmp, "slips.json"), "wb") as f:
         f.write(raw)
@@ -128,6 +137,36 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         data = json.load(open(os.path.join(
             NE5, "swapped_verdicts_2026-12-02.json")))
         verdicts = data if isinstance(data, list) else data["verdicts"]
+        # Gate-clean the scratch copy (Q4/Q17, PR855 pattern):
+        # the 2 Dec verdicts predate the exact-leg audit stamp,
+        # odds age and agreeing edge and EV, so the fail-closed
+        # release gate drops every leg and the wiring under test
+        # (regen, journal, Overnight skip) never runs. Stamp the
+        # audit identity on the recorded verdict, keep its
+        # verdict label (NOT_SUPPORTED legs still drop), and
+        # derive edge and EV from confidence and odds. No
+        # story_pick is added: the Lottery still ships empty.
+        for v in verdicts:
+            conf, odds = v.get("confidence"), v.get("odds")
+            if not isinstance(conf, (int, float)) or not odds:
+                continue
+            # Lower-bound fields from the real parity stamper:
+            # the clean floor judges the computed lb_ev, and
+            # legs below it still drop.
+            if booker._parity_mod is not None:
+                booker._parity_mod.ensure_lb_fields(v)
+            v["value_edge"] = v["raw_edge"] = round(
+                conf - 100.0 / odds, 2)
+            v["ev_value"] = round(conf * odds - 100.0, 1)
+            v["odds_age_hours"] = 1.0
+            audit = ((v.get("goal_verifier") or {})
+                     .get("evidence_audit"))
+            if isinstance(audit, dict):
+                audit.update({
+                    "audited_market": v.get("market"),
+                    "audited_specifier": v.get("specifier") or "",
+                    "audited_outcome": v.get("outcome"),
+                    "audited_odds": odds})
         self.verdicts_doc = {"verdicts": verdicts}
         with open(os.path.join(self.tmp, "verdicts.json"), "w") as f:
             json.dump(self.verdicts_doc, f)
@@ -218,17 +257,29 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertEqual(rc, 0)
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
-        # Audit 18 Dec 2026: 21 categories, 3 new slips, restored
-        # three_odds and PR #719 three_odds_enhanced.
+        # Test-change-reason: the approved P categories
+        # (19 Dec 2026) take the board to 27 approved slips;
+        # singles_basket books as separate 1-leg codes, so the
+        # log holds the other 26 plus one entry per basket leg
+        # (5 on this fixture).
         self.assertEqual(sorted(log["slips"]),
                          sorted(["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
                                  "goal_rush", "corners_10", "halves_10",
                                  "value_picks", "banker_treble",
-                                 "clean_sheet", "ev_plus_six",
+                                 "clean_sheet", "single_pick",
+                                 "top_3_slip_score",
+                                 "top_5_slip_score",
+                                 "top_8_slip_score",
+                                 "non_under_three", "ev_plus_six",
                                  "verified_three",
                                  "plus_line_away_five",
                                  "lottery_ticket",
+                                 "singles_basket_01",
+                                 "singles_basket_02",
+                                 "singles_basket_03",
+                                 "singles_basket_04",
+                                 "singles_basket_05",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
@@ -245,7 +296,10 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # ships empty with no code and no journal entry. Booked
         # slips still journal under display names.
         self.assertNotIn("Lottery ticket", journal["slips"])
-        self.assertIn("Steady 2", journal["slips"])
+        # Test-change-reason: steady_2 is the approved P2
+        # Double Pick (19 Dec 2026), so the journal key carries
+        # that display name.
+        self.assertIn("Double Pick", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))
@@ -265,6 +319,11 @@ class TestBookingDriverLegKeying(unittest.TestCase):
 
     def _verdict(self, i, pick_market, pick_outcome, pick_odds,
                  combined, line_odds=1.50, line_combined=90.0):
+        # Gate-clean probability truth (Q4/Q17, PR855 pattern):
+        # confidence, edge and EV agree for the pick and for
+        # the totals line, each with its own SUPPORTED
+        # exact-leg audit and odds age.
+        conf = round(100.0 / pick_odds + 10.0, 2)
         return {
             "eventId": f"sr:match:900000{i:02d}",
             "home": f"Home {i}", "away": f"Away {i}",
@@ -273,11 +332,13 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             "verdict": "SELECTION", "market": pick_market,
             "market_id": "5", "specifier": "",
             "outcome": pick_outcome, "odds": pick_odds,
-            "raw_prob": 70.0, "combined_score": combined,
-            "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 85.0, "value_edge": 5.0,
+            "raw_prob": conf, "combined_score": combined,
+            "confidence": conf, "c_hat": conf, "lb_ev": 0.05,
+            "implied_prob": round(conf - 8.0, 2), "value_edge": 10.0,
+            "odds_age_hours": 1.0,
             "story_pick": {"market": pick_market, "outcome": pick_outcome},
             "story_disagrees": False,
-            "ev_value": round(92.0 * pick_odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
+            "ev_value": round(conf * pick_odds - 100.0, 1),
             "thin_data": False, "early_pass_done": False,
             "pivoted": False,
             "score_breakdown": {"edge": 25, "confidence": 70, "data": 70,
@@ -295,10 +356,20 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                     "best_line": {
                         "market": "Over/Under", "market_id": "18",
                         "specifier": "total=1.5", "outcome": "Over 1.5",
-                        "odds": line_odds, "raw_prob": 72.0,
-                        "implied_prob": 66.7,
+                        "odds": line_odds, "raw_prob": 70.0,
+                        "implied_prob": 62.0,
                         "combined_score": line_combined, "confidence": 70,
-                        "value_edge": 5.0,
+                        "c_hat": 70.0, "lb_ev": 0.05,
+                        "value_edge": round(70.0 - 100.0 / line_odds, 2),
+                        "ev_value": round(70.0 * line_odds - 100.0, 1),
+                        "odds_age_hours": 1.0,
+                        "goal_verifier": {"action": "KEEP",
+                            "evidence_audit": {
+                                "verdict": "SUPPORTED",
+                                "audited_market": "Over/Under",
+                                "audited_specifier": "total=1.5",
+                                "audited_outcome": "Over 1.5",
+                                "audited_odds": line_odds}},
                         "score_breakdown": {"edge": 25, "confidence": 70,
                                             "data": 70, "lowvar": 85,
                                             "news": 70,
@@ -311,7 +382,11 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                     "story_pick": {"market": "Over/Under",
                                    "outcome": "Over 1.5", "odds": line_odds,
                                    "specifier": "total=1.5"}},
-                "evidence_audit": {"verdict": "SUPPORTED"},
+                "evidence_audit": {"verdict": "SUPPORTED",
+                                   "audited_market": pick_market,
+                                   "audited_specifier": "",
+                                   "audited_outcome": pick_outcome,
+                                   "audited_odds": pick_odds},
                 "reason": "no strong disagreement", "swap": None},
         }
 

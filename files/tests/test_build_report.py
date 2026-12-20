@@ -29,6 +29,27 @@ br = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(br)
 
 
+def _gate_clean(market, specifier, outcome, odds, conf=None):
+    """Agreeing confidence, edge and EV plus a SUPPORTED
+    exact-leg audit and odds age (Q4/Q17, PR855 pattern), so
+    the release gate judges the report mechanism, not a stale
+    synthetic claim."""
+    if conf is None:
+        conf = round(100.0 / odds + 10.0, 2)
+    return {"confidence": conf, "c_hat": conf,
+            "implied_prob": round(conf - 8.0, 2),
+            "value_edge": round(conf - 100.0 / odds, 2),
+            "raw_edge": round(conf - 100.0 / odds, 2),
+            "ev_value": round(conf * odds - 100.0, 1),
+            "lb_ev": 0.05, "odds_age_hours": 1.0,
+            "goal_verifier": {"action": "KEEP",
+                "evidence_audit": {"verdict": "SUPPORTED",
+                    "audited_market": market,
+                    "audited_specifier": specifier,
+                    "audited_outcome": outcome,
+                    "audited_odds": odds}}}
+
+
 def verdict():
     return {"eventId": "sr:match:100", "home": "Home FC", "away": "Away FC",
             "verdict": "SELECTION", "market": "Over/Under",
@@ -175,12 +196,15 @@ class TestMainNoBetNone(unittest.TestCase):
     def _write_board(self, selections=1):
         sel = {"eventId": "sr:match:100", "home": "Home FC", "away": "Away FC",
                "league": "Premier League", "level": "Senior",
-               "kickoff_wat": "2026-12-01 18:00:00+01:00",
+               "kickoff_wat": "2099-12-01 18:00:00+01:00",
                "verdict": "SELECTION", "market": "Over/Under",
                "market_family": "totals", "market_id": "5", "specifier": "",
-               "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 80,
-               "raw_edge": 5.0, "confidence": 70, "implied_prob": 76.9,
-               "value_edge": 3.0, "combined_score": 70.0,
+               "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 86.92,
+               "combined_score": 70.0, "thin_data": False,
+               "story_pick": {"market": "Over/Under",
+                              "outcome": "Over 1.5"},
+               "story_disagrees": False,
+               **_gate_clean("Over/Under", "", "Over 1.5", 1.30),
                "rationale": "Test selection."}
         nobet = {"eventId": "sr:match:200", "home": "Morocco",
                  "away": "Venezuela", "league": "Women's International",
@@ -216,10 +240,11 @@ class TestMainNoBetNone(unittest.TestCase):
             "No bet (no_odds): no odds were available to price "
             "a market.", report)
         self.assertNotIn("None%", report)
-        # Mean confidence is over selections only: the single selection
-        # carries 70, so the dashboard shows 70.0 — not 35.0 (the value
-        # the old mean-over-all-verdicts with `or 0` would have produced).
-        self.assertIn("70.0%", report)
+        # Test-change-reason: the gate-clean selection carries
+        # confidence 86.92 at odds 1.30 (Q4/Q17), so the mean
+        # over selections only shows 86.9, not half of it (the
+        # old mean-over-all-verdicts with `or 0` value).
+        self.assertIn("86.9%", report)
         # The no-bet is counted and its rationale is rendered.
         self.assertIn("Data void: nothing here can be priced", report)
 
@@ -254,12 +279,15 @@ class TestUseExistingSlips(unittest.TestCase):
     def _selection(self):
         return {"eventId": "sr:match:100", "home": "Home FC", "away": "Away FC",
                 "league": "Premier League", "level": "Senior",
-                "kickoff_wat": "2026-12-01 18:00:00+01:00",
+                "kickoff_wat": "2099-12-01 18:00:00+01:00",
                 "verdict": "SELECTION", "market": "Over/Under",
                 "market_family": "totals", "market_id": "5", "specifier": "",
-                "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 80,
-                "raw_edge": 5.0, "confidence": 70, "implied_prob": 76.9,
-                "value_edge": 3.0, "combined_score": 70.0,
+                "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 86.92,
+                "combined_score": 70.0, "thin_data": False,
+                "story_pick": {"market": "Over/Under",
+                               "outcome": "Over 1.5"},
+                "story_disagrees": False,
+                **_gate_clean("Over/Under", "", "Over 1.5", 1.30),
                 "rationale": "Test selection."}
 
     def _no_bet(self):
@@ -267,25 +295,40 @@ class TestUseExistingSlips(unittest.TestCase):
         # its verdict is NO_BET -- the builder could never emit it, so
         # its presence in the report proves the render came from the
         # gated file, not from a rebuild.
+        # The card carries the priced leg the gated Overnight
+        # slip holds, so release gate reconciliation matches leg
+        # to card; the verdict stays NO_BET, so the builder
+        # still cannot emit it and the render proof stands.
         return {"eventId": "sr:match:200", "home": "Morocco",
                 "away": "Venezuela", "league": "Women's International",
                 "level": "Women's",
-                "kickoff_wat": "2026-12-01 00:30:00+01:00",
-                "verdict": "NO_BET", "market": None, "market_family": None,
-                "market_id": None, "specifier": None, "outcome": None,
-                "odds": None, "raw_prob": None, "raw_edge": None,
-                "confidence": None, "implied_prob": None, "value_edge": None,
-                "combined_score": None,
+                "kickoff_wat": "2099-12-01 00:30:00+01:00",
+                "verdict": "NO_BET", "market": "Over/Under",
+                "market_family": "totals",
+                "market_id": "5", "specifier": "", "outcome": "Over 1.5",
+                "odds": 1.62, "raw_prob": 67, "combined_score": 67.24,
+                "thin_data": False,
+                "story_pick": {"market": "Over/Under",
+                               "outcome": "Over 1.5"},
+                "story_disagrees": False,
+                **_gate_clean("Over/Under", "", "Over 1.5", 1.62,
+                              conf=67),
                 "rationale": "Data void: nothing here can be priced, so no bet.",
                 "no_bet_reason": "Data void."}
 
     def _gated_slips(self):
         leg = {"eventId": "sr:match:200", "home": "Morocco",
                "away": "Venezuela", "league": "Women's International",
-               "kickoff_wat": "2026-12-01 00:30:00+01:00",
+               "kickoff_wat": "2099-12-01 00:30:00+01:00",
                "market": "Over/Under", "market_family": "totals",
                "market_id": "5", "specifier": "", "outcome": "Over 1.5",
-               "odds": 1.62, "confidence": 67, "combined_score": 67.24}
+               "odds": 1.62, "combined_score": 67.24,
+               "thin_data": False,
+               "story_pick": {"market": "Over/Under",
+                              "outcome": "Over 1.5"},
+               "story_disagrees": False,
+               **_gate_clean("Over/Under", "", "Over 1.5", 1.62,
+                             conf=67)}
         return {"date": "2026-12-01", "generated_at": "2026-12-01",
                 "slips": [{"name": "Overnight", "note": "Early-pass legs.",
                            "legs": [leg], "combined_odds": 1.62,

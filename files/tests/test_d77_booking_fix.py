@@ -110,22 +110,45 @@ SLIPS_9DEC = [("3 odds", "three_odds"), ("100 odds", "hundred_odds"),
               ("Match result 10", "match_result_10"),
               ("Halves 10", "halves_10"), ("Corners 10", "corners_10")]
 # The two dropped legs (slips.json shape, real eventIds/odds).
-BUGESEERA = {"eventId": "sr:match:73806178", "home": "Bugesera FC",
-             "away": "Mukura VS", "market": "Over/Under",
-             "market_id": "18", "specifier": "total=1.5",
-             "outcome": "Over 1.5", "odds": 1.48,
-             "kickoff_wat": "2026-12-09 14:00:00+01:00",
-             "confidence": 92.0, "c_hat": 92.0,
-             "confidence_calibrated": 92.0, "ev_value": 36.16,
-             "lb_chance": round(1.05 / 1.48, 6), "lb_ev": 0.05}
-AC_LEON = {"eventId": "sr:match:76772772", "home": "AC Leon",
-           "away": "Milan Futuro", "market": "Over/Under",
-           "market_id": "18", "specifier": "total=2.5",
-           "outcome": "Over 2.5", "odds": 1.75,
-           "kickoff_wat": "2026-12-09 14:30:00+01:00",
-           "confidence": 92.0, "c_hat": 92.0,
-           "confidence_calibrated": 92.0, "ev_value": 61.0,
-           "lb_chance": round(1.05 / 1.75, 6), "lb_ev": 0.05}
+# Test-change-reason: the two dropped legs keep their real
+# identity and odds, but confidence, edge and EV now agree and
+# each carries a SUPPORTED exact-leg audit plus odds age
+# (Q4/Q17, PR855 pattern), so they reach the bind and drop as
+# BOOK_AS_NOT_OFFERED instead of dropping at admission.
+def _dropped_leg(base):
+    conf = round(100.0 / base["odds"] + 10.0, 2)
+    base.update({
+        "confidence": conf, "c_hat": conf,
+        "confidence_calibrated": conf,
+        "implied_prob": round(conf - 8.0, 2),
+        "value_edge": 10.0,
+        "ev_value": round(conf * base["odds"] - 100.0, 1),
+        "lb_chance": round(1.05 / base["odds"], 6), "lb_ev": 0.05,
+        "odds_age_hours": 1.0,
+        "story_pick": {"market": base["market"],
+                       "outcome": base["outcome"]},
+        "story_disagrees": False, "thin_data": False,
+        "goal_verifier": {"action": "KEEP",
+            "evidence_audit": {"verdict": "SUPPORTED",
+                "audited_market": base["market"],
+                "audited_specifier": base["specifier"],
+                "audited_outcome": base["outcome"],
+                "audited_odds": base["odds"]}}})
+    return base
+
+
+BUGESEERA = _dropped_leg(
+    {"eventId": "sr:match:73806178", "home": "Bugesera FC",
+     "away": "Mukura VS", "market": "Over/Under",
+     "market_id": "18", "specifier": "total=1.5",
+     "outcome": "Over 1.5", "odds": 1.48,
+     "kickoff_wat": "2026-12-09 14:00:00+01:00"})
+AC_LEON = _dropped_leg(
+    {"eventId": "sr:match:76772772", "home": "AC Leon",
+     "away": "Milan Futuro", "market": "Over/Under",
+     "market_id": "18", "specifier": "total=2.5",
+     "outcome": "Over 2.5", "odds": 1.75,
+     "kickoff_wat": "2026-12-09 14:30:00+01:00"})
 
 
 def _journal_dict(rows):
@@ -246,15 +269,26 @@ def _leg_for(eid, cat=None):
         odds = ev["markets"][0]["outcomes"][0]["odds"]
         market, mid, spec, outcome, family = _THEME.get(
             cat, ("1X2", "1", "", "Home", "1x2"))
+    # Gate-clean probability truth (Q4/Q17, PR855 pattern):
+    # confidence, edge and EV agree, with a SUPPORTED exact-leg
+    # audit and odds age.
+    conf = round(100.0 / odds + 10.0, 2)
     return {"eventId": eid, "home": home, "away": away,
             "market": market, "market_family": family,
             "market_id": mid, "specifier": spec,
-            "outcome": outcome, "odds": odds, "confidence": 92.0,
-            "c_hat": 92.0, "confidence_calibrated": 92.0,
-            "implied_prob": 85.0,
+            "outcome": outcome, "odds": odds, "confidence": conf,
+            "c_hat": conf, "confidence_calibrated": conf,
+            "implied_prob": round(conf - 8.0, 2),
+            "value_edge": 10.0, "odds_age_hours": 1.0,
             "story_pick": {"market": market, "outcome": outcome},
             "story_disagrees": False, "thin_data": False,
-            "ev_value": round(92.0 * odds - 100, 4),
+            "ev_value": round(conf * odds - 100.0, 1),
+            "goal_verifier": {"action": "KEEP",
+                "evidence_audit": {"verdict": "SUPPORTED",
+                    "audited_market": market,
+                    "audited_specifier": spec,
+                    "audited_outcome": outcome,
+                    "audited_odds": odds}},
             "lb_chance": round(1.05 / odds, 6), "lb_ev": 0.05}
 
 
@@ -283,6 +317,13 @@ class D77Case(unittest.TestCase):
         # the date of the incident.
         self.run_dir = os.path.join(self.dir, "2026-12-09")
         os.makedirs(self.run_dir)
+        # Booking refuses without a passed release gate record
+        # (19 Dec 2026 wiring, Q4/Q17 fail closed). These merge
+        # fixtures are a passed board; the withheld refusal has
+        # its own tests elsewhere.
+        with open(os.path.join(self.run_dir, "release_gate.json"),
+                  "w", encoding="utf-8") as fh:
+            json.dump({"passed": True}, fh)
         self._saved = (BSA.get_json, BSA.post_json, BSA.time.sleep)
         BSA.time.sleep = lambda s: None
         self._orig_argv = sys.argv

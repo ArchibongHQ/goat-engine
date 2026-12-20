@@ -3956,8 +3956,9 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
     otherwise describes the selected pick, not the line). The leg's printed
     confidence is c_hat — the band-discounted calibrated P(Over 1.5) —
     never the raw model P (raw_prob carries the undiscounted p_model
-    for reference); confidence_basis says so. value_edge is the model
-    edge (p_model − p_market, percent points). The Dixon-Coles
+    for reference); confidence_basis says so. value_edge agrees with the
+    printed c_hat and booked price (Q4/Q17); the model edge
+    stays derivable from score_breakdown p_model and p_market. The Dixon-Coles
     lambdas, combined-xG band, market band, disagreement flag and
     league status ride on the leg top-level for B8 scoring. The
     booking driver binds on bookAs (which describes the line)."""
@@ -3986,9 +3987,15 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "confidence": r.get("c_hat"),
         "confidence_basis": "calibrated_p_over15",
         "implied_prob": p_market,
-        "value_edge": (round(p_model - p_market, 1)
-                       if p_model is not None and p_market is not None
-                       else None),
+        # Probability truth (Q4/Q17): the printed confidence is
+        # c_hat, so value_edge agrees with c_hat and the booked
+        # price. The model edge (p_model - p_market) stays
+        # derivable from score_breakdown; printing it as
+        # value_edge beside c_hat quarantined every Tier 1 leg
+        # as edge-inconsistent.
+        "value_edge": (round(r["c_hat"] - 100.0 / r["ft_over15_odds"], 2)
+                       if r.get("c_hat") is not None
+                       and r.get("ft_over15_odds") else None),
         "score_breakdown": {
             "c_hat": r.get("c_hat"),
             "p_model_pct": p_model,
@@ -4007,7 +4014,7 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             "shape_pass": r.get("shape_pass"),
             "league_status": r.get("league_status"),
             "league_over15_prior": r.get("league_over15_prior"),
-            "value_edge_basis": "p_model - p_market (percent points)",
+            "value_edge_basis": "c_hat - 100/odds (percent points)",
         },
         "c_hat": r.get("c_hat"),
         "p_model_pct": p_model,
@@ -4041,6 +4048,25 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
     }
     leg["raw_edge"] = leg["value_edge"]
     _leg_truth(leg, v, normalise=False)
+    if not leg.get("goal_verifier"):
+        # The totals best line may carry its own exact-leg audit
+        # (the verdict block audits the selected pick, a
+        # different leg). Carry the line audit only when its
+        # stamp matches this leg exactly (Q4/Q17 fail closed).
+        line = totals.get("best_line") or {}
+        gv = line.get("goal_verifier") or {}
+        audit = gv.get("evidence_audit") or {}
+        stamp = (str(audit.get("audited_market") or "").strip(),
+                 str(audit.get("audited_specifier") or "").strip(),
+                 str(audit.get("audited_outcome") or "").strip())
+        identity = (leg["market"], leg["specifier"], leg["outcome"])
+        if audit and stamp == identity and \
+                _num(audit.get("audited_odds")) is not None and \
+                _num(audit.get("audited_odds")) == _num(leg.get("odds")):
+            leg["goal_verifier"] = gv
+            if leg.get("odds_age_hours") is None and \
+                    line.get("odds_age_hours") is not None:
+                leg["odds_age_hours"] = line["odds_age_hours"]
     if _parity is not None:
         _parity.stamp_parity(leg, v)
     if v.get("track") is not None:

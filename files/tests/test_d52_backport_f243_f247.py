@@ -144,13 +144,26 @@ EVENTS = {
 def leg(**kw):
     x = {"eventId": "sr:match:1", "home": "Home FC", "away": "Away FC",
          "market": "Over/Under", "market_id": "18", "specifier": "total=1.5",
-         "outcome": "Over 1.5", "odds": 1.50,
-         # Clean-slip lb_ev fields (15 Dec 2026): every
-         # non-Lottery slip excludes negative/missing lb_ev, so a
-         # bookable synthetic leg carries them.
-         "c_hat": 92.0, "confidence": 92.0, "lb_ev": 0.05,
-         "implied_prob": 84.0}
+         "outcome": "Over 1.5", "odds": 1.50, "lb_ev": 0.05}
     x.update(kw)
+    # Gate-clean probability truth (Q4/Q17, PR855 pattern):
+    # confidence is implied plus a 10 point edge, edge and EV
+    # agree with confidence and odds, and the leg carries a
+    # SUPPORTED exact-leg audit plus odds age, so booking judges
+    # the journal mechanism, not a stale synthetic claim.
+    conf = round(100.0 / x["odds"] + 10.0, 2)
+    x.update({
+        "c_hat": conf, "confidence": conf,
+        "implied_prob": round(conf - 8.0, 2),
+        "value_edge": 10.0,
+        "ev_value": round(conf * x["odds"] - 100.0, 1),
+        "odds_age_hours": 1.0,
+        "goal_verifier": {"action": "KEEP",
+            "evidence_audit": {"verdict": "SUPPORTED",
+                "audited_market": x["market"],
+                "audited_specifier": x["specifier"],
+                "audited_outcome": x["outcome"],
+                "audited_odds": x["odds"]}}})
     return x
 
 
@@ -159,6 +172,13 @@ class BookSlipsApiD52Case(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.run_dir = os.path.join(self.dir, "2026-12-07")
         os.makedirs(self.run_dir)
+        # Booking refuses without a passed release gate record
+        # (19 Dec 2026 wiring, Q4/Q17 fail closed). These journal
+        # fixtures are a passed board; the withheld refusal has
+        # its own tests elsewhere.
+        with open(os.path.join(self.run_dir, "release_gate.json"),
+                  "w", encoding="utf-8") as fh:
+            json.dump({"passed": True}, fh)
         self._saved = (BSA.get_json, BSA.post_json, BSA.time.sleep)
         BSA.time.sleep = lambda s: None
         self._orig_argv = sys.argv
