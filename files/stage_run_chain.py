@@ -127,6 +127,9 @@ STAGE_FILES = (
     "story_shadow.py",
     "promotion_report.py",
     "shadow_trial_f8.py",
+    # Selector extraction stage two: story_selector.py loads the
+    # extracted grid pricing beside itself by explicit path.
+    "selector_grid.py",
 )
 
 
