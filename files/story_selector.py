@@ -1576,6 +1576,22 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                                 "seq_home": l5h.get("seq_" + fam),
                                 "seq_away": l5a.get("seq_" + fam)}
 
+    # --- Referee card rate (computed from acquired season stats) ---
+    # referee_avg comes from the livescore prep join (gismo
+    # referee_seasonstats: totalcards/matches with sample size). Only a
+    # usable row (n>=10) moves the cards count total, shrunk toward
+    # the league total and capped; weak or missing rows are neutral
+    # and recorded. Cards family is record-only, so this moves the
+    # candidate probability on the record, never a selection by itself.
+    _ref_avg = ((enrichment.get("livescore_prep") or {})
+                .get("referee_avg"))
+    _cards_adj, _ref_info = apply_referee_card_rate(
+        {"home": feats["counts"]["cards"]["home"],
+         "away": feats["counts"]["cards"]["away"]}, _ref_avg)
+    feats["counts"]["cards"]["home"] = _cards_adj["home"]
+    feats["counts"]["cards"]["away"] = _cards_adj["away"]
+    feats["referee_cards"] = _ref_info
+
     # --- Corners mu from reconciled rates (F-338, 12 Dec 2026) ----------
     # 12 Dec probe: mu_corners was the constant 9.5 on all 633 story
     # verdicts because last-5 count rates were absent, while enrichment
@@ -1862,6 +1878,10 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # Stamp travels with the count (17 Dec 2026: status was dropped
     # here, so 83/83 verdicts shipped with no preview_status).
     feats["preview_status"] = enrichment.get("preview_status")
+    # RSS news block joined in enrichment (identity-matched to fixture
+    # teams, strict gate in rss_news_consumer). Consumed only by
+    # news_score, capped; never a prediction or consensus input.
+    feats["rss_news"] = enrichment.get("news")
     feats["preview_note"] = enrichment.get("preview_note")
     # Livescore overview (audit 14 Dec: fetched 107/107, dropped at
     # the packet adapter, selector never read it). The adapter now
@@ -4367,10 +4387,54 @@ def data_citations(feats):
     return out
 
 
+def apply_referee_card_rate(counts, referee_avg):
+    """Adjust home/away cards rates toward a referee's season
+    cards-per-game. Returns (counts, info). Neutral unless the row is
+    usable (n>=10) with a sane rate; the total move is shrunk by
+    n/(n+10) toward the league total and capped at 15 percent of the
+    current total and 0.6 cards. Missing data is recorded as not
+    publicly available in info, never invented."""
+    home = float(counts.get("home") or 0.0)
+    away = float(counts.get("away") or 0.0)
+    info = {"applied": False, "status": "not publicly available",
+            "cards_per_game": None, "n_matches": None,
+            "source": None, "fetched_at": None, "delta_total": 0.0}
+    row = referee_avg if isinstance(referee_avg, dict) else {}
+    cpg = _num(row.get("cards_per_game"))
+    n = _num(row.get("n_matches"))
+    info.update({"cards_per_game": cpg,
+                 "n_matches": int(n) if n is not None else None,
+                 "source": row.get("source"),
+                 "fetched_at": row.get("fetched_at")})
+    if cpg is None or n is None or n < 10 or not row.get("usable", n >= 10):
+        info["status"] = ("weak prior only (n<10), no move"
+                          if cpg is not None else info["status"])
+        return {"home": home, "away": away}, info
+    if not (0.5 <= cpg <= 10.0):
+        info["status"] = "rate outside sane bounds, rejected"
+        return {"home": home, "away": away}, info
+    total = home + away
+    if total <= 0:
+        return {"home": home, "away": away}, info
+    league_total = LEAGUE_DEFAULTS["cards"]
+    shrunk = (n / (n + 10.0)) * cpg + (10.0 / (n + 10.0)) * league_total
+    delta = shrunk - total
+    cap = min(0.15 * total, 0.6)
+    delta = max(-cap, min(cap, delta))
+    info.update({"applied": delta != 0.0, "status": "applied",
+                 "delta_total": round(delta, 4),
+                 "shrunk_cards_per_game": round(shrunk, 4)})
+    return {"home": round(home + delta / 2.0, 4),
+            "away": round(away + delta / 2.0, 4)}, info
+
+
 def news_score(feats):
     """News component 0-1. Neutral 0.5 with no news; +0.2 when a rule-16
-    preview is present; -0.2 when a key injury is flagged. Recorded, not
-    guessed -- missing news data stays neutral."""
+    preview is present; -0.2 when a key injury is flagged. RSS news
+    (identity-matched, freshness-gated in the consumer) adds at most
+    +0.1 when a side supports with no conflicts, and -0.05 when
+    opposed-polarity conflicts exist; stale or missing rows are
+    neutral. News is context only, never a prediction input."""
     s = 0.5
     if feats.get("previews") or (feats.get("previews_found") or 0) > 0:
         s += 0.2
@@ -4380,6 +4444,18 @@ def news_score(feats):
             block = inj.get(side) or {}
             if isinstance(block, dict) and block.get("top_scorer_out"):
                 s -= 0.2
+    rss = feats.get("rss_news")
+    if isinstance(rss, dict) and rss.get("status") == "has_news":
+        adj = 0.0
+        for side in ("home", "away"):
+            block = rss.get(side) or {}
+            if not isinstance(block, dict):
+                continue
+            if block.get("conflicts"):
+                adj -= 0.05
+            elif block.get("supports_recommendation"):
+                adj += 0.05
+        s += max(-0.1, min(0.1, adj))
     return clip(s, 0.0, 1.0)
 
 
