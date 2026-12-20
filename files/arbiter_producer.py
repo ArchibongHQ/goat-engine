@@ -9,11 +9,12 @@ GOAT card: the verdict selection when present, else the story pick,
 else the best evaluated family line. That is GOAT analysis pick for
 every fixture, even when slip gates fail.
 
-Oracle card: Oracle stats-v1 method from the same bucket. Story
-family first, line distance from the central estimate, coherence
-with fair price, final chance 20 percent model plus 80 percent fair
-price. Candidates come from evaluated families in the same verdict
-row, so both engines read one bucket and exact offered legs only.
+Oracle card: the Oracle second brain reads the same frozen bucket
+through its own adapter. The adapter builds the Oracle allMarkets
+event view and one features row from bucket stats plus the matching
+enrichment row. It never reads GOAT evaluated families or the GOAT
+verdict. The Under and GG-No fence is applied before ranking, the
+pivot is recorded, and every card names its forced pick tier.
 
 Output: arbiter_record.json plus verdicts_arbiter.json. The second
 file keeps the verdict shape slips and report already read, with
@@ -34,6 +35,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_card
 import arbiter_live
+import arbiter_producers
 
 WAT = timezone(timedelta(hours=1))
 
@@ -291,50 +293,72 @@ def build(run_dir, now=None, future_only=True):
             continue
         selected.append(row)
     selected.sort(key=lambda r: _kickoff(r) or now)
-    fixtures, prepared = [], []
+    enrichments = {}
+    enrichment_path = os.path.join(run_dir, "enrichment_v2.json")
+    if os.path.exists(enrichment_path):
+        with open(enrichment_path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        rows_enrichment = loaded.values() if isinstance(loaded, dict) \
+            else loaded
+        for item in rows_enrichment or []:
+            if isinstance(item, dict) and item.get("eventId"):
+                enrichments[str(item["eventId"])] = item
+    bucket_events, bucket_verdicts = [], []
     for row in selected:
         cands = candidates(row)
-        event = events.get(str(row["eventId"]), {})
+        event = dict(events.get(str(row["eventId"]), {}))
         raw = _raw_markets(event, cands)
         if not raw:
             continue
         offered = {(m["market_name"], m["specifier"], o["outcome"]): o["odds"]
                    for m in raw for o in m["outcomes"]}
         goat = goat_pick(row, cands, offered)
-        oracle = oracle_pick(row, cands, offered)
-        if not goat and not oracle:
+        if not goat:
             continue
-        # Must-pick contract: both cards carry a pick. If one engine
-        # has no exact candidate, the other exact pick is mirrored as
-        # that engine card only with an honest missing stamp in core
-        # tags, so Arbiter still chooses one of the two cards and
-        # never invents a third leg.
-        goat_missing = goat is None
-        oracle_missing = oracle is None
-        goat = goat or dict(oracle, reason="GOAT exact candidate missing; Oracle exact pick stands for Arbiter choice.")
-        oracle = oracle or dict(goat, reason="Oracle exact candidate missing; GOAT exact pick stands for Arbiter choice.")
-        fixtures.append({
-            "event_id": str(row["eventId"]),
-            "kickoff": (_kickoff(row) or now).isoformat(),
-            "home": row.get("home") or event.get("home") or "Home",
-            "away": row.get("away") or event.get("away") or "Away",
-            "evidence_ids": ["verdict:%s" % row["eventId"]],
-            "raw_markets": raw,
-        })
-        prepared.append((row, raw, cands, goat, oracle, goat_missing, oracle_missing))
-    if not fixtures:
-        raise ValueError("no future fixture with an exact GOAT or Oracle pick")
-    packet = arbiter_card.make_bucket_packet(fixtures, now.isoformat())
-    goat_cards, oracle_cards = [], []
-    for row, raw, cands, goat, oracle, goat_missing, oracle_missing in prepared:
-        g = _card("goat", row, goat, packet, raw, cands, now.timestamp())
-        o = _card("oracle", row, oracle, packet, raw, cands, now.timestamp())
-        if goat_missing:
-            g["core"]["honesty_prior"] = 0.1
-        if oracle_missing:
-            o["core"]["honesty_prior"] = 0.1
-        goat_cards.append(g)
-        oracle_cards.append(o)
+        event.setdefault("eventId", row["eventId"])
+        event.setdefault("home", row.get("home") or "Home")
+        event.setdefault("away", row.get("away") or "Away")
+        event.setdefault("league", row.get("league") or "")
+        event.setdefault("kickoff_wat",
+                         (_kickoff(row) or now).isoformat())
+        event["odds"] = {"markets": [
+            {"name": market["market_name"],
+             "specifier": market["specifier"],
+             "outcomes": market["outcomes"]} for market in raw]}
+        bucket_events.append(event)
+        verdict = copy.deepcopy(row)
+        verdict["selection"] = {
+            "market": goat["market"], "specifier": goat["specifier"],
+            "outcome": goat["outcome"], "odds": goat["odds"],
+            "final_p": goat["probability"],
+            "p_fair": goat["implied_prob"],
+        }
+        verdict.setdefault("rationale", goat.get("reason") or "")
+        bucket_verdicts.append(verdict)
+    if not bucket_events:
+        raise ValueError("no future fixture with an exact GOAT pick")
+    packet = arbiter_producers.build_bucket(
+        bucket_events, bucket_verdicts, now.isoformat(),
+        enrichments=enrichments)
+    pairs = arbiter_producers.produce_board(packet, now.timestamp())
+    goat_cards = [pair["goat_card"] for pair in pairs]
+    oracle_cards = [pair["oracle_card"] for pair in pairs]
+    # A fresh bucket audit stamp proves the exact leg. It does not
+    # erase a GOAT evidence audit fault recorded on the verdict, so
+    # that fault still downgrades the GOAT card for slip purposes.
+    for card in goat_cards:
+        labels = " ".join(str(label) for label in
+                          card["core"].get("gate_labels") or [])
+        accepted = str(card["core"].get(
+            "evidence_audit_accepted_verdict") or "")
+        if "NOT_SUPPORTED" in labels or "UNVERIFIABLE" in labels \
+                or accepted in ("NOT_SUPPORTED", "UNVERIFIABLE"):
+            card["core"]["audit"] = dict(
+                card["core"]["audit"], status="WEAKLY_SUPPORTED",
+                evidence_audit_fault=accepted or labels)
+            card["core"]["honesty_prior"] = min(
+                float(card["core"].get("honesty_prior") or 0.5), 0.35)
+    fixtures = packet["fixtures"]
     bundle = {"packet": packet, "goat_cards": goat_cards,
               "oracle_cards": oracle_cards, "now_ts": now.timestamp(),
               "booking_ts": now.timestamp(),
@@ -371,6 +395,12 @@ def apply_to_verdicts(result, rows):
                 "agreement": final.get("agreement"),
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
+                "oracle_forced_pick_tier": (
+                    fixture["oracle_card"].get("core") or {}).get(
+                        "forced_pick_tier"),
+                "oracle_direction_fence": (
+                    fixture["oracle_card"].get("core") or {}).get(
+                        "direction_fence"),
                 "presentation": fixture.get("presentation"),
                 "slip_eligible": bool(record.get("slip_eligible")),
                 "gate_failures": record.get("gate_failures"),

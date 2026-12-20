@@ -44,10 +44,11 @@ import re
 from datetime import datetime, timezone
 
 import arbiter_card
+import oracle_producer_adapter as oracle_adapter
 
 SCHEMA = "arbiter-producers-v1"
 GOAT_VERSION = "goat-verdict-producer-v1"
-ORACLE_VERSION = "oracle-stats-v1-grid-producer-v1"
+ORACLE_VERSION = "oracle-stats-v1-second-brain-v2"
 AUDIT_MAX_AGE_S = 4 * 3600
 SECRET_KEY = re.compile(r"(?i)(secret|token|password|api[_-]?key|cookie|credential|auth)")
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
@@ -164,6 +165,7 @@ _VERDICT_KEYS = (
     "reason", "evidence", "findings", "coverage", "one_engine",
     "market_manifest", "published_score", "lower_bound_ev", "ev",
     "odds_age_s", "evidence_ids", "engine_version", "tags",
+    "gate_labels", "evidence_audit_accepted_verdict",
 )
 
 
@@ -295,7 +297,8 @@ def _evidence_records(event_id, fixture_parts, supplied):
     return records
 
 
-def build_bucket(events, verdicts, created_at, require_verdict=True):
+def build_bucket(events, verdicts, created_at, require_verdict=True,
+                 enrichments=None):
     """Freeze one bucket from streamed events and verdict records.
 
     events and verdicts may be lists, mappings keyed by event id, or
@@ -308,6 +311,14 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
         verdict_rows = list(verdicts.values())
     else:
         verdict_rows = list(verdicts or [])
+    if isinstance(enrichments, dict):
+        enrichment_rows = list(enrichments.values())
+    else:
+        enrichment_rows = list(enrichments or [])
+    enrichment_by_id = {}
+    for row in enrichment_rows:
+        if isinstance(row, dict) and _event_id(row):
+            enrichment_by_id[_event_id(row)] = row
     verdict_by_id = {}
     for verdict in verdict_rows:
         if isinstance(verdict, dict) and _event_id(verdict):
@@ -345,6 +356,8 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
         stats = _bounded_stats(event.get("stats") or event.get("feats")
                                or event.get("features") or {})
         statscoverage = _bounded_stats(event.get("statscoverage") or {})
+        oracle_features = oracle_adapter.oracle_features_row(
+            event, enrichment_by_id.get(event_id))
         supplied = list(event.get("evidence_ids") or []) \
             + list(verdict.get("evidence_ids") or [])
         if isinstance(event.get("evidence"), list):
@@ -353,6 +366,7 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
             event_id,
             [("identity", [event_id, home, away, str(kickoff)]),
              ("markets", markets), ("stats", stats),
+             ("oracle_features", oracle_features),
              ("verdict", verdict)],
             supplied)
         fixtures.append({
@@ -362,6 +376,7 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
                           or event.get("competition") or "")[:160],
             "raw_markets": markets, "invalid_markets": invalid,
             "stats": stats, "statscoverage": statscoverage,
+            "oracle_features": oracle_features,
             "verdict": verdict,
             "evidence": evidence,
             "evidence_ids": [row["id"] for row in evidence],
@@ -982,6 +997,9 @@ def produce_goat_card(packet, event_id, now_ts):
         "central": verdict.get("central") or (
             verdict.get("one_engine") or {}).get("central"),
         "market_manifest_summary": verdict.get("market_manifest"),
+        "gate_labels": verdict.get("gate_labels") or [],
+        "evidence_audit_accepted_verdict":
+            verdict.get("evidence_audit_accepted_verdict"),
     }
     ev = pick.get("ev")
     if _is_number(ev):
@@ -1131,7 +1149,7 @@ def _line_from(leg):
     return numbers[-1] if numbers else None
 
 
-def _price_leg(grid, fixture, leg, mu_home, mu_away):
+def _price_leg(grid, pricing_fixture, leg, mu_home, mu_away):
     """Model chance for one offered leg, or None when unmodeled.
 
     Push aware where the line can push: the returned chance is the
@@ -1286,21 +1304,36 @@ def _story_alignment(leg, scores, dominant):
 def produce_oracle_card(packet, event_id, now_ts):
     """Oracle pick card from bucket stats and raw markets only."""
     fixture = _fixture(packet, event_id)
-    stats = fixture.get("stats") or {}
+    oracle_event = oracle_adapter.build_oracle_event(fixture)
+    features = fixture.get("oracle_features") or {}
+    stats = dict(fixture.get("stats") or {})
+    for key, value in features.items():
+        if key not in ("schema", "eventId", "source", "missing"):
+            stats[key] = value
     found = _lambdas_from_stats(stats)
     if found is None:
         mu_home, mu_away, lambda_source = _lambdas_from_markets(fixture)
     else:
         mu_home, mu_away, lambda_source = found
     grid = _grid(mu_home, mu_away)
+    pricing_fixture = dict(fixture, stats=stats)
     scores = _story_scores(grid, mu_home, mu_away)
     story = max(scores, key=lambda k: scores[k])
     dominant = "home" if mu_home >= mu_away else "away"
     mu_total = mu_home + mu_away
+    adapter_legs = []
+    for market in oracle_event["odds"]["allMarkets"]:
+        for outcome in market["outcomes"]:
+            adapter_legs.append((_leg(market["market_name"],
+                                      market["specifier"],
+                                      outcome["outcome"]),
+                                 outcome["odds"]))
+    allowed_legs, banned_legs = oracle_adapter.fence_partition(
+        adapter_legs, is_banned)
     candidates = []
     priced_keys = set()
-    for leg, odds in _all_legs(fixture):
-        model_p = _price_leg(grid, fixture, leg, mu_home, mu_away)
+    for leg, odds in allowed_legs:
+        model_p = _price_leg(grid, pricing_fixture, leg, mu_home, mu_away)
         if model_p is None:
             continue
         priced_keys.add((leg["market_name"], leg["specifier"]))
@@ -1323,9 +1356,22 @@ def produce_oracle_card(packet, event_id, now_ts):
             "leg": leg, "odds": odds, "model_p": model_p, "fair": fair,
             "final_p": final_p, "edge": edge, "alignment": alignment,
             "distance": distance, "score": score,
-            "banned": is_banned(leg),
+            "banned": False,
         })
-    allowed = [c for c in candidates if not c["banned"]]
+    # Banned legs are priced only as diagnostic evidence for the
+    # pivot record. They were fenced out before ranking and never
+    # enter the candidate pool above.
+    banned_reads = []
+    for leg, odds in banned_legs:
+        model_p = _price_leg(grid, pricing_fixture, leg, mu_home, mu_away)
+        fair = _fair_probability(fixture, leg)
+        if model_p is None or fair is None:
+            continue
+        final_p = _clip(0.20 * model_p + 0.80 * fair)
+        alignment = _story_alignment(leg, scores, dominant)
+        banned_reads.append({
+            "leg": leg, "score": 0.55 * final_p + 0.25 * alignment})
+    allowed = candidates
     if not allowed:
         # No priced allowed leg. Pivot to the best offered allowed
         # leg at fair price rather than emit No bet or invent a leg.
@@ -1336,18 +1382,17 @@ def produce_oracle_card(packet, event_id, now_ts):
                   "edge": 0.0, "alignment": scores[story],
                   "distance": 0.0, "score": 0.0, "banned": False}
         pivot_from = None
-        banned = [c for c in candidates if c["banned"]]
-        if banned:
-            pivot_from = max(banned, key=lambda c: c["score"])["leg"]
+        if banned_reads:
+            pivot_from = max(banned_reads,
+                             key=lambda c: c["score"])["leg"]
     else:
         allowed.sort(key=lambda c: (-c["score"], c["leg"]["market_name"],
                                     c["leg"]["specifier"],
                                     c["leg"]["outcome"]))
         chosen = allowed[0]
         pivot_from = None
-        banned = [c for c in candidates if c["banned"]]
-        if banned:
-            best_banned = max(banned, key=lambda c: c["score"])
+        if banned_reads:
+            best_banned = max(banned_reads, key=lambda c: c["score"])
             if best_banned["score"] > chosen["score"] + 0.02:
                 pivot_from = best_banned["leg"]
                 pivot = _pivot_leg(fixture, dominant)
@@ -1363,6 +1408,9 @@ def produce_oracle_card(packet, event_id, now_ts):
                               "alignment": scores[story], "distance": 0.0,
                               "score": 0.0, "banned": False}
     leg = chosen["leg"]
+    tier = oracle_adapter.forced_pick_tier(lambda_source, len(allowed))
+    if chosen.get("score") == 0.0 and pivot_from is not None:
+        tier = oracle_adapter.forced_pick_tier(lambda_source, 0)
     priced_fraction = (len(priced_keys)
                        / max(1, len(fixture["raw_markets"])))
     stats_present = 1.0 if lambda_source != \
@@ -1373,6 +1421,8 @@ def produce_oracle_card(packet, event_id, now_ts):
         "markets_priced": round(priced_fraction, 4),
         "markets_offered": 1.0,
         "grid": 1.0,
+        "features_row": 1.0 if features else 0.0,
+        "enrichment": 1.0 if features.get("enrichment_present") else 0.0,
     }
     coverage_frac = sum(coverage.values()) / len(coverage)
     rationale = (
@@ -1384,6 +1434,10 @@ def produce_oracle_card(packet, event_id, now_ts):
                     lambda_source.replace("_", " "), story.replace("_", " "),
                     leg["market_name"], leg["specifier"], leg["outcome"],
                     chosen["distance"]))
+    rationale += " Forced pick tier: %s" % tier["label"]
+    rationale += (" The Under and GG-No fence was applied before "
+                  "ranking, so banned legs never entered the ranked "
+                  "pool.")
     if pivot_from is not None:
         rationale += (" The strongest grid read was a banned direction, "
                       "so it pivoted to this offered allowed leg for "
@@ -1395,7 +1449,8 @@ def produce_oracle_card(packet, event_id, now_ts):
     manifest = _manifest(fixture, leg, priced_keys, "Oracle")
     event_key = str(fixture["event_id"])
     evidence_ids = ["ev:%s:stats" % event_key,
-                    "ev:%s:markets" % event_key]
+                    "ev:%s:markets" % event_key,
+                    "ev:%s:oracle_features" % event_key]
     uncertainty = 0.03 + 0.05 * (1.0 - coverage_frac)
     lower_bound_ev = chosen["final_p"] * chosen["odds"] - 1.0 - uncertainty
     core = {
@@ -1421,6 +1476,28 @@ def produce_oracle_card(packet, event_id, now_ts):
                   "fair_p": round(chosen["fair"], 6)},
         "ev_pct": round((chosen["final_p"] * chosen["odds"] - 1.0)
                         * 100.0, 4),
+        "forced_pick_tier": tier["tier"],
+        "forced_pick_tier_label": tier["label"],
+        "oracle_adapter": {
+            "schema": oracle_adapter.SCHEMA,
+            "all_markets": oracle_event["market_count"],
+            "all_outcomes": oracle_event["outcome_count"],
+            "event_sha256": oracle_event["sha256"],
+            "features_source": features.get("source"),
+            "features_missing": features.get("missing") or [],
+            "scoring_rates_present":
+                bool(features.get("scoring_rates_present")),
+            "enrichment_present":
+                bool(features.get("enrichment_present")),
+            "live_hp_oracle_ran": False,
+            "hp_crawl_proven": False,
+        },
+        "direction_fence": {
+            "applied_before_ranking": True,
+            "allowed_legs_ranked": len(allowed_legs),
+            "banned_legs_excluded": len(banned_legs),
+            "banned_reads_recorded": len(banned_reads),
+        },
     }
     return _finish_card(packet, fixture, "oracle", ORACLE_VERSION, leg,
                         chosen["final_p"], rationale, coverage, manifest,

@@ -80,6 +80,7 @@ STAGE_FILES = (
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "karpathy_audit.py", "arbiter_live.py",
     "arbiter_producer.py", "arbiter_producers.py",
+    "oracle_producer_adapter.py",
     "arbiter_config.json",
     # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
     # cached, retry aware weather. Unstaged, weather would read

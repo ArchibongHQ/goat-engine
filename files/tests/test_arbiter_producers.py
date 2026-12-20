@@ -275,3 +275,64 @@ class LiveBundle(unittest.TestCase):
         self.assertEqual(result["summary"]["reject_both"], 0)
         self.assertIn(result["fixtures"][0]["record"]["chosen_engine"],
                       ("goat", "oracle"))
+
+
+class OracleSecondBrainAdapter(unittest.TestCase):
+    def test_enrichment_features_row_feeds_oracle_tier_one(self):
+        bare = event(stats={})
+        enrichment = {
+            "eventId": "sr:match:1",
+            "goal_timing": {
+                "home": {"matches_with_data": 10,
+                         "goals_scored_total": 21,
+                         "goals_conceded_total": 9},
+                "away": {"matches_with_data": 10,
+                         "goals_scored_total": 10,
+                         "goals_conceded_total": 18}},
+            "non_goal_rates": {
+                "home": {"corners": {"for_avg": 5.5,
+                                     "against_avg": 4.0}},
+                "away": {"corners": {"for_avg": 4.5,
+                                     "against_avg": 6.0}}},
+        }
+        packet = prod.build_bucket([bare], [verdict()], CREATED,
+                                   enrichments=[enrichment])
+        fixture = packet["fixtures"][0]
+        self.assertTrue(fixture["oracle_features"]
+                        ["scoring_rates_present"])
+        self.assertEqual(fixture["oracle_features"]["home"]
+                         ["goals_for_home"], 2.1)
+        card = prod.produce_oracle_card(packet, "sr:match:1", NOW)
+        self.assertEqual(card["core"]["forced_pick_tier"],
+                         "tier_1_stats_grid")
+        self.assertTrue(card["core"]["oracle_adapter"]
+                        ["enrichment_present"])
+        self.assertFalse(card["core"]["oracle_adapter"]
+                         ["live_hp_oracle_ran"])
+        self.assertIn("Forced pick tier", card["rationale"])
+
+    def test_fence_before_ranking_and_tier_named(self):
+        card = prod.produce_oracle_card(bucket(), "sr:match:1", NOW)
+        fence = card["core"]["direction_fence"]
+        self.assertTrue(fence["applied_before_ranking"])
+        self.assertGreater(fence["banned_legs_excluded"], 0)
+        self.assertEqual(
+            fence["allowed_legs_ranked"]
+            + fence["banned_legs_excluded"],
+            card["core"]["oracle_adapter"]["all_outcomes"])
+        self.assertFalse(prod.is_banned(card["leg"]))
+        self.assertIn(card["core"]["forced_pick_tier"],
+                      ("tier_1_stats_grid",
+                       "tier_2_market_implied_grid",
+                       "tier_3_league_prior_grid",
+                       "tier_4_fair_price_pivot"))
+
+    def test_market_implied_tier_two_named(self):
+        card = prod.produce_oracle_card(
+            bucket(events=[event(stats={})]), "sr:match:1", NOW)
+        self.assertEqual(card["core"]["forced_pick_tier"],
+                         "tier_2_market_implied_grid")
+        self.assertEqual(card["core"]["oracle_adapter"]
+                         ["features_missing"],
+                         ["home.goals_for", "home.goals_against",
+                          "away.goals_for", "away.goals_against"])
