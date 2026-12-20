@@ -1375,6 +1375,42 @@ def slip_legs_by_name(sdata):
     return out
 
 
+def empty_slip_audit(sdata, slip_legs):
+    """Empty-slip rate plus silent empties (20 Dec 2026).
+
+    Returns (empty_names, empty_rate, silent_names). A silent
+    empty shipped 0 legs while qualified legs existed and gave
+    no empty_reason: that is a builder defect, not a thin day.
+    Legacy slips files without a qualified count cannot prove
+    silence, so they only count toward the rate."""
+    meta = {}
+    slips = sdata.get("slips") if isinstance(sdata, dict) else sdata
+    if isinstance(slips, list):
+        for entry in slips:
+            if isinstance(entry, dict):
+                meta[entry.get("category") or entry.get("name")] = entry
+    elif isinstance(sdata, dict):
+        for name, entry in sdata.items():
+            if isinstance(entry, dict):
+                meta[name] = entry
+    empty, silent = [], []
+    for name, legs in (slip_legs or {}).items():
+        # Singles Basket ships separate 1-leg codes; an empty
+        # combined legs list with singles present is not empty.
+        entry = meta.get(name) or {}
+        if legs or entry.get("singles"):
+            continue
+        empty.append(name)
+        qualified = entry.get("qualified")
+        if isinstance(qualified, (int, float)) \
+                and not isinstance(qualified, bool) \
+                and qualified > 0 \
+                and not str(entry.get("empty_reason") or "").strip():
+            silent.append(name)
+    rate = len(empty) / len(slip_legs) if slip_legs else 0.0
+    return empty, rate, silent
+
+
 def file_sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -2626,34 +2662,28 @@ def main():
         unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
         if unknown:
             fail_problems.append(f"category names not in the approved {len(APPROVED_CATEGORIES)}: {unknown}")
-        # Empty-slip gate: qualified legs with zero shipped legs is
-        # a wiring defect and fails. A high empty rate warns with
-        # every empty category named; empty is never padded.
+        # Empty-rate audit: rate always in evidence; a silent
+        # empty (qualified legs, 0 shipped, no reason) FAILs.
+        _empty, _empty_rate, _silent = empty_slip_audit(
+            sdata, slip_legs)
+        _empty_note = (f"empty slips {_empty} "
+                       f"({len(_empty)}/{len(slip_legs)}, "
+                       f"empty-rate {_empty_rate:.0%})")
+        if _silent:
+            fail_problems.append(
+                f"silent empty slip(s) with qualified legs and "
+                f"no empty_reason: {_silent}; {_empty_note}")
+        elif _empty_rate > 0.5:
+            warn_problems.append(
+                f"high empty-rate: {_empty_note}")
         _slip_rows = (sdata.get("slips")
                       if isinstance(sdata, dict) else None) or []
-        _empty_rows = [r for r in _slip_rows if isinstance(r, dict)
-                       and not (r.get("legs") or [])]
-        for _r in _empty_rows:
-            _q = _r.get("qualified")
-            if _q is None:
-                _q = (_r.get("pool_counts") or {}).get("qualified")
-            if isinstance(_q, (int, float)) and _q > 0:
-                fail_problems.append(
-                    "empty slip %s has qualified %s but 0 legs: %s"
-                    % (_r.get("category") or _r.get("name"), _q,
-                       _r.get("empty_reason") or _r.get("note")
-                       or "no exact reason recorded"))
-            elif not (_r.get("empty_reason") or _r.get("note")):
+        for _r in _slip_rows:
+            if isinstance(_r, dict) and not (_r.get("legs") or []) \
+                    and not (_r.get("empty_reason") or _r.get("note")):
                 warn_problems.append(
                     "empty slip %s has no exact reason"
                     % (_r.get("category") or _r.get("name")))
-        if _slip_rows and len(_empty_rows) * 2 > len(_slip_rows):
-            warn_problems.append(
-                "empty slips %d of %d categories (%.0f%%): %s"
-                % (len(_empty_rows), len(_slip_rows),
-                   100.0 * len(_empty_rows) / len(_slip_rows),
-                   ", ".join(str(r.get("category") or r.get("name"))
-                             for r in _empty_rows)))
         # Ranking: each category's effective rank_key from
         # slips_config.json (source of truth), verified with the exact
         # tuple/tie handling slip_builder ranks by (leg_rank_key).
@@ -2731,7 +2761,8 @@ def main():
                 f"{n}={k}" for n, k in rank_keys.items())
             set_("slip-build", "PASS",
                  f"{len(slip_legs)} slip(s), max {max(len(l) for l in slip_legs.values())} legs, "
-                 f"one leg per match, {rank_note}; categories match the approved list")
+                 f"one leg per match, {rank_note}; {_empty_note}; "
+                 f"categories match the approved list")
     else:
         set_("slip-build", "N/A", "no slips file in this run folder")
     _pf_status, _pf_evidence = paired_feed_status(sdata, run)

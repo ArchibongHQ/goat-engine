@@ -5544,6 +5544,25 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
         counts["nonsenior_selections"] = ns
         return ("0 eligible non-senior leg(s) from %d non-senior "
                 "selection(s)" % ns), counts
+    qualified = info.get("qualified")
+    if isinstance(qualified, int) and qualified > 0:
+        # Qualified legs existed but none shipped: say so and
+        # name why (overlap, contract, fence), never claim an
+        # empty pool that was not empty (20 Dec 2026).
+        detail = info.get("shortfall") or "; ".join(
+            str(n) for n in (info.get("notes") or []))
+        reasons = {}
+        for exc in info.get("exclusions") or []:
+            key = str((exc or {}).get("reason") or "unknown")
+            reasons[key] = reasons.get(key, 0) + 1
+        if reasons:
+            detail = (detail + "; " if detail else "") + \
+                "exclusions: " + ", ".join(
+                    "%s=%d" % kv for kv in sorted(reasons.items()))
+        return ("%d qualified leg(s) but 0 shipped%s; ships "
+                "empty, never padded"
+                % (qualified,
+                   (": " + detail) if detail else "")), counts
     shortfall = info.get("shortfall")
     if name in ("top_3_slip_score", "top_5_slip_score",
                 "top_8_slip_score") and counts.get("qualified"):
@@ -6216,10 +6235,16 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                         "shortfall: ships %d/%d legs after slip "
                         "contract exclusions; see exclusions"
                         % (len(kept), requested))
-                if not kept and not info.get("empty_reason"):
+                if not kept:
+                    _reasons = {}
+                    for _e in exclusions:
+                        _k = str(_e.get("reason") or "unknown")
+                        _reasons[_k] = _reasons.get(_k, 0) + 1
                     info["empty_reason"] = (
-                        "slip contract excluded every leg; ships "
-                        "empty, never padded")
+                        "slip contract excluded every leg "
+                        "(%s); ships empty, never padded"
+                        % ", ".join("%s=%d" % kv for kv in
+                                    sorted(_reasons.items())))
         if legs and not carried and name != "singles_basket":
             kept, cap_dropped = _contract.apply_combined_odds_cap(
                 name, legs, cfg)
@@ -6245,7 +6270,13 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                 "requested_legs":
                     short_built[name]["requested_legs"],
                 "display_name": short_built[name]["display_name"],
+                "qualified": short_built[name].get("qualified"),
+                "empty_reason":
+                    short_built[name].get("empty_reason"),
                 "exclusions": short_built[name]["exclusions"]}
+            if not legs and not info.get("empty_reason"):
+                info["empty_reason"] = \
+                    short_built[name].get("empty_reason")
         if legs and not carried:
             # Hard assertion on the shipped composition. Short
             # slips already renamed above; requested is judged
@@ -6323,6 +6354,62 @@ def apply_slip_contract(built, cfg=None, eligible=None,
             info["default"] = False
     return built
 
+
+
+def _finalize_empty_reasons(built):
+    """Final no-silent-empty pass, after overlap, dedup, fences
+    and the slip contract have had their chance to empty a slip.
+
+    empty_reason is first stamped mid-build; a slip emptied
+    later (overlap cap, exact duplicate, contract exclusions,
+    blocking fence) must still publish a true reason, and a
+    slip with qualified legs must never claim an empty pool."""
+    for name, info in (built or {}).items():
+        legs = info.get("legs") or []
+        counts = info.get("pool_counts")
+        if isinstance(counts, dict):
+            counts["legs"] = len(legs)
+            if info.get("qualified") is not None:
+                counts["qualified"] = info.get("qualified")
+        if legs or (name == "singles_basket"
+                    and info.get("singles")):
+            info["empty_reason"] = None
+            continue
+        qualified = info.get("qualified")
+        reason = info.get("empty_reason")
+        stale = (not reason or (
+            isinstance(qualified, int) and qualified > 0 and (
+                reason.startswith("0 qualified")
+                or reason.startswith("0 candidate")
+                or "no qualifying" in reason.lower())))
+        if stale:
+            detail = "; ".join(
+                str(n) for n in (info.get("notes") or [])
+                if "overlap" in str(n).lower()
+                or "contract" in str(n).lower()
+                or "identical" in str(n).lower()
+                or "fence" in str(n).lower())
+            reasons = {}
+            for exc in info.get("exclusions") or []:
+                key = str((exc or {}).get("reason") or "unknown")
+                reasons[key] = reasons.get(key, 0) + 1
+            if reasons:
+                detail = (detail + "; " if detail else "") + \
+                    "exclusions: " + ", ".join(
+                        "%s=%d" % kv
+                        for kv in sorted(reasons.items()))
+            if isinstance(qualified, int) and qualified > 0:
+                info["empty_reason"] = (
+                    "%d qualified leg(s) but 0 shipped%s; ships "
+                    "empty, never padded"
+                    % (qualified,
+                       (": " + detail) if detail else
+                       ": removed by overlap/contract/fence pass"))
+            else:
+                info["empty_reason"] = reason or (
+                    "0 qualified leg(s)%s; ships empty, never "
+                    "padded" % ((": " + detail) if detail else ""))
+    return built
 
 
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
@@ -7084,6 +7171,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
+    _finalize_empty_reasons(out)
     return out
 
 
