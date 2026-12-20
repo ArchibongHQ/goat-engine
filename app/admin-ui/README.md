@@ -147,7 +147,14 @@ articles, macros, tags, tier routes and the rota shape.
   reason supplied with sign out everywhere is the recorded reason. Sessions expire after
   8 hours and an expired session is removed, not merely refused.
   A session also ends after 30 idle minutes, well inside its
-  8 hours, and the ending is audited. Real use refreshes the idle
+  8 hours, and the ending is audited the same way wherever the
+  dead session is found, whether a later request, a sign-out,
+  the heartbeat, sign out everywhere, or the next sign-in
+  discovers it, so no session vanishes from the log with no
+  reason recorded. The overview board history open incident
+  count reads the same joined incident list as the board screen
+  and the shared counts, so an acknowledged real incident stops
+  counting as open on every screen at once. Real use refreshes the idle
   clock, and the automatic heartbeat does not, because it ticks
   whether anyone is present or not. One account holds at most
   five live sessions, and a further sign-in ends that account
