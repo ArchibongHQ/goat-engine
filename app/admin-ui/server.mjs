@@ -8,9 +8,11 @@
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 // Set ADMIN_CONTROLS_PATH so kill switches, feature flags, the cost
 // feed, abuse rules, and harm controls survive restart.
-// Set ADMIN_RECORDS_PATH so self-exclusions, announcements, and
-// milestones survive restart. An active self-exclusion must never
-// vanish because the admin restarted.
+// Set ADMIN_RECORDS_PATH so self-exclusions, announcements,
+// milestones, and the local queue items with their decisions survive
+// restart. An active self-exclusion must never vanish because the
+// admin restarted, and a moderation decision must not silently
+// revert to pending.
 import { createServer } from 'node:http';
 import {
   existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
@@ -351,6 +353,13 @@ export function createState(seed = {}) {
   };
 }
 
+// The local queue lists the admin creates and decides on. Real
+// Challenge, Code Hub, and support records live in the shared public
+// app store and already persist there. These lists hold the labelled
+// local items beside them, and their decisions must survive restart
+// in the same records file as the other admin records.
+const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue', 'incidents'];
+
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
   // Durable admin controls. When ADMIN_CONTROLS_PATH is set, the saved
@@ -464,13 +473,26 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       && data.milestones.every((x) => x && typeof x.id === 'string' && x.id
         && typeof x.title === 'string'
         && MILESTONE_PHASES.includes(x.phase)
-        && MILESTONE_STATUSES.includes(x.status));
+        && MILESTONE_STATUSES.includes(x.status))
+      // Queue items were added after the first records files were
+      // written, so an absent queues field is an old file, not a
+      // corrupt one. A present field must hold the five queue lists,
+      // each item carrying a text identifier and a text status.
+      && (data.queues === undefined
+        || (data.queues && typeof data.queues === 'object' && !Array.isArray(data.queues)
+          && QUEUE_LISTS.every((name) => Array.isArray(data.queues[name])
+            && data.queues[name].every((x) => x && typeof x === 'object' && !Array.isArray(x)
+              && typeof x.id === 'string' && x.id
+              && typeof x.status === 'string' && x.status))));
     if (!valid) {
       recordsStatus = 'corrupt';
     } else {
       state.selfExclusions = structuredClone(data.selfExclusions);
       state.announcements = structuredClone(data.announcements);
       state.milestones = structuredClone(data.milestones);
+      if (data.queues) {
+        for (const name of QUEUE_LISTS) state[name] = structuredClone(data.queues[name]);
+      }
       state.seq = Math.max(state.seq, data.seq);
     }
   }
@@ -484,6 +506,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       selfExclusions: state.selfExclusions,
       announcements: state.announcements,
       milestones: state.milestones,
+      queues: Object.fromEntries(QUEUE_LISTS.map((name) => [name, state[name]])),
     });
   };
   // Returns false after answering with the unavailable response and
@@ -501,6 +524,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       return false;
     }
   };
+  const snapshotQueues = () => ({
+    seq: state.seq,
+    lists: Object.fromEntries(QUEUE_LISTS.map((name) => [name, structuredClone(state[name])])),
+  });
+  const commitQueues = (res, snapshot) => commitRecords(res, () => {
+    state.seq = snapshot.seq;
+    for (const name of QUEUE_LISTS) state[name] = snapshot.lists[name];
+  });
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
   // restart. A corrupt file refuses to open: the app fails closed at boot.
@@ -1181,7 +1212,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           note: supportStorePath
             ? 'Real Challenge entries from the public app store, with legs and decision history, plus any local placeholder items.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real Challenge entries are not in this queue.',
-          queue: [...real, ...state.challengeQueue], prizes: state.prizes,
+          queue: [...real, ...state.challengeQueue], prizes: state.prizes, recordsStore: recordsStatus,
         });
       }
       if (path === '/api/code-hub' && req.method === 'GET') {
@@ -1194,7 +1225,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           note: supportStorePath
             ? 'Real shared codes from the public app store, with report and decision history, plus any local placeholder items.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real shared codes are not in this queue.',
-          queue: [...real, ...state.codeHubQueue],
+          queue: [...real, ...state.codeHubQueue], recordsStore: recordsStatus,
         });
       }
       if (path === '/api/support' && req.method === 'GET') {
@@ -1207,7 +1238,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           note: supportStorePath
             ? 'Real user threads from the shared local store, plus any local placeholder items.'
             : emptyNote,
-          queue: [...real, ...state.supportQueue],
+          queue: [...real, ...state.supportQueue], recordsStore: recordsStatus,
           rule: supportStorePath
             ? 'Operators prepare drafts. Only the owner role (admin) approves. Send delivers the reply into the user thread under its reference. Placeholder items stay queued-not-sent.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real user threads are not in this queue. Operators prepare drafts, only the owner role (admin) approves, and sending stays queued-not-sent.',
@@ -1336,7 +1367,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           draft: body.kind === 'support' ? 'Local placeholder draft reply. Approve or reject it to test the queue.' : undefined,
           createdAt: now().toISOString(),
         };
+        const snapshot = snapshotQueues();
         state[spec[0]].push(item);
+        if (!commitQueues(res, snapshot)) return;
         audit(session, 'local_placeholder.create', item.id, writtenReason(body.reason), { kind: body.kind });
         return json(res, 201, { ok: true, item });
       }
@@ -1572,7 +1605,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'board-runs' && seg[2] === 'incidents' && seg[3] && seg[4] === 'acknowledge') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
           const inc = find('incidents', seg[3]); if (!inc) return fail(res, 404, 'incident_not_found');
+          const snapshot = snapshotQueues();
           inc.status = 'acknowledged'; inc.acknowledgedBy = session.account.id;
+          if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'incident.acknowledge', inc.id, reason, {});
           return json(res, 200, { ok: true, incident: inc, auditId: entry.id });
         }
@@ -1618,8 +1653,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             }
             const item = find(listName, seg[3]); if (!item) return fail(res, 404, 'item_not_found');
             if (item.status !== 'pending') return fail(res, 409, 'already_decided', { status: item.status });
+            const snapshot = snapshotQueues();
             item.status = body.decision === 'approve' ? 'approved' : 'rejected';
             item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
+            if (!commitQueues(res, snapshot)) return;
             const entry = audit(session, action, item.id, reason, { decision: body.decision });
             return json(res, 200, { ok: true, item, auditId: entry.id });
           }
@@ -1634,7 +1671,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             audit(session, 'challenge.prize_fulfil_denied', prize.id, reason, { why: 'prize_budget_gate' });
             return fail(res, 409, 'prize_budget_gate', { hint: 'Prize budget is gated. Fulfilment opens only after budget approval.' });
           }
+          const snapshot = snapshotQueues();
           prize.status = 'fulfilled'; prize.fulfilledBy = session.account.id; prize.fulfilledAt = now().toISOString();
+          if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'challenge.prize_fulfil', prize.id, reason, {});
           return json(res, 200, { ok: true, prize, auditId: entry.id });
         }
@@ -1647,7 +1686,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             tag: body.tag, status: 'pending', draft: null,
             createdAt: now().toISOString(), seededLocal: true,
           };
+          const snapshot = snapshotQueues();
           state.supportQueue.push(item);
+          if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.report_problem', item.id, reason, { tag: body.tag });
           return json(res, 201, { ok: true, item, auditId: entry.id });
         }
@@ -1660,11 +1701,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
           const { item } = resolved;
           if (!['pending', 'draft_rejected'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
+          const snapshot = snapshotQueues();
           if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim().slice(0, 2000);
           if (!item.draft) return fail(res, 422, 'draft_required');
           item.status = 'draft_prepared';
           item.preparedBy = session.account.id; item.preparedAt = now().toISOString();
           resolved.persist();
+          if (!resolved.thread && !commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.draft_prepared', item.id, reason, { sent: false });
           return json(res, 200, { ok: true, item, sent: false, auditId: entry.id });
         }
@@ -1673,6 +1716,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
           const { item } = resolved;
           if (!['pending', 'draft_prepared'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
+          const snapshot = snapshotQueues();
           if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim().slice(0, 2000);
           // Approving nothing is not a decision: an empty or blank draft
           // cannot be approved (rejecting one stays allowed).
@@ -1683,6 +1727,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
           item.approvedByRole = seg[3] === 'draft-approve' ? session.account.role : null;
           resolved.persist();
+          if (!resolved.thread && !commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.draft_decision', item.id, reason, { decision: item.status, sent: false });
           return json(res, 200, { ok: true, item, sent: false, note: resolved.thread ? 'Owner decision recorded. Send delivers the reply into the user thread.' : 'Owner decision recorded locally. Sending plugs in with the support channel at deploy.', auditId: entry.id });
         }
@@ -1709,8 +1754,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             return json(res, 200, { ok: true, item, sent: true, delivered: 'in_app_thread',
               note: `Reply delivered into the user thread ${thread.reference}. Email stays gated on the domain.`, auditId: entry.id });
           }
+          const snapshot = snapshotQueues();
           item.status = 'queued_not_sent';
           item.queuedAt = now().toISOString();
+          if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.queued_not_sent', item.id, reason, { sent: false });
           return json(res, 200, { ok: true, item, sent: false, note: 'Queued, not sent. This placeholder item has no user thread. Real inboxes are gated on the domain.', auditId: entry.id });
         }
