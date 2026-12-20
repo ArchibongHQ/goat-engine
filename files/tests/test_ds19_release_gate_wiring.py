@@ -131,6 +131,24 @@ class ReleaseGateCaller(unittest.TestCase):
         self.assertIs(gate["passed"], True)
         self.assertFalse(os.path.exists(stale))
 
+    def test_stated_regen_time_governs_release_gate_clock(self):
+        # The regeneration driver states its regeneration time for
+        # every step. The release gate judges at that stated time,
+        # so a replayed board is judged at its own time and a live
+        # board, which states the current time, is unchanged.
+        from unittest import mock
+        with mock.patch.dict(
+                os.environ,
+                {"GOAT_REGEN_TIME_WAT":
+                 "2026-12-02T08:47:00+01:00"}):
+            self.assertEqual(
+                self.br._release_gate_booking_time(),
+                "2026-12-02T08:47:00+01:00")
+        with mock.patch.dict(
+                os.environ, {"GOAT_REGEN_TIME_WAT": "not-a-time"}):
+            with self.assertRaises(ValueError):
+                self.br._release_gate_booking_time()
+
     def test_import_is_unguarded_and_no_placeholder_line(self):
         src = source("build_report.py")
         self.assertIn("\nimport release_gates", src)

@@ -13,12 +13,16 @@ the driver imports from the run-folder layout, the verify step runs
 engine_selfcheck.py with --promote, and the promoted verdicts.json
 carries goal_verifier blocks.
 
-Test-change-reason: the DS19 release gate (19 Dec 2026) withholds
-this frozen 2 Dec board at the report step (audit_completeness), so
-the driver now aborts as undelivered with SystemExit(2) AT report,
-before book and checklist. That is the fail-closed behaviour under
-test, not a bypass: the test asserts the abort point, the withheld
-artefact, and the artifacts the completed steps produced.
+Test-change-reason: the board gate and the release gate judge
+kickoff and audit completeness at the regeneration time the driver
+states, not at the wall clock, and the slip contract excludes every
+frozen leg that carries no exact leg audit stamp, no odds age, or a
+lower bound value below the clean floor. This frozen board therefore
+renders as a watchlist report with slips short or empty, the dry run
+books nothing, and the final checklist aborts the regeneration as
+undelivered with SystemExit(2). That is the fail-closed behaviour
+under test, not a bypass: the test asserts the abort point, the
+empty slips, and the artifacts the completed steps produced.
 
 The verify step runs the real Goal Verifier over the 178 still-to-play
 fixtures (6 kicked off before the 08:47 regen time), so this test takes
@@ -134,6 +138,13 @@ class TestRegenEndToEnd(unittest.TestCase):
                      "one_engine.py", "board_presentation.py",
                      "release_gates.py", "gate_config.json",
                      "slip_contract.py",
+                     # Test-change-reason: slip_contract imports
+                     # leg_parity beside itself and fails closed
+                     # with gate unavailable on every leg when it
+                     # is absent, which emptied every slip in this
+                     # staged layout. Stage it, as the gate module
+                     # manifest already requires for run folders.
+                     "leg_parity.py",
                      "tier1_ratings.py", "tier1_stakes.py",
                      "goat_scoring.py", "goat_pricing.py",
                      "model_core.py", "xg_provenance.py",
@@ -173,11 +184,19 @@ class TestRegenEndToEnd(unittest.TestCase):
                     rb.main(argv)
         finally:
             rb.LIVE_FILES = old_live_files
-        # Test-change-reason: merged main added the slim projection,
-        # the 400 MB preflight, and the final checklist gate to the
-        # regeneration chain. The frozen board now reaches the final
-        # checklist and aborts there, so the full ordered stage list
-        # is pinned at the same strength as before.
+        # Test-change-reason: merged main added the slim projection
+        # and the 400 MB preflight to the regeneration chain, so
+        # those stages are pinned in the ordered list. The board
+        # gate and the release gate now judge kickoff and audit
+        # completeness at the regeneration time the driver states,
+        # not at the wall clock. Judging this frozen board at the
+        # wall clock stripped every selection as already kicked
+        # off and emptied the pool lists. Judged at its stated
+        # regeneration time, the selections and pool lists survive,
+        # the slip contract still excludes every frozen leg for the
+        # reasons in the module note, and the final checklist
+        # aborts the regeneration as undelivered. The full ordered
+        # stage list is pinned at the same strength.
         self.assertEqual(caught.exception.code, 2)
         self.assertEqual(
             [n for n, _ in calls],
@@ -289,20 +308,20 @@ class TestRegenEndToEnd(unittest.TestCase):
         for key in ("strongest_5", "top_3", "best_value_5",
                     "top_10_singles"):
             self.assertIn(key, promoted)
-        # The report step withheld the board instead of rendering it:
-        # withheld artefact present, gate record names the failed
-        # check, and no report.html was produced from this board.
-        self.assertTrue(os.path.isfile(
+        # The report step rendered the watchlist board and the
+        # release gate passed it, because no slip leg survived the
+        # slip contract and every selection is labelled watchlist.
+        # Delivery still fails closed at the final checklist below.
+        self.assertFalse(os.path.exists(
             os.path.join(run_dir, "withheld_release_gate.txt")))
         with open(os.path.join(run_dir, "release_gate.json"),
                   encoding="utf-8") as fh:
             gate = json.load(fh)
-        self.assertFalse(gate["passed"])
-        self.assertFalse(gate["checks"]["audit_completeness"]["passed"])
-        self.assertFalse(os.path.exists(
+        self.assertTrue(gate["passed"])
+        self.assertTrue(os.path.isfile(
             os.path.join(run_dir, "report.html")))
         # slips.json is the post-board-gate rebuild from the promoted
-        # board (the withheld report step leaves it untouched).
+        # board, with slips short or empty under the slip contract.
         # C2/C5 (4 Dec 2026): '3 odds' sources from the Tier 1
         # calibrated pool — fixtures rated by tier1_ratings, gated by
         # the §2.1/§2.2 support test, booked as FT Over 1.5 from
@@ -367,10 +386,12 @@ class TestRegenEndToEnd(unittest.TestCase):
         # cc01b711) replace the 21-name board: steady_2 displays as
         # Double Pick and Single Pick, the three slip-score slips,
         # Non-Under Three and Singles Basket join. Pin all 27
-        # display names exactly.
+        # display names exactly. The enhanced slip builds short on this
+        # frozen board under the slip contract, so it carries its
+        # achieved odds name instead of the full label.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["3 odds", "3.0 Odds Enhanced", "Banker Treble",
+            sorted(["2.64 odds", "3 odds", "Banker Treble",
                     "Bold 10", "Bold 20", "Clean Sheet", "Corners 10",
                     "Double Pick", "EV+ Six", "Goal Rush", "Halves 10",
                     "Long 100+", "Long 50", "Lottery ticket",
@@ -381,8 +402,11 @@ class TestRegenEndToEnd(unittest.TestCase):
                     "Steady 5", "Top 3 by Slip Score (provisional)",
                     "Top 8 by Slip Score (provisional, step-up only)",
                     "Value Picks", "Verified Three", "xG 10"]))
-        # Book and checklist never ran on a withheld board.
-        self.assertFalse(os.path.exists(
+        # The final checklist ran and aborted the regeneration as
+        # undelivered, so its record is present. The enhanced slip
+        # ships short under its achieved odds name, never padded
+        # to the full label.
+        self.assertTrue(os.path.isfile(
             os.path.join(run_dir, "checklist.json")))
 
 
@@ -423,7 +447,7 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      "market_register.py", "tomorrow_close.py",
                      "one_engine.py", "board_presentation.py",
                      "release_gates.py", "gate_config.json",
-                     "slip_contract.py",
+                     "slip_contract.py", "leg_parity.py",
                      "booking_links.py", "p2_joint_xg.py"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
@@ -465,6 +489,15 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         # The frozen board has no headline-pool picks (no positive
         # gate proof), so the label proof feeds the staged renderer
         # five coherent slip-eligible selections instead.
+        # Test-change-reason: the headline pool now requires positive
+        # gate proof, and positive gate proof means a supported or
+        # weakly supported evidence audit verdict on the exact leg.
+        # The five synthetic selections therefore carry a supported
+        # evidence audit verdict and a published data score above the
+        # thin floor, which is what a real headline pick carries.
+        # The label assertion below is unchanged at the same
+        # strength, and a pick without that proof still never
+        # headlines.
         import importlib.util
         spec = importlib.util.spec_from_file_location(
             "build_report_m5", os.path.join(run_dir, "build_report.py"))
@@ -477,6 +510,8 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
             "market": "Over/Under", "outcome": "Over 1.5",
             "odds": 1.50, "confidence": 70.0, "combined_score": 60.0,
             "value_edge": 3.33, "lb_ev": 0.05,
+            "evidence_audit_verdict": "SUPPORTED",
+            "data_score_published": 80.0, "thin_data": False,
             "kickoff_wat": "2027-12-02 20:45:00+01:00",
         } for i in range(1, 6)]
         html = br.dashboard_honesty_html(picks)

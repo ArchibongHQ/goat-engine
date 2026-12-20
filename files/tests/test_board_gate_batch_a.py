@@ -11,6 +11,7 @@ import copy
 import os
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -371,6 +372,35 @@ class NoBetCodeTruthTest(unittest.TestCase):
         self.assertEqual(
             bg._cplus_no_bet_code(v, None, "nonsenior_thin"),
             "no_markets")
+
+
+class TestGateClock(unittest.TestCase):
+    """The gate judges kickoff at the regeneration time the driver
+    states, so a replayed board is judged at its own stated time
+    and a live board, which states the current time, is unchanged.
+    Judging a replay against the wall clock stripped every
+    selection on the frozen board as an already kicked off data
+    honesty block."""
+
+    def test_stated_regen_time_governs_kickoff(self):
+        v = verdict(kickoff_wat="2026-12-02 20:45:00+01:00")
+        with mock.patch.dict(
+                os.environ,
+                {"GOAT_REGEN_TIME_WAT":
+                 "2026-12-02T08:47:00+01:00"}):
+            self.assertFalse(bg._kickoff_passed(v))
+        with mock.patch.dict(
+                os.environ,
+                {"GOAT_REGEN_TIME_WAT":
+                 "2026-12-02T21:00:00+01:00"}):
+            self.assertTrue(bg._kickoff_passed(v))
+
+    def test_malformed_stated_time_fails_loudly(self):
+        v = verdict(kickoff_wat="2026-12-02 20:45:00+01:00")
+        with mock.patch.dict(
+                os.environ, {"GOAT_REGEN_TIME_WAT": "not-a-time"}):
+            with self.assertRaises(ValueError):
+                bg._kickoff_passed(v)
 
 
 if __name__ == "__main__":
