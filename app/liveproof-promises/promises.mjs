@@ -121,7 +121,7 @@ const CATEGORY_DEFS = [
 const ALL_DEFS = [...CATEGORY_DEFS,
   ["xg_10", "xG 10", "shadow"], ["nonsenior", "NONSENIOR", "shadow"],
   ["overnight", "Overnight", "early"],
-  ["three_odds", "3 odds", "retired"], ["hundred_odds", "100 odds", "retired"],
+  ["three_odds", "3 odds", "free-trial"], ["hundred_odds", "100 odds", "retired"],
   ["thousand_odds", "1000 odds", "retired"], ["twenty_thousand_odds", "20,000 odds", "retired"],
   ["defensible_10", "Defensible 10", "retired"], ["match_result_10", "Match result 10", "retired"],
   ["top_5", "Top 5", "retired"]];
@@ -141,11 +141,18 @@ const strippedRow = ([category, name, kind]) => ({ category, name, code: null,
 // Category id first, display name shown, old name-only input as fallback.
 export function sanitizeCategories(categories = []) {
   const byId = new Map(), shadow = new Map(), retired = new Map();
+  let freeTrialSlip = null;
   for (const entry of categories ?? []) {
     const def = resolveDef(entry);
     if (!def) continue;
     if (def[2] === "shadow") { shadow.set(def[0], strippedRow(def)); continue; }
     if (def[2] === "retired" || def[2] === "early") { retired.set(def[0], strippedRow(def)); continue; }
+    if (def[2] === "free-trial") {
+      const obj = typeof entry === "string" ? {} : entry;
+      freeTrialSlip = freeTrialSlip ?? { ...obj, category: def[0],
+        name: obj.display_name ?? obj.name ?? def[1] };
+      continue;
+    }
     if (!byId.has(def[0])) {
       const obj = typeof entry === "string" ? {} : entry;
       byId.set(def[0], { ...obj, category: def[0],
@@ -158,6 +165,7 @@ export function sanitizeCategories(categories = []) {
     categories: CATEGORY_DEFS.filter(([id]) => byId.has(id)).map(([id]) => byId.get(id)),
     shadowStripped: order(shadow, "shadow"),
     retiredStripped: [...order(retired, "retired"), ...order(retired, "early")],
+    freeTrialSlip,
   };
 }
 const legOk = (l) => l && typeof l.fixtureId === "string" && typeof l.market === "string" && Number.isFinite(l.odds) && l.odds > 1;
@@ -389,10 +397,18 @@ export const entitlementSnapshot = (a) => ({ userId: a.id, tier: a.tier, quotaLe
 export const xImportCopy = () => ({ promise: 10, copy: "Import from X by screenshot or paste.", directXClaim: false, directIntegration: "roadmap, no date promised" });
 export function dailyReport(bundle, tier, opts = {}) { // 13, 16, 22 share the tier fence
   if (!bundle?.signed) throw new Error("unsigned bundle refused");
-  const pick = bundle.strongestCleanPick ?? null;
-  if (tier === "free_trial") return { tier, preview: true,
-    pick: pick ? fenceDeep(pick, opts) : null, categories: [], slips: [],
-    label: "Free Trial preview: one pick plus report preview. No slips. Full report is tier-fenced." };
+  if (tier === "free_trial") {
+    // Peter's correction of 20 Dec 2026: the only Free Trial value
+    // is the 3 odds slip code, shown one time only through the
+    // account reveal. Without an explicitly revealed slip, no code.
+    const revealed = opts.freeTrialSlip?.category === "three_odds" && opts.freeTrialSlip?.code
+      ? opts.freeTrialSlip : null;
+    return { tier, preview: true, pick: null, categories: [],
+      slips: revealed ? [revealed] : [],
+      label: revealed
+        ? "Your one Free Trial code is the 3 odds slip code. It is shown one time only."
+        : "No 3 odds slip code is shown here. The one time reveal is recorded on the account." };
+  }
   const clean = sanitizeCategories(bundle.categories ?? []);
   return { tier, preview: false, categories: clean.categories,
     shadowStripped: clean.shadowStripped, retiredStripped: clean.retiredStripped,
@@ -409,6 +425,7 @@ export function slipCategories(bundle, opts = {}) { // 14
   });
   return { count: categories.length, expected: 13, complete: categories.length === 13,
     categories, shadowStripped: clean.shadowStripped, retiredStripped: clean.retiredStripped,
+    freeTrialSlip: clean.freeTrialSlip,
     label: categories.length === 13 ? null : `Bundle carries ${categories.length} of 13 categories. Missing ones are reported, not invented.` };
 }
 export function specialistSlips(bundle, opts = {}) { // 15
@@ -498,7 +515,7 @@ export const PROMISES = [
   [19, "Priority queue", "ready", "queue lanes wired to real jobs"],
   [20, "Community", "gated", DEFERRALS[20].blocker],
   [21, "Founding badge", "ready", "founding cohort flag in profile"],
-  [22, "Free Trial pick plus preview", "ready", "daily pick feed plus conversion preview surface"],
+  [22, "Free Trial 3 odds code one time only", "ready", "account-recorded one time reveal surface"],
   [23, "Pricing and payment rails", "gated", "Paystack test mode plus Flutterwave second rail in payments shape; live money gated on name, CAC and counsel"],
   [24, "Bookmaker wall", "ready", "wall reads mapping table, registry and kill switches; health unknown until canaries run"],
   [25, "Research with coverage labels", "ready", "research sources wired, balance charged live"],

@@ -151,7 +151,7 @@ test('board feed tier fence: free trial gets no codes, paid gets slips, missing 
   writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-16', verdicts: [{ eventId: 'e1', home: 'A', away: 'B', verdict: 'SELECTION', market: 'Over 1.5', odds: 1.4, c_hat: 80, lb_ev: 0.12, rationale: 'goals rich' }] }));
   const board = loadBoard({ dir });
   const free = boardForTier(board, 'free-trial');
-  assert.equal(free.access, 'summary'); assert.deepEqual(free.slips, []); assert.equal(free.freeTrialPick.eventId, 'e1');
+  assert.equal(free.access, 'summary'); assert.deepEqual(free.slips, []); assert.equal(free.freeTrialPick, null); // Test-change-reason: Peter's correction of 20 Dec 2026.
   const paid = boardForTier(board, 'jjc');
   assert.equal(paid.access, 'full'); assert.equal(paid.slips[0].name, 'Steady 2'); assert.equal(paid.slips[0].code, 'ABC123'); assert.ok(paid.slips[0].loadUrl.includes('ABC123'));
   const missing = boardForTier(loadBoard({ dir: join(dir, 'nope') }), 'jjc');

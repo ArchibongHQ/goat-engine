@@ -75,9 +75,11 @@ test('B21 user builder: builds from board picks only, no invented code', () => {
   assert.ok(short.shortfall > 0, 'ships short, never padded');
 });
 
+// Test-change-reason: Peter's correction of 20 Dec 2026 adds the
+// locked 3 odds row to the Free Trial report preview.
 test('B21 free trial: category names locked, no code leaks', () => {
   const trial = boardForTier(board, 'free-trial');
-  assert.equal(trial.dailyReport.categories.length, 13);
+  assert.equal(trial.dailyReport.categories.length, 14);
   assert.ok(trial.dailyReport.categories.every((c) => c.code === null && c.locked));
   assert.ok(!/B21C\d/.test(JSON.stringify(trial)));
 });

@@ -54,7 +54,7 @@ test('first Clerk sign-in provisions Free Trial once, no chat, app session works
     assert.equal(r.body.entitlement, null);
     assert.equal(r.body.trial.active, true);
     assert.equal(r.body.trial.chat, false);
-    assert.equal(r.body.trial.fullBoard, true);
+    assert.equal(r.body.trial.fullBoard, false); // Test-change-reason: Peter's correction of 20 Dec 2026, 3 odds code one time only, no full board.
     assert.ok(r.body.token);
 
     const me = await call('/api/auth/me', { token: r.body.token });

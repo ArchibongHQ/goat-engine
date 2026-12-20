@@ -185,7 +185,19 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     liveScoreProvider: liveScoreProvider ?? createLiveScoreProvider({
       env, now: () => now().getTime(),
       ...(fetchImpl ? { fetchImpl } : {}) }) });
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier) => boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }), privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
+  // One board view builder for every surface. A paid tier sees the
+  // full board. A Free Trial account sees the 3 odds slip code one
+  // time only, through the account reveal record. An anonymous or
+  // expired read sees no code at all.
+  const boardViewFor = (tier, userId = null) => {
+    const board = loadBoard(boardDir === undefined ? {} : { dir: boardDir });
+    if (tier !== 'free-trial') return boardForTier(board, tier);
+    if (!userId) return boardForTier(board, 'free-trial');
+    const reveal = product.revealFreeTrialCode(userId, board);
+    return boardForTier(board, 'free-trial',
+      { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
+  };
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }), privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
@@ -622,7 +634,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // sign-in. Password and email code sign-in stay off. The JWT is
       // verified against Clerk JWKS (vendors.auth.clerkVerifyJwt),
       // first sight provisions the app user plus the 1 day Free Trial
-      // (full board, no chat), and the reply carries the app session
+      // (the 3 odds code one time only, no chat), and the reply carries
       // token every other route already accepts. Paid entitlement is
       // never granted here, whatever tier the claim carries.
       if (path === '/api/auth/clerk-config' && req.method === 'GET')
@@ -645,7 +657,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.provisioned ? 201 : 200, { ...r,
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,
-          note: 'Free Trial: 1 day, full board, no chat. Paid tiers come from checkout and the signed payment webhook only.' });
+          note: 'Free Trial: 1 day, the 3 odds slip code one time only, no chat. Paid tiers come from checkout and the signed payment webhook only.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
       if (path === '/api/auth/legal-accept' && req.method === 'POST') {
@@ -749,12 +761,13 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/board' || path === '/api/board/slips' || path === '/api/board/fixtures') {
         const user = auth.verify(bearer(req));
         const entitlement = user ? payments.entitlementFor(user.id) : null;
-        // Decision 41: an active 1 day trial sees the full board
-        // (no chat). Anonymous and expired trial stay summary only.
-        const trialFull = !entitlement && user && product.trialActive(user.id);
-        const board = boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
-          entitlement ? entitlement.tier : trialFull ? 'obong-owo' : 'free-trial');
-        if (trialFull) { board.tier = 'free-trial'; board.trial = product.trialStatus(user.id).trial; }
+        // Peter's correction of 20 Dec 2026: the Free Trial value is
+        // the 3 odds slip code shown one time only. An active trial
+        // never sees the full board. Anonymous and expired reads see
+        // no code.
+        const board = boardViewFor(entitlement ? entitlement.tier : 'free-trial',
+          entitlement ? null : user?.id || null);
+        if (!entitlement && user) board.trial = product.trialStatus(user.id).trial;
         if (path === '/api/board/slips') return json(res, 200, { status: board.status, date: board.date, access: board.access, slips: board.slips });
         if (path === '/api/board/fixtures') return json(res, 200, { status: board.status, date: board.date, access: board.access, counts: board.counts, fixtures: board.fixtures });
         return json(res, 200, board);
@@ -860,7 +873,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const entitlement = payments.entitlementFor(user.id);
         if (!entitlement) return json(res, 403, { error: 'paid_plan_required',
-          label: 'Ticket tools need a paid plan. Free Trial sees the daily summary and strongest clean pick only.' });
+          label: 'Ticket tools need a paid plan. Free Trial value is the 3 odds slip code, shown one time only.' });
         if (path === '/api/ticket/fixtures' && req.method === 'GET')
           return json(res, 200, ticketTools.fixtures(url.searchParams.get('q') || '', entitlement.tier));
         if (path === '/api/ticket/bundle-contract' && req.method === 'GET')

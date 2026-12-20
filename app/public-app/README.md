@@ -27,7 +27,7 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   username sign-in. Password and email code sign-in stay off. The JWT
   is verified against Clerk JWKS, first sight needs the 18+ declaration
   and current legal version, provisions the app user as viewer and
-  starts the 1 day Free Trial once (full board, no chat), and the reply
+  starts the 1 day Free Trial once (the 3 odds slip code one time only, no chat), and the reply
   carries the app session token. Claim tier never grants a paid
   entitlement here; paid tiers come from checkout and the signed
   payment webhook only. Needs `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (or

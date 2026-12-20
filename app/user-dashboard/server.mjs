@@ -18,19 +18,24 @@ import { loadBoard, boardForTier } from '../public-app/board-feed.mjs';
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
 export function createApp({ now = () => Date.now(), env = process.env, liveScoresSearch = null, boardLoader = null } = {}) {
+  const store = createDashboardStore({ now });
   // Board feed: the same loader the public app uses, so both surfaces
   // read one delivered bundle with one tier fence. A loader failure
-  // fails closed to an empty board with a named reason.
+  // fails closed to an empty board with a named reason. The Free
+  // Trial account sees the 3 odds slip code one time only, through
+  // the reveal record on this local account store.
   const loadTierBoard = (tier) => {
     try {
       const board = boardLoader ? boardLoader() : loadBoard(env.GOAT_BOARD_DIR ? { dir: env.GOAT_BOARD_DIR } : {});
-      return boardForTier(board, tier);
+      if (tier !== 'free-trial') return boardForTier(board, tier);
+      const reveal = store.revealFreeTrialCode(board);
+      return boardForTier(board, tier,
+        { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
     } catch {
       return boardForTier(null, tier);
     }
   };
-  const boardFeedView = (tier) => {
-    const view = loadTierBoard(tier);
+  const boardFeedView = (tier, view = loadTierBoard(tier)) => {
     return {
       status: view.status === 'published' ? 'published' : (view.reason || view.status || 'empty'),
       date: view.date || null, tier: view.tier, access: view.access,
@@ -42,7 +47,10 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
         status: x.status, copyText: x.code || null,
       })),
       freeTrialPick: view.freeTrialPick || null,
-      note: view.status === 'published'
+      freeTrialSlip: view.freeTrialSlip || null,
+      freeTrialRevealState: view.freeTrialRevealState || null,
+      note: view.tier === 'free-trial' && view.freeTrialNote ? view.freeTrialNote
+        : view.status === 'published'
         ? 'Codes come from the delivered daily board. Empty categories ship empty, never padded.'
         : 'No board received yet. Empty here means no board, never a hidden board.',
       view,
@@ -53,7 +61,6 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
   // until real auth is wired; local development is unchanged.
   if (env.NODE_ENV === 'production') throw new Error('user-dashboard: auth is not wired, refusing to start in production');
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
-  const store = createDashboardStore({ now });
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -85,15 +92,16 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
       }
       if (path === '/api/dashboard' && method === 'GET') {
         const s = store.state;
+        const tierView = s.deleted ? null : loadTierBoard(s.profile.tier);
         return json(res, 200, {
           ok: true, accessBlock: store.accessBlock(),
           profile: s.profile, settings: s.settings, responsible: s.responsible,
           meters: s.deleted ? null : store.meters(),
-          reports: s.deleted ? [] : reportsForTier(s.profile.tier, loadTierBoard(s.profile.tier)),
+          reports: s.deleted ? [] : reportsForTier(s.profile.tier, tierView),
           slips: s.slips, history: s.history.slice(0, 50),
           telegram: { linked: s.telegram.linked, handle: s.telegram.handle },
           queue: s.queue,
-          boardFeed: (() => { const { view, ...feed } = boardFeedView(s.profile.tier); return feed; })(),
+          boardFeed: (() => { const { view, ...feed } = boardFeedView(s.profile.tier, tierView || boardForTier(null, s.profile.tier)); return feed; })(),
           feelingLucky: { available: false, code: null, status: 'whatsapp_only', note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' },
           liveScores: { status: 'unavailable', label: 'AI search result, not a licensed live feed.', matches: [] },
           community: { status: 'placeholder', members: null, note: 'Community opens with the founding cohort. No member count is invented.' },

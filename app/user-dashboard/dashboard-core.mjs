@@ -19,8 +19,8 @@ export const TIERS = Object.freeze({
     quotas: { queriesPerDay: 0, conversionsPerDay: 0 },
     supportWindowMs: null, queueRank: 4,
     prices: [{ days: 1, naira: 0 }],
-    reports: ['free-trial-pick'],
-    deliveryNote: 'One queued daily pick. No chat.',
+    reports: ['odds-3'],
+    deliveryNote: 'The 3 odds slip code, shown one time only. No chat.',
   }),
   jjc: Object.freeze({
     id: 'jjc', displayName: 'JJC', chatDelayMs: 60e3,
@@ -59,7 +59,7 @@ export const REPORT_CATALOGUE = Object.freeze([
   { id: 'specialist', name: 'Specialist slips', promise: 15, note: 'Themed slips where every leg agrees with the verdict.' },
   { id: 'corners', name: 'Corners slip', promise: 15, note: 'Corners slip from the daily board when it qualifies. Empty days ship empty, never padded.' },
   { id: 'feeling-lucky', name: 'Feeling Lucky', promise: 17, note: 'Once daily on WhatsApp only. It is never served in the app or dashboard.' },
-  { id: 'free-trial-pick', name: 'Free Trial pick', promise: 22, note: 'One queued pick for the trial day. No chat.' },
+  { id: 'free-trial-pick', name: 'Free Trial 3 odds code', promise: 22, note: 'The 3 odds slip code, shown one time only. No other code. No chat.' },
 ]);
 
 export const BOOKMAKERS = Object.freeze(['SportyBet', 'Bet9ja', '1xBet', 'Betway', 'BetKing', 'MSport', 'Other']);
@@ -109,7 +109,7 @@ export function formatWAT(ms) {
 
 const REPORT_SLIP_MATCH = {
   'odds-2': /steady_2|steady 2|double|\b2 odds/i,
-  'odds-3': /three_odds|\b3 odds/i,
+  'odds-3': /^three_odds$/i,
   'odds-5': /steady_5|steady 5|\b5 odds/i,
   'goal-rush': /goal_rush|goal rush/i,
   specialist: /banker|verified|non-under|singles|short|top|bold|lottery|halves|value|clean/i,
@@ -130,14 +130,18 @@ export function reportsForTier(tierId, boardView = null) {
     if (!included) status = 'not-in-tier';
     else if (r.id === 'feeling-lucky') status = 'whatsapp-only';
     else if (!published) status = 'included-awaiting-board';
-    else if (r.id === 'free-trial-pick') status = boardView.freeTrialPick ? 'available' : 'included-empty-today';
+    else if (r.id === 'free-trial-pick') status = 'not-in-tier';
     else if (r.id === 'daily-board' || r.id === 'all-fixtures' || r.id === 'early-report') {
       status = (boardView.counts?.fixtures || 0) > 0 ? 'available' : 'included-empty-today';
     } else {
       const match = REPORT_SLIP_MATCH[r.id];
-      const slip = match ? slips.find((x) => x.code && match.test(`${x.category || ''} ${x.name || ''}`)) : null;
+      const slip = match ? slips.find((x) => x.code && (r.id === 'odds-3'
+        ? match.test(x.category || '')
+        : match.test(`${x.category || ''} ${x.name || ''}`))) : null;
       slipCode = slip?.code || null;
-      status = slipCode ? 'available' : 'included-empty-today';
+      status = slipCode ? 'available'
+        : tierId === 'free-trial' && boardView.freeTrialRevealState === 'already-revealed'
+          ? 'already-revealed' : 'included-empty-today';
     }
     return { ...r, included, status, slipCode };
   });
@@ -357,6 +361,7 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
       pendingLimitRaise: null,
     },
     usageByDay: {}, slips: [], history: [], scored: [], queue: [],
+    freeTrialCodeReveal: null,
     telegram: { linked: false, handle: null, pendingCode: null, pendingExpiresAt: null },
     audit: [],
   };
@@ -384,6 +389,24 @@ export function createDashboardStore({ now = () => Date.now() } = {}) {
     now,
     accessBlock,
     meters() { return tierMeters({ tierId: state.profile.tier, usage: usageToday(), nowMs: now() }); },
+    // The one time Free Trial reveal for this local account. The
+    // record lives on the account store, so a second read in this
+    // account never returns the code again. This local beta has one
+    // account and no identity proof beyond it, and a server restart
+    // clears the in-memory record. That limit is named honestly
+    // rather than dressed up as identity proof the product lacks.
+    revealFreeTrialCode(board) {
+      if (state.deleted) return { slip: null, state: 'account_deleted' };
+      if (state.freeTrialCodeReveal) return { slip: null, state: 'already-revealed' };
+      const slip = board?.freeTrialSlip || (board?.slips || []).find((x) => x.category === 'three_odds');
+      if (!slip || slip.category !== 'three_odds' || !slip.code) {
+        return { slip: null, state: 'empty-today' };
+      }
+      state.freeTrialCodeReveal = { category: 'three_odds',
+        boardDate: board.date || null, revealedAt: new Date(now()).toISOString() };
+      log('trial.free_trial_code_revealed', { boardDate: state.freeTrialCodeReveal.boardDate });
+      return { slip, state: 'revealed' };
+    },
     setTier(tierId) {
       if (state.deleted) return fail('account_deleted');
       if (!tierById(tierId)) return fail('unknown_tier');

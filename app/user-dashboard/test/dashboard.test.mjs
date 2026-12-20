@@ -42,7 +42,7 @@ test('reports by tier: early and corners top tier only, no board no codes', () =
   assert.equal(top.find((r) => r.id === 'feeling-lucky').status, 'whatsapp-only');
   assert.ok(top.every((r) => r.slipCode === null), 'no invented codes');
   const free = reportsForTier('free-trial');
-  assert.deepEqual(free.filter((r) => r.included).map((r) => r.id), ['free-trial-pick']);
+  assert.deepEqual(free.filter((r) => r.included).map((r) => r.id), ['odds-3']); // Test-change-reason: Peter's correction of 20 Dec 2026.
 });
 
 test('split maths: balanced parts, even stake, honest null codes', () => {
@@ -272,6 +272,8 @@ test('HTTP: board feed wired, tier fence, codes only from the bundle', async (t)
       { category: 'steady_5', name: 'Steady 5', code: 'ABC123', bookmaker: 'SportyBet', loadUrl: 'https://www.sportybet.com/ng/?shareCode=ABC123', legs: 4, combinedOdds: 2.52, status: 'booked' },
       { category: 'goal_rush', name: 'Goal Rush', code: 'DEF456', bookmaker: 'SportyBet', loadUrl: 'https://www.sportybet.com/ng/?shareCode=DEF456', legs: 7, combinedOdds: 3.82, status: 'booked' },
       { category: 'corners_10', name: 'Corners 10', code: null, legs: 0, combinedOdds: null, status: 'empty' },
+      { category: 'three_odds', name: '3 odds', code: 'THREE1', bookmaker: 'SportyBet', loadUrl: 'https://www.sportybet.com/ng/?shareCode=THREE1', legs: 3, combinedOdds: 3.1, status: 'booked' },
+      { category: 'three_odds_enhanced', name: '3.0 Odds Enhanced', code: 'ENH333', bookmaker: 'SportyBet', legs: 3, combinedOdds: 3.2, status: 'booked' },
     ],
     fixtures: [
       { eventId: 'sr:match:1', home: 'A', away: 'B', league: 'L', decision: 'selection', pick: 'Over 1.5', odds: 1.3, confidencePct: 80, lbEv: 2.5, rationale: 'Story supports goals.' },
@@ -287,12 +289,20 @@ test('HTTP: board feed wired, tier fence, codes only from the bundle', async (t)
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   })).json();
 
-  // Free Trial: counts and one pick, never a slip code.
+  // Test-change-reason: Peter's correction of 20 Dec 2026. The Free
+  // Trial account sees the 3 odds code one time only, no other code,
+  // and never the same code on a second read.
   const free = await get('/api/board-feed');
   assert.equal(free.status, 'published');
-  assert.deepEqual(free.items, []);
-  assert.equal(free.freeTrialPick.home, 'A');
-  assert.ok(!JSON.stringify(free).includes('ABC123'), 'free tier must not leak codes');
+  assert.deepEqual(free.items.map((i) => i.code), ['THREE1']);
+  assert.equal(free.freeTrialPick, null);
+  assert.equal(free.freeTrialRevealState, 'revealed');
+  assert.ok(!JSON.stringify(free).includes('ABC123'), 'free tier must not leak other codes');
+  assert.ok(!JSON.stringify(free).includes('ENH333'), 'enhanced slip must not substitute');
+  const freeAgain = await get('/api/board-feed');
+  assert.deepEqual(freeAgain.items, []);
+  assert.equal(freeAgain.freeTrialRevealState, 'already-revealed');
+  assert.ok(!JSON.stringify(freeAgain).includes('THREE1'), 'code must not show twice');
 
   // Paid tier preview: board codes with copy text, empty stays empty.
   await post('/api/tier-preview', { tier: 'obong-owo' });

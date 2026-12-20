@@ -219,7 +219,7 @@ async function load(){
  document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>copyText(b.dataset.copy,b)));
  const bf=state.boardFeed||{items:[]};
  $('boardFeed').innerHTML=(bf.items&&bf.items.length?bf.items.map(i=>'<div class="card"><h3>'+esc(i.name)+'</h3><span class="pill '+(i.code?'good':'')+'">'+esc(i.status)+'</span><p>'+(i.code?'<code class="big">'+esc(i.code)+'</code> <button class="ghost" data-copy="'+esc(i.code)+'">Copy code</button>':'No code today. Empty ships empty, never padded.')+'</p><p class="sub">'+(i.legs||0)+' legs'+(i.combinedOdds?', combined odds '+i.combinedOdds:'')+(i.bookmaker?', '+esc(i.bookmaker):'')+'.</p></div>').join('')
-   :'<div class="empty">'+esc(bf.note||'No board received yet.')+(bf.freeTrialPick?' Free Trial pick: '+esc(bf.freeTrialPick.home)+' vs '+esc(bf.freeTrialPick.away)+', '+esc(bf.freeTrialPick.pick||'')+'.':'')+'</div>')
+   :'<div class="empty">'+esc(bf.note||'No board received yet.')+'</div>')
    +'<p class="sub">'+esc(bf.note||'')+(bf.date?' Board date: '+esc(bf.date)+'.':'')+'</p>';
  document.querySelectorAll('#boardFeed [data-copy]').forEach(b=>b.addEventListener('click',()=>copyText(b.dataset.copy,b)));
  $('luckyCard').innerHTML='<p><span class="pill warn">WhatsApp only</span></p><p>'+esc(state.feelingLucky.note)+'</p><p class="sub">Code: never shown here. Feeling Lucky goes to WhatsApp once daily.</p>';
