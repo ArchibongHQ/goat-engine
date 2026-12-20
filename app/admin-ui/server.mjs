@@ -1,8 +1,10 @@
 // GOAT AI admin UI, local beta only. Standalone, no dependencies.
-// Placeholder login, in-memory state seeded empty, no vendor keys, no money,
-// no subscriber data. Privileged actions need a reason, a step-up check and
-// an audit entry (Q54 shape). Real auth, database and vendors plug in at
-// deploy time. Run: node server.mjs (PORT, default 8789).
+// Placeholder login, in-memory rehearsal state seeded empty, no vendor
+// keys, and no money movement. Real board history and real account
+// records join read only from the local stores when their paths are set.
+// Privileged actions need a reason, a step-up check and an audit entry
+// (Q54 shape). Real auth, database and vendors plug in at deploy time.
+// Run: node server.mjs (PORT, default 8789).
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 import { createServer } from 'node:http';
 import {
@@ -17,6 +19,7 @@ import {
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
+import { loadAccountRecords } from './account-records.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -646,10 +649,75 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     };
     return { item, thread, persist };
   };
-  const counts = () => ({
-    users: state.users.length,
-    entitlements: state.entitlements.length,
-    payments: state.payments.length,
+  // Account record join: real users, entitlements, and checkouts are
+  // read from the public app store and the billing store. The join is
+  // read only. The public app does not yet merge account collections
+  // on save, so an admin write here could be clobbered by a later
+  // public app save. Placeholder records stay labelled and mutable
+  // for rehearsal. A corrupt account store fails the account routes
+  // closed and makes health counts unknown, never zero.
+  const accountRecords = () => loadAccountRecords({
+    localDbPath: supportStorePath,
+    paymentsStorePath: env.GOAT_PAYMENTS_STORE_PATH || null,
+    nowMs: now().getTime(),
+  });
+  const safeAccountRecords = () => {
+    try { return accountRecords(); } catch { return null; }
+  };
+  const seedUserView = (user) => ({
+    ...userView(user),
+    email: user.email ?? null,
+    displayName: user.displayName || '',
+    source: 'local_placeholder',
+    placeholder: true,
+    readOnly: false,
+  });
+  const seedEntitlementView = (entitlement) => ({
+    ...entitlement,
+    source: entitlement.source || 'local_placeholder',
+    placeholder: true,
+    readOnly: false,
+  });
+  const seedPaymentView = (payment) => ({
+    ...payment,
+    amountMinor: payment.amountMinor ?? (Number.isFinite(payment.amount) ? Math.round(payment.amount * 100) : null),
+    currency: payment.currency || 'NGN',
+    source: payment.source || 'local_placeholder',
+    placeholder: true,
+    readOnly: false,
+  });
+  const mergedUsers = (records) => {
+    const realIds = new Set(records.users.map((user) => user.id));
+    return [...records.users, ...state.users.filter((user) => !realIds.has(user.id)).map(seedUserView)];
+  };
+  const mergedEntitlements = (records) => {
+    const realIds = new Set(records.entitlements.map((entitlement) => entitlement.id));
+    return [...records.entitlements,
+      ...state.entitlements.filter((entitlement) => !realIds.has(entitlement.id)).map(seedEntitlementView)];
+  };
+  const mergedPayments = (records) => {
+    const realIds = new Set(records.payments.map((payment) => payment.id));
+    return [...records.payments,
+      ...state.payments.filter((payment) => !realIds.has(payment.id)).map(seedPaymentView)];
+  };
+  const mergedConsentRecords = (records) => {
+    const realIds = new Set(records.consentRecords.map((record) => record.id));
+    return [...records.consentRecords,
+      ...state.consentRecords.filter((record) => !realIds.has(record.id))
+        .map((record) => ({ ...record, source: 'local_placeholder', placeholder: true, readOnly: false }))];
+  };
+  const denyRealAccountWrite = (res, session, action, id, reason) => {
+    audit(session, 'account_record.write_denied', id, reason, { action, why: 'real_record_read_only' });
+    return fail(res, 409, 'real_record_read_only', {
+      hint: 'This is a real account record. Admin can read it, but write-through is held until the public app merge protection is proven, so nothing was changed.',
+    });
+  };
+  const counts = () => {
+    const records = safeAccountRecords();
+    return {
+    users: records ? mergedUsers(records).length : null,
+    entitlements: records ? mergedEntitlements(records).length : null,
+    payments: records ? mergedPayments(records).length : null,
     boardRuns: allBoardRuns().length,
     openIncidents: allBoardIncidents().filter((x) => x.status === 'open').length,
     challengePending: (() => { try {
@@ -669,10 +737,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     auditEntries: auditLog.entries().length,
     announcements: state.announcements.length,
     milestones: state.milestones.length,
-    consentRecords: state.consentRecords.length,
+    consentRecords: records ? mergedConsentRecords(records).length : null,
     selfExclusionsActive: state.selfExclusions.filter((x) => x.status === 'active').length,
     abuseRules: state.abuseRules.length,
-  });
+    };
+  };
   const userView = (u) => ({
     ...u,
     betaCohort: u.betaCohort ?? null,
@@ -710,7 +779,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     });
     const alerts = rows.filter((r) => ['warn', 'breach'].includes(r.status))
       .map((r) => ({ vendor: r.vendor, kind: r.status, pctOfCap: r.pctOfCap, currency: r.currency }));
-    const paidUsers = state.users.filter((u) => u.tier && u.tier !== 'free-trial').length;
+    const records = safeAccountRecords();
+    const paidUsers = records
+      ? mergedUsers(records).filter((u) => u.tier && u.tier !== 'free-trial').length
+      : null;
     const totalsByCurrency = {};
     for (const line of valid) totalsByCurrency[line.currency] = (totalsByCurrency[line.currency] ?? 0) + line.spent;
     const costPerPaidUser = {};
@@ -747,7 +819,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/health') {
         // Setup mode reports nothing beyond "waiting for first run".
         if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId });
-        return json(res, 200, { ok: true, app: 'admin-ui', mode: 'local-beta-placeholder', money: false, subscriberData: false, buildId, counts: counts() });
+        const records = safeAccountRecords();
+        return json(res, 200, {
+          ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
+          subscriberData: Boolean(records && (records.joined || records.billingJoined)),
+          accountStore: records ? 'joined' : 'corrupt',
+          buildId, counts: counts(),
+        });
       }
 
       if (path === '/api/auth/setup' && req.method === 'POST') {
@@ -825,10 +903,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/overview' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        let records;
+        try { records = accountRecords(); }
+        catch { return fail(res, 503, 'account_store_corrupt'); }
         const history = boardHistory();
+        const users = mergedUsers(records);
         return json(res, 200, {
-          ok: true, mode: 'local admin with real board history',
-          note: 'User, payment, and vendor records remain local placeholder state until their real providers are wired. Board history below comes from the local daily run records.',
+          ok: true, mode: 'local admin with real board and account records',
+          joined: records.joined,
+          billingJoined: records.billingJoined,
+          note: `${records.note} Board history below comes from the local daily run records. Vendor records remain local placeholder state until their real providers are wired.`,
           counts: counts(),
           boardHistory: {
             status: history.status,
@@ -836,33 +920,59 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             latestRun: history.runs[0] || null,
             openIncidents: history.incidents.filter((incident) => incident.status === 'open').length,
           },
-          tiers: TIERS.map((t) => ({ ...t, users: state.users.filter((u) => u.tier === t.code).length })),
+          tiers: TIERS.map((t) => ({ ...t, users: users.filter((u) => u.tier === t.code).length })),
           killSwitches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })),
           vendorsNotConfigured: VENDORS.length,
         });
       }
       if (path === '/api/users' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        let records;
+        try { records = accountRecords(); }
+        catch { return fail(res, 503, 'account_store_corrupt'); }
+        const users = mergedUsers(records);
         return json(res, 200, {
-          ok: true, note: emptyNote, tiers: TIERS,
-          users: state.users.map(userView), consentRecords: state.consentRecords,
-          betaCohort: { target: 50, founding: state.users.filter((u) => u.betaCohort === 'founding').length },
+          ok: true, joined: records.joined, billingJoined: records.billingJoined,
+          note: records.note, tiers: TIERS,
+          users, consentRecords: mergedConsentRecords(records),
+          betaCohort: {
+            target: records.betaCohort.target,
+            founding: users.filter((u) => u.betaCohort === 'founding').length,
+          },
         });
       }
       if (path === '/api/entitlements' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, note: emptyNote, entitlements: state.entitlements });
+        let records;
+        try { records = accountRecords(); }
+        catch { return fail(res, 503, 'account_store_corrupt'); }
+        return json(res, 200, {
+          ok: true, joined: records.joined, billingJoined: records.billingJoined,
+          note: records.note, entitlements: mergedEntitlements(records),
+        });
       }
       if (path === '/api/payments' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        let records;
+        try { records = accountRecords(); }
+        catch { return fail(res, 503, 'account_store_corrupt'); }
+        const payments = mergedPayments(records);
         const byStatus = {};
-        for (const p of state.payments) byStatus[p.status || 'unknown'] = (byStatus[p.status || 'unknown'] || 0) + 1;
+        for (const p of payments) byStatus[p.status || 'unknown'] = (byStatus[p.status || 'unknown'] || 0) + 1;
+        const attachedMismatchReferences = new Set(
+          payments.filter((p) => p.mismatchReasons?.length).map((p) => p.id),
+        );
+        const unattachedMismatches = records.mismatchQueue
+          .filter((mismatch) => !mismatch.reference || !attachedMismatchReferences.has(mismatch.reference))
+          .length;
         return json(res, 200, {
-          ok: true, note: emptyNote, payments: state.payments,
+          ok: true, joined: records.joined, billingJoined: records.billingJoined,
+          note: records.note, payments,
           reconciliation: {
-            total: state.payments.length, byStatus,
-            mismatches: state.payments.filter((p) => p.reconciled === false).length,
-            rule: 'Entitlement only by signed webhook. Reconciliation poller plugs in with the payment vendors at deploy.',
+            total: payments.length, byStatus,
+            mismatches: payments.filter((p) => p.reconciled === false).length + unattachedMismatches,
+            mismatchQueue: records.mismatchQueue,
+            rule: 'Entitlement only by signed webhook. A paid checkout with no mismatch reason is reconciled. A pending or underpaid checkout is awaiting the provider. The reconciliation poller plugs in with the payment vendors at deploy.',
           },
         });
       }
@@ -1043,6 +1153,51 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (req.method === 'POST' && seg[0] === 'api') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const reason = writtenReason(body.reason);
+
+        // Real account records are read only in admin until public
+        // app merge protection makes write-through safe. The normal
+        // role, step-up, and reason gate runs first. Placeholder
+        // records with the same identifier stay mutable for rehearsal
+        // and hide the real record in the merged view.
+        const accountMutation = (() => {
+          if (seg[1] === 'users' && seg[2]
+            && ['tier', 'suspend', 'role', 'beta-cohort', 'founding-badge', 'beta-consent'].includes(seg[3])) {
+            return {
+              kind: 'users', listName: 'users', id: seg[2],
+              minRole: seg[3] === 'beta-consent' ? 'operator' : 'admin',
+              stepUp: seg[3] !== 'beta-consent',
+            };
+          }
+          if (seg[1] === 'entitlements' && seg[2] === 'grant' && !seg[3]) {
+            return { kind: 'users', listName: 'users', id: String(body.userId ?? ''), minRole: 'admin', stepUp: true };
+          }
+          if (seg[1] === 'entitlements' && seg[2] && ['extend', 'revoke'].includes(seg[3])) {
+            return { kind: 'entitlements', listName: 'entitlements', id: seg[2], minRole: 'admin', stepUp: true };
+          }
+          if (seg[1] === 'payments' && seg[2] && ['reconcile', 'refund'].includes(seg[3])) {
+            return { kind: 'payments', listName: 'payments', id: seg[2], minRole: 'admin', stepUp: true };
+          }
+          return null;
+        })();
+        if (accountMutation) {
+          const session = gate(req, res, {
+            minRole: accountMutation.minRole,
+            stepUp: accountMutation.stepUp,
+            mutation: true,
+            reason,
+          });
+          if (!session) return;
+          let records;
+          try { records = accountRecords(); }
+          catch { return fail(res, 503, 'account_store_corrupt'); }
+          const real = records[accountMutation.kind]
+            .find((record) => record.id === accountMutation.id);
+          if (real && !find(accountMutation.listName, accountMutation.id)) {
+            return denyRealAccountWrite(
+              res, session, `${seg[1]}.${seg[3] || seg[2]}`, accountMutation.id, reason,
+            );
+          }
+        }
 
         if (seg[1] === 'milestones' && !seg[2]) {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
