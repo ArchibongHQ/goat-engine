@@ -93,6 +93,10 @@ STAGE_FILES = (
     # writer with the chain so a run folder cannot fall back to the
     # full events file that OOM-killed the stage.
     "slim_events.py",
+    "stats_extras.py",
+    "fixture_full_data.py",
+    "consumption_ledger.py",
+    "promotion_bars.json",
 )
 
 

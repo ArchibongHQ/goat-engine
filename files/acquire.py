@@ -658,7 +658,7 @@ for i, ev in enumerate(today):
             "tournament": (mdata.get("tournament") or {}).get("name"),
             "season": (mdata.get("season") or {}).get("name"),
         }
-        stats["stadium"] = {"name": stadium.get("name"), "city": stadium.get("city"),
+        stats["stadium"] = {"_id": stadium.get("_id"), "name": stadium.get("name"), "city": stadium.get("city"),
                             "country": stadium.get("country"), "capacity": stadium.get("capacity"),
                             "googlecoords": stadium.get("googlecoords")}
     except (KeyError, IndexError, TypeError) as e:
@@ -1166,7 +1166,10 @@ report.append(f"xG enrichment: {cov['xg_share']:.1%} | Weather: {cov['weather_sh
 if cov.get("xg_enrichment_failed"):
     report.append("XG_ENRICHMENT_FAILED: "
                   + cov["xg_enrichment_failed"]["disclosure"])
-if cov.get("weather_unavailable"):
+if cov.get("weather_unavailable_count"):
+    _wux = (cov.get("weather_unavailable_examples") or [""])[0]
+    report.append(f"weather_unavailable: {cov['weather_unavailable_count']}/{n} fixtures had no weather value (first: {_wux})")
+elif cov.get("weather_unavailable"):
     report.append(cov["weather_unavailable"])
 report.append(f"Leagues: {cov['leagues_total']} | FotMob teams indexed: {cov['fotmob_teams_indexed']} | beyondELO teams: {cov['beyondelo_teams_indexed']} | FootyMetrics leagues matched: {cov['footymetrics_leagues_matched']}")
 report.append(f"Bookie Mexico catalogue (informational only; booking is against Nigeria Bookie, no fixture dropped): confirmed offered={cov['bookable_on_mexico']['yes']} confirmed absent={cov['bookable_on_mexico']['no']} unverified={cov['bookable_on_mexico']['unknown']} (Kenya/Ethiopia domestic leagues not offered on Mexico; Jamaica Premier League and Romania Cup confirmed offered; all else unverified)")

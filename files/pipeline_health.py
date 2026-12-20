@@ -404,6 +404,13 @@ def record_stage(run_dir, stage, status, detail="", now=None,
         }
         doc["stopped_at"] = stopped_at(doc)
         _atomic_write_json(os.path.join(run_dir, STAGE_RESULTS_FILENAME), doc)
+        # Strict recorder when present (slice 2): both records written.
+        try:
+            _strict = globals().get("record_health_event")
+            if _strict is not None:
+                _strict(run_dir, code, detail or "")
+        except Exception:
+            pass
         return True
     except Exception as exc:  # noqa: BLE001 - fail-open is the contract
         print(f"pipeline_health: stage record failed ({exc!r}); "
@@ -467,6 +474,13 @@ def record_problem(run_dir, code, detail="", now=None):
             "recorded_at_wat": _now_wat(now).isoformat(timespec="seconds"),
         })
         _atomic_write_json(os.path.join(run_dir, STAGE_RESULTS_FILENAME), doc)
+        # Strict recorder when present (slice 2): both records written.
+        try:
+            _strict = globals().get("record_health_event")
+            if _strict is not None:
+                _strict(run_dir, code, detail or "")
+        except Exception:
+            pass
         return True
     except Exception as exc:  # noqa: BLE001 - fail-open is the contract
         print(f"pipeline_health: problem record failed ({exc!r}); "
