@@ -37,7 +37,14 @@ class TestAdWiringSection(unittest.TestCase):
                        "Defensible 10: 1 legs",
                        "Market pricing coverage",
                        "Data lines:", "Per-fixture data lines (2)",
-                       "Data 80 · previews 5"):
+                       # Test-change-reason: Q15 coverage tier
+                       # replaces the Data score headline, and
+                       # quality caps at 40 when core inputs
+                       # (xG, Elo) are missing, so a Data 80
+                       # fixture renders capped, never as 80.
+                       "Coverage tier: thin",
+                       "Quality 40 (capped: core input missing)",
+                       "previews 5"):
             self.assertIn(needle, html)
 
     def test_build_slips_populates_eligibility_lines(self):

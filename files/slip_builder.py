@@ -5151,6 +5151,19 @@ def _slip_leg_set(legs):
     return frozenset(_booking_leg_key(v) for v in legs)
 
 
+# Slips that keep their legs when their leg set is identical to
+# an earlier slip: family products defined by their market
+# family (F-342), plus the P1-P7 accuracy family, nested by
+# design, each shape booking under its own category with the
+# identity noted (19 Dec 2026). One shared set, so the dedup
+# and every board invariant judge the same categories.
+KEEP_LEGS_CATEGORIES = frozenset({
+    "match_result_10", "halves_10", "corners_10", "xg_10",
+    "defensible_10", "single_pick", "top_3_slip_score",
+    "top_5_slip_score", "top_8_slip_score", "non_under_three",
+    "singles_basket"})
+
+
 def apply_exact_duplicate_dedup(built):
     """Drop exact-duplicate slips from a built board (Opp-1, option b).
 
@@ -5187,14 +5200,7 @@ def apply_exact_duplicate_dedup(built):
     later generic duplicate of the generic slip still dedups.
     Generic-vs-generic dedup (the D-21 defect) is unchanged.
     """
-    family_products = {"match_result_10", "halves_10",
-                       "corners_10", "xg_10", "defensible_10",
-                       # P1-P7 accuracy family: nested by design,
-                       # each shape books under its own category
-                       # with the identity noted (19 Dec 2026).
-                       "single_pick", "top_3_slip_score",
-                       "top_5_slip_score", "top_8_slip_score",
-                       "non_under_three", "singles_basket"}
+    family_products = KEEP_LEGS_CATEGORIES
     seen = {}
     dups = []
     for name, info in built.items():

@@ -51,6 +51,13 @@ def load_config(path=None):
         return json.load(f)
 
 
+# Display names retired by a rename still resolve, so booked
+# history under the old label keeps counting toward the same
+# category trial. Steady 2 became Double Pick on 19 Dec 2026;
+# the key steady_2 and the definition did not change.
+LEGACY_DISPLAY_ALIASES = {"Steady 2": "steady_2"}
+
+
 def category_index(cfg):
     """name -> category dict, plus display name -> name for old files."""
     by_name = {}
@@ -58,6 +65,9 @@ def category_index(cfg):
     for cat in cfg.get("categories") or []:
         by_name[cat["name"]] = cat
         by_display[cat.get("display") or cat["name"]] = cat["name"]
+    for label, name in LEGACY_DISPLAY_ALIASES.items():
+        if name in by_name:
+            by_display.setdefault(label, name)
     return by_name, by_display
 
 

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """B31: per-category strategy scorecard from booked_slips.
 
-The scorecard reads the booked series only. Draft kill thresholds
-stay pending Peter approval, verdicts are recommendations for the
-weekly review, and Corners plus xG carry their special pool rules.
+The scorecard reads the booked series only. Kill thresholds stay
+draft pending Peter approval except the approved Double Pick and
+P category trials (19 Dec 2026), verdicts are recommendations
+for the weekly review, and Corners plus xG carry their special
+pool rules.
 """
 
 import json
@@ -41,13 +43,23 @@ def rows_by_name(card):
     return {r["name"]: r for r in card["categories"]}
 
 
+# Test-change-reason: the approved P categories and Double Pick
+# (steady_2) carry an approved trial from 19 Dec 2026; every
+# other category stays draft pending owner approval.
+APPROVED_TRIAL = {"steady_2", "single_pick", "top_3_slip_score",
+                  "top_5_slip_score", "top_8_slip_score",
+                  "non_under_three", "singles_basket"}
+
+
 class TestConfigThresholds(unittest.TestCase):
     def test_every_category_has_draft_trial(self):
         cfg = sc.load_config(CONFIG)
         for cat in cfg["categories"]:
             trial = cat["trial"]
-            self.assertEqual(trial["status"],
-                             "draft-pending-owner-approval", cat["name"])
+            self.assertEqual(
+                trial["status"],
+                "approved-trial" if cat["name"] in APPROVED_TRIAL
+                else "draft-pending-owner-approval", cat["name"])
             self.assertIsInstance(trial["kill_profit_units"],
                                   (int, float), cat["name"])
             self.assertGreaterEqual(trial["scored_days"], 7, cat["name"])
@@ -93,11 +105,17 @@ class TestScorecard(unittest.TestCase):
         self.assertEqual(rows["clean_sheet"]["slips_won"], 1)
         # Retired categories never enter the scorecard.
         self.assertNotIn("defensible_10", rows)
-        # One day is inside every trial window.
+        # One day is inside every trial window. Threshold status
+        # mirrors the config trial: approved for Double Pick and
+        # the P categories, draft for the rest (19 Dec 2026).
+        # The booked label here is the retired Steady 2 name; it
+        # must still aggregate to steady_2 above.
         for row in card["categories"]:
             self.assertEqual(row["verdict"], "insufficient_data", row["name"])
-            self.assertEqual(row["threshold_status"],
-                             "draft-pending-owner-approval", row["name"])
+            self.assertEqual(
+                row["threshold_status"],
+                "approved-trial" if row["name"] in APPROVED_TRIAL
+                else "draft-pending-owner-approval", row["name"])
 
     def test_kill_candidate_only_after_window(self):
         for i in range(14):

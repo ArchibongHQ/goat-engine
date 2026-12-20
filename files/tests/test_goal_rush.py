@@ -11,7 +11,9 @@ class TestGoalRush(unittest.TestCase):
         self.cats = {c["name"]: c for c in self.cfg["categories"]}
 
     def test_total_slips(self):
-        self.assertEqual(len(self.cfg["approved_slips"]), 21)  # PR #719 enhanced, 21 total
+        # Test-change-reason: approved P categories (19 Dec 2026)
+        # take the board from 21 to 27 approved slips.
+        self.assertEqual(len(self.cfg["approved_slips"]), 27)
         self.assertIn("goal_rush", self.cfg["approved_slips"])
         self.assertEqual(self.cats["goal_rush"]["display"], "Goal Rush")
         self.assertEqual(self.cats["goal_rush"]["max_legs"], 8)

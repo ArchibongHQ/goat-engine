@@ -45,13 +45,19 @@ APPROVED = ["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_1
             "bold_20",
             "long_50", "long_100", "goal_rush", "corners_10",
             "halves_10", "value_picks", "banker_treble",
-            "clean_sheet", "ev_plus_six", "verified_three",
+            "clean_sheet", "single_pick", "top_3_slip_score",
+            "top_5_slip_score", "top_8_slip_score",
+            "non_under_three", "singles_basket",
+            "ev_plus_six", "verified_three",
             "plus_line_away_five", "lottery_ticket", "xg_10",
             "nonsenior", "overnight"]
 # Audit 18 Dec 2026: ev_plus_six, verified_three and
 # plus_line_away_five joined, taking the board to 19 categories.
 # PR #711 then restored three_odds first, taking it to 20; PR #719 added
 # three_odds_enhanced second, taking it to 21.
+# Test-change-reason: approved P categories (19 Dec 2026) add
+# single_pick, the three Slip Score slips, non_under_three and
+# singles_basket after clean_sheet, for 27 in total.
 # NOTE: "nonsenior" joined the board in D-17 (PR #94, merged just
 # before this PR's merge). The D-13 test was written against the
 # 11-slip board and went stale at merge time; the 12-slip list above
@@ -64,9 +70,16 @@ def make_verdict(i, combined=60.0, edge=5.0):
         "action": "KEEP",
         "agreement": {"agree": True, "distance_pts": 1.0,
                       "evidence": "synthetic", "story_pick": None},
+        # Exact-leg audit stamp (Q4/Q17): the release gate
+        # fails closed without a fresh SUPPORTED audit on this
+        # market, specifier, outcome and price.
         "evidence_audit": {"verdict": "SUPPORTED", "delta_pts": 0.5,
                            "evidence": "synthetic", "flags": [],
-                           "recomputed_prob": 40.0},
+                           "recomputed_prob": 65.0,
+                           "audited_market": "1X2",
+                           "audited_specifier": "",
+                           "audited_outcome": "Home",
+                           "audited_odds": 2.44},
         "reason": "synthetic",
     }
     return {
@@ -77,8 +90,17 @@ def make_verdict(i, combined=60.0, edge=5.0):
         "verdict": "SELECTION", "market": "1X2",
         "market_id": "1", "specifier": "",
         "outcome": "Home", "odds": 2.44,
-        "raw_prob": 40.0, "combined_score": combined,
-        "confidence": 65.0, "value_edge": edge,
+        # Probability truth agrees (Q4/Q17): edge and EV are
+        # derived from confidence 65 at 2.44, implied sits 8
+        # points under confidence, odds age is recorded, so
+        # legs actually ship and the pick comparison has teeth.
+        # The edge parameter only feeds score_breakdown.
+        "raw_prob": 65.0, "combined_score": combined,
+        "confidence": 65.0, "c_hat": 65.0, "lb_ev": 0.05,
+        "implied_prob": 57.0, "ev_value": 58.6,
+        "odds_age_hours": 1.0,
+        "value_edge": round(65.0 - 100.0 / 2.44, 2),
+        "raw_edge": round(65.0 - 100.0 / 2.44, 2),
         "score_breakdown": {"edge": edge},
         "thin_data": False, "early_pass_done": False,
         "pivoted": False, "original_under_market": None,

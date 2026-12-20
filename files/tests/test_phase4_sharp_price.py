@@ -45,12 +45,17 @@ REGEN_TIME = "2026-12-03 08:00:00+01:00"
 # Test-change-reason: strategy slips (17 Dec 2026) replaced the
 # 13-slip board; audit 18 Dec 2026 adds 3 slips and PR #711
 # restored three_odds first and PR #719 added
-# three_odds_enhanced second, so the built board is the 21
-# approved categories.
+# three_odds_enhanced second, so the built board was the 21
+# approved categories. Test-change-reason: approved P
+# categories (19 Dec 2026) add single_pick, the three Slip
+# Score slips, non_under_three and singles_basket after
+# clean_sheet, for 27 categories in total.
 APPROVED = ["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
             "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
+            "single_pick", "top_3_slip_score", "top_5_slip_score",
+            "top_8_slip_score", "non_under_three", "singles_basket",
             "ev_plus_six", "verified_three", "plus_line_away_five",
             "lottery_ticket", "xg_10", "nonsenior", "overnight"]
 
@@ -63,9 +68,16 @@ def make_verdict(i, combined=60.0, edge=5.0):
         "action": "KEEP",
         "agreement": {"agree": True, "distance_pts": 1.0,
                       "evidence": "synthetic", "story_pick": None},
+        # Exact-leg audit stamp (Q4/Q17): the release gate
+        # fails closed without a fresh SUPPORTED audit on this
+        # market, specifier, outcome and price.
         "evidence_audit": {"verdict": "SUPPORTED", "delta_pts": 0.5,
                            "evidence": "synthetic", "flags": [],
-                           "recomputed_prob": 40.0},
+                           "recomputed_prob": 65.0,
+                           "audited_market": "1X2",
+                           "audited_specifier": "",
+                           "audited_outcome": "Home",
+                           "audited_odds": 2.44},
         "reason": "synthetic",
     }
     return {
@@ -76,11 +88,18 @@ def make_verdict(i, combined=60.0, edge=5.0):
         "verdict": "SELECTION", "market": "1X2",
         "market_id": "1", "specifier": "",
         "outcome": "Home", "odds": 2.44,
-        "raw_prob": 40.0, "combined_score": combined,
+        # Probability truth agrees (Q4/Q17): edge and EV are
+        # derived from confidence 65 at 2.44, implied sits 8
+        # points under confidence, odds age is recorded. The
+        # edge parameter only feeds score_breakdown ranking.
+        "raw_prob": 65.0, "combined_score": combined,
         "confidence": 65.0, "c_hat": 65.0, "lb_ev": 0.05,
-        "implied_prob": 41.0, "ev_value": 58.6,
+        "implied_prob": 57.0, "ev_value": 58.6,
+        "odds_age_hours": 1.0,
         "story_pick": {"market": "1X2", "outcome": "Home"},
-        "story_disagrees": False, "value_edge": edge,
+        "story_disagrees": False,
+        "value_edge": round(65.0 - 100.0 / 2.44, 2),
+        "raw_edge": round(65.0 - 100.0 / 2.44, 2),
         "score_breakdown": {"edge": edge},
         "thin_data": False, "early_pass_done": False,
         "pivoted": False, "original_under_market": None,
