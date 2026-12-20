@@ -368,10 +368,12 @@ class TestConfigAndCoverage(unittest.TestCase):
                          "confidence")
         self.assertEqual(cats["long_100"]["rank_key"], "edge")
         # Audit 18 Dec 2026: config 3.1 adds the section 5 slips.
+        # Test-change-reason: owner decisions D1-D5 D10 D12 D13B
+        # (19 Dec 2026) move the config to 3.3 with 27 slips.
         self.assertEqual(
             cfg["version"],
-            "slips_config 3.1 (strategy slips plus audit section 5 "
-            "slips, 18 Dec 2026)")
+            "slips_config 3.3 (owner decisions D1-D5 D10 D12 D13B, "
+            "19 Dec 2026)")
 
 
 @unittest.skipUnless(

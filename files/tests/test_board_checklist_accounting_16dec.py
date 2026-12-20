@@ -24,13 +24,35 @@ def leg(eid, market="Over/Under", outcome="Over 1.5", family="totals",
     d = {"eventId": eid, "home": "H" + eid, "away": "A" + eid,
          "market": market, "outcome": outcome, "market_family": family,
          "market_id": "18", "specifier": "total=1.5", "odds": odds,
-         "confidence": 70.0, "c_hat": 70.0, "implied_prob": 65.0,
+         "confidence": 70.0, "c_hat": 70.0,
          "story_pick": {"market": market, "outcome": outcome},
          "story_disagrees": False, "lb_ev": -0.1,
-         "ev_value": 5.0, "value_edge": 3.0, "ranking_penalty_pts": 0.0,
+         "ranking_penalty_pts": 0.0,
          "combined_score": 50.0, "combined_score_labelled": 50.0,
          "kickoff_wat": "2027-12-16 20:00:00+01:00"}
     d.update(kw)
+    # Gate-clean probability truth (Q4/Q17): a caller-set edge
+    # claim moves confidence with it, and edge, EV and implied
+    # are derived from the final confidence and odds unless the
+    # caller set them as the claim under test. The leg carries
+    # an exact-leg SUPPORTED audit and odds age, so the
+    # fail-closed release gate judges overlap, refill order and
+    # accounting, not stale synthetic arithmetic.
+    if "value_edge" in kw and "confidence" not in kw:
+        d["confidence"] = d["c_hat"] = round(
+            100.0 / odds + kw["value_edge"], 2)
+    conf = float(d["confidence"])
+    d.setdefault("value_edge", round(conf - 100.0 / odds, 2))
+    d.setdefault("raw_edge", d["value_edge"])
+    d.setdefault("ev_value", round(conf * odds - 100.0, 1))
+    d.setdefault("implied_prob", round(conf - 8.0, 2))
+    d.setdefault("odds_age_hours", 1.0)
+    d.setdefault("goal_verifier", {"action": "KEEP",
+        "evidence_audit": {"verdict": "SUPPORTED",
+            "audited_market": d["market"],
+            "audited_specifier": d["specifier"],
+            "audited_outcome": d["outcome"],
+            "audited_odds": odds}})
     return d
 
 
@@ -43,8 +65,11 @@ class MintGateOverlap(unittest.TestCase):
     def test_non_defensible_mint_not_trimmed_by_defensible_overlap(self):
         # Defensible shares >70% with lottery; minting three_odds must
         # not replace its legs with Defensible's trimmed legs.
+        # R25 structured probabilities: a Double Chance leg
+        # without them is proof-missing and drops before overlap.
         shared = [pair("sr:match:%d" % i, market="Double Chance",
-                       outcome="Home or Draw", family="double_chance")
+                       outcome="Home or Draw", family="double_chance",
+                       p_win=0.5, p_draw=0.25)
                   for i in range(8)]
         others = {"defensible_10": shared,
                   "lottery_ticket": list(shared)}
@@ -61,7 +86,8 @@ class MintGateOverlap(unittest.TestCase):
                 "draw_no_bet", "result_and_totals", "both_halves",
                 "clean_sheet"]
         shared = [pair("sr:match:%d" % i, market="Double Chance",
-                       outcome="Home or Draw", family=fams[i])
+                       outcome="Home or Draw", family=fams[i],
+                       p_win=0.5, p_draw=0.25)
                   for i in range(8)]
         kept, drops, _rec = bk.gate_mint_pairs(
             "Value Picks", "value_picks", list(shared), 10, None,

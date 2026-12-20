@@ -110,6 +110,41 @@ def recorded_leg_ids(day, display_name):
     return frozenset()
 
 
+def gate_clean(verdicts):
+    """Stamp the fields the fail-closed release gate judges
+    (Q4/Q17) onto recorded verdicts that predate them.
+
+    The recorded audit verdict stands as recorded; only its
+    exact-leg identity is stamped, from the verdict own market,
+    specifier, outcome and price, which is the selection that
+    audit judged. Confidence stays as recorded; edge, raw edge
+    and EV are derived from it so they agree, and odds age is
+    recorded fresh. A verdict with no audit stays audit-missing
+    and the gate drops it. Without this every recorded leg
+    drops as audit_stale, quarantined or odds_age_missing and
+    the dedup and routing assertions judge an empty board.
+    """
+    for v in verdicts:
+        odds = v.get("odds")
+        conf = v.get("confidence")
+        if not odds or conf is None:
+            continue
+        v["c_hat"] = conf
+        v["value_edge"] = v["raw_edge"] = round(
+            conf - 100.0 / odds, 2)
+        v["ev_value"] = round(conf * odds - 100.0, 1)
+        v["odds_age_hours"] = 1.0
+        audit = ((v.get("goal_verifier") or {})
+                 .get("evidence_audit"))
+        if isinstance(audit, dict) and audit.get("verdict"):
+            audit.update(
+                audited_market=v.get("market"),
+                audited_specifier=v.get("specifier") or "",
+                audited_outcome=v.get("outcome"),
+                audited_odds=odds)
+    return verdicts
+
+
 def load_fixture_triple():
     """(verdicts list, cfg dict, league-table dict) from the bundled
     2 Dec triple fixture — no run-folder read, so this works in CI.
@@ -134,6 +169,11 @@ def load_fixture_triple():
         v["story_pick"] = {"market": v.get("market"),
                            "outcome": v.get("outcome")}
         v["story_disagrees"] = False
+    # Test-change-reason: fail-closed release gate (Q4/Q17)
+    # drops every leg without an exact-leg audit stamp, odds
+    # age and agreeing edge and EV; stamp those fields so the
+    # dedup assertions judge a built board, not an empty one.
+    gate_clean(verdicts)
     cfg = slip_builder.load_config(CFG_PATH)
     with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
         league_table = json.load(f)
@@ -157,6 +197,13 @@ def load_day(day):
         with gzip.open(os.path.join(RUNS, day, "verdicts.json.gz"),
                        "rt", encoding="utf-8") as f:
             verdicts = json.load(f)["verdicts"]
+    # Test-change-reason: as the bundled triple, recorded
+    # verdicts predate the exact-leg audit stamp, odds age and
+    # one-probability-truth fields, so gate_clean stamps them
+    # and dedup plus nonsenior routing judge a built board.
+    # Story proof is not stamped here, so the Lottery fence
+    # outcome pinned below stays as recorded.
+    gate_clean(verdicts)
     cfg = slip_builder.load_config(CFG_PATH)
     with open(LEAGUE_TABLE_PATH, encoding="utf-8") as f:
         league_table = json.load(f)

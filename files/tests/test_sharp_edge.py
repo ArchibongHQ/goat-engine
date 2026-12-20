@@ -57,16 +57,31 @@ def _leg(event="sr:match:90000001", market="1X2", outcome="Home",
 
 
 def make_verdict(i, market="1X2", outcome="Home", odds=2.44,
-                 raw_prob=40.0, combined=60.0, edge=5.0, family="1x2",
+                 raw_prob=None, combined=60.0, edge=5.0, family="1x2",
                  specifier=""):
-    """One synthetic eligible verdict (shape: test_slip_structure)."""
+    """One synthetic eligible verdict (shape: test_slip_structure).
+
+    Gate-clean probability truth (Q4/Q17): confidence is implied
+    plus a 10 point edge, capped, and value_edge, raw_edge, EV
+    and implied are derived from it, with an exact-leg SUPPORTED
+    audit and odds age. A fixed 92 confidence at 2.44 is a 51
+    point edge claim the quarantine must drop, so the sharp
+    wiring would judge arithmetic, not membership.
+    """
+    conf = round(min(92.0, 100.0 / odds + 10.0), 2)
+    if raw_prob is None:
+        raw_prob = conf
     gv = {
         "action": "KEEP",
         "agreement": {"agree": True, "distance_pts": 1.0,
                       "evidence": "synthetic", "story_pick": None},
         "evidence_audit": {"verdict": "SUPPORTED", "delta_pts": 0.5,
                            "evidence": "synthetic", "flags": [],
-                           "recomputed_prob": raw_prob},
+                           "recomputed_prob": conf,
+                           "audited_market": market,
+                           "audited_specifier": specifier,
+                           "audited_outcome": outcome,
+                           "audited_odds": odds},
         "reason": "no strong disagreement",
         "swap": None,
     }
@@ -77,13 +92,17 @@ def make_verdict(i, market="1X2", outcome="Home", odds=2.44,
         "kickoff_wat": "2026-12-02 12:00:00+01:00",
         "verdict": "SELECTION", "market": market, "outcome": outcome,
         "odds": odds, "raw_prob": raw_prob, "combined_score": combined,
-        "confidence": 92, "c_hat": 92.0, "lb_ev": 0.05, "implied_prob": 84.0,
+        "confidence": conf, "c_hat": conf, "lb_ev": 0.05,
+        "implied_prob": round(conf - 8.0, 2),
+        "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
         "story_disagrees": False,
-        "ev_value": round(92.0 * odds - 100.0, 1), # ev_value stamp: clean gate needs point EV > 0 (16 Dec soften)
+        "ev_value": round(conf * odds - 100.0, 1),
         "score_breakdown": {"edge": edge, "confidence": 65, "data": 70,
                             "lowvar": 85, "news": 70, "total": combined},
-        "value_edge": edge, "thin_data": False, "early_pass_done": False,
+        "value_edge": round(conf - 100.0 / odds, 2),
+        "raw_edge": round(conf - 100.0 / odds, 2),
+        "thin_data": False, "early_pass_done": False,
         # Test-change-reason: R25 proof fence drops DC/DNB verdicts
         # without structured p_win/p_draw; fixture carries them.
         "p_win": 0.5, "p_draw": 0.25,
@@ -519,11 +538,22 @@ class TestBuilderWiring(unittest.TestCase):
         # Test-change-reason: defensible_10 left the board in the
         # 17 Dec strategy slips; value_picks is the top_n pool
         # mutated here. Assertions unchanged.
+        # Test-change-reason: on the 27-slip board the overlap
+        # cap trims value_picks to 3 legs before pool order can
+        # be judged, so this test isolates the one category.
+        # Pool ordering is the mechanism under test; overlap is
+        # pinned by its own tests.
         for cat in cfg["categories"]:
             if cat["name"] == "value_picks":
                 cat["rank_key"] = "sharp_edge"
                 cat["build"] = {"kind": "top_n", "n": 10,
                                 "pool": "eligible"}
+        cfg["categories"] = [c for c in cfg["categories"]
+                             if c["name"] == "value_picks"]
+        cfg["approved_slips"] = ["value_picks"]
+        for key in ("board_order", "build_order"):
+            if key in cfg.get("global", {}):
+                cfg["global"][key] = ["value_picks"]
         built = slip_builder.build_slips(
             copy.deepcopy(vs), None, cfg, sharp_closes=self._closes(vs))
         legs = built["value_picks"]["legs"]
