@@ -469,13 +469,24 @@ def watchlist_reason(v, booking_time=None):
         parts.append("Under or GG-No direction never slips")
     label = (_audit_label(v) or "").upper()
     if label == "NOT_SUPPORTED":
-        parts.append("evidence audit NOT_SUPPORTED")
+        parts.append("evidence audit NOT_SUPPORTED; hard block: "
+                     "no slip, Lottery included")
     elif label == "UNVERIFIABLE":
-        parts.append("evidence audit UNVERIFIABLE")
+        parts.append("evidence audit UNVERIFIABLE; watchlist "
+                     "only: no slip")
     if audit_stale(v):
-        parts.append("evidence audit is stale, so a fresh audit "
-                     "on the exact final leg is required before "
-                     "slip use")
+        state = audit_state(v)
+        key = _audit_key(state["audit"] or {}) or {}
+        detail = ""
+        if key.get("odds") is not None:
+            detail = ("stale: audited %s %s at %s, shipped at "
+                      "%s; " % (key.get("market") or "an "
+                                "unrecorded market",
+                                key.get("outcome") or "",
+                                key.get("odds"), v.get("odds")))
+        parts.append("evidence audit is stale, " + detail +
+                     "so a fresh audit on the exact final leg "
+                     "is required before slip use")
     if _speculative_only(v):
         parts.append("speculative only, Lottery labelled, never a "
                      "clean slip")
