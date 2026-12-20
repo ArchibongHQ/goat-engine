@@ -14,6 +14,7 @@ reprice line, thin cap) are the integration points to re-point at it.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -634,6 +635,372 @@ def assert_board_counts(rendered, verdicts):
                 "board count mismatch: %s printed %r, parsed %r"
                 % (key, value, actual[key]))
     return actual
+
+
+# Count reconciliation and placeholder ids (20 Dec 2026, Slice B).
+# A listed fixture must end up reported or excluded with a named
+# reason. The 20 Dec board listed 535 fixtures and reported 526:
+# 9 placeholder ids were dropped by the phantom guard with no
+# exclusion surface, even though the listing carried priced
+# BET_GENIUS markets for them. A placeholder id with priced,
+# active markets is a real bookable fixture and must not be
+# dropped. One with no bindable market may be excluded, but only
+# as a named record the report, all-fixtures file and checklist
+# can all show.
+PLACEHOLDER_ID_RE = re.compile(r"^sr:match:11111111")
+
+
+def is_placeholder_id(event_id):
+    """True for sr:match:11111111-prefixed placeholder ids."""
+    return bool(event_id) and bool(
+        PLACEHOLDER_ID_RE.match(str(event_id)))
+
+
+def is_srl_row(row):
+    row = row or {}
+    league = str(row.get("league") or "")
+    home = str(row.get("home") or "")
+    away = str(row.get("away") or "")
+    return ("srl" in league.lower()
+            or home.strip().lower().endswith(" srl")
+            or away.strip().lower().endswith(" srl"))
+
+
+def _odds_num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _market_bindable(market):
+    """One market binds when it has a priced, active outcome."""
+    if not isinstance(market, dict):
+        return False
+    outcomes = market.get("outcomes")
+    if isinstance(outcomes, dict):
+        inactive = {str(x) for x in
+                    (market.get("inactive_outcomes")
+                     or market.get("outcomes_inactive") or [])}
+        return any(str(desc) not in inactive
+                   and (_odds_num(odds) or 0) > 1
+                   for desc, odds in outcomes.items())
+    if isinstance(outcomes, list):
+        return any(isinstance(o, dict)
+                   and o.get("isActive") not in (0, False, "0")
+                   and (_odds_num(o.get("odds")) or 0) > 1
+                   for o in outcomes)
+    return False
+
+
+def bindable_market_count(row):
+    """Priced, active markets on a fixture, event or verdict row.
+
+    Reads the listing snapshot, the event odds packet, or a raw
+    markets list, whichever carries the most bindable markets.
+    A stamped count from acquisition also counts: slim gate rows
+    keep scalar stamps but drop outcome payloads, so the stamp
+    is the proof that travels to the checklist and validator.
+    A bare market total with no priced outcome is not proof.
+    """
+    if not isinstance(row, dict):
+        return 0
+    counts = []
+    sources = [row.get("listing_markets"),
+               (row.get("odds") or {}).get("markets")
+               if isinstance(row.get("odds"), dict) else None,
+               row.get("markets")
+               if isinstance(row.get("markets"), list) else None]
+    for markets in sources:
+        if isinstance(markets, list):
+            counts.append(sum(1 for m in markets
+                              if _market_bindable(m)))
+    if row.get("placeholder_markets_bind") is True:
+        stamped = _num(row.get("placeholder_bindable_markets"))
+        if stamped is not None:
+            counts.append(int(stamped))
+    return max(counts) if counts else 0
+
+
+def placeholder_markets_bind(row):
+    """True when a placeholder id carries bindable markets."""
+    return (isinstance(row, dict)
+            and is_placeholder_id(row.get("eventId"))
+            and bindable_market_count(row) > 0)
+
+
+def stamp_placeholder(row):
+    """Stamp the placeholder probe result on a row, in place."""
+    if isinstance(row, dict) and is_placeholder_id(row.get("eventId")):
+        count = bindable_market_count(row)
+        row["placeholder_id"] = True
+        row["placeholder_bindable_markets"] = count
+        row["placeholder_markets_bind"] = count > 0
+    return row
+
+
+def _listed_market_total(row):
+    for key in ("markets", "marketCount_listing", "market_count"):
+        value = _num((row or {}).get(key))
+        if value is not None:
+            return int(value)
+    odds = (row or {}).get("odds")
+    if isinstance(odds, dict):
+        value = _num(odds.get("market_count"))
+        if value is not None:
+            return int(value)
+        if isinstance(odds.get("markets"), list):
+            return len(odds["markets"])
+    if isinstance((row or {}).get("listing_markets"), list):
+        return len(row["listing_markets"])
+    return None
+
+
+def exclusion_record(row, reason_code=None, reason=None):
+    """One named exclusion record for a listed fixture."""
+    row = row or {}
+    bindable = bindable_market_count(row)
+    if reason_code is None:
+        if is_srl_row(row):
+            reason_code = "srl_simulated"
+            reason = reason or ("Simulated fixture (SRL), excluded "
+                                "from analysis by the standing guard")
+        elif is_placeholder_id(row.get("eventId")) and bindable:
+            reason_code = "placeholder_id_bindable_markets_excluded"
+            reason = reason or (
+                "Placeholder id with %d bindable market(s) was "
+                "excluded; a real fixture must not be dropped"
+                % bindable)
+        elif is_placeholder_id(row.get("eventId")):
+            reason_code = "placeholder_id_no_bindable_markets"
+            reason = reason or (
+                "Placeholder id with no bindable market in the "
+                "listing, so there is nothing to price or book")
+        else:
+            reason_code = "no_verdict_unexplained"
+            reason = reason or ("Listed fixture has no verdict and "
+                                "no recorded exclusion reason")
+    return {
+        "eventId": row.get("eventId"),
+        "home": row.get("home"),
+        "away": row.get("away"),
+        "league": row.get("league"),
+        "kickoff_wat": row.get("kickoff_wat") or row.get("ko"),
+        "event_source": row.get("event_source"),
+        "market_count": _listed_market_total(row),
+        "bindable_markets": bindable,
+        "reason_code": reason_code,
+        "reason": reason,
+    }
+
+
+def split_placeholder_fixtures(rows):
+    """Split listed rows into (kept, excluded records).
+
+    Placeholder rows with bindable markets are kept and stamped.
+    Placeholder rows with none are excluded as named records.
+    Every other row is kept untouched.
+    """
+    kept, excluded = [], []
+    for row in rows or []:
+        if isinstance(row, dict) and is_placeholder_id(
+                row.get("eventId")):
+            stamp_placeholder(row)
+            if row["placeholder_markets_bind"]:
+                kept.append(row)
+            else:
+                excluded.append(exclusion_record(row))
+        else:
+            kept.append(row)
+    return kept, excluded
+
+
+def _row_id(row):
+    if isinstance(row, dict):
+        return row.get("eventId")
+    return row
+
+
+def reconcile_fixture_counts(listed, reported, excluded=None):
+    """Listed must equal reported plus excluded, with reasons.
+
+    listed and reported are fixture or verdict rows (or ids).
+    excluded is a list of exclusion records, each with a named
+    reason_code or reason. A listed row missing from both sides
+    is classified here: SRL and placeholder-with-no-bindable-
+    market rows become named exclusions, a placeholder row with
+    bindable markets is a problem (a real fixture was dropped),
+    and anything else is unexplained. Duplicates, reported rows
+    that were never listed, and exclusions for unlisted rows
+    are problems. Returns counts, the full excluded list,
+    excluded counts by reason, problems, and ok.
+    """
+    listed_rows = list(listed or [])
+    reported_rows = list(reported or [])
+    listed_by_id = {}
+    problems = []
+    for row in listed_rows:
+        eid = _row_id(row)
+        if not eid:
+            problems.append("listed fixture with no eventId: %r"
+                            % (row,))
+        elif eid in listed_by_id:
+            problems.append("duplicate listed eventId %s" % eid)
+        else:
+            listed_by_id[eid] = row if isinstance(row, dict) else {
+                "eventId": eid}
+    reported_ids = []
+    for row in reported_rows:
+        eid = _row_id(row)
+        if not eid:
+            problems.append("reported fixture with no eventId")
+        elif eid in reported_ids:
+            problems.append("duplicate reported eventId %s" % eid)
+        else:
+            reported_ids.append(eid)
+    reported_set = set(reported_ids)
+    for eid in reported_ids:
+        if eid not in listed_by_id:
+            problems.append(
+                "reported fixture %s was never listed" % eid)
+    excluded_records = []
+    excluded_ids = []
+    for rec in excluded or []:
+        if not isinstance(rec, dict) or not rec.get("eventId"):
+            problems.append("exclusion record with no eventId: %r"
+                            % (rec,))
+            continue
+        eid = rec["eventId"]
+        if eid in excluded_ids:
+            problems.append("duplicate exclusion for %s" % eid)
+            continue
+        if eid in reported_set:
+            problems.append(
+                "fixture %s is both reported and excluded" % eid)
+            continue
+        if eid not in listed_by_id:
+            problems.append(
+                "excluded fixture %s was never listed" % eid)
+            continue
+        if not (rec.get("reason_code") or rec.get("reason")):
+            problems.append(
+                "excluded fixture %s has no named reason" % eid)
+            continue
+        row = listed_by_id[eid]
+        if (placeholder_markets_bind(row)
+                and not is_srl_row(row)
+                and rec.get("reason_code") != "srl_simulated"):
+            problems.append(
+                "placeholder fixture %s has %d bindable market(s) "
+                "but was excluded (%s); a real fixture must not "
+                "be dropped" % (eid, bindable_market_count(row),
+                                rec.get("reason_code")
+                                or rec.get("reason")))
+            continue
+        excluded_records.append(rec)
+        excluded_ids.append(eid)
+    excluded_set = set(excluded_ids)
+    unexplained = []
+    for eid, row in listed_by_id.items():
+        if eid in reported_set or eid in excluded_set:
+            continue
+        if is_srl_row(row) or (
+                is_placeholder_id(eid)
+                and not placeholder_markets_bind(row)):
+            rec = exclusion_record(row)
+            excluded_records.append(rec)
+            excluded_ids.append(eid)
+            excluded_set.add(eid)
+        elif placeholder_markets_bind(row):
+            problems.append(
+                "placeholder fixture %s (%s v %s) has %d bindable "
+                "market(s) but no verdict; a real fixture was "
+                "dropped with no exclusion surface"
+                % (eid, row.get("home"), row.get("away"),
+                   bindable_market_count(row)))
+            unexplained.append(eid)
+        else:
+            problems.append(
+                "listed fixture %s (%s v %s) has no verdict and "
+                "no named exclusion reason"
+                % (eid, row.get("home"), row.get("away")))
+            unexplained.append(eid)
+    by_reason = {}
+    for rec in excluded_records:
+        code = rec.get("reason_code") or "named_reason"
+        by_reason[code] = by_reason.get(code, 0) + 1
+    counts = {"listed": len(listed_rows),
+              "reported": len(reported_rows),
+              "excluded": len(excluded_records)}
+    if counts["listed"] != counts["reported"] + counts["excluded"]:
+        problems.append(
+            "count reconciliation failed: listed %d != reported "
+            "%d + excluded %d" % (counts["listed"],
+                                  counts["reported"],
+                                  counts["excluded"]))
+    return {"ok": not problems, "counts": counts,
+            "excluded": excluded_records,
+            "excluded_by_reason": by_reason,
+            "problems": problems,
+            "unexplained_ids": unexplained}
+
+
+def future_selections(verdicts, now):
+    """Bookable selections, earliest kickoff first.
+
+    Future means kickoff is outside the booking buffer, the
+    same rule the cards use. Started selections never enter
+    the index, however strong they were.
+    """
+    rows = [v for v in verdicts or []
+            if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"
+            and bookable(v, now)]
+    return sorted(rows, key=lambda v: (
+        str(v.get("kickoff_wat") or v.get("kickoff") or ""),
+        str(v.get("eventId") or "")))
+
+
+def future_selection_index(verdicts, now, anchor_by_id=None):
+    """Index rows for the future selections, in kickoff order."""
+    anchors = anchor_by_id or {}
+    return [{
+        "eventId": v.get("eventId"),
+        "home": v.get("home"), "away": v.get("away"),
+        "league": v.get("league"),
+        "kickoff_wat": v.get("kickoff_wat") or v.get("kickoff"),
+        "market": v.get("market"), "outcome": v.get("outcome"),
+        "specifier": v.get("specifier"),
+        "odds": v.get("odds"), "confidence": v.get("confidence"),
+        "anchor": anchors.get(v.get("eventId")),
+    } for v in future_selections(verdicts, now)]
+
+
+def presentation_order(fixtures, verdicts_by_id, now):
+    """Future selections first, then future fixtures, then started.
+
+    Each group stays in kickoff order. A late board with most
+    fixtures already started must not bury the fixtures a
+    reader can still act on under the started ones.
+    """
+    verdicts_by_id = verdicts_by_id or {}
+
+    def key(fx):
+        verdict = verdicts_by_id.get(fx.get("eventId")) or {}
+        probe = {"kickoff_wat": verdict.get("kickoff_wat")
+                 or fx.get("kickoff_wat") or fx.get("ko")}
+        if verdict.get("verdict") == "SELECTION" and bookable(
+                probe, now):
+            rank = 0
+        elif bookable(probe, now):
+            rank = 1
+        else:
+            rank = 2
+        return (rank, str(probe["kickoff_wat"] or ""),
+                str(fx.get("eventId") or ""))
+
+    return sorted([f for f in fixtures or []
+                   if isinstance(f, dict)], key=key)
 
 
 def postmortem_label(run_date):

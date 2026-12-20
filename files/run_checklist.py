@@ -1074,6 +1074,89 @@ def safe_load(path, default=None):
         return default, str(e)
 
 
+def count_reconciliation(run, fixtures, verdicts, coverage):
+    """Listed = reported + excluded, named reasons, or FAIL.
+
+    Returns (status, evidence, record), or None when there is
+    no listed fixture list to reconcile (early board, re-run
+    folder without fixtures.json). A present but corrupt or
+    row-less fixtures.json cannot reconcile and FAILs: the
+    20 Dec 2026 board listed 535, reported 526, and the 9
+    placeholder fixtures dropped with priced markets had no
+    exclusion surface at all. Exclusion records come from
+    excluded_fixtures.json and coverage.json; a listed row
+    missing from both verdicts and records is classified by
+    the shared probe, so a dropped real fixture FAILs even
+    when nobody recorded the drop.
+    """
+    fx_path = os.path.join(run, "fixtures.json")
+    if not os.path.exists(fx_path):
+        return None
+    if isinstance(fixtures, list):
+        listed = fixtures
+    elif isinstance(fixtures, dict) and isinstance(
+            fixtures.get("fixtures") or fixtures.get("events"),
+            list):
+        listed = fixtures.get("fixtures") or fixtures.get("events")
+    else:
+        return ("FAIL",
+                "fixtures.json holds no listed fixture rows, so "
+                "listed = reported + excluded cannot reconcile",
+                {"ok": False, "problems": [
+                    "fixtures.json holds no listed fixture rows"]})
+    excluded = []
+    seen = set()
+    doc, doc_err = safe_load(
+        os.path.join(run, "excluded_fixtures.json"), {})
+    if doc_err:
+        return ("FAIL",
+                "excluded_fixtures.json is corrupt, cannot "
+                "reconcile counts: %s" % doc_err,
+                {"ok": False, "problems": [doc_err]})
+    sources = []
+    if isinstance(doc, dict):
+        sources.append(doc.get("excluded_fixtures"))
+    elif isinstance(doc, list):
+        sources.append(doc)
+    if isinstance(coverage, dict):
+        sources.append(coverage.get("excluded_fixtures"))
+    for source in sources:
+        for rec in source or []:
+            if isinstance(rec, dict) and rec.get("eventId") \
+                    and rec["eventId"] not in seen:
+                seen.add(rec["eventId"])
+                excluded.append(rec)
+    try:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import board_presentation as _bp
+    except ImportError as exc:
+        return ("FAIL",
+                "board_presentation.py unavailable, count "
+                "reconciliation cannot run: %s" % exc,
+                {"ok": False, "problems": [str(exc)]})
+    record = _bp.reconcile_fixture_counts(listed, verdicts, excluded)
+    counts = record["counts"]
+    by_reason = ", ".join(
+        "%s: %d" % kv for kv in
+        sorted(record["excluded_by_reason"].items())) or "none"
+    names = "; ".join(
+        "%s %s v %s [%s]" % (r.get("eventId"), r.get("home"),
+                             r.get("away"), r.get("reason_code"))
+        for r in record["excluded"][:12])
+    evidence = (
+        "listed %d %s reported %d + excluded %d (%s)%s"
+        % (counts["listed"], "=" if record["ok"] else "!=",
+           counts["reported"],
+           counts["excluded"], by_reason,
+           ("; excluded: " + names) if names else ""))
+    if record["ok"]:
+        return "PASS", evidence, record
+    return ("FAIL",
+            evidence + "; " + "; ".join(record["problems"][:8]),
+            record)
+
+
 def is_early_board(verdicts_path):
     """True when the verdicts file is the early-pass board."""
     return bool(verdicts_path
@@ -1811,9 +1894,20 @@ def main():
         return ("PASS", "validate_board.py: no findings")
 
     # --- A. Acquisition & identity ---
+    # Count reconciliation (20 Dec 2026): listed fixtures must
+    # equal reported verdicts plus named exclusions. Main board
+    # only; the early board pairs against its own window.
+    _recon = None
+    if not _early_board:
+        _recon = count_reconciliation(run, fixtures, vs, coverage)
     if ev_err:
         for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
             set_(iid, "FAIL", f"{_ev_name} cannot verify: {ev_err}")
+        if _recon is not None:
+            set_("acq-count", "FAIL",
+                 f"{_ev_name} cannot verify: {ev_err}; "
+                 + _recon[1],
+                 extra={"count_reconciliation": _recon[2]})
     elif events:
         srl_ev = [e for e in events if is_srl(e)]
         srl_v = [x for x in vs if is_srl({"league": x.get("league") or "",
@@ -1844,37 +1938,21 @@ def main():
                         if e.get("eventId") in proven]
         unproven_board = [e for e in missing_board
                           if e.get("eventId") not in proven]
-        # Count reconciliation: listed = reported + named excluded.
-        _listed = fixtures if isinstance(fixtures, list) else []
-        _recon = None
-        if _listed and not _early_board:
-            sys.path.insert(0, HERE)
-            import board_presentation as _bp
-            _recon = _bp.excluded_reconciliation(
-                _listed, vs, excluded_doc)
-            if excluded_err:
-                _recon["ok"] = False
-                _recon["unexplained"] = _recon["unexplained"] or [{}]
-        _recon_note = ""
-        if _recon is not None:
-            _recon_note = ("; listed %d = reported %d + excluded %d"
-                           % (_recon["listed"], _recon["reported"],
-                              _recon["excluded_count"]))
-            if _recon["excluded"]:
-                _recon_note += " (" + ", ".join(
-                    "%s %s" % (r.get("eventId"), r.get("reason"))
-                    for r in _recon["excluded"][:12]) + ")"
-        if _recon is not None and not _recon["ok"]:
-            set_("acq-count", "FAIL",
-                 "fixture count does not reconcile%s; unexplained %s"
-                 % (_recon_note,
-                    [f.get("eventId") for f in _recon["unexplained"][:12]]))
+        _recon_extra = ({"count_reconciliation": _recon[2]}
+                        if _recon is not None else None)
+        _recon_note = ("; " + _recon[1]) if _recon is not None else (
+            "; listed fixtures not recorded (no fixtures.json), "
+            "count reconciliation cannot run"
+            if not _early_board else "")
+        if _recon is not None and _recon[0] == "FAIL":
+            set_("acq-count", "FAIL", _recon[1], extra=_recon_extra)
         elif unproven_board:
             set_("acq-count", "FAIL",
                  f"{len(unproven_board)} board events without a market inventory: "
                  + ", ".join(str(e.get("eventId")) for e in unproven_board[:8])
                  + (f"; sweep total {total} != {_ev_name} {len(events)}" if not count_ok else
-                    f"; sweep {total or len(events)} = {_ev_name} {len(events)}"))
+                    f"; sweep {total or len(events)} = {_ev_name} {len(events)}")
+                 + _recon_note, extra=_recon_extra)
         elif proven_board:
             set_("acq-count", "WARN",
                  f"{len(proven_board)} board event(s) with proven empty "
@@ -1883,17 +1961,29 @@ def main():
                  + ", ".join(
                      f"{e.get('eventId')} ({proven[e.get('eventId')]})"
                      for e in proven_board[:8])
-                 + f"; sweep {total or len(events)} = {_ev_name} {len(events)}")
+                 + f"; sweep {total or len(events)} = {_ev_name} {len(events)}"
+                 + _recon_note, extra=_recon_extra)
         elif missing:
             set_("acq-count", "WARN",
                  f"{len(missing)} non-board events without a market inventory "
                  f"(kicked off / excluded before analysis, none in verdicts): "
                  + ", ".join(str(e.get("eventId")) for e in missing[:8])
-                 + f"; sweep {total or len(events)} = {_ev_name} {len(events)}")
+                 + f"; sweep {total or len(events)} = {_ev_name} {len(events)}"
+                 + _recon_note, extra=_recon_extra)
         elif not count_ok:
-            set_("acq-count", "WARN", f"sweep total {total} != {_ev_name} {len(events)}" + _recon_note)
+            set_("acq-count", "WARN",
+                 f"sweep total {total} != {_ev_name} {len(events)}"
+                 + _recon_note, extra=_recon_extra)
+        elif _recon is None and not _early_board:
+            set_("acq-count", "WARN",
+                 f"sweep {total or len(events)} = {_ev_name} "
+                 f"{len(events)}; odds+inventory on all"
+                 + _recon_note)
         else:
-            set_("acq-count", "PASS", f"sweep {total or len(events)} = {_ev_name} {len(events)}; odds+inventory on all")
+            set_("acq-count", "PASS",
+                 f"sweep {total or len(events)} = {_ev_name} "
+                 f"{len(events)}; odds+inventory on all"
+                 + _recon_note, extra=_recon_extra)
         ids = [e.get("eventId") for e in events]
         no_level = [x for x in vs if not (x.get("level") or "").strip()]
         if len(ids) != len(set(ids)):
@@ -1995,6 +2085,11 @@ def main():
     else:
         for iid in ("acq-srl", "acq-count", "acq-identity", "acq-enrich"):
             set_(iid, "N/A", f"{_ev_name} not in this run folder (re-run reusing an earlier acquisition)")
+        if _recon is not None:
+            # Listed fixtures exist even when events do not: the
+            # count gate still runs and still fails closed.
+            set_("acq-count", _recon[0], _recon[1],
+                 extra={"count_reconciliation": _recon[2]})
 
     # --- A4b. xG freshness (F12, 8 Dec 2026; non-blocking by design) ---
     # Reads xg_join_<date>.json written by xg_join.py (pipeline step 6a,
@@ -3639,7 +3734,8 @@ def main():
         _out = {"id": it["id"], "stage": it["stage"], "title": it["title"],
                 "rule": it["rule"], "blocking": cur.get("blocking", it["blocking"]),
                 "status": cur["status"], "evidence": cur["evidence"]}
-        for _extra_key in ("reconciliation", "four_conditions"):
+        for _extra_key in ("reconciliation", "four_conditions",
+                           "count_reconciliation"):
             if _extra_key in cur:
                 _out[_extra_key] = cur[_extra_key]
         out_items.append(_out)
