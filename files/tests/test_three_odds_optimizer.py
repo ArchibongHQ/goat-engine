@@ -1,7 +1,8 @@
 """Seeded proof for the 3 odds hit-rate optimizer (20 Dec 2026).
 
 Fewer legs win, thin and filler rejected, weak day skipped,
-agreement ranking, price gap rejected, dropped leg no replacement,
+agreement ranking, no-agreement clean slip passes,
+price gap rejected, dropped leg no replacement,
 scoring by leg count. No network, no booking.
 """
 import os
@@ -76,6 +77,25 @@ class OptimizerTests(unittest.TestCase):
         self.assertEqual(ids, {"y1", "y2"})
         self.assertTrue(all(row["optimizer_agreement"]
                             for row in result["legs"]))
+
+
+    def test_no_agreement_clean_slip_passes(self):
+        # Peter, 20 Dec 2026: Arbiter agreement is valid evidence,
+        # never compulsory. A GOAT-only clean slip books with no
+        # agreement data at all, and a disagreed clean leg stays
+        # eligible; agreement only ranks higher all else equal.
+        pool = [leg("g%d" % i, 1.45, 72.0) for i in range(3)]
+        result = opt.optimize(pool, BUILD)
+        self.assertTrue(result["book"], result)
+        self.assertEqual(result["leg_count"], 3)
+        self.assertFalse(any(row["optimizer_agreement"]
+                             for row in result["legs"]))
+        disagreed = opt.optimize(
+            pool, BUILD, agreement_ids={"someone_else"})
+        self.assertTrue(disagreed["book"], disagreed)
+        self.assertEqual(
+            {row["eventId"] for row in disagreed["legs"]},
+            {"g0", "g1", "g2"})
 
     def test_price_gap_rejected(self):
         pool = [leg("gap1", 1.45, 95.0, p_market=60.0),

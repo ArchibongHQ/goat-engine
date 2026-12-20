@@ -14,8 +14,12 @@ is skipped: no slip, no code, reason named. Nothing is filled.
 
 Ranking inside the clean pool only: goal-rich league priority,
 team split and form evidence when carried, and Arbiter agreement
-when available (shadow-safe: absent agreement data changes nothing).
-Priority chooses between good legs; it never rescues a bad one.
+when available. Agreement is valid evidence and a ranking bonus
+only, never compulsory and never a gate (Peter, 20 Dec 2026): a
+GOAT-only clean leg stays eligible, Oracle disagreement is a
+warning and rank effect only unless a hard gate fails, and absent
+agreement data changes nothing. Priority chooses between good
+legs; it never rescues a bad one.
 
 Pure module: no I/O, no booking, no stakes. slip_builder wires it
 for three_odds and three_odds_enhanced (paired comparison, same
