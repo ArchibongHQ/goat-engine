@@ -346,6 +346,17 @@ class WeatherLawfulMetNorway(unittest.TestCase):
                 "Sun, 20 Dec 2026 10:00:00 GMT")
             self.assertEqual(summary["with_weather"], 1)
 
+    def test_weather_runtime_config_loads_secure_env(self):
+        files = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        for name in ("acquire.py", "early_acquire_stats.py"):
+            with open(os.path.join(files, name)) as f:
+                source = f.read()
+            self.assertIn("import goat_env as _goat_env", source)
+            self.assertIn("_goat_env.load()", source)
+        import stage_run_chain
+        self.assertIn("goat_env.py", stage_run_chain.STAGE_FILES)
+
     def test_missing_coords_explicit_no_openmeteo_geocode(self):
         import weather_metnorway as wx
         events = [weather_event(1, coords=None)]

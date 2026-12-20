@@ -319,6 +319,8 @@ def _weather_fetcher(url, timeout=25, headers=None):
     return r.status_code, data, dict(r.headers)
 
 try:
+    import goat_env as _goat_env
+    _goat_env.load()
     _weather_provider = os.environ.get(
         "GOAT_WEATHER_PROVIDER", "met-norway").strip().lower()
     _coords_cache = os.environ.get(

@@ -84,6 +84,9 @@ STAGE_FILES = (
     # missing with a named module error instead of fetching.
     "weather_openmeteo.py",
     "weather_metnorway.py",
+    # Weather runtime config is read through goat_env from the
+    # secure project .env or GOAT_ENV_FILE, never from chat or code.
+    "goat_env.py",
 )
 
 
