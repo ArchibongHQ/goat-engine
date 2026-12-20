@@ -372,7 +372,7 @@ class CfRetry(unittest.TestCase):
     def run_cf(self, fake_run, td, label="mint"):
         with patched_paths(td), \
                 mock.patch.object(r2.subprocess, "run", fake_run):
-            return r2.cf("SECRET-CODE-TEXT", label)
+            return r2.cf("async () => { SECRET-CODE-TEXT }", label)
 
     def test_timeout_once_then_success(self):
         calls = []
@@ -476,6 +476,25 @@ class CfRetry(unittest.TestCase):
         self.assertEqual(calls, [r2.CF_TIMEOUT, r2.CF_TIMEOUT])
         self.assertEqual(r2.CF_TIMEOUT, 180)
         self.assertEqual(r2.CF_BACKOFF, (45, 90))
+
+    def test_each_try_code_differs_for_connector_dedupe(self):
+        # Connector rejects an identical execute while a timed-out
+        # one is pending, live 20 Dec 2026. Each try must differ.
+        codes = []
+
+        def fake(cmd, **kw):
+            codes.append(cmd[-1])
+            if len(codes) < 3:
+                return _sp.CompletedProcess(
+                    [], 3, stdout="identical connector write "
+                                   "has not finished", stderr="")
+            return cf_ok({"k": "tok"})
+
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self.run_cf(fake, td), {"k": "tok"})
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(len(set(codes)), 3)
+        self.assertNotIn("SECRET-CODE-TEXT", log_text)
 
     def test_list_requests_large_page(self):
         # Default R2 list page is 20 objects; at 88 objects the
