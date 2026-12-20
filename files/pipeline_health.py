@@ -69,6 +69,27 @@ CANONICAL_LEDGER_PATH = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/hidden_files/"
     "delivery_ledger.json")
 DEFAULT_LEDGER_PATH = CANONICAL_LEDGER_PATH
+# Story-stage preflight (20 Dec 2026): the stage was killed by the
+# kernel (rc 137) loading the full events.json. It now loads the slim
+# projection. If that file still passes this size, fail by name
+# before the stage starts. Sharding waits until this gate trips.
+EVENTS_STORY_MAX_BYTES = 400_000_000
+
+
+def check_events_story_size(path, max_bytes=EVENTS_STORY_MAX_BYTES):
+    """Named preflight for events_story.json. Returns a dict with ok,
+    and on failure a name: events_story_missing or
+    events_story_too_large. Size at the limit passes."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return {"ok": False, "name": "events_story_missing",
+                "path": path, "size": None, "limit": max_bytes}
+    if size > max_bytes:
+        return {"ok": False, "name": "events_story_too_large",
+                "path": path, "size": size, "limit": max_bytes}
+    return {"ok": True, "name": None, "path": path, "size": size,
+            "limit": max_bytes}
 
 
 def _now_wat(now=None):
@@ -764,6 +785,13 @@ def main(argv=None):
     p.add_argument("--reconcile-evidence", default=None,
                    help="append-only correction record (F-361)")
 
+    p = sub.add_parser("preflight-story",
+                       help="fail by name if events_story.json is "
+                            "missing or over the size limit")
+    p.add_argument("--path", default="events_story.json")
+    p.add_argument("--max-bytes", type=int,
+                   default=EVENTS_STORY_MAX_BYTES)
+
     p = sub.add_parser("check", help="evaluate the alert condition")
     p.add_argument("--runs-root", required=True)
     p.add_argument("--date", default=None,
@@ -779,6 +807,17 @@ def main(argv=None):
                    help="also write the health doc here on alert")
 
     args = ap.parse_args(argv)
+    if args.cmd == "preflight-story":
+        result = check_events_story_size(args.path,
+                                         max_bytes=args.max_bytes)
+        if not result["ok"]:
+            print(f"pipeline_health: {result['name']} "
+                  f"path={result['path']} size={result['size']} "
+                  f"limit={result['limit']}")
+            return 2
+        print(f"pipeline_health: events_story ok "
+              f"size={result['size']} limit={result['limit']}")
+        return 0
     if args.cmd == "record-stage":
         ok = record_stage(args.run_dir, args.stage, args.status,
                           detail=args.detail,

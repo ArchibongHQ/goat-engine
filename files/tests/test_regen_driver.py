@@ -250,9 +250,14 @@ class TestRegenDriverWiring(unittest.TestCase):
         # the swapped board, the board gate re-runs and slips are
         # rebuilt from the gated board before report/book.
         names = [name for name, _ in calls]
+        # Test-change-reason: P0 20 Dec 2026. The story stage loads
+        # events_story.json, so slim and the 400 MB preflight run
+        # right before it, in that order.
         self.assertEqual(names, ["acquire", "enrich", "analyse",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
+                                 "slim (events_story.json)",
+                                 "preflight-story (400 MB gate)",
                                  "story (story engine --live)", "consensus",
                                  "verify (engine self-check)",
                                  "board gate (post-self-check swaps)",
@@ -273,6 +278,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         # name one_engine.py, and must not name the deprecated
         # selector entry.
         self.assertIn("one_engine.py", " ".join(story_cmd))
+        self.assertIn("events_story.json", story_cmd)
         self.assertNotIn("story_selector.py", " ".join(story_cmd))
         consensus_cmd = [cmd for name, cmd in calls
                          if name == "consensus"][0]
