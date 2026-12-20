@@ -108,7 +108,10 @@ def cf(code, label):
     one 300 second wait. Timeout and the equivalent-write error are
     retryable. Mint retry is safe in sequence: each try rotates the
     secret and only the last tokens are used, and no upload has
-    started yet. List retry is a plain read. Logs carry label,
+    started yet. List is a plain read, so any connector error on it
+    is retryable within the same bound: a list timeout followed by
+    a fast connector error must not fail a day whose parts and
+    manifest already uploaded. Logs carry label,
     attempt, elapsed and error class only. Connector stdout and the
     command argument never reach a log line or an exception.
     """
@@ -135,7 +138,8 @@ def cf(code, label):
             log(f"cloudflare {label} attempt={attempt} "
                 f"elapsed={elapsed}s error=ConnectorError "
                 f"equivalent_write={equivalent}")
-            if equivalent and attempt < CF_ATTEMPTS:
+            if (equivalent or label == "list") \
+                    and attempt < CF_ATTEMPTS:
                 time.sleep(CF_BACKOFF[attempt - 1])
                 continue
             raise RuntimeError(
@@ -172,7 +176,12 @@ def upload(path, key, token):
 
 
 def list_r2():
-    return cf('async () => { let out=[],cursor; do{const q={prefix:"goat-backup/"}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }', "list")
+    # per_page matters: the default page is 20 objects, so at 88
+    # objects the cursor loop needed five slow pages and passed
+    # the 60 second connector bound on 20 Dec 2026, failing days
+    # whose parts had uploaded. One 1000 page returned all 88 in
+    # about 10 seconds. The cursor loop stays for larger buckets.
+    return cf('async () => { let out=[],cursor; do{const q={prefix:"goat-backup/",per_page:1000}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }', "list")
 
 
 def manifest():
