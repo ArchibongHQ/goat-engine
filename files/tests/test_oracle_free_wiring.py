@@ -151,3 +151,14 @@ class TestRefereeFill(unittest.TestCase):
             prep, ident, cache_dir=None, fetcher=lambda f: self._doc(),
             env={"GOAT_REFEREE_FILL": "0"})
         self.assertEqual(counts2["filled"], 0)
+
+    def test_morning_hook_wired_in_enrich(self):
+        # enrich_v2 executes on import, so the hook is pinned by
+        # source scan: morning fill called after prep load, fail-open.
+        path = os.path.join(os.path.dirname(__file__), "..", "enrich_v2.py")
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn("fill_pending_referee_rows", src)
+        self.assertIn("extract_fixture_identity", src)
+        self.assertLess(src.index("load_livescore_prep"),
+                        src.index("fill_pending_referee_rows"))
