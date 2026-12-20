@@ -101,6 +101,12 @@ STAGE_FILES = (
     "fixture_full_data.py",
     "consumption_ledger.py",
     "promotion_bars.json",
+    # 20 Dec 2026 combined reports gate decisions: the board
+    # builder publishes the gate measurement on every board, so the
+    # module and its promotion bars loader must stage with the
+    # chain or the report build fails closed on import.
+    "gate_measurement_registry.py",
+    "promotion_bars.py",
     # 20 Dec 2026: root-cause audit + fix-dispatch proof; unstaged,
     # the withheld watcher cannot prove an owner was dispatched.
     "withheld_prevention.py",
