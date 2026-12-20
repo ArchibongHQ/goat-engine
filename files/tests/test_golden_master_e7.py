@@ -31,6 +31,7 @@ What each test proves:
 
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -352,8 +353,14 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         helpers by pointing it at a temp corpus whose frozen validate
         output differs from a fresh run is covered end-to-end above; here
         we assert the diff renderer itself names the file and the line."""
-        sys.path.insert(0, os.path.dirname(GOLDEN))
-        import golden_master as gm
+        # Test-change-reason: load by file path, never by module
+        # name. A sys.path import can resolve a different
+        # golden_master from an ambient directory and prove the
+        # wrong file; the tracked script at GOLDEN is the proof.
+        spec = importlib.util.spec_from_file_location(
+            "golden_master_e7", GOLDEN)
+        gm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gm)
         frozen = b"validate_board: 124 verdicts checked, 2 FAIL, 24 WARN\n  FAIL R25 X\n"
         fresh = (b"validate_board: 124 verdicts checked, 2 FAIL, 24 WARN\n"
                  b"  FAIL R25 X\n  FAIL R17 Y: Under-direction selection\n")

@@ -109,19 +109,22 @@ def board_verdicts():
     final leg. The shared make_verdict defaults (confidence 92 against
     odds 1.50, value_edge 5.0, no audited_* stamp) are quarantined as
     implausible/stale, so every slip shipped empty and main() withheld
-    the board. Restamp each leg coherently (confidence = raw_prob =
-    70, edge and EV derived from the odds, audit stamped on market +
-    specifier + outcome + odds) instead of weakening either gate."""
+    the board. Restamp each card coherently on its own numbers
+    (confidence = raw_prob = 70, edge and EV derived from the odds,
+    audit stamped on market + specifier + outcome + odds). The card
+    probability is not matched to the Tier 1 synthetic leg c_hat:
+    that leg reconciles internally in the release gate, and faking
+    the card to match it would hide the real-board defect."""
     verdicts = []
     for i in range(1, 7):
-        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=73.8,
+        v = with_totals_line(make_verdict(i, odds=1.50, raw_prob=70.0,
                                           combined=60.0, edge=5.0,
                                           kickoff="20:45"))
-        conf, odds = 77.2, v["odds"]
-        v.update(confidence=conf, c_hat=conf, raw_prob=73.8,
+        conf, odds = 70.0, v["odds"]
+        v.update(confidence=conf, c_hat=conf, raw_prob=conf,
                  value_edge=round(conf - 100.0 / odds, 2),
                  ev_value=round(conf * odds - 100.0, 2),
-                 implied_prob=66.7, odds_age_hours=1.0,
+                 implied_prob=conf - 8.0, odds_age_hours=1.0,
                  lb_chance=round((v["lb_ev"] + 1.0) / odds, 4),
                  lb_basis="push_included", p_push=0.0,
                  data_tier="Standard", market_family="totals",
@@ -364,6 +367,32 @@ class SyntheticLegReconciliationCase(unittest.TestCase):
         self.assertIn(
             "synthetic_leg_audit_mismatch",
             release_gates.synthetic_leg_reconciliation(mismatched))
+
+    def test_different_identity_card_passes_only_with_audit(self):
+        # Test-change-reason: the regression the probability-match
+        # fixture hid. The card selected a different market, so
+        # card reconciliation can never judge this synthetic leg.
+        # It passes on its own exact-leg audit and coherent
+        # numbers, and withholds without that audit.
+        v, leg = self._tier1_leg()
+        card = json.loads(json.dumps(v))
+        card.update(market="Handicap", specifier="hcp=1.0",
+                    outcome="Away (+1.0)")
+        card["goal_verifier"]["evidence_audit"].update(
+            audited_market="Handicap", audited_specifier="hcp=1.0",
+            audited_outcome="Away (+1.0)")
+        proj = dict(br._leg_object(leg), lb_ev=0.05)
+        board = {"cards": [card],
+                 "slips": [{"category": "steady_5",
+                            "legs": [proj]}],
+                 "booking_time": "2027-12-02T10:00:00+00:00"}
+        gate = release_gates.release_gate(board)
+        self.assertTrue(gate["passed"], gate["checks"])
+        board["slips"][0]["legs"] = [dict(proj, goal_verifier=None)]
+        gate = release_gates.release_gate(board)
+        self.assertTrue(gate["withheld"], gate["checks"])
+        self.assertFalse(
+            gate["checks"]["reconciliation"]["passed"])
 
 
 class PlaceRegenCodesCase(unittest.TestCase):

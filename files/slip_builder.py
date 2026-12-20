@@ -2987,6 +2987,7 @@ def _family_synthetic_leg(v, fam, line):
                    "selection_desc": line["outcome"]},
         "sourced_from": "family_best_line:%s" % fam,
         "evaluated_not_selected": True,
+        "confidence_basis": "recorded_best_line",
     }
     for _k in ("p_push", "p_win", "p_draw", "raw_prob_unshrunk"):  # F-351: carry unshrunk claim so leg normalise is idempotent (no double halves shrink, R19)
         if line.get(_k) is not None:
@@ -3634,6 +3635,7 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
                    "market_id": line["market_id"]},
         "sourced_from": "totals_best_line",
         "evaluated_not_selected": True,
+        "confidence_basis": "recorded_best_line",
         "h2h_check": "unavailable",
         "story_agree_on_line": True,
     }
@@ -5536,13 +5538,16 @@ def family_haircut_pts(v):
 
 
 def _claimed_edge_pts(v):
-    """Claimed raw edge for haircut/quarantine judging.
+    """Raw edge for haircut/quarantine judging, in points.
 
-    The stamp wins over raw_edge: on a Tier 1 synthetic leg
-    raw_edge is the c_hat value edge, while the claim that was
-    made is p_model minus p_market."""
-    claimed = _num(v.get("claimed_raw_edge_pts"))
-    return claimed if claimed is not None else _num(v.get("raw_edge"))
+    The larger of raw_edge and claimed_raw_edge_pts: on a
+    Tier 1 synthetic leg raw_edge is the c_hat value edge,
+    while the claim that was made is p_model minus p_market,
+    and neither number may hide the other past the line."""
+    values = [x for x in (_num(v.get("raw_edge")),
+                          _num(v.get("claimed_raw_edge_pts")))
+              if x is not None]
+    return max(values) if values else None
 
 
 def haircut_copy(v):

@@ -53,7 +53,15 @@ validator R27 via board_gate.selection_violations):
    printed as "calibrated_ev" with p_win_dc / p_push fields shown.
    DC has no push (p_push=0, P(win)=raw DC outcome probability);
    DNB push = P(draw) when recorded.
-6. Story-directed: when a story pick is recorded, the shipped market
+6. Claimed edge: quarantine and the ranking haircut judge the
+   claim that was made, not only the number that got printed.
+   A Tier 1 synthetic leg prints confidence, value_edge and
+   raw_edge on the c_hat basis, so it stamps
+   claimed_raw_edge_pts = p_model - p_market before its labels
+   are judged, and the haircut judges the larger of raw_edge
+   and claimed_raw_edge_pts. Printing on the c_hat basis never
+   launders a model claim past the 10 point line.
+7. Story-directed: when a story pick is recorded, the shipped market
    must be story-aligned (same market, family, or side) or carry a
    written override reason; fall-through candidates likewise.
    Odds-implied-only basis (lambda_source odds-implied) never ships.

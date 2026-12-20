@@ -336,23 +336,17 @@ def _audit_stale(v):
     return False
 
 
-_SYNTHETIC_SOURCES = ("tier1_calibrated_pool", "totals_best_line")
-
-
 def _is_synthetic_leg(leg):
-    """True for a Tier 1/family synthetic leg, never a card pick.
+    """True for a Tier 1 calibrated-pool synthetic leg.
 
-    Such a leg books a line the verdict did not select, so it
-    reconciles internally against its own exact-leg audit.
-    Reconciling it against the fixture card judges the wrong
-    market, probability and audit."""
-    if not isinstance(leg, dict):
-        return False
-    if leg.get("evaluated_not_selected") is True:
-        return True
-    sourced = str(leg.get("sourced_from") or "")
-    return sourced in _SYNTHETIC_SOURCES or \
-        sourced.startswith("family_best_line")
+    Such a leg books Over 1.5 at the live price on a fixture
+    whose verdict selected something else, so it reconciles
+    internally against its own exact-leg audit. Reconciling
+    it against the fixture card judges the wrong market,
+    probability and audit. Every other leg, family best-line
+    legs included, keeps the normal card reconciliation."""
+    return isinstance(leg, dict) and \
+        leg.get("sourced_from") == "tier1_calibrated_pool"
 
 
 def synthetic_leg_reconciliation(leg):
@@ -384,6 +378,25 @@ def synthetic_leg_reconciliation(leg):
         out.append("synthetic_leg_odds_age_missing")
     if not str(leg.get("confidence_basis") or "").strip():
         out.append("synthetic_leg_confidence_basis_missing")
+    if not _is_synthetic_leg(leg):
+        return out
+    # Internal probability truth for a Tier 1 leg: the printed
+    # confidence is c_hat, and value_edge agrees with that
+    # confidence and the booked odds. A leg whose numbers
+    # disagree with each other withholds, whatever the
+    # fixture card says.
+    odds = _num(leg.get("odds"))
+    if odds is None or odds <= 1.0:
+        out.append("synthetic_leg_odds_missing")
+    conf = _num(leg.get("confidence"))
+    c_hat = _num(leg.get("c_hat"))
+    if conf is None or c_hat is None or abs(conf - c_hat) > 0.11:
+        out.append("synthetic_leg_confidence_mismatch")
+    value_edge = _num(leg.get("value_edge"))
+    if value_edge is None or conf is None or not odds or \
+            odds <= 1.0 or abs(
+                value_edge - (conf - 100.0 / odds)) > 0.11:
+        out.append("synthetic_leg_value_edge_incoherent")
     return out
 
 
