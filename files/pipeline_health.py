@@ -15,6 +15,8 @@ The coordinator records each stage as it finishes:
         --stage acquire --status ok
     python3 pipeline_health.py record-outcome --runs-root <daily-runs> \
         --date 2026-12-12 --success        # or --failure
+    python3 pipeline_health.py preflight-story --run-dir <run folder> \
+        --events-story events_story.json   # exit 2 over 400 MB
 
 A separate health tick (cron, e.g. 06:05 WAT and hourly) evaluates:
 
@@ -40,6 +42,8 @@ anything, and never touches verdicts, slips, codes or the ledger.
 
 Exit codes for `check`: 0 = healthy (or fail-open warning), 2 = alert.
 `record-stage` / `record-outcome` always exit 0 (fail-open).
+`preflight-story` exits 2 by name when the slim story file is missing
+or over the 400 MB gate; it never falls back to the full events file.
 """
 
 import argparse
@@ -69,27 +73,12 @@ CANONICAL_LEDGER_PATH = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/hidden_files/"
     "delivery_ledger.json")
 DEFAULT_LEDGER_PATH = CANONICAL_LEDGER_PATH
-# Story-stage preflight (20 Dec 2026): the stage was killed by the
-# kernel (rc 137) loading the full events.json. It now loads the slim
-# projection. If that file still passes this size, fail by name
-# before the stage starts. Sharding waits until this gate trips.
+# 20 Dec 2026: the story stage OOM-killed (rc 137) loading the full
+# events.json. The story selector reads events_story.json written by
+# slim_events.py; this gate names an oversized slim file before the
+# kernel kills the process with no message.
+EVENTS_STORY_FILENAME = "events_story.json"
 EVENTS_STORY_MAX_BYTES = 400_000_000
-
-
-def check_events_story_size(path, max_bytes=EVENTS_STORY_MAX_BYTES):
-    """Named preflight for events_story.json. Returns a dict with ok,
-    and on failure a name: events_story_missing or
-    events_story_too_large. Size at the limit passes."""
-    try:
-        size = os.path.getsize(path)
-    except OSError:
-        return {"ok": False, "name": "events_story_missing",
-                "path": path, "size": None, "limit": max_bytes}
-    if size > max_bytes:
-        return {"ok": False, "name": "events_story_too_large",
-                "path": path, "size": size, "limit": max_bytes}
-    return {"ok": True, "name": None, "path": path, "size": size,
-            "limit": max_bytes}
 
 
 def _now_wat(now=None):
@@ -462,6 +451,70 @@ def record_health_event(run_dir, name, status, detail="",
         return False
 
 
+def record_problem(run_dir, code, detail="", now=None):
+    """Append a named run-level problem (e.g. xg_enrichment_failed) to
+    <run-dir>/stage_results.json under "problems". Never raises and never
+    alters recorded stage outcomes (fail-open: recording must not block
+    the board). Returns True on write, False on any problem."""
+    try:
+        if not os.path.isdir(run_dir):
+            return False
+        doc = load_stage_results(run_dir)
+        doc.setdefault("date", os.path.basename(os.path.normpath(run_dir)))
+        doc.setdefault("problems", []).append({
+            "code": code,
+            "detail": detail or "",
+            "recorded_at_wat": _now_wat(now).isoformat(timespec="seconds"),
+        })
+        _atomic_write_json(os.path.join(run_dir, STAGE_RESULTS_FILENAME), doc)
+        return True
+    except Exception as exc:  # noqa: BLE001 - fail-open is the contract
+        print(f"pipeline_health: problem record failed ({exc!r}); "
+              f"continuing", file=sys.stderr)
+        return False
+
+
+def preflight_story_events(run_dir=".", filename=EVENTS_STORY_FILENAME,
+                           max_bytes=EVENTS_STORY_MAX_BYTES):
+    """Preflight gate for the story stage's slim events file.
+
+    Returns a pure-read dict: {"ok": bool, "path", "size_bytes",
+    "limit_bytes", "code", "message"}. A missing file fails named
+    events_story_missing (run slim_events.py first); a file above the
+    400 MB gate fails named events_story_too_large before the kernel
+    OOM-kills the stage with rc 137 and no message. Never raises."""
+    path = (filename if os.path.isabs(filename)
+            else os.path.join(run_dir, filename))
+    result = {"ok": True, "path": path, "size_bytes": None,
+              "limit_bytes": max_bytes, "code": None, "message": ""}
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        result.update(ok=False, code="events_story_missing",
+                      message=("events_story_missing: %s not found; run "
+                               "slim_events.py <run>/events.json %s first"
+                               % (path, path)))
+        return result
+    result["size_bytes"] = size
+    if max_bytes is not None and size > max_bytes:
+        result.update(
+            ok=False, code="events_story_too_large",
+            message=("events_story_too_large: %s is %.1f MB (gate %.1f MB); "
+                     "split into shards before the story stage"
+                     % (path, size / 1e6, max_bytes / 1e6)))
+    return result
+
+
+def check_events_story_size(path, max_bytes=EVENTS_STORY_MAX_BYTES):
+    """Compatibility wrapper for callers that pass a direct file path."""
+    result = preflight_story_events(
+        os.path.dirname(os.path.abspath(path)),
+        os.path.basename(path), max_bytes=max_bytes)
+    return {"ok": result["ok"], "name": result["code"],
+            "path": result["path"], "size": result["size_bytes"],
+            "limit": result["limit_bytes"], "message": result["message"]}
+
+
 def _ledger_module():
     import importlib.util
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -787,8 +840,12 @@ def main(argv=None):
 
     p = sub.add_parser("preflight-story",
                        help="fail by name if events_story.json is "
-                            "missing or over the size limit")
-    p.add_argument("--path", default="events_story.json")
+                            "missing or over the 400 MB OOM gate")
+    p.add_argument("--run-dir", default=".")
+    p.add_argument("--events-story", default=EVENTS_STORY_FILENAME)
+    p.add_argument("--path", default=None,
+                   help="direct slim-file path (overrides --run-dir and "
+                        "--events-story)")
     p.add_argument("--max-bytes", type=int,
                    default=EVENTS_STORY_MAX_BYTES)
 
@@ -808,15 +865,22 @@ def main(argv=None):
 
     args = ap.parse_args(argv)
     if args.cmd == "preflight-story":
-        result = check_events_story_size(args.path,
-                                         max_bytes=args.max_bytes)
+        if args.path:
+            result = preflight_story_events(
+                os.path.dirname(os.path.abspath(args.path)),
+                os.path.basename(args.path), max_bytes=args.max_bytes)
+        else:
+            result = preflight_story_events(
+                args.run_dir, args.events_story,
+                max_bytes=args.max_bytes)
         if not result["ok"]:
-            print(f"pipeline_health: {result['name']} "
-                  f"path={result['path']} size={result['size']} "
-                  f"limit={result['limit']}")
+            print(json.dumps(result, sort_keys=True))
+            print(f"pipeline_health: {result['message']}",
+                  file=sys.stderr)
             return 2
-        print(f"pipeline_health: events_story ok "
-              f"size={result['size']} limit={result['limit']}")
+        print(f"pipeline_health: story preflight ok "
+              f"path={result['path']} size={result['size_bytes']} "
+              f"limit={result['limit_bytes']}")
         return 0
     if args.cmd == "record-stage":
         ok = record_stage(args.run_dir, args.stage, args.status,

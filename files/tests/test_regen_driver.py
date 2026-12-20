@@ -279,6 +279,7 @@ class TestRegenDriverWiring(unittest.TestCase):
         # selector entry.
         self.assertIn("one_engine.py", " ".join(story_cmd))
         self.assertIn("events_story.json", story_cmd)
+        self.assertNotIn("events.json", story_cmd)
         self.assertNotIn("story_selector.py", " ".join(story_cmd))
         consensus_cmd = [cmd for name, cmd in calls
                          if name == "consensus"][0]
