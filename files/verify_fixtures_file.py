@@ -292,16 +292,20 @@ def main():
     expected_order = [f["eventId"] for f in
                       sorted(fixtures, key=lambda f: (f.get("ko") or "", f.get("eventId") or ""))]
 
-    # Inventory totals streamed from events.json above.
-    counts = sorted(_counts)
-    smallest = counts[0]
-    median = counts[len(counts) // 2]
-    largest = counts[-1]
-
     blocks = section_blocks(html_text)
     block_map = {}
     for eid, blk in blocks:
         block_map.setdefault(eid, []).append(blk)
+
+    # Spot-check picks come from the rendered sections only.
+    # events.json is the wider acquisition list: an event excluded
+    # from the verdicts has no section, so picking the smallest,
+    # median or largest from every event can name a fixture the
+    # HTML never rendered and crash the spot lookup (20 Dec 2026).
+    counts = sorted(c for c in _counts if c[1] in block_map)
+    smallest = counts[0] if counts else None
+    median = counts[len(counts) // 2] if counts else None
+    largest = counts[-1] if counts else None
 
     # ---------------- Check 1: fixture presence ----------------
     html_order = [eid for eid, _ in blocks]
@@ -382,11 +386,21 @@ def main():
         if sum_n != exp_m or row_m != exp_m or row_o != exp_o:
             mismatches.append((eid, "summary=%s rows=%d outcomes=%d expected %d/%d"
                                % (sum_n, row_m, row_o, exp_m, exp_o)))
-    c3 = not mismatches
     ev = {}
-    for label, (exp_m, eid) in (("smallest", smallest), ("median", median), ("largest", largest)):
+    for label, pick in (("smallest", smallest), ("median", median),
+                        ("largest", largest)):
+        eid = pick[1] if pick else None
+        if eid is None or eid not in spot:
+            # Never crash on a missing spot-check fixture: record a
+            # named mismatch so check 3 fails with a reason.
+            mismatches.append(
+                (eid or "spot-check",
+                 "%s spot-check fixture not rendered" % label))
+            ev[label] = (eid or "none", "not rendered", 0, 0, 0, 0)
+            continue
         ev[label] = (eid, ev_map[eid]["home"] + " v " + ev_map[eid]["away"],
                      spot[eid][0], spot[eid][1], spot[eid][2], spot[eid][3])
+    c3 = not mismatches
     record(3, "Markets completeness", c3, [
         "events.json inventory totals: %d markets / %d outcomes" % (inv_markets, inv_outcomes),
         "rendered totals (row count / ' @ ' count): %d markets / %d outcomes"
@@ -419,7 +433,8 @@ def main():
         empty_td_stats += len(re.findall(r"<td>\s*</td>", a))
         # Spot-check one rendered enrichment value per spot-check fixture:
         # corners "for X / against Y" line from non_goal_rates.
-        if eid in (smallest[1], median[1], largest[1]) and eid in enrichment:
+        if eid in {p[1] for p in (smallest, median, largest) if p} \
+                and eid in enrichment:
             ngr = (enrichment[eid].get("non_goal_rates") or {}).get("home") or {}
             corners = (ngr.get("corners") or {})
             fa, aa = corners.get("for_avg"), corners.get("against_avg")
@@ -473,7 +488,7 @@ def main():
             priced_rows += 1
             if "MSport 1X2:" not in b:
                 bad_msport.append((eid, "priced but no 'MSport 1X2:' row"))
-            if eid == largest[1]:  # Chelsea v Crystal Palace trio check
+            if largest and eid == largest[1]:  # trio spot-check
                 trio_spot = ("MSport 1X2: Home @ %s · Draw @ %s · Away @ %s"
                              % (trio["Home"], trio["Draw"], trio["Away"]))
                 if trio_spot not in html_mod.unescape(b):
@@ -499,7 +514,7 @@ def main():
         % (noprice_rows, len(msport) - exp_priced),
         "MSport 'no comparison entry' rows: %d" % noentry_rows,
         "MSport trio spot-check (Chelsea v Crystal Palace, %s): %s"
-        % (largest[1], trio_spot),
+        % (largest[1] if largest else "none", trio_spot),
         "MSport row problems: %s" % (bad_msport[:5] or "none"),
     ])
 

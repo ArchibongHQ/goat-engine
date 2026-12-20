@@ -131,5 +131,115 @@ class TestCheck8EndToEnd(unittest.TestCase):
             self.assertIn("FAIL", _check8_line(html, tmp))
 
 
+def _spotcheck_run_dir(tmp, rendered_rows, verdict_ids):
+    """Run dir where the smallest event has no verdict and no section.
+
+    events.json holds three events: an excluded one with 1 market and
+    two verdict fixtures with 2 and 3 markets. rendered_rows maps a
+    rendered eventId to how many market rows its HTML block carries,
+    so a test can render fewer rows than the event really has.
+    """
+    market_counts = {"sr:match:9001": 1, "sr:match:9002": 2,
+                     "sr:match:9003": 3}
+    for name, data in {
+        "fixtures.json": [
+            {"eventId": eid, "ko": "2026-12-20T0%d:00:00Z" % i}
+            for i, eid in enumerate(sorted(market_counts), 1)],
+        "events.json": [
+            {"eventId": eid, "home": "Home " + eid[-1],
+             "away": "Away " + eid[-1],
+             "odds": {"markets": [
+                 {"name": "Market %d" % j,
+                  "outcomes": [{"name": "Home", "odds": 2.0}]}
+                 for j in range(n)]}}
+            for eid, n in sorted(market_counts.items())],
+        "enrichment_v2.json": {},
+        "verdicts.json": {"verdicts": [
+            {"eventId": eid, "verdict": "SELECTION", "market": "1X2"}
+            for eid in verdict_ids]},
+        "msport_comparison.json": {},
+        "football_data.json": {},
+        "codes.json": {"codes": {}},
+    }.items():
+        with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    blocks = []
+    for eid in sorted(rendered_rows):
+        rows = "".join(
+            "<tr><td>Market %d</td>"
+            "<td class='num'>Home @ 2.00</td></tr>" % j
+            for j in range(rendered_rows[eid]))
+        blocks.append(
+            "<section class='card' id='%s'>"
+            "<span class='badge pick'>Selection</span>"
+            "<details><summary>Fixture data</summary>"
+            "<details><summary>(a) Enriched stats</summary>"
+            "<table><tr><td>Form</td><td>Not publicly available</td>"
+            "</tr></table></details>"
+            "<details><summary>(b) Odds comparison</summary>"
+            "no comparison entry</details>"
+            "<details><summary>(c) xG</summary>"
+            "Not publicly available</details>"
+            "<details><summary>(d) All markets &amp; odds "
+            "(%d markets)</summary><table>%s</table></details>"
+            "</details></section>"
+            % (eid, market_counts[eid], rows))
+    html_path = os.path.join(tmp, "all_fixtures.html")
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write("<html><body>" + "".join(blocks) + "</body></html>")
+    return html_path
+
+
+def _run_verifier(html_path, run_dir):
+    return subprocess.run(
+        [sys.executable,
+         os.path.join(STAGING, "verify_fixtures_file.py"),
+         "--run-dir", run_dir, "--html", html_path],
+        capture_output=True, text=True)
+
+
+class TestSpotCheckExcludedEvent(unittest.TestCase):
+    """20 Dec 2026: the smallest event in events.json was a real
+    fixture excluded from the verdicts, so it had no HTML section.
+    Spot-check selection read it from all events and crashed with
+    KeyError instead of recording a check result."""
+
+    def test_excluded_smallest_event_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html = _spotcheck_run_dir(
+                tmp, {"sr:match:9002": 2, "sr:match:9003": 3},
+                ["sr:match:9002", "sr:match:9003"])
+            proc = _run_verifier(html, tmp)
+            self.assertNotIn("KeyError", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertIn("SUMMARY:", proc.stdout)
+            self.assertIn("CHECK 3 [Markets completeness]: PASS",
+                          proc.stdout)
+            self.assertIn("spot-check smallest: sr:match:9002",
+                          proc.stdout)
+
+    def test_rendered_fixture_missing_markets_still_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html = _spotcheck_run_dir(
+                tmp, {"sr:match:9002": 1, "sr:match:9003": 3},
+                ["sr:match:9002", "sr:match:9003"])
+            proc = _run_verifier(html, tmp)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertIn("CHECK 3 [Markets completeness]: FAIL",
+                          proc.stdout)
+
+    def test_verdict_fixture_without_section_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html = _spotcheck_run_dir(
+                tmp, {"sr:match:9003": 3},
+                ["sr:match:9002", "sr:match:9003"])
+            proc = _run_verifier(html, tmp)
+            self.assertNotIn("KeyError", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertIn("SUMMARY:", proc.stdout)
+            self.assertIn("CHECK 1 [Fixture presence]: FAIL",
+                          proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
