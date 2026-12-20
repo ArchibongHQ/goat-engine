@@ -368,6 +368,11 @@ def run_live(bundle, checker=None, routes=None):
                              if f["record"].get("taxonomy") not in (
                                  "agreement", "both_no_bet")),
         "producer_faults": sum(1 for f in fixtures if not f["final_pick"]),
+        "reject_both": 0,
+        "chosen_goat": sum(1 for f in fixtures
+                           if f["record"].get("chosen_engine") == "goat"),
+        "chosen_oracle": sum(1 for f in fixtures
+                             if f["record"].get("chosen_engine") == "oracle"),
         "factcheck_needed": board["factcheck_needed"],
         "factcheck_failed": board["factcheck_failed"],
         "factcheck_cost": board["factcheck_cost"],

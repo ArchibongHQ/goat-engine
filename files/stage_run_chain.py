@@ -74,11 +74,12 @@ STAGE_FILES = (
     # Issue #489: acquire.py runs this beside itself to emit the
     # football-data proof; unstaged, every run skipped the proof.
     "verify_football_data_uses.py",
-    # Arbiter live seam: staged so a run folder chooses GOAT or
-    # Oracle final picks before slips, report and booking.
+    # Arbiter live seam: staged so a run folder builds GOAT and
+    # Oracle cards from one bucket and Arbiter picks one of them
+    # before slips, report and booking. Never reject both.
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "karpathy_audit.py", "arbiter_live.py",
-    "arbiter_producer.py",
+    "arbiter_producer.py", "arbiter_producers.py",
     "arbiter_config.json",
     # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
     # cached, retry aware weather. Unstaged, weather would read
