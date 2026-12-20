@@ -334,7 +334,12 @@ class AdvisoryTests(unittest.TestCase):
                           "confidence": 70.0, "raw_prob": 81.2,
                           "implied_prob": 51.3})
         line = br.render_llm_check_line(vs[0])
-        self.assertIn("modify to Double Chance Home or Draw", line)
+        # Test-change-reason: board renders plain selections, never
+        # AGREE/MODIFY/REJECT labels (standing rule); the internal
+        # recommendation stays "modify", the rendered line says
+        # "change to". Pin both halves so the label cannot return.
+        self.assertIn("change to Double Chance Home or Draw", line)
+        self.assertNotIn("modify", line.lower())
         self.assertIn("taken", line)
 
     def test_modify_unverifiable_facts_is_declined(self):
@@ -548,7 +553,10 @@ class RenderTests(unittest.TestCase):
             "recommended_outcome": "Home or Draw",
             "taken": True, "action": "modified"}
         line = br.render_llm_check_line(v)
-        self.assertIn("modify to Double Chance Home or Draw", line)
+        # Test-change-reason: as above, plain "change to" on the
+        # board, no MODIFY label.
+        self.assertIn("change to Double Chance Home or Draw", line)
+        self.assertNotIn("modify", line.lower())
         self.assertIn("taken", line)
 
 
