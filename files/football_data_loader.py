@@ -103,6 +103,29 @@ STALENESS_DAYS = 3  # a division file is fresh if <= 3 days old
 DIVISION_COUNT = 21  # E0 E1 E2 E3 SC0 SC1 SC2 SC3 D1 D2 SP1 SP2 I1 I2 F1 F2 N1 B1 P1 T1 G1
 
 
+def resolve_events_path(run_dir, events_path=None):
+    """Slim fixtures.json wins over enriched events.json.
+
+    The refresh reads only eventId, home, away, league and
+    category_name. Whole-loading the enriched events file (775 MB
+    on 19 Dec 2026) got the refresh killed (exit -9) and the
+    HxG/AxG join joined 0 fixtures. An explicit path still wins
+    unless it is the huge enriched file and a slim sibling exists.
+    """
+    slim = os.path.join(run_dir, "fixtures.json")
+    if events_path:
+        try:
+            huge = os.path.getsize(events_path) > 50 * 1024 * 1024
+        except OSError:
+            huge = False
+        if huge and os.path.exists(slim):
+            return slim
+        return events_path
+    if os.path.exists(slim):
+        return slim
+    return os.path.join(run_dir, "events.json")
+
+
 def _load_json_quiet(path):
     try:
         with open(path) as f:
@@ -274,6 +297,10 @@ def build_packet_block(raw_block, derived=None, parsed=None, run_date=None):
 
     # --- Use 4: xG where lacking ---
     raw_xg = raw_block.get("xg") or {}
+    _xg_vals = [raw_xg.get(k) for k in (
+        "home_season_xg_for", "away_season_xg_for")]
+    _xg_both = all(v is not None for v in _xg_vals)
+    _xg_any = any(v is not None for v in _xg_vals)
     base["xg"] = {
         "home_season_xg_for": raw_xg.get("home_season_xg_for"),
         "home_season_xg_against": raw_xg.get("home_season_xg_against"),
@@ -288,8 +315,13 @@ def build_packet_block(raw_block, derived=None, parsed=None, run_date=None):
         # weight 1.0 — so a consumer can weigh them without guessing
         # where they came from. The weight itself is derived from the
         # kind by xg_provenance, never stored (it depends on the mode).
-        "xg_src": "football-data",
-        "xg_kind": "real",
+        # Truthful stamp: real only when both sides carry a value.
+        # A covered division with no HxG/AxG columns (SC1/SC2/SC3/EC)
+        # is kind none, share 0, never real-labelled empty xG.
+        "xg_src": ("football-data" if _xg_both else "none"),
+        "xg_kind": ("real" if _xg_both else "none"),
+        "xg_share": (1.0 if _xg_both else
+                     0.5 if _xg_any else 0.0),
         "note": raw_xg.get("note") or
                 "football-data xG fills the gap where FotMob has none",
     }
@@ -363,7 +395,7 @@ def run_refresh(run_date, run_dir, fd_dir=None, timeout=REFRESH_TIMEOUT_SECONDS,
     """
     fd_dir = fd_dir or os.path.join(run_dir, "football_data")
     refresh_py = resolve_refresh_py(fd_dir, refresh_py=refresh_py)
-    events_path = events_path or os.path.join(run_dir, "events.json")
+    events_path = resolve_events_path(run_dir, events_path)
     if not os.path.exists(refresh_py):
         return _not_available(
             f"refresh script not found ({refresh_py}) — football-data "
@@ -483,6 +515,19 @@ def attach_to_events(run_dir, result):
     stands.
     """
     events_path = os.path.join(run_dir, "events.json")
+    try:
+        if os.path.getsize(events_path) > 50 * 1024 * 1024:
+            # Whole-loading the enriched file risks the same kill
+            # that zeroed the join. Blocks stand in
+            # football_data.json, which the selector reads; the
+            # in-event copy is skipped and said out loud.
+            print("football_data_loader: attach_to_events: %s is "
+                  "too large to whole-load; blocks stand in "
+                  "football_data.json, in-event attach skipped"
+                  % events_path, file=sys.stderr)
+            return (0, 0)
+    except OSError:
+        pass
     events = _load_json_quiet(events_path)
     if not isinstance(events, list):
         # Build review H1/L8 (1 Dec 2026): the old silent (0, 0) hid a

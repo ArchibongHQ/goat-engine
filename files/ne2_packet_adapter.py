@@ -13,8 +13,8 @@ Sources (all in ~/workspace/daily-runs/2026-12-02/):
   * events.json -- the event itself (odds inventory, stats, external).
   * football_data.json["blocks"][eventId] -- per-fixture football-data
     row: teams.{home,away}.season_rates (venue-split season rates,
-    matches_home / matches_away) + base_rates + xg (NOT consumed by
-    build_features -- see the gap note in README.md).
+    matches_home / matches_away) + base_rates + xg (consumed by build_features as the capped-weight
+    football-data fallback when FotMob xG is absent).
   * enrichment_v2.json[eventId] -- non_goal_rates (last-5
     match_statistics aggregates + per-match sequences) and
     goal_timing_halves (10-match half goal averages), plus the nested
@@ -132,6 +132,12 @@ def fd_row_for(block, enr_entry=None, as_of=None):
         blk["matches_last_14d"] = None  # not in the archive; no guess
         out[side] = blk
     if out:
+        # Carry the HxG/AxG block: build_features consumes it as the
+        # football-data xG fallback. Dropping it here kept verdict
+        # xg_kind at none even on covered fixtures.
+        if isinstance(block.get("xg"), dict):
+            out["xg"] = block["xg"]
+        out["covered"] = True
         out["as_of"] = as_of or _now_iso()
     return out
 
