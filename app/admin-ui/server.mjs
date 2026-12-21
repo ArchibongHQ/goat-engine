@@ -34,6 +34,11 @@ import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { loadRecordsFile, saveRecordsFile } from './records-store.mjs';
+import {
+  buildOperations, demoOperations, defaultRestrictions,
+  effectiveRestrictions, applyRestrictionToggle, openPersonalRecord,
+  requestExport, injectedFailureProof, PURPOSES,
+} from './god-mode.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -227,6 +232,13 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/entitlements', minRole: 'viewer' },
   { method: 'GET', path: '/api/payments', minRole: 'viewer' },
   { method: 'GET', path: '/api/board-runs', minRole: 'viewer' },
+  { method: 'GET', path: '/api/operations', minRole: 'viewer' },
+  { method: 'GET', path: '/api/operations/demo', minRole: 'viewer' },
+  { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer' },
+  { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/operations/personal-record', minRole: 'operator' },
+  { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true },
+  { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator' },
   { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
   { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
   { method: 'GET', path: '/api/support', minRole: 'viewer' },
@@ -846,6 +858,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       ? 'Session ended at its eight hour limit'
       : 'Session ended after thirty idle minutes',
   );
+  let godModeRestrictions = defaultRestrictions();
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // A written reason is text a person typed: no coercion of objects,
@@ -1622,6 +1635,86 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ok: true, status: history.status, note: history.note,
           runs: allBoardRuns(), incidents: allBoardIncidents(),
         });
+      }
+
+      if (path === '/api/operations' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        audit(session, 'operations.view', 'operations-console',
+          'Viewed operations console', { identityHiddenByDefault: true });
+        return json(res, 200, { ok: true,
+          ...buildOperations({ dailyRunsDir: defaultDailyRunsDir(env),
+            now: now().getTime() }),
+          restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()),
+          purposes: PURPOSES });
+      }
+      if (path === '/api/operations/demo' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        audit(session, 'operations.demo_view', 'operations-console',
+          'Viewed demonstration operations console', {});
+        return json(res, 200, { ok: true, ...demoOperations(),
+          restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
+      }
+      if (path === '/api/operations/restrictions' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        audit(session, 'operations.restrictions_view', 'restrictions',
+          'Viewed granular restriction toggles', {});
+        return json(res, 200, { ok: true,
+          restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
+      }
+      if (path === '/api/operations/injected-failure-proof' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const proof = injectedFailureProof();
+        audit(session, 'operations.injected_failure_proof', 'operations-console',
+          'Ran injected failure proof', { named: proof.named });
+        return json(res, 200, { ok: proof.ok, ...proof });
+      }
+      if (path === '/api/operations/personal-record' && req.method === 'POST') {
+        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const result = openPersonalRecord({ purpose: body.purpose,
+          caseReference: body.caseReference, restrictions: godModeRestrictions,
+          now: now().getTime() });
+        audit(session, result.ok ? 'operations.personal_record_opened'
+          : 'operations.personal_record_refused', String(body.recordReference || 'masked'),
+          body.reason || 'Personal record opening request',
+          { purpose: body.purpose || null, caseReference: body.caseReference || null,
+            result: result.ok ? 'allowed_masked' : result.error });
+        if (!result.ok) return fail(res, 403, result.error);
+        return json(res, 200, { ok: true, ...result,
+          record: { reference: String(body.recordReference || 'masked'),
+            identity: result.identityVisible ? 'visible_by_toggle' : 'hidden',
+            fields: 'masked_summary_only' } });
+      }
+      if (path === '/api/operations/export' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'admin', stepUp: true,
+          reason: body.reason, mutation: true }); if (!session) return;
+        const result = requestExport({ purpose: body.purpose,
+          caseReference: body.caseReference, secondApprover: body.secondApprover,
+          actor: session.account.id, restrictions: godModeRestrictions,
+          now: now().getTime() });
+        audit(session, result.ok ? 'operations.export_approved'
+          : 'operations.export_refused', 'export', body.reason,
+          { purpose: body.purpose || null, result: result.ok ? 'approved' : result.error });
+        if (!result.ok) return fail(res, 403, result.error);
+        return json(res, 200, { ok: true, ...result });
+      }
+      const restrictionMatch = path.match(/^\/api\/operations\/restrictions\/([a-z_]+)$/);
+      if (restrictionMatch && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'admin', stepUp: true,
+          reason: body.reason, mutation: true }); if (!session) return;
+        const result = applyRestrictionToggle(godModeRestrictions, {
+          name: restrictionMatch[1], enabled: body.enabled,
+          actor: session.account.id, reason: body.reason,
+          expiresAt: body.expiresAt, now: now().getTime() });
+        audit(session, result.ok ? 'operations.restriction_changed'
+          : 'operations.restriction_refused', restrictionMatch[1], body.reason,
+          { enabled: Boolean(body.enabled), result: result.ok ? 'changed' : result.error });
+        if (!result.ok) return fail(res, 400, result.error);
+        godModeRestrictions = result.state;
+        return json(res, 200, { ok: true,
+          restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
       }
       if (path === '/api/challenge' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GOAT AI admin (local beta)</title>
 <style>
-  :root { color-scheme: dark; --bg:#0b0f14; --panel:#121922; --line:#223041; --text:#e8eef4; --muted:#93a5b5; --accent:#f2b705; --ok:#3fb96f; --bad:#e5534b; --warn:#e8a13a; }
+  :root { color-scheme: dark; --bg:#0b0f14; --panel:#121922; --line:#223041; --text:#e8eef4; --muted:#93a5b5; --accent:#2E96FF; --ok:#3fb96f; --bad:#e5534b; --warn:#e8a13a; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
   header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
@@ -48,6 +48,17 @@
   #login form { display:grid; gap:12px; }
   .hidden { display:none !important; }
   code { color:var(--accent); }
+
+  .ops-wall { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-bottom:18px; }
+  .ops-tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; animation:ops-in .5s ease both; transition:transform .25s ease,border-color .25s ease; }
+  .ops-tile:hover,.ops-tile:focus-within { transform:translateY(-3px); border-color:var(--accent); }
+  .ops-tile b { font-size:20px; display:block; font-variant-numeric:tabular-nums; }
+  .ops-tile .state-healthy { color:var(--ok); } .ops-tile .state-missing,.ops-tile .state-unknown { color:var(--warn); }
+  .ops-pulse { animation:ops-pulse 1.6s ease-in-out infinite; }
+  @keyframes ops-in { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+  @keyframes ops-pulse { 0%,100% { outline:1px solid var(--line); } 50% { outline:2px solid var(--accent); } }
+  body.motion-paused .ops-tile, body.motion-paused .ops-pulse { animation:none !important; transition:none !important; }
+  @media (prefers-reduced-motion: reduce) { .ops-tile,.ops-pulse { animation:none !important; transition:none !important; } }
   @media (max-width:760px) { main { grid-template-columns:1fr; } nav { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); } }
   /* Phone width: rows stack as cards with their column label above each
      value, so no status or action hides behind a sideways scroll. */
@@ -110,6 +121,7 @@
 <script>
 const SCREENS = [
   ['overview', 'Overview', '/api/overview'],
+  ['operations', 'Operations console', '/api/operations'],
   ['users', 'Users and tiers', '/api/users'],
   ['entitlements', 'Entitlements', '/api/entitlements'],
   ['payments', 'Payments and reconciliation', '/api/payments'],
@@ -130,6 +142,7 @@ const SCREENS = [
 ];
 const SUBS = {
   overview: 'Counts from the joined local stores. Empty is honest: no users, wins or money are invented.',
+  operations: 'Live internal and external monitoring. Subscriber identity is hidden by default, every view is audited, and missing records read as missing rather than green.',
   users: 'Tier catalogue as decided, with real user records below when the public app store is joined. Real records are read only until write-through proof exists.',
   entitlements: 'What each account may access. Real entitlements come from the public app and billing stores and stay read only in admin.',
   payments: 'Real checkout records and reconciliation state from the joined stores. No money moves in this local UI, and real records stay read only.',
@@ -188,6 +201,33 @@ const RENDER = {
     return boardNote + '<div class="cards">' + cards + '</div>' +
       table(['Tier', 'Price (naira)', 'Days', 'Chat delay', 'Users'], d.tiers.map((t) => [esc(t.label), t.naira, t.days, t.chatDelaySeconds === null ? 'no chat' : t.chatDelaySeconds + 's', t.users])) +
       table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
+  },
+
+  operations(d) {
+    const run = (d.runs || [])[0] || { stages: [] };
+    const tiles = run.stages.map((st, i) => '<div class="ops-tile' + (st.state === 'missing' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 60) + 'ms" tabindex="0"><span>' + esc(st.name) + '</span><b class="state-' + esc(st.state) + '">' + esc(st.state) + '</b><span>' + esc(st.source) + ', freshness ' + esc(st.freshness?.state || 'unknown') + '</span></div>').join('');
+    const restrictions = Object.values(d.restrictions || {}).map((r) => '<div class="ops-tile"><span>' + esc(r.name) + '</span><b>' + (r.enabled ? 'enabled' : 'restricted') + '</b><span>Changed by ' + esc(r.changedBy) + ', expires ' + esc(r.expiresAt || 'safe default') + '</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+      + badge(d.demonstration ? 'demonstration data' : 'live records', d.demonstration ? '' : 'ok')
+      + ' Identity hidden by default. Token Pass: ' + esc(d.internal?.tokenPass?.state || 'unknown')
+      + ', remaining ' + esc(d.internal?.tokenPass?.remaining ?? 'unknown') + '.</p>'
+      + '<h3>Pipeline stages, latest run ' + esc(run.date || 'none') + '</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Granular restriction toggles</h3><div class="ops-wall">' + restrictions + '</div>'
+      + '<h3>Internal monitoring</h3>' + table(['Area', 'State'], [
+        ['Failure loop', esc(d.internal?.failureLoop?.note || 'joined')],
+        ['Model routing', esc(d.internal?.modelRouting?.note || 'joined')],
+        ['Backups', esc(d.internal?.backups?.note || 'joined')],
+        ['Queues', esc((d.internal?.queues || []).length + ' operational queues joined')],
+        ['Scheduled jobs', esc((d.internal?.scheduledJobs || []).length + ' jobs joined')],
+        ['Security events', esc((d.internal?.securityEvents || []).length + ' events joined')],
+      ])
+      + '<h3>External monitoring</h3>' + table(['Area', 'State'], [
+        ['Public surface', esc(d.external?.publicSurface?.state || 'unknown')],
+        ['Bookmaker routes', esc((d.external?.bookmakerRoutes || []).length + ' routes joined')],
+        ['Vendor health', esc((d.external?.vendorHealth || []).length + ' vendors joined')],
+        ['Delivery channels', esc((d.external?.deliveryChannels || []).length + ' channels joined')],
+        ['Payment webhooks', esc(d.external?.paymentWebhooks?.state || 'unknown')],
+      ]);
   },
   users(d) {
     return '<p class="sub">' + esc(d.note || '') + '</p>' +
@@ -484,6 +524,14 @@ $('#loginForm').addEventListener('submit', async (ev) => {
 if (token) {
   api('/api/auth/me').then((d) => { account = d.account; enterApp(); }).catch(() => { token = ''; sessionStorage.removeItem('adminToken'); });
 }
+
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.id === 'motionPause') {
+    const paused = document.body.classList.toggle('motion-paused');
+    e.target.textContent = paused ? 'Play motion' : 'Pause motion';
+    e.target.setAttribute('aria-pressed', String(paused));
+  }
+});
 </script>
 </body>
 </html>

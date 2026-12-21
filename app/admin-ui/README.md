@@ -315,3 +315,22 @@ Vendor status lists every placeholder with the env var name its key will use.
 Keys plug in through the secure vault at deploy, never in code, chat or logs.
 State moves to the real database, sessions to the real auth provider, and
 the surface stays off the public internet.
+
+## Operations and accountability console
+
+The operations screen joins one dated run record across acquisition,
+enrichment, GOAT, Oracle, Arbiter, slips, booking, delivery, and
+scoring, with internal monitoring for the failure loop, model
+routing, Token Pass allowance, queues, backups, scheduled jobs,
+security events, payments operations, and aggregate accounts, and
+external monitoring for the public surface, bookmaker routes, vendor
+health, delivery channels, and payment webhooks. Missing or stale
+records read as missing or stale, never green. Slip codes, picks,
+and subscriber identity are never shown by default. Every view and
+action writes an append-only audit entry. Granular restriction
+toggles control identity visibility, export, personal record
+opening, role scope, alert routing, and external sharing, with safe
+defaults and automatic expiry. Personal record opening needs a
+permitted purpose and a case reference. Export needs the export
+toggle, a purpose, a case reference, and a second approver.
+Demonstration mode uses invented data and is marked on screen.
