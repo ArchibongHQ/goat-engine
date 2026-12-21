@@ -162,6 +162,9 @@ STAGE_FILES = (
     # Selector extraction stage seven: story_selector.py loads the
     # extracted routing beside itself by explicit path.
     "selector_routing.py",
+    # Selector extraction stage eight: story_selector.py loads the
+    # extracted leg identity beside itself by explicit path.
+    "selector_leg_identity.py",
 )
 
 
