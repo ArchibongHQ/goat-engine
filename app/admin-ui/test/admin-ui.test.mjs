@@ -229,3 +229,27 @@ test('owner is unfettered in every view and still audited', async () => {
   assert.ok(ownerEntries.some(
     (e) => e.action === 'operations.restriction_changed'));
 });
+
+test('owner assigns and revokes admin access through the server', async () => {
+  const owner = await login('owner');
+  const assigned = await call('/api/access/assignments', {
+    method: 'POST', token: owner,
+    body: { subject: 'local-admin', permission: 'payments:view', days: 7 } });
+  assert.equal(assigned.status, 200);
+  assert.equal(assigned.body.grant.subject, 'local-admin');
+  assert.ok(assigned.body.grant.expiresAt);
+  const admin = await login('admin');
+  assert.equal((await call('/api/access/assignments', {
+    method: 'POST', token: admin,
+    body: { subject: 'local-admin', permission: 'audit:view' } })).status, 403);
+  const revoked = await call('/api/access/assignments/revoke', {
+    method: 'POST', token: owner,
+    body: { subject: 'local-admin', permission: 'payments:view' } });
+  assert.equal(revoked.status, 200);
+  assert.ok(revoked.body.grant.revokedAt);
+  const audit = await call('/api/audit', { token: owner });
+  assert.ok(audit.body.entries.some(
+    (e) => e.action === 'access.assignment_granted' && e.role === 'owner'));
+  assert.ok(audit.body.entries.some(
+    (e) => e.action === 'access.assignment_revoked' && e.role === 'owner'));
+});

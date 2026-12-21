@@ -4,8 +4,9 @@ import {
   CHANNELS, SECTIONS, ACTIVE_PUSH_CHANNELS, INACTIVE_CHANNELS,
   SEVERITY_ROUTES, defaultToolRegistry, registerChannel,
   createNotificationRouter, lockScreenPayload, checkPermission,
-  requestElevation, recertificationState, attemptedMisuseMatrix,
-  notificationAccessSummary,
+  requestElevation, assignPermission, revokePermission,
+  recertificationState, attemptedMisuseMatrix,
+  notificationAccessSummary, SECTIONS as ALL_SECTIONS, ACTIONS,
 } from '../notification-rbac.mjs';
 
 const wiredRegistry = () => {
@@ -106,9 +107,13 @@ test('permission catalogue covers every section and action', () => {
   assert.equal(checkPermission({ role: 'operator', section: 'operations',
     action: 'export' }).error, 'permission_denied');
   assert.equal(checkPermission({ role: 'admin', section: 'operations',
-    action: 'export' }).error, 'purpose_and_case_required');
+    action: 'export' }).error, 'permission_denied');
   assert.equal(checkPermission({ role: 'admin', section: 'access',
-    action: 'administer' }).error, 'step_up_required');
+    action: 'administer' }).error, 'permission_denied');
+  assert.equal(checkPermission({ role: 'owner', section: 'operations',
+    action: 'export' }).ok, true);
+  assert.equal(checkPermission({ role: 'owner', section: 'access',
+    action: 'administer' }).ok, true);
 });
 
 test('elevation needs second approver, expiry bound, separation of duties', () => {
@@ -138,7 +143,7 @@ test('monthly recertification names overdue records', () => {
 test('attempted misuse matrix covers every role, section, and action', () => {
   const matrix = attemptedMisuseMatrix();
   assert.equal(matrix.ok, true);
-  assert.equal(matrix.checked, 4 * SECTIONS.length * 4);
+  assert.equal(matrix.checked, 5 * SECTIONS.length * 4);
   assert.equal(matrix.unexpected.length, 0);
 });
 
@@ -235,4 +240,40 @@ test('escalation stays Slack only with section scoped sound', async () => {
   assert.equal(escalated.escalated.length, 1);
   assert.deepEqual(calls.map((c) => c.channel), ['slack', 'sound']);
   assert.equal(calls[1].call.recipient, 'accounts-user');
+});
+
+test('owner is unfettered in every section and action', () => {
+  for (const section of ALL_SECTIONS) {
+    for (const action of ACTIONS) {
+      const result = checkPermission({ role: 'owner', section, action });
+      assert.equal(result.ok, true, `${section}:${action}`);
+      assert.equal(result.via, 'owner_unfettered');
+    }
+  }
+});
+
+test('owner assigns and revokes admin access with expiry', () => {
+  const now = Date.parse('2026-12-21T10:00:00Z');
+  assert.equal(assignPermission({ actorRole: 'admin',
+    subject: 'local-admin', permission: 'payments:view', now }).error,
+  'owner_assignment_only');
+  const assigned = assignPermission({ actor: 'local-owner',
+    actorRole: 'owner', subject: 'local-admin',
+    permission: 'payments:administer', days: 7, now });
+  assert.equal(assigned.ok, true);
+  assert.equal(assigned.grant.expiresAt, '2026-12-28T10:00:00.000Z');
+  assert.equal(checkPermission({ role: 'admin',
+    grants: [assigned.grant], section: 'payments', action: 'administer',
+    steppedUpAt: now, now }).ok, true);
+  assert.equal(checkPermission({ role: 'admin',
+    grants: [assigned.grant], section: 'payments', action: 'administer',
+    steppedUpAt: now, now: now + 8 * 86400000 }).ok, false);
+  const revoked = revokePermission({ actor: 'local-owner',
+    actorRole: 'owner', grant: assigned.grant, now });
+  assert.equal(revoked.ok, true);
+  assert.equal(checkPermission({ role: 'admin',
+    grants: [revoked.grant], section: 'payments', action: 'administer',
+    steppedUpAt: now, now }).ok, false);
+  assert.equal(revokePermission({ actorRole: 'admin',
+    grant: assigned.grant, now }).error, 'owner_assignment_only');
 });

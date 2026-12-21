@@ -10,8 +10,14 @@
 // 23:00 to 06:00 West Africa Time for non blocking alerts only.
 // Acknowledgement deadlines are fifteen minutes for board
 // blocking alerts and two hours for degraded quality alerts.
-// Recertification is monthly, with Peter as second approver while
-// he is the only operator. Credentials live only in Secure Vault,
+// Recertification is monthly for non-owner grants. Peter
+// corrected the access rule on 21 December 2026: the Owner,
+// also called Master Admin, has unfettered access to everything,
+// every view, and every audience view, and assigns what an
+// admin sees and does. Owner access bypasses section and action
+// permission checks, purpose and case reference gates, second
+// approval gates, and audience view restrictions, while every
+// owner view and action still writes an audit trail entry. Credentials live only in Secure Vault,
 // so this module holds credential references, never values. Lock
 // screen payloads carry no subscriber identity, slip code, or
 // pick, and that rule is enforced by stripping, not by trust.
@@ -313,8 +319,18 @@ export const ROLE_PERMISSIONS = Object.freeze({
     ...perms(['operations', 'evaluations', 'notifications', 'board',
       'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
     ['operate'])]),
-  admin: Object.freeze([...PERMISSION_CATALOGUE]),
+  // Admin is assignable, never automatic. By default an admin
+  // holds operator level access plus access viewing, and the
+  // owner assigns every further section and action through a
+  // grant with automatic expiry and recertification.
+  admin: Object.freeze([...perms(SECTIONS, ['view']),
+    ...perms(['operations', 'evaluations', 'notifications', 'board',
+      'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
+    ['operate']), 'access:view']),
+  owner: Object.freeze([...PERMISSION_CATALOGUE]),
 });
+export const OWNER_ROLE = 'owner';
+export const isOwner = (role) => role === OWNER_ROLE;
 // Separation of duties. The actor who requests an export, a role
 // grant, or an elevation can never be its approver, and money
 // administration never combines with audit administration in one
@@ -328,11 +344,17 @@ export const SEPARATION_OF_DUTIES = Object.freeze([
 export function checkPermission({ role, grants = [], section, action,
   purpose = null, caseReference = null, steppedUpAt = null, now = Date.now() }) {
   const permission = `${section}:${action}`;
+  // The owner is unfettered in every section and action, with no
+  // purpose gate, no case reference gate, no second approval
+  // gate, and no step-up gate in this permission check. The
+  // caller still writes the audit trail entry.
+  if (isOwner(role)) return { ok: true, permission, via: 'owner_unfettered' };
   if (!PERMISSION_CATALOGUE.includes(permission)) {
     return { ok: false, error: 'unknown_permission', permission };
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
   const liveGrants = grants.filter((g) => g.permission === permission
+    && !g.revokedAt
     && (!g.expiresAt || Date.parse(g.expiresAt) > now));
   if (!rolePerms.includes(permission) && !liveGrants.length) {
     return { ok: false, error: 'permission_denied', permission, role };
@@ -369,6 +391,34 @@ export function requestElevation({ requester, requesterPermissions = [],
     expiresAt: new Date(now + hours * 3600000).toISOString(),
     recertifyBy: new Date(now + 30 * 86400000).toISOString() } };
 }
+// Owner assignment control. Only the owner assigns or revokes
+// what an admin, or any non-owner account, sees and does. Every
+// assignment carries automatic expiry and a recertification
+// date, so assigned access never rests forever by default.
+export function assignPermission({ actor, actorRole, subject, permission,
+  reason = null, days = 30, now = Date.now() }) {
+  if (!isOwner(actorRole)) return { ok: false, error: 'owner_assignment_only' };
+  if (!subject) return { ok: false, error: 'subject_required' };
+  if (!PERMISSION_CATALOGUE.includes(permission)) {
+    return { ok: false, error: 'unknown_permission' };
+  }
+  if (!(days > 0) || days > 365) return { ok: false, error: 'expiry_out_of_bounds' };
+  return { ok: true, grant: { permission, subject, requester: subject,
+    assignedBy: actor || 'local-owner', approver: actor || 'local-owner',
+    reason: reason || 'Owner assignment recorded for audit.',
+    grantedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + days * 86400000).toISOString(),
+    recertifyBy: new Date(now + Math.min(days, 30) * 86400000).toISOString(),
+    revokedAt: null } };
+}
+export function revokePermission({ actor, actorRole, grant,
+  now = Date.now() }) {
+  if (!isOwner(actorRole)) return { ok: false, error: 'owner_assignment_only' };
+  if (!grant) return { ok: false, error: 'grant_required' };
+  return { ok: true, grant: { ...grant,
+    revokedAt: new Date(now).toISOString(),
+    revokedBy: actor || 'local-owner' } };
+}
 // Monthly recertification. Every grant and role assignment older
 // than thirty days without recertification reads overdue, never
 // silently current. Peter is second approver while sole operator.
@@ -376,8 +426,10 @@ export function recertificationState(records = [], now = Date.now()) {
   return records.map((record) => {
     const last = Date.parse(record.recertifiedAt || record.grantedAt || '');
     const overdue = !Number.isFinite(last) || now - last > 30 * 86400000;
-    return { ...record, recertification: overdue ? 'overdue' : 'current',
-      secondApprover: 'Peter Archibong' };
+    return { ...record,
+      recertification: record.revokedAt ? 'revoked'
+        : overdue ? 'overdue' : 'current',
+      secondApprover: 'Owner' };
   });
 }
 // Attempted misuse matrix. Every section and action is checked
@@ -399,9 +451,16 @@ export function attemptedMisuseMatrix() {
     && r.action !== 'view' && r.allowed);
   const supportPayments = rows.filter((r) => r.role === 'support'
     && r.section === 'payments' && r.allowed);
-  return { ok: viewerAdminister.length === 0 && supportPayments.length === 0,
-    checked: rows.length, rows,
-    unexpected: [...viewerAdminister, ...supportPayments] };
+  // Owner allowance everywhere is the ordered rule, never an
+  // unexpected allowance. Admin administer or export without an
+  // owner assignment is unexpected, because admin is assignable.
+  const ownerDenied = rows.filter((r) => r.role === 'owner' && !r.allowed);
+  const adminUnassigned = rows.filter((r) => r.role === 'admin'
+    && (r.action === 'administer' || r.action === 'export') && r.allowed);
+  const unexpected = [...viewerAdminister, ...supportPayments,
+    ...ownerDenied, ...adminUnassigned];
+  return { ok: unexpected.length === 0,
+    checked: rows.length, rows, unexpected };
 }
 export function notificationAccessSummary(routerState = null) {
   const registry = routerState?.registry || defaultToolRegistry();
@@ -428,7 +487,11 @@ export function notificationAccessSummary(routerState = null) {
     roles: Object.fromEntries(Object.entries(ROLE_PERMISSIONS)
       .map(([role, list]) => [role, list.length])),
     separationOfDuties: SEPARATION_OF_DUTIES,
-    recertification: 'monthly, Peter as second approver while sole operator',
+    recertification: 'monthly for non-owner grants, owner assigns and revokes',
+    ownerRule: 'The Owner, also called Master Admin, has unfettered '
+      + 'access to everything, every view, and every audience view, '
+      + 'assigns what an admin sees and does, and every owner view '
+      + 'and action still writes an audit trail entry.',
     lockScreenRule: 'No subscriber identity, slip code, or pick in any payload.',
     credentialRule: 'Secure Vault references only, never credential values.',
   };

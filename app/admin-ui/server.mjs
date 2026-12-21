@@ -45,6 +45,7 @@ import { buildEvaluations, regressionGate, injectedRegressionProof } from './eva
 import {
   createNotificationRouter, defaultToolRegistry, registerChannel,
   notificationAccessSummary, checkPermission, requestElevation,
+  assignPermission, revokePermission,
   recertificationState, attemptedMisuseMatrix,
 } from './notification-rbac.mjs';
 
@@ -261,6 +262,8 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/notifications/channels/:channel', minRole: 'admin', stepUp: true },
   { method: 'GET', path: '/api/access', minRole: 'operator' },
   { method: 'POST', path: '/api/access/elevations', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/access/assignments', minRole: 'owner' },
+  { method: 'POST', path: '/api/access/assignments/revoke', minRole: 'owner' },
   { method: 'GET', path: '/api/access/misuse-matrix', minRole: 'operator' },
   { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
   { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
@@ -1918,6 +1921,42 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         audit(session, result.ok ? 'access.elevation_granted' : 'access.elevation_refused',
           String(body.permission || 'access'), body.reason,
           { error: result.error || null });
+        return json(res, result.ok ? 200 : 422, result);
+      }
+      if (path === '/api/access/assignments' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'owner',
+          reason: body.reason, mutation: true }); if (!session) return;
+        const result = assignPermission({ actor: session.account.id,
+          actorRole: session.account.role, subject: body.subject,
+          permission: body.permission, reason: body.reason,
+          days: body.days ?? 30, now: now().getTime() });
+        if (result.ok) accessGrants.push(result.grant);
+        audit(session, result.ok ? 'access.assignment_granted'
+          : 'access.assignment_refused', String(body.subject || 'access'),
+          body.reason, { permission: body.permission || null,
+            error: result.error || null,
+            expiresAt: result.grant?.expiresAt || null });
+        return json(res, result.ok ? 200 : 422, result);
+      }
+      if (path === '/api/access/assignments/revoke' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'owner',
+          reason: body.reason, mutation: true }); if (!session) return;
+        const index = accessGrants.findIndex((g) => !g.revokedAt
+          && (g.subject || g.requester) === body.subject
+          && g.permission === body.permission);
+        const result = index < 0
+          ? { ok: false, error: 'grant_not_found' }
+          : revokePermission({ actor: session.account.id,
+            actorRole: session.account.role, grant: accessGrants[index],
+            now: now().getTime() });
+        if (result.ok) accessGrants[index] = result.grant;
+        audit(session, result.ok ? 'access.assignment_revoked'
+          : 'access.assignment_revoke_refused',
+          String(body.subject || 'access'), body.reason,
+          { permission: body.permission || null,
+            error: result.error || null });
         return json(res, result.ok ? 200 : 422, result);
       }
       if (path === '/api/access/misuse-matrix' && req.method === 'GET') {
