@@ -173,7 +173,7 @@ test('RBAC read matrix: anon, viewer, operator, admin on every read', async () =
 
 test('RBAC mutation refusal matrix: every ready mutation refuses anon, viewer, wrong role, no step-up, no reason', async () => {
   const viewer = await login('viewer');
-  const operator = await stepped('operator');
+  let operator = await stepped('operator');
   const adminPlain = await login('admin');
   const admin = await stepped('admin');
   for (const m of MUTATIONS.filter((x) => x.status === 'ready')) {
@@ -202,6 +202,10 @@ test('RBAC mutation refusal matrix: every ready mutation refuses anon, viewer, w
       const opNoStep = await call(path, { method: 'POST', token: opPlain, body: withReason });
       assert.equal(opNoStep.status, 403, `operator without step-up ${m.id}`);
       assert.equal(opNoStep.body.error, 'step_up_required', `operator step-up error ${m.id}`);
+      // The five session cap ends the oldest operator session as
+      // this loop signs in again, so refresh the stepped token
+      // before the next mutation instead of reusing an ended one.
+      operator = await stepped('operator');
     }
   }
 });

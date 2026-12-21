@@ -101,6 +101,11 @@ export const ROLES = ['viewer', 'operator', 'admin'];
 const RANK = { viewer: 1, operator: 2, admin: 3 };
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+// One account holds at most five live sessions. A further sign-in
+// ends that account oldest session, so tokens cannot accumulate
+// without limit and an old token does not stay valid for the full
+// eight hours after the account has signed in many times since.
+const MAX_SESSIONS_PER_ACCOUNT = 5;
 const LOCKOUT_FAILURE_LIMIT = 10;
 const LOCKOUT_MS = 15 * 60 * 1000;
 
@@ -785,14 +790,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Sign-in, failed sign-in, and sign-out are audited like step-up,
   // so the audit log shows who entered and who tried. The attempted
   // username is recorded, never the password.
-  const auditAuth = (action, account, username, reason) => auditLog.append({
+  const auditAuth = (action, account, username, reason, detail = {}) => auditLog.append({
     at: now().toISOString(),
     actor: account?.id ?? 'unauthenticated',
     role: account?.role ?? 'none',
     action,
     target: String(username || '').trim().toLowerCase().slice(0, 64) || 'unknown',
     reason,
-    detail: {},
+    detail,
   });
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
@@ -1286,9 +1291,24 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return fail(res, 401, 'invalid_credentials');
         }
         clearLockoutFailures(loginFailures, ip);
-        auditAuth('auth.login', account, body.username, 'Signed in');
+        // Expired sessions are dropped first, so they never count
+        // against the cap. Map order is insertion order, so the
+        // first live sessions for this account are its oldest.
+        const at = now().getTime();
+        for (const [oldToken, oldSession] of sessions) {
+          if (oldSession.expiresAt < at) sessions.delete(oldToken);
+        }
+        let sessionsEnded = 0;
+        const liveForAccount = [...sessions.entries()]
+          .filter(([, oldSession]) => oldSession.account.id === account.id);
+        const excess = liveForAccount.length - MAX_SESSIONS_PER_ACCOUNT + 1;
+        for (const [oldToken] of excess > 0 ? liveForAccount.slice(0, excess) : []) {
+          sessions.delete(oldToken);
+          sessionsEnded += 1;
+        }
+        auditAuth('auth.login', account, body.username, 'Signed in', { sessionsEnded });
         const token = randomBytes(24).toString('hex');
-        sessions.set(token, { account, expiresAt: now().getTime() + SESSION_TTL_MS, steppedUpAt: null });
+        sessions.set(token, { account, expiresAt: at + SESSION_TTL_MS, steppedUpAt: null });
         return json(res, 200, { ok: true, token, account, mode: 'local placeholder login', note: 'Real auth provider and MFA plug in at deploy.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') {
