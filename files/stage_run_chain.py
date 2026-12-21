@@ -85,6 +85,11 @@ STAGE_FILES = (
     # and the imported Oracle tree stages beside it byte for byte,
     # so a run folder never runs a changed or missing Oracle.
     "oracle_adapter.py",
+    # Oracle native statistics joining work: translates the
+    # statistics GOAT already acquired into the native blocks
+    # Oracle as imported reads, at bucket build time in the run
+    # folder, so both engines read one frozen bucket.
+    "oracle_bucket_stats.py",
     # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
     # cached, retry aware weather. Unstaged, weather would read
     # missing with a named module error instead of fetching.

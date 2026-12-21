@@ -51,6 +51,7 @@ PRICING_FILES = {
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "arbiter_live.py", "arbiter_producer.py",
     "arbiter_producers.py", "oracle_adapter.py",
+    "oracle_bucket_stats.py",
     "v2_blend_live.py", "v2_verifier.py",
 }
 # Files whose reads only acquire, enrich, display or record.

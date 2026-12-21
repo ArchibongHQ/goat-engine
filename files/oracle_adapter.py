@@ -112,9 +112,11 @@ def native_event(fixture):
     market names, specifiers, outcomes, and exact prices, and names
     the statistics blocks that are missing instead of inventing them.
     """
+    carried_missing = [str(row) for row in
+                       fixture.get("oracle_missing_features") or []]
     native = fixture.get("oracle_native_event")
     if isinstance(native, dict) and native.get("odds"):
-        return _strip_secrets(native), []
+        return _strip_secrets(native), carried_missing
     markets = []
     for market in fixture.get("raw_markets") or []:
         markets.append({
@@ -128,7 +130,7 @@ def native_event(fixture):
                 for outcome in market.get("outcomes") or []],
         })
     stats = fixture.get("oracle_stats")
-    missing = []
+    missing = list(carried_missing)
     if not isinstance(stats, dict) or not stats:
         stats = {}
         missing.append(
