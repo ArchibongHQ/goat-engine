@@ -2026,6 +2026,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
           if (ent.status === 'revoked') return fail(res, 409, 'entitlement_revoked');
           if (!Number.isInteger(body.days) || body.days < 1 || body.days > 366) return fail(res, 422, 'days_1_to_366');
+          // Extending access is granting more access, so an active
+          // self-exclusion blocks it exactly as it blocks a new
+          // grant. Without this check the extension route would
+          // bypass the exclusion the grant route honours.
+          if (activeExclusion(ent.userId)) {
+            audit(session, 'entitlement.extend_denied', ent.id, reason, { userId: ent.userId, why: 'self_excluded' });
+            return fail(res, 409, 'self_excluded', { hint: 'An active self-exclusion blocks entitlement extensions until it ends.' });
+          }
           const base = Math.max(now().getTime(), new Date(ent.expiresAt ?? now()).getTime() || now().getTime());
           const snapshot = snapshotLocalAccounts();
           ent.expiresAt = new Date(base + body.days * 24 * 3600e3).toISOString();

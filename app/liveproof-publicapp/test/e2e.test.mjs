@@ -24,12 +24,12 @@ before(async () => {
 after(async () => { app.close(); await fake.close(); });
 
 const call = async (path, { method = 'GET', body, auth } = {}) => {
-  const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(auth ? { authorization: `Bearer ${auth}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(auth ? { authorization: `Bearer ${auth}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 
 test('home and prices: decided tiers, delays, quotas served', async () => {
-  const html = await (await fetch(base + '/')).text();
+  const html = await (await fetch(base + '/', { signal: AbortSignal.timeout(30000) })).text();
   assert.ok(html.includes('18+'));
   const { body } = await call('/api/tiers');
   const byId = Object.fromEntries(body.tiers.map((t) => [t.id, t]));
