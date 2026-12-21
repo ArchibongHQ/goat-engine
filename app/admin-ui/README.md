@@ -107,9 +107,27 @@ private network.
 
 Overview, users and tiers, entitlements, payments and reconciliation, board
 runs and withheld incidents, Challenge moderation and prize fulfilment, Code
-Hub moderation queue, support queue with draft approval, costs vs caps, kill
-switches, audit log viewer, vendor status, feature flags, abuse rules, harm
-controls, announcements, step-up MFA. Plus the login shell: 17 screens.
+Hub moderation queue, support queue with draft approval, costs vs caps,
+Trinity and Token Pass, Analytics, kill switches, audit log viewer, vendor
+status, feature flags, abuse rules, harm controls, announcements, step-up
+MFA. Plus the login shell.
+
+The Analytics screen is one tab with two sub-tabs inside it. The Umami
+counting sub-tab holds light aggregate counts of visits, pages, referrers,
+and events. The Clarity behaviour sub-tab holds session recordings,
+heatmaps, rage clicks, dead clicks, excessive scrolling, and JavaScript
+errors, with deep links into Microsoft Clarity. Counting access and
+recording access are separate section permissions, and the owner is
+unfettered on both. No Clarity project identifier is hard coded. It
+arrives through the secure configuration route as `CLARITY_PROJECT_ID`,
+or through the owner setting on the Clarity sub-tab, which needs step-up
+and a reason and writes an audit entry. Until the owner creates the
+Clarity project at clarity.microsoft.com and supplies the identifier, the
+Clarity sub-tab shows an honest not connected state naming that exact
+step, and every summary count reads as unknown. On public pages the
+Clarity tag loads only after analytics consent is granted and the project
+is configured, with subscriber personal data, slip codes, and account
+fields masked from session recording.
 The support screen also carries the support operating system: 10 help
 articles, macros, tags, tier routes and the rota shape.
 

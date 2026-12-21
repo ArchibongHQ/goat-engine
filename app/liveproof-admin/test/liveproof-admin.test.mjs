@@ -132,6 +132,7 @@ const CALLS = {
   'notifications.channel': ['/api/notifications/channels/slack', { consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null }],
   'access.elevation': ['/api/access/elevations', { permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1 }],
   'access.assignment': ['/api/access/assignments', { subject: 'local-admin', permission: 'notifications:administer', days: 30 }],
+  'analytics.clarity-project': ['/api/analytics/clarity-project', { projectId: 'abc123xyz9' }],
   'trinity.chat-route': ['/api/trinity/chat-route', { route: 'hybrid' }],
   'trinity.token-pass-tier': ['/api/trinity/token-pass-tier', { tier: 'five-dollar' }],
   'trinity.model-pin': ['/api/trinity/model-pin', { route: 'coding', model: 'glm-5.3', expiresAt: '2026-12-16T02:00:00.000Z' }],

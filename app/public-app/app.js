@@ -316,3 +316,18 @@ b.addEventListener('pointerdown',e=>{t0=performance.now();const step=t=>{const k
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{if(!b.dataset.holdDone)reset()}));
 b.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(confirm('Confirm this action?')){b.dataset.holdDone='1';b.click();setTimeout(reset,300)}}})});
 initClerk();
+// Microsoft Clarity injection point. Consent is checked first, masking
+// is stamped second, and the tag loads last, only when configured.
+(async()=>{try{
+if(localStorage.getItem('goatAnalyticsConsent')!=='granted')return;
+const r=await fetch('/api/analytics/clarity-config');const c=await r.json();
+if(!c.enabled||!/^[A-Za-z0-9]{6,20}$/.test(c.projectId||''))return;
+const selectors=["[data-clarity-mask]","input[type=\"password\"]","[data-personal-data]","[data-slip-code]","[data-copy]","[data-account-field]","input[type=\"email\"]","input[type=\"tel\"]","[data-payment-field]","input[autocomplete^=\"cc-\"]"];
+const mask=()=>selectors.forEach((s)=>document.querySelectorAll(s).forEach((el)=>el.setAttribute('data-clarity-mask','true')));
+mask();new MutationObserver(mask).observe(document.body,{childList:true,subtree:true});
+window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments)};
+window.clarity('consentv2',{ad_Storage:'denied',analytics_Storage:'granted'});
+const t=document.createElement('script');t.async=1;
+t.src='https://www.clarity.ms/tag/'+c.projectId;
+document.head.appendChild(t);
+}catch{}})();

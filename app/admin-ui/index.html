@@ -66,6 +66,11 @@
   .allowance-fill.tight { background:var(--warn); } .allowance-fill.exhausted { background:var(--bad); }
   body.motion-paused .ops-tile, body.motion-paused .ops-pulse, body.motion-paused .agent-row { animation:none !important; transition:none !important; }
   @media (prefers-reduced-motion: reduce) { .ops-tile,.ops-pulse { animation:none !important; transition:none !important; } }
+  .subtabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+  .subtabs button { min-height:44px; }
+  .analytics-panel { max-width:100%; overflow-wrap:anywhere; }
+  .analytics-panel a { overflow-wrap:anywhere; }
+  .analytics-panel input { max-width:100%; }
   @media (max-width:760px) { main { grid-template-columns:1fr; } nav { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); } }
   /* Phone width: rows stack as cards with their column label above each
      value, so no status or action hides behind a sideways scroll. */
@@ -142,6 +147,7 @@ const SCREENS = [
   ['support', 'Support queue and draft approval', '/api/support'],
   ['costs', 'Costs vs caps', '/api/costs'],
   ['trinity', 'Trinity and Token Pass', '/api/trinity'],
+  ['analytics', 'Analytics', '/api/analytics'],
   ['kill', 'Kill switches', '/api/kill-switches'],
   ['audit', 'Audit log viewer', '/api/audit'],
   ['vendors', 'Vendor status', '/api/vendors'],
@@ -168,6 +174,7 @@ const SUBS = {
   support: 'Real user threads join this queue when admin shares the local store. Operator drafts, owner approves, send delivers into the user thread. Placeholder items stay queued-not-sent.',
   costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
   trinity: 'Internal operator names live here only. Gemini stays the subscriber chat route for testing until launch. Both Token Pass tiers are owner options and selecting one buys nothing. The board allowance reserve is protected under every route and tier, and every switch needs step-up, a reason, and an audit entry.',
+  analytics: 'One Analytics tab with two sub-tabs inside it. Umami counting holds light aggregate numbers, and Clarity behaviour holds session recordings and heatmaps. Counting access and recording access are granted separately, and the owner is unfettered on both.',
   kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
   audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
   vendors: 'Configured means the named setting is present and its value is never shown. Health comes from the labelled cost feed report time, with cap headroom beside it.',
@@ -458,6 +465,48 @@ const RENDER = {
       burn('Burn by job', a.burnByJob) + burn('Burn by model', a.burnByModel) +
       burn('Burn by operator', a.burnByOperator) + burn('Burn by section', a.burnBySection);
   },
+  analytics(d) {
+    const stateBadge = (state) => state === 'connected' ? badge('connected', 'ok')
+      : state === 'not_permitted' ? badge('not permitted for your assignment', 'bad')
+      : badge('not connected');
+    const umamiPanel = d.umami.state === 'not_permitted'
+      ? '<div class="empty">Umami counting needs its own section permission. Recording access does not grant counting access.</div>'
+      : '<p class="sub">' + esc(d.umami.note) + '</p>'
+        + table(['Count', 'State'], d.umami.counts.map((name) => [esc(name), stateBadge(d.umami.state)]))
+        + '<p class="sub">For behaviour evidence, open the Clarity behaviour sub-tab in this same Analytics tab.</p>';
+    const clarityPanel = d.clarity.state === 'not_permitted'
+      ? '<div class="empty">Clarity behaviour needs its own section permission, because session recordings carry higher privacy sensitivity than aggregate counts. Counting access does not grant recording access.</div>'
+      : (d.clarity.ownerStep ? '<div class="empty">' + esc(d.clarity.ownerStep) + '</div>' : '')
+        + '<p class="sub">' + esc(d.clarity.summaryNote) + '</p>'
+        + table(['Behaviour evidence', 'Count'], [
+          ['Session recordings', esc(d.clarity.summary.sessionRecordings ?? 'unknown')],
+          ['Heatmaps', esc(d.clarity.summary.heatmaps ?? 'unknown')],
+          ['Rage clicks', esc(d.clarity.summary.rageClicks ?? 'unknown')],
+          ['Dead clicks', esc(d.clarity.summary.deadClicks ?? 'unknown')],
+          ['Excessive scrolling', esc(d.clarity.summary.excessiveScrolling ?? 'unknown')],
+          ['JavaScript errors', esc(d.clarity.summary.javascriptErrors ?? 'unknown')],
+        ])
+        + (d.clarity.deepLinks.length
+          ? '<h3>Open in Microsoft Clarity</h3>' + table(['View', 'Link'],
+            d.clarity.deepLinks.map((link) => [esc(link.label),
+              '<a href="' + esc(link.url) + '" target="_blank" rel="noopener noreferrer">Open ' + esc(link.label) + '</a>']))
+          : '')
+        + '<h3>Masking and consent</h3><p class="sub">' + esc(d.clarity.masking.note) + ' ' + esc(d.clarity.consentNote) + '</p>'
+        + table(['Masked from recording', 'Rule'], d.clarity.masking.rules.map((rule) => [esc(rule.name), esc(rule.selector)]))
+        + (d.canConfigureClarity
+          ? '<h3>Owner setting</h3><p class="sub">Paste the Clarity project identifier here after creating the project. Saving needs step-up and a reason, and writes an audit entry. Leave it empty and save to disconnect.</p>'
+            + '<div class="bar" style="border:1px solid var(--line);border-radius:12px;margin-bottom:18px">'
+            + '<input id="clarityProjectId" placeholder="Clarity project identifier" autocomplete="off" style="flex:1;min-width:200px">'
+            + '<button class="act" data-clarity-save="1">Save project identifier</button></div>'
+          : '')
+        + '<p class="sub">For aggregate counts, open the Umami counting sub-tab in this same Analytics tab.</p>';
+    return '<p class="sub">' + esc(d.layoutNote) + '</p>'
+      + '<div class="subtabs" role="tablist" aria-label="Analytics sub-tabs">'
+      + '<button class="act" role="tab" aria-selected="true" data-analytics-subtab="umami">Umami counting</button>'
+      + '<button class="act ghost" role="tab" aria-selected="false" data-analytics-subtab="clarity">Clarity behaviour</button></div>'
+      + '<div class="analytics-panel" data-analytics-panel="umami"><h3>Umami counting ' + stateBadge(d.umami.state) + '</h3>' + umamiPanel + '</div>'
+      + '<div class="analytics-panel hidden" data-analytics-panel="clarity"><h3>Clarity behaviour ' + stateBadge(d.clarity.state) + '</h3>' + clarityPanel + '</div>';
+  },
   kill(d) {
     return table(['Switch', 'State', 'Actions'], d.switches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok'),
       '<button class="act ' + (s.engaged ? '' : 'danger') + '" data-kill="' + esc(s.name) + '" data-engaged="' + (!s.engaged) + '">' + (s.engaged ? 'Release' : 'Engage') + '</button>']));
@@ -546,6 +595,17 @@ document.addEventListener('click', (ev) => {
   if (b.dataset.screen) show(b.dataset.screen);
   else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
+  else if (b.dataset.analyticsSubtab) {
+    document.querySelectorAll('[data-analytics-subtab]').forEach((tab) => {
+      const on = tab.dataset.analyticsSubtab === b.dataset.analyticsSubtab;
+      tab.classList.toggle('ghost', !on);
+      tab.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('[data-analytics-panel]').forEach((panel) => {
+      panel.classList.toggle('hidden', panel.dataset.analyticsPanel !== b.dataset.analyticsSubtab);
+    });
+  }
+  else if (b.dataset.claritySave) act(() => post('/api/analytics/clarity-project', { projectId: $('#clarityProjectId').value }), 'Clarity project setting saved.', 'analytics');
   else if (b.dataset.trinityRoute) act(() => post('/api/trinity/chat-route', { route: b.dataset.trinityRoute }), 'Subscriber chat route switched. The board reserve stays protected.', 'trinity');
   else if (b.dataset.trinityTier) act(() => post('/api/trinity/token-pass-tier', { tier: b.dataset.trinityTier }), 'Token Pass tier selected. Nothing was bought and no key was captured.', 'trinity');
   else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');

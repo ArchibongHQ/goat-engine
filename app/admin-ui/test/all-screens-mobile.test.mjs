@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 
 const SCREENS = [
-  'overview', 'operations', 'agents', 'evaluations', 'notifications', 'access', 'users', 'entitlements', 'payments', 'board', 'challenge',
+  'overview', 'operations', 'agents', 'evaluations', 'notifications', 'access', 'users', 'entitlements', 'payments', 'board', 'challenge', 'analytics',
   'codehub', 'support', 'costs', 'trinity', 'kill', 'audit', 'vendors', 'flags',
   'abuse', 'harm', 'announcements', 'stepup',
 ];
@@ -25,7 +25,7 @@ const MARKERS = {
   support: 'draft_prepared', costs: 'Paystack', kill: 'bundle:publish',
   audit: LONG, vendors: 'placeholder_not_configured', flags: 'conversion',
   abuse: 'Trial farming', harm: LONG, announcements: 'Seeded announcement',
-  stepup: 'local-admin',
+  stepup: 'local-admin', analytics: 'Umami counting',
 };
 
 function findChrome() {
@@ -39,7 +39,7 @@ function findChrome() {
   return candidates.find((p) => p && existsSync(p)) || null;
 }
 
-test('all 23 admin screens plus login fit 390px and 360px with no horizontal scroll', async (t) => {
+test('all 24 admin screens plus login fit 390px and 360px with no horizontal scroll', async (t) => {
   const chromePath = findChrome();
   if (!chromePath) return t.skip('no Chromium found (set CHROME_PATH); overflow not measured');
 

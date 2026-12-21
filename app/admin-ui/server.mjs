@@ -34,6 +34,10 @@ import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
+import {
+  analyticsForActor, canUseAnalytics, validClarityProjectId,
+  CLARITY_CONFIGURE_PERMISSION,
+} from './analytics.mjs';
 import { loadRecordsFile, saveRecordsFile } from './records-store.mjs';
 import {
   buildOperations, demoOperations, defaultRestrictions,
@@ -280,6 +284,7 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/openapi', minRole: 'admin' },
   { method: 'GET', path: '/api/costs', minRole: 'viewer' },
   { method: 'GET', path: '/api/trinity', minRole: 'admin' },
+  { method: 'GET', path: '/api/analytics', minRole: 'admin' },
   { method: 'GET', path: '/api/kill-switches', minRole: 'operator' },
   { method: 'GET', path: '/api/audit', minRole: 'admin' },
   { method: 'GET', path: '/api/audit/verify', minRole: 'admin' },
@@ -325,6 +330,7 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/trinity/usage', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/trinity/model-pin', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/analytics/clarity-project', minRole: 'admin', stepUp: true },
 ].map((r) => Object.freeze(r)));
 
 
@@ -460,6 +466,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // present field must name one of the two selectable owner options.
   // Selecting a tier buys nothing and captures no key.
   let savedTrinityTokenPassTier = null;
+  // The Clarity project identifier rides in the same durable controls
+  // file when the owner saves it from the Analytics tab. Older controls
+  // files have no such field, so an absent field means not connected,
+  // not a corrupt file. A present field must be a valid identifier.
+  let savedClarityProjectId = null;
   if (loadedControls.data) {
     const data = loadedControls.data;
     const valid = data.version === 1
@@ -485,7 +496,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       && (data.trinityChatRoute === undefined
         || CHAT_ROUTES.some((route) => route.id === data.trinityChatRoute))
       && (data.trinityTokenPassTier === undefined
-        || TOKEN_PASS_TIERS.some((tier) => tier.id === data.trinityTokenPassTier));
+        || TOKEN_PASS_TIERS.some((tier) => tier.id === data.trinityTokenPassTier))
+      && (data.clarityProjectId === undefined || data.clarityProjectId === null
+        || validClarityProjectId(data.clarityProjectId));
     if (!valid) {
       controlsStatus = 'corrupt';
     } else {
@@ -511,6 +524,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       };
       savedTrinityChatRoute = data.trinityChatRoute ?? null;
       savedTrinityTokenPassTier = data.trinityTokenPassTier ?? null;
+      savedClarityProjectId = data.clarityProjectId ?? null;
     }
   }
   const persistControls = () => {
@@ -526,6 +540,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       harmControls: state.harmControls,
       trinityChatRoute: savedTrinityChatRoute ?? 'gemini',
       trinityTokenPassTier: savedTrinityTokenPassTier ?? 'twenty-dollar-plus',
+      clarityProjectId: savedClarityProjectId,
     });
   };
   // Returns false after answering with the unavailable response and
@@ -763,6 +778,22 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   savedTrinityTokenPassTier = trinityDashboard.tokenPassTier();
   const trinityActor = (session) => {
     const assigned = seed.trinityPermissions?.[session.account.id];
+    if (Array.isArray(assigned)) {
+      return { id: session.account.id, role: 'admin', permissions: assigned };
+    }
+    if (session.account.role === 'admin') {
+      return { id: session.account.id, role: 'owner', permissions: [] };
+    }
+    return { id: session.account.id, role: session.account.role, permissions: [] };
+  };
+  // One Analytics tab with two sub-tabs. The local placeholder admin
+  // account stands in for the owner until real auth claims arrive at
+  // deploy, so the owner is unfettered on both sub-tabs. A seed
+  // permission assignment for an account turns that account into an
+  // assigned admin instead, which is how separate counting access and
+  // recording access are rehearsed locally.
+  const analyticsActor = (session) => {
+    const assigned = seed.analyticsPermissions?.[session.account.id];
     if (Array.isArray(assigned)) {
       return { id: session.account.id, role: 'admin', permissions: assigned };
     }
@@ -2221,6 +2252,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (!view.ok) return fail(res, 403, view.error, { need: view.need });
         return json(res, 200, { ...view, controlsStore: controlsStatus });
       }
+      if (path === '/api/analytics' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
+        const actor = analyticsActor(session);
+        const view = analyticsForActor(actor, {
+          env, clarityProjectId: savedClarityProjectId,
+        });
+        audit(session, 'analytics.view', 'analytics',
+          'Analytics tab viewed with separate counting and recording permissions.',
+          { umami: view.umami.state, clarity: view.clarity.state });
+        return json(res, 200, { ok: true, ...view, controlsStore: controlsStatus });
+      }
       if (path === '/api/kill-switches' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
         return json(res, 200, { ok: true, controlsStore: controlsStatus, switches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })) });
@@ -2488,6 +2530,32 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             alertThresholds: recorded.alerts.map((alert) => alert.thresholdPercent),
           });
           return json(res, 200, { ok: true, event: recorded.event, alerts: recorded.alerts, allowance: trinityDashboard.allowanceView(), auditId: entry.id });
+        }
+        if (seg[1] === 'analytics' && seg[2] === 'clarity-project' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const actor = analyticsActor(session);
+          if (!canUseAnalytics(actor, CLARITY_CONFIGURE_PERMISSION)) {
+            audit(session, 'analytics.clarity_configure_denied', 'clarity-project', reason, {});
+            return fail(res, 403, 'forbidden', { need: CLARITY_CONFIGURE_PERMISSION });
+          }
+          const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+          if (projectId !== '' && !validClarityProjectId(projectId)) {
+            return fail(res, 422, 'clarity_project_id_invalid', {
+              hint: 'Paste only the short alphanumeric project identifier from the Clarity project settings. Nothing was changed.',
+            });
+          }
+          const before = savedClarityProjectId;
+          savedClarityProjectId = projectId === '' ? null : projectId;
+          if (!commitControls(res, () => { savedClarityProjectId = before; })) return;
+          const entry = audit(session, 'analytics.clarity_project_saved', 'clarity-project', reason, {
+            connected: Boolean(savedClarityProjectId),
+          });
+          return json(res, 200, {
+            ok: true, connected: Boolean(savedClarityProjectId), auditId: entry.id,
+            note: savedClarityProjectId
+              ? 'Clarity project identifier saved from the owner setting. The public tag still loads only after analytics consent.'
+              : 'Clarity project identifier cleared. The Clarity sub-tab returns to the honest not connected state.',
+          });
         }
         if (seg[1] === 'feature-flags' && seg[2]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
