@@ -11,7 +11,8 @@ const APPROVED = ['Steady 2', 'Steady 5', 'Bold 10', 'Bold 20', 'Long 50', 'Long
   'Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet',
   'Lottery ticket'];
 const SPECIALIST = ['Goal Rush', 'Corners 10', 'Halves 10', 'Value Picks', 'Banker Treble', 'Clean Sheet'];
-const RETIRED = ['3 odds', '100 odds', '1000 odds', '20,000 odds', 'Defensible 10', 'Match result 10'];
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value, so 3 odds is no longer a retired category.
+const RETIRED = ['100 odds', '1000 odds', '20,000 odds', 'Defensible 10', 'Match result 10'];
 const NOW = '2026-12-17T08:00:00Z';
 
 const input = (over = {}) => ({
@@ -48,24 +49,36 @@ test('exact approved 13 names in order, specialist six exact', () => {
   }
 });
 
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value, so the board carries that slip separately and paid tiers may copy it, while shadow and truly retired slips still never reach any tier or chat.
 test('retired and shadow booked slips never reach any paid tier or chat', () => {
   const b = board();
-  for (const code of ['TESTXG', 'TEST01', 'TEST03', 'TEST10'])
+  for (const code of ['TESTXG', 'TEST01', 'TEST10'])
     assert.ok(!JSON.stringify(b).includes(code), `board carries ${code}`);
+  assert.equal(b.freeTrialSlip.code, 'TEST03');
+  assert.ok(!b.categories.some((c) => c.name === '3 odds'));
   assert.deepEqual(b.shadowStripped.map((s) => s.name), ['xG 10', 'NONSENIOR']);
   assert.ok(b.shadowStripped.every((s) => s.code === null && s.status === 'shadow-stripped'));
-  assert.deepEqual(b.retiredStripped.map((s) => s.name), ['3 odds', '1000 odds']);
+  assert.deepEqual(b.retiredStripped.map((s) => s.name), ['1000 odds']);
+  const free = tierReadModel(b, 'free-trial', { now: NOW });
+  assert.equal(free.pick, null);
+  assert.deepEqual(free.slips, []);
+  assert.ok(!JSON.stringify(free).includes('TEST03'));
   for (const tier of ['jjc', 'obong-owo', 'odogwu']) {
     const rm = tierReadModel(b, tier, { now: NOW });
     const text = JSON.stringify(rm);
     for (const name of [...RETIRED, 'xG 10', 'NONSENIOR']) assert.ok(!text.includes(name), `${tier} ${name}`);
-    for (const code of ['TESTXG', 'TEST01', 'TEST03', 'TEST10']) assert.ok(!text.includes(code), `${tier} ${code}`);
+    for (const code of ['TESTXG', 'TEST01', 'TEST10']) assert.ok(!text.includes(code), `${tier} ${code}`);
+    assert.ok(rm.slips.some((x) => x.name === '3 odds' && x.code === 'TEST03'), tier);
   }
   const tg = telegramParity({ board: b, secretToken: 'local-secret' });
   const reply = tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 'local-secret' },
     update: { update_id: 1, message: { text: '/slips' } }, tier: 'odogwu', now: NOW }).reply;
-  for (const bad of [...RETIRED, 'NONSENIOR', 'TEST01', 'TEST03']) assert.ok(!reply.includes(bad), bad);
+  for (const bad of [...RETIRED, 'NONSENIOR', 'TEST01']) assert.ok(!reply.includes(bad), bad);
   assert.match(reply, /Steady 2: TEST02/);
+  assert.match(reply, /3 odds: TEST03/);
+  const freeReply = tg.webhook({ headers: { 'x-telegram-bot-api-secret-token': 'local-secret' },
+    update: { update_id: 2, message: { text: '/slips' } }, tier: 'free-trial', now: NOW }).reply;
+  assert.ok(!freeReply.includes('TEST03'));
 });
 
 test('empty Corners 10 stays an empty row, never padded or stripped', () => {
@@ -139,7 +152,9 @@ test('signing strips shadow and retired codes before the payload is signed', () 
     keyId: 'k1', sequence: 1, issuedAt: NOW, expiresAt: '2026-12-18T00:00:00Z' });
   assert.deepEqual(env.payload.categories.map((c) => c.name), APPROVED);
   assert.ok(!JSON.stringify(env.payload).includes('TEST01'));
-  assert.ok(!JSON.stringify(env.payload).includes('TEST03'));
+  // Test-change-reason: the 3 odds slip is carried separately for the one time Free Trial reveal, never as a board category.
+  assert.ok(!env.payload.categories.some((c) => c.name === '3 odds'));
+  assert.equal(env.payload.freeTrialSlip.code, 'TEST03');
   assert.deepEqual(env.payload.shadowStripped.map((s) => s.name), ['xG 10', 'NONSENIOR']);
 });
 
