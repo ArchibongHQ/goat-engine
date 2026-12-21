@@ -149,6 +149,9 @@ STAGE_FILES = (
     # carry as-of stamps and morning scoring publishes the learning
     # integrity report, so the module stages with every run folder.
     "learning_integrity.py",
+    # Selector extraction stage three: story_selector.py loads the
+    # extracted story arbitration beside itself by explicit path.
+    "selector_arbitration.py",
 )
 
 
