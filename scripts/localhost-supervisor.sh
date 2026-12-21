@@ -57,7 +57,7 @@ run_admin() {
   if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ] && [ ! -f "$hash_file" ]; then
     echo "[supervisor] admin first-run setup mode: open http://127.0.0.1:${ADMIN_PORT:-8789} and set the admin password"
   fi
-  run_bounded admin env ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" ADMIN_CONTROLS_PATH="${ADMIN_CONTROLS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/controls.json}" PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
+  run_bounded admin env ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" ADMIN_CONTROLS_PATH="${ADMIN_CONTROLS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/controls.json}" ADMIN_RECORDS_PATH="${ADMIN_RECORDS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/records.json}" PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
 }
 
 run_app &

@@ -8,6 +8,9 @@
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
 // Set ADMIN_CONTROLS_PATH so kill switches, feature flags, the cost
 // feed, abuse rules, and harm controls survive restart.
+// Set ADMIN_RECORDS_PATH so self-exclusions, announcements, and
+// milestones survive restart. An active self-exclusion must never
+// vanish because the admin restarted.
 import { createServer } from 'node:http';
 import {
   existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
@@ -23,6 +26,7 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
+import { loadRecordsFile, saveRecordsFile } from './records-store.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -429,6 +433,70 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       rollback();
       fail(res, 503, 'controls_store_unavailable', {
         hint: 'The saved admin controls could not be written. Nothing was changed. Repair the controls file, then retry.',
+      });
+      return false;
+    }
+  };
+  // Durable admin records. When ADMIN_RECORDS_PATH is set, the saved
+  // self-exclusions, announcements, and milestones load at boot and
+  // every change is written back atomically before its audit entry.
+  // A corrupt or wrong-shaped file blocks record changes and is named
+  // in health, because silently dropping an active self-exclusion
+  // would undo a safety decision the user asked for.
+  const recordsPath = env.ADMIN_RECORDS_PATH || null;
+  const loadedRecords = loadRecordsFile(recordsPath);
+  let recordsStatus = loadedRecords.status;
+  if (loadedRecords.data) {
+    const data = loadedRecords.data;
+    const valid = data.version === 1
+      && Number.isInteger(data.seq) && data.seq >= 0
+      && Array.isArray(data.selfExclusions)
+      && data.selfExclusions.every((x) => x && typeof x.id === 'string' && x.id
+        && typeof x.userId === 'string' && x.userId
+        && ['active', 'reversed'].includes(x.status)
+        && !Number.isNaN(new Date(x.startedAt).getTime())
+        && !Number.isNaN(new Date(x.endsAt).getTime()))
+      && Array.isArray(data.announcements)
+      && data.announcements.every((x) => x && typeof x.id === 'string' && x.id
+        && typeof x.title === 'string' && typeof x.text === 'string'
+        && !Number.isNaN(new Date(x.publishedAt).getTime()))
+      && Array.isArray(data.milestones)
+      && data.milestones.every((x) => x && typeof x.id === 'string' && x.id
+        && typeof x.title === 'string'
+        && MILESTONE_PHASES.includes(x.phase)
+        && MILESTONE_STATUSES.includes(x.status));
+    if (!valid) {
+      recordsStatus = 'corrupt';
+    } else {
+      state.selfExclusions = structuredClone(data.selfExclusions);
+      state.announcements = structuredClone(data.announcements);
+      state.milestones = structuredClone(data.milestones);
+      state.seq = Math.max(state.seq, data.seq);
+    }
+  }
+  const persistRecords = () => {
+    if (!recordsPath) return;
+    if (recordsStatus === 'corrupt') throw new Error('records store is corrupt');
+    saveRecordsFile(recordsPath, {
+      version: 1,
+      updatedAt: now().toISOString(),
+      seq: state.seq,
+      selfExclusions: state.selfExclusions,
+      announcements: state.announcements,
+      milestones: state.milestones,
+    });
+  };
+  // Returns false after answering with the unavailable response and
+  // rolling the in-memory change back, so a failed write never leaves
+  // the screen showing a record that restart would lose.
+  const commitRecords = (res, rollback) => {
+    try {
+      persistRecords();
+      return true;
+    } catch {
+      rollback();
+      fail(res, 503, 'records_store_unavailable', {
+        hint: 'The saved admin records could not be written. Nothing was changed. Repair the records file, then retry.',
       });
       return false;
     }
@@ -942,6 +1010,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
           subscriberData: Boolean(records && (records.joined || records.billingJoined)),
           accountStore: records ? 'joined' : 'corrupt', controlsStore: controlsStatus,
+          recordsStore: recordsStatus,
           buildId, counts: counts(),
         });
       }
@@ -1227,14 +1296,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/harm' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
-          ok: true, controlsStore: controlsStatus, controls: state.harmControls, selfExclusions: state.selfExclusions,
+          ok: true, controlsStore: controlsStatus, recordsStore: recordsStatus, controls: state.harmControls, selfExclusions: state.selfExclusions,
           rule: 'Lower-variance first, Lottery behind an explicit tap gate, cooling-off before higher-variance play. A self-exclusion cannot be reversed early by support or admin.',
         });
       }
       if (path === '/api/announcements' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
-          ok: true, announcements: [...state.announcements].reverse(),
+          ok: true, recordsStore: recordsStatus, announcements: [...state.announcements].reverse(),
           note: 'Community announcements are read-only. Replies are disabled by design.',
         });
       }
@@ -1242,7 +1311,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/milestones' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
-          ok: true, milestones: state.milestones, phases: MILESTONE_PHASES, statuses: MILESTONE_STATUSES,
+          ok: true, recordsStore: recordsStatus, milestones: state.milestones, phases: MILESTONE_PHASES, statuses: MILESTONE_STATUSES,
           note: '360 view of planned releases. Deferred beta items stay here so nothing is forgotten. Operators can add and edit plans; every change needs a reason and writes audit.',
         });
       }
@@ -1334,6 +1403,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             notes: String(body.notes ?? '').trim().slice(0, 500), owner: String(body.owner ?? 'unassigned-local').trim().slice(0, 80) || 'unassigned-local',
             createdAt: now().toISOString(), updatedAt: now().toISOString() };
           state.milestones.push(milestone);
+          if (!commitRecords(res, () => { state.milestones.pop(); state.seq -= 1; })) return;
           const entry = audit(session, 'milestone.create', milestone.id, reason, { title, phase: milestone.phase, status });
           return json(res, 201, { ok: true, milestone, auditId: entry.id });
         }
@@ -1349,6 +1419,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (body.notes !== undefined) milestone.notes = String(body.notes).trim().slice(0, 500);
           if (body.owner !== undefined) milestone.owner = String(body.owner).trim().slice(0, 80) || milestone.owner;
           milestone.updatedAt = now().toISOString();
+          if (!commitRecords(res, () => Object.assign(milestone, before))) return;
           const entry = audit(session, 'milestone.update', milestone.id, reason, { before: { phase: before.phase, status: before.status }, after: { phase: milestone.phase, status: milestone.status } });
           return json(res, 200, { ok: true, milestone, auditId: entry.id });
         }
@@ -1702,6 +1773,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             startedAt: now().toISOString(), endsAt: endsAt.toISOString(), seededLocal: true,
           };
           state.selfExclusions.push(exclusion);
+          if (!commitRecords(res, () => { state.selfExclusions.pop(); state.seq -= 1; })) return;
           const entry = audit(session, 'harm.self_exclusion_start', exclusion.id, reason, { userId: user.id, endsAt: exclusion.endsAt });
           return json(res, 201, { ok: true, exclusion, auditId: entry.id });
         }
@@ -1715,8 +1787,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             audit(session, 'harm.reverse_denied', exclusion.id, reason, { endsAt: exclusion.endsAt, why: 'cannot_reverse_early' });
             return fail(res, 409, 'cannot_reverse_early', { endsAt: exclusion.endsAt });
           }
+          const beforeExclusion = { ...exclusion };
           exclusion.status = 'reversed';
           exclusion.reversedAt = now().toISOString();
+          if (!commitRecords(res, () => {
+            exclusion.status = beforeExclusion.status;
+            if (beforeExclusion.reversedAt === undefined) delete exclusion.reversedAt;
+            else exclusion.reversedAt = beforeExclusion.reversedAt;
+          })) return;
           const entry = audit(session, 'harm.self_exclusion_reverse', exclusion.id, reason, { userId: exclusion.userId });
           return json(res, 200, { ok: true, exclusion, auditId: entry.id });
         }
@@ -1743,6 +1821,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             publishedAt: now().toISOString(), publishedBy: session.account.id, seededLocal: true,
           };
           state.announcements.push(announcement);
+          if (!commitRecords(res, () => { state.announcements.pop(); state.seq -= 1; })) return;
           const entry = audit(session, 'announcement.publish', announcement.id, reason, { readOnly: true });
           return json(res, 201, { ok: true, announcement, auditId: entry.id });
         }
