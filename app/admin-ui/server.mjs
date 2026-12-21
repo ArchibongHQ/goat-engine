@@ -99,6 +99,8 @@ export const ROLES = ['viewer', 'operator', 'admin'];
 const RANK = { viewer: 1, operator: 2, admin: 3 };
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const LOCKOUT_FAILURE_LIMIT = 10;
+const LOCKOUT_MS = 15 * 60 * 1000;
 
 // Local placeholder accounts. One per role so every gate can be exercised.
 // The password comes from the environment only: no fallback value exists in
@@ -627,7 +629,33 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         .map((incident) => ({ fixAgentStatus: 'unknown', ...incident })),
     ];
   };
-  const loginFailures = new Map(); // ip -> count, local lockout shape
+  // Failed sign-in and step-up attempts lock for fifteen minutes
+  // after ten failures, then the lock expires on its own. The old
+  // shape counted failures with no expiry, so the screen said wait
+  // and retry while waiting never unlocked anything, and only a
+  // restart cleared the count. Each entry holds the failure count
+  // and the time the lock ends, and an expired entry is dropped
+  // before the next attempt is judged.
+  const loginFailures = new Map(); // ip -> { count, lockedUntil }
+  const stepUpFailures = new Map(); // account id -> { count, lockedUntil }
+  const lockoutRetryMinutes = (failures, key) => {
+    const entry = failures.get(key);
+    if (!entry?.lockedUntil) return 0;
+    const remaining = entry.lockedUntil - now().getTime();
+    if (remaining <= 0) {
+      failures.delete(key);
+      return 0;
+    }
+    return Math.ceil(remaining / 60000);
+  };
+  const recordLockoutFailure = (failures, key) => {
+    const entry = failures.get(key) ?? { count: 0, lockedUntil: null };
+    entry.count += 1;
+    if (entry.count >= LOCKOUT_FAILURE_LIMIT) {
+      entry.lockedUntil = now().getTime() + LOCKOUT_MS;
+    }
+    failures.set(key, entry);
+  };
   const password = env.ADMIN_UI_LOCAL_PASSWORD;
   let passwordHash = env.ADMIN_UI_LOCAL_PASSWORD_HASH
     ? parsePasswordHash(env.ADMIN_UI_LOCAL_PASSWORD_HASH) : null;
@@ -1162,11 +1190,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/auth/login' && req.method === 'POST') {
         if (setupRequired) return fail(res, 503, 'setup_required', { hint: 'Set the admin password in the first-run panel first.' });
         const ip = req.socket?.remoteAddress ?? 'unknown';
-        if ((loginFailures.get(ip) ?? 0) >= 10) return fail(res, 429, 'login_locked', { hint: 'Too many failed sign-ins from this address. Wait and retry.' });
+        const loginRetryMinutes = lockoutRetryMinutes(loginFailures, ip);
+        if (loginRetryMinutes > 0) {
+          return fail(res, 429, 'login_locked', {
+            retryAfterMinutes: loginRetryMinutes,
+            hint: `Too many failed sign-ins from this address. Wait ${loginRetryMinutes} minute${loginRetryMinutes === 1 ? '' : 's'} and retry.`,
+          });
+        }
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const account = ACCOUNTS[String(body.username || '').trim().toLowerCase()];
         if (!account || !sameSecret(body.password)) {
-          loginFailures.set(ip, (loginFailures.get(ip) ?? 0) + 1);
+          recordLockoutFailure(loginFailures, ip);
           return fail(res, 401, 'invalid_credentials');
         }
         loginFailures.delete(ip);
@@ -1184,8 +1218,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/auth/step-up' && req.method === 'POST') {
         const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const stepUpRetryMinutes = lockoutRetryMinutes(stepUpFailures, session.account.id);
+        if (stepUpRetryMinutes > 0) {
+          return fail(res, 429, 'step_up_locked', {
+            retryAfterMinutes: stepUpRetryMinutes,
+            hint: `Too many failed step-up confirmations for this account. Wait ${stepUpRetryMinutes} minute${stepUpRetryMinutes === 1 ? '' : 's'} and retry.`,
+          });
+        }
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
-        if (!sameSecret(body.password)) return fail(res, 401, 'step_up_failed');
+        if (!sameSecret(body.password)) {
+          recordLockoutFailure(stepUpFailures, session.account.id);
+          return fail(res, 401, 'step_up_failed');
+        }
+        stepUpFailures.delete(session.account.id);
         session.steppedUpAt = now().getTime();
         audit(session, 'auth.step_up', session.account.id, 'Step-up confirmation for privileged actions');
         return json(res, 200, { ok: true, steppedUp: true, windowMinutes: 5, note: 'Placeholder step-up. Real MFA plugs in at deploy.' });
