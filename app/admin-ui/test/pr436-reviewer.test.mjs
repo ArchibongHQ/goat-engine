@@ -191,7 +191,12 @@ test('reviewer: RBAC matrix agrees across admin routes and liveproof policy', ()
     assert.ok(r, `${m.id} has no admin route`);
     assert.equal(r.minRole, m.minRole, `${m.id} role drift`);
     // auth.step-up is the gate itself, guard exempt, audited upstream.
-    const guarded = m.path !== '/api/auth/step-up';
+    // Sign out everywhere confirms the password again upstream under
+    // the step-up lockout and is audited there with a fixed reason,
+    // so it is guard exempt too. A viewer cannot step up at all, so
+    // demanding reason plus step-up first would make it unusable.
+    const guarded = m.path !== '/api/auth/step-up'
+      && m.path !== '/api/auth/logout-all';
     assert.equal(m.reasonRequired, guarded, m.id);
     assert.equal(m.stepUpRequired, guarded, m.id);
     assert.equal(m.auditRequired, true, m.id);
@@ -214,12 +219,15 @@ test('reviewer: liveproof MUTATIONS inventory covers every admin POST route exac
     assert.equal(m.minRole, route.minRole, `${m.id} minRole drift`);
     assert.ok(typeof m.auditAction === 'string' && m.auditAction.length > 0, `${m.id} auditAction`);
     assert.equal(m.auditRequired, true, `${m.id} auditRequired`);
-    if (m.path === '/api/auth/step-up') {
+    if (m.path === '/api/auth/step-up' || m.path === '/api/auth/logout-all') {
       // Step-up is the gate itself: the guard exempts it, upstream audits
       // it with a fixed reason. Claiming reason plus step-up required
-      // here would be circular and false.
-      assert.equal(m.reasonRequired, false, 'auth.step-up reasonRequired');
-      assert.equal(m.stepUpRequired, false, 'auth.step-up stepUpRequired');
+      // here would be circular and false. Sign out everywhere confirms
+      // the password again upstream under the step-up lockout, is
+      // audited there with a fixed reason, and a viewer cannot step
+      // up at all, so the same exemption holds for it.
+      assert.equal(m.reasonRequired, false, `${m.id} reasonRequired`);
+      assert.equal(m.stepUpRequired, false, `${m.id} stepUpRequired`);
     } else {
       assert.equal(m.reasonRequired, true, `${m.id} reasonRequired`);
       assert.equal(m.stepUpRequired, true, `${m.id} stepUpRequired`);
