@@ -3625,6 +3625,28 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
     except Exception as exc:
         parts.append(f"<p class='note'>Payload coverage unavailable: "
                      f"{esc(str(exc))}</p>")
+    # Combined reports research grounding owner lane (20 Dec 2026):
+    # the statistics inventory spine and the reliability picture
+    # print on every board from board data only. Scored picks come
+    # from the run folder scores document when scoring has written
+    # one; without it the reliability section names the honest gap.
+    # Measurement and presentation only: no pick, rank, slip, or
+    # code changes here.
+    try:
+        import stats_inventory_spine
+        _picks = None
+        try:
+            with open(os.path.join(BASE, "scores.json")) as _f:
+                _scores = json.load(_f) or {}
+            _picks = (_scores.get("picks") or _scores.get("rows")
+                      or _scores.get("scored_picks"))
+        except Exception:
+            _picks = None
+        parts.append(stats_inventory_spine.render_html(
+            coverage, verdicts, picks=_picks))
+    except Exception as exc:
+        parts.append(f"<p class='note'>Statistics inventory spine "
+                     f"unavailable: {esc(str(exc))}</p>")
     return "\n".join(parts)
 
 
