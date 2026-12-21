@@ -6,11 +6,13 @@ import { TIERS, COUNTRIES, STATES, EVENTS, CONSENT, billingTrustCopy, pendingCop
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../tokens.css', import.meta.url), 'utf8');
 
-test('onboarding trial pick is immediate, no card first', () => {
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the
+// 3 odds slip code, shown one time only, the only Free Trial value.
+test('onboarding trial code is one time only, no card first', () => {
   const p = trialPick({ signedUpAt: '2026-12-16T08:00:00+01:00' });
   assert.equal(p.shownImmediately, true);
   assert.equal(p.cardRequired, false);
-  assert.match(html, /Your trial pick/);
+  assert.match(html, /Your Free Trial 3 odds code/);
 });
 
 test('billing trust states no auto-renew plainly', () => {

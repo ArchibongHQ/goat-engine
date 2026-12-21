@@ -79,11 +79,25 @@ test('signed bundle: sequence, expiry, key overlap, anti-replay, fingerprint', (
   assert.throws(() => signBundle({ payload: { ...board, selections: [{ ...board.selections[0], rationale: '' }] }, privateKeyPem: pem(b.privateKey, 'pkcs8'), keyId: 'k2', sequence: 5, issuedAt: '2026-12-16T07:00:00Z', expiresAt: '2026-12-17T00:00:00Z' }), /rationale/);
 });
 
-test('tier fencing: Free Trial one pick, no codes; paid tiers fenced by report', () => {
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value.
+test('tier fencing: Free Trial 3 odds code one time only; paid tiers fenced by report', () => {
   const free = tierReadModel(board, 'free-trial', { now: '2026-12-16T08:00:00Z' });
-  assert.equal(free.pick.pick, 'Over 1.5');
+  assert.equal(free.pick, null);
   assert.equal(free.slips.length, 0);
   assert.ok(!JSON.stringify(free).includes('TEST40'));
+  const revealed = tierReadModel(board, 'free-trial', {
+    now: '2026-12-16T08:00:00Z',
+    freeTrialSlip: { category: 'three_odds', name: '3 odds', code: 'TEST03', legs: 3 },
+    freeTrialRevealState: 'revealed',
+  });
+  assert.equal(revealed.pick, null);
+  assert.deepEqual(revealed.slips.map((x) => x.code), ['TEST03']);
+  assert.ok(!JSON.stringify(revealed).includes('TEST40'));
+  const again = tierReadModel(board, 'free-trial', {
+    now: '2026-12-16T08:00:00Z', freeTrialRevealState: 'already-revealed',
+  });
+  assert.deepEqual(again.slips, []);
+  assert.ok(!JSON.stringify(again).includes('TEST03'));
   const jjc = tierReadModel(board, 'jjc', { now: '2026-12-16T08:00:00Z' });
   assert.ok(jjc.slips.some(s => s.code === 'TEST40'));
   assert.equal(jjc.feelingLucky, undefined);

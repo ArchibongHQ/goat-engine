@@ -1,6 +1,7 @@
 // Product surfaces decided 17 Dec 2026 (Decisions 41 to 48), wired
-// into the subscriber app: 1 day trial with one-time Steady 2 and
-// Banker slips, referral give 3 get 3, founding badge and price
+// into the subscriber app, with Peter's correction of 20 Dec 2026:
+// the Free Trial value is the 3 odds slip code shown one time only.
+// Referral give 3 get 3, founding badge and price
 // lock, cancellation hard wall, live scores by AI search shape, and
 // conversion fan-out shape. Local beta only: no money moves, no live
 // bookmaker call, no score or code is ever invented here.
@@ -172,9 +173,14 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   const trialView = (row) => row && {
     startedAt: row.startedAt, expiresAt: row.expiresAt,
     active: now() < row.expiresAt, days: TRIAL_DAYS, cardRequired: false,
-    chat: false, fullBoard: true,
-    oneTimeSlips: row.oneTimeSlips,
-    note: 'One day, no card, full board, no chat. Steady 2 and Banker are given once, at trial start.',
+    chat: false, fullBoard: false,
+    freeTrialCode: {
+      category: 'three_odds', name: '3 odds',
+      revealed: Boolean(row.freeTrialCodeRevealedAt),
+      revealedAt: row.freeTrialCodeRevealedAt || null,
+      boardDate: row.freeTrialCodeBoardDate || null,
+    },
+    note: 'One day, no card, no chat. The only Free Trial value is the 3 odds slip code, shown one time only.',
   };
 
   function referralRow(userId) {
@@ -266,27 +272,44 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     trialStatus(userId) {
       const row = trialRow(userId);
       return row ? { ok: true, trial: trialView(row) }
-        : { ok: true, trial: null, note: 'Trial not started. One day, no card, full board, no chat, plus one-time Steady 2 and Banker slips.' };
+        : { ok: true, trial: null, note: 'Trial not started. One day, no card, no chat. The only Free Trial value is the 3 odds slip code, shown one time only.' };
     },
     startTrial(userId) {
       if (trialRow(userId)) return { ok: false, reason: 'trial_already_used' };
       const board = getBoard();
-      const pick = (category) => {
-        const slip = (board.slips || []).find((s) => s.category === category);
-        return slip
-          ? { category, name: slip.name, code: slip.code, loadUrl: slip.loadUrl,
-            status: slip.status, combinedOdds: slip.combinedOdds }
-          : { category, name: category, code: null, loadUrl: null,
-            status: 'empty', combinedOdds: null };
-      };
       const t = now();
+      // No code is captured or shown at trial start. The 3 odds code
+      // is revealed one time only through revealFreeTrialCode, which
+      // records the reveal against this account before returning it.
       const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
         boardDate: board.date || null,
-        oneTimeSlips: [pick('steady_2'), pick('banker_treble')] };
+        freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null };
       db.data.trials.push(row);
       audit('trial.started', { userId, boardDate: row.boardDate });
       db.save();
       return { ok: true, trial: trialView(row) };
+    },
+    // The one time Free Trial reveal, recorded against the account.
+    // A day with no 3 odds code, because the rollover guard refused
+    // to pad the slip, returns an honest empty state and does not
+    // consume the reveal. A second call never returns the code.
+    revealFreeTrialCode(userId, board) {
+      const row = userId && trialRow(userId);
+      if (!row || now() >= row.expiresAt) {
+        return { slip: null, state: 'trial_not_active' };
+      }
+      if (row.freeTrialCodeRevealedAt) {
+        return { slip: null, state: 'already-revealed' };
+      }
+      const slip = board?.freeTrialSlip || (board?.slips || []).find((x) => x.category === 'three_odds');
+      if (!slip || slip.category !== 'three_odds' || !slip.code) {
+        return { slip: null, state: 'empty-today' };
+      }
+      row.freeTrialCodeRevealedAt = now();
+      row.freeTrialCodeBoardDate = board.date || null;
+      audit('trial.free_trial_code_revealed', { userId, boardDate: row.freeTrialCodeBoardDate });
+      db.save();
+      return { slip, state: 'revealed' };
     },
     trialActive(userId) {
       const row = userId && trialRow(userId);

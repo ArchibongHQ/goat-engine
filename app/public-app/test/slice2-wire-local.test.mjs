@@ -93,7 +93,7 @@ test('free trial dashboard gets summary, no slip or feeling lucky code', async (
     assert.equal(d.reports.access, 'summary');
     assert.deepEqual(d.slips, []);
     assert.equal(d.feelingLucky.code, null);
-    assert.ok(d.reports.freeTrialPick);
+    assert.equal(d.reports.freeTrialPick, null); // Test-change-reason: Peter's correction of 20 Dec 2026, no free pick value.
   });
 });
 

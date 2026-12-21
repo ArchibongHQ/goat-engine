@@ -16,7 +16,7 @@ import { createTrialPreview } from '../trial-lifecycle/src/index.mjs';
 const STEP_META = Object.freeze({
   'sign-in': { label: 'Create your account or sign in', href: '#account' },
   'age-consent': { label: 'Confirm you are 18 or older and accept the Terms', href: '#account' },
-  'trial-pick': { label: 'See your Free Trial pick on today board', href: '#board' },
+  'trial-pick': { label: 'See your Free Trial 3 odds code, shown one time only', href: '#board' },
   upgrade: { label: 'Compare plans with exact prices', href: '#home' },
   'how-billing-works': { label: 'Read how billing works (under a minute)', href: '#help' },
   payment: { label: 'Pay for a pass', href: '#account' },

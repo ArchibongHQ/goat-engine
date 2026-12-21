@@ -119,7 +119,7 @@ test('board feed wiring: paid entitlement sees codes, anonymous does not', async
   const anon = await call('/api/board');
   assert.equal(anon.body.access, 'summary');
   assert.deepEqual(anon.body.slips, []); // Free Trial has no slips
-  assert.equal(anon.body.freeTrialPick.eventId, 'e1');
+  assert.equal(anon.body.freeTrialPick, null); // Test-change-reason: Peter's correction of 20 Dec 2026.
   const paid = await call('/api/board', { auth: token });
   assert.equal(paid.body.access, 'full');
   assert.equal(paid.body.slips[0].name, 'Steady 2');

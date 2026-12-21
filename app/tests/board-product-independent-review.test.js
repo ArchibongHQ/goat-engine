@@ -21,11 +21,19 @@ const board = boardFromCodes(fixture, {
 });
 const NOW = '2026-12-16T08:00:00Z';
 
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value, so Free Trial gets no pick and no code before the account reveal.
 test('review: tier fence strips slip fields nested in selections', () => {
   const free = tierReadModel(board, 'free-trial', { now: NOW });
-  assert.equal(free.pick.pick, 'Over 1.5');
+  assert.equal(free.pick, null);
+  assert.deepEqual(free.slips, []);
   assert.ok(!JSON.stringify(free).includes('TEST40'));
   assert.ok(!JSON.stringify(free).includes('TEST01'));
+  const revealed = tierReadModel(board, 'free-trial', { now: NOW,
+    freeTrialSlip: { category: 'three_odds', name: '3 odds', code: 'TEST03', legs: 3 },
+    freeTrialRevealState: 'revealed' });
+  assert.deepEqual(revealed.slips.map((x) => x.code), ['TEST03']);
+  assert.ok(!JSON.stringify(revealed).includes('TEST40'));
+  assert.ok(!JSON.stringify(revealed).includes('TEST01'));
   const jjc = tierReadModel(board, 'jjc', { now: NOW });
   assert.ok(!('code' in jjc.selections[0]) && !('slip' in jjc.selections[0]));
   assert.ok(!('feelingLucky' in jjc.selections[0]));

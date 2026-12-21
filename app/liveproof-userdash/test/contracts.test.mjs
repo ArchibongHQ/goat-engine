@@ -28,7 +28,8 @@ test('every tier builds all fifteen screens from bundle plus snapshot', () => {
 
 test('tier fencing: codes and bodies only inside the tier, corners top tier only', () => {
   const expectCopyable = {
-    'free-trial': [],
+    // Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value.
+    'free-trial': ['odds-3'],
     jjc: ['odds-2', 'odds-3'],
     'obong-owo': ['odds-2', 'odds-3', 'odds-5', 'goal-rush', 'specialist'],
     odogwu: ['odds-2', 'odds-3', 'odds-5', 'goal-rush', 'specialist', 'corners'],

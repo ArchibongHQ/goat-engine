@@ -12,13 +12,15 @@ import { CATEGORY_DEFS } from '../board-product/src/index.js';
 // Approved 13 user categories only. Shadow and retired rows are stripped
 // and reported without a code. Overnight is an early Odogwu row only.
 const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
-const RETIRED_DEFS = [['three_odds', '3 odds'], ['hundred_odds', '100 odds'],
+const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
+const RETIRED_DEFS = [['hundred_odds', '100 odds'],
   ['thousand_odds', '1000 odds'], ['twenty_thousand_odds', '20,000 odds'],
   ['defensible_10', 'Defensible 10'], ['match_result_10', 'Match result 10'],
   ['top_5', 'Top 5']];
 const ALL_DEFS = [
   ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
   ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
+  [FREE_TRIAL_DEF[0], FREE_TRIAL_DEF[1], 'free-trial'],
   ['overnight', 'Overnight', 'early'],
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
@@ -247,6 +249,11 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     };
   };
   const slips = CATEGORY_DEFS.map((c) => rowFor([c.category, c.name]));
+  // The 3 odds slip is the one Free Trial code, shown one time only
+  // through the account reveal. It is kept apart from the thirteen
+  // paid categories so no surface can serve it by accident. The
+  // enhanced variant is a different slip and never substitutes.
+  const freeTrialSlip = rowFor(FREE_TRIAL_DEF);
   const earlyOvernight = present.has('overnight') ? rowFor(['overnight', 'Overnight']) : null;
   const stripped = (kind) => ALL_DEFS
     .filter(([id, , k]) => k === kind && present.has(id)).map(strippedRow);
@@ -273,7 +280,7 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
     source: 'local-run-folder',
-    slips, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
+    slips, freeTrialSlip, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
@@ -288,12 +295,12 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
 // Promise 13: tiered daily report shape. Sections name what the tier
 // gets; codes only ride in slips for paid tiers, never in a preview.
 const REPORT_SECTIONS = {
-  'free-trial': ['free-trial-pick', 'report-preview'],
+  'free-trial': ['free-trial-three-odds'],
   jjc: ['daily-board', 'slip-categories'],
   'obong-owo': ['daily-board', 'all-fixtures', 'slip-categories', 'specialist'],
   odogwu: ['early-report', 'daily-board', 'all-fixtures', 'slip-categories', 'specialist'],
 };
-function dailyReport(board, tier, slips) {
+function dailyReport(board, tier, slips, freeTrialSlip = null) {
   const preview = tier === 'free-trial';
   return {
     tier, date: board.date, access: preview ? 'preview' : 'full',
@@ -302,19 +309,26 @@ function dailyReport(board, tier, slips) {
     // Promise 14: all 13 categories listed. Preview rows are locked
     // names only, with no code, legs or odds to leak.
     categories: preview
-      ? CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))
+      ? [{ category: 'three_odds', name: '3 odds', code: freeTrialSlip?.code || null,
+          legs: freeTrialSlip?.legs || 0, combinedOdds: freeTrialSlip?.combinedOdds ?? null,
+          status: freeTrialSlip?.code ? 'booked' : 'empty', locked: !freeTrialSlip?.code },
+        ...CATEGORY_DEFS.map((c) => ({ category: c.category, name: c.name, code: null, locked: true }))]
       : slips.filter((x) => resolveDef(x)?.[2] === 'user')
           .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
             combinedOdds: x.combinedOdds, status: x.status, locked: false })),
     note: preview
-      ? 'Report preview: counts, category names and one pick. Codes and full fixtures need a paid plan.'
+      ? 'Free Trial value is the 3 odds slip code, shown one time only. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
   };
 }
 
-// Tiered delivery: free trial sees summary plus one strongest clean pick;
-// paid tiers see slips and all fixtures. Entitlement decides, never client.
-export function boardForTier(board, tier = 'free-trial') {
+// Tiered delivery: the Free Trial user sees the 3 odds slip code one
+// time only, and no other code. The account layer records the reveal
+// and passes the revealed slip in explicitly. Without that explicit
+// slip this fence serves no code at all, so a repeated read, a chat
+// prompt, or an anonymous read can never show the code a second time.
+// Paid tiers see slips and all fixtures. Entitlement decides, never client.
+export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null, freeTrialRevealState = null } = {}) {
   const feelingLucky = { status: 'whatsapp_only', available: false, code: null, loadUrl: null, legs: [], note: 'Feeling Lucky is sent on WhatsApp once daily. It is never served in the app or dashboard.' };
   // Allowlist, never denylist: a corrupt or renamed entitlement tier
   // must fall to the free summary, not unlock the full board. The
@@ -342,22 +356,33 @@ export function boardForTier(board, tier = 'free-trial') {
   const overnight = safe.earlyOvernight
     ?? boardSlips.find((slip) => resolveDef(slip)?.[2] === 'early') ?? null;
   if (knownTier !== 'free-trial') {
-    const slips = knownTier === 'odogwu' && overnight ? [...userSlips, overnight] : userSlips;
+    const threeOdds = safe.freeTrialSlip?.category === 'three_odds' ? safe.freeTrialSlip
+      : userSlips.find((x) => x.category === 'three_odds') || null;
+    const paidSlips = threeOdds?.code && !userSlips.includes(threeOdds) ? [...userSlips, threeOdds] : userSlips;
+    const slips = knownTier === 'odogwu' && overnight ? [...paidSlips, overnight] : paidSlips;
     return { ...view, tier: knownTier, access: 'full', slips,
-      dailyReport: dailyReport(view, knownTier, slips),
+      dailyReport: dailyReport(view, knownTier, userSlips),
       earlyOvernight: knownTier === 'odogwu' ? overnight : null, feelingLucky };
   }
-  const cleanPicks = boardFixtures.filter((f) => f?.decision === 'selection' && f.lbEv !== null && f.lbEv > 0)
-    .sort((a, b) => b.lbEv - a.lbEv);
+  const revealed = freeTrialSlip?.category === 'three_odds' && freeTrialSlip?.code
+    ? freeTrialSlip : null;
+  const revealState = revealed ? 'revealed'
+    : freeTrialRevealState || ((safe.freeTrialSlip?.code || boardSlips.some((x) => x.category === 'three_odds' && x.code)) ? 'not-revealed' : 'empty-today');
   return {
     status: view.status, date: view.date, run: view.run, generatedAt: view.generatedAt,
     tier: 'free-trial', access: 'summary', counts: view.counts, note: view.note,
     coverage: view.coverage ?? boardCoverage(boardFixtures),
-    slips: [], earlyOvernight: null,
+    slips: revealed ? [revealed] : [], earlyOvernight: null,
     fixtures: [],
-    freeTrialPick: cleanPicks[0] || null,
-    freeTrialNote: cleanPicks.length ? 'Strongest clean pick by lower-bound EV.' : 'No clean pick today. Empty is honest, never padded.',
-    dailyReport: dailyReport(view, 'free-trial', []),
+    freeTrialPick: null,
+    freeTrialSlip: revealed,
+    freeTrialRevealState: revealState,
+    freeTrialNote: revealed
+      ? 'Your one Free Trial code is the 3 odds slip code. It is shown one time only.'
+      : revealState === 'already-revealed'
+        ? 'Your one Free Trial code has already been shown. It is not shown again.'
+        : 'No 3 odds slip code qualified today. The one time reveal is not used, and nothing is padded.',
+    dailyReport: dailyReport(view, 'free-trial', [], revealed),
     feelingLucky,
   };
 }

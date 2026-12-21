@@ -173,9 +173,16 @@ test("P21 founding badge and price lock only for cohort", () => {
   assert.equal(P.foundingBadge({ id: "user-founding-1", priceAtJoin: 1899 }, fx.cohort).badge, "Founding");
   assert.equal(P.foundingBadge({ id: "other" }, fx.cohort).badge, null);
 });
-test("P22 trial pick preview plus conversion preview mints no code", () => {
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the
+// 3 odds slip code, shown one time only, the only Free Trial value.
+test("P22 trial 3 odds code one time only plus conversion preview mints no code", () => {
   const bundle = { signed: true, strongestCleanPick: fx.legs[0] };
-  assert.equal(P.dailyReport(bundle, "free_trial").pick.fixtureId, "fx-1");
+  const unrevealed = P.dailyReport(bundle, "free_trial");
+  assert.equal(unrevealed.pick, null);
+  assert.deepEqual(unrevealed.slips, []);
+  const revealed = P.dailyReport(bundle, "free_trial",
+    { freeTrialSlip: { category: "three_odds", code: "THREE1" } });
+  assert.deepEqual(revealed.slips.map((x) => x.code), ["THREE1"]);
   const prev = P.trialConversionPreview(fx.legs.slice(0, 1), mappingTable, "book-a", "book-b");
   assert.equal(prev.preview, true); assert.equal(prev.codeMinted, false); assert.equal(prev.code, null);
 });
@@ -228,7 +235,10 @@ test("approved 13 exact names, Corners kept empty, shadow stripped not counted",
   assert.equal(cats.complete, true);
   assert.equal(cats.categories.find((c) => c.name === "Corners 10").legCount, 0);
   assert.deepEqual(cats.shadowStripped.map((s) => s.name), ["xG 10", "NONSENIOR"]);
-  assert.deepEqual(cats.retiredStripped.map((s) => s.name), ["3 odds"]);
+  assert.deepEqual(cats.retiredStripped.map((s) => s.name), []);
+  // Test-change-reason: Peter's correction of 20 Dec 2026 keeps the
+  // 3 odds slip apart as the one time Free Trial code, not retired.
+  assert.equal(cats.freeTrialSlip.category, "three_odds");
   const cornerLeg = { fixtureId: "fx-c", fixture: "A vs B", market: "Corners Over 8.5", odds: 1.9, lbEv: 0.05, storyAligned: true };
   const spec = P.specialistSlips({ specialist: [cornerLeg], corners: [cornerLeg] });
   assert.equal(spec.corners.legs.length, 1);

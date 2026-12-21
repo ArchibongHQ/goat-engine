@@ -56,12 +56,14 @@ test('Promise 13/14: tiered daily report, 13 categories, overnight fenced', () =
   assert.ok(!obong.dailyReport.sections.includes('early-report'));
 });
 
-test('Promise 22: free trial pick feed plus report preview, no codes leak', () => {
+// Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value.
+test('Promise 22: free trial empty 3 odds day consumes nothing, no codes leak', () => {
   const trial = boardForTier(board, 'free-trial');
-  assert.equal(trial.freeTrialPick.home, 'A');
-  assert.equal(trial.freeTrialPick.explanation.probabilityPct, 70);
+  assert.equal(trial.freeTrialPick, null);
+  assert.equal(trial.freeTrialRevealState, 'empty-today');
+  assert.match(trial.freeTrialNote, /not used/);
   assert.equal(trial.dailyReport.access, 'preview');
-  assert.equal(trial.dailyReport.categories.length, 13);
+  assert.equal(trial.dailyReport.categories.length, 14);
   assert.ok(trial.dailyReport.categories.every((c) => c.code === null && c.locked === true));
   assert.ok(!JSON.stringify(trial).includes('TEST02'));
   assert.ok(!JSON.stringify(trial).includes('TESTON'));

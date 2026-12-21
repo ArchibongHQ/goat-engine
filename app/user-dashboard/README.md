@@ -19,7 +19,7 @@ node --test test/*.test.mjs        # tests
 
 - Reports by tier: early report, daily board, all fixtures, 2, 3 and 5
   odds, Goal Rush, specialist, corners (shadow, flag OFF, never ships),
-  Feeling Lucky, Free Trial pick. Tier preview is local only and grants
+  Feeling Lucky, Free Trial 3 odds code. Tier preview is local only and grants
   nothing. Real entitlement comes from the signed payment webhook in
   the public app.
 - Slip codes: save your own code or typed legs, bookmaker compulsory,
@@ -28,8 +28,12 @@ node --test test/*.test.mjs        # tests
 - Feeling Lucky: once daily on WhatsApp only. It is never served in
   the app or dashboard, so this screen shows no code and says why.
 - Board feed: the delivered daily board, tier-fenced by the same
-  loader the public app uses. Free Trial sees counts and one pick,
-  paid tiers see slip codes with copy buttons. No board received is
+  loader the public app uses. The Free Trial account sees the
+  3 odds slip code one time only, recorded on the local account
+  store, and no other code. Paid tiers see slip codes with copy
+  buttons. This local beta has one account and no identity proof
+  beyond it, and a server restart clears the in-memory reveal
+  record. That limit is named, not dressed up as identity proof. No board received is
   an honest empty state, never a hidden board.
 - Ticket tools: typed picks parser with per-line errors, split slip
   with balanced parts and even stake, edit or swap a market with odds

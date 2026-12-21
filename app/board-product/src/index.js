@@ -22,14 +22,16 @@ export const SPECIALIST_CATEGORIES = Object.freeze(
 export const SHADOW_CATEGORIES = Object.freeze(['xG 10', 'NONSENIOR']);
 const SHADOW_DEFS = [['xg_10', 'xG 10'], ['nonsenior', 'NONSENIOR']];
 const EARLY_DEF = ['overnight', 'Overnight'];
+const FREE_TRIAL_DEF = ['three_odds', '3 odds'];
 const RETIRED_DEFS = [
-  ['three_odds', '3 odds'], ['hundred_odds', '100 odds'], ['thousand_odds', '1000 odds'],
+  ['hundred_odds', '100 odds'], ['thousand_odds', '1000 odds'],
   ['twenty_thousand_odds', '20,000 odds'], ['defensible_10', 'Defensible 10'],
   ['match_result_10', 'Match result 10'], ['top_5', 'Top 5'],
 ];
 const ALL_DEFS = [
   ...CATEGORY_DEFS.map((c) => [c.category, c.name, 'user']),
   ...SHADOW_DEFS.map(([a, b]) => [a, b, 'shadow']),
+  [FREE_TRIAL_DEF[0], FREE_TRIAL_DEF[1], 'free-trial'],
   [EARLY_DEF[0], EARLY_DEF[1], 'early'],
   ...RETIRED_DEFS.map(([a, b]) => [a, b, 'retired']),
 ];
@@ -72,6 +74,10 @@ export function sanitizeBoardPayload(payload) {
     if (def[2] === 'shadow') { shadow.push(row); continue; }
     if (def[2] === 'retired') { retired.push(row); continue; }
     if (def[2] === 'early') { early = early ?? { ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] }; continue; }
+    if (def[2] === 'free-trial') {
+      out.freeTrialSlip = out.freeTrialSlip ?? { ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] };
+      continue;
+    }
     if (seen.has(def[0])) continue;
     seen.add(def[0]);
     categories.push({ ...row, category: def[0], name: row.display_name ?? row.name ?? def[1] });
@@ -127,6 +133,7 @@ export function boardFromCodes(codesJson, { selections = [], feelingLucky = null
       ? 'Synthetic fixture codes. Not real booking codes, not bookable.'
       : null,
     categories,
+    freeTrialSlip: rowFor(FREE_TRIAL_DEF),
     earlyOvernight: present.has(EARLY_DEF[0]) ? rowFor(EARLY_DEF) : null,
     shadowStripped: mergeStripped([], [...present.values()].filter((d) => d[2] === 'shadow')
       .map(([category, name]) => ({ category, name })), 'shadow'),
@@ -196,7 +203,7 @@ const publicSelection = (s) => s == null ? null
 
 // Q69 per-tier read model, precomputed shape. Fencing is by construction:
 // fields a tier may not see are never added to its object.
-export function tierReadModel(board, tier, { now = new Date().toISOString() } = {}) {
+export function tierReadModel(board, tier, { now = new Date().toISOString(), freeTrialSlip = null, freeTrialRevealState = null } = {}) {
   if (!TIERS.includes(tier)) throw new Error(`unknown tier ${tier}`);
   const today = lagosDate(Date.parse(now));
   const fresh = board.date === today;
@@ -211,15 +218,31 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
       : { state: 'stale', label: `Stale: last verified board is ${board.date}, not today. Showing it labelled, never as today.` },
   };
   if (tier === 'free-trial') {
-    // D22: one queued pick, no slips, no codes, no chat surface.
-    return { ...base, pick: publicSelection(board.selections[0]),
-      pickLabel: board.selections[0] ? 'Your Free Trial pick for today.' : 'No pick qualified today. Nothing invented.',
-      slips: [] };
+    // Peter's correction of 20 Dec 2026: the only Free Trial value
+    // is the 3 odds slip code, shown one time only through the
+    // account reveal. Without an explicitly revealed slip, this
+    // read model serves no code and no pick.
+    const revealed = freeTrialSlip?.category === 'three_odds' && freeTrialSlip?.code
+      ? freeTrialSlip : null;
+    return { ...base, pick: null,
+      pickLabel: revealed
+        ? 'Your one Free Trial code is the 3 odds slip code. It is shown one time only.'
+        : freeTrialRevealState === 'already-revealed'
+          ? 'Your one Free Trial code has already been shown. It is not shown again.'
+          : 'No 3 odds slip code qualified today. The one time reveal is not used, and nothing is padded.',
+      freeTrialRevealState: revealed ? 'revealed' : freeTrialRevealState || 'empty-today',
+      slips: revealed ? [{ category: 'three_odds', name: revealed.name || '3 odds',
+        code: revealed.code, legs: revealed.legs || 0,
+        synthetic: board.synthetic === true,
+        label: 'Free Trial 3 odds code, shown one time only.' }] : [] };
   }
   const clean = sanitizeBoardPayload(board);
   const paidCategories = clean.categories;
   const overnight = tier === 'odogwu' ? clean.earlyOvernight : null;
-  const slipRows = [...paidCategories, ...(overnight ? [overnight] : [])];
+  const threeOdds = clean.freeTrialSlip?.category === 'three_odds' && clean.freeTrialSlip?.code
+    ? clean.freeTrialSlip : null;
+  const slipRows = [...paidCategories, ...(threeOdds ? [threeOdds] : []),
+    ...(overnight ? [overnight] : [])];
   const rm = { ...base, categories: structuredClone(paidCategories),
     slips: slipRows.filter((c) => c.code).map((c) => ({
       category: c.category, name: c.name, code: c.code, legs: c.legs,
@@ -240,8 +263,8 @@ export function tierReadModel(board, tier, { now = new Date().toISOString() } = 
   return rm;
 }
 
-export function dashboardView(board, tier, { now, history = [] } = {}) {
-  const rm = tierReadModel(board, tier, { now });
+export function dashboardView(board, tier, { now, history = [], freeTrialSlip = null, freeTrialRevealState = null } = {}) {
+  const rm = tierReadModel(board, tier, { now, freeTrialSlip, freeTrialRevealState });
   return {
     today: { date: rm.date, freshness: rm.freshness, pick: rm.pick ?? null, categories: rm.categories ?? [] },
     slips: rm.slips,

@@ -3,7 +3,7 @@
 import { countryGate, oneTickBox } from '../legal/policy.mjs';
 
 export const TIERS = [
-  { id: 'free-trial', name: 'Free Trial', prices: [{ days: 1, naira: 0 }], chatDelaySeconds: null, note: 'One day, one trial pick, no chat.' },
+  { id: 'free-trial', name: 'Free Trial', prices: [{ days: 1, naira: 0 }], chatDelaySeconds: null, note: 'One day, the 3 odds slip code one time only, no chat.' },
   { id: 'jjc', name: 'JJC', prices: [{ days: 1, naira: 200 }], chatDelaySeconds: 60, note: 'Day pass. Chat answers after 60 seconds.' },
   { id: 'obong-owo', name: 'Ọbọñg Owo', prices: [{ days: 7, naira: 1899 }, { days: 30, naira: 5999 }], chatDelaySeconds: 10, note: 'Chat answers after 10 seconds.' },
   { id: 'odogwu', name: 'Òdógwú', prices: [{ days: 1, naira: 599 }, { days: 7, naira: 3499 }, { days: 30, naira: 9999 }], chatDelaySeconds: 0, note: 'Instant chat answers.' },
@@ -78,8 +78,8 @@ export const trialPick = ({ signedUpAt } = {}) => ({
   shownImmediately: true,
   cardRequired: false,
   signedUpAt,
-  headline: 'Your trial pick',
-  body: 'Here is today strongest clean pick with its reasoning. No card needed to see it.',
+  headline: 'Your Free Trial 3 odds code',
+  body: 'Here is your one Free Trial code, the 3 odds slip code, shown one time only. No card needed.',
 });
 
 // Share cards carry the pick label only. Account data embedded in the

@@ -41,7 +41,7 @@ Run: `node --test --test-concurrency=1 test/*.test.mjs` (23 tests)
 | Code Hub | gated | Same guard covers submit and report; coordinator wiring pending, submitterId and reporterId come from the body until then. Moderation queue wiring is a later slice. |
 | Rewards | gated | Same guard covers earn; coordinator wiring pending, userId comes from the body until then. Redeem fulfilment and expiry policy need owner sign-off before live balances exist. |
 | Chat billing before AI | gated | Gemini key in Secure Vault, DeepSeek fallback key, quota metering persisted in Neon. Billing-before-AI and delay gates proven here with zero vendor calls when unentitled. |
-| Board feed wiring | ready locally, gated live | Signed bundle consumer (Q43) or a read-only board directory on the deploy host, refreshed by the daily run. Tier fence proven: anonymous and free trial get summary plus strongest clean pick, codes only with paid entitlement, missing board is honest empty. |
+| Board feed wiring | ready locally, gated live | Signed bundle consumer (Q43) or a read-only board directory on the deploy host, refreshed by the daily run. Tier fence proven: anonymous reads get no code, a Free Trial account gets the 3 odds slip code one time only, and every other code needs paid entitlement, missing board is honest empty. |
 | Telegram parity | gated | Bot token and webhook secret in Secure Vault, webhook URL registered with Telegram, link token store persisted in Neon, bot process deployed. Link, secret check, parity snapshot and send shape proven here against the stub. |
 
 ## Known wiring gaps this harness does not hide

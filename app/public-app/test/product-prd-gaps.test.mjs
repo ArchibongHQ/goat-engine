@@ -8,15 +8,17 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
-import { normalizeAiSearchScores } from '../product.mjs';
+import { normalizeAiSearchScores, createProduct } from '../product.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'goat-product-'));
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   date: '2026-12-17',
-  codes: { 'Steady 2': 'STEADY2', 'Banker Treble': 'BANKER3' },
+  codes: { 'Steady 2': 'TEST22', 'Banker Treble': 'TEST23', '3 odds': 'TEST03' },
   slips: [
-    { category: 'steady_2', display_name: 'Steady 2', code: 'STEADY2', legs: 2, combined_odds: 2.4 },
-    { category: 'banker_treble', display_name: 'Banker Treble', code: 'BANKER3', legs: 3, combined_odds: 3.1 },
+    { category: 'steady_2', display_name: 'Steady 2', code: 'TEST22', legs: 2, combined_odds: 2.4 },
+    { category: 'banker_treble', display_name: 'Banker Treble', code: 'TEST23', legs: 3, combined_odds: 3.1 },
+    { category: 'three_odds', display_name: '3 odds', code: 'TEST03', legs: 3, combined_odds: 3.1 },
+    { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'TEST33', legs: 3, combined_odds: 3.2 },
   ],
 }));
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', verdicts: [] }));
@@ -54,24 +56,39 @@ const pay = async (token) => {
   assert.equal(sim.status, 200, JSON.stringify(sim.body));
 };
 
-test('trial: once, 1 day, no card, no chat, Steady 2 and Banker once, full board', async () => {
+// Test-change-reason: Peter's correction of 20 Dec 2026. The only
+// Free Trial value is the 3 odds slip code, shown one time only.
+test('trial: once, 1 day, no card, no chat, 3 odds code one time only', async () => {
   const token = await register();
   const anon = await call('/api/board');
   assert.equal(anon.body.access, 'summary');
+  assert.ok(!JSON.stringify(anon.body).includes('TEST03'));
   const start = await call('/api/trial/start', { method: 'POST', token, body: {} });
   assert.equal(start.status, 201);
   assert.equal(start.body.trial.cardRequired, false);
   assert.equal(start.body.trial.chat, false);
+  assert.equal(start.body.trial.fullBoard, false);
   assert.equal(start.body.trial.expiresAt - start.body.trial.startedAt, 24 * 3600e3);
-  assert.deepEqual(start.body.trial.oneTimeSlips.map((s) => s.code), ['STEADY2', 'BANKER3']);
+  assert.ok(!JSON.stringify(start.body).includes('TEST03'), 'no code at trial start');
+  assert.ok(!JSON.stringify(start.body).includes('TEST22'));
   const again = await call('/api/trial/start', { method: 'POST', token, body: {} });
   assert.equal(again.status, 422);
   assert.equal(again.body.reason, 'trial_already_used');
   const board = await call('/api/board', { token });
-  assert.equal(board.body.access, 'full');
+  assert.equal(board.body.access, 'summary');
   assert.equal(board.body.tier, 'free-trial');
+  assert.deepEqual(board.body.slips.map((x) => x.code), ['TEST03']);
+  assert.ok(!JSON.stringify(board.body).includes('TEST22'));
+  assert.ok(!JSON.stringify(board.body).includes('TEST23'));
+  assert.ok(!JSON.stringify(board.body).includes('TEST33'));
+  const second = await call('/api/board', { token });
+  assert.deepEqual(second.body.slips, []);
+  assert.equal(second.body.freeTrialRevealState, 'already-revealed');
+  assert.ok(!JSON.stringify(second.body).includes('TEST03'), 'code must not show twice');
+  const dash = await call('/api/dashboard', { token });
+  assert.ok(!JSON.stringify(dash.body).includes('TEST03'), 'dashboard must not reveal again');
   const chat = await call('/api/chat', { method: 'POST', token, body: { message: 'hi' } });
-  assert.notEqual(chat.body.reply?.includes('STEADY2'), true);
+  assert.notEqual(chat.body.reply?.includes('TEST03'), true);
 });
 
 test('referral: give 3 get 3, self and repeat claims refused, page sells benefits', async () => {
@@ -177,4 +194,24 @@ test('conversion fan-out: per-direction outcomes, Betway refused, code never min
     body: { targetBookmakers: ['NopeBet'],
       legs: [{ fixtureId: 'f1', market: '1x2', selection: 'home' }] } });
   assert.equal(unknown.body.reason, 'unknown_bookmaker');
+});
+
+// Test-change-reason: Peter's correction of 20 Dec 2026. A day with
+// no 3 odds code, because the rollover guard refused to pad the
+// slip, must not consume the one time reveal.
+test('trial: empty 3 odds day does not consume the one time reveal', () => {
+  const db = { data: { trials: [], entitlements: [] }, save() {}, audit() {} };
+  const product = createProduct({ db, prices: {}, now: () => 1000,
+    getBoard: () => ({ date: '2026-12-20', freeTrialSlip: null }) });
+  assert.equal(product.startTrial('u1').ok, true);
+  const empty = product.revealFreeTrialCode('u1',
+    { date: '2026-12-20', freeTrialSlip: { category: 'three_odds', code: null } });
+  assert.deepEqual(empty, { slip: null, state: 'empty-today' });
+  const revealed = product.revealFreeTrialCode('u1',
+    { date: '2026-12-21', freeTrialSlip: { category: 'three_odds', code: 'TEST03' } });
+  assert.equal(revealed.state, 'revealed');
+  assert.equal(revealed.slip.code, 'TEST03');
+  const again = product.revealFreeTrialCode('u1',
+    { date: '2026-12-21', freeTrialSlip: { category: 'three_odds', code: 'TEST03' } });
+  assert.deepEqual(again, { slip: null, state: 'already-revealed' });
 });

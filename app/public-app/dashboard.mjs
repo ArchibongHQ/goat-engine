@@ -92,7 +92,7 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         ? { linked: true, handle: link.handle, telegramId: String(link.telegramUserId), linkedAt: link.linkedAt ? new Date(link.linkedAt).toISOString() : null }
         : { linked: false, handle: null, telegramId: null };
       const meter = (used, limit) => ({ used, limit, remaining: Math.max(0, limit - used), resetsAt: nextLagosMidnight(now()) });
-      const board = boardFor ? boardFor(tier) : null;
+      const board = boardFor ? boardFor(tier, userId) : null;
       return {
         profile: {
           id: user.id, email: user.email, createdAt: user.createdAt,
@@ -113,6 +113,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         },
         reports: board ? { status: board.status, date: board.date, access: board.access, counts: board.counts,
           fixtures: board.fixtures || [], freeTrialPick: board.freeTrialPick || null,
+          freeTrialSlip: board.freeTrialSlip || null,
+          freeTrialRevealState: board.freeTrialRevealState || null,
           freeTrialNote: board.freeTrialNote || null, dailyReport: board.dailyReport || null,
           note: board.note }
           : { status: 'empty', date: null, access: 'none', counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 }, fixtures: [], note: 'No board published yet. Empty is honest, never padded.' },
