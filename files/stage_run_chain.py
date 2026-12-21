@@ -156,6 +156,9 @@ STAGE_FILES = (
     # Selector extraction stage five: story_selector.py loads the
     # extracted market mapping beside itself by explicit path.
     "selector_market_mapping.py",
+    # Selector extraction stage six: story_selector.py loads the
+    # extracted data scoring beside itself by explicit path.
+    "selector_data_scoring.py",
 )
 
 
