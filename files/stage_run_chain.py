@@ -153,6 +153,9 @@ STAGE_FILES = (
     # extracted story arbitration beside itself by explicit path.
     "selector_arbitration.py",
     "selector_rates.py",
+    # Selector extraction stage five: story_selector.py loads the
+    # extracted market mapping beside itself by explicit path.
+    "selector_market_mapping.py",
 )
 
 
