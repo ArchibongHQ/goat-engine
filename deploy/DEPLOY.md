@@ -227,7 +227,12 @@ optional until the paging gate, values are secret URLs:
 GOAT_ALERT_TELEGRAM_WEBHOOK, GOAT_ALERT_PHONE_WEBHOOK,
 GOAT_ALERT_DIGEST_WEBHOOK. Analytics, consent gated, optional:
 NEXT_PUBLIC_POSTHOG_KEY. Admin local state path, loopback only:
-GOAT_ADMIN_STATE_DIR.
+GOAT_ADMIN_STATE_DIR. Admin board history, loopback only:
+GOAT_DAILY_RUNS_DIR is optional: set it to the folder holding the
+daily board run folders when they live outside the default place
+beside the repository, and the admin overview and board runs
+screens read run counts and status from it and never return slip
+codes, fixture picks, credentials, or file paths.
 Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
 is the public half only and is served to browsers. The private half
 never enters the public app process; sending stays gated on an
