@@ -118,7 +118,14 @@ class BookingLinksTest(unittest.TestCase):
         html = build_report.slip_table(
             slips, {"3 odds": "VKJLYH", "Overnight": "ABC123"},
             display={})
-        self.assertIn("SportyBet code / load link", html)
+        # Test-change-reason: the public report design replaces the slip
+        # table with slip cards, so this pins the card grid, the copy
+        # button, and the same SportyBet code and load link at equal
+        # strength.
+        self.assertIn("class='slips'", html)
+        self.assertIn("class='slip reveal'", html)
+        self.assertIn("data-copy='VKJLYH'", html)
+        self.assertIn("SportyBet code: VKJLYH", html)
         self.assertIn(
             '<a href="https://www.sportybet.com/ng/?shareCode=VKJLYH">'
             "Load: https://www.sportybet.com/ng/?shareCode=VKJLYH</a>",

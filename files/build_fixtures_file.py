@@ -819,7 +819,8 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
         sel = ("No selection — no verdict issued for this fixture.")
         gv_txt = ""
 
-    head = ["<section class='card' id='%s'>" % esc(eid),
+    head = ["<section class='card' style='--i:%d;margin:0' id='%s'>"
+            % ((n - 1) % 9, esc(eid)),
             "<div class='fixture-head'><span class='teams'>%d. %s v %s"
             "</span>" % (n, esc(home), esc(away))]
     if verdict and not is_no_bet(verdict) and verdict.get("market"):
@@ -834,15 +835,40 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
                 % (esc(league), esc(day), esc(date), esc(kickoff),
                    (" · " + esc(tlabel)) if tlabel else "",
                    esc(level), esc(eid)))
+    head.append(
+        "<div class='final'><small>Final pick</small><strong>%s</strong>"
+        "</div>" % esc(sel))
+    confidence = (verdict or {}).get("confidence")
+    confidence_text = ("%.1f%%" % confidence
+                       if isinstance(confidence, (int, float))
+                       and not isinstance(confidence, bool)
+                       else "Not publicly available")
+    head.append(
+        "<div class='facts'>"
+        "<div class='fact'><b>%s</b><span>Interim chance</span></div>"
+        "<div class='fact'><b>%s</b><span>Odds</span></div>"
+        "<div class='fact'><b>%s</b><span>Value</span></div>"
+        "<div class='fact'><b>%s</b><span>Status</span></div></div>"
+        % (esc(confidence_text),
+           esc(br.fmt_odds((verdict or {}).get("odds"))),
+           esc("Value edge %s" % br.fmt_edge(
+               (verdict or {}).get("value_edge"))
+               if (verdict or {}).get("value_edge") is not None
+               else "Not publicly available"),
+           esc("Selection" if verdict and not is_no_bet(verdict)
+               and verdict.get("market") else "No bet")))
+    reasoning = []
     if gv_txt:
-        head.append("<div class='meta'>%s</div>" % esc(gv_txt))
-    head.append("<p>%s</p>" % esc(sel))
+        reasoning.append("<div class='meta'>%s</div>" % esc(gv_txt))
     # Slice 8: two picks per fixture (first + story runner-up with
     # confidence, odds, EV and why the first won), rendered by the
     # shared board helper so both files say the same thing.
     if (verdict and not is_no_bet(verdict) and verdict.get("market")
             and hasattr(br, "render_two_picks")):
-        head.append(br.render_two_picks(verdict))
+        reasoning.append(br.render_two_picks(verdict))
+    if reasoning:
+        head.append("<details><summary>Why this pick</summary>%s</details>"
+                    % "".join(reasoning))
 
     if event is None:
         head.append("<p><b>Acquisition record unavailable</b> — this "
@@ -1060,61 +1086,71 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
         "future_selections": len(_bp.future_selections(
             list(ctx["verdicts"].values()), now)),
     }
+    hero_html = br.public_hero(
+        "Every fixture, clear at a glance.",
+        "Start with the summary. Each fixture card shows the final pick "
+        "first. Reasoning, enriched statistics, odds comparison, expected "
+        "goals detail, market inventory, and full data stay hidden until "
+        "you open them.",
+        [date, "%d fixtures" % stats["fixtures"],
+         "Kickoff order", "Data file. No booking data."])
+    _excluded_n = stats["excluded"] if stats["excluded"] is not None else 0
+    _listed_n = stats["listed"] if stats["listed"] is not None else stats["fixtures"] + _excluded_n
+    _reported_n = stats["reported"] if stats["reported"] is not None else stats["fixtures"]
     dash = (
-        "<div class='card'><h2>Coverage dashboard — %s%s</h2>"
-        "<table>"
-        "<tr><td>Fixtures</td><td>%d</td></tr>"
-        "<tr><td>Listed</td><td>%s</td></tr>"
-        "<tr><td>Reported</td><td>%s</td></tr>"
-        "<tr><td>Excluded, named below</td><td>%s</td></tr>"
-        "<tr><td>Future selections</td><td>%d</td></tr>"
-        "<tr><td>With a verdict</td><td>%d</td></tr>"
-        "<tr><td>Selections</td><td>%d</td></tr>"
-        "<tr><td>No bet</td><td>%d</td></tr>"
-        "<tr><td>Without a verdict</td><td>%d</td></tr>"
-        "<tr><td>MSport 1X2 priced</td><td>%d</td></tr>"
-        "<tr><td>Football-data xG covered</td><td>%d</td></tr>"
-        "<tr><td>Markets rendered</td><td>%d</td></tr>"
-        "<tr><td>Outcomes rendered</td><td>%d</td></tr>"
-        "<tr><td>Generated</td><td>%s</td></tr>"
-        "</table>"
-        "<p class='sub'>Data file — no booking data of any kind. "
-        "Selections (where shown) are the board's verdicts; the "
-        "board report carries the booking details. Odds comparison is "
-        "MSport 1X2 only. xG is football-data.co.uk season xG where "
-        "covered; "
-        "FotMob xG is not presented as a live source.</p></div>"
-        % (esc(date), esc(title_suffix), stats["fixtures"],
-           stats["listed"] if stats["listed"] is not None
-           else "not recorded",
-           stats["reported"] if stats["reported"] is not None
-           else "not recorded",
-           stats["excluded"] if stats["excluded"] is not None
-           else "not recorded",
-           stats["future_selections"],
-           stats["with_verdict"], stats["selections"],
-           stats["no_bets"], stats["without_verdict"],
-           stats["msport_priced"], stats["xg_covered"], stats["markets"],
-           stats["outcomes"], esc(generated_at)))
+        "<section id='summary'><h2>Summary</h2>"
+        "<p class='lede'>These numbers describe the whole fixture file. "
+        "Coverage limits sit here, before the fixture cards, so the reader "
+        "sees them in time.</p><div class='tiles'>"
+        "<div class='tile reveal' style='--i:0'><b>%d</b>"
+        "<span>Listed fixtures</span><small>%d reported and %d excluded, "
+        "named below. %d future selections.</small></div>"
+        "<div class='tile reveal' style='--i:1'><b>%d</b>"
+        "<span>Selections</span><small>%d with a verdict, %d no bet and "
+        "%d without a verdict.</small></div>"
+        "<div class='tile reveal' style='--i:2'><b>%d</b>"
+        "<span>Markets rendered</span><small>%d outcomes rendered.</small>"
+        "</div>"
+        "<div class='tile reveal' style='--i:3'><b>%d</b>"
+        "<span>Football-data xG covered</span><small>MSport 1X2 priced "
+        "for %d fixtures.</small></div></div>"
+        "<div class='panel'><h3>Coverage and limits</h3>"
+        "<p>Generated %s. This is a data file with no booking data of any "
+        "kind. Selections are the board verdicts. The board report carries "
+        "the booking details. Odds comparison is MSport 1X2 only. Expected "
+        "goals detail is football-data.co.uk season xG where covered. "
+        "FotMob xG is not presented as a live source.</p></div></section>"
+        % (_listed_n, _reported_n, _excluded_n,
+           stats["future_selections"], stats["selections"],
+           stats["with_verdict"], stats["no_bets"],
+           stats["without_verdict"], stats["markets"], stats["outcomes"],
+           stats["xg_covered"], stats["msport_priced"],
+           esc(generated_at)))
     index_html = future_selections_index_html(
         br, ctx["verdicts"], now)
     excluded_html = excluded_fixtures_html(
         br, _listed, ctx["verdicts"], ctx.get("excluded"))
     doc = ("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-           "<title>GOAT AI — All fixtures %s%s</title><style>%s</style>"
-           "</head><body><main>"
-           "<h1>GOAT AI — All fixtures, %s%s</h1>"
-           "<p class='sub'>Every fixture acquired on %s, future "
-           "selections first, then future fixtures, then started "
-           "fixtures, each in kickoff order, "
-           "with its enriched stats, odds comparison, xG &amp; missing "
-           "info, and full market inventory. %d fixtures.</p>"
-           "%s%s%s%s"
-           "</main></body></html>"
-           % (esc(date), esc(title_suffix), br.CSS + FULL_DATA_CSS, esc(date),
-              esc(title_suffix), esc(date), stats["fixtures"], dash,
-              index_html, excluded_html, "".join(blocks)))
-    return doc, stats
+           "<meta name='viewport' content='width=device-width, "
+           "initial-scale=1'>"
+           "<title>GOAT AI, all fixtures %s%s</title><style>%s</style>"
+           "</head><body>%s"
+           "<nav aria-label='Report sections'><div class='nav-inner'>"
+           "<a href='#summary'>Summary</a>"
+           "<a href='#future-selections'>Future selections</a>"
+           "<a href='#fixtures'>Fixtures</a>"
+           "</div></nav><main>%s%s%s"
+           "<section id='fixtures'><h2>Fixtures</h2>"
+           "<p class='lede'>Every fixture acquired on %s appears with "
+           "future selections first, then future fixtures, then started "
+           "fixtures, each in kickoff order. The final pick is first on "
+           "each card. Full data stays available inside the card.</p>"
+           "<div class='fixtures'>%s</div></section>"
+           "</main><script>%s</script></body></html>"
+           % (esc(date), esc(title_suffix), br.CSS + FULL_DATA_CSS,
+              hero_html, dash, index_html, excluded_html, esc(date),
+              "".join(blocks), br.REPORT_JS))
+    return br.board_presentation.clean_dashes(doc), stats
 
 def _sha256_file(path):
     h = hashlib.sha256()
