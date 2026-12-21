@@ -3247,6 +3247,19 @@ for ev in events:
             rec["news"] = _rss_no_news()
     else:
         rec["news"] = _rss_no_news()
+    # Restored endpoint families (owner order, 21 Dec 2026): carry the
+    # acquisition context block into the enrichment packet so the
+    # engine and the full data section consume it or name it missing.
+    # Consensus, prediction, and language model families contribute
+    # through the capped decision signal the owner approved.
+    rec["restored_endpoint_context"] = ev.get(
+        "restored_endpoint_context") or {
+            "status": "missing",
+            "reason": "acquisition restored endpoint stage did not run"}
+    rec["restored_decision_signal"] = ev.get(
+        "restored_decision_signal") or {
+            "score": 0.0, "contributions": [],
+            "affects_selections": False}
     enrichment[ev["eventId"]] = rec
 
 atomic_write(os.path.join(WORK, "enrichment_v2.json"), enrichment)
@@ -3435,6 +3448,14 @@ cov_families["statscoverage_present"] = {
 cov_families["news"] = {
     "count": cnt(lambda e: (enr(e, "news", "status") == "has_news")),
     "of_180": N, "pct_of_180": pct_of(cnt(lambda e: (enr(e, "news", "status") == "has_news")), N)}
+cov_families["restored_endpoint_context"] = {
+    "count": cnt(lambda e: isinstance(
+        enr(e, "restored_endpoint_context"), dict)
+        and len(enr(e, "restored_endpoint_context")) >= 16),
+    "of_180": N,
+    "pct_of_180": pct_of(cnt(lambda e: isinstance(
+        enr(e, "restored_endpoint_context"), dict)
+        and len(enr(e, "restored_endpoint_context")) >= 16), N)}
 cov_families["rest_days"] = {
     "count_both_teams": cnt(lambda e: (enr(e, "enrichment", "match_performance", "home", "rest_days", "value") is not None
                                        and enr(e, "enrichment", "match_performance", "away", "rest_days", "value") is not None)),
