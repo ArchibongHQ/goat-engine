@@ -684,9 +684,68 @@ def release_gate(board, cfg=None):
     booking = _parse_time(board.get("booking_time")
                           or board.get("generated_at"))
     checks = {name: [] for name in (
-        "board_content", "reconciliation", "cutoff", "freshness",
-        "audit_completeness",
+        "board_content", "board_completeness", "reconciliation",
+        "cutoff", "freshness", "audit_completeness",
         "zero_threshold_violating_slip_legs")}
+    # Board completeness (21 Dec 2026): twenty nine fixtures were
+    # still to kick off and only four unique fixtures reached the
+    # slips, while every other check passed. Eligible selections
+    # existed, the Lottery ticket and the long slips shipped
+    # empty, and no per fixture reason explained the collapse.
+    # A board in that state withholds loudly. Thin slips still
+    # ship short and are never padded; this gate only refuses to
+    # call a collapsed board complete. A small board is not
+    # judged, because a quiet day can honestly carry few picks.
+    eligible_cards = [
+        c for c in cards if _is_selection_card(c)
+        and c.get("slip_eligible") is True]
+    slip_fixture_ids = {
+        str(leg.get("eventId") or leg.get("event_id"))
+        for _name, legs in _slips(board) for leg in legs
+        if leg.get("eventId") or leg.get("event_id")}
+    if len(eligible_cards) >= 10:
+        floor = -(-len(eligible_cards) // 4)
+        if len(slip_fixture_ids) < floor:
+            checks["board_completeness"].append(
+                "slip coverage collapse: %d unique fixture(s) on "
+                "slips from %d slip eligible selection(s), floor "
+                "is %d unique fixture(s); name a reason per "
+                "excluded fixture or fix the collapse"
+                % (len(slip_fixture_ids), len(eligible_cards),
+                   floor))
+        raw_slips = board.get("slips") or []
+        if isinstance(raw_slips, dict):
+            raw_slips = [dict(v or {}, category=k)
+                         for k, v in raw_slips.items()]
+        below_clean = [
+            c for c in eligible_cards
+            if (_lb_ev(c) is not None
+                and _lb_ev(c) < t["clean_lb_ev_floor"])]
+        reasons = board.get("completeness_reasons") or {}
+        unexplained = [
+            c for c in below_clean
+            if str(c.get("eventId")) not in reasons]
+        for slip in raw_slips:
+            if not isinstance(slip, dict) or slip.get("legs"):
+                continue
+            category = str(slip.get("category")
+                           or slip.get("name") or "").lower()
+            if category in LOTTERY_CATEGORIES \
+                    and len(unexplained) >= 3:
+                checks["board_completeness"].append(
+                    "lottery ticket empty while %d eligible "
+                    "selection(s) sit below the clean floor with "
+                    "no named reason per fixture"
+                    % len(unexplained))
+            if category in ("long_50", "long_100", "bold_10",
+                            "bold_20") \
+                    and len(slip_fixture_ids) < floor:
+                checks["board_completeness"].append(
+                    "%s empty during a slip coverage collapse: "
+                    "%d unique fixture(s) on slips from %d "
+                    "eligible selection(s)"
+                    % (category, len(slip_fixture_ids),
+                       len(eligible_cards)))
     if not cards:
         checks["board_content"].append(
             "empty board: no cards, nothing to release")
@@ -811,6 +870,8 @@ def release_gate(board, cfg=None):
             "release_gates": {
                 "board_content":
                     result_checks["board_content"]["passed"],
+                "board_completeness":
+                    result_checks["board_completeness"]["passed"],
                 "reconciliation":
                     result_checks["reconciliation"]["passed"],
                 "cutoff": result_checks["cutoff"]["passed"],
@@ -826,6 +887,10 @@ def release_gate(board, cfg=None):
                                for f in c["failures"]],
                 "counts": {"cards": len(cards),
                            "slips": len(_slips(board)),
+                           "eligible_selections":
+                               len(eligible_cards),
+                           "unique_slip_fixtures":
+                               len(slip_fixture_ids),
                            "quarantined": len(quarantined)}},
             "config_version": cfg["version"],
             "config_hash": config_hash(cfg),

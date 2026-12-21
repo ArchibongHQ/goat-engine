@@ -276,7 +276,7 @@ class TestCoordinatorRulings(unittest.TestCase):
         self.assertEqual(set(art["release_gates"]), {
             "reconciliation", "cutoff", "freshness",
             "audit_completeness", "threshold_violations",
-            "board_content"})
+            "board_content", "board_completeness"})
         self.assertEqual(art["cards"][0]["audit_status"],
                          "SUPPORTED")
         self.assertEqual(art["metrics"]["n_graded"], 1)
