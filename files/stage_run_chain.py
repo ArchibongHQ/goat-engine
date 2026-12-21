@@ -152,6 +152,7 @@ STAGE_FILES = (
     # Selector extraction stage three: story_selector.py loads the
     # extracted story arbitration beside itself by explicit path.
     "selector_arbitration.py",
+    "selector_rates.py",
 )
 
 
