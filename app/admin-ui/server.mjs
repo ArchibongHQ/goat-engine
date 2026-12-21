@@ -674,8 +674,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const allBoardIncidents = () => {
     const realIncidents = boardHistory().incidents;
     const realIds = new Set(realIncidents.map((incident) => incident.id));
+    // A real withheld incident is acknowledged by a saved local
+    // record carrying the same identifier. The daily run record
+    // stays the source of the incident itself, and the saved
+    // acknowledgement overlays its status, so the screen and the
+    // open count agree and a restart cannot reopen an incident an
+    // operator already acknowledged. A fixed incident stays fixed:
+    // an old acknowledgement never hides the fix.
+    const acknowledgements = new Map(state.incidents
+      .filter((incident) => incident.status === 'acknowledged')
+      .map((incident) => [incident.id, incident]));
     return [
-      ...realIncidents,
+      ...realIncidents.map((incident) => {
+        const acknowledgement = acknowledgements.get(incident.id);
+        if (!acknowledgement || incident.status !== 'open') return incident;
+        return {
+          ...incident,
+          status: 'acknowledged',
+          acknowledgedBy: acknowledgement.acknowledgedBy ?? null,
+          acknowledgedAt: acknowledgement.acknowledgedAt ?? null,
+        };
+      }),
       ...state.incidents
         .filter((incident) => !realIds.has(incident.id))
         .map((incident) => ({ fixAgentStatus: 'unknown', ...incident })),
@@ -1960,12 +1979,34 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         if (seg[1] === 'board-runs' && seg[2] === 'incidents' && seg[3] && seg[4] === 'acknowledge') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
-          const inc = find('incidents', seg[3]); if (!inc) return fail(res, 404, 'incident_not_found');
+          // The incident on the screen may be a real withheld
+          // incident from the daily run records or a local
+          // placeholder. Both are acknowledged the same way, and
+          // the acknowledgement is saved in the durable records
+          // file either way. One acknowledgement only: a second
+          // is refused, and a fixed incident is not open to
+          // acknowledge.
+          const shown = allBoardIncidents().find((x) => x.id === seg[3]);
+          if (!shown) return fail(res, 404, 'incident_not_found');
+          if (shown.status === 'acknowledged') {
+            return fail(res, 409, 'already_acknowledged', { status: shown.status });
+          }
+          if (shown.status !== 'open') {
+            return fail(res, 409, 'incident_not_open', { status: shown.status });
+          }
           const snapshot = snapshotQueues();
-          inc.status = 'acknowledged'; inc.acknowledgedBy = session.account.id;
+          let inc = find('incidents', seg[3]);
+          if (!inc) {
+            inc = { id: seg[3], status: 'open' };
+            state.incidents.push(inc);
+          }
+          inc.status = 'acknowledged';
+          inc.acknowledgedBy = session.account.id;
+          inc.acknowledgedAt = now().toISOString();
           if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'incident.acknowledge', inc.id, reason, {});
-          return json(res, 200, { ok: true, incident: inc, auditId: entry.id });
+          const incident = allBoardIncidents().find((x) => x.id === seg[3]) ?? inc;
+          return json(res, 200, { ok: true, incident, auditId: entry.id });
         }
         const moderation = [
           ['challenge', 'moderation', 'challengeQueue', 'challenge.moderation'],

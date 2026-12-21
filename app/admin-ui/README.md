@@ -118,7 +118,12 @@ articles, macros, tags, tier routes and the rota shape.
 - Every API route except health and login needs a session token.
 - Roles rank viewer, then operator, then admin. Viewer is read only.
   Moderation, support draft decisions and incident acknowledgement need
-  operator or above. Kill switches, feature flags, user tier and suspension,
+  operator or above. A real withheld incident from the daily run
+  records can be acknowledged like a local placeholder incident. The
+  acknowledgement is saved in the durable records file and overlays
+  the incident status, so a restart cannot reopen it and the open
+  incident count agrees with the screen. A second acknowledgement is
+  refused, and a fixed incident is not open to acknowledge. Kill switches, feature flags, user tier and suspension,
   entitlement revocation, payment reconciliation and prize fulfilment need
   admin.
 - Every mutation needs a written reason. No reason, no action (HTTP 422).
