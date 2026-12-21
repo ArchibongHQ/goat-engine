@@ -59,11 +59,21 @@ def _count(value, minimum):
 
 def evaluate(bar, result):
     """result: {days, paired_picks, paired_ci_upper, family_share,
-    clv_coverage, owner_approved}. Returns (promotable, reasons).
+    clv_coverage, clv_mean, population, owner_approved}. Returns
+    (promotable, reasons).
 
     Slice F BLOCK fix (16 Dec 2026): bool/str/NaN/inf never pass and
     never crash; shares are in [0, 1]; counts are whole numbers;
-    owner approval must be exactly True. Missing fails closed."""
+    owner approval must be exactly True. Missing fails closed.
+
+    R12 completion (20 Dec 2026): the audit bars promotion on a
+    closing line value mean of at least zero beside the coverage
+    bar, and on paired rows drawn from all candidate rows rather
+    than booked legs only. A result that declares either field is
+    now judged on it, so a negative mean or a booked-legs-only
+    population can never pass by being recorded and ignored. A
+    result that declares neither field keeps its previous
+    behaviour, because older callers predate the fields."""
     if not isinstance(bar, dict) or not isinstance(result, dict):
         return (False, ["bar and result must be dicts"])
     reasons = []
@@ -88,6 +98,17 @@ def evaluate(bar, result):
         coverage = result.get("clv_coverage")
         if not _finite(coverage) or not 0.80 <= coverage <= 1.0:
             reasons.append("CLV secondary needs >=80% coverage (tiers unpooled)")
+        if "clv_mean" in result:
+            clv_mean = result.get("clv_mean")
+            if not _finite(clv_mean) or clv_mean < 0:
+                reasons.append(
+                    "CLV secondary needs a mean of at least zero "
+                    "beside its coverage bar")
+    if "population" in result \
+            and result.get("population") != "all_candidate_rows":
+        reasons.append(
+            "paired rows must come from all candidate rows, "
+            "not booked legs only")
     if bar.get("doctrine_change") \
             and result.get("owner_approved") is not True:
         reasons.append("doctrine change needs explicit owner approval")
