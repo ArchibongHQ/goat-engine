@@ -316,6 +316,34 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
         odds_age = delta_measurement.annotate_odds_age(rows)
     except Exception as exc:  # measurement never breaks the log
         odds_age = {"status": "not_available", "error": type(exc).__name__}
+    # Combined reports staging layer (20 Dec 2026): stamp every row
+    # with its as-of snapshot facts and widened uncertainty, so the
+    # learning record can refuse leakage and price stale odds honestly.
+    # Measurement only. A failure here never breaks the log.
+    try:
+        import learning_integrity as _li
+        _params = {}
+        for _name in ("story_params.json", "gate_config.json"):
+            try:
+                with open(os.path.join(os.path.dirname(
+                        os.path.abspath(__file__)), _name)) as _fh:
+                    _params[_name] = json.load(_fh)
+            except Exception:
+                pass
+        _version = str(_params.get("gate_config.json", {}).get(
+            "version") or "unknown")
+        _stamped = []
+        for r in rows:
+            _row = _li.stamp_as_of(
+                r, r.get("odds_used_at") or used_at, _version, _params)
+            _row["identity_confidence"] = r.get("identity_confidence")
+            _row["uncertainty_sd"] = _li.widened_sd(
+                0.05, r.get("identity_confidence"),
+                r.get("odds_age_min"))
+            _stamped.append(_row)
+        rows = _stamped
+    except Exception:
+        pass
     return rows, {"unmatched_candidates": len(unmatched_cands),
                   "unmatched_selections": len(selected_keys),
                   "odds_age": odds_age}

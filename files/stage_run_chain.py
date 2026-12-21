@@ -134,6 +134,10 @@ STAGE_FILES = (
     # Selector extraction stage two: story_selector.py loads the
     # extracted grid pricing beside itself by explicit path.
     "selector_grid.py",
+    # Combined reports staging layer, 20 Dec 2026: candidate rows
+    # carry as-of stamps and morning scoring publishes the learning
+    # integrity report, so the module stages with every run folder.
+    "learning_integrity.py",
 )
 
 
