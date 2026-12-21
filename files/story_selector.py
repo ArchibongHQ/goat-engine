@@ -472,9 +472,25 @@ SIGNAL_ONLY_STORIES = ["CORRECT_SCORE"]
 ALL_STORIES = SELECTABLE_STORIES + SIGNAL_ONLY_STORIES
 COUNT_STORIES = ["CORNERS", "CARDS", "SHOTS", "FOULS", "OFFSIDES"]
 
-# Combined-score weights (rule 22): Edge 40 / Confidence 20 / Data 15 /
-# LowVar 15 / News 10. Edge is a RANKING input, never a filter (rule 21).
-W_EDGE, W_CONF, W_DATA, W_LOWVAR, W_NEWS = 40.0, 20.0, 15.0, 15.0, 10.0
+# Combined score weights, provisional shrunk scheme (combined reports
+# work, DeepSeek recommendation two, ordered live 20 Dec 2026). The old
+# weights were Edge 40, Confidence 20, Data 15, LowVar 15, News 10,
+# which put sixty of the hundred points on Edge and Confidence, and
+# both of those are functions of the same estimated chance, so the
+# chance was counted twice. Estimated weights overfit a small sample,
+# and equal weights are the robust default until the resolved pick
+# sample supports learning them. The live weights below are the old
+# weights shrunk halfway toward equal weights of twenty each, which
+# gives Edge 30, Confidence 20, Data 17.5, LowVar 17.5, News 15. The
+# probability derived share falls from sixty points to fifty points.
+# This scheme is provisional. Learned weights may replace it only
+# after at least one thousand resolved picks per family and a held out
+# comparison showing lower log loss than this shrunk scheme, judged
+# through the hypothesis registry. Edge is a ranking input, never a
+# filter.
+COMBINED_WEIGHTS_PROVISIONAL = True
+COMBINED_WEIGHTS_LEARNED_MIN_N_PER_FAMILY = 1000
+W_EDGE, W_CONF, W_DATA, W_LOWVAR, W_NEWS = 30.0, 20.0, 17.5, 17.5, 15.0
 CORNER_COMBINED_DISCOUNT = 4.0  # corner picks -4 (plan SS15).
 # Phase 2 story-first (GOAT_PHASE2_STORY_FIRST, default OFF): when the
 # flag is ON this discount is NOT applied -- corners compete on the same
@@ -3827,7 +3843,7 @@ def news_score(feats):
 
 
 def lowvar_score(odds, raw_prob):
-    """LowVar component 0-15. Full marks in the low-variance set
+    """LowVar component, scaled by its provisional weight. Full marks in the low-variance set
     (raw_prob >= 65% and odds <= ~1.55); scaled down outside it."""
     if raw_prob >= LOWVAR_MIN_PROB and odds <= LOWVAR_MAX_ODDS:
         return W_LOWVAR
