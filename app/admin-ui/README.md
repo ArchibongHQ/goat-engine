@@ -17,10 +17,16 @@ attempt status. Slip codes and fixture picks are not shown on those admin
 screens. Set `GOAT_DAILY_RUNS_DIR` when the daily run folders live somewhere
 else. Vendor state remains local placeholder until the real providers are
 wired. No invented users, wins or money. No vendor keys are read, and no
-money moves here. The audit log is the one durable part:
-set `ADMIN_AUDIT_LOG_PATH` to a file path and the hash-chained audit entries
+money moves here. Two local stores are durable when their paths are set.
+Set `ADMIN_AUDIT_LOG_PATH` to a file path and the hash-chained audit entries
 are appended to that file (one JSON entry per line, fsynced) and survive
-restart. Without it the audit log stays in memory, as before.
+restart. Set `ADMIN_CONTROLS_PATH` to a file path and the kill switches,
+feature flags, cost feed, abuse rules, and harm controls are saved to that
+file on every change and loaded again at boot. A corrupt controls file is
+named in health and blocks control changes, so an engaged kill switch is
+never silently reset by a bad file. Without either path, that part stays
+in memory, as before. The localhost supervisor sets both paths inside the
+admin state folder.
 
 ## Run
 

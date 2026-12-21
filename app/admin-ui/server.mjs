@@ -6,6 +6,8 @@
 // (Q54 shape). Real auth, database and vendors plug in at deploy time.
 // Run: node server.mjs (PORT, default 8789).
 // Set ADMIN_AUDIT_LOG_PATH for a durable file-backed audit chain.
+// Set ADMIN_CONTROLS_PATH so kill switches, feature flags, the cost
+// feed, abuse rules, and harm controls survive restart.
 import { createServer } from 'node:http';
 import {
   existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
@@ -20,6 +22,7 @@ import {
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
+import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -346,6 +349,90 @@ export function createState(seed = {}) {
 
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
+  // Durable admin controls. When ADMIN_CONTROLS_PATH is set, the saved
+  // kill switches, feature flags, cost feed, abuse rules, and harm
+  // controls load at boot and every change is written back atomically
+  // before its audit entry. A corrupt or wrong-shaped file blocks
+  // control changes and is named in health, because silently resetting
+  // an engaged kill switch to its default would hide a safety decision.
+  const controlsPath = env.ADMIN_CONTROLS_PATH || null;
+  const loadedControls = loadControlsFile(controlsPath);
+  let controlsStatus = loadedControls.status;
+  if (loadedControls.data) {
+    const data = loadedControls.data;
+    const valid = data.version === 1
+      && data.killSwitches && typeof data.killSwitches === 'object' && !Array.isArray(data.killSwitches)
+      && Object.entries(data.killSwitches).every(([name, engaged]) => state.killSwitches.has(name) && typeof engaged === 'boolean')
+      && Array.isArray(data.featureFlags)
+      && data.featureFlags.every((flag) => flag && state.featureFlags.has(flag.name)
+        && typeof flag.enabled === 'boolean' && typeof flag.owner === 'string' && flag.owner.trim()
+        && FLAG_COHORTS.includes(flag.cohort)
+        && Number.isFinite(flag.rolloutPercent) && flag.rolloutPercent >= 0 && flag.rolloutPercent <= 100
+        && !Number.isNaN(new Date(flag.expiresAt).getTime()))
+      && Array.isArray(data.costFeed)
+      && data.costFeed.every((line) => line && typeof line === 'object' && !Array.isArray(line))
+      && Array.isArray(data.abuseRules)
+      && data.abuseRules.every((rule) => rule && state.abuseRules.some((known) => known.id === rule.id)
+        && Number.isFinite(rule.threshold) && rule.threshold > 0
+        && ABUSE_ACTIONS.includes(rule.action)
+        && typeof rule.owner === 'string' && rule.owner.trim())
+      && data.harmControls && typeof data.harmControls === 'object' && !Array.isArray(data.harmControls)
+      && typeof data.harmControls.lowerVarianceFirst === 'boolean'
+      && typeof data.harmControls.lotteryTapGate === 'boolean'
+      && Number.isFinite(data.harmControls.coolingOffHours) && data.harmControls.coolingOffHours >= 0;
+    if (!valid) {
+      controlsStatus = 'corrupt';
+    } else {
+      for (const [name, engaged] of Object.entries(data.killSwitches)) state.killSwitches.set(name, engaged);
+      for (const flag of data.featureFlags) {
+        state.featureFlags.set(flag.name, {
+          name: flag.name, enabled: flag.enabled, owner: flag.owner.trim(),
+          expiresAt: new Date(flag.expiresAt).toISOString(), cohort: flag.cohort,
+          rolloutPercent: flag.rolloutPercent,
+        });
+      }
+      state.costFeed = structuredClone(data.costFeed);
+      for (const saved of data.abuseRules) {
+        const rule = state.abuseRules.find((known) => known.id === saved.id);
+        rule.threshold = saved.threshold;
+        rule.action = saved.action;
+        rule.owner = saved.owner.trim();
+      }
+      state.harmControls = {
+        lowerVarianceFirst: data.harmControls.lowerVarianceFirst,
+        lotteryTapGate: data.harmControls.lotteryTapGate,
+        coolingOffHours: data.harmControls.coolingOffHours,
+      };
+    }
+  }
+  const persistControls = () => {
+    if (!controlsPath) return;
+    if (controlsStatus === 'corrupt') throw new Error('controls store is corrupt');
+    saveControlsFile(controlsPath, {
+      version: 1,
+      updatedAt: now().toISOString(),
+      killSwitches: Object.fromEntries(state.killSwitches),
+      featureFlags: [...state.featureFlags.values()],
+      costFeed: state.costFeed,
+      abuseRules: state.abuseRules.map(({ id, threshold, action, owner }) => ({ id, threshold, action, owner })),
+      harmControls: state.harmControls,
+    });
+  };
+  // Returns false after answering with the unavailable response and
+  // rolling the in-memory change back, so a failed write never leaves
+  // the screen showing a setting that restart would lose.
+  const commitControls = (res, rollback) => {
+    try {
+      persistControls();
+      return true;
+    } catch {
+      rollback();
+      fail(res, 503, 'controls_store_unavailable', {
+        hint: 'The saved admin controls could not be written. Nothing was changed. Repair the controls file, then retry.',
+      });
+      return false;
+    }
+  };
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
   // restart. A corrupt file refuses to open: the app fails closed at boot.
@@ -823,7 +910,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, {
           ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
           subscriberData: Boolean(records && (records.joined || records.billingJoined)),
-          accountStore: records ? 'joined' : 'corrupt',
+          accountStore: records ? 'joined' : 'corrupt', controlsStore: controlsStatus,
           buildId, counts: counts(),
         });
       }
@@ -1039,12 +1126,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, {
           ok: true,
           note: 'Spend comes only from the labelled FinOps feed shape. No feed line means unknown, never guessed. Warn at 80 percent of cap, breach at 100 percent.',
+          controlsStore: controlsStatus,
           ...costReport(),
         });
       }
       if (path === '/api/kill-switches' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
-        return json(res, 200, { ok: true, switches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })) });
+        return json(res, 200, { ok: true, controlsStore: controlsStatus, switches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })) });
       }
       if (path === '/api/audit' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
@@ -1090,20 +1178,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, {
           ok: true,
           note: 'Local flags only, each with owner, expiry and rollout cohort. Expired and unassigned flags alert here.',
+          controlsStore: controlsStatus,
           ...flagReport(),
         });
       }
       if (path === '/api/abuse-rules' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
-          ok: true, rules: state.abuseRules,
+          ok: true, controlsStore: controlsStatus, rules: state.abuseRules,
           note: 'Threshold, action and owner per rule. Applying a rule needs the threshold met, a reason and an audit entry. Suspend needs admin plus step-up.',
         });
       }
       if (path === '/api/harm' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         return json(res, 200, {
-          ok: true, controls: state.harmControls, selfExclusions: state.selfExclusions,
+          ok: true, controlsStore: controlsStatus, controls: state.harmControls, selfExclusions: state.selfExclusions,
           rule: 'Lower-variance first, Lottery behind an explicit tap gate, cooling-off before higher-variance play. A self-exclusion cannot be reversed early by support or admin.',
         });
       }
@@ -1234,6 +1323,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (typeof body.engaged !== 'boolean') return fail(res, 422, 'engaged_must_be_boolean');
           const before = state.killSwitches.get(seg[2]);
           state.killSwitches.set(seg[2], body.engaged);
+          if (!commitControls(res, () => state.killSwitches.set(seg[2], before))) return;
           const entry = audit(session, 'kill_switch.toggle', seg[2], reason, { before, after: body.engaged });
           return json(res, 200, { ok: true, switch: { name: seg[2], engaged: body.engaged }, auditId: entry.id });
         }
@@ -1256,6 +1346,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt).toISOString() } : {}),
           };
           state.featureFlags.set(seg[2], flag);
+          if (!commitControls(res, () => state.featureFlags.set(seg[2], before))) return;
           const entry = audit(session, 'feature_flag.toggle', seg[2], reason, { before: before.enabled, after: flag.enabled, cohort: flag.cohort, rolloutPercent: flag.rolloutPercent });
           return json(res, 200, { ok: true, flag, auditId: entry.id });
         }
@@ -1546,6 +1637,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             ...(body.action !== undefined ? { action: body.action } : {}),
             ...(body.owner !== undefined ? { owner: String(body.owner).trim() } : {}),
           });
+          if (!commitControls(res, () => Object.assign(rule, before))) return;
           const entry = audit(session, 'abuse.rule_update', rule.id, reason, { before, after: { ...rule } });
           return json(res, 200, { ok: true, rule, auditId: entry.id });
         }
@@ -1561,6 +1653,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             ...(body.lowerVarianceFirst !== undefined ? { lowerVarianceFirst: body.lowerVarianceFirst } : {}),
             ...(body.lotteryTapGate !== undefined ? { lotteryTapGate: body.lotteryTapGate } : {}),
           });
+          if (!commitControls(res, () => { state.harmControls = before; })) return;
           const entry = audit(session, 'harm.controls_update', 'harm-controls', reason, { before, after: { ...state.harmControls } });
           return json(res, 200, { ok: true, controls: state.harmControls, auditId: entry.id });
         }
@@ -1595,7 +1688,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'costs' && seg[2] === 'feed' && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           if (!Array.isArray(body.lines)) return fail(res, 422, 'lines_must_be_array');
+          const beforeFeed = state.costFeed;
           state.costFeed = structuredClone(body.lines);
+          if (!commitControls(res, () => { state.costFeed = beforeFeed; })) return;
           const report = costReport();
           const entry = audit(session, 'costs.feed_ingest', 'cost-feed', reason, {
             lines: body.lines.length, invalid: report.invalidFeedLines.length,
