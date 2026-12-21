@@ -181,7 +181,13 @@ articles, macros, tags, tier routes and the rota shape.
 - Entitlement grant, extend and revoke, credit recording, role change,
   beta cohort and founding badge need admin, step-up and a reason. No
   refunds, credit only: credit is recorded locally, no money moves here. An active self-exclusion
-  blocks entitlement grants.
+  blocks entitlement grants. A local entitlement whose end date has
+  passed reads expired, the same derived status real public app and
+  billing entitlements already carry. Revoking an entitlement that
+  is already revoked or already expired is refused as already
+  decided, so no settled record is decided twice. Extending an
+  expired entitlement renews it from today, and extending a revoked
+  one stays refused.
 - Harm controls: lower-variance first, Lottery tap gate, cooling-off.
   A self-exclusion cannot be reversed early by support or admin; the
   denial is audited. An exclusion whose end date has passed reads

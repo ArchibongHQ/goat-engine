@@ -1054,8 +1054,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     placeholder: true,
     readOnly: false,
   });
+  // A local entitlement whose end date has passed is expired,
+  // whatever status was stored when it was granted. Real public
+  // app and billing entitlements already derive expired from the
+  // end date in the account record join, so the local rows beside
+  // them must read the same way or the screen shows two rules.
+  // A revoked entitlement stays revoked, because revocation is a
+  // decision already taken, not a date that passed.
+  const entitlementStatus = (entitlement) => (
+    entitlement.status === 'active' && entitlement.expiresAt
+      && new Date(entitlement.expiresAt).getTime() <= now().getTime()
+      ? 'expired' : entitlement.status
+  );
   const seedEntitlementView = (entitlement) => ({
     ...entitlement,
+    status: entitlementStatus(entitlement),
     source: entitlement.source || 'local_placeholder',
     placeholder: true,
     readOnly: false,
@@ -1999,6 +2012,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'revoke') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
+          // One decision only. Revoking an entitlement that is
+          // already revoked, or that has already expired, would
+          // record a second decision over a settled record, so it
+          // is refused with the settled status named.
+          const settled = entitlementStatus(ent);
+          if (settled !== 'active') {
+            return fail(res, 409, 'already_decided', { status: settled });
+          }
           const snapshot = snapshotLocalAccounts();
           ent.status = 'revoked';
           if (!commitLocalAccounts(res, snapshot)) return;
