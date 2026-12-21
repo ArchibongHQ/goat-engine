@@ -9,8 +9,10 @@
 // Set ADMIN_CONTROLS_PATH so kill switches, feature flags, the cost
 // feed, abuse rules, and harm controls survive restart.
 // Set ADMIN_RECORDS_PATH so self-exclusions, announcements,
-// milestones, beta consent records, and the local queue items with
-// their decisions survive restart. An active self-exclusion must
+// milestones, beta consent records, the local queue items with
+// their decisions, and the sign-in and step-up lockouts survive
+// restart. A restart must never hand back the ten password guesses
+// the lock had already taken away. An active self-exclusion must
 // never vanish because the admin restarted, a consent record must
 // not vanish either, and a moderation decision must not silently
 // revert to pending. A user who self-excluded in the public app
@@ -465,6 +467,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // A corrupt or wrong-shaped file blocks record changes and is named
   // in health, because silently dropping an active self-exclusion
   // would undo a safety decision the user asked for.
+  const loginFailures = new Map(); // ip -> { count, windowStartedAt, lockedUntil }
+  const stepUpFailures = new Map(); // account id -> { count, windowStartedAt, lockedUntil }
   const recordsPath = env.ADMIN_RECORDS_PATH || null;
   const loadedRecords = loadRecordsFile(recordsPath);
   let recordsStatus = loadedRecords.status;
@@ -512,6 +516,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       // were written, so an absent local accounts field is an old
       // file, not a corrupt one. A present field must hold the three
       // lists, each item carrying a text identifier.
+      // Lockouts were added after the first records files were
+      // written, so an absent lockouts field is an old file, not a
+      // corrupt one. A present field must hold the two failure
+      // lists, each entry a text key beside a count, a window start,
+      // and a lock end or no lock end.
+      && (data.lockouts === undefined
+        || (data.lockouts && typeof data.lockouts === 'object' && !Array.isArray(data.lockouts)
+          && ['login', 'stepUp'].every((name) => Array.isArray(data.lockouts[name])
+            && data.lockouts[name].every((pair) => Array.isArray(pair) && pair.length === 2
+              && typeof pair[0] === 'string' && pair[0]
+              && pair[1] && typeof pair[1] === 'object' && !Array.isArray(pair[1])
+              && Number.isInteger(pair[1].count) && pair[1].count > 0
+              && Number.isFinite(pair[1].windowStartedAt)
+              && (pair[1].lockedUntil === null || Number.isFinite(pair[1].lockedUntil))))))
       && (data.localAccounts === undefined
         || (data.localAccounts && typeof data.localAccounts === 'object' && !Array.isArray(data.localAccounts)
           && LOCAL_ACCOUNT_LISTS.every((name) => Array.isArray(data.localAccounts[name])
@@ -530,6 +548,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (data.localAccounts) {
         for (const name of LOCAL_ACCOUNT_LISTS) state[name] = structuredClone(data.localAccounts[name]);
       }
+      if (data.lockouts) {
+        const at = now().getTime();
+        for (const [name, failures] of [['login', loginFailures], ['stepUp', stepUpFailures]]) {
+          for (const [key, entry] of data.lockouts[name]) {
+            const expired = entry.lockedUntil
+              ? entry.lockedUntil <= at
+              : at - entry.windowStartedAt >= LOCKOUT_MS;
+            if (!expired) failures.set(key, { ...entry });
+          }
+        }
+      }
       state.seq = Math.max(state.seq, data.seq);
     }
   }
@@ -546,6 +575,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       consentRecords: state.consentRecords,
       queues: Object.fromEntries(QUEUE_LISTS.map((name) => [name, state[name]])),
       localAccounts: Object.fromEntries(LOCAL_ACCOUNT_LISTS.map((name) => [name, state[name]])),
+      lockouts: {
+        login: [...loginFailures.entries()],
+        stepUp: [...stepUpFailures.entries()],
+      },
     });
   };
   // Returns false after answering with the unavailable response and
@@ -562,6 +595,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       });
       return false;
     }
+  };
+  // Lockout changes save with the records file when a path is set.
+  // A failed write never fails sign-in open: the in-memory lock
+  // still holds for this process, and the records store state in
+  // health names a corrupt file so the operator can repair it.
+  const persistLockouts = () => {
+    try { persistRecords(); } catch { /* The lock still holds in memory. */ }
   };
   const snapshotQueues = () => ({
     seq: state.seq,
@@ -637,8 +677,6 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // window started, and the time the lock ends. An expired lock or
   // an expired failure window is dropped before the next attempt
   // is judged.
-  const loginFailures = new Map(); // ip -> { count, windowStartedAt, lockedUntil }
-  const stepUpFailures = new Map(); // account id -> { count, windowStartedAt, lockedUntil }
   const lockoutRetryMinutes = (failures, key) => {
     const entry = failures.get(key);
     if (!entry) return 0;
@@ -665,6 +703,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       entry.lockedUntil = at + LOCKOUT_MS;
     }
     failures.set(key, entry);
+    persistLockouts();
+  };
+  const clearLockoutFailures = (failures, key) => {
+    if (failures.delete(key)) persistLockouts();
   };
   const password = env.ADMIN_UI_LOCAL_PASSWORD;
   let passwordHash = env.ADMIN_UI_LOCAL_PASSWORD_HASH
@@ -1223,7 +1265,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           recordLockoutFailure(loginFailures, ip);
           return fail(res, 401, 'invalid_credentials');
         }
-        loginFailures.delete(ip);
+        clearLockoutFailures(loginFailures, ip);
         const token = randomBytes(24).toString('hex');
         sessions.set(token, { account, expiresAt: now().getTime() + SESSION_TTL_MS, steppedUpAt: null });
         return json(res, 200, { ok: true, token, account, mode: 'local placeholder login', note: 'Real auth provider and MFA plug in at deploy.' });
@@ -1259,7 +1301,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           recordLockoutFailure(stepUpFailures, session.account.id);
           return fail(res, 401, 'step_up_failed');
         }
-        stepUpFailures.delete(session.account.id);
+        clearLockoutFailures(stepUpFailures, session.account.id);
         session.steppedUpAt = now().getTime();
         audit(session, 'auth.step_up', session.account.id, 'Step-up confirmation for privileged actions');
         return json(res, 200, { ok: true, steppedUp: true, windowMinutes: 5, note: 'Placeholder step-up. Real MFA plugs in at deploy.' });
