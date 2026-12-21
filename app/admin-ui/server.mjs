@@ -795,10 +795,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       // tokens never accumulate in memory, and the ending is
       // audited so the log shows why the session stopped.
       sessions.delete(token);
-      auditAuth('auth.session_expired', s.account, s.account.username,
-        s.expiresAt < at
-          ? 'Session ended at its eight hour limit'
-          : 'Session ended after thirty idle minutes');
+      auditSessionExpired(s, at);
       return null;
     }
     // Real use refreshes the idle clock. The heartbeat passes
@@ -839,6 +836,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     reason,
     detail,
   });
+  // A dead session is audited the same way wherever it is found
+  // dead, whether a later request, a sign-out, the heartbeat, or
+  // the next sign-in discovers it, so the log never shows a
+  // session simply vanishing with no reason recorded.
+  const auditSessionExpired = (session, at) => auditAuth(
+    'auth.session_expired', session.account, session.account.username,
+    session.expiresAt < at
+      ? 'Session ended at its eight hour limit'
+      : 'Session ended after thirty idle minutes',
+  );
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // A written reason is text a person typed: no coercion of objects,
@@ -1338,7 +1345,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         // account are its oldest.
         const at = now().getTime();
         for (const [oldToken, oldSession] of sessions) {
-          if (sessionDead(oldSession, at)) sessions.delete(oldToken);
+          if (sessionDead(oldSession, at)) {
+            sessions.delete(oldToken);
+            auditSessionExpired(oldSession, at);
+          }
         }
         let sessionsEnded = 0;
         const liveForAccount = [...sessions.entries()]
@@ -1361,8 +1371,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         sessions.delete(token);
         // A session that had already died, at its eight hour
         // limit or after thirty idle minutes, is not recorded as
-        // a sign-out, because nobody signed out of it.
-        if (session && !sessionDead(session, now().getTime())) {
+        // a sign-out, because nobody signed out of it. It is
+        // recorded as expired, so the ending still has a reason
+        // in the log.
+        if (session && sessionDead(session, now().getTime())) {
+          auditSessionExpired(session, now().getTime());
+        } else if (session) {
           auditAuth('auth.logout', session.account, session.account.username, 'Signed out');
         }
         return json(res, 200, { ok: true });
@@ -1407,7 +1421,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         for (const [oldToken, oldSession] of sessions) {
           if (oldSession.account.id !== session.account.id) continue;
           sessions.delete(oldToken);
-          if (!sessionDead(oldSession, at)) sessionsEnded += 1;
+          if (sessionDead(oldSession, at)) auditSessionExpired(oldSession, at);
+          else sessionsEnded += 1;
         }
         // The liveproof guard demands a written reason for this
         // mutation and promises it is stored in the audit log, so a
@@ -1468,6 +1483,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           // session and the tick itself never keeps it alive.
           const current = sessions.get(token);
           if (!current || sessionDead(current, now().getTime())) {
+            if (current) auditSessionExpired(current, now().getTime());
             sessions.delete(token);
             clearInterval(timer);
             res.end();
@@ -1496,8 +1512,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           boardHistory: {
             status: history.status,
             note: history.note,
-            latestRun: history.runs[0] || null,
-            openIncidents: history.incidents.filter((incident) => incident.status === 'open').length,
+            latestRun: allBoardRuns()[0] || null,
+            // The same joined incident list the board screen and
+            // the shared counts read, so an acknowledged real
+            // incident stops counting as open here too and the
+            // overview never disagrees with the board screen.
+            openIncidents: allBoardIncidents().filter((incident) => incident.status === 'open').length,
           },
           tiers: TIERS.map((t) => ({ ...t, users: users.filter((u) => u.tier === t.code).length })),
           killSwitches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })),
