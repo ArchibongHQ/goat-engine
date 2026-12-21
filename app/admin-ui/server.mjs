@@ -16,6 +16,7 @@ import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
+import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -340,7 +341,7 @@ export function createState(seed = {}) {
   };
 }
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
@@ -353,6 +354,45 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // the single source of truth; there is no second copy to drift.
   Object.defineProperty(state, 'audit', { get: () => auditLog.entries() });
   const sessions = new Map();
+  let boardHistoryCache = null;
+  const boardHistory = () => {
+    const at = now().getTime();
+    if (boardHistoryCache && at - boardHistoryCache.at < 60000) return boardHistoryCache.value;
+    let value;
+    try {
+      value = boardRunsLoader
+        ? boardRunsLoader()
+        : loadBoardRunHistory({ dir: defaultDailyRunsDir(env) });
+    } catch {
+      value = {
+        status: 'unreadable', runs: [], incidents: [],
+        note: 'The local daily run records could not be read, so the admin screens show an honest empty board history.',
+      };
+    }
+    if (!value || !Array.isArray(value.runs) || !Array.isArray(value.incidents)) {
+      value = {
+        status: 'unreadable', runs: [], incidents: [],
+        note: 'The local daily run records returned an unreadable shape, so the admin screens show an honest empty board history.',
+      };
+    }
+    boardHistoryCache = { at, value };
+    return value;
+  };
+  const allBoardRuns = () => {
+    const realRuns = boardHistory().runs;
+    const realIds = new Set(realRuns.map((run) => run.id));
+    return [...realRuns, ...state.boardRuns.filter((run) => !realIds.has(run.id))];
+  };
+  const allBoardIncidents = () => {
+    const realIncidents = boardHistory().incidents;
+    const realIds = new Set(realIncidents.map((incident) => incident.id));
+    return [
+      ...realIncidents,
+      ...state.incidents
+        .filter((incident) => !realIds.has(incident.id))
+        .map((incident) => ({ fixAgentStatus: 'unknown', ...incident })),
+    ];
+  };
   const loginFailures = new Map(); // ip -> count, local lockout shape
   const password = env.ADMIN_UI_LOCAL_PASSWORD;
   let passwordHash = env.ADMIN_UI_LOCAL_PASSWORD_HASH
@@ -610,8 +650,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     users: state.users.length,
     entitlements: state.entitlements.length,
     payments: state.payments.length,
-    boardRuns: state.boardRuns.length,
-    openIncidents: state.incidents.filter((x) => x.status === 'open').length,
+    boardRuns: allBoardRuns().length,
+    openIncidents: allBoardIncidents().filter((x) => x.status === 'open').length,
     challengePending: (() => { try {
       return [...state.challengeQueue, ...realChallengeItems()]
         .filter((x) => x.status === 'pending').length;
@@ -777,7 +817,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/heartbeat' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
-        const tick = () => res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: state.boardRuns.length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
+        const tick = () => res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
         tick();
         const timer = setInterval(tick, 1000);
         req.on('close', () => clearInterval(timer));
@@ -785,8 +825,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/overview' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        const history = boardHistory();
         return json(res, 200, {
-          ok: true, mode: 'local placeholder', note: emptyNote, counts: counts(),
+          ok: true, mode: 'local admin with real board history',
+          note: 'User, payment, and vendor records remain local placeholder state until their real providers are wired. Board history below comes from the local daily run records.',
+          counts: counts(),
+          boardHistory: {
+            status: history.status,
+            note: history.note,
+            latestRun: history.runs[0] || null,
+            openIncidents: history.incidents.filter((incident) => incident.status === 'open').length,
+          },
           tiers: TIERS.map((t) => ({ ...t, users: state.users.filter((u) => u.tier === t.code).length })),
           killSwitches: [...state.killSwitches].map(([name, engaged]) => ({ name, engaged })),
           vendorsNotConfigured: VENDORS.length,
@@ -819,9 +868,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/board-runs' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        const history = boardHistory();
         return json(res, 200, {
-          ok: true, note: emptyNote, runs: state.boardRuns,
-          incidents: state.incidents.map((i) => ({ fixAgentStatus: 'unknown', ...i })),
+          ok: true, status: history.status, note: history.note,
+          runs: allBoardRuns(), incidents: allBoardIncidents(),
         });
       }
       if (path === '/api/challenge' && req.method === 'GET') {

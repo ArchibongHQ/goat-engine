@@ -7,7 +7,12 @@ let server; let base;
 const PASSWORD = 'local-admin-placeholder';
 
 before(async () => {
-  server = createApp({ env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  server = createApp({
+    env: {
+      ADMIN_UI_LOCAL_PASSWORD: PASSWORD,
+      GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests',
+    },
+  });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
