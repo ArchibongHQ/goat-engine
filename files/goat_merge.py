@@ -2889,6 +2889,19 @@ def _apply_story_to_verdict(v, story_verdict, dp_list, model, event,
     a live pick gate, so the published pick stands).
     """
     eid = v.get("eventId")
+    # Six restored families vote on board candidates too (owner
+    # order, 21 December 2026), so confidence and slip ranking see
+    # the same decision the selector saw.
+    try:
+        import decision_sources as _decision_sources
+        _context = (event or {}).get("restored_endpoint_context")
+        _votes = _decision_sources.votes_from_context(_context)
+        if _votes:
+            v["decision_source_contributions"] = (
+                _decision_sources.apply_votes_to_candidates(
+                    dp_list, _votes))
+    except Exception as _decision_error:
+        v["decision_source_error"] = str(_decision_error)
     decision = decide_pick(dp_list, story_verdict)
     if True:  # C-plus: story-binds always
         # Phase 3 (10 Dec 2026): the swap target is decide_pick's

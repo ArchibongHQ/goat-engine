@@ -14,9 +14,11 @@ shadow without new plumbing. Rules enforced here, in code:
   scrapes, logs in, or works around a block, paywall or rate limit.
 - Conflict sources are never available as-is. Their compliant part runs
   through an existing route named as the substitute.
-- Reference and prediction sources (sharp odds, consensus, platform
-  leans) carry weight 0.0 for picks. They may be logged for closing-line
-  measurement only. No consensus or prediction is a pick input.
+- The owner reversed the reference only rule on 21 December 2026.
+  Consensus, prediction, and language model information sources vote
+  as decision makers through decision_sources with named weights,
+  provenance, and daily scoring. This adapter still fails closed for
+  blocked, keyed, and conflict routes.
 - A proxy is never relabelled measured or real. The kind a payload
   arrives with is the kind it keeps.
 - Identity gate: the record must name the same Sportradar event id and

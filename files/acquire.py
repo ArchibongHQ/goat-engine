@@ -1052,7 +1052,8 @@ for ev in today:
 # lawful routes before acquisition completes. Lawful producers write
 # restored_endpoint_records.json in the run folder. Identity is the
 # Sportradar event identifier, fixture discovery never adds fixtures,
-# language model context is unverified at weight zero, and a missing
+# consensus, prediction, and language model families vote as
+# decision makers with named weights, and a missing
 # family reads missing with the reason named. Coverage and the
 # consumption ledger are written beside events.json.
 restored_summary = None
@@ -1063,6 +1064,13 @@ try:
     if os.path.exists(_ref_path):
         with open(_ref_path, encoding="utf-8") as _ref_file:
             _ref_records = json.load(_ref_file)
+    # Lawful producers from files already in the run folder fill any
+    # family the records file did not carry, so the six decision
+    # maker families vote on the next acquisition.
+    import decision_sources as _decision_sources
+    for _family, _rows in _decision_sources.records_from_run_files(
+            WORK, events, TS()).items():
+        _ref_records.setdefault(_family, _rows)
     restored_summary = _ref.attach_restored_context(
         events, _ref_records, retrieved_at=TS())
     atomic_write(os.path.join(

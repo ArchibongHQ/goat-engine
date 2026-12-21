@@ -172,6 +172,7 @@ _VERDICT_KEYS = (
     "reason", "evidence", "findings", "coverage", "one_engine",
     "market_manifest", "published_score", "lower_bound_ev", "ev",
     "odds_age_s", "evidence_ids", "engine_version", "tags",
+    "decision_source_contributions", "restored_decision_signal",
 )
 
 
@@ -416,6 +417,14 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
             "oracle_xg": _strip_secrets(oracle_xg)
             if oracle_xg else None,
             "stats": stats, "statscoverage": statscoverage,
+            "restored_endpoint_context": _strip_secrets(
+                event.get("restored_endpoint_context"))
+            if isinstance(event.get("restored_endpoint_context"),
+                          dict) else None,
+            "restored_decision_signal": _strip_secrets(
+                event.get("restored_decision_signal"))
+            if isinstance(event.get("restored_decision_signal"),
+                          dict) else None,
             "verdict": verdict,
             "evidence": evidence,
             "evidence_ids": [row["id"] for row in evidence],

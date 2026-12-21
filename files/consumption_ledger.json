@@ -1,10 +1,12 @@
 {
- "_bars_loaded": 17,
+ "_bars_loaded": 29,
  "_display_only": [
   "abs_diff",
+  "affects_selections",
   "against_avg_raw",
   "apwin_xg",
   "apwin_xga",
+  "attribution",
   "avg_goals",
   "avg_minute_first_goal",
   "avg_minute_first_goal_conceded",
@@ -125,6 +127,7 @@
   "league_position_agrees_with_tables",
   "league_position_away",
   "league_position_home",
+  "live_context",
   "livescore_429_403_5xx",
   "livescore_calls",
   "main_line_markets",
@@ -207,6 +210,7 @@
   "prev_match_ids",
   "pricing_promotion",
   "progressive_passes_carries",
+  "provenance",
   "psxg",
   "qualifying_meetings",
   "query",
@@ -280,6 +284,7 @@
   "tournament",
   "tournament_id",
   "tournaments_in_sportlist_not_in_sweep",
+  "travel_km",
   "type",
   "uid",
   "uniqueteamstats_extra",
@@ -309,6 +314,8 @@
    "morning_scoring.py",
    "scoring.py",
    "story_selector.py",
+   "selector_maths.py",
+   "selector_grid.py",
    "validate_board.py",
    "board_gate.py",
    "gate_enrichment_v2.py",
@@ -333,7 +340,8 @@
    "build_scorecard.py",
    "arbiter_card.py",
    "arbiter_shadow.py",
-   "arbiter_core.py"
+   "arbiter_core.py",
+   "learning_integrity.py"
   ],
   "scanned": [
    "model_core.py",
@@ -344,6 +352,8 @@
    "morning_scoring.py",
    "scoring.py",
    "story_selector.py",
+   "selector_maths.py",
+   "selector_grid.py",
    "validate_board.py",
    "board_gate.py",
    "gate_enrichment_v2.py",
@@ -365,7 +375,8 @@
    "build_early_analysis.py",
    "build_scorecard.py",
    "arbiter_card.py",
-   "arbiter_core.py"
+   "arbiter_core.py",
+   "learning_integrity.py"
   ]
  },
  "_parse_failures": [],
@@ -376,12 +387,13 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 129,
-  "display_only": 295,
+  "decision": 134,
+  "display_only": 300,
   "shadow_candidate": 4
  },
  "_unexplained_dead": [],
  "abs_diff": [],
+ "affects_selections": [],
  "against_avg": [
   "build_fixtures_file.py",
   "goat_merge.py",
@@ -412,6 +424,7 @@
   "build_batch5.py",
   "gate_enrichment_v2.py"
  ],
+ "attribution": [],
  "avg": [
   "corners_pricing.py",
   "goat_scoring.py",
@@ -464,6 +477,7 @@
   "ne2_packet_adapter.py",
   "run_checklist.py",
   "scoring.py",
+  "selector_grid.py",
   "slip_builder.py",
   "story_selector.py",
   "validate_board.py"
@@ -525,12 +539,16 @@
   "build_batch5.py",
   "story_selector.py"
  ],
+ "contributions": [
+  "story_selector.py"
+ ],
  "conversion_pct": [],
  "corner_kicks": [
   "corners_pricing.py",
   "story_selector.py"
  ],
  "corners": [
+  "board_presentation.py",
   "build_early_analysis.py",
   "corners_pricing.py",
   "goat_merge.py",
@@ -580,6 +598,7 @@
   "build_scorecard.py",
   "gate_enrichment_v2.py",
   "learning.py",
+  "learning_integrity.py",
   "morning_scoring.py",
   "run_checklist.py",
   "scoring.py",
@@ -614,6 +633,7 @@
   "build_report.py"
  ],
  "elo": [
+  "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
@@ -644,6 +664,7 @@
   "build_scorecard.py",
   "goat_merge.py",
   "learning.py",
+  "learning_integrity.py",
   "morning_scoring.py",
   "ne2_packet_adapter.py",
   "one_engine.py",
@@ -659,15 +680,18 @@
   "arbiter_core.py",
   "build_report.py",
   "build_scorecard.py",
-  "ladder.py"
+  "ladder.py",
+  "learning_integrity.py"
  ],
  "event_size": [],
  "events": [
   "board_gate.py",
   "build_early_analysis.py",
   "build_fixtures_file.py",
+  "build_report.py",
   "goat_merge.py",
   "ne2_packet_adapter.py",
+  "run_checklist.py",
   "slip_builder.py",
   "story_selector.py"
  ],
@@ -854,6 +878,7 @@
   "ne2_packet_adapter.py",
   "run_checklist.py",
   "scoring.py",
+  "selector_grid.py",
   "slip_builder.py",
   "story_selector.py",
   "validate_board.py"
@@ -896,6 +921,7 @@
   "build_report.py",
   "build_scorecard.py",
   "learning.py",
+  "learning_integrity.py",
   "run_checklist.py",
   "scoring.py",
   "slip_builder.py",
@@ -903,13 +929,24 @@
   "story_selector.py",
   "validate_board.py"
  ],
+ "kind": [
+  "build_report.py",
+  "goat_scoring.py",
+  "ladder.py",
+  "model_core.py",
+  "run_checklist.py",
+  "slip_builder.py",
+  "story_selector.py"
+ ],
  "label": [
+  "board_presentation.py",
   "build_early_analysis.py",
   "build_report.py",
   "build_scorecard.py",
   "corners_pricing.py",
   "goat_merge.py",
   "goat_scoring.py",
+  "learning_integrity.py",
   "run_checklist.py",
   "slip_builder.py"
  ],
@@ -934,6 +971,7 @@
   "goat_merge.py",
   "goat_pricing.py",
   "learning.py",
+  "learning_integrity.py",
   "model_core.py",
   "morning_scoring.py",
   "run_checklist.py",
@@ -953,6 +991,7 @@
  "league_position_agrees_with_tables": [],
  "league_position_away": [],
  "league_position_home": [],
+ "live_context": [],
  "livescore": [
   "build_report.py",
   "ne2_packet_adapter.py",
@@ -976,7 +1015,8 @@
  "margin": [
   "arbiter_core.py",
   "build_early_analysis.py",
-  "build_report.py"
+  "build_report.py",
+  "learning_integrity.py"
  ],
  "market_margin_vig_pct": [],
  "market_movement": [],
@@ -1038,6 +1078,7 @@
  "missing": [
   "board_presentation.py",
   "build_scorecard.py",
+  "learning_integrity.py",
   "morning_scoring.py",
   "ne2_packet_adapter.py",
   "story_selector.py"
@@ -1063,6 +1104,7 @@
   "corners_pricing.py",
   "ladder.py",
   "learning.py",
+  "learning_integrity.py",
   "morning_scoring.py",
   "scoring.py",
   "slip_builder.py",
@@ -1079,6 +1121,7 @@
   "goat_merge.py",
   "goat_scoring.py",
   "ladder.py",
+  "learning_integrity.py",
   "ne2_packet_adapter.py",
   "run_checklist.py",
   "scoring.py",
@@ -1158,6 +1201,7 @@
   "goat_pricing.py",
   "goat_scoring.py",
   "learning.py",
+  "learning_integrity.py",
   "model_core.py",
   "morning_scoring.py",
   "one_engine.py",
@@ -1170,6 +1214,7 @@
  ],
  "outcomes": [
   "arbiter_card.py",
+  "board_presentation.py",
   "build_batch5.py",
   "build_early_analysis.py",
   "build_fixtures_file.py",
@@ -1253,6 +1298,7 @@
   "ladder.py"
  ],
  "progressive_passes_carries": [],
+ "provenance": [],
  "psxg": [],
  "qualifying_meetings": [],
  "query": [],
@@ -1260,6 +1306,7 @@
   "arbiter_card.py",
   "arbiter_core.py",
   "board_gate.py",
+  "board_presentation.py",
   "build_batch5.py",
   "build_early_analysis.py",
   "build_fixtures_file.py",
@@ -1269,6 +1316,7 @@
   "goat_pricing.py",
   "ladder.py",
   "learning.py",
+  "learning_integrity.py",
   "morning_scoring.py",
   "run_checklist.py",
   "scoring.py",
@@ -1298,6 +1346,15 @@
   "ne2_packet_adapter.py",
   "story_selector.py"
  ],
+ "restored_decision_signal": [
+  "ne2_packet_adapter.py",
+  "story_selector.py"
+ ],
+ "restored_endpoint_context": [
+  "goat_merge.py",
+  "ne2_packet_adapter.py",
+  "story_selector.py"
+ ],
  "result": [
   "arbiter_card.py",
   "build_report.py",
@@ -1321,14 +1378,27 @@
  "routes": [],
  "row": [],
  "rows": [
+  "build_report.py",
   "goat_merge.py",
   "learning.py",
+  "learning_integrity.py",
+  "morning_scoring.py",
   "story_selector.py"
  ],
  "run": [],
  "saves": [],
  "scope": [
   "build_report.py"
+ ],
+ "score": [
+  "board_gate.py",
+  "build_early_analysis.py",
+  "goat_merge.py",
+  "goat_scoring.py",
+  "learning_integrity.py",
+  "one_engine.py",
+  "slip_builder.py",
+  "story_selector.py"
  ],
  "scored_by_band": [],
  "scored_total": [],
@@ -1402,7 +1472,9 @@
  "stadium_city_country": [],
  "stale": [
   "board_honesty.py",
-  "build_fixtures_file.py"
+  "board_presentation.py",
+  "build_fixtures_file.py",
+  "build_report.py"
  ],
  "stale_summaries": [],
  "start": [],
@@ -1419,6 +1491,7 @@
   "build_fixtures_file.py",
   "build_report.py",
   "build_scorecard.py",
+  "learning_integrity.py",
   "ne2_packet_adapter.py",
   "run_checklist.py",
   "scoring.py",
@@ -1489,6 +1562,7 @@
  "top_scorers_season": [],
  "total": [
   "arbiter_core.py",
+  "board_presentation.py",
   "build_early_analysis.py",
   "build_report.py",
   "build_scorecard.py",
@@ -1514,15 +1588,19 @@
  "total_goals": [
   "story_selector.py"
  ],
- "total_rows": [],
+ "total_rows": [
+  "learning_integrity.py"
+ ],
  "total_shots_for_avg": [],
  "totals": [
+  "learning_integrity.py",
   "slip_builder.py"
  ],
  "tournament": [],
  "tournament_id": [],
  "tournaments_in_sportlist_not_in_sweep": [],
  "travel_distance": [],
+ "travel_km": [],
  "two_plus_goal_half_matches": [
   "goat_pricing.py",
   "story_selector.py"
@@ -1547,6 +1625,7 @@
  ],
  "usual_lineup": [],
  "value": [
+  "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
