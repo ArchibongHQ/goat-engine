@@ -106,6 +106,12 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 // without limit and an old token does not stay valid for the full
 // eight hours after the account has signed in many times since.
 const MAX_SESSIONS_PER_ACCOUNT = 5;
+// A session also ends after thirty idle minutes, well inside its
+// eight hour absolute lifetime, so a token left on an unattended
+// screen does not stay usable for the whole eight hours. Real use
+// refreshes the idle clock. The automatic heartbeat does not,
+// because it ticks every second whether anyone is present or not.
+const SESSION_IDLE_MS = 30 * 60 * 1000;
 const LOCKOUT_FAILURE_LIMIT = 10;
 const LOCKOUT_MS = 15 * 60 * 1000;
 
@@ -755,16 +761,30 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     req.on('error', () => resolve(null));
   });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
-  const sessionFor = (req) => {
+  // A session is dead when its eight hours are up or when it has
+  // sat idle for thirty minutes, whichever comes first.
+  const sessionDead = (s, at) => s.expiresAt < at
+    || at - s.lastSeenAt >= SESSION_IDLE_MS;
+  const sessionFor = (req, { touch = true } = {}) => {
     const token = bearer(req);
     const s = sessions.get(token);
     if (!s) return null;
-    if (s.expiresAt < now().getTime()) {
-      // An expired session is removed, not merely refused, so dead
-      // tokens never accumulate in memory.
+    const at = now().getTime();
+    if (sessionDead(s, at)) {
+      // A dead session is removed, not merely refused, so dead
+      // tokens never accumulate in memory, and the ending is
+      // audited so the log shows why the session stopped.
       sessions.delete(token);
+      auditAuth('auth.session_expired', s.account, s.account.username,
+        s.expiresAt < at
+          ? 'Session ended at its eight hour limit'
+          : 'Session ended after thirty idle minutes');
       return null;
     }
+    // Real use refreshes the idle clock. The heartbeat passes
+    // touch false, because its automatic tick is not a person
+    // using the admin and must never keep a session alive alone.
+    if (touch) s.lastSeenAt = at;
     return s;
   };
   const sameSecret = (given) => {
@@ -811,8 +831,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Gate helper. Returns the session, or sends the error and returns null.
   // Order matters: auth, then role, then step-up, then reason. Every
   // mutation needs a non-empty reason and writes an audit entry.
-  function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false } = {}) {
-    const session = sessionFor(req);
+  function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false, touch = true } = {}) {
+    const session = sessionFor(req, { touch });
     if (!session) { fail(res, 401, 'auth_required', { hint: 'Sign in with a local placeholder account.' }); return null; }
     if (RANK[session.account.role] < RANK[minRole]) {
       fail(res, 403, 'forbidden', { need: minRole, have: session.account.role });
@@ -1291,12 +1311,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return fail(res, 401, 'invalid_credentials');
         }
         clearLockoutFailures(loginFailures, ip);
-        // Expired sessions are dropped first, so they never count
-        // against the cap. Map order is insertion order, so the
-        // first live sessions for this account are its oldest.
+        // Dead sessions are dropped first, whether their eight
+        // hours are up or they sat idle for thirty minutes, so
+        // they never count against the cap. Map order is
+        // insertion order, so the first live sessions for this
+        // account are its oldest.
         const at = now().getTime();
         for (const [oldToken, oldSession] of sessions) {
-          if (oldSession.expiresAt < at) sessions.delete(oldToken);
+          if (sessionDead(oldSession, at)) sessions.delete(oldToken);
         }
         let sessionsEnded = 0;
         const liveForAccount = [...sessions.entries()]
@@ -1308,14 +1330,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         }
         auditAuth('auth.login', account, body.username, 'Signed in', { sessionsEnded });
         const token = randomBytes(24).toString('hex');
-        sessions.set(token, { account, expiresAt: at + SESSION_TTL_MS, steppedUpAt: null });
+        sessions.set(token, {
+          account, expiresAt: at + SESSION_TTL_MS, steppedUpAt: null, lastSeenAt: at,
+        });
         return json(res, 200, { ok: true, token, account, mode: 'local placeholder login', note: 'Real auth provider and MFA plug in at deploy.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') {
         const token = bearer(req);
         const session = sessions.get(token);
         sessions.delete(token);
-        if (session) {
+        // A session that had already died, at its eight hour
+        // limit or after thirty idle minutes, is not recorded as
+        // a sign-out, because nobody signed out of it.
+        if (session && !sessionDead(session, now().getTime())) {
           auditAuth('auth.logout', session.account, session.account.username, 'Signed out');
         }
         return json(res, 200, { ok: true });
@@ -1354,14 +1381,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
 
       if (path === '/api/heartbeat' && req.method === 'GET') {
-        const session = gate(req, res); if (!session) return;
+        // The heartbeat never refreshes the idle clock, because
+        // its automatic tick is not a person using the admin.
+        const session = gate(req, res, { touch: false }); if (!session) return;
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
         const token = bearer(req);
         const tick = () => {
-          // The stream ends when the session signs out or expires,
-          // so counts never keep flowing to a dead session.
+          // The stream ends when the session signs out, reaches
+          // its eight hour limit, or sits idle for thirty
+          // minutes, so counts never keep flowing to a dead
+          // session and the tick itself never keeps it alive.
           const current = sessions.get(token);
-          if (!current || current.expiresAt < now().getTime()) {
+          if (!current || sessionDead(current, now().getTime())) {
             sessions.delete(token);
             clearInterval(timer);
             res.end();
