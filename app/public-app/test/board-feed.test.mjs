@@ -13,8 +13,8 @@ writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   slips: [
     { category: 'steady_2', display_name: 'Steady 2', code: 'RETNXD', status: 'booked', legs: 2, combined_odds: 2.4, shortfall: null },
     { category: 'thousand_odds', display_name: '1000 odds', code: 'TEST10', status: 'booked', legs: 13, combined_odds: 1176.36, shortfall: null },
-    { category: 'three_odds', display_name: '3 odds', code: 'THREE1', status: 'booked', legs: 3, combined_odds: 3.1, shortfall: null },
-    { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'ENH333', status: 'booked', legs: 3, combined_odds: 3.2, shortfall: null },
+    { category: 'three_odds', display_name: '3 odds', code: 'TEST03', status: 'booked', legs: 3, combined_odds: 3.1, shortfall: null },
+    { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'TEST33', status: 'booked', legs: 3, combined_odds: 3.2, shortfall: null },
   ],
 }));
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
@@ -60,29 +60,29 @@ test('anonymous free trial read gets no pick and no code', async () => {
   assert.equal(b.freeTrialPick, null);
   assert.deepEqual(b.slips, []);
   assert.equal(b.fixtures.length, 0);
-  assert.ok(!JSON.stringify(b).includes('THREE1'));
-  assert.ok(!JSON.stringify(b).includes('ENH333'));
+  assert.ok(!JSON.stringify(b).includes('TEST03'));
+  assert.ok(!JSON.stringify(b).includes('TEST33'));
 });
 
 // Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value.
 test('board fence: revealed 3 odds code shows once, enhanced never substitutes', () => {
   const board = loadBoard({ dir });
-  assert.equal(board.freeTrialSlip.code, 'THREE1');
+  assert.equal(board.freeTrialSlip.code, 'TEST03');
   const unrevealed = boardForTier(board, 'free-trial');
   assert.deepEqual(unrevealed.slips, []);
-  assert.ok(!JSON.stringify(unrevealed).includes('THREE1'));
+  assert.ok(!JSON.stringify(unrevealed).includes('TEST03'));
   const revealed = boardForTier(board, 'free-trial',
     { freeTrialSlip: board.freeTrialSlip, freeTrialRevealState: 'revealed' });
-  assert.deepEqual(revealed.slips.map((x) => x.code), ['THREE1']);
+  assert.deepEqual(revealed.slips.map((x) => x.code), ['TEST03']);
   assert.ok(!JSON.stringify(revealed).includes('RETNXD'));
-  assert.ok(!JSON.stringify(revealed).includes('ENH333'));
+  assert.ok(!JSON.stringify(revealed).includes('TEST33'));
   const again = boardForTier(board, 'free-trial',
     { freeTrialSlip: null, freeTrialRevealState: 'already-revealed' });
   assert.deepEqual(again.slips, []);
-  assert.ok(!JSON.stringify(again).includes('THREE1'));
+  assert.ok(!JSON.stringify(again).includes('TEST03'));
   const paid = boardForTier(board, 'jjc');
-  assert.ok(paid.slips.some((x) => x.category === 'three_odds' && x.code === 'THREE1'));
-  assert.ok(!JSON.stringify(paid).includes('ENH333'));
+  assert.ok(paid.slips.some((x) => x.category === 'three_odds' && x.code === 'TEST03'));
+  assert.ok(!JSON.stringify(paid).includes('TEST33'));
 });
 
 test('entitled paid tier gets full board with SportyBet load link', async () => {
