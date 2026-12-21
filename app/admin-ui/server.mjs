@@ -1879,10 +1879,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (!Number.isFinite(body.observed) || body.observed < rule.threshold) {
             return fail(res, 422, 'threshold_not_met', { threshold: rule.threshold, unit: rule.unit });
           }
+          // The abuse flag and its effect live on the local user
+          // record, so they save through the same durable records
+          // commit as every other local account action. Without
+          // this, a restart silently reverted a suspension, a
+          // throttle, or a warning while the audit log still said
+          // the action happened.
+          const snapshot = snapshotLocalAccounts();
           user.abuseFlags = [...(user.abuseFlags ?? []), { rule: rule.id, action: rule.action, observed: body.observed, at: now().toISOString() }];
           if (rule.action === 'suspend') user.status = 'suspended';
           if (rule.action === 'throttle') user.throttled = true;
           if (rule.action === 'warn') user.warnings = (user.warnings ?? 0) + 1;
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'abuse.action', user.id, reason, { rule: rule.id, action: rule.action, observed: body.observed, threshold: rule.threshold });
           return json(res, 200, { ok: true, rule, user: userView(user), auditId: entry.id });
         }

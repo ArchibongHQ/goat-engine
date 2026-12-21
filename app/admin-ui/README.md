@@ -25,8 +25,9 @@ feature flags, cost feed, abuse rules, and harm controls are saved to that
 file on every change and loaded again at boot. A corrupt controls file is
 named in health and blocks control changes, so an engaged kill switch is
 never silently reset by a bad file. Set `ADMIN_RECORDS_PATH` to a file
-path and the self-exclusions, announcements, and milestones are saved to
-that file on every change and loaded again at boot. A corrupt records
+path and the self-exclusions, announcements, milestones, beta consent
+records, local queue items and decisions, and local account actions are
+saved to that file on every change and loaded again at boot. A corrupt records
 file is named in health and blocks record changes, so an active
 self-exclusion is never silently dropped by a bad file. Without a path,
 that part stays in memory, as before. The localhost supervisor sets all
@@ -141,6 +142,9 @@ articles, macros, tags, tier routes and the rota shape.
   denial is audited.
 - Abuse rules carry a threshold, action and owner. Applying one needs the
   threshold met and writes an audit entry. Suspend needs admin plus step-up.
+  The abuse flag and its effect on the local user record save with the
+  durable admin records, so a suspension, throttle, or warning survives
+  restart instead of silently reverting.
 - Costs read a labelled FinOps feed shape (vendor, spent, cap, currency,
   period, source, asOf). Warn at 80 percent of cap, breach at 100 percent,
   with alerts and cost per paid user. No feed line means spend is unknown,
