@@ -1790,6 +1790,20 @@ def team_rates(ev, side):
                 row[fam + "_against"] = st[oside].get(fam)
         row["total_corners"] = ((row.get("corners_for") or 0) + (row.get("corners_against") or 0)
                                 if row.get("corners_for") is not None and row.get("corners_against") is not None else None)
+        # First half corners (21 Dec 2026 archive partials, shadow
+        # only): the timeline parser already counts first half
+        # corners per played match. A match with no held timeline,
+        # or with corners excluded as suspect, contributes no
+        # value. Nothing is estimated from the full match count.
+        _tl = parsed_timeline.get(mid)
+        if _tl is not None and "corners" not in excl:
+            row["first_half_corners_for"] = \
+                (_tl.get("corners_1h") or {}).get(tside)
+            row["first_half_corners_against"] = \
+                (_tl.get("corners_1h") or {}).get(oside)
+        else:
+            row["first_half_corners_for"] = None
+            row["first_half_corners_against"] = None
         per_match.append(row)
     usable = [r for r in per_match if r["usable"]]
     n = len(usable)
@@ -1829,6 +1843,22 @@ def team_rates(ev, side):
             for line in (8.5, 9.5, 10.5, 11.5)}
         out["total_corners_n"] = len(totals)
         out["total_corners_avg"] = round(sum(totals) / len(totals), 2)
+    # First half corners average over the held timeline sample.
+    _fh_for = [r["first_half_corners_for"] for r in usable
+               if r.get("first_half_corners_for") is not None]
+    _fh_against = [r["first_half_corners_against"] for r in usable
+                   if r.get("first_half_corners_against") is not None]
+    out["first_half_corners"] = {
+        "for_avg": round(sum(_fh_for) / len(_fh_for), 2)
+        if _fh_for else None,
+        "for_n": len(_fh_for),
+        "against_avg": round(sum(_fh_against) / len(_fh_against), 2)
+        if _fh_against else None,
+        "against_n": len(_fh_against),
+        "shadow_only": True,
+        "source": "sportradar gismo stats_match_timeline first "
+                  "half corner counts, last five played matches",
+    }
     # total cards / total shots derived
     y = out["yellow_cards"]["for_avg"]
     r_ = out["red_cards"]["for_avg"]
@@ -2742,7 +2772,21 @@ for ev in events:
                         note_text="No keyless source exposes npxG for this slate (Understat returns HTML not JSON; FBref no longer an xG source)"),
             "psxg": val(None, "none", NPA, note_text="No keyless source exposes PSxG for this slate"),
             "big_chances_created": val(None, "none", NPA, note_text="No keyless source exposes big chances for this slate"),
-            "field_tilt_pct": val(None, "none", NPA, note_text="No keyless source exposes field tilt"),
+            "field_tilt_pct": val(None, "none", NPA, note_text="No keyless source exposes field tilt. Shadow only under its registered promotion bar; no pricing use."),
+            "first_half_corners": val(
+                (((rec.get("non_goal_rates") or {}).get(side) or {})
+                 .get("first_half_corners") or {}).get("for_avg"),
+                "sportradar gismo stats_match_timeline first half "
+                "corner counts, last five played matches",
+                "Verified" if (((rec.get("non_goal_rates") or {})
+                                .get(side) or {})
+                               .get("first_half_corners") or {})
+                .get("for_avg") is not None else NPA,
+                note_text="Average first half corners won per match. "
+                          "Shadow only under its registered "
+                          "promotion bar; no pricing use. The full "
+                          "for and against record sits in "
+                          "non_goal_rates."),
             "ppda": val(None, "none", NPA, note_text="No keyless source exposes PPDA"),
             "set_piece_xg": val(None, "none", NPA, note_text="No keyless source exposes set-piece xG"),
             "progressive_passes_carries": val(None, "none", NPA, note_text="No keyless source exposes progressive actions"),
@@ -3186,6 +3230,29 @@ for ev in events:
                     "display_only": True, "pricing_promotion": "none",
                     "source": "sportradar gismo " + _job["template"]})
     rec["missing_fields_shadow"] = _mf_block
+    # Normal display families (21 Dec 2026 archive partials):
+    # commentary, league context, match statistics, goal minutes,
+    # lineups and transfers, plus the confirmed lineup field,
+    # emitted as display only families from data already held on
+    # this record. A family that cannot be emitted without
+    # inventing a value carries the exact limit on its cell.
+    if _gmf is not None:
+        _display_families = _gmf.display_families(
+            _mf_block, commentary=_commentary,
+            usual_by_side={
+                _side: _mf_block[_side].get("usual_lineup")
+                for _side in ("home", "away")},
+            retrieved_at=RUN_TS)
+        fam["commentary"] = _display_families["commentary"]
+        fam["league_context"] = _display_families["league_context"]
+        fam["match_stats"] = _display_families["match_stats"]
+        fam["goal_minutes"] = _display_families["goal_minutes"]
+        fam["lineups"] = _display_families["lineups"]
+        fam["transfers"] = _display_families["transfers"]
+        _confirmed = _gmf.confirmed_lineup_by_side(
+            _mf_block, retrieved_at=RUN_TS)
+        for _side in ("home", "away"):
+            tac[_side]["confirmed_lineup"] = _confirmed[_side]
     rec["enrichment"] = fam
     # --- LIVESCORE-PREP-JOIN (per fixture) ---
     # Join the 22:00 livescore prep file (referee season averages +

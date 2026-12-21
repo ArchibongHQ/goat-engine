@@ -1,103 +1,71 @@
 {
- "_bars_loaded": 29,
+ "1.5": [
+  "build_report.py"
+ ],
+ "2.5": [
+  "build_report.py"
+ ],
+ "3.5": [],
+ "_bars_loaded": 35,
  "_display_only": [
-  "abs_diff",
+  "1.5",
+  "2.5",
+  "3.5",
   "affects_selections",
   "against_avg_raw",
   "apwin_xg",
   "apwin_xga",
   "attribution",
-  "avg_goals",
   "avg_minute_first_goal",
   "avg_minute_first_goal_conceded",
   "avg_minute_first_goal_scored",
   "avg_squad_players",
-  "away_uid",
-  "away_wins",
   "betting_market",
   "big_chances_created",
-  "blocked",
   "book_outcome_probabilities",
   "book_probability_crosscheck",
-  "by_row",
-  "cache_hit",
   "capacity",
   "cards_given",
   "city",
-  "clean_sheet_pct",
   "closing_line_value",
   "combined_expected_corners",
   "comment",
+  "commentary",
   "commentary_facts",
-  "competition_tid",
-  "competition_utid",
   "conceded_by_band",
   "conceded_total",
+  "confirmed_lineup",
   "confirmed_suspensions",
   "conflict_entities",
-  "corners_1h",
   "corners_1h_against_avg",
   "corners_1h_for_avg",
-  "corners_2h",
-  "corners_hit_rates",
-  "count_any_data",
-  "count_any_field",
-  "count_any_team",
-  "count_averages",
-  "count_both_teams",
-  "count_both_teams_ge5_matches",
-  "count_commentary",
-  "count_fallback_formdoc",
-  "count_form_rating_both",
-  "count_ge1_meeting",
-  "count_ge5_meetings",
-  "count_gismo",
-  "count_lastxextended",
-  "count_livescore",
-  "count_position_history_both_teams",
-  "count_referee",
-  "crosscheck",
   "current_odds_1x2_bookie",
   "defensive",
   "display_only",
   "doubtful_players",
-  "draws",
-  "duration_ms",
   "early_payout",
   "elo_meta",
   "end",
-  "event_size",
-  "exception",
-  "exception_doc",
   "expected_return",
   "expected_returns",
-  "facts",
-  "failed",
-  "failed_to_score_pct_last10",
-  "fetched",
-  "field_tilt_pct",
   "first_goal_count",
   "first_half_corner_markets",
-  "football_event_size",
+  "first_half_corners_against",
+  "first_half_corners_for",
   "for_avg_raw",
   "form5",
   "form_last5_all_comps",
-  "form_last5_league_source",
   "form_wdl_agrees_with_form_last5",
   "fotmob_only",
   "fouls",
   "free_kicks",
-  "freekicks",
   "funfacts",
   "funfacts_typed",
-  "gismo_429_503",
   "gismo_only",
   "goal_attempts",
   "goal_diff_away",
   "goal_diff_home",
-  "goal_kicks",
-  "goal_timing_bands_15min",
-  "goal_timing_full_bands_non_target",
+  "goal_minutes",
   "goal_timing_season_bands",
   "goals_conceded_by_band",
   "goals_conceded_per_match",
@@ -107,67 +75,41 @@
   "halftime",
   "has_non_goal_market",
   "highest_win",
-  "home_uid",
-  "home_wins",
   "ht_venue_splits",
-  "identified",
   "implied_probabilities_1x2_pct",
   "in_both_sources",
   "injuries_crosscheck",
-  "injuries_fotmob",
-  "injuries_fotmob_or_gismo",
-  "injury",
-  "kickoff_uts",
-  "last10",
-  "last5_avg_raw",
   "last_goal_count",
   "last_odds_change_time",
-  "lastxextended_calls",
-  "lastxextended_teams_with_data",
+  "league_context",
   "league_position_agrees_with_tables",
   "league_position_away",
   "league_position_home",
   "live_context",
-  "livescore_429_403_5xx",
-  "livescore_calls",
   "main_line_markets",
   "manager",
   "manager_country",
-  "margin",
   "market_margin_vig_pct",
   "market_movement",
   "match_context",
   "match_get",
   "match_id",
   "match_ids",
-  "match_statistics_calls",
-  "matches_compared",
+  "match_stats",
   "matches_considered",
   "matches_with_a_goal_conceded",
   "matches_with_a_goal_scored",
-  "meetings",
-  "minute",
   "minutes_played",
   "missing_fields_shadow",
-  "missing_inputs",
-  "most_recent",
   "msport_1x2_comparison",
-  "msport_comparison",
-  "n_events",
   "nationality",
-  "needed",
   "next5",
   "non_goal_markets",
-  "not_acquired",
   "npxg",
-  "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive",
   "odds_staleness",
-  "of_180",
-  "of_target_fixtures",
   "offside",
   "offsides",
   "opening_odds",
-  "opening_odds_clv_movement",
   "over15_p1_pct",
   "over15_p2_pct",
   "over15_pct",
@@ -177,22 +119,9 @@
   "over25_p2_pct",
   "over25_pct",
   "over35_pct",
-  "parallel_workers",
-  "parsed_stats",
-  "parsed_timelines",
-  "passing_accuracy_pct",
-  "pct",
-  "pct_any_field",
-  "pct_any_team",
-  "pct_both_teams",
-  "pct_ge5",
-  "pct_of_180",
-  "pct_of_target",
-  "penalties",
   "pitch_dimensions",
   "pitch_size",
   "pitch_surface",
-  "pitch_surface_dimensions_travel",
   "played_away",
   "played_home",
   "player_id",
@@ -200,78 +129,42 @@
   "points",
   "position_history",
   "possession",
-  "possession_pct",
   "ppda",
   "ppg",
   "ppg_away",
   "ppg_home",
-  "ppg_positions",
   "pressing_intensity",
-  "prev_match_ids",
   "pricing_promotion",
   "progressive_passes_carries",
   "provenance",
   "psxg",
-  "qualifying_meetings",
-  "query",
   "referee_agrees_with_gismo",
   "referee_coverage_flag_gismo",
   "referee_gismo",
   "referee_livescore",
   "rest_day_differential",
-  "retry_after",
-  "route_by_row",
-  "route_totals",
   "routes",
-  "row",
-  "run",
-  "saves",
   "scope",
   "scored_by_band",
   "scored_total",
-  "season_avg",
   "season_crosscheck",
-  "season_crosscheck_last5_vs_season_avg",
-  "season_fallback",
   "season_goals_bands",
-  "season_goals_scored_per_match",
   "season_id",
-  "season_matches",
   "season_referees",
   "season_topcards",
   "set_piece_xg",
   "shadow_only",
   "shots_off_goal",
   "shots_on_goal",
-  "side_identification",
-  "skipped_invalid_ids",
   "small_sample",
   "sources_used",
-  "sportlist_validation",
   "stadium_city_country",
   "stale",
   "stale_summaries",
   "start",
-  "statistics",
   "statscoverage_missing",
-  "statscoverage_present",
-  "steps",
   "strength_of_schedule_last5_opponent_ppg",
-  "substitutions",
-  "suspect_excluded",
-  "suspect_zero_stats_excluded",
-  "suspensions",
-  "sweep_leagues_not_in_sportlist",
   "tactical_style",
-  "tactical_style_passing_pressing",
-  "target_fixtures_non_goal_market",
-  "target_fixtures_with_corner_market",
-  "target_rule",
-  "throttle",
-  "throttle_aborted",
-  "throw_ins",
-  "time",
-  "timeline_calls",
   "top_assisters",
   "top_assisters_season",
   "top_scorers_season",
@@ -281,26 +174,20 @@
   "total_corners_n",
   "total_rows",
   "total_shots_for_avg",
-  "tournament",
-  "tournament_id",
-  "tournaments_in_sportlist_not_in_sweep",
+  "transfers",
   "travel_km",
-  "type",
   "uid",
   "uniqueteamstats_extra",
-  "uniqueteamstats_extra_families",
   "unverified",
   "unverified_summaries",
   "usual_lineup",
   "win_pct_away",
   "win_pct_home",
   "winrate",
-  "xg_gaps",
   "xga",
   "xi_age",
   "xi_avg_age",
-  "yellow_cards",
-  "yellow_red_cards"
+  "yellow_cards"
  ],
  "_display_route": true,
  "_doc": "Consumption ledger: non-underscore keys map each enrich_v2.py output key to its reader modules. display_only keys are routed to presentation only; shadow_candidate keys are pre-registered bars; unexplained_dead must be empty.",
@@ -382,17 +269,22 @@
  "_parse_failures": [],
  "_shadow_candidates": {
   "altitude_m": "slice5-altitude",
+  "clean_sheet_pct": "extra-clean-sheet-pct",
   "conversion_pct": "slice5-ht-conversion",
+  "failed_to_score_pct_last10": "extra-failed-to-score-pct-last10",
+  "field_tilt_pct": "extra-field-tilt-pct",
+  "first_half_corners": "extra-first-half-corners",
+  "passing_accuracy_pct": "extra-passing-accuracy-pct",
+  "possession_pct": "extra-possession-pct",
   "referee_averages": "slice5-referee",
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 134,
-  "display_only": 300,
-  "shadow_candidate": 4
+  "decision": 106,
+  "display_only": 180,
+  "shadow_candidate": 10
  },
  "_unexplained_dead": [],
- "abs_diff": [],
  "affects_selections": [],
  "against_avg": [
   "build_fixtures_file.py",
@@ -406,10 +298,6 @@
   "goat_merge.py",
   "goat_scoring.py",
   "story_selector.py"
- ],
- "agree": [
-  "build_report.py",
-  "run_checklist.py"
  ],
  "agreement": [
   "build_report.py",
@@ -450,7 +338,6 @@
   "ne2_packet_adapter.py",
   "story_selector.py"
  ],
- "avg_goals": [],
  "avg_minute_first_goal": [],
  "avg_minute_first_goal_conceded": [],
  "avg_minute_first_goal_scored": [],
@@ -482,31 +369,17 @@
   "story_selector.py",
   "validate_board.py"
  ],
- "away_goals": [
-  "model_core.py"
- ],
- "away_uid": [
-  "build_fixtures_file.py",
-  "build_report.py"
- ],
- "away_wins": [],
  "betting_market": [
   "build_report.py"
  ],
  "big_chances_created": [],
- "blocked": [],
  "book_outcome_probabilities": [],
  "book_probability_crosscheck": [
   "build_report.py"
  ],
- "by_row": [],
- "cache_hit": [],
  "capacity": [
   "build_fixtures_file.py",
   "build_report.py"
- ],
- "cards": [
-  "story_selector.py"
  ],
  "cards_given": [],
  "city": [
@@ -519,9 +392,8 @@
   "build_report.py"
  ],
  "comment": [],
+ "commentary": [],
  "commentary_facts": [],
- "competition_tid": [],
- "competition_utid": [],
  "conceded_by_band": [],
  "conceded_total": [],
  "confirmed_injuries_fotmob": [
@@ -531,6 +403,7 @@
   "build_fixtures_file.py",
   "ne2_packet_adapter.py"
  ],
+ "confirmed_lineup": [],
  "confirmed_suspensions": [],
  "conflict_entities": [
   "build_batch5.py"
@@ -557,41 +430,18 @@
   "slip_builder.py",
   "story_selector.py"
  ],
- "corners_1h": [],
  "corners_1h_against_avg": [],
  "corners_1h_for_avg": [],
- "corners_2h": [],
- "corners_hit_rates": [],
  "corners_lastxextended": [
   "goat_merge.py",
   "goat_scoring.py",
   "story_selector.py"
  ],
- "count": [
-  "story_selector.py"
- ],
- "count_any_data": [],
- "count_any_field": [],
- "count_any_team": [],
- "count_averages": [],
- "count_both_teams": [],
- "count_both_teams_ge5_matches": [],
- "count_commentary": [],
- "count_fallback_formdoc": [],
- "count_form_rating_both": [],
- "count_ge1_meeting": [],
- "count_ge5_meetings": [],
- "count_gismo": [],
- "count_lastxextended": [],
- "count_livescore": [],
- "count_position_history_both_teams": [],
- "count_referee": [],
  "country": [
   "build_fixtures_file.py",
   "build_report.py",
   "slip_builder.py"
  ],
- "crosscheck": [],
  "current_odds_1x2_bookie": [],
  "date": [
   "build_report.py",
@@ -607,13 +457,6 @@
  "defensive": [
   "build_batch5.py"
  ],
- "detail": [
-  "build_report.py",
-  "gate_enrichment_v2.py"
- ],
- "disagree": [
-  "slip_builder.py"
- ],
  "display_only": [],
  "distill_additions": [
   "build_report.py",
@@ -624,11 +467,9 @@
   "ne2_packet_adapter.py"
  ],
  "doubtful_players": [],
- "draws": [],
  "dropped": [
   "slip_builder.py"
  ],
- "duration_ms": [],
  "early_payout": [
   "build_report.py"
  ],
@@ -648,6 +489,7 @@
   "build_batch5.py",
   "build_fixtures_file.py",
   "build_report.py",
+  "fixture_full_data.py",
   "gate_enrichment_v2.py",
   "ne2_packet_adapter.py",
   "one_engine.py",
@@ -675,50 +517,15 @@
   "story_selector.py",
   "validate_board.py"
  ],
- "event_id": [
-  "arbiter_card.py",
-  "arbiter_core.py",
-  "build_report.py",
-  "build_scorecard.py",
-  "ladder.py",
-  "learning_integrity.py"
- ],
- "event_size": [],
- "events": [
-  "board_gate.py",
-  "build_early_analysis.py",
-  "build_fixtures_file.py",
-  "build_report.py",
-  "goat_merge.py",
-  "ne2_packet_adapter.py",
-  "run_checklist.py",
-  "slip_builder.py",
-  "story_selector.py"
- ],
- "events_total": [
-  "gate_enrichment_v2.py"
- ],
- "exception": [],
- "exception_doc": [],
  "excluded_families": [
   "corners_pricing.py",
   "goat_scoring.py"
  ],
  "expected_return": [],
  "expected_returns": [],
- "facts": [],
- "failed": [],
  "failed_to_score_pct_last10": [
   "build_report.py"
  ],
- "failures": [
-  "run_checklist.py"
- ],
- "families": [
-  "build_report.py",
-  "slip_builder.py"
- ],
- "fetched": [],
  "fetched_at": [
   "story_selector.py"
  ],
@@ -727,20 +534,9 @@
  "first_half_corner_markets": [
   "build_report.py"
  ],
- "fixtures": [
-  "arbiter_card.py",
-  "board_honesty.py",
-  "board_presentation.py",
-  "build_batch5.py",
-  "build_early_analysis.py",
-  "build_fixtures_file.py",
-  "build_report.py",
-  "build_scorecard.py",
-  "run_checklist.py",
-  "scoring.py",
-  "slip_honesty.py"
- ],
- "football_event_size": [],
+ "first_half_corners": [],
+ "first_half_corners_against": [],
+ "first_half_corners_for": [],
  "for_avg": [
   "build_fixtures_file.py",
   "goat_merge.py",
@@ -763,7 +559,6 @@
  "form_last5_all_comps": [
   "build_report.py"
  ],
- "form_last5_league_source": [],
  "form_rating": [
   "build_report.py",
   "story_selector.py"
@@ -780,29 +575,20 @@
  "fotmob_only": [],
  "fouls": [],
  "free_kicks": [],
- "freekicks": [],
  "funfacts": [
   "build_report.py"
  ],
  "funfacts_typed": [],
- "generated_at_utc": [
-  "build_report.py",
-  "gate_enrichment_v2.py",
-  "run_checklist.py"
- ],
- "gismo_429_503": [],
  "gismo_only": [],
  "goal_attempts": [],
  "goal_diff_away": [],
  "goal_diff_home": [],
- "goal_kicks": [],
+ "goal_minutes": [],
  "goal_timing": [
   "build_report.py",
   "gate_enrichment_v2.py",
   "story_selector.py"
  ],
- "goal_timing_bands_15min": [],
- "goal_timing_full_bands_non_target": [],
  "goal_timing_halves": [
   "build_batch5.py",
   "build_early_analysis.py",
@@ -811,13 +597,6 @@
   "story_selector.py"
  ],
  "goal_timing_season_bands": [],
- "goals": [
-  "board_honesty.py",
-  "build_batch5.py",
-  "build_report.py",
-  "goat_merge.py",
-  "story_selector.py"
- ],
  "goals_against_away": [
   "model_core.py",
   "ne2_packet_adapter.py",
@@ -883,14 +662,6 @@
   "story_selector.py",
   "validate_board.py"
  ],
- "home_goals": [
-  "model_core.py"
- ],
- "home_uid": [
-  "build_fixtures_file.py",
-  "build_report.py"
- ],
- "home_wins": [],
  "ht_venue_splits": [],
  "id": [
   "build_batch5.py",
@@ -903,14 +674,9 @@
   "slip_builder.py",
   "story_selector.py"
  ],
- "identified": [],
  "implied_probabilities_1x2_pct": [],
  "in_both_sources": [],
  "injuries_crosscheck": [],
- "injuries_fotmob": [],
- "injuries_fotmob_or_gismo": [],
- "injury": [],
- "kickoff_uts": [],
  "kickoff_wat": [
   "board_gate.py",
   "board_honesty.py",
@@ -950,16 +716,8 @@
   "run_checklist.py",
   "slip_builder.py"
  ],
- "last10": [],
- "last5": [
-  "one_engine.py",
-  "story_selector.py"
- ],
- "last5_avg_raw": [],
  "last_goal_count": [],
  "last_odds_change_time": [],
- "lastxextended_calls": [],
- "lastxextended_teams_with_data": [],
  "league": [
   "board_gate.py",
   "board_presentation.py",
@@ -980,6 +738,7 @@
   "story_selector.py",
   "validate_board.py"
  ],
+ "league_context": [],
  "league_mean_prior": [
   "build_fixtures_file.py",
   "corners_pricing.py"
@@ -991,14 +750,17 @@
  "league_position_agrees_with_tables": [],
  "league_position_away": [],
  "league_position_home": [],
+ "lineups": [
+  "board_presentation.py",
+  "ne2_packet_adapter.py",
+  "story_selector.py"
+ ],
  "live_context": [],
  "livescore": [
   "build_report.py",
   "ne2_packet_adapter.py",
   "story_selector.py"
  ],
- "livescore_429_403_5xx": [],
- "livescore_calls": [],
  "livescore_phaseb": [
   "ne2_packet_adapter.py",
   "story_selector.py"
@@ -1012,18 +774,8 @@
   "build_report.py"
  ],
  "manager_country": [],
- "margin": [
-  "arbiter_core.py",
-  "build_early_analysis.py",
-  "build_report.py",
-  "learning_integrity.py"
- ],
  "market_margin_vig_pct": [],
  "market_movement": [],
- "match": [
-  "slip_builder.py",
-  "story_selector.py"
- ],
  "match_context": [
   "build_batch5.py",
   "build_fixtures_file.py"
@@ -1038,13 +790,7 @@
   "ne2_packet_adapter.py",
   "story_selector.py"
  ],
- "match_statistics_calls": [],
- "match_statistics_unique_ids_needed": [
-  "gate_enrichment_v2.py"
- ],
- "match_statistics_unique_ids_with_data": [
-  "gate_enrichment_v2.py"
- ],
+ "match_stats": [],
  "matchday": [
   "build_report.py",
   "story_selector.py"
@@ -1060,7 +806,6 @@
   "run_checklist.py",
   "story_selector.py"
  ],
- "matches_compared": [],
  "matches_considered": [
   "build_fixtures_file.py"
  ],
@@ -1072,8 +817,6 @@
   "gate_enrichment_v2.py",
   "ne2_packet_adapter.py"
  ],
- "meetings": [],
- "minute": [],
  "minutes_played": [],
  "missing": [
   "board_presentation.py",
@@ -1087,15 +830,7 @@
   "story_selector.py"
  ],
  "missing_fields_shadow": [],
- "missing_inputs": [
-  "build_report.py"
- ],
- "missing_steps": [
-  "gate_enrichment_v2.py"
- ],
- "most_recent": [],
  "msport_1x2_comparison": [],
- "msport_comparison": [],
  "n": [
   "board_presentation.py",
   "build_batch5.py",
@@ -1110,7 +845,6 @@
   "slip_builder.py",
   "story_selector.py"
  ],
- "n_events": [],
  "name": [
   "board_honesty.py",
   "build_batch5.py",
@@ -1130,7 +864,6 @@
   "validate_board.py"
  ],
  "nationality": [],
- "needed": [],
  "news": [
   "board_presentation.py",
   "build_batch5.py",
@@ -1153,7 +886,6 @@
   "ne2_packet_adapter.py",
   "story_selector.py"
  ],
- "not_acquired": [],
  "note": [
   "build_batch5.py",
   "build_fixtures_file.py",
@@ -1164,14 +896,7 @@
   "story_selector.py",
   "validate_board.py"
  ],
- "notes": [
-  "build_early_analysis.py",
-  "build_report.py",
-  "slip_builder.py",
-  "validate_board.py"
- ],
  "npxg": [],
- "npxg_psxg_big_chances_field_tilt_ppda_set_piece_xg_progressive": [],
  "odds_staleness": [
   "build_report.py"
  ],
@@ -1179,39 +904,9 @@
   "build_report.py",
   "story_selector.py"
  ],
- "of_180": [],
- "of_target_fixtures": [],
  "offside": [],
  "offsides": [],
  "opening_odds": [],
- "opening_odds_clv_movement": [],
- "outcome": [
-  "arbiter_card.py",
-  "arbiter_core.py",
-  "board_gate.py",
-  "board_honesty.py",
-  "board_presentation.py",
-  "build_batch5.py",
-  "build_early_analysis.py",
-  "build_fixtures_file.py",
-  "build_report.py",
-  "build_scorecard.py",
-  "corners_pricing.py",
-  "goat_merge.py",
-  "goat_pricing.py",
-  "goat_scoring.py",
-  "learning.py",
-  "learning_integrity.py",
-  "model_core.py",
-  "morning_scoring.py",
-  "one_engine.py",
-  "run_checklist.py",
-  "scoring.py",
-  "slip_builder.py",
-  "slip_honesty.py",
-  "story_selector.py",
-  "validate_board.py"
- ],
  "outcomes": [
   "arbiter_card.py",
   "board_presentation.py",
@@ -1240,21 +935,7 @@
  "over_pct_sample": [
   "story_selector.py"
  ],
- "parallel_workers": [],
- "parsed_stats": [],
- "parsed_timelines": [],
- "partial": [
-  "gate_enrichment_v2.py"
- ],
  "passing_accuracy_pct": [],
- "pct": [],
- "pct_any_field": [],
- "pct_any_team": [],
- "pct_both_teams": [],
- "pct_ge5": [],
- "pct_of_180": [],
- "pct_of_target": [],
- "penalties": [],
  "per_match": [
   "build_batch5.py",
   "corners_pricing.py",
@@ -1264,7 +945,6 @@
  "pitch_dimensions": [],
  "pitch_size": [],
  "pitch_surface": [],
- "pitch_surface_dimensions_travel": [],
  "played_away": [],
  "played_home": [],
  "player": [
@@ -1289,9 +969,7 @@
  "ppg": [],
  "ppg_away": [],
  "ppg_home": [],
- "ppg_positions": [],
  "pressing_intensity": [],
- "prev_match_ids": [],
  "pricing_promotion": [],
  "probabilities": [
   "goat_pricing.py",
@@ -1300,8 +978,6 @@
  "progressive_passes_carries": [],
  "provenance": [],
  "psxg": [],
- "qualifying_meetings": [],
- "query": [],
  "reason": [
   "arbiter_card.py",
   "arbiter_core.py",
@@ -1355,14 +1031,6 @@
   "ne2_packet_adapter.py",
   "story_selector.py"
  ],
- "result": [
-  "arbiter_card.py",
-  "build_report.py",
-  "build_scorecard.py",
-  "learning.py",
-  "morning_scoring.py",
-  "story_selector.py"
- ],
  "retrieved_at": [
   "board_honesty.py",
   "build_batch5.py",
@@ -1372,11 +1040,7 @@
   "goat_merge.py",
   "story_selector.py"
  ],
- "retry_after": [],
- "route_by_row": [],
- "route_totals": [],
  "routes": [],
- "row": [],
  "rows": [
   "build_report.py",
   "goat_merge.py",
@@ -1385,8 +1049,6 @@
   "morning_scoring.py",
   "story_selector.py"
  ],
- "run": [],
- "saves": [],
  "scope": [
   "build_report.py"
  ],
@@ -1407,19 +1069,14 @@
   "goat_scoring.py",
   "story_selector.py"
  ],
- "season_avg": [],
  "season_crosscheck": [],
- "season_crosscheck_last5_vs_season_avg": [],
- "season_fallback": [],
  "season_goals_bands": [],
- "season_goals_scored_per_match": [],
  "season_id": [
   "coverage_honesty.py"
  ],
  "season_leaders": [
   "ne2_packet_adapter.py"
  ],
- "season_matches": [],
  "season_referees": [
   "build_report.py"
  ],
@@ -1439,8 +1096,6 @@
  "shots_on_target": [
   "story_selector.py"
  ],
- "side_identification": [],
- "skipped_invalid_ids": [],
  "small_sample": [],
  "source": [
   "board_honesty.py",
@@ -1455,7 +1110,6 @@
   "story_selector.py"
  ],
  "sources_used": [],
- "sportlist_validation": [],
  "squad_availability": [
   "build_fixtures_file.py",
   "ne2_packet_adapter.py"
@@ -1478,13 +1132,11 @@
  ],
  "stale_summaries": [],
  "start": [],
- "statistics": [],
  "statscoverage": [
   "run_checklist.py",
   "story_selector.py"
  ],
  "statscoverage_missing": [],
- "statscoverage_present": [],
  "status": [
   "arbiter_core.py",
   "build_batch5.py",
@@ -1498,19 +1150,13 @@
   "slip_builder.py",
   "story_selector.py"
  ],
- "steps": [],
  "strength_of_schedule_last5_opponent_ppg": [
   "build_report.py"
  ],
- "substitutions": [],
  "supports_recommendation": [
   "build_batch5.py",
   "story_selector.py"
  ],
- "suspect_excluded": [],
- "suspect_zero_stats_excluded": [],
- "suspensions": [],
- "sweep_leagues_not_in_sportlist": [],
  "tactical": [
   "build_fixtures_file.py",
   "build_report.py",
@@ -1518,14 +1164,6 @@
   "story_selector.py"
  ],
  "tactical_style": [],
- "tactical_style_passing_pressing": [],
- "target": [
-  "board_honesty.py",
-  "slip_builder.py"
- ],
- "target_fixtures_non_goal_market": [],
- "target_fixtures_with_corner_market": [],
- "target_rule": [],
  "team": [
   "build_report.py",
   "goat_merge.py",
@@ -1542,17 +1180,6 @@
   "coverage_honesty.py",
   "ne2_packet_adapter.py",
   "story_selector.py"
- ],
- "throttle": [],
- "throttle_aborted": [],
- "throw_ins": [],
- "time": [],
- "timeline_calls": [],
- "timeline_unique_ids_needed": [
-  "gate_enrichment_v2.py"
- ],
- "timeline_unique_ids_with_data": [
-  "gate_enrichment_v2.py"
  ],
  "top_assisters": [],
  "top_assisters_season": [],
@@ -1585,34 +1212,21 @@
  "total_corners_n": [
   "build_report.py"
  ],
- "total_goals": [
-  "story_selector.py"
- ],
  "total_rows": [
   "learning_integrity.py"
  ],
  "total_shots_for_avg": [],
- "totals": [
-  "learning_integrity.py",
-  "slip_builder.py"
- ],
- "tournament": [],
- "tournament_id": [],
- "tournaments_in_sportlist_not_in_sweep": [],
+ "transfers": [],
  "travel_distance": [],
  "travel_km": [],
  "two_plus_goal_half_matches": [
   "goat_pricing.py",
   "story_selector.py"
  ],
- "type": [
-  "build_report.py"
- ],
  "uid": [
   "build_report.py"
  ],
  "uniqueteamstats_extra": [],
- "uniqueteamstats_extra_families": [],
  "unverified": [],
  "unverified_summaries": [],
  "usable": [
@@ -1660,7 +1274,6 @@
   "slip_builder.py",
   "story_selector.py"
  ],
- "xg_gaps": [],
  "xga": [],
  "xi_age": [],
  "xi_avg_age": [
@@ -1668,6 +1281,5 @@
  ],
  "yellow_cards": [
   "build_report.py"
- ],
- "yellow_red_cards": []
+ ]
 }

@@ -615,3 +615,208 @@ def fetch_jobs(jobs, fetch_one):
         totals["needed"] += 1
         totals[outcome] += 1
     return results, counters, totals
+
+
+# Normal enrichment display families (21 Dec 2026 archive
+# partials). The archive record carried commentary, league
+# context, match statistics, goal minutes, lineups and transfers
+# as ordinary enrichment families. On the current record the same
+# values are already held in the missing fields shadow block, in
+# its route records, beside the commentary facts and the usual
+# lineup per side. This builder re-emits them under the normal
+# family names as display only cells. It derives nothing and
+# invents nothing: a route record that is missing, failed, empty,
+# unparsed or summary only becomes a not publicly available cell
+# whose note names that exact limit.
+DISPLAY_FAMILY_NAMES = (
+    "commentary", "league_context", "match_stats", "goal_minutes",
+    "lineups", "transfers",
+)
+
+_NOT_AVAILABLE = "Not publicly available"
+
+
+def _route_value(mf_block, row_name):
+    """First usable held value for a route row, with its limit.
+
+    Returns the value and None when a route record for the row is
+    in the ok state with a real parsed value. Otherwise returns
+    None and a sentence naming the exact limit, so the display
+    cell can carry the reason instead of an invented value.
+    """
+    routes = (mf_block or {}).get("routes") or {}
+    records = routes.get(row_name) or []
+    if not records:
+        return None, (
+            "No held route record for the %s row on this fixture, "
+            "so no value is shown." % row_name)
+    limits = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        value = record.get("value")
+        if record.get("status") == "ok" and value not in (None, {}, []):
+            if isinstance(value, dict) and value.get("summary_only"):
+                limits.append(
+                    "the held %s record is summary only, with no "
+                    "parsed value to display" % row_name)
+                continue
+            return value, None
+        limits.append(
+            "the held %s record state is %s"
+            % (row_name, record.get("status") or "unknown"))
+    return None, (
+        "Not shown because " + "; ".join(limits) + "."
+        if limits else
+        "No usable held route record for the %s row." % row_name)
+
+
+def _route_values(mf_block, row_name):
+    """Every usable held value for a route row, in held order."""
+    routes = (mf_block or {}).get("routes") or {}
+    out = []
+    for record in routes.get(row_name) or []:
+        if not isinstance(record, dict):
+            continue
+        value = record.get("value")
+        if record.get("status") == "ok" \
+                and value not in (None, {}, []) \
+                and not (isinstance(value, dict)
+                         and value.get("summary_only")):
+            out.append(value)
+    return out
+
+
+def _display_cell(value, source, limit, retrieved_at):
+    cell = {
+        "value": value,
+        "source": source,
+        "retrieved_at": retrieved_at,
+        "status": "Verified" if value not in (None, {}, [])
+        else _NOT_AVAILABLE,
+        "display_only": True,
+        "pricing_promotion": "none",
+    }
+    if limit:
+        cell["note"] = limit
+    return cell
+
+
+def display_families(mf_block, commentary=None, usual_by_side=None,
+                     retrieved_at=None):
+    """Normal display families from data already held.
+
+    The mf_block argument is the missing fields shadow block of
+    one fixture record. The commentary argument is the commentary
+    facts value already held for the fixture, and usual_by_side
+    maps each side to the usual lineup value already held. Every
+    family is display only. Transfers are held per team in route
+    order, home team first as the jobs were built, and the cell
+    says so rather than guessing a side the record does not name.
+    """
+    mf = mf_block if isinstance(mf_block, dict) else {}
+    usual = usual_by_side if isinstance(usual_by_side, dict) else {}
+    insights, insights_limit = _route_value(mf, "match_insights")
+    league_summary, league_limit = _route_value(mf, "league_summary")
+    form_table, form_limit = _route_value(mf, "form_table")
+    season_meta, meta_limit = _route_value(mf, "season_meta")
+    match_stats = _route_values(mf, "match_player_stats")
+    _unused, match_stats_limit = _route_value(
+        mf, "match_player_stats")
+    goal_minutes = _route_values(mf, "goal_minutes")
+    _unused, goal_minutes_limit = _route_value(mf, "goal_minutes")
+    lineup, lineup_limit = _route_value(mf, "match_lineup")
+    transfer_values = _route_values(mf, "transfers")
+    _unused, transfers_limit = _route_value(mf, "transfers")
+    commentary_value = commentary if commentary else insights
+    commentary_limit = None if commentary_value else (
+        "No commentary facts are held for this fixture. "
+        + (insights_limit or ""))
+    families = {
+        "commentary": {
+            "commentary_facts": _display_cell(
+                commentary_value,
+                "sportradar gismo match_funfacts or match_insights, "
+                "as already held on the record",
+                commentary_limit, retrieved_at),
+            "match_insights": _display_cell(
+                insights, "sportradar gismo match_insights",
+                insights_limit, retrieved_at),
+        },
+        "league_context": {
+            "league_summary": _display_cell(
+                league_summary,
+                "sportradar gismo stats_season_leaguesummary",
+                league_limit, retrieved_at),
+            "first_half_table": _display_cell(
+                form_table,
+                "sportradar gismo stats_formtable, first half table",
+                form_limit, retrieved_at),
+            "season_meta": _display_cell(
+                season_meta, "sportradar gismo stats_season_meta",
+                meta_limit, retrieved_at),
+        },
+        "match_stats": _display_cell(
+            match_stats or None,
+            "sportradar gismo stats_match_stats, per player match "
+            "statistics for a played match",
+            None if match_stats else match_stats_limit,
+            retrieved_at),
+        "goal_minutes": _display_cell(
+            goal_minutes or None,
+            "sportradar gismo stats_match_goalminutes and "
+            "stats_season_goalminutes, as already held",
+            None if goal_minutes else goal_minutes_limit,
+            retrieved_at),
+        "lineups": {
+            "confirmed": _display_cell(
+                lineup, "sportradar gismo stats_match_lineup",
+                lineup_limit, retrieved_at),
+            "usual": {
+                side: _display_cell(
+                    usual.get(side),
+                    "usual lineup already held on the record, "
+                    "not a confirmed lineup",
+                    None if usual.get(side) else
+                    "No usual lineup is held for the %s side." % side,
+                    retrieved_at)
+                for side in ("home", "away")
+            },
+        },
+        "transfers": _display_cell(
+            transfer_values or None,
+            "sportradar gismo stats_team_transfers, held per team "
+            "in route order, home team first",
+            None if transfer_values else transfers_limit,
+            retrieved_at),
+    }
+    return families
+
+
+def confirmed_lineup_by_side(mf_block, retrieved_at=None):
+    """Confirmed lineup display cell per side, from held data.
+
+    The held match lineup value names each side. A side with no
+    held confirmed players is not publicly available with the
+    exact limit named. The usual lineup is never relabelled as
+    confirmed here.
+    """
+    lineup, limit = _route_value(mf_block, "match_lineup")
+    out = {}
+    for side in ("home", "away"):
+        players = lineup.get(side) if isinstance(lineup, dict) \
+            else None
+        if players:
+            out[side] = _display_cell(
+                players, "sportradar gismo stats_match_lineup",
+                None, retrieved_at)
+        else:
+            out[side] = _display_cell(
+                None, "sportradar gismo stats_match_lineup",
+                limit or (
+                    "The held match lineup record names no "
+                    "confirmed players for the %s side, so no "
+                    "confirmed lineup is shown for that side."
+                    % side),
+                retrieved_at)
+    return out

@@ -4,6 +4,19 @@
 Old imports and old cron bodies that still name three_odds_shadow
 keep working. New code imports three_odds_enhanced. The enhanced
 slip is live and booked; nothing here is shadow.
+
+Archive test record, checked 21 Dec 2026: the archive at
+GOAT-ENGINE-UPDATED-2026-12-20 carries
+files/tests/test_three_odds_shadow.py, which is absent under that
+name on the current main branch. It is not restored as a second
+copy because the newer files/tests/test_three_odds_enhanced.py
+supersedes it. The evidence is a line by line comparison of the
+archive test against the current test: the only differences are
+the import name, three_odds_shadow in the archive against
+three_odds_enhanced now, and the test class name. Every test
+method, fixture leg and assertion is otherwise identical, and
+this shim re-exports the same functions the archive test called,
+which files/tests/test_no_shadow_labels.py pins by identity.
 """
 import os
 import sys

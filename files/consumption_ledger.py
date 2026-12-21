@@ -72,7 +72,7 @@ DISPLAY_FILES = {
     "weather_metnorway.py", "stats_extras.py",
     "fixture_full_data.py", "context_live.py", "v2_front_desk.py",
     "restored_endpoint_families.py", "decision_sources.py",
-    "oracle_copy_joining.py",
+    "oracle_copy_joining.py", "extra_signal_shadow.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")
@@ -222,24 +222,168 @@ NON_OUTPUT_KEYS = frozenset({
 DISPLAY_ONLY_KEYS = frozenset()
 
 
+# Emitter scope (21 Dec 2026 archive partials): the broad ledger
+# extracts output keys only from code that writes enrichment
+# output. That code is the per fixture assembly loop in enrich_v2.py
+# (the top level loop that stores each record into the enrichment
+# mapping) plus the named builder functions whose return values the
+# assembly stores into that record. Fetch code, coverage counters,
+# summary writers and payload parsers are not emitters, so their
+# internal dictionary keys no longer enter the ledger. The scope
+# fails closed: a missing builder function, or an assembly loop
+# that cannot be found exactly once, raises instead of silently
+# extracting from the whole file again.
+EMITTER_BUILDER_FUNCTIONS = (
+    "val", "distill_additions", "team_rates", "team_goal_timing",
+    "halves_split", "season_avg_fallback", "derive_corner_rates_lastx",
+    "season_goals_bands", "season_leaders", "season_goals_per_match",
+    "ou_summary", "ou_split_rates", "table_splits",
+    "extract_referee_gismo", "parse_livescore_html",
+    "livescore_agreement", "book_probabilities_from_event",
+    "_rss_no_news", "derive_form_last5_from_formdoc",
+    "derive_league_form_last5", "gismo_injuries_for_team",
+    "cup_rate_flag",
+)
+# Assembly variables that hold enrichment output while it is built.
+EMITTER_ROOTS = frozenset({
+    "fam", "rec", "mp", "tac", "att", "dfn", "sav", "mkt",
+    "_mf_block", "enrichment", "rates", "timing", "add",
+})
+
+
+def _emitter_key(keys, value):
+    if isinstance(value, str) and not value.startswith("_") \
+            and value not in NON_OUTPUT_KEYS:
+        keys.add(value)
+
+
+def _collect_emitter_dicts(node, keys):
+    """Dictionary keys written anywhere inside an emitter value."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Dict):
+            for key in child.keys:
+                if isinstance(key, ast.Constant):
+                    _emitter_key(keys, key.value)
+
+
+def _collect_builder_keys(fn, keys):
+    """Output keys a builder function writes.
+
+    Dictionary keys and subscript store keys inside the builder,
+    plus the family names a builder writes through a loop variable
+    over a literal tuple of names, such as the non goal rate
+    families written one per loop turn.
+    """
+    _collect_emitter_dicts(fn, keys)
+    dynamic = {}
+    for child in ast.walk(fn):
+        if isinstance(child, ast.For) \
+                and isinstance(child.target, ast.Name) \
+                and isinstance(child.iter, (ast.Tuple, ast.List)):
+            names = [elt.value for elt in child.iter.elts
+                     if isinstance(elt, ast.Constant)
+                     and isinstance(elt.value, str)]
+            if names:
+                dynamic[child.target.id] = names
+    for child in ast.walk(fn):
+        if isinstance(child, ast.Subscript) \
+                and isinstance(child.ctx, ast.Store):
+            sl = child.slice
+            if isinstance(sl, ast.Constant):
+                _emitter_key(keys, sl.value)
+            elif isinstance(sl, ast.Name) and sl.id in dynamic:
+                for name in dynamic[sl.id]:
+                    _emitter_key(keys, name)
+
+
+def _subscript_root(node):
+    while isinstance(node, ast.Subscript):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _assembly_loop(tree):
+    """The one top level loop that stores records into enrichment."""
+    loops = []
+    for node in tree.body:
+        if not isinstance(node, ast.For):
+            continue
+        for child in ast.walk(node):
+            if isinstance(child, ast.Assign) and any(
+                    isinstance(t, ast.Subscript)
+                    and _subscript_root(t) == "enrichment"
+                    for t in child.targets):
+                loops.append(node)
+                break
+    if len(loops) != 1:
+        raise ValueError(
+            "emitter scope failed closed: expected exactly one "
+            "enrichment assembly loop, found %d" % len(loops))
+    return loops[0]
+
+
 def broad_extract_output_keys(enrich_path):
-    """Return the set of string output keys found in enrich_v2.py."""
+    """Return enrichment output keys from emitter code only.
+
+    Assembly scope: assignments into emitter roots and their
+    aliases inside the assembly loop. Builder scope: the named
+    builder functions. Anything else in the file, however it is
+    spelled, is not enrichment output and is not extracted.
+    """
     with open(enrich_path, encoding="utf-8", errors="replace") as fh:
         tree = ast.parse(fh.read(), filename=enrich_path)
+    functions = {node.name: node for node in tree.body
+                 if isinstance(node, ast.FunctionDef)}
+    missing = [name for name in EMITTER_BUILDER_FUNCTIONS
+               if name not in functions]
+    if missing:
+        raise ValueError(
+            "emitter scope failed closed: builder function(s) "
+            "missing from enrich_v2.py: %s" % ", ".join(missing))
     keys = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            for k in node.keys:
-                if isinstance(k, ast.Constant) and isinstance(k.value, str) \
-                        and not k.value.startswith("_") \
-                        and k.value not in NON_OUTPUT_KEYS:
-                    keys.add(k.value)
-        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
-            sl = node.slice
-            if isinstance(sl, ast.Constant) and isinstance(sl.value, str) \
-                    and not sl.value.startswith("_") \
-                    and sl.value not in NON_OUTPUT_KEYS:
-                keys.add(sl.value)
+    for name in EMITTER_BUILDER_FUNCTIONS:
+        _collect_builder_keys(functions[name], keys)
+    loop = _assembly_loop(tree)
+    aliases = set(EMITTER_ROOTS)
+    assigns = [node for node in ast.walk(loop)
+               if isinstance(node, (ast.Assign, ast.AnnAssign))]
+    changed = True
+    while changed:
+        changed = False
+        for node in assigns:
+            if node.value is None:
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) \
+                else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) \
+                        and target.id not in aliases \
+                        and _subscript_root(node.value) in aliases:
+                    aliases.add(target.id)
+                    changed = True
+    for node in assigns:
+        if node.value is None:
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) \
+            else [node.target]
+        for target in targets:
+            if isinstance(target, ast.Subscript) \
+                    and _subscript_root(target) in aliases:
+                if isinstance(target.slice, ast.Constant):
+                    _emitter_key(keys, target.slice.value)
+                _collect_emitter_dicts(node.value, keys)
+            elif isinstance(target, ast.Name) \
+                    and target.id in aliases:
+                _collect_emitter_dicts(node.value, keys)
+            elif isinstance(target, ast.Tuple):
+                for elt in target.elts:
+                    if isinstance(elt, ast.Name) \
+                            and elt.id in aliases:
+                        _collect_emitter_dicts(node.value, keys)
+    if not keys:
+        raise ValueError(
+            "emitter scope failed closed: no enrichment output "
+            "keys extracted")
     return keys
 
 
@@ -343,8 +487,19 @@ def build_broad_ledger(files_dir=None):
     enrich_path = os.path.join(files_dir, "enrich_v2.py")
     if not os.path.isfile(enrich_path):
         raise FileNotFoundError("enrich_v2.py not found in %s" % files_dir)
-    keys = broad_extract_output_keys(enrich_path)
+    # Fail closed as a named problem, never as a silent empty or
+    # whole file extraction: an emitter scope failure or a syntax
+    # error in the enrichment module lands in parse failures and
+    # validation reports it.
+    extract_failures = []
+    try:
+        keys = broad_extract_output_keys(enrich_path)
+    except (SyntaxError, ValueError) as exc:
+        keys = set()
+        extract_failures.append(
+            "enrichment emitter extraction failed: %s" % exc)
     readers, scanned, parse_failures = broad_scan_readers(files_dir)
+    parse_failures = extract_failures + parse_failures
     shadow, bars = broad_load_shadow_candidates(files_dir)
     route = broad_display_route_available(files_dir)
     decision_set = set(BROAD_DECISION_MODULES)
