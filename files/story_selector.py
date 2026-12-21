@@ -1799,6 +1799,8 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # teams, strict gate in rss_news_consumer). Consumed only by
     # news_score, capped; never a prediction or consensus input.
     feats["rss_news"] = enrichment.get("news")
+    feats["restored_decision_signal"] = enrichment.get(
+        "restored_decision_signal")
     feats["preview_note"] = enrichment.get("preview_note")
     # Livescore overview (audit 14 Dec: fetched 107/107, dropped at
     # the packet adapter, selector never read it). The adapter now
@@ -3817,7 +3819,9 @@ def news_score(feats):
     (identity-matched, freshness-gated in the consumer) adds at most
     +0.1 when a side supports with no conflicts, and -0.05 when
     opposed-polarity conflicts exist; stale or missing rows are
-    neutral. News is context only, never a prediction input."""
+    neutral. Consensus, prediction, and language model sources
+    contribute through the capped restored decision signal the
+    owner approved on 21 December 2026."""
     s = 0.5
     if feats.get("previews") or (feats.get("previews_found") or 0) > 0:
         s += 0.2
@@ -3839,6 +3843,13 @@ def news_score(feats):
             elif block.get("supports_recommendation"):
                 adj += 0.05
         s += max(-0.1, min(0.1, adj))
+    signal = feats.get("restored_decision_signal")
+    if isinstance(signal, dict) and signal.get("contributions"):
+        try:
+            score = float(signal.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        s += max(-0.15, min(0.15, score))
     return clip(s, 0.0, 1.0)
 
 

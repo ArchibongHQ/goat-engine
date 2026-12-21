@@ -3250,11 +3250,16 @@ for ev in events:
     # Restored endpoint families (owner order, 21 Dec 2026): carry the
     # acquisition context block into the enrichment packet so the
     # engine and the full data section consume it or name it missing.
-    # Weight stays zero and no selection is affected.
+    # Consensus, prediction, and language model families contribute
+    # through the capped decision signal the owner approved.
     rec["restored_endpoint_context"] = ev.get(
         "restored_endpoint_context") or {
             "status": "missing",
             "reason": "acquisition restored endpoint stage did not run"}
+    rec["restored_decision_signal"] = ev.get(
+        "restored_decision_signal") or {
+            "score": 0.0, "contributions": [],
+            "affects_selections": False}
     enrichment[ev["eventId"]] = rec
 
 atomic_write(os.path.join(WORK, "enrichment_v2.json"), enrichment)

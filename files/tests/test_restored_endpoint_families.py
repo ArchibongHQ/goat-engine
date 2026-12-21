@@ -39,8 +39,13 @@ class TestRegistry(unittest.TestCase):
         counts = {}
         for spec in ref.REGISTRY.values():
             counts[spec["group"]] = counts.get(spec["group"], 0) + 1
-            self.assertEqual(spec["weight"], 0.0)
-            self.assertFalse(spec["affects_selections"])
+            if spec["group"] in ref.DECISION_GROUPS:
+                self.assertGreater(spec["weight"], 0.0)
+                self.assertTrue(spec["affects_selections"])
+                self.assertEqual(spec["role"], "decision_maker")
+            else:
+                self.assertEqual(spec["weight"], 0.0)
+                self.assertFalse(spec["affects_selections"])
             self.assertTrue(spec["lawful_route"])
             self.assertTrue(spec["terms_blocker"])
             self.assertTrue(spec["consumer"])
@@ -107,7 +112,7 @@ class TestAttach(unittest.TestCase):
             events, record("google_ai_mode"), retrieved_at=NOW)
         row = events[0]["restored_endpoint_context"]["google_ai_mode"]
         self.assertTrue(row["unverified"])
-        self.assertEqual(row["weight"], 0.0)
+        self.assertGreater(row["weight"], 0.0)
         events = [event()]
         priced = record("gemini_odds_gap_fill",
                         value={"odds": 1.9})
@@ -117,6 +122,22 @@ class TestAttach(unittest.TestCase):
             "gemini_odds_gap_fill"]
         self.assertEqual(row["status"], "missing")
         self.assertIn("model price refused", row["reason"])
+
+    def test_decision_signal_contributes_capped(self):
+        events = [event()]
+        records = {}
+        for family in ("betfair_exchange", "live_odds_consensus",
+                       "perplexity_platform_predictions",
+                       "fixture_intel_panel", "google_ai_mode",
+                       "gemini_odds_gap_fill"):
+            records.update(record(family, value={"lean": "home"}))
+        ref.attach_restored_context(events, records,
+                                    retrieved_at=NOW)
+        signal = events[0]["restored_decision_signal"]
+        self.assertTrue(signal["affects_selections"])
+        self.assertEqual(len(signal["contributions"]), 6)
+        self.assertLessEqual(signal["score"], ref.DECISION_SIGNAL_CAP)
+        self.assertGreater(signal["score"], 0.0)
 
 
 if __name__ == "__main__":

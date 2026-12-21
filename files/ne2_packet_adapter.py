@@ -362,6 +362,10 @@ def enrichment_for(enr_entry, as_of=None):
                 "formation_vs_usual": _phaseb.get(
                     "formation_vs_usual")},
             "news": enr_entry.get("news"),
+            "restored_endpoint_context": enr_entry.get(
+                "restored_endpoint_context"),
+            "restored_decision_signal": enr_entry.get(
+                "restored_decision_signal"),
             "as_of": as_of or _now_iso()}
 
 

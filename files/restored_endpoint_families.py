@@ -14,11 +14,11 @@ Standing rules enforced here, in code:
   families enrich and cross-check fixtures that SportyBet Nigeria
   already listed. They never add a fixture, and a simulated fixture
   never enters.
-- Language model output is never truth. Those routes enter only as
-  labelled unverified context with provenance, at weight zero, and
-  they never create a price, a probability, or a selection.
-- Consensus and prediction inputs are reference or context only, at
-  weight zero. They never move a pick.
+- Language model output is never truth and never creates a price.
+  The owner reversed the reference-only rule on 21 December 2026, so
+  consensus, prediction, and language model information sources
+  contribute to decision making as decision makers through a capped
+  decision signal with provenance, never as ground truth.
 - Where a source terms forbid the exact route, the same data type
   enters through the lawful route already approved, and the
   substitution and the exact terms blocker are named on every record.
@@ -39,13 +39,20 @@ import unicodedata
 from datetime import datetime, timezone
 
 
+DECISION_GROUPS = {"consensus_prediction", "language_model_context"}
+DECISION_WEIGHT = 0.05
+DECISION_SIGNAL_CAP = 0.15
+
+
 def _family(group, data_type, lawful_route, terms_blocker, consumer,
             role):
+    decision = group in DECISION_GROUPS
     return {"group": group, "data_type": data_type,
             "lawful_route": lawful_route,
             "terms_blocker": terms_blocker, "consumer": consumer,
-            "role": role, "weight": 0.0,
-            "affects_selections": False}
+            "role": "decision_maker" if decision else role,
+            "weight": DECISION_WEIGHT if decision else 0.0,
+            "affects_selections": decision}
 
 
 _FIXTURE_BLOCKER = (
@@ -266,9 +273,9 @@ def attach_restored_context(events, records_by_family=None,
                     "retrieved_at": retrieved_at,
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
-                    "role": spec["role"], "weight": 0.0,
-                    "affects_selections": False,
-                    "unverified": spec["role"] == "unverified_context"}
+                    "role": spec["role"], "weight": spec["weight"],
+                    "affects_selections": spec["affects_selections"],
+                    "unverified": spec["group"] in DECISION_GROUPS}
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
             problem = _validate_record(family_id, record, event)
@@ -279,9 +286,9 @@ def attach_restored_context(events, records_by_family=None,
                     "retrieved_at": record.get("retrieved_at"),
                     "lawful_route": spec["lawful_route"],
                     "terms_blocker": spec["terms_blocker"],
-                    "role": spec["role"], "weight": 0.0,
-                    "affects_selections": False,
-                    "unverified": spec["role"] == "unverified_context"}
+                    "role": spec["role"], "weight": spec["weight"],
+                    "affects_selections": spec["affects_selections"],
+                    "unverified": spec["group"] in DECISION_GROUPS}
                 reasons[problem] = reasons.get(problem, 0) + 1
                 continue
             present += 1
@@ -291,9 +298,9 @@ def attach_restored_context(events, records_by_family=None,
                 "retrieved_at": record.get("retrieved_at"),
                 "lawful_route": spec["lawful_route"],
                 "terms_blocker": spec["terms_blocker"],
-                "role": spec["role"], "weight": 0.0,
-                "affects_selections": False,
-                "unverified": spec["role"] == "unverified_context"}
+                "role": spec["role"], "weight": spec["weight"],
+                "affects_selections": spec["affects_selections"],
+                "unverified": spec["group"] in DECISION_GROUPS}
         total = len(eligible)
         coverage[family_id] = {
             "group": spec["group"], "data_type": spec["data_type"],
@@ -303,7 +310,8 @@ def attach_restored_context(events, records_by_family=None,
             "lawful_route": spec["lawful_route"],
             "terms_blocker": spec["terms_blocker"],
             "consumer": spec["consumer"], "role": spec["role"],
-            "weight": 0.0, "affects_selections": False}
+            "weight": spec["weight"],
+            "affects_selections": spec["affects_selections"]}
         ledger.append({
             "family": family_id, "group": spec["group"],
             "consumer": spec["consumer"], "role": spec["role"],
@@ -312,8 +320,48 @@ def attach_restored_context(events, records_by_family=None,
             "honest_gap": None if present else (
                 "no lawful record acquired yet, family reads "
                 "missing on every fixture"),
-            "weight": 0.0, "affects_selections": False,
+            "weight": spec["weight"],
+            "affects_selections": spec["affects_selections"],
             "recorded_at": retrieved_at})
+    for event in eligible:
+        contributions = []
+        total = 0.0
+        block = event.get("restored_endpoint_context") or {}
+        for family_id, spec in REGISTRY.items():
+            if spec["group"] not in DECISION_GROUPS:
+                continue
+            row = block.get(family_id) or {}
+            if row.get("status") != "present":
+                continue
+            value = row.get("value") if isinstance(
+                row.get("value"), dict) else {}
+            raw = value.get("score", value.get("lean_score"))
+            if raw is None:
+                lean = str(value.get("lean") or value.get(
+                    "direction") or "").lower()
+                raw = 1.0 if lean in ("home", "over", "yes",
+                                      "positive") else (
+                    -1.0 if lean in ("away", "under", "no",
+                                     "negative") else 0.0)
+            try:
+                raw = max(-1.0, min(1.0, float(raw)))
+            except (TypeError, ValueError):
+                raw = 0.0
+            contribution = round(spec["weight"] * raw, 4)
+            total += contribution
+            contributions.append({
+                "family": family_id, "raw_lean": raw,
+                "weight": spec["weight"],
+                "contribution": contribution,
+                "source": row.get("source"),
+                "unverified": bool(row.get("unverified"))})
+        capped = max(-DECISION_SIGNAL_CAP,
+                     min(DECISION_SIGNAL_CAP, total))
+        event["restored_decision_signal"] = {
+            "score": round(capped, 4), "cap": DECISION_SIGNAL_CAP,
+            "contributions": contributions,
+            "affects_selections": bool(contributions),
+            "recorded_at": retrieved_at}
     for event in events:
         if _is_simulated(event):
             event["restored_endpoint_context"] = {
