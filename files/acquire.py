@@ -1047,6 +1047,39 @@ for ev in today:
     }
     events.append(rec)
 
+# Restored endpoint families (owner order, 21 Dec 2026): the sixteen
+# families an earlier audit marked do not import are restored through
+# lawful routes before acquisition completes. Lawful producers write
+# restored_endpoint_records.json in the run folder. Identity is the
+# Sportradar event identifier, fixture discovery never adds fixtures,
+# language model context is unverified at weight zero, and a missing
+# family reads missing with the reason named. Coverage and the
+# consumption ledger are written beside events.json.
+restored_summary = None
+try:
+    import restored_endpoint_families as _ref
+    _ref_records = {}
+    _ref_path = os.path.join(WORK, "restored_endpoint_records.json")
+    if os.path.exists(_ref_path):
+        with open(_ref_path, encoding="utf-8") as _ref_file:
+            _ref_records = json.load(_ref_file)
+    restored_summary = _ref.attach_restored_context(
+        events, _ref_records, retrieved_at=TS())
+    atomic_write(os.path.join(
+        WORK, "restored_endpoint_coverage.json"), restored_summary)
+    for _ev in events:
+        _ev.setdefault("sources_used", []).append(
+            "restored_endpoint_families")
+    print("  restored endpoint families: %d families, %d eligible "
+          "fixtures, coverage and consumption ledger written"
+          % (restored_summary["families"],
+             restored_summary["eligible_fixtures"]), flush=True)
+except Exception as _ref_e:
+    note("restored_endpoint_families",
+         "restored endpoint stage failed: %s" % _ref_e)
+    restored_summary = {"status": "module_unavailable",
+                        "error": str(_ref_e)}
+
 atomic_write(os.path.join(WORK, "events.json"), events)
 
 # Fix 2 (5 Dec 2026) — odds-coverage gate for enrichment.
@@ -1156,6 +1189,7 @@ cov["odds_coverage_gate"] = odds_gate
 # quiet share. xg_join later replaces the xG record with the full
 # FootyStats, FotMob, APWin shadow order and health event.
 cov["weather_summary"] = weather_summary
+cov["restored_endpoint_families"] = restored_summary
 if n and cov["weather_share"] == 0:
     cov["weather_unavailable"] = weather_summary.get(
         "weather_unavailable",
