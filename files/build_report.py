@@ -46,6 +46,7 @@ import board_presentation  # DS19: labels/EV/age/reasons/coverage
 # release gate is mandatory: a missing release_gates.py is a
 # broken run folder and fails the build at import, fail closed.
 import release_gates  # Slice D: release gate caller below
+import gate_measurement_registry  # combined reports gate decisions
 try:
     import coherence_gate
 except Exception:
@@ -5063,6 +5064,22 @@ def main(argv=None):
         cutoff_time=_cutoff_time, scored_days=_scored_days,
         sample_size=_sample, enrichment=enrichment,
         events=ev_by_id)
+    # Combined reports gate decisions: publish the measurement on
+    # every board. The lawful share counts real expected goals
+    # selections only. Proxy or mirrored values are named
+    # separately and never count toward lawful coverage, and a
+    # shadow source share never counts either, so zero real
+    # coverage is reported loudly and never invented.
+    _sels = [v for v in verdicts_sorted if isinstance(v, dict)
+             and v.get("verdict") == "SELECTION"]
+    _xg_counts = gate_measurement_registry. \
+        expected_goals_coverage_counts(_sels)
+    gate_html = gate_measurement_registry.gate_section_html(
+        scored_days=_scored_days
+        if isinstance(_scored_days, int) else None,
+        expected_goals_coverage=_xg_counts["lawful_share"],
+        proxy_or_mirrored_coverage=_xg_counts[
+            "proxy_or_mirrored_share"])
 
     hero_html = public_hero(
         "Today's football board, clear at a glance.",
@@ -5135,6 +5152,7 @@ without scattering audit tables through the main reading path.</p>
 {postmortem_html}
 {calibration_html}
 {information_html}
+{gate_html}
 {ad_html}
 {market_diversity_section(verdicts, events)}
 {p0_live_section(verdicts, events, run_dir=BASE, date=run_date_str)}
