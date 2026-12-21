@@ -30,9 +30,18 @@ import hashlib
 import json
 import re
 
+try:
+    from latest_model import LatestModelResolver
+except ImportError:
+    from files.latest_model import LatestModelResolver
+
 WEIGHTS = {"honesty": 30, "coverage": 20, "story": 15,
            "coherence": 15, "price": 10, "freshness": 10}
 JUDGE_MODEL = "Kimi K3.1 Pro"
+# Latest model rule. The judge family base is the Kimi Pro line. Each
+# call resolves the latest available Kimi Pro model from the catalogue
+# the caller supplies in configuration, gated before board traffic.
+JUDGE_MODEL_FAMILY_BASE = "kimi-k3.1-pro"
 DETERMINISTIC_CHECKER_MODEL = "deterministic-evidence-checker-v1"
 # The margin threshold and the agreement audit sample rate are owner
 # options on the dashboard. The owner tunes them on settled evidence.
@@ -594,6 +603,13 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
     if agreement_audit_due:
         triggers = triggers + ["agreement_audit_sample"]
     intended_model = config.get("judge_model", JUDGE_MODEL)
+    resolver = config.get("model_resolver") or LatestModelResolver(
+        catalogue=config.get("model_catalogue") or [],
+        evaluator=config.get("model_evaluator"))
+    judge_resolution = resolver.resolve(
+        "arbiter_judgement", JUDGE_MODEL_FAMILY_BASE)
+    if judge_resolution["resolved_model"] != JUDGE_MODEL_FAMILY_BASE:
+        intended_model = judge_resolution["resolved_model"]
     record = {"mode": "live", "booking_allowed": False,
               "slip_eligible": False, "producer_fault": False,
               "event_id": bucket.get("event_id"),
@@ -608,6 +624,10 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               "judge_triggers": triggers,
               "judge_model": None,
               "intended_judge_model": intended_model,
+              "judge_resolved_model": judge_resolution["resolved_model"],
+              "judge_resolved_version": judge_resolution["resolved_version"],
+              "judge_resolution_source": judge_resolution["source"],
+              "judge_resolution_gate": judge_resolution["gate"],
               "judge_verdict": None, "judge_reason": None,
               "model_fact_check_ran": False,
               "model_fact_check_note": (

@@ -452,6 +452,9 @@ const RENDER = {
         ['Fallback count', a.fallbackCount],
         ['Cost per verified judgement, in allowance units', a.costPerVerifiedJudgementUnits === null ? 'unknown' : a.costPerVerifiedJudgementUnits],
       ]) +
+      '<h3>Resolved model versions, latest in family at call time</h3>' +
+      '<p class="sub">Every route resolves the latest available model in its family on each call. A new version on a board route must pass the evaluation regression gate before board traffic, with automatic rollback on failure. The owner may pin a route briefly for incident control through the audited model pin route, and the latest default returns by itself when the pin expires.</p>' +
+      table(['Route', 'Resolved model', 'Version', 'Source', 'Pin'], (d.modelVersions || []).map((row) => [esc(row.route), esc(row.resolvedModel), esc(row.resolvedVersion), esc(row.effectiveSource || row.source), row.pin ? esc(row.pin.model + ' until ' + row.pin.expiresAt + (row.pin.active ? ' (active)' : ' (expired, latest restored)')) : 'none'])) +
       burn('Burn by job', a.burnByJob) + burn('Burn by model', a.burnByModel) +
       burn('Burn by operator', a.burnByOperator) + burn('Burn by section', a.burnBySection);
   },

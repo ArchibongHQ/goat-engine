@@ -46,6 +46,9 @@ const seed = {
   selfExclusions: [
     { id: 'ex1', userId: 'u2', status: 'active', endsAt: '2026-12-15T00:00:00.000Z' },
   ],
+  trinityModelVersions: [
+    { route: 'coding', resolvedModel: 'glm-5.4', resolvedVersion: '5.4', source: 'latest' },
+  ],
   milestones: [
     { id: 'ms1', title: 'Liveproof rehearsal milestone', phase: 'beta-phase-1', status: 'planned', notes: '', owner: 'unassigned-local' },
   ],
@@ -131,6 +134,7 @@ const CALLS = {
   'access.assignment': ['/api/access/assignments', { subject: 'local-admin', permission: 'notifications:administer', days: 30 }],
   'trinity.chat-route': ['/api/trinity/chat-route', { route: 'hybrid' }],
   'trinity.token-pass-tier': ['/api/trinity/token-pass-tier', { tier: 'five-dollar' }],
+  'trinity.model-pin': ['/api/trinity/model-pin', { route: 'coding', model: 'glm-5.3', expiresAt: '2026-12-16T02:00:00.000Z' }],
   'trinity.usage': ['/api/trinity/usage', { event: { at: '2026-12-22T12:00:00.000Z', job: 'live-proof-probe', model: 'probe', operator: 'probe', section: 'trinity', units: 0 } }],
   'access.assignment-revoke': ['/api/access/assignments/revoke', { subject: 'local-admin', permission: 'notifications:administer' }],
 };
@@ -342,7 +346,7 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
     // The Trinity chat route audit names the owner, because the
     // local admin account is the Trinity section owner.
     assert.equal(entry.role, m.id === 'auth.logout-all' ? 'operator'
-      : (m.id === 'notifications.channel' || m.id === 'access.elevation' || m.id === 'trinity.chat-route' || m.id === 'trinity.token-pass-tier') ? 'owner' : m.minRole);
+      : (m.id === 'notifications.channel' || m.id === 'access.elevation' || m.id === 'trinity.chat-route' || m.id === 'trinity.token-pass-tier' || m.id === 'trinity.model-pin') ? 'owner' : m.minRole);
     if (m.id === 'auth.logout-all') {
       assert.equal((await call('/api/auth/me', { token })).status, 401,
         'sign out everywhere ended the dedicated session');

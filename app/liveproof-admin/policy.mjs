@@ -102,6 +102,7 @@ export const MUTATIONS = [
   { id: 'access.assignment-revoke', method: 'POST', path: '/api/access/assignments/revoke', minRole: 'owner', auditAction: 'access.assignment_revoked', status: 'ready' },
   { id: 'trinity.chat-route', method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', auditAction: 'trinity.chat_route_change', status: 'ready' },
   { id: 'trinity.token-pass-tier', method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', auditAction: 'trinity.token_pass_tier_change', status: 'ready' },
+  { id: 'trinity.model-pin', method: 'POST', path: '/api/trinity/model-pin', minRole: 'admin', auditAction: 'trinity.model_pin_set', status: 'ready' },
   { id: 'trinity.usage', method: 'POST', path: '/api/trinity/usage', minRole: 'admin', auditAction: 'trinity.usage_recorded', status: 'ready' },
   // Herdr is not installed yet, so these routes refuse honestly by name
   // until Peter approves installing it. They join the ready matrix then.

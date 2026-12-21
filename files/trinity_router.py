@@ -43,6 +43,11 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
+try:
+    from latest_model import LatestModelResolver
+except ImportError:  # package style import in some test runners
+    from files.latest_model import LatestModelResolver
+
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "trinity_config.json")
 
@@ -323,9 +328,22 @@ class LiveTransport:
 class TrinityRouter:
     """Classify, budget, quota, sanitise, call, and honestly record."""
 
-    def __init__(self, config=None, transport=None):
+    def __init__(self, config=None, transport=None, model_resolver=None,
+                 model_catalogue=None, model_evaluator=None):
         self.config = validate_config(config or load_config())
         self.transport = transport if transport is not None else MockTransport()
+        # Latest model rule. The catalogue defaults to the models named
+        # in configuration plus any available models the configuration
+        # lists, read fresh on every call so a newer release in the
+        # same family is resolved at call time with no code change.
+        if model_resolver is not None:
+            self.model_resolver = model_resolver
+        else:
+            catalogue = model_catalogue or (
+                lambda: list(self.config.get("models", {}).keys())
+                + list(self.config.get("available_models", [])))
+            self.model_resolver = LatestModelResolver(
+                catalogue=catalogue, evaluator=model_evaluator)
         self.records = []
         self._subscriber_units = {}
         self._subscriber_window = {}
@@ -525,8 +543,10 @@ class TrinityRouter:
         prompt = str(request.get("prompt") or "")
         tokens = max(1, math.ceil(len(prompt) / 4))
         model = classification["model"]
-        multiplier = float((self.config.get("models", {}).get(model) or {})
-                           .get("unit_multiplier", 1.0))
+        models = self.config.get("models", {})
+        entry = models.get(model) or models.get(
+            classification.get("model_family_base")) or {}
+        multiplier = float(entry.get("unit_multiplier", 1.0))
         return tokens * multiplier
 
     # -- routing ----------------------------------------------------------
@@ -543,7 +563,12 @@ class TrinityRouter:
         now = now or datetime.now(timezone.utc)
         classification = self.classify(request)
         job = classification["job_type"]
-        model = classification["model"]
+        resolution = self.model_resolver.resolve(
+            job, classification["model"], at=now)
+        classification["model_family_base"] = classification["model"]
+        classification["model"] = resolution["resolved_model"]
+        classification["resolution"] = resolution
+        model = resolution["resolved_model"]
         units = self._estimate_units(request, classification)
         # Gemini chat testing runs outside the Token Pass allowance, so
         # it charges no allowance units. Its per subscriber quota still
@@ -604,6 +629,10 @@ class TrinityRouter:
         result = {
             "model_ran": True,
             "model": model,
+            "resolved_model": resolution["resolved_model"],
+            "resolved_version": resolution["resolved_version"],
+            "resolution_source": resolution["source"],
+            "resolution_gate": resolution["gate"],
             "job_type": job,
             "budget_category": classification["budget_category"],
             "operator": classification["operator"],
@@ -621,9 +650,15 @@ class TrinityRouter:
     def _fallback(self, classification, reason, now):
         job = classification["job_type"]
         kind = "template" if job in TEMPLATE_FALLBACK_JOBS else "deterministic"
+        resolution = classification.get("resolution") or {}
         result = {
             "model_ran": False,
             "model": classification["model"],
+            "resolved_model": resolution.get(
+                "resolved_model", classification["model"]),
+            "resolved_version": resolution.get("resolved_version"),
+            "resolution_source": resolution.get("source"),
+            "resolution_gate": resolution.get("gate"),
             "job_type": job,
             "budget_category": classification["budget_category"],
             "operator": classification["operator"],
@@ -643,6 +678,9 @@ class TrinityRouter:
             "at": now,
             "job_type": result["job_type"],
             "model": result["model"],
+            "resolved_model": result.get("resolved_model"),
+            "resolved_version": result.get("resolved_version"),
+            "resolution_source": result.get("resolution_source"),
             "operator": result["operator"],
             "budget_category": result["budget_category"],
             "model_ran": result["model_ran"],
@@ -658,6 +696,10 @@ class TrinityRouter:
         """Hash the subscriber identity so records hold no personal data."""
         raw = str(request.get("subscriber_id") or "anonymous")
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def model_versions_view(self):
+        """Resolved model version per route, for the owner dashboard."""
+        return self.model_resolver.dashboard_view()
 
     # -- burn reporting ---------------------------------------------------
 

@@ -324,6 +324,7 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/trinity/usage', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/trinity/model-pin', minRole: 'admin', stepUp: true },
 ].map((r) => Object.freeze(r)));
 
 
@@ -736,6 +737,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     initialTier: savedTrinityTokenPassTier ?? 'twenty-dollar-plus',
     allowance: seed.trinityAllowance ?? {},
     usage: seed.trinityUsage ?? [],
+    modelVersions: seed.trinityModelVersions ?? [],
     sectionMembers: seed.trinitySectionMembers
       ?? [{ id: 'local-admin', role: 'owner', sections: ['trinity'] }],
     persistRoute: (route) => {
@@ -2461,6 +2463,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             });
           }
           return json(res, 200, { ok: true, before: result.before, tokenPassTier: result.tokenPassTier, buysNothing: true, auditId: result.auditId });
+        }
+        if (seg[1] === 'trinity' && seg[2] === 'model-pin' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const result = trinityDashboard.pinModel(trinityActor(session), {
+            route: body.route, model: body.model,
+            expiresAt: body.expiresAt, reason,
+          });
+          if (!result.ok) {
+            return fail(res, result.error === 'owner_only' ? 403 : 422,
+              result.error, { auditId: result.auditId ?? undefined });
+          }
+          return json(res, 200, { ok: true, route: result.route, model: result.model, expiresAt: result.expiresAt, auditId: result.auditId, modelVersions: trinityDashboard.modelVersionsView() });
         }
         if (seg[1] === 'trinity' && seg[2] === 'usage' && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;

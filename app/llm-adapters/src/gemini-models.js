@@ -20,12 +20,39 @@ export const GEMINI_PRICING_USD_PER_1M = Object.freeze({
   'gemini-3.5-flash-lite': Object.freeze({ input: 0.25, output: 1.5 }),
 });
 
+// Latest model rule. GEMINI_AVAILABLE_MODELS is a comma separated
+// catalogue of model identifiers the vendor currently offers, refreshed
+// by the operator or a vendor listing job. Resolution picks the newest
+// version in the same family at call time. An explicit env model name
+// is the owner pin for incident control and wins while it is set. With
+// no catalogue, the current defaults stand, so nothing moves silently.
+const catalogue = (env) => String(env.GEMINI_AVAILABLE_MODELS || '')
+  .split(',').map((item) => item.trim()).filter(Boolean);
+const versionNumbers = (model) => {
+  const match = String(model).match(/\d+(?:\.\d+)*/);
+  return match ? match[0].split('.').map(Number) : [0];
+};
+export const latestInFamily = (env, base, pattern) => {
+  const candidates = catalogue(env).filter((item) => pattern.test(item));
+  if (!candidates.includes(base)) candidates.push(base);
+  return candidates.sort((a, b) => {
+    const left = versionNumbers(a); const right = versionNumbers(b);
+    for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+      const diff = (left[i] ?? 0) - (right[i] ?? 0);
+      if (diff) return diff;
+    }
+    return a.localeCompare(b);
+  }).at(-1);
+};
 export const resolveGeminiChatModel = (env = {}) =>
-  env.GEMINI_CHAT_MODEL || DEFAULT_GEMINI_CHAT_MODEL;
-
+  env.GEMINI_CHAT_MODEL
+  || latestInFamily(env, DEFAULT_GEMINI_CHAT_MODEL, /^gemini-helium(?:-\d+(?:\.\d+)*)?$/);
+export const resolveGeminiFallbackModel = (env = {}) =>
+  env.GEMINI_CHAT_FALLBACK_MODEL
+  || latestInFamily(env, GEMINI_CHAT_FALLBACK_MODEL, /^gemini-\d+(?:\.\d+)*-flash-lite$/);
 export const resolveGeminiLiveScoresModel = (env = {}) =>
   env.GEMINI_LIVE_SCORES_MODEL || env.GEMINI_MODEL
-  || DEFAULT_GEMINI_LIVE_SCORES_MODEL;
+  || latestInFamily(env, DEFAULT_GEMINI_LIVE_SCORES_MODEL, /^gemini-\d+(?:\.\d+)*-flash-lite$/);
 
 // Medium thinking is locked for Helium user chat. Other models keep
 // the provider default, so an env override never sends a parameter

@@ -172,7 +172,8 @@ from, CP-07 and CP-20).
 Vendors, optional until their gate: CLERK_API_URL, CLERK_ISSUER_URL,
 CLERK_AUTHORIZED_PARTIES, PAYSTACK_API_URL,
 NEON_SQL_URL, GEMINI_API_URL, GEMINI_CHAT_MODEL,
-GEMINI_LIVE_SCORES_MODEL, GEMINI_MODEL, GEMINI_HELPER_PATH,
+GEMINI_LIVE_SCORES_MODEL, GEMINI_MODEL, GEMINI_AVAILABLE_MODELS,
+GEMINI_CHAT_FALLBACK_MODEL, GEMINI_HELPER_PATH,
 GEMINI_HELPER_TIMEOUT_MS, DEEPSEEK_API_KEY, DEEPSEEK_API_URL,
 DEEPSEEK_MODEL, TELEGRAM_API_URL, RESEND_API_KEY, RESEND_FROM,
 UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, SENTRY_DSN,
@@ -185,8 +186,11 @@ Gemini models: user chat defaults to gemini-helium at medium
 thinking, with gemini-3.5-flash-lite only as a labelled fallback on
 429, 503 or timeout. GEMINI_CHAT_MODEL overrides chat only. Live
 scores default to Flash-Lite through GEMINI_LIVE_SCORES_MODEL, with
-legacy GEMINI_MODEL still honoured there. Leave all three unset for
-the decided defaults.
+legacy GEMINI_MODEL still honoured there. GEMINI_AVAILABLE_MODELS
+names the available model catalogue the latest model rule resolves
+from at call time, and GEMINI_CHAT_FALLBACK_MODEL overrides the
+labelled chat fallback model. Leave all of them unset for the
+decided defaults.
 
 Local and test only, never set on the VPS: GOAT_LOCAL_WEBHOOK_SECRET,
 GOAT_LOCAL_CONFIRM_SECRET, GOAT_TEST_EMAIL, GOAT_TEST_CLERK_SESSION_ID,

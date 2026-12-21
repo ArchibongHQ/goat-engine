@@ -13,6 +13,7 @@ export const TRINITY_SECTION = 'trinity';
 export const CHAT_ROUTE_PERMISSION = 'trinity.chat-route.write';
 export const ALLOWANCE_READ_PERMISSION = 'trinity.allowance.read';
 export const TOKEN_PASS_TIER_PERMISSION = 'trinity.token-pass-tier.write';
+export const MODEL_PIN_PERMISSION = 'trinity.model-pin.write';
 
 export const TRINITY_OPERATORS = Object.freeze([
   Object.freeze({
@@ -158,6 +159,7 @@ export function createTrinityDashboard({
   sectionMembers = [],
   persistRoute = null,
   persistTier = null,
+  modelVersions = [],
 } = {}) {
   if (!ROUTE_IDS.includes(initialRoute)) {
     throw new Error(`unknown subscriber chat route: ${initialRoute}`);
@@ -185,6 +187,66 @@ export function createTrinityDashboard({
   const perSubscriberQuotaUnits = Number.isFinite(allowance.perSubscriberQuotaUnits)
     && allowance.perSubscriberQuotaUnits >= 0
     ? allowance.perSubscriberQuotaUnits : null;
+  // Latest model rule. Each row names the exact resolved model and
+  // version for one route, as recorded on the last call for that
+  // route. The owner may pin one route briefly for incident control.
+  const modelVersionRows = (Array.isArray(modelVersions) ? modelVersions : [])
+    .filter((row) => row && typeof row.route === 'string')
+    .map((row) => ({
+      route: cleanText(row.route, 'unlabelled route'),
+      resolvedModel: cleanText(row.resolvedModel ?? row.resolved_model, 'not called yet'),
+      resolvedVersion: cleanText(row.resolvedVersion ?? row.resolved_version, 'unknown'),
+      source: cleanText(row.source, 'latest'),
+    }));
+  const modelPins = new Map();
+  function modelVersionsView() {
+    const at = now();
+    return modelVersionRows.map((row) => {
+      const pin = modelPins.get(row.route) ?? null;
+      const active = pin !== null && at < pin.expiresAt;
+      return {
+        ...row,
+        effectiveSource: active ? 'pin' : 'latest',
+        pin: pin === null ? null : {
+          model: pin.model,
+          expiresAt: pin.expiresAt.toISOString(),
+          active,
+          note: active
+            ? 'Pinned by the owner for incident control.'
+            : 'The pin expired, so the latest default returned by itself.',
+        },
+      };
+    });
+  }
+  function pinModel(actor, { route, model, expiresAt, reason } = {}) {
+    const writtenReason = typeof reason === 'string' ? reason.trim() : '';
+    if (!writtenReason) return { ok: false, error: 'reason_required' };
+    if (!modelVersionRows.some((row) => row.route === route)) {
+      return { ok: false, error: 'unknown_model_route' };
+    }
+    const expiry = new Date(expiresAt);
+    if (Number.isNaN(expiry.getTime()) || expiry <= now()) {
+      return { ok: false, error: 'pin_expiry_must_be_future' };
+    }
+    if (!actor || actor.role !== 'owner') {
+      const entry = audit ? audit({
+        actor, action: 'trinity.model_pin_refused', target: route,
+        reason: writtenReason,
+        detail: { model, why: 'owner_only' },
+      }) : null;
+      return { ok: false, error: 'owner_only', auditId: entry?.id ?? null };
+    }
+    const entry = audit ? audit({
+      actor, action: 'trinity.model_pin_set', target: route,
+      reason: writtenReason,
+      detail: { model, expiresAt: expiry.toISOString() },
+    }) : null;
+    modelPins.set(route, { model: cleanText(model, 'unknown'), expiresAt: expiry });
+    return {
+      ok: true, route, model, expiresAt: expiry.toISOString(),
+      auditId: entry?.id ?? null,
+    };
+  }
   const events = [];
   const invalidUsageEvents = [];
   for (const event of Array.isArray(usage) ? usage : []) {
@@ -368,10 +430,12 @@ export function createTrinityDashboard({
       tokenPassTier,
       tokenPassTiers: TOKEN_PASS_TIERS,
       allowance: allowanceView(),
+      modelVersions: modelVersionsView(),
       alerts: collectAlerts(),
       permissions: {
         ownerUnfettered: true,
         adminAssignable: [ALLOWANCE_READ_PERMISSION, CHAT_ROUTE_PERMISSION, TOKEN_PASS_TIER_PERMISSION],
+        ownerOnly: [MODEL_PIN_PERMISSION],
       },
     };
   }
@@ -539,6 +603,8 @@ export function createTrinityDashboard({
 
   return {
     view,
+    pinModel,
+    modelVersionsView,
     setChatRoute,
     setTokenPassTier,
     tokenPassTier: () => tokenPassTier,

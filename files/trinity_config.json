@@ -4,6 +4,7 @@
   0.75,
   0.9
  ],
+ "available_models": [],
  "budget_priority": [
   "board",
   "failure",
@@ -29,6 +30,7 @@
   "terms_risk": "The exact source is the copied Google AI Mode routes in the imported Oracle tree, namely tools/fetch_player_rates.py, tools/verifier_web_evidence.py, and tools/xg_funnel.py. The exact risk is that asking Google AI Mode through a browser page may breach Google terms for automated access and may meet bot checks, and model prose is not evidence. Peter decides on this risk, and copied code is not disabled on agent decision.",
   "transport": "mocked_until_token_pass_purchase_approved_at_wiring_time"
  },
+ "latest_model_rule": "Every route resolves the latest available model in its family at call time from available_models plus the models table. A new version on a board route must pass the evaluation regression gate before board traffic, with automatic rollback to the previous version on failure. The owner may pin a route briefly for incident control, audited, and the latest default returns when the pin expires.",
  "live_transport_enabled": false,
  "models": {
   "deepseek-v4.1-flash": {
