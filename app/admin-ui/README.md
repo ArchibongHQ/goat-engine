@@ -184,7 +184,14 @@ articles, macros, tags, tier routes and the rota shape.
   blocks entitlement grants.
 - Harm controls: lower-variance first, Lottery tap gate, cooling-off.
   A self-exclusion cannot be reversed early by support or admin; the
-  denial is audited.
+  denial is audited. An exclusion whose end date has passed reads
+  expired on the harm screen and stops counting as active in the
+  shared counts, the same end the entitlement grant block already
+  honours. A second active exclusion for the same user is refused
+  and audited, so the record never splits. Starting an exclusion
+  for a real public app user is refused as read only with the
+  denial audited, never as user not found, because write-through
+  is held until public app merge protection is proven.
 - Abuse rules carry a threshold, action and owner. Applying one needs the
   threshold met and writes an audit entry. Suspend needs admin plus step-up.
   The abuse flag and its effect on the local user record save with the

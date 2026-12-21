@@ -1095,6 +1095,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // inventing an end date. The joined row is read only, because
   // nobody reverses a self-exclusion early and the public app store
   // is the record that enforces it.
+  // An admin exclusion whose end date has passed is expired, whatever
+  // status was stored when it started. The harm screen, the shared
+  // counts, and the grant block all read this same derived status, so
+  // an ended exclusion never keeps counting as active on one screen
+  // while the grant path already treats it as over. A public app
+  // exclusion carries no end date, so it stays active until the
+  // public app itself clears the flag.
+  const exclusionView = (x) => ({
+    ...x,
+    status: x.status === 'active' && x.endsAt
+      && new Date(x.endsAt).getTime() <= now().getTime()
+      ? 'expired' : x.status,
+  });
   const mergedSelfExclusions = (records) => {
     const realExcluded = records.users
       .filter((user) => user.status === 'excluded')
@@ -1112,7 +1125,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     return [...realExcluded,
       ...state.selfExclusions
         .filter((x) => !(x.status === 'active' && realUserIds.has(x.userId)))
-        .map((x) => ({ ...x, endDateKnown: true, source: 'admin_records', readOnly: false }))];
+        .map((x) => ({ ...exclusionView(x), endDateKnown: true, source: 'admin_records', readOnly: false }))];
   };
   const denyRealAccountWrite = (res, session, action, id, reason) => {
     audit(session, 'account_record.write_denied', id, reason, { action, why: 'real_record_read_only' });
@@ -1159,7 +1172,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   });
   const activeExclusion = (userId) => {
     const records = safeAccountRecords();
-    const rows = records ? mergedSelfExclusions(records) : state.selfExclusions;
+    const rows = records ? mergedSelfExclusions(records) : state.selfExclusions.map(exclusionView);
     return rows.find(
       (x) => x.userId === userId && x.status === 'active'
         && (x.endsAt === null || new Date(x.endsAt).getTime() > now().getTime()),
@@ -1712,7 +1725,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ok: true, controlsStore: controlsStatus, recordsStore: recordsStatus,
           accountStore: records ? 'joined' : 'corrupt_or_unjoined',
           controls: state.harmControls,
-          selfExclusions: records ? mergedSelfExclusions(records) : state.selfExclusions,
+          selfExclusions: records ? mergedSelfExclusions(records) : state.selfExclusions.map(exclusionView),
           rule: 'Lower-variance first, Lottery behind an explicit tap gate, cooling-off before higher-variance play. A self-exclusion cannot be reversed early by support or admin.',
           note: records
             ? 'Self-exclusions started in the public app join this list read only. The public app stores no end date for them, so no end date is shown or invented.'
@@ -1790,6 +1803,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           }
           if (seg[1] === 'payments' && seg[2] && ['reconcile', 'refund'].includes(seg[3])) {
             return { kind: 'payments', listName: 'payments', id: seg[2], minRole: 'admin', stepUp: true };
+          }
+          if (seg[1] === 'harm' && seg[2] === 'self-exclusions' && !seg[3]) {
+            return { kind: 'users', listName: 'users', id: String(body.userId ?? ''), minRole: 'operator', stepUp: false };
           }
           return null;
         })();
@@ -2254,6 +2270,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const user = find('users', String(body.userId ?? '')); if (!user) return fail(res, 404, 'user_not_found');
           const endsAt = new Date(body.endsAt ?? '');
           if (Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= now().getTime()) return fail(res, 422, 'ends_at_must_be_future');
+          const existing = activeExclusion(user.id);
+          if (existing) {
+            audit(session, 'harm.self_exclusion_denied', user.id, reason, { why: 'already_self_excluded', exclusionId: existing.id });
+            return fail(res, 409, 'already_self_excluded', {
+              hint: 'This user already has an active self-exclusion. A second one would split the record, so nothing was changed.',
+            });
+          }
           const exclusion = {
             id: `excl-${++state.seq}`, userId: user.id, status: 'active',
             startedAt: now().toISOString(), endsAt: endsAt.toISOString(), seededLocal: true,
@@ -2267,6 +2290,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const exclusion = find('selfExclusions', seg[3]); if (!exclusion) return fail(res, 404, 'exclusion_not_found');
           if (exclusion.status !== 'active') return fail(res, 409, 'already_decided', { status: exclusion.status });
+          if (new Date(exclusion.endsAt).getTime() <= now().getTime()) {
+            return fail(res, 409, 'already_decided', { status: 'expired' });
+          }
           // Q14 hard rule: nobody reverses a self-exclusion early. Not
           // support, not admin. The denial itself is audited.
           if (new Date(exclusion.endsAt).getTime() > now().getTime()) {
