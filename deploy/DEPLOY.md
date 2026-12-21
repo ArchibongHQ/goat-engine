@@ -225,6 +225,12 @@ restart. Leave it unset for in-memory only. A corrupt or
 wrong-shaped controls file blocks control changes and is named in
 health, instead of silently resetting an engaged kill switch to
 its default.
+ADMIN_RECORDS_PATH is optional: set it to a private file path and
+the self-exclusions, announcements, and milestones load from it at
+boot and every change is written back atomically, so those records
+survive a restart. Leave it unset for in-memory only. A corrupt or
+wrong-shaped records file is named in health instead of silently
+resetting the records.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
@@ -247,6 +253,12 @@ abuse rules, and harm controls are saved to that file on every change
 and loaded again at boot, so an engaged kill switch survives restart.
 A corrupt controls file is named in health and blocks control
 changes, and leaving the setting unset keeps controls in memory only.
+Admin durable records, loopback only: ADMIN_RECORDS_PATH is optional:
+set it to a private file path and the self-exclusions, announcements,
+and milestones are saved to that file on every change and loaded again
+at boot, so those records survive restart. A corrupt records file is
+named in health, and leaving the setting unset keeps records in
+memory only.
 Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
 is the public half only and is served to browsers. The private half
 never enters the public app process; sending stays gated on an
