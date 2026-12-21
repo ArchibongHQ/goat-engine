@@ -616,10 +616,9 @@ def _finish_card(packet, fixture, engine, version, leg, probability,
     evidence_ids = core.get("evidence_ids") or []
     stamp = fresh_audit_stamp(packet, fixture["event_id"], leg, odds,
                               evidence_ids, now_ts)
-    if stamp["status"] != "SUPPORTED":
-        raise ProducerError(
-            "%s audit could not be re-derived from the bucket: %s"
-            % (engine, ", ".join(stamp["faults"])))
+    # A failed re-derivation is stamped with its faults and named by
+    # the Arbiter gate. It is never forced supported, and the final
+    # pick still exists for the Arbiter to choose or pass over.
     if core.get("odds_age_s") is None:
         raise ProducerError(
             "%s odds age is unknown for event %s. Bucket created_at "
@@ -657,7 +656,7 @@ def _finish_card(packet, fixture, engine, version, leg, probability,
         "gates": {
             "exact_leg_in_bucket": True,
             "allowed_direction": True,
-            "fresh_audit_rederived": True,
+            "fresh_audit_rederived": stamp["status"] == "SUPPORTED",
             "manifest_complete": True,
             "probability_present": True,
         },
@@ -965,7 +964,8 @@ def produce_goat_card(packet, event_id, now_ts):
         "story_code": story or "goat_analysis",
         "story_alignment": story_alignment,
         "coherence": story_alignment,
-        "honesty_prior": round(max(0.05, min(0.95, coverage_frac)), 4),
+        "honesty_prior": verdict.get("honesty_prior")
+        if _is_number(verdict.get("honesty_prior")) else None,
         "pick_stable": True,
         "evidence_ids": evidence_ids,
         "lower_bound_ev": verdict.get("lower_bound_ev")
@@ -1404,7 +1404,10 @@ def produce_oracle_card(packet, event_id, now_ts):
         "story_code": story,
         "story_alignment": round(chosen["alignment"], 6),
         "coherence": round(scores[story], 6),
-        "honesty_prior": round(max(0.05, min(0.95, coverage_frac)), 4),
+        "honesty_prior": (fixture.get("oracle_evidence") or {}).get(
+            "honesty_prior")
+        if _is_number((fixture.get("oracle_evidence") or {}).get(
+            "honesty_prior")) else None,
         "pick_stable": True,
         "evidence_ids": evidence_ids,
         "lower_bound_ev": round(lower_bound_ev, 6),

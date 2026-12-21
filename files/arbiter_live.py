@@ -56,8 +56,12 @@ def _clean_core(raw):
             out[name] = raw[name]
     audit = raw.get("audit")
     if isinstance(audit, dict):
-        out["audit"] = {k: audit[k] for k in ("status", "ts")
-                        if k in audit and not SECRET_KEY.search(k)}
+        out["audit"] = {k: audit[k] for k in (
+            "status", "ts", "leg", "odds", "evidence_ids", "method",
+            "faults") if k in audit and not SECRET_KEY.search(k)}
+    for name in ("thin_data", "data_tier", "evidence_source"):
+        if name in raw:
+            out[name] = raw[name]
     return out
 
 
@@ -123,9 +127,10 @@ def _core_card(clean, fixture, core):
         core_leg = {"market": leg["market_name"],
                     "specifier": leg["specifier"],
                     "outcome": leg["outcome"]}
+    # The audit leg is never invented here. An audit that does not
+    # name the exact leg it judged stays unbound, and the core gate
+    # names that fault instead of the joining layer hiding it.
     audit = dict(core.get("audit") or {})
-    if core_leg:
-        audit["leg"] = core_leg
     out = {
         "engine": clean["engine"],
         "engine_version": core.get("engine_version"),
@@ -232,6 +237,10 @@ def _final_pick(clean, core, record, fixture):
         "chosen_engine": clean["engine"],
         "agreement": record.get("badge") == "agreement",
         "taxonomy": record.get("taxonomy"),
+        "thin_data": bool(core.get("thin_data")),
+        "data_tier": core.get("data_tier") or (
+            "thin" if core.get("thin_data") else "full"),
+        "evidence_source": core.get("evidence_source"),
     }
 
 
@@ -248,14 +257,28 @@ def _arm(clean, core, fixture):
 
 def _reason(record):
     path = record.get("path")
+    factcheck = record.get("factcheck") or {}
+    ran = int(factcheck.get("attempts") or 0) > 0
     if path == "agreement":
+        if ran:
+            return ("Both engines chose the same exact leg from the same "
+                    "frozen bucket, and the sampled fact check ran.")
         return "Both engines chose the same exact leg from the same frozen bucket."
     if path == "agreement_no_bet":
         return "Both engines said No bet from the same frozen bucket."
     if path == "deterministic":
+        if record.get("reason") == "only_exact_pick_stands":
+            return "Only one exact offered pick stood, so that pick stands."
         return "The deterministic scorecard separated the two cards past the margin."
-    if path in ("factcheck", "deterministic_fallback", "only_exact_pick", "agreement_sampled_audit"):
-        return "The fact check killed the weaker premise and the other card stands."
+    if path == "factcheck" and ran:
+        return ("The fact check verified the premises against the bucket "
+                "evidence, and the card that aligns best with the data stands.")
+    if path == "deterministic_fallback":
+        if ran:
+            return ("The fact check ran but no verdict stood, so the "
+                    "deterministic scorecard choice stands.")
+        return ("No fact check ran for this fixture, so the deterministic "
+                "scorecard choice stands and no fact check is claimed.")
     return "Producer fault, no exact pick to choose: %s." % (
         record.get("reason") or "producer_contract_fault")
 
@@ -311,6 +334,14 @@ def run_live(bundle, checker=None, routes=None):
         chosen_core = goat_core if chosen_engine == "goat" else oracle_core
         final_pick = (_final_pick(chosen_clean, chosen_core, record, fixture)
                       if chosen_engine else None)
+        if final_pick and final_pick.get("thin_data"):
+            note = ("Thin data: this fixture had no statistics enrichment "
+                    "before ranking, so the pick is named thin and is not "
+                    "a full analysis headline selection.")
+            presentation["data_tier"] = "thin"
+            presentation["thin_data_note"] = note
+            presentation["paragraph"] = (
+                str(presentation.get("paragraph") or "") + " " + note).strip()
         if final_pick:
             final_picks.append(final_pick)
         for clean in (goat_clean, oracle_clean):
@@ -351,7 +382,8 @@ def run_live(bundle, checker=None, routes=None):
         fixtures.append({
             "event_id": str(fixture["event_id"]),
             "record": record, "presentation": presentation,
-            "goat_card": goat_clean, "oracle_card": oracle_clean,
+            "goat_card": dict(goat_clean, core=goat_core),
+            "oracle_card": dict(oracle_clean, core=oracle_core),
             "final_pick": final_pick,
         })
 
@@ -374,6 +406,7 @@ def run_live(bundle, checker=None, routes=None):
         "chosen_oracle": sum(1 for f in fixtures
                              if f["record"].get("chosen_engine") == "oracle"),
         "factcheck_needed": board["factcheck_needed"],
+        "factcheck_ran": board.get("factcheck_ran", 0),
         "factcheck_failed": board["factcheck_failed"],
         "factcheck_cost": board["factcheck_cost"],
         "withheld": board["withheld"],
