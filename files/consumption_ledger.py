@@ -72,6 +72,7 @@ DISPLAY_FILES = {
     "weather_metnorway.py", "stats_extras.py",
     "fixture_full_data.py", "context_live.py", "v2_front_desk.py",
     "restored_endpoint_families.py", "decision_sources.py",
+    "oracle_copy_joining.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")

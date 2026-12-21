@@ -1067,6 +1067,20 @@ try:
     # Lawful producers from files already in the run folder fill any
     # family the records file did not carry, so the six decision
     # maker families vote on the next acquisition.
+    # Copied Oracle code as is (owner order, 21 Dec 2026): verify
+    # every copied file against the hash manifest, then read output
+    # records the copied tools wrote before the lawful producers
+    # fill any family still missing. Joining work only sits around
+    # the copied code. Nothing in the copied tree is edited or
+    # disabled here, and a hash fault is named, never hidden.
+    import oracle_copy_joining as _copy_joining
+    _copy_faults = _copy_joining.verify_copied_files()
+    if _copy_faults:
+        note("oracle_copy_joining",
+             "copied Oracle file faults: %s" % "; ".join(_copy_faults))
+    for _family, _rows in _copy_joining.records_from_copied_outputs(
+            WORK, events, TS()).items():
+        _ref_records.setdefault(_family, _rows)
     import decision_sources as _decision_sources
     for _family, _rows in _decision_sources.records_from_run_files(
             WORK, events, TS()).items():
