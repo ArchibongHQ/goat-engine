@@ -144,6 +144,14 @@ test('agents section sits inside role based access control', () => {
     action: 'operate' }).ok, true);
   assert.equal(checkPermission({ role: 'operator', section: 'agents',
     action: 'administer' }).ok, false);
+  for (const action of ['view', 'operate', 'administer', 'export']) {
+    assert.equal(checkPermission({ role: 'owner', section: 'agents',
+      action }).ok, true, action);
+  }
+  assert.equal(checkPermission({ role: 'admin', section: 'agents',
+    action: 'operate' }).ok, true);
+  assert.equal(checkPermission({ role: 'admin', section: 'agents',
+    action: 'administer' }).ok, false);
 });
 
 test('dashboard page carries the dedicated agents section', () => {

@@ -324,7 +324,7 @@ export const ROLE_PERMISSIONS = Object.freeze({
   // owner assigns every further section and action through a
   // grant with automatic expiry and recertification.
   admin: Object.freeze([...perms(SECTIONS, ['view']),
-    ...perms(['operations', 'evaluations', 'notifications', 'board',
+    ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
       'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
     ['operate']), 'access:view']),
   owner: Object.freeze([...PERMISSION_CATALOGUE]),

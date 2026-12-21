@@ -266,6 +266,15 @@ export function buildAgentsConsole({
       note: 'Worker and reviewer outcomes score in the evaluations section.',
     },
     identityHiddenByDefault: true,
+    access: {
+      owner: 'The Owner, also called Master Admin, has unfettered '
+        + 'access to the agents section and every audience view, '
+        + 'assigns what an admin sees and does, and every owner '
+        + 'view and action still writes an audit trail entry.',
+      nonOwner: 'Viewer and support are refused. Operator may view '
+        + 'and operate. Admin administer and export need an owner '
+        + 'assignment with automatic expiry and recertification.',
+    },
   };
 }
 
