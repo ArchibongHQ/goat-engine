@@ -56,7 +56,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     assert.ok(Array.isArray(ROUTES) && ROUTES.length >= 30, 'route manifest exported');
     const viewer = await app.token('viewer');
     const operator = await app.token('operator');
-    const admin = await app.steppedAdmin();
+    let admin = await app.steppedAdmin();
     const fill = (p) => p
       .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : 'trial-farming'))
       .replace(':id', (m, off, s) => s.includes('entitlements') ? 'seed-ent'
@@ -100,6 +100,12 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       assert.notEqual(a.status, 404, `route exists for admin: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       assert.notEqual(a.status, 401, `admin authenticated: ${route.method} ${route.path}`);
       assert.notEqual(a.status, 403, `admin allowed: ${route.method} ${route.path} got ${JSON.stringify(a.body)}`);
+      if (route.path === '/api/auth/logout-all') {
+        // That probe signed the admin out everywhere, which is the
+        // route working as designed, so sign in again before the
+        // next route instead of reusing a revoked session.
+        admin = await app.steppedAdmin();
+      }
     }
   } finally { app.close(); }
 });

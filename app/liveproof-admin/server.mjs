@@ -16,7 +16,7 @@ import {
   validateAbuseRule, filterAudit,
 } from './policy.mjs';
 
-const AUTH_EXEMPT = new Set(['/api/auth/login', '/api/auth/step-up', '/api/auth/logout']);
+const AUTH_EXEMPT = new Set(['/api/auth/login', '/api/auth/step-up', '/api/auth/logout', '/api/auth/logout-all']);
 const tokenKey = (token) => createHash('sha256').update(String(token || '')).digest('hex');
 
 export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), port = 0, flagMeta = {}, env = process.env } = {}) {
@@ -178,7 +178,7 @@ export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), p
       if (path === '/api/auth/step-up' && f.status === 200 && bearer(req)) {
         steppedUpAt.set(tokenKey(bearer(req)), now().getTime());
       }
-      if (path === '/api/auth/logout' && bearer(req)) steppedUpAt.delete(tokenKey(bearer(req)));
+      if ((path === '/api/auth/logout' || path === '/api/auth/logout-all') && bearer(req)) steppedUpAt.delete(tokenKey(bearer(req)));
       return sendForwarded(res, f);
     } catch (e) {
       return fail(res, 500, 'internal_error', { detail: String((e && e.message) || e) });

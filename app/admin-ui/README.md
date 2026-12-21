@@ -147,7 +147,11 @@ articles, macros, tags, tier routes and the rota shape.
   audit entry. Dead sessions, expired or idle, never count
   against that cap. The heartbeat stream ends when its session
   signs out, expires, or sits idle for 30 minutes, so counts
-  never keep flowing to a dead session.
+  never keep flowing to a dead session. Signing out everywhere
+  ends every live session for the account, including the current
+  one, after the password is confirmed again under the step-up
+  lockout, and the number ended is audited. Nobody else is
+  signed out.
 - Every mutation appends a hash-chained audit entry with actor, role,
   action, reference and reason. Entries are frozen, the log is admin only,
   filterable by actor, reference and action, and has no update or delete

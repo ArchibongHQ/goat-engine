@@ -65,6 +65,10 @@ export const MUTATIONS = [
   { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'ready' },
   // Newer beta admin routes. Audit actions match the upstream handlers.
   { id: 'auth.step-up', method: 'POST', path: '/api/auth/step-up', minRole: 'operator', auditAction: 'auth.step_up', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },
+  // Sign out everywhere confirms the password again upstream under
+  // the step-up lockout, so the guard exempts it like step-up itself
+  // instead of demanding a circular reason and step-up first.
+  { id: 'auth.logout-all', method: 'POST', path: '/api/auth/logout-all', minRole: 'viewer', auditAction: 'auth.logout_all', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },
   { id: 'user.beta-cohort', method: 'POST', path: '/api/users/:id/beta-cohort', minRole: 'admin', auditAction: 'user.beta_cohort', status: 'ready' },
   { id: 'user.founding-badge', method: 'POST', path: '/api/users/:id/founding-badge', minRole: 'admin', auditAction: 'user.founding_badge', status: 'ready' },
   { id: 'user.beta-consent', method: 'POST', path: '/api/users/:id/beta-consent', minRole: 'operator', auditAction: 'user.beta_consent', status: 'ready' },
