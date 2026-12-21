@@ -159,6 +159,9 @@ STAGE_FILES = (
     # Selector extraction stage six: story_selector.py loads the
     # extracted data scoring beside itself by explicit path.
     "selector_data_scoring.py",
+    # Selector extraction stage seven: story_selector.py loads the
+    # extracted routing beside itself by explicit path.
+    "selector_routing.py",
 )
 
 
