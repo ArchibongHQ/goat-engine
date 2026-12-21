@@ -2987,11 +2987,49 @@ def rank_story_legs(legs, story_score_map, arbitration_order=None):
         order_rank[_s] = _rank
         if _s not in ("CLEAN_SHEET", "WIN_TO_NIL"):
             _rank += 1
+    # Live market ladder, approved by Peter on 21 December 2026.
+    # Every fired story market is evaluated. A poor price is passed
+    # over for the next strongly supported market at a fair price,
+    # ranked by story percentile weighted by edge, instead of
+    # discarding the fixture. Nothing here is shadowed.
+    try:
+        from oracle_methodology_joining import (
+            ladder_score as _ladder_score,
+            poor_price_reason as _poor_price_reason)
+    except Exception:  # pragma: no cover - joining module is in tree
+        _ladder_score = None
+        _poor_price_reason = None
+    for leg in legs or []:
+        if _ladder_score is not None and isinstance(leg, dict):
+            leg["ladder_score"] = _ladder_score(leg, story_score_map)
+            leg["methodology_live"] = True
+            leg["methodology_shadow"] = False
+            reason = _poor_price_reason(leg)
+            if reason:
+                leg["swap_reason"] = reason
     def _key(leg):
-        return (-arbitration_score(leg, story_score_map, order_rank),
+        poor = 1 if (_poor_price_reason is not None
+                     and _poor_price_reason(leg)) else 0
+        ladder = leg.get("ladder_score") or 0.0
+        return (poor, -ladder,
+                -arbitration_score(leg, story_score_map, order_rank),
                 order_rank.get(leg.get("story"), 99),
                 -(((leg.get("score") or {}).get("combined")) or 0.0))
-    return sorted(legs or [], key=_key)
+    ranked = sorted(legs or [], key=_key)
+    if ranked and _poor_price_reason is not None:
+        chosen = ranked[0]
+        for leg in ranked[1:]:
+            if leg.get("swap_reason"):
+                chosen.setdefault("market_ladder_swaps", []).append({
+                    "passed_market": leg.get("market"),
+                    "passed_outcome": leg.get("outcome"),
+                    "passed_odds": leg.get("odds"),
+                    "chosen_market": chosen.get("market"),
+                    "chosen_outcome": chosen.get("outcome"),
+                    "chosen_odds": chosen.get("odds"),
+                    "reason": leg["swap_reason"],
+                })
+    return ranked
 
 
 # Peter directive 16 Dec 2026 19:48 WAT: analyse every fixture one by
