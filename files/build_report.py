@@ -2534,13 +2534,14 @@ def _xg_missing(v):
 
 
 def headline_pool(verdicts, now=None):
-    """Selections fit to headline: positive gate proof only, the
-    same gate_pass that labels a card Slip-eligible. A watchlist
-    pick, stamped or not, never headlines Strongest, Best value
-    or Top 10."""
+    """Selections fit to headline: positive gate proof only
+    (board_presentation.headline_pass, a stricter subset of the
+    slip-eligible clean pool that labels cards). A pick without
+    positive proof never headlines Strongest, Best value or
+    Top 10, even when it is slip-eligible by clean-pool rank."""
     return [v for v in verdicts or []
             if isinstance(v, dict)
-            and board_presentation.gate_pass(v, now)]
+            and board_presentation.headline_pass(v, now)]
 
 
 def headline_picks(verdicts, now=None):
@@ -2611,8 +2612,9 @@ def dashboard_honesty_html(verdicts, now=None):
         f"to the de-vigged fair price; EV is what the price pays. "
         f"A positive edge with negative EV still loses on average: "
         f"edge is not profit.</p>",
-        f"<p class='meta'>Headlines below use the slip-eligible pool "
-        f"with positive gate proof ({len(h['pool'])} of {len(sels)} "
+        f"<p class='meta'>Headlines below use the headline pool "
+        f"with positive gate proof, a stricter subset of the "
+        f"slip-eligible clean pool ({len(h['pool'])} of {len(sels)} "
         f"selections; excluded from headlines: {ex['thin']} thin, "
         f"{ex['not_supported']} audit NOT_SUPPORTED, "
         f"{ex['slip_ineligible']} slip-ineligible, "

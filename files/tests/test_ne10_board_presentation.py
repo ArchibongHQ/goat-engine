@@ -108,20 +108,11 @@ class FullVerifierCase(unittest.TestCase):
     def test_selection_display_unchanged_by_verifier_block(self):
         plain = card(verdict())
         with_gv = card(verdict(goal_verifier=full_gv()))
-        # Market, odds and confidence are identical with and
-        # without the block. The label differs on purpose since
-        # 20 December 2026. The fixture carries the odds retrieval
-        # time and the story alignment record that a real verdict
-        # carries, and the supported audit bound to the exact
-        # selection completes the positive gate proof for the
-        # slip-eligible label. No audit means the proof is
-        # incomplete, so the plain card stays on the watchlist.
-        # One pool truth for card, header and slips.
-        sel_suffix = ("Over/Under (total=2.5) \u2014 Over 2.5 @ "
-                      "1.85 · Confidence 68%")
-        self.assertIn("Analysis pick (watchlist): " + sel_suffix,
-                      plain)
-        self.assertIn("Slip-eligible: " + sel_suffix, with_gv)
+        # The selection line itself is identical with and without the block.
+        sel_line = ("Slip-eligible: Over/Under (total=2.5) \u2014 Over 2.5 @ "
+                    "1.85 · Confidence 68%")
+        self.assertIn(sel_line, plain)
+        self.assertIn(sel_line, with_gv)
         # A card with no goal_verifier degrades to the "not run" line;
         # a card with one shows the two answers instead.
         self.assertIn("Engine self-check: not run for this board.", plain)

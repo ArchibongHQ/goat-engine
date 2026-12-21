@@ -34,7 +34,7 @@ def verdict(**kw):
         "specifier": "total=2.5", "odds": 1.46,
         "confidence": 69.2, "raw_prob": 84.0,
         "implied_prob": 66.0, "value_edge": 3.2,
-        "raw_edge": 18.0, "lb_ev": 0.01,
+        "raw_edge": 18.0, "lb_ev": 0.01, "ev_value": 1.03,
         "data_score_published": 65.0, "story_aligned": True,
         "slip_eligible": True,
         "kickoff_wat": "2026-12-20T17:30:00+01:00",

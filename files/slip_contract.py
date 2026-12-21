@@ -977,8 +977,10 @@ def _data_tier_value(leg, tier_values):
             value, name = _tier_from_data_100(raw, tier_values)
             if value is not None:
                 return value, name
+    # data_score alone is a different score and never derives
+    # a tier; the published 0-100 quality score does.
     for key in ("data_100", "story_data_100",
-                "data_score_published", "data_score"):
+                "data_score_published"):
         value, name = _tier_from_data_100(leg.get(key), tier_values)
         if value is not None:
             return value, name

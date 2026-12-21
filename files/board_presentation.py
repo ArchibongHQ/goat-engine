@@ -309,58 +309,27 @@ def _audit_label(v):
     return accepted_audit_label(v)
 
 
+def audit_stale(v):
+    """Stale evidence audit, wherever recorded. A stale audit
+    judged a different pick, so it never slips: a fresh audit on
+    the exact final leg is required first, fail closed."""
+    v = v or {}
+    if v.get("evidence_audit_stale") is True \
+            or v.get("audit_stale") is True \
+            or "evidence_audit_stale" in _labels(v):
+        return True
+    for block in ("engine_selfcheck", "goal_verifier"):
+        audit = ((v.get(block) or {}).get("evidence_audit") or {})
+        if isinstance(audit, dict) and (
+                audit.get("evidence_stale") is True
+                or audit.get("stale") is True):
+            return True
+    return False
+
+
 def audit_blocked(v):
     return accepted_audit_label(v) in (
-        "NOT_SUPPORTED", "UNVERIFIABLE")
-
-
-def watchlist_reason(v, booking_time=None):
-    """Plain reason a selection is watchlist, or None when it
-    is slip-eligible. A rich fixture blocked by its audit is
-    named with the label, the stale state and the recomputed
-    probability, never buried silently behind a header count."""
-    v = v or {}
-    if v.get("verdict") != "SELECTION":
-        return None
-    if booking_time is not None and started(v, booking_time):
-        return "started, not bookable"
-    if gate_pass(v, booking_time):
-        return None
-    state = audit_state(v)
-    if state["label"] in ("NOT_SUPPORTED", "UNVERIFIABLE"):
-        audit = state["audit"] or {}
-        bits = ["evidence audit %s" % state["label"]]
-        if state["stale"]:
-            key = _audit_key(audit) or {}
-            bits.append(
-                "stale: audited %s %s at %s, shipped at %s; "
-                "a fresh audit at the final price is required"
-                % (key.get("market") or "an unrecorded market",
-                   key.get("outcome") or "",
-                   key.get("odds"), v.get("odds")))
-        recomp = _num(audit.get("recomputed_prob"))
-        if recomp is not None:
-            bits.append("recomputed %.1f%%" % recomp)
-        if state["label"] == "NOT_SUPPORTED":
-            bits.append("hard block: no slip, Lottery included")
-        else:
-            bits.append("watchlist only: no slip")
-        return "; ".join(bits)
-    if (_is_corners(v) or _is_clean_sheet(v)) \
-            and state["label"] != "SUPPORTED":
-        kind = "corners" if _is_corners(v) else "clean-sheet"
-        return ("evidence audit %s; a %s leg needs a SUPPORTED "
-                "audit for slips, so this pick is watchlist only"
-                % (state["label"] or "not recorded", kind))
-    if _is_corners(v) and not _corners_lambda_sourced(v):
-        return ("corners lambda not sourced on record; "
-                "watchlist only")
-    if v.get("thin_data") or v.get("verdict_thin_data") \
-            or v.get("story_thin_data"):
-        return "thin data: speculative, not suitable for slips"
-    if v.get("slip_eligible") is False:
-        return "gate marked this pick slip-ineligible"
-    return "no positive gate proof recorded for this pick"
+        "NOT_SUPPORTED", "UNVERIFIABLE") or audit_stale(v)
 
 
 def _is_corners(v):
@@ -392,20 +361,173 @@ def _corners_lambda_sourced(v):
 CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
 
 
-def gate_pass(v, booking_time=None):
-    """One eligibility truth for cards, header and slip pool.
+def _speculative_only(v):
+    """Mirror slip_builder.speculative_labels: M1 and weak story
+    disagreement keep a leg off clean slips, Lottery only."""
+    gv = (v or {}).get("goal_verifier") or {}
+    if isinstance(gv, dict) and str(gv.get("trigger") or "") == "M1":
+        return True
+    if (v or {}).get("story_disagrees") is True:
+        if (_audit_label(v) or "").upper() in (
+                "WEAKLY_SUPPORTED", "UNVERIFIABLE"):
+            return True
+        tier = _num((v or {}).get("story_data_100"))
+        if tier is not None and tier < 50.0:
+            return True
+    return False
 
-    Hard blocks only: started or inside buffer, odds over 4h
-    without reprice, explicit thin data or data score under 40,
-    stale audit, NOT_SUPPORTED or UNVERIFIABLE audit, story
-    unaligned without pivot exception, and Under or GG-No
-    direction. Headline EV and lower-bound EV rank categories;
-    they are not a second presentation gate, because lb_ev is
-    computed in the slip builder and is not stamped on verdicts.
-    Other labels are ranking penalties under C-plus, never a
-    second hidden gate. A SUPPORTED or WEAKLY_SUPPORTED audit is
-    positive proof; no stamp alone can override a hard block.
+
+def _under_direction(v):
+    outcome = str((v or {}).get("outcome") or "").strip().lower()
+    market = str((v or {}).get("market") or "").strip().lower()
+    if outcome.startswith("under") or outcome in ("gg no", "btts no"):
+        return True
+    return ("both teams" in market or "btts" in market) \
+        and outcome == "no"
+
+
+def _clean_pool_probe(v):
+    """(admission_reasons, shippable) from leg_parity, the same
+    admission the slip builder clean pool uses, judged on a copy
+    so presentation never stamps the verdict. Import failure
+    fails closed: no proof, no slip-eligible label."""
+    try:
+        import leg_parity
+    except Exception:  # noqa: BLE001 - fail closed, named below
+        return ["clean_pool_unavailable"], False
+    probe = dict(v or {})
+    leg_parity.ensure_lb_fields(probe)
+    return (leg_parity.admission_reasons("single_pick", probe),
+            leg_parity.shippable_proof_ok(probe))
+
+
+def gate_pass(v, booking_time=None):
+    """Slip-eligible means in the clean pool slips are built from.
+
+    One rule for header, cards and pool (20 Dec 2026: header said
+    0 slip-eligible while slips booked from the same pool).
+    The rule is the slip builder clean-pool admission: a bookable
+    SELECTION, not thin, not Under or GG-No, no audit bar
+    (NOT_SUPPORTED, UNVERIFIABLE or stale audit, fresh audit
+    required), not speculative-only, and leg_parity admission
+    (push-corrected lower-bound EV at least -21.8 percent,
+    coherence proven) with shippable probability proof.
+    Ranking labels (negative EV, story disagreement, weak audit)
+    rank a leg behind cleaner legs; they do not fence it, and
+    the card wording still never calls it value at or below
+    zero headline EV (Q2).
     """
+    v = v or {}
+    if v.get("verdict") != "SELECTION":
+        return False
+    nested = v.get("one_engine") if isinstance(
+        v.get("one_engine"), dict) else {}
+    if v.get("slip_eligible") is False \
+            or nested.get("slip_eligible") is False:
+        return False
+    if booking_time is not None and not bookable(v, booking_time):
+        return False
+    if v.get("thin_data") or v.get("verdict_thin_data") \
+            or v.get("story_thin_data"):
+        return False
+    if _under_direction(v) or audit_blocked(v) \
+            or _speculative_only(v):
+        return False
+    # Corners and clean-sheet legs need a SUPPORTED audit in
+    # the slip pool, and a corners leg needs its sourced
+    # lambda on record, so the card cannot split from slips.
+    if (_is_corners(v) or _is_clean_sheet(v)) \
+            and accepted_audit_label(v) != "SUPPORTED":
+        return False
+    if _is_corners(v) and not _corners_lambda_sourced(v):
+        return False
+    reasons, shippable = _clean_pool_probe(v)
+    return not reasons and shippable
+
+
+def watchlist_reason(v, booking_time=None):
+    """Plain reason a pick is watchlist, naming every blocker.
+    Empty string when the pick is slip-eligible."""
+    v = v or {}
+    if gate_pass(v, booking_time):
+        return ""
+    parts = []
+    if booking_time is not None and started(v, booking_time):
+        parts.append("kicked off or inside the 10 minute booking "
+                     "buffer")
+    if v.get("verdict") != "SELECTION":
+        parts.append("not a selection")
+    nested = v.get("one_engine") if isinstance(
+        v.get("one_engine"), dict) else {}
+    if v.get("slip_eligible") is False \
+            or nested.get("slip_eligible") is False:
+        parts.append("marked slip-ineligible by the gate")
+    if v.get("thin_data") or v.get("verdict_thin_data") \
+            or v.get("story_thin_data"):
+        parts.append("thin data")
+    if _under_direction(v):
+        parts.append("Under or GG-No direction never slips")
+    label = (_audit_label(v) or "").upper()
+    if label == "NOT_SUPPORTED":
+        parts.append("evidence audit NOT_SUPPORTED; hard block: "
+                     "no slip, Lottery included")
+    elif label == "UNVERIFIABLE":
+        parts.append("evidence audit UNVERIFIABLE; watchlist "
+                     "only: no slip")
+    if audit_stale(v):
+        state = audit_state(v)
+        key = _audit_key(state["audit"] or {}) or {}
+        detail = ""
+        if key.get("odds") is not None:
+            detail = ("stale: audited %s %s at %s, shipped at "
+                      "%s; " % (key.get("market") or "an "
+                                "unrecorded market",
+                                key.get("outcome") or "",
+                                key.get("odds"), v.get("odds")))
+        parts.append("evidence audit is stale, " + detail +
+                     "so a fresh audit on the exact final leg "
+                     "is required before slip use")
+    if _speculative_only(v):
+        parts.append("speculative only, Lottery labelled, never a "
+                     "clean slip")
+    if (_is_corners(v) or _is_clean_sheet(v)) \
+            and accepted_audit_label(v) != "SUPPORTED":
+        kind = "corners" if _is_corners(v) else "clean-sheet"
+        parts.append(
+            "evidence audit %s; a %s leg needs a SUPPORTED "
+            "audit for slips, so this pick is watchlist only"
+            % (accepted_audit_label(v) or "not recorded", kind))
+    if _is_corners(v) and not _corners_lambda_sourced(v):
+        parts.append("corners lambda not sourced on record; "
+                     "watchlist only")
+    reasons, shippable = _clean_pool_probe(v)
+    named = {"negative_lb_ev":
+             "lower-bound EV below the clean floor of -21.8 percent",
+             "coherence_quarantine":
+             "confidence and implied probability differ by more "
+             "than 25 points, or implied probability is missing",
+             "thin_data": "thin data",
+             "clean_pool_unavailable":
+             "clean-pool admission could not be proven"}
+    for reason in reasons:
+        text = named.get(reason)
+        if text and text not in parts:
+            parts.append(text)
+    if not shippable and "probability proof is missing" not in parts:
+        parts.append("probability proof is missing")
+    return "; ".join(parts) or "did not pass the clean-pool gates"
+
+
+def headline_pass(v, booking_time=None):
+    """Stricter positive-proof rule for headlines only.
+
+    Headlines crown Strongest and Best value, so they keep the
+    Q1 positive-proof bar: SUPPORTED audit or an explicit
+    slip-eligible stamp inside the clean band, story alignment
+    recorded, fresh odds, implied probability and headline EV
+    above zero outside the stamped clean band. This is a subset
+    of the slip-eligible clean pool, never a second definition
+    of slip-eligible: header and card labels use gate_pass."""
     v = v or {}
     if v.get("verdict") != "SELECTION":
         return False
@@ -425,7 +547,7 @@ def gate_pass(v, booking_time=None):
         score = _num(v.get(key))
         if score is not None and score < 40:
             return False
-    if audit_blocked(v):
+    if audit_blocked(v) or _under_direction(v):
         return False
     # Corners and clean-sheet legs need a SUPPORTED audit in
     # the slip pool (slip_builder.slip_admission). The card
@@ -451,8 +573,6 @@ def gate_pass(v, booking_time=None):
              or "both teams" in market) and outcome == "no"):
         return False
     ev = headline_ev(v)
-    # A negative_ev label is the expected stamp on a stamped
-    # clean-band pick, not an extra blocker on that path (Q11).
     lb = _num(v.get("lb_ev"))
     clean_band = (v.get("slip_eligible") is True and ev is not None
                   and ev <= 0 and lb is not None
@@ -472,11 +592,9 @@ def gate_pass(v, booking_time=None):
         return False
     if v.get("slip_eligible") is True:
         if ev is not None and ev <= 0:
-            lb = _num(v.get("lb_ev"))
-            lb_pts = lb * 100.0 if lb is not None else None
-            return lb_pts is not None and lb_pts >= CLEAN_BAND_LB_EV_PTS
+            return lb is not None \
+                and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS
         return ev is not None
-    # No stamp: every gate input must be present and EV positive.
     if ev is None or ev <= 0:
         return False
     if _num(v.get("implied_prob")) is None:
@@ -1258,9 +1376,11 @@ def coverage_counts(verdicts, now=None, enrichment=None,
 
 
 def story_conflict_line(v):
-    """Q16: story_unaligned stays analysis only. The conflict line
-    names the rule that chose the printed leg and both audit labels.
-    The story pick shows only when it passes the slip gates."""
+    """Q16 conflict line, one rule with the slip pool: story
+    disagreement is a ranking penalty, never a fence the pool
+    does not apply. The line names the rule that chose the
+    printed leg and both audit labels. The story pick shows
+    only when it passes the slip gates."""
     v = v or {}
     if "story_unaligned" not in _labels(v) \
             and not v.get("story_unaligned"):
@@ -1270,8 +1390,8 @@ def story_conflict_line(v):
     audit = _audit_label(v) or "not recorded"
     verifier = v.get("verifier_label") or v.get("audit_label") \
         or "not recorded"
-    parts = ["Story conflict (story_unaligned): analysis only, "
-             "blocked from slips. Rule that chose the printed leg: "
+    parts = ["Story conflict (story_unaligned): ranking penalty, "
+             "cleaner legs rank first. Rule that chose the printed leg: "
              "%s. Evidence audit: %s. Verifier label: %s."
              % (rule, audit, verifier)]
     sp = v.get("story_pick")
@@ -1349,7 +1469,10 @@ def card_text(v, booking_time=None):
                _fmt_signed(v.get("value_edge")), _fmt_signed(ev),
                value_wording(ev),
                _fmt_signed(lb * 100.0 if lb is not None else None))
-            + audit_note)
+            + audit_note
+            + (". Watchlist reason: %s."
+               % watchlist_reason(v, booking_time)
+               if label == "Analysis pick (watchlist)" else ""))
 
 
 def board_data(verdicts, build_time, delivery_time=None,
@@ -1385,7 +1508,8 @@ def board_data(verdicts, build_time, delivery_time=None,
             "slip_eligible": gate_pass(v, build_time),
             "audit_label": state["label"],
             "audit_stale": state["stale"],
-            "watchlist_reason": watchlist_reason(v, build_time),
+            "watchlist_reason": watchlist_reason(v, build_time)
+            or None,
             "started": started(v, build_time),
             "story_status": ("story_unaligned"
                              if "story_unaligned" in _labels(v)

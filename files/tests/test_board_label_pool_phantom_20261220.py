@@ -27,6 +27,7 @@ def verdict(**kw):
         "market": "Away Team Total Corners", "outcome": "Over 2.5",
         "specifier": "total=2.5", "odds": 1.46, "confidence": 69.2,
         "implied_prob": 64.0, "value_edge": 5.2, "lb_ev": -0.05,
+        "ev_value": 1.03,
         "kickoff_wat": "2026-12-20T19:30:00+01:00",
         "odds_retrieved_at": "2026-12-20T15:59:00+00:00",
         "evidence_audit_accepted_verdict": "WEAKLY_SUPPORTED",
