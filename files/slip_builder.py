@@ -1869,8 +1869,17 @@ def _rank_story_conviction(legs):
             return (pen, *_ev_prefix(x), 1, 0.0, 0.0, 0.0, 0.0,
                     -labelled_score(x),
                     -(x.get("raw_prob") or 0), x["kickoff_wat"])
-        return (pen, *_ev_prefix(x), 0, -conv[0], -conv[1], -conv[2],
-                -conv[3], x["kickoff_wat"])
+        # Live strength first ranking, approved by Peter on
+        # 21 December 2026. Story strength leads, then stats chance
+        # discounted by data tier, then edge, then data tier only as
+        # a tiebreak. Tier first remains scored daily beside it and
+        # neither order rests in shadow.
+        tier_discount = max(0.70, min(1.0, 0.70 + 0.30 * (conv[0] / 100.0)))
+        x["ranking_order_live"] = "strength_first"
+        x["tier_first_rank_key"] = (conv[0], conv[1], conv[2], conv[3])
+        return (pen, *_ev_prefix(x), 0, -conv[1],
+                -(conv[2] * tier_discount), -conv[3], -conv[0],
+                x["kickoff_wat"])
     return sorted(legs, key=key)
 
 

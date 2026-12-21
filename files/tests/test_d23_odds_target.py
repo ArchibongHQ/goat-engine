@@ -102,10 +102,10 @@ class TestStoryConvictionRanker(unittest.TestCase):
         a["story_conviction"] = (90.0, 0.9, 0.85, 12.0)
         b["story_conviction"] = (90.0, 0.9, 0.85, 5.0)
         c["story_conviction"] = (80.0, 1.0, 0.99, 40.0)
-        # Data tier first: a and b (90) beat c (80) despite c's
-        # perfect strength and edge. Between a and b the edge decides.
-        # Combined score (b 99, c 60, a 50) and odds (b 9.00) agree
-        # on the opposite order — the conviction wins over both.
+        # Strength first, approved by Peter on 21 December 2026:
+        # c leads on perfect strength despite thinner data, because
+        # data tier is now a confidence discount rather than a hard
+        # first sort key. Between a and b the edge decides.
         # Doctrine EV ranking (14 Dec) ranks ahead of conviction when
         # on; pin the conviction tuple itself with EV rank killed.
         # The EV-on order is pinned in test_doctrine_audit.
@@ -113,7 +113,7 @@ class TestStoryConvictionRanker(unittest.TestCase):
                 os.environ, {"GOAT_DOCTRINE_EV_RANK": "0"}):
             ranked = slip_builder._rank_story_conviction([c, b, a])
         self.assertEqual([v["eventId"] for v in ranked],
-                         ["sr:match:a", "sr:match:b", "sr:match:c"])
+                         ["sr:match:c", "sr:match:a", "sr:match:b"])
 
     def test_price_blind_same_conviction_different_odds(self):
         cheap = leg("sr:match:cheap", score=50.0, odds=1.05,
