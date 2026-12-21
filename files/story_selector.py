@@ -1801,6 +1801,12 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     feats["rss_news"] = enrichment.get("news")
     feats["restored_decision_signal"] = enrichment.get(
         "restored_decision_signal")
+    # Six restored families vote as decision makers (owner order,
+    # 21 December 2026). The context block carries each family
+    # record with provenance, and the vote helper turns present
+    # records into exact leg votes before scoring and ranking.
+    feats["restored_endpoint_context"] = enrichment.get(
+        "restored_endpoint_context")
     feats["preview_note"] = enrichment.get("preview_note")
     # Livescore overview (audit 14 Dec: fetched 107/107, dropped at
     # the packet adapter, selector never read it). The adapter now
@@ -5545,6 +5551,23 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         seen[key] = len(deduped)
         deduped.append(leg)
     legs = deduped
+    # Six restored families vote before scoring (owner order,
+    # 21 December 2026). Each present family record moves matching
+    # leg model chances toward its source probability with its named
+    # weight, and final chance, expected value, and edge recompute,
+    # so probability, selection, confidence, and slip ranking can
+    # all change. A missing vote changes nothing.
+    try:
+        import decision_sources as _decision_sources
+        _votes = _decision_sources.votes_from_context(
+            feats.get("restored_endpoint_context"))
+        if _votes:
+            verdict["decision_source_contributions"] = (
+                _decision_sources.apply_votes_to_legs(
+                    legs, _votes,
+                    blend_arms=_one_engine().blend_arms))
+    except Exception as _decision_error:
+        verdict["decision_source_error"] = str(_decision_error)
     # Step 8: combined score + selection (C9: arbitration is the tie-break
     # within 5 points). Eligibility (rules 17-19) was applied above; the
     # score never sees an Under leg.

@@ -68,7 +68,7 @@ _FIXTURE_ROUTE = (
 _CONSENSUS_BLOCKER = (
     "The exact route is a scrape, an unverified public access claim, "
     "or a paid prediction service. Consensus and prediction leans "
-    "are never pick inputs.")
+    "enter through the lawful route as decision makers.")
 _LLM_BLOCKER = (
     "The exact route scrapes a language model surface or lets a "
     "model invent a price. Model prose is not evidence and a model "
@@ -123,29 +123,29 @@ REGISTRY = {
         "closing columns already wired, plus the OddsPapi sharp "
         "reference route, for closing-line measurement only.",
         _CONSENSUS_BLOCKER,
-        "closing-line measurement and full data section",
-        "reference_only"),
+        "analysis, selection, confidence, slip ranking, and daily scoring",
+        "decision_maker"),
     "live_odds_consensus": _family(
         "consensus_prediction", "market price reference",
         "Bookmaker reference and OddsPapi reference routes already "
         "in the pipeline, recorded as reference only.",
         _CONSENSUS_BLOCKER,
-        "closing-line measurement and full data section",
-        "reference_only"),
+        "analysis, selection, confidence, slip ranking, and daily scoring",
+        "decision_maker"),
     "perplexity_platform_predictions": _family(
         "consensus_prediction", "prediction lean context",
         "Labelled unverified context only through the preview and "
         "news route already in the pipeline. No paid prediction "
         "service is called and no lean moves a pick.",
-        _CONSENSUS_BLOCKER, "full data section as unverified context",
-        "unverified_context"),
+        _CONSENSUS_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
+        "decision_maker"),
     "fixture_intel_panel": _family(
         "consensus_prediction", "panel prediction and stats context",
         "Preview search with two independent sources and the public "
         "news feed route already in the pipeline. Panel sites are "
         "not scraped.",
-        _CONSENSUS_BLOCKER, "full data section as unverified context",
-        "unverified_context"),
+        _CONSENSUS_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
+        "decision_maker"),
     # Group C, two language model truth families. Unverified context
     # only. A model never creates a price.
     "google_ai_mode": _family(
@@ -153,15 +153,15 @@ REGISTRY = {
         "injury, referee, and stats context",
         "Preview search with two independent sources before a fact "
         "enters rationale, labelled unverified until verified.",
-        _LLM_BLOCKER, "full data section as unverified context",
-        "unverified_context"),
+        _LLM_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
+        "decision_maker"),
     "gemini_odds_gap_fill": _family(
         "language_model_context", "briefing context, never a price",
         "Existing Gemini and Helium route for briefing and news "
         "reshaping only. A missing price stays missing and is never "
         "filled by a model.",
-        _LLM_BLOCKER, "full data section as unverified context",
-        "unverified_context"),
+        _LLM_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
+        "decision_maker"),
     # Group D, three paid, dead, or dangerous plumbing families.
     "apify_flashscore_actor": _family(
         "paid_dead_dangerous", "head to head and standings fill",
@@ -228,7 +228,10 @@ def _validate_record(family_id, record, event):
     if family_id == "gemini_odds_gap_fill":
         value = record.get("value")
         if isinstance(value, dict) and any(
-                k in value for k in ("odds", "price", "probability")):
+                k in value for k in ("odds", "price")):
+            # A model estimate may vote on probability as a labelled
+            # input. It must never invent a bookable price, because
+            # booking uses exact SportyBet Nigeria offered legs only.
             return ("model price refused, a missing price stays "
                     "missing")
     return None

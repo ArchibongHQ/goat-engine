@@ -537,6 +537,12 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             "odds": v.get("odds"),
             "confidence": v.get("confidence"), "raw_prob": v.get("raw_prob"),
             "raw_edge": v.get("raw_edge"), "combined_score": v.get("combined_score"),
+            "decision_sources": ((v.get("selection") or {}).get(
+                "decision_sources") if isinstance(
+                    v.get("selection"), dict) else None)
+            or v.get("decision_sources"),
+            "decision_source_contributions": v.get(
+                "decision_source_contributions"),
             "pivoted": bool(v.get("pivoted")),
             "thin_data": bool(v.get("thin_data")),
             "gate_labels": list(v.get("gate_labels") or []),
