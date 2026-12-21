@@ -187,7 +187,13 @@ articles, macros, tags, tier routes and the rota shape.
   is already revoked or already expired is refused as already
   decided, so no settled record is decided twice. Extending an
   expired entitlement renews it from today, and extending a revoked
-  one stays refused.
+  one stays refused. Payment reconciliation settles a paid payment
+  once. A payment that is not paid cannot be marked reconciled,
+  because a pending checkout is awaiting the provider and a
+  recorded credit is already settled, and reconciling a payment
+  that is already reconciled is refused as already decided, so
+  the first reconciliation time stands and no settled record is
+  decided twice. Both refusals are audited.
 - Harm controls: lower-variance first, Lottery tap gate, cooling-off.
   A self-exclusion cannot be reversed early by support or admin; the
   denial is audited. An exclusion whose end date has passed reads

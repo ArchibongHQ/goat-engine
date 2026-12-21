@@ -2054,6 +2054,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'payments' && seg[2] && seg[3] === 'reconcile') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
+          // Reconciliation settles a paid payment once. A payment
+          // that is not paid is still awaiting the provider, or its
+          // credit is already recorded, so marking it reconciled
+          // would settle a record that never settled. A payment
+          // already reconciled is already decided, and reconciling
+          // it again would overwrite the first reconciliation time
+          // and write a second audit entry over a settled record.
+          // Paid carries three spellings in the records this
+          // server reads, the same three the reconciliation queue
+          // counts as paid. All three settle the same way.
+          if (!['paid', 'success', 'successful'].includes(pay.status)) {
+            audit(session, 'payment.reconcile_denied', pay.id, reason, { status: pay.status, why: 'payment_not_reconcilable' });
+            return fail(res, 409, 'payment_not_reconcilable', {
+              status: pay.status,
+              hint: 'Only a paid payment can be reconciled. A pending checkout is awaiting the provider, and a recorded credit is already settled.',
+            });
+          }
+          if (pay.reconciled === true) {
+            audit(session, 'payment.reconcile_denied', pay.id, reason, { reconciledAt: pay.reconciledAt ?? null, why: 'already_decided' });
+            return fail(res, 409, 'already_decided', { reconciledAt: pay.reconciledAt ?? null });
+          }
           const snapshot = snapshotLocalAccounts();
           pay.reconciled = true; pay.reconciledAt = now().toISOString();
           if (!commitLocalAccounts(res, snapshot)) return;
