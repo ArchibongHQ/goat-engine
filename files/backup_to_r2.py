@@ -222,6 +222,37 @@ def upload(path, key, token):
         f"upload failed after {UPLOAD_ATTEMPTS} attempts: {last}")
 
 
+def _list_shape_summary(out):
+    """Field names and counts only, safe to log on a bad shape.
+
+    The summary names how many list items arrived, which field
+    names they carried, and how many items missed each required
+    field. No payload value ever reaches the summary, so the
+    next shape failure is diagnosable from the log alone without
+    a separate diagnostic call.
+    """
+    if not isinstance(out, list):
+        return f"not_list:{type(out).__name__}"
+    fields = {}
+    missing = {"key": 0, "size": 0, "etag": 0}
+    non_dict = 0
+    for o in out:
+        if not isinstance(o, dict):
+            non_dict += 1
+            continue
+        for name in o:
+            fields[name] = fields.get(name, 0) + 1
+        for name in missing:
+            if name not in o:
+                missing[name] += 1
+    field_text = ",".join(
+        f"{name}:{fields[name]}" for name in sorted(fields))
+    missing_text = ",".join(
+        f"{name}:{missing[name]}" for name in sorted(missing))
+    return (f"items:{len(out)} non_dict:{non_dict} "
+            f"fields[{field_text}] missing[{missing_text}]")
+
+
 def list_r2():
     # per_page matters: the default page is 20 objects, so at 88
     # objects the cursor loop needed five slow pages and passed
@@ -231,10 +262,16 @@ def list_r2():
     # Shape is validated here: later that day a verify list came
     # back as a non-list payload with a zero return code, and
     # verify_remote crashed with a type error after the parts and
-    # manifest had uploaded. A bad shape is a transient connector
-    # reply, so it gets the same bounded retry as a list error.
-    # Only the shape category is logged, never the payload.
-    code = 'async () => { let out=[],cursor; do{const q={prefix:"goat-backup/",per_page:1000}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); out.push(...r.result); cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }'
+    # manifest had uploaded. A bad shape gets the same bounded
+    # retry as a list error. Only field names and counts are
+    # logged on a bad shape, never any payload value.
+    # The remote call returns only the three fields verification
+    # reads, which are the object name, its size, and its etag.
+    # Returning the full object record made the reply large, and
+    # on 20 Dec 2026 an approved rerun then failed the preflight
+    # list three times in a row with list items that did not
+    # carry every required field, so nothing uploaded that run.
+    code = 'async () => { let out=[],cursor; do{const q={prefix:"goat-backup/",per_page:1000}; if(cursor)q.cursor=cursor; const r=await cloudflare.request({method:"GET",path:`/accounts/${accountId}/r2/buckets/goat-ai-bundles/objects`,query:q}); for(const o of r.result){out.push({key:o.key,size:o.size,etag:o.etag});} cursor=r.result_info&&r.result_info.cursor;}while(cursor); return out; }'
     for attempt in range(1, CF_ATTEMPTS + 1):
         out = cf(code, "list")
         if isinstance(out, list) and all(
@@ -242,7 +279,8 @@ def list_r2():
                 and "etag" in o for o in out):
             return out
         log(f"cloudflare list attempt={attempt} "
-            f"error=BadShape type={type(out).__name__}")
+            f"error=BadShape type={type(out).__name__} "
+            f"shape={_list_shape_summary(out)}")
         if attempt < CF_ATTEMPTS:
             time.sleep(CF_BACKOFF[attempt - 1])
     raise RuntimeError(

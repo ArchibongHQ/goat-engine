@@ -511,6 +511,37 @@ class CfRetry(unittest.TestCase):
             self.assertEqual(r2.list_r2(), [])
         self.assertEqual(seen["label"], "list")
         self.assertIn("per_page:1000", seen["code"])
+        # Only the three fields verification reads come back, so
+        # the reply stays small. An approved rerun on 20 Dec 2026
+        # failed preflight three times when full object records
+        # returned list items missing required fields.
+        self.assertIn("{key:o.key,size:o.size,etag:o.etag}",
+                      seen["code"])
+
+    def test_list_bad_shape_logs_field_counts_not_payload(self):
+        # A bad shape log line names field names and counts only,
+        # so the failure is diagnosable without a diagnostic call
+        # and without any payload value reaching the log.
+        replies = [[{"key": "secret-key-value", "size": 5},
+                    {"name": "secret-name-value"}],
+                   [{"key": "goat-backup/runs/x.tar.xz",
+                     "size": 5, "etag": "e0"}]]
+
+        def fake_cf(code, label):
+            return replies.pop(0)
+
+        with tempfile.TemporaryDirectory() as td:
+            with patched_paths(td), \
+                    mock.patch.object(r2, "cf", fake_cf), \
+                    mock.patch.object(r2.time, "sleep",
+                                      lambda s: None):
+                out = r2.list_r2()
+            log_text = (Path(td) / "r2_backup.log").read_text()
+        self.assertEqual(len(out), 1)
+        self.assertIn("items:2", log_text)
+        self.assertIn("missing[etag:2,key:1,size:1]", log_text)
+        self.assertNotIn("secret-key-value", log_text)
+        self.assertNotIn("secret-name-value", log_text)
 
     def test_list_bad_shape_then_success(self):
         # Live 20 Dec 2026: a verify list returned a non-list
