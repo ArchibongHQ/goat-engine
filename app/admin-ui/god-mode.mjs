@@ -2,8 +2,15 @@
 // record joins every pipeline stage, and every number names its
 // source record and freshness. Missing or stale records read as
 // missing or stale, never green. Subscriber identity is hidden by
-// default. Personal record opening is purpose bound, and the act
-// of looking is audited before fields are shown.
+// default for every non-owner role. Personal record opening is
+// purpose bound for non-owner roles, and the act of looking is
+// audited before fields are shown. Peter corrected the access
+// rule on 21 December 2026: the Owner, also called Master
+// Admin, has unfettered access to everything, every view, and
+// every audience view, at any seniority or curiosity level. The
+// owner assigns what an admin sees and does. Owner views and
+// actions still write audit trail entries, because unfettered
+// access is not unaudited access.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,6 +18,31 @@ export const STAGES = ['acquisition', 'enrichment', 'goat', 'oracle',
   'arbiter', 'slips', 'booking', 'delivery', 'scoring'];
 export const PURPOSES = Object.freeze(['support_case', 'payment_dispute',
   'security_incident', 'harm_review', 'legal_request', 'account_recovery']);
+export const OWNER_ROLE = 'owner';
+export const isOwner = (role) => role === OWNER_ROLE;
+// Audience views are the ways the console can present itself:
+// one per seniority level, plus demonstration data, the masked
+// support presentation, and the aggregate presentation with
+// identity hidden. The owner may open every audience view. A
+// non-owner role may open its own seniority view and below,
+// plus demonstration, masked support, and aggregate views.
+export const AUDIENCE_VIEWS = Object.freeze(['owner', 'admin',
+  'operator', 'support', 'viewer', 'demonstration',
+  'masked_support', 'aggregate']);
+const AUDIENCE_RANK = { viewer: 1, support: 2, operator: 3,
+  admin: 4, owner: 5 };
+export function canViewAudience({ role, audience }) {
+  if (!AUDIENCE_VIEWS.includes(audience)) {
+    return { ok: false, error: 'unknown_audience_view', audience };
+  }
+  if (isOwner(role)) return { ok: true, audience, via: 'owner_unfettered' };
+  if (['demonstration', 'masked_support', 'aggregate'].includes(audience)) {
+    return { ok: true, audience, via: 'audience' };
+  }
+  const allowed = (AUDIENCE_RANK[role] || 0) >= AUDIENCE_RANK[audience];
+  return allowed ? { ok: true, audience, via: 'seniority' }
+    : { ok: false, error: 'audience_view_denied', audience, role };
+}
 export const RESTRICTION_TOGGLES = Object.freeze([
   'identity_visibility', 'export', 'personal_record_opening',
   'role_scope', 'alert_routing', 'external_sharing',
@@ -193,18 +225,34 @@ export function defaultRestrictions() {
   return Object.fromEntries(RESTRICTION_TOGGLES.map((name) => [name, {
     name, enabled: name === 'alert_routing', changedBy: 'system default',
     changedAt: null, reason: 'Safe default.', expiresAt: null,
-    roles: ['admin'],
+    roles: ['owner', 'admin'],
   }]));
 }
-export function applyRestrictionToggle(state, { name, enabled, actor, reason,
-  expiresAt, now = Date.now() }) {
+export function applyRestrictionToggle(state, { name, enabled, actor,
+  actorRole = null, reason, expiresAt, assignedRoles = null,
+  now = Date.now() }) {
   if (!RESTRICTION_TOGGLES.includes(name)) return { ok: false, error: 'unknown_toggle' };
-  if (!reason) return { ok: false, error: 'reason_required' };
-  const expiry = expiresAt ? Date.parse(expiresAt) : now + 24 * 3600000;
-  if (!Number.isFinite(expiry) || expiry <= now) return { ok: false, error: 'expiry_must_be_future' };
+  const owner = isOwner(actorRole);
+  // Only the owner assigns what an admin sees. A non-owner admin
+  // may flip a toggle inside the assignment the owner gave, and
+  // may never widen that assignment for itself or anyone else.
+  if (assignedRoles !== null && !owner) {
+    return { ok: false, error: 'owner_assignment_only' };
+  }
+  if (!owner && !reason) return { ok: false, error: 'reason_required' };
+  const expiry = expiresAt ? Date.parse(expiresAt)
+    : owner ? null : now + 24 * 3600000;
+  if (expiry !== null && (!Number.isFinite(expiry) || expiry <= now)) {
+    return { ok: false, error: 'expiry_must_be_future' };
+  }
+  const roles = assignedRoles !== null
+    ? [...new Set(['owner', ...assignedRoles.map(String)])]
+    : (state?.[name]?.roles || ['owner', 'admin']);
   const next = { ...state, [name]: { name, enabled: Boolean(enabled), changedBy: actor,
-    changedAt: new Date(now).toISOString(), reason,
-    expiresAt: new Date(expiry).toISOString(), roles: ['admin'] } };
+    changedAt: new Date(now).toISOString(),
+    reason: reason || 'Owner assignment recorded for audit.',
+    expiresAt: expiry === null ? null : new Date(expiry).toISOString(),
+    roles } };
   return { ok: true, state: next };
 }
 export function effectiveRestrictions(state, now = Date.now()) {
@@ -217,7 +265,20 @@ export function effectiveRestrictions(state, now = Date.now()) {
 }
 
 export function openPersonalRecord({ purpose, caseReference, restrictions,
-  now = Date.now() }) {
+  actorRole = null, audience = null, now = Date.now() }) {
+  // The owner opens any record in any audience view with no
+  // purpose gate and no case reference gate. The caller still
+  // writes the audit trail entry for the act of looking.
+  if (isOwner(actorRole)) {
+    return { ok: true, purpose: purpose || null,
+      caseReference: caseReference || null, masked: false,
+      identityVisible: true, audience: audience || 'owner',
+      via: 'owner_unfettered' };
+  }
+  if (audience) {
+    const view = canViewAudience({ role: actorRole, audience });
+    if (!view.ok) return view;
+  }
   const effective = effectiveRestrictions(restrictions, now);
   if (!PURPOSES.includes(purpose)) return { ok: false, error: 'purpose_not_permitted' };
   if (!caseReference) return { ok: false, error: 'case_reference_required' };
@@ -230,7 +291,15 @@ export function openPersonalRecord({ purpose, caseReference, restrictions,
     identityVisible: effective.identity_visibility.enabled };
 }
 export function requestExport({ purpose, caseReference, secondApprover, actor,
-  restrictions, now = Date.now() }) {
+  actorRole = null, restrictions, now = Date.now() }) {
+  // The owner exports with no toggle gate, no purpose gate, no
+  // case reference gate, and no second approval gate. The caller
+  // still writes the audit trail entry for the export.
+  if (isOwner(actorRole)) {
+    return { ok: true, purpose: purpose || null,
+      caseReference: caseReference || null,
+      secondApprover: secondApprover || null, via: 'owner_unfettered' };
+  }
   const effective = effectiveRestrictions(restrictions, now);
   if (!effective.export.enabled) return { ok: false, error: 'export_toggle_off' };
   if (!PURPOSES.includes(purpose) || !caseReference) {

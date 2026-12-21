@@ -37,7 +37,8 @@ import { loadRecordsFile, saveRecordsFile } from './records-store.mjs';
 import {
   buildOperations, demoOperations, defaultRestrictions,
   effectiveRestrictions, applyRestrictionToggle, openPersonalRecord,
-  requestExport, injectedFailureProof, PURPOSES,
+  requestExport, injectedFailureProof, PURPOSES, OWNER_ROLE,
+  isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
@@ -102,8 +103,13 @@ document.querySelector('#setupForm').addEventListener('submit', async (e) => {
 </body>
 </html>
 `;
-export const ROLES = ['viewer', 'operator', 'admin'];
-const RANK = { viewer: 1, operator: 2, admin: 3 };
+// The Owner, also called Master Admin, sits above admin with
+// unfettered access to everything, every view, and every
+// audience view. The owner assigns what an admin sees and does.
+// Authentication still applies to the owner, and every owner
+// view and action still writes an audit trail entry.
+export const ROLES = ['viewer', 'operator', 'admin', OWNER_ROLE];
+const RANK = { viewer: 1, operator: 2, admin: 3, owner: 4 };
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 // One account holds at most five live sessions. A further sign-in
@@ -834,7 +840,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // entries are frozen before they are stored or returned.
   const audit = (session, action, target, reason, detail = {}) => auditLog.append({
     at: now().toISOString(), actor: session.account.id, role: session.account.role,
-    action, target, reason, detail,
+    action, target,
+    reason: reason || (isOwner(session.account.role)
+      ? 'Owner unfettered action recorded for audit.' : reason),
+    detail,
   });
   // Sign-in, failed sign-in, and sign-out are audited like step-up,
   // so the audit log shows who entered and who tried. The attempted
@@ -870,19 +879,22 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
 
   // Gate helper. Returns the session, or sends the error and returns null.
   // Order matters: auth, then role, then step-up, then reason. Every
-  // mutation needs a non-empty reason and writes an audit entry.
+  // non-owner mutation needs a non-empty reason and writes an audit
+  // entry. The owner bypasses role, step-up, and reason gates, and
+  // the audit entry still records the owner action.
   function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false, touch = true } = {}) {
     const session = sessionFor(req, { touch });
     if (!session) { fail(res, 401, 'auth_required', { hint: 'Sign in with a local placeholder account.' }); return null; }
-    if (RANK[session.account.role] < RANK[minRole]) {
+    const owner = isOwner(session.account.role);
+    if (!owner && RANK[session.account.role] < RANK[minRole]) {
       fail(res, 403, 'forbidden', { need: minRole, have: session.account.role });
       return null;
     }
-    if (stepUp && (!session.steppedUpAt || now().getTime() - session.steppedUpAt > STEP_UP_WINDOW_MS)) {
+    if (!owner && stepUp && (!session.steppedUpAt || now().getTime() - session.steppedUpAt > STEP_UP_WINDOW_MS)) {
       fail(res, 403, 'step_up_required', { hint: 'Confirm the local placeholder password again, then retry within 5 minutes. Real MFA plugs in at deploy.' });
       return null;
     }
-    if (mutation && !writtenReason(reason)) {
+    if (!owner && mutation && !writtenReason(reason)) {
       fail(res, 422, 'reason_required', { hint: 'Every privileged action needs a written reason. It is stored in the audit log.' });
       return null;
     }
@@ -1639,9 +1651,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
 
       if (path === '/api/operations' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        audit(session, 'operations.view', 'operations-console',
-          'Viewed operations console', { identityHiddenByDefault: true });
-        return json(res, 200, { ok: true,
+        const audience = url.searchParams.get('audience')
+          || session.account.role;
+        const view = canViewAudience({ role: session.account.role, audience });
+        audit(session, view.ok ? 'operations.view' : 'operations.view_refused',
+          'operations-console', 'Viewed operations console',
+          { identityHiddenByDefault: !isOwner(session.account.role),
+            audience, result: view.ok ? view.via : view.error });
+        if (!view.ok) return fail(res, 403, view.error, { audience,
+          audienceViews: AUDIENCE_VIEWS });
+        return json(res, 200, { ok: true, audienceView: audience,
+          audienceViews: AUDIENCE_VIEWS,
           ...buildOperations({ dailyRunsDir: defaultDailyRunsDir(env),
             now: now().getTime() }),
           restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()),
@@ -1673,17 +1693,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const result = openPersonalRecord({ purpose: body.purpose,
           caseReference: body.caseReference, restrictions: godModeRestrictions,
+          actorRole: session.account.role, audience: body.audience || null,
           now: now().getTime() });
         audit(session, result.ok ? 'operations.personal_record_opened'
           : 'operations.personal_record_refused', String(body.recordReference || 'masked'),
           body.reason || 'Personal record opening request',
           { purpose: body.purpose || null, caseReference: body.caseReference || null,
-            result: result.ok ? 'allowed_masked' : result.error });
+            result: result.ok ? (result.masked ? 'allowed_masked' : 'allowed_owner_unfettered') : result.error });
         if (!result.ok) return fail(res, 403, result.error);
         return json(res, 200, { ok: true, ...result,
           record: { reference: String(body.recordReference || 'masked'),
-            identity: result.identityVisible ? 'visible_by_toggle' : 'hidden',
-            fields: 'masked_summary_only' } });
+            identity: result.identityVisible
+              ? (result.masked ? 'visible_by_toggle' : 'visible_to_owner') : 'hidden',
+            fields: result.masked ? 'masked_summary_only' : 'full_record' } });
       }
       if (path === '/api/operations/export' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
@@ -1691,7 +1713,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           reason: body.reason, mutation: true }); if (!session) return;
         const result = requestExport({ purpose: body.purpose,
           caseReference: body.caseReference, secondApprover: body.secondApprover,
-          actor: session.account.id, restrictions: godModeRestrictions,
+          actor: session.account.id, actorRole: session.account.role,
+          restrictions: godModeRestrictions,
           now: now().getTime() });
         audit(session, result.ok ? 'operations.export_approved'
           : 'operations.export_refused', 'export', body.reason,
@@ -1706,7 +1729,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           reason: body.reason, mutation: true }); if (!session) return;
         const result = applyRestrictionToggle(godModeRestrictions, {
           name: restrictionMatch[1], enabled: body.enabled,
-          actor: session.account.id, reason: body.reason,
+          actor: session.account.id, actorRole: session.account.role,
+          reason: body.reason, assignedRoles: body.assignedRoles ?? null,
           expiresAt: body.expiresAt, now: now().getTime() });
         audit(session, result.ok ? 'operations.restriction_changed'
           : 'operations.restriction_refused', restrictionMatch[1], body.reason,
@@ -1754,8 +1778,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             : emptyNote,
           queue: [...real, ...state.supportQueue], recordsStore: recordsStatus,
           rule: supportStorePath
-            ? 'Operators prepare drafts. Only the owner role (admin) approves. Send delivers the reply into the user thread under its reference. Placeholder items stay queued-not-sent.'
-            : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real user threads are not in this queue. Operators prepare drafts, only the owner role (admin) approves, and sending stays queued-not-sent.',
+            ? 'Operators prepare drafts. Only the Owner approves. Send delivers the reply into the user thread under its reference. Placeholder items stay queued-not-sent.'
+            : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real user threads are not in this queue. Operators prepare drafts, only the Owner approves, and sending stays queued-not-sent.',
           articles: SUPPORT_ARTICLES, macros: SUPPORT_MACROS, tags: SUPPORT_TAGS,
           routes: SUPPORT_ROUTES, rota: SUPPORT_ROTA,
           reportProblem: { fields: ['tag', 'summary'], tags: SUPPORT_TAGS },
@@ -2047,6 +2071,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!ROLES.includes(body.role)) return fail(res, 422, 'unknown_role', { roles: ROLES });
+          // Only the owner creates another owner or changes an
+          // owner account. An admin may never promote itself or
+          // demote the owner, because the owner assigns access.
+          if (!isOwner(session.account.role)
+            && (body.role === OWNER_ROLE || user.role === OWNER_ROLE)) {
+            audit(session, 'user.role_change_refused', user.id, reason,
+              { before: user.role ?? null, after: body.role,
+                result: 'owner_assignment_only' });
+            return fail(res, 403, 'owner_assignment_only');
+          }
           const snapshot = snapshotLocalAccounts();
           const before = user.role ?? null; user.role = body.role;
           if (!commitLocalAccounts(res, snapshot)) return;

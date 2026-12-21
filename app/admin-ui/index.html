@@ -91,11 +91,11 @@
 
 <div id="login">
   <h2>Admin sign in</h2>
-  <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>operator</code>, <code>admin</code>.
+  <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>operator</code>, <code>admin</code>, <code>owner</code>. The Owner, also called Master Admin, has unfettered access to every view and assigns what an admin sees.
   Password is checked against the scrypt hash in <code>ADMIN_UI_LOCAL_PASSWORD_HASH</code>.
   Real auth, roles and MFA plug in at deploy.</p>
   <form id="loginForm">
-    <label>Username <input id="username" autocomplete="username" required value="admin"></label>
+    <label>Username <input id="username" autocomplete="username" required value="owner"></label>
     <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
     <button class="act" type="submit">Sign in</button>
     <p id="loginMsg" class="sub"></p>

@@ -4,7 +4,8 @@ import test from 'node:test';
 import {
   buildOperations, buildRunRecord, demoOperations, defaultRestrictions,
   effectiveRestrictions, applyRestrictionToggle, openPersonalRecord,
-  requestExport, injectedFailureProof, STAGES,
+  requestExport, injectedFailureProof, STAGES, AUDIENCE_VIEWS,
+  canViewAudience, isOwner,
 } from '../god-mode.mjs';
 
 test('run record joins all nine stages with honest missing states', () => {
@@ -73,4 +74,41 @@ test('dashboard page carries animated operations wall with pause control', () =>
   assert.match(page, /prefers-reduced-motion/);
   assert.match(page, /ops-wall/);
   assert.equal(page.includes('\u2014'), false);
+});
+
+test('owner has unfettered view and edit in every audience view', () => {
+  assert.equal(isOwner('owner'), true);
+  for (const audience of AUDIENCE_VIEWS) {
+    assert.equal(canViewAudience({ role: 'owner', audience }).ok, true, audience);
+  }
+  assert.equal(canViewAudience({ role: 'viewer', audience: 'owner' }).ok, false);
+  assert.equal(canViewAudience({ role: 'admin', audience: 'owner' }).ok, false);
+  assert.equal(canViewAudience({ role: 'admin', audience: 'viewer' }).ok, true);
+  const restrictions = defaultRestrictions();
+  const opened = openPersonalRecord({ actorRole: 'owner',
+    audience: 'masked_support', restrictions });
+  assert.equal(opened.ok, true);
+  assert.equal(opened.masked, false);
+  assert.equal(opened.identityVisible, true);
+  assert.equal(requestExport({ actorRole: 'owner', actor: 'local-owner',
+    restrictions }).ok, true);
+  assert.equal(openPersonalRecord({ actorRole: 'admin',
+    restrictions }).ok, false);
+  assert.equal(requestExport({ actorRole: 'admin', actor: 'local-admin',
+    restrictions }).ok, false);
+});
+
+test('owner assigns what an admin sees, admin cannot widen assignment', () => {
+  const defaults = defaultRestrictions();
+  const now = Date.parse('2026-12-21T07:00:00Z');
+  const assigned = applyRestrictionToggle(defaults, { name: 'export',
+    enabled: true, actor: 'local-owner', actorRole: 'owner',
+    assignedRoles: ['operator'], now });
+  assert.equal(assigned.ok, true);
+  assert.deepEqual(assigned.state.export.roles, ['owner', 'operator']);
+  assert.equal(assigned.state.export.expiresAt, null);
+  assert.equal(applyRestrictionToggle(defaults, { name: 'export',
+    enabled: true, actor: 'local-admin', actorRole: 'admin',
+    reason: 'case work', assignedRoles: ['admin'], now }).error,
+  'owner_assignment_only');
 });
