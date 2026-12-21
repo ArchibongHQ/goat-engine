@@ -62,6 +62,87 @@ for _row in ROUTE_ROWS:
 
 _ROWS_BY_NAME = {row["name"]: row for row in ROUTE_ROWS}
 
+# Every route row name must reach a parser. The keys here are the
+# route row names exactly as ROUTE_ROWS spells them, and the values
+# are the stats_extras parser function names. Rows parsed locally in
+# this module are named in LOCAL_PARSER_ROWS. A row in neither map
+# must carry an explicit named summary reason in SUMMARY_ONLY_REASONS.
+# The targeted test pins this, so a renamed row cannot silently fall
+# through to a summary only record again (21 Dec 2026 verification:
+# form_table, match_player_stats, goal_minutes, transfers and
+# injuries fetched and cached data but never reached their parsers
+# because the lookup keys used different spellings).
+ROUTE_PARSERS = {
+    "scoring_conceding": "parse_scoring_conceding",
+    "disciplinary": "parse_team_disciplinary",
+    "league_summary": "parse_league_summary",
+    "form_table": "parse_formtable",
+    "season_meta": "parse_season_meta",
+    "match_player_stats": "parse_match_stats",
+    "goal_minutes": "parse_goal_minutes",
+    "match_lineup": "parse_match_lineup",
+    "transfers": "parse_team_transfers",
+    "injuries": "parse_injuries",
+}
+LOCAL_PARSER_ROWS = ("position_history", "match_insights", "team_squad")
+SUMMARY_ONLY_REASONS = {}
+
+# Display fields that cannot be built from data already held, with
+# the honest named reason recorded instead of an invented value.
+DISPLAY_LIMITS = {
+    "top_scorer_per_team": (
+        "not publicly available per team: the season top goals "
+        "payload carries no team identity per player, so season "
+        "leaders are shown as season leaders only and never as a "
+        "team top scorer"),
+    "usual_lineup_most_started": (
+        "not publicly available from data already held: recent "
+        "match lineup entries per team are not held, so the usual "
+        "lineup comes from the average squad record or the squad "
+        "list fallback and is never labelled most started"),
+    "kit_swatches": (
+        "not publicly available from data already held: no held "
+        "payload carries kit colours, so no swatch is drawn from "
+        "an invented colour"),
+}
+
+
+def squad_averages_fallback(avg_squad_data, team_squad_value):
+    """Squad averages when the average squad record is an empty shell.
+
+    The average squad record is empty when it carries no players, no
+    formation and no average starting eleven age. Only then does the
+    team squad record supply mean age, height and weight, computed
+    by the stats_extras squad averages parser from the squad list
+    already fetched. Shadow and display only, with provenance named.
+    Returns None when the average squad record has usable values or
+    when the squad list carries nothing measurable.
+    """
+    if isinstance(avg_squad_data, dict) and (
+            avg_squad_data.get("players")
+            or avg_squad_data.get("formation")
+            or avg_squad_data.get("averagestartingxiage") is not None):
+        return None
+    averages = None
+    if isinstance(team_squad_value, dict):
+        held = team_squad_value.get("squad_averages")
+        if isinstance(held, dict) and held:
+            averages = held
+    if averages is None and team_squad_value is not None:
+        try:
+            import stats_extras as _se
+            averages = _se.squad_averages(team_squad_value)
+        except Exception:
+            averages = None
+    if not averages:
+        return None
+    return dict(averages,
+                source="sportradar gismo stats_team_squad via "
+                       "stats_extras.squad_averages",
+                fallback_reason="average squad record empty, so squad "
+                                "averages come from the team squad list",
+                shadow_only=True, display_only=True)
+
 
 def route_templates():
     """All route templates across the 13 rows, in plan order."""
@@ -532,8 +613,19 @@ def parse_route_payload(row_name, data, params=None):
         if lineup is None:
             record["status"] = "unparsed_shape"
             return record
+        # Keep the squad averages beside the lineup so enrichment can
+        # use them as the fallback when the average squad record is
+        # an empty shell. The raw squad list stays in the raw cache.
+        try:
+            import stats_extras as _se
+            averages = _se.squad_averages(data)
+        except Exception:
+            averages = None
+        if averages:
+            lineup = dict(lineup, squad_averages=averages)
         record["status"] = "ok"
         record["value"] = lineup
+        record["parser"] = "gismo_missing_fields.usual_lineup"
         return record
     if row_name in ("scoring_conceding", "disciplinary") and isinstance(
             data, dict) and isinstance(data.get("stats"), dict):
@@ -542,40 +634,34 @@ def parse_route_payload(row_name, data, params=None):
         record["status"] = "ok"
         record["value"] = {"stats": data["stats"]}
         return record
-    # Peter zip hybrid: broader stats_extras parsers for remaining rows.
-    try:
-        import stats_extras as _se
-        _parsers = {
-            "scoring_conceding": _se.parse_scoring_conceding,
-            "disciplinary": _se.parse_team_disciplinary,
-            "league_summary": _se.parse_league_summary,
-            "formtable": _se.parse_formtable,
-            "season_meta": _se.parse_season_meta,
-            "match_stats": _se.parse_match_stats,
-            "match_goalminutes": _se.parse_goal_minutes,
-            "season_goalminutes": _se.parse_goal_minutes,
-            "match_lineup": _se.parse_match_lineup,
-            "team_transfers": _se.parse_team_transfers,
-            "team_injuries": _se.parse_injuries,
-            "season_injurylist": _se.parse_injuries,
-        }
-        _fn = _parsers.get(row_name)
-        if _fn is not None:
+    # Broader stats_extras parsers, keyed by the route row name
+    # exactly as ROUTE_ROWS spells it through ROUTE_PARSERS.
+    _parser_name = ROUTE_PARSERS.get(row_name)
+    if _parser_name is not None:
+        try:
+            import stats_extras as _se
+            _fn = getattr(_se, _parser_name)
             _value = _fn(data)
-            if _value:
-                record["status"] = "ok"
-                record["value"] = _value
-                record["parser"] = "stats_extras." + _fn.__name__
-                return record
-    except Exception as exc:
-        record["status"] = "parser_error"
-        record["parser_error"] = "%s: %s" % (type(exc).__name__, exc)
+        except Exception as exc:
+            record["status"] = "parser_error"
+            record["parser_error"] = "%s: %s" % (type(exc).__name__, exc)
+            return record
+        if _value:
+            record["status"] = "ok"
+            record["value"] = _value
+            record["parser"] = "stats_extras." + _fn.__name__
+            return record
+        record["status"] = "unparsed_shape"
+        record["parser"] = "stats_extras." + _fn.__name__
         return record
-    # Other rows: shape not yet verified field by field, so the
-    # honest record is the payload summary. No semantics invented.
-    if isinstance(data, (dict, list)):
+    # A row with no parser is honest only with a named summary
+    # reason. Anything else is an unparsed shape, never a silent
+    # summary only record presented as usable data.
+    _reason = SUMMARY_ONLY_REASONS.get(row_name)
+    if _reason and isinstance(data, (dict, list)):
         record["status"] = "ok"
-        record["value"] = {"summary_only": True}
+        record["value"] = {"summary_only": True,
+                           "summary_reason": _reason}
         return record
     record["status"] = "unparsed_shape"
     return record

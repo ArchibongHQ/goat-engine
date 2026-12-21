@@ -37,10 +37,13 @@
   "confirmed_lineup",
   "confirmed_suspensions",
   "conflict_entities",
+  "conflicts",
+  "contributions",
   "corners_1h_against_avg",
   "corners_1h_for_avg",
   "current_odds_1x2_bookie",
   "defensive",
+  "display_limits",
   "display_only",
   "doubtful_players",
   "early_payout",
@@ -158,12 +161,14 @@
   "shots_on_goal",
   "small_sample",
   "sources_used",
+  "squad_averages",
   "stadium_city_country",
   "stale",
   "stale_summaries",
   "start",
   "statscoverage_missing",
   "strength_of_schedule_last5_opponent_ppg",
+  "supports_recommendation",
   "tactical_style",
   "top_assisters",
   "top_assisters_season",
@@ -280,8 +285,8 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 106,
-  "display_only": 180,
+  "decision": 103,
+  "display_only": 185,
   "shadow_candidate": 10
  },
  "_unexplained_dead": [],
@@ -409,12 +414,9 @@
   "build_batch5.py"
  ],
  "conflicts": [
-  "build_batch5.py",
-  "story_selector.py"
+  "build_batch5.py"
  ],
- "contributions": [
-  "story_selector.py"
- ],
+ "contributions": [],
  "conversion_pct": [],
  "corner_kicks": [
   "corners_pricing.py",
@@ -457,6 +459,7 @@
  "defensive": [
   "build_batch5.py"
  ],
+ "display_limits": [],
  "display_only": [],
  "distill_additions": [
   "build_report.py",
@@ -1114,6 +1117,7 @@
   "build_fixtures_file.py",
   "ne2_packet_adapter.py"
  ],
+ "squad_averages": [],
  "squads": [
   "ne2_packet_adapter.py",
   "story_selector.py"
@@ -1154,8 +1158,7 @@
   "build_report.py"
  ],
  "supports_recommendation": [
-  "build_batch5.py",
-  "story_selector.py"
+  "build_batch5.py"
  ],
  "tactical": [
   "build_fixtures_file.py",
