@@ -241,5 +241,48 @@ class TestSpotCheckExcludedEvent(unittest.TestCase):
                           proc.stdout)
 
 
+class TestManifestBuilderPath(unittest.TestCase):
+    """20 Dec 2026 closeout: the manifest hashes the builder copy in
+    the run folder. A rerun from the repo must hash that copy, not
+    the newer builder beside the verifier, or check 9 fails on a
+    file that was proven at delivery."""
+
+    def test_run_folder_builder_wins_over_verifier_builder(self):
+        with tempfile.TemporaryDirectory() as run, \
+                tempfile.TemporaryDirectory() as repo:
+            for folder in (run, repo):
+                with open(os.path.join(folder, "build_fixtures_file.py"),
+                          "w", encoding="utf-8") as f:
+                    f.write(folder)
+            path = vff.manifest_builder_path(
+                run, {"builder": "build_fixtures_file.py"},
+                verifier_dir=repo)
+            self.assertEqual(
+                path, os.path.join(run, "build_fixtures_file.py"))
+
+    def test_verifier_builder_is_fallback_without_run_copy(self):
+        with tempfile.TemporaryDirectory() as run, \
+                tempfile.TemporaryDirectory() as repo:
+            with open(os.path.join(repo, "build_fixtures_file.py"),
+                      "w", encoding="utf-8") as f:
+                f.write("builder")
+            path = vff.manifest_builder_path(
+                run, {"builder": "build_fixtures_file.py"},
+                verifier_dir=repo)
+            self.assertEqual(
+                path, os.path.join(repo, "build_fixtures_file.py"))
+
+    def test_manifest_builder_name_cannot_escape_run_folder(self):
+        with tempfile.TemporaryDirectory() as run:
+            with open(os.path.join(run, "build_fixtures_file.py"),
+                      "w", encoding="utf-8") as f:
+                f.write("builder")
+            path = vff.manifest_builder_path(
+                run, {"builder": "../build_fixtures_file.py"},
+                verifier_dir=run)
+            self.assertEqual(
+                path, os.path.join(run, "build_fixtures_file.py"))
+
+
 if __name__ == "__main__":
     unittest.main()

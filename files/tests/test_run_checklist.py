@@ -1560,5 +1560,60 @@ class TestSlipValidateVerifierCoupling(ChecklistCase):
         self.assertEqual(code, 1)
 
 
+class TestEmptySlipGate(unittest.TestCase):
+    """20 Dec 2026 closeout: qualified is the pool before the
+    guardrails. An empty slip with a proven guardrail reason is a
+    designed empty, never padded. An empty slip with no reason, a
+    wiring fault, or a reason that contradicts the qualified count
+    still fails."""
+
+    def _row(self, category, qualified, reason):
+        return {"category": category, "legs": [],
+                "pool_counts": {"qualified": qualified},
+                "empty_reason": reason}
+
+    def test_proven_guardrail_empties_do_not_fail(self):
+        rows = [
+            self._row("three_odds", 11,
+                      "no slip: book test failed, band unreachable: "
+                      "no clean combination reaches 3.00; never padded"),
+            self._row("bold_20", 9,
+                      "overlap cap 3 removed every leg; pool cannot "
+                      "refill under the guardrails"),
+            self._row("goal_rush", 10,
+                      "slip contract excluded every leg; ships "
+                      "empty, never padded"),
+            self._row("halves_10", 6,
+                      "slip blocking fence removed every leg; ships "
+                      "empty, no code"),
+        ]
+        fails, warns, proven = rc.empty_slip_gate(rows)
+        self.assertEqual(fails, [])
+        self.assertEqual(len(proven), 4)
+
+    def test_wiring_fault_empty_still_fails(self):
+        rows = [self._row(
+            "top_3_slip_score", 9,
+            "Slip Score wiring fault: 9 qualified leg(s) but 0 "
+            "scored legs shipped")]
+        fails, warns, proven = rc.empty_slip_gate(rows)
+        self.assertEqual(len(fails), 1)
+        self.assertIn("top_3_slip_score", fails[0])
+        self.assertEqual(proven, [])
+
+    def test_contradictory_empty_reason_still_fails(self):
+        rows = [self._row("top_3_slip_score", 9,
+                          "empty: no eligible leg in the pool")]
+        fails, warns, proven = rc.empty_slip_gate(rows)
+        self.assertEqual(len(fails), 1)
+        self.assertEqual(proven, [])
+
+    def test_empty_without_reason_fails_when_qualified(self):
+        rows = [self._row("bold_20", 9, None)]
+        fails, warns, proven = rc.empty_slip_gate(rows)
+        self.assertEqual(len(fails), 1)
+        self.assertIn("no exact reason recorded", fails[0])
+
+
 if __name__ == "__main__":
     unittest.main()

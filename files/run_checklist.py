@@ -1603,6 +1603,69 @@ def paired_feed_status(sdata, run):
     return ("PASS", "live paired pending rows recorded per promoted "
                     "category: %s; %s" % (counts, harm_truth))
 
+
+# Empty reasons that prove a guardrail emptied the slip. Qualified
+# is the pool before the guardrails, so these empties are designed
+# outcomes: the slip ships empty and is never padded. Any other
+# empty with qualified legs is unproven and fails, including a
+# wiring fault and a reason that contradicts the qualified count.
+PROVEN_EMPTY_MARKERS = (
+    "band unreachable",
+    "book test failed",
+    "overlap cap",
+    "slip contract excluded every leg",
+    "slip blocking fence removed every leg",
+    "combined-odds cap excluded every leg",
+    "combined odds cap excluded every leg",
+    "rollover guard:",
+    "identical leg set to",
+    "not booked separately",
+)
+
+
+def empty_slip_gate(slip_rows):
+    """(fail_problems, warn_problems, proven_notes) for empty slips."""
+    rows = [r for r in (slip_rows or []) if isinstance(r, dict)]
+    empty_rows = [r for r in rows if not (r.get("legs") or [])]
+    fail_problems, warn_problems, proven_notes = [], [], []
+    for row in empty_rows:
+        name = row.get("category") or row.get("name")
+        qualified = row.get("qualified")
+        if qualified is None:
+            qualified = (row.get("pool_counts") or {}).get("qualified")
+        reason = row.get("empty_reason") or row.get("note")
+        reason_text = str(reason or "")
+        proven = bool(reason_text) and any(
+            marker in reason_text.lower()
+            for marker in PROVEN_EMPTY_MARKERS)
+        # The overlap marker alone is not proof. It must say the
+        # cap removed every leg, as the builder stamps it.
+        if "overlap cap" in reason_text.lower() and \
+                "removed every leg" not in reason_text.lower():
+            proven = False
+        if isinstance(qualified, (int, float)) and qualified > 0:
+            if proven:
+                proven_notes.append(
+                    "empty slip %s proven empty: qualified %s, %s"
+                    % (name, qualified, reason_text))
+            else:
+                fail_problems.append(
+                    "empty slip %s has qualified %s but 0 legs: %s"
+                    % (name, qualified,
+                       reason_text or "no exact reason recorded"))
+        elif not reason_text:
+            warn_problems.append(
+                "empty slip %s has no exact reason" % name)
+    if rows and len(empty_rows) * 2 > len(rows):
+        warn_problems.append(
+            "empty slips %d of %d categories (%.0f%%): %s"
+            % (len(empty_rows), len(rows),
+               100.0 * len(empty_rows) / len(rows),
+               ", ".join(str(r.get("category") or r.get("name"))
+                         for r in empty_rows)))
+    return fail_problems, warn_problems, proven_notes
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -2739,6 +2802,17 @@ def main():
                 warn_problems.append(
                     "empty slip %s has no exact reason"
                     % (_r.get("category") or _r.get("name")))
+        # Empty-slip gate: qualified is the pool before the
+        # guardrails. A proven guardrail empty ships empty and is
+        # never padded. An unproven empty with qualified legs
+        # fails. A high empty rate warns with every empty
+        # category named.
+        _slip_rows = (sdata.get("slips")
+                      if isinstance(sdata, dict) else None) or []
+        _empty_fails, _empty_warns, _proven_empty = \
+            empty_slip_gate(_slip_rows)
+        fail_problems.extend(_empty_fails)
+        warn_problems.extend(_empty_warns)
         # Ranking: each category's effective rank_key from
         # slips_config.json (source of truth), verified with the exact
         # tuple/tie handling slip_builder ranks by (leg_rank_key).
@@ -2807,22 +2881,26 @@ def main():
         elif _empty_status == "WARN":
             warn_problems.append("empty slips: " + _empty_evidence)
         st19, ev19 = val_status("R19")
+        _proven_note = ("; " + "; ".join(_proven_empty)
+                        if _proven_empty else "")
         if fail_problems:
             ev = "; ".join(fail_problems)
             if st19 != "PASS":
                 ev += f"; R19: {ev19}"
-            set_("slip-build", "FAIL", ev)
+            set_("slip-build", "FAIL", ev + _proven_note)
         elif st19 != "PASS":
-            set_("slip-build", st19, ev19)
+            set_("slip-build", st19, ev19 + _proven_note)
         elif warn_problems:
-            set_("slip-build", "WARN", "; ".join(warn_problems))
+            set_("slip-build", "WARN",
+                 "; ".join(warn_problems) + _proven_note)
         else:
             rank_note = "ranked by " + ", ".join(
                 f"{n}={k}" for n, k in rank_keys.items())
             set_("slip-build", "PASS",
                  f"{len(slip_legs)} slip(s), max {max(len(l) for l in slip_legs.values())} legs, "
                  f"one leg per match, {rank_note}; {_empty_note}; "
-                 f"categories match the approved list")
+                 f"categories match the approved list"
+                 + _proven_note)
     else:
         set_("slip-build", "N/A", "no slips file in this run folder")
     _pf_status, _pf_evidence = paired_feed_status(sdata, run)
@@ -3530,10 +3608,14 @@ def main():
                 # second build OOM-killed). No manifest / mismatch is
                 # a real FAIL naming determinism unproven; the old
                 # "8/9, proven elsewhere" claim is retired.
+                _fx_detail = next(
+                    (ln.strip() for ln in fx_lines
+                     if "manifest problems:" in ln), "")
                 set_("rep-fixtures", "FAIL",
                      f"{fx_name}: checks 1-8 PASS but check 9 "
-                     "(determinism proof manifest) FAILED — fixtures "
-                     "file WITHHELD until rebuilt with manifest")
+                     "(determinism proof manifest) FAILED, fixtures "
+                     "file WITHHELD until rebuilt with manifest"
+                     + (f"; {_fx_detail}" if _fx_detail else ""))
             else:
                 set_("rep-fixtures", "PASS",
                      f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "

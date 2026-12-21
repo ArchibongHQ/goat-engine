@@ -307,11 +307,15 @@ class TestLong100(unittest.TestCase):
 class TestNonSeniorAndEmptyReasons(unittest.TestCase):
     def test_nonsenior_fills_and_senior_slips_exclude_it(self):
         vs = family_board(12)
-        vs.append(mk(30, edge=40.0, league="Liga MX, Women",
+        # Test-change-reason: the synthetic edge values are
+        # lowered so the claimed edge stays consistent with the
+        # implied probability under the release gate quarantine
+        # check. The routing assertion is unchanged.
+        vs.append(mk(30, edge=10.0, league="Liga MX, Women",
                      level="Women's", action="KEEP_LABELLED",
                      trigger="GOAL_STORY",
                      families=family_board(1)[0]["evaluated_families"]))
-        vs.append(mk(31, edge=39.0, league="Premier League U21",
+        vs.append(mk(31, edge=9.0, league="Premier League U21",
                      level="U21", action="KEEP_LABELLED",
                      trigger="GOAL_STORY"))
         out = build(vs)
@@ -336,6 +340,10 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
             self.assertIn("pool_counts", info, name)
             if not info["legs"]:
                 self.assertTrue(info["empty_reason"], name)
+            # Pool counts describe the final slip, after every
+            # guardrail, not the pool before them.
+            self.assertEqual(info["pool_counts"]["legs"],
+                             len(info["legs"]), name)
         self.assertIn("0/12 fixtures with xG values",
                       out["xg_10"]["empty_reason"])
         self.assertIn("early", out["overnight"]["empty_reason"].lower())
