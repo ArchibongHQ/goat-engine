@@ -14,17 +14,23 @@ when the verdict carries a no_bet label or the pick is not slip
 eligible. Slip eligibility is recorded in the core block. It never
 turns the analysis pick into No bet.
 
-Oracle card: the Oracle stats-v1 method, reimplemented over the
-bucket only. Venue split scoring rates become expected goals for
-each team, one Dixon-Coles type score grid prices the offered
-markets, story scores arbitrate, the line is picked by distance
-from the central estimate, and the final chance is 20 percent model
-plus 80 percent fair price. It never reads the GOAT verdict, so it
-stays a second read of the same data, not a copy of the first.
+Oracle card: Oracle exactly as imported, run through the adapter
+in oracle_adapter.py. Peter corrected on 20 Dec 2026 that Oracle
+must work the way it was imported, with no modifications and
+nothing changed. The adapter feeds Oracle its native inputs from
+the frozen bucket and reads Oracle's own chosen leg back. It does
+not score, select, price, rank, pivot, or swap anything, and it
+never reads the GOAT verdict. If Oracle returns no pick, the card
+is a no bet card carrying Oracle's own reason, and the Arbiter
+chooses the GOAT pick and records why. Missing Oracle features are
+named honestly as missing data rather than invented.
 
-Both engines obey the standing fence: never Under, never GG-No.
-When the best read is a banned direction, the producer pivots to an
-offered allowed leg for the dominant team and records the pivot.
+The Arbiter fact-checks and verifies both cards and chooses
+whichever pick aligns best with the data, at whatever odds GOAT or
+Oracle chose. The Arbiter does not meddle. The standing fence
+never Under and never GG-No still binds what may be booked: if
+Oracle as imported chooses a banned direction, that choice is
+recorded verbatim on a no bet card and cannot be booked.
 
 Fresh audit stamp: SUPPORTED only when the exact leg, the exact
 odds and the cited evidence are re-derived from the bucket at stamp
@@ -44,10 +50,11 @@ import re
 from datetime import datetime, timezone
 
 import arbiter_card
+import oracle_adapter
 
 SCHEMA = "arbiter-producers-v1"
 GOAT_VERSION = "goat-verdict-producer-v1"
-ORACLE_VERSION = "oracle-stats-v1-grid-producer-v1"
+ORACLE_VERSION = oracle_adapter.ORACLE_VERSION
 AUDIT_MAX_AGE_S = 4 * 3600
 SECRET_KEY = re.compile(r"(?i)(secret|token|password|api[_-]?key|cookie|credential|auth)")
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
@@ -257,7 +264,8 @@ def _normalise_markets(event):
             continue
         key = (name, specifier)
         if key not in merged:
-            merged[key] = {"market_name": name, "specifier": specifier,
+            merged[key] = {"id": str(market.get("id") or ""),
+                           "market_name": name, "specifier": specifier,
                            "desc": str(market.get("desc") or "")[:160],
                            "status": market.get("status"),
                            "outcomes": [], "invalid_outcomes": [],
@@ -355,12 +363,39 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
              ("markets", markets), ("stats", stats),
              ("verdict", verdict)],
             supplied)
+        oracle_native = event.get("oracle_event")
+        if not isinstance(oracle_native, dict):
+            odds_block = event.get("odds")
+            if isinstance(odds_block, dict) and odds_block.get(
+                    "allMarkets"):
+                oracle_native = {
+                    "eventId": event_id, "home": home, "away": away,
+                    "league": str(event.get("league")
+                                  or event.get("competition") or ""),
+                    "kickoff_utc": event.get("kickoff_utc") or kickoff,
+                    "odds": {"allMarkets": odds_block["allMarkets"]},
+                    "stats": event.get("oracle_stats")
+                    or event.get("stats") or {},
+                    "statscoverage": event.get("statscoverage") or {},
+                }
+                if isinstance(event.get("xg"), dict):
+                    oracle_native["xg"] = event["xg"]
+            else:
+                oracle_native = None
         fixtures.append({
             "event_id": event_id, "home": home, "away": away,
             "kickoff": kickoff,
             "league": str(event.get("league")
                           or event.get("competition") or "")[:160],
             "raw_markets": markets, "invalid_markets": invalid,
+            "oracle_native_event": _strip_secrets(oracle_native)
+            if oracle_native else None,
+            "oracle_stats": _strip_secrets(event.get("oracle_stats"))
+            if isinstance(event.get("oracle_stats"), dict) else None,
+            "oracle_fd_row": _strip_secrets(event.get("oracle_fd_row"))
+            if isinstance(event.get("oracle_fd_row"), dict) else None,
+            "oracle_xg": _strip_secrets(event.get("xg"))
+            if isinstance(event.get("xg"), dict) else None,
             "stats": stats, "statscoverage": statscoverage,
             "verdict": verdict,
             "evidence": evidence,
@@ -560,8 +595,8 @@ def _manifest(fixture, selected_leg, priced_keys, engine_label):
         key = (market["market_name"], market["specifier"])
         legs = [_leg(key[0], key[1], o["outcome"])
                 for o in market["outcomes"]]
-        if key == (selected_leg["market_name"],
-                   selected_leg["specifier"]):
+        if selected_leg and key == (selected_leg["market_name"],
+                                    selected_leg["specifier"]):
             disposition = "priced_selectable"
             reason = "%s selected this exact market from the bucket" \
                 % engine_label
@@ -993,452 +1028,232 @@ def produce_goat_card(packet, event_id, now_ts):
 
 
 # ------------------------------------------------------------------
-# Oracle producer: stats-v1 grid over the bucket only
+# Oracle producer: Oracle exactly as imported, through the adapter
 # ------------------------------------------------------------------
 
-def _stat(stats, *paths):
-    for path in paths:
-        node = stats
-        ok = True
-        for part in path.split("."):
-            if isinstance(node, dict) and part in node:
-                node = node[part]
-            else:
-                ok = False
-                break
-        if ok and _is_number(node):
-            return float(node)
-    return None
-
-
-def _lambdas_from_stats(stats):
-    """Venue split rates to expected goals, shrunk to league mean."""
-    league_home = _stat(stats, "league_home_goals", "league.home_goals",
-                        "league_avg_home") or 1.45
-    league_away = _stat(stats, "league_away_goals", "league.away_goals",
-                        "league_avg_away") or 1.15
-    mu_home = _stat(stats, "mu_home", "lambda_home", "expected_goals_home",
-                    "central.mu_home", "home.expected_goals")
-    mu_away = _stat(stats, "mu_away", "lambda_away", "expected_goals_away",
-                    "central.mu_away", "away.expected_goals")
-    if mu_home and mu_away:
-        return (max(0.05, mu_home), max(0.05, mu_away),
-                "bucket_expected_goals")
-    home_for = _stat(stats, "home.goals_for_home", "home.home_goals_for",
-                     "home.xg_for_home", "home.goals_for", "home.xg_for",
-                     "home_goals_for", "home_xg_for")
-    away_against = _stat(stats, "away.goals_against_away",
-                         "away.away_goals_against", "away.xg_against_away",
-                         "away.goals_against", "away.xg_against",
-                         "away_goals_against", "away_xg_against")
-    away_for = _stat(stats, "away.goals_for_away", "away.away_goals_for",
-                     "away.xg_for_away", "away.goals_for", "away.xg_for",
-                     "away_goals_for", "away_xg_for")
-    home_against = _stat(stats, "home.goals_against_home",
-                         "home.home_goals_against", "home.xg_against_home",
-                         "home.goals_against", "home.xg_against",
-                         "home_goals_against", "home_xg_against")
-    if None in (home_for, away_against, away_for, home_against):
-        return None
-    # Attack against defence, then shrink a quarter to league mean.
-    raw_home = 0.5 * (home_for + away_against)
-    raw_away = 0.5 * (away_for + home_against)
-    mu_home = 0.75 * raw_home + 0.25 * league_home
-    mu_away = 0.75 * raw_away + 0.25 * league_away
-    return (max(0.05, mu_home), max(0.05, mu_away),
-            "venue_split_rates_shrunk_to_league")
-
-
-def _poisson(mu, k):
-    return math.exp(-mu) * mu ** k / math.factorial(k)
-
-
-def _grid(mu_home, mu_away, size=11, rho=-0.08):
-    """Dixon-Coles type grid, stats-v1 shape."""
-    grid = []
-    total = 0.0
-    for home in range(size):
-        row = []
-        for away in range(size):
-            p = _poisson(mu_home, home) * _poisson(mu_away, away)
-            if home == 0 and away == 0:
-                p *= max(0.0, 1.0 - mu_home * mu_away * rho)
-            elif home == 0 and away == 1:
-                p *= max(0.0, 1.0 + mu_home * rho)
-            elif home == 1 and away == 0:
-                p *= max(0.0, 1.0 + mu_away * rho)
-            elif home == 1 and away == 1:
-                p *= max(0.0, 1.0 - rho)
-            row.append(p)
-            total += p
-        grid.append(row)
-    return [[p / total for p in row] for row in grid]
-
-
-def _grid_p(grid, predicate):
-    return sum(p for h, row in enumerate(grid)
-               for a, p in enumerate(row) if predicate(h, a))
-
-
-def _lambdas_from_markets(fixture):
-    """Fallback when bucket stats carry no scoring rates.
-
-    Fit expected goals to the de-vigged 1X2 and totals prices in the
-    bucket by a small deterministic grid search. Named as a market
-    implied fallback on the card, never dressed as stats.
-    """
-    targets = {}
-    for leg, odds in _all_legs(fixture):
-        market = leg["market_name"].lower()
-        outcome = leg["outcome"].lower()
-        fair = _fair_probability(fixture, leg)
-        if fair is None:
-            continue
-        if market.strip() in ("1x2", "match winner") and outcome in (
-                "home", "draw", "away"):
-            targets[outcome] = fair
-        if "over/under" in market and outcome == "over":
-            numbers = _line_numbers(leg["specifier"])
-            if numbers and abs(numbers[-1] - 2.5) < 1e-9:
-                targets["over_2_5"] = fair
-    if not targets:
-        return (1.45, 1.15, "league_prior_no_stats_no_market_fit")
-    best = None
-    step = 0.1
-    mu_home = 0.3
-    while mu_home <= 3.51:
-        mu_away = 0.3
-        while mu_away <= 3.51:
-            grid = _grid(mu_home, mu_away, size=9)
-            model = {
-                "home": _grid_p(grid, lambda h, a: h > a),
-                "draw": _grid_p(grid, lambda h, a: h == a),
-                "away": _grid_p(grid, lambda h, a: h < a),
-                "over_2_5": _grid_p(grid, lambda h, a: h + a > 2.5),
-            }
-            error = sum((model[k] - v) ** 2 for k, v in targets.items())
-            if best is None or error < best[0]:
-                best = (error, mu_home, mu_away)
-            mu_away += step
-        mu_home += step
-    return (round(best[1], 3), round(best[2], 3),
-            "market_implied_fallback_named")
-
-
-def _line_from(leg):
-    numbers = _line_numbers(leg["specifier"]) or \
-        _line_numbers(leg["outcome"])
-    return numbers[-1] if numbers else None
-
-
-def _price_leg(grid, fixture, leg, mu_home, mu_away):
-    """Model chance for one offered leg, or None when unmodeled.
-
-    Push aware where the line can push: the returned chance is the
-    outright win chance, matching the card contract.
-    """
-    market = leg["market_name"].lower()
-    outcome = leg["outcome"].lower().strip()
-    line = _line_from(leg)
-    if market.strip() in ("1x2", "match winner"):
-        pred = {"home": lambda h, a: h > a, "draw": lambda h, a: h == a,
-                "away": lambda h, a: h < a}.get(outcome)
-        return _grid_p(grid, pred) if pred else None
-    if "double chance" in market:
-        pred = {"1x": lambda h, a: h >= a,
-                "home or draw": lambda h, a: h >= a,
-                "12": lambda h, a: h != a,
-                "home or away": lambda h, a: h != a,
-                "x2": lambda h, a: h <= a,
-                "draw or away": lambda h, a: h <= a}.get(outcome)
-        return _grid_p(grid, pred) if pred else None
-    if "draw no bet" in market:
-        if outcome == "home":
-            return _grid_p(grid, lambda h, a: h > a)
-        if outcome == "away":
-            return _grid_p(grid, lambda h, a: h < a)
-        return None
-    if any(w in market for w in ("both teams to score", "btts", "gg/ng")):
-        if outcome in ("yes", "gg"):
-            return _grid_p(grid, lambda h, a: h > 0 and a > 0)
-        if outcome in ("no", "ng"):
-            return _grid_p(grid, lambda h, a: h == 0 or a == 0)
-        return None
-    if "clean sheet" in market:
-        if "home" in outcome:
-            return _grid_p(grid, lambda h, a: a == 0)
-        if "away" in outcome:
-            return _grid_p(grid, lambda h, a: h == 0)
-        if outcome == "yes":
-            return None
-        return None
-    if "handicap" in market and line is not None:
-        # Specifier hcp is the home handicap. Away outcome flips it.
-        if outcome.startswith("home"):
-            return _grid_p(grid, lambda h, a: h + line > a)
-        if outcome.startswith("away"):
-            return _grid_p(grid, lambda h, a: a - line > h)
-        if outcome == "draw":
-            return _grid_p(grid, lambda h, a: h + line == a)
-        return None
-    if "corner" in market:
-        stats = fixture.get("stats") or {}
-        home_c = _stat(stats, "home.corners_for", "home_corners_for")
-        away_c = _stat(stats, "away.corners_for", "away_corners_for")
-        if home_c is None or away_c is None or line is None:
-            return None
-        mu = max(0.1, home_c + away_c)
-        if outcome.startswith("over"):
-            return 1.0 - sum(_poisson(mu, k)
-                             for k in range(int(math.floor(line)) + 1))
-        if outcome.startswith("under"):
-            return sum(_poisson(mu, k)
-                       for k in range(int(math.floor(line)) + 1))
-        return None
-    if "half" in market and "over" in outcome and line is not None:
-        # First half carries about 45 percent of expected goals.
-        share = 0.45 if ("1st" in market or "first" in market) else 0.55
-        mu = (mu_home + mu_away) * share
-        return 1.0 - sum(_poisson(mu, k)
-                         for k in range(int(math.floor(line)) + 1))
-    if ("over/under" in market or "total goals" in market) \
-            and line is not None:
-        team = None
-        if "home" in market:
-            team = 0
-        elif "away" in market:
-            team = 1
-        if outcome.startswith("over"):
-            if team == 0:
-                return _grid_p(grid, lambda h, a: h > line)
-            if team == 1:
-                return _grid_p(grid, lambda h, a: a > line)
-            return _grid_p(grid, lambda h, a: h + a > line)
-        if outcome.startswith("under"):
-            if team == 0:
-                return _grid_p(grid, lambda h, a: h < line)
-            if team == 1:
-                return _grid_p(grid, lambda h, a: a < line)
-            return _grid_p(grid, lambda h, a: h + a < line)
-        return None
-    if "goal bounds" in market or "number of goals" in market:
-        label = outcome.split()[0] if outcome.split() else ""
-        try:
-            if "-" in label:
-                lo_s, hi_s = label.split("-", 1)
-                lo, hi = int(lo_s), int(hi_s)
-                return _grid_p(grid, lambda h, a: lo <= h + a <= hi)
-            count = int(label.rstrip("+"))
-        except ValueError:
-            return None
-        if label.endswith("+"):
-            return _grid_p(grid, lambda h, a: h + a >= count)
-        return _grid_p(grid, lambda h, a: h + a == count)
-    if "odd/even" in market or "odd or even" in market:
-        if outcome == "odd":
-            return _grid_p(grid, lambda h, a: (h + a) % 2 == 1)
-        if outcome == "even":
-            return _grid_p(grid, lambda h, a: (h + a) % 2 == 0)
-    return None
-
-
-def _story_scores(grid, mu_home, mu_away):
-    scores = {
-        "home_dominant": _grid_p(grid, lambda h, a: h > a),
-        "away_dominant": _grid_p(grid, lambda h, a: a > h),
-        "goals_high": _grid_p(grid, lambda h, a: h + a > 2.5),
-        "goals_low": _grid_p(grid, lambda h, a: h + a < 2.5),
-        "both_score": _grid_p(grid, lambda h, a: h > 0 and a > 0),
-        "home_clean_sheet": _grid_p(grid, lambda h, a: a == 0),
-        "away_clean_sheet": _grid_p(grid, lambda h, a: h == 0),
-        "drawish": _grid_p(grid, lambda h, a: h == a),
-        "home_scores": _grid_p(grid, lambda h, a: h > 0),
-        "away_scores": _grid_p(grid, lambda h, a: a > 0),
-        "home_scores_twice": _grid_p(grid, lambda h, a: h >= 2),
-        "away_scores_twice": _grid_p(grid, lambda h, a: a >= 2),
+def _oracle_no_bet_card(packet, fixture, reason_code, rationale,
+                        coverage, manifest, core):
+    """A no bet Oracle card. Oracle returned no pick, or its pick
+    cannot be booked under the standing fence, or imported Oracle
+    could not run. The reason is named in plain words and Oracle's
+    own words travel in the core block unchanged."""
+    core = dict(core)
+    core.update({
+        "engine_version": ORACLE_VERSION,
+        "must_pick_one": True,
+        "reject_both_allowed": False,
+        "invalid_markets": fixture.get("invalid_markets") or [],
+    })
+    card = {
+        "schema": arbiter_card.SCHEMA,
+        "engine": "oracle",
+        "event_id": str(fixture["event_id"]),
+        "bucket_hash": packet["bucket_hash"],
+        "decision": "no_bet",
+        "leg": None,
+        "odds": None,
+        "probability": None,
+        "rationale": rationale.strip()[:1500],
+        "coverage": coverage,
+        "gates": {
+            "exact_leg_in_bucket": False,
+            "allowed_direction": False,
+            "fresh_audit_rederived": False,
+            "manifest_complete": True,
+            "probability_present": False,
+        },
+        "market_manifest": manifest,
+        "no_bet_reason": reason_code,
+        "pivot_from": None,
+        "core": core,
     }
-    return {k: round(v, 6) for k, v in scores.items()}
+    arbiter_card.validate_card(card, packet, "oracle")
+    return card
 
 
-def _story_alignment(leg, scores, dominant):
-    market = leg["market_name"].lower()
-    outcome = leg["outcome"].lower()
-    if outcome.startswith("over"):
-        return scores["goals_high"]
-    if outcome.startswith("under"):
-        return scores["goals_low"]
-    if outcome in ("yes", "gg"):
-        return scores["both_score"]
-    if outcome in ("no", "ng"):
-        return 1.0 - scores["both_score"]
-    if outcome.startswith("home") or outcome in ("1x", "home or draw"):
-        return scores["home_dominant"]
-    if outcome.startswith("away") or outcome in ("x2", "draw or away"):
-        return scores["away_dominant"]
-    if outcome == "draw":
-        return scores["drawish"]
-    if "clean sheet" in market:
-        return scores["home_clean_sheet"] if "home" in outcome \
-            else scores["away_clean_sheet"]
-    return scores["%s_dominant" % dominant]
+def _resolve_oracle_leg(fixture, chosen):
+    """Map Oracle's chosen leg to the exact bucket leg, or return
+    None. The market name and specifier must match exactly. The
+    outcome must match an offered outcome exactly, or be the exact
+    ending of Oracle's selection text for that market. Nothing is
+    swapped to a different market or line."""
+    book_as = chosen.get("book_as") or {}
+    market_name = str(book_as.get("market_name") or "")
+    specifier = str(book_as.get("specifier") or "")
+    selection = str(book_as.get("selection_desc")
+                    or chosen.get("selection") or "")
+    for market in fixture["raw_markets"]:
+        if (market["market_name"], market["specifier"]) != (
+                market_name, specifier):
+            continue
+        outcomes = [row["outcome"] for row in market["outcomes"]]
+        if selection in outcomes:
+            return _leg(market_name, specifier, selection)
+        endings = [outcome for outcome in outcomes
+                   if selection.endswith(" " + outcome)
+                   or selection == outcome]
+        if len(endings) == 1:
+            return _leg(market_name, specifier, endings[0])
+        return None
+    return None
 
 
 def produce_oracle_card(packet, event_id, now_ts):
-    """Oracle pick card from bucket stats and raw markets only."""
+    """Oracle card from Oracle exactly as imported.
+
+    The adapter runs the imported Oracle engine on this fixture
+    from the frozen bucket and reads its own chosen leg back. This
+    producer only puts that leg, or Oracle's own no pick reason,
+    into the shared card format. It never reads the GOAT verdict.
+    """
     fixture = _fixture(packet, event_id)
-    stats = fixture.get("stats") or {}
-    found = _lambdas_from_stats(stats)
-    if found is None:
-        mu_home, mu_away, lambda_source = _lambdas_from_markets(fixture)
-    else:
-        mu_home, mu_away, lambda_source = found
-    grid = _grid(mu_home, mu_away)
-    scores = _story_scores(grid, mu_home, mu_away)
-    story = max(scores, key=lambda k: scores[k])
-    dominant = "home" if mu_home >= mu_away else "away"
-    mu_total = mu_home + mu_away
-    candidates = []
+    cache_key = (packet["bucket_hash"], str(event_id), now_ts)
+    result = _ORACLE_RESULT_CACHE.pop(cache_key, None)
+    if result is None:
+        result = oracle_adapter.run_oracle(fixture, now_ts)
     priced_keys = set()
-    for leg, odds in _all_legs(fixture):
-        model_p = _price_leg(grid, fixture, leg, mu_home, mu_away)
-        if model_p is None:
-            continue
-        priced_keys.add((leg["market_name"], leg["specifier"]))
-        fair = _fair_probability(fixture, leg)
-        if fair is None:
-            continue
-        final_p = _clip(0.20 * model_p + 0.80 * fair)
-        edge = final_p - fair
-        alignment = _story_alignment(leg, scores, dominant)
-        line = _line_from(leg)
-        distance = 0.0
-        if line is not None and outcome_is_total(leg):
-            distance = abs(mu_total - line)
-        elif line is not None and "handicap" in leg["market_name"].lower():
-            distance = abs((mu_home - mu_away) + line)
-        score = (0.55 * final_p + 0.25 * alignment
-                 + 0.20 * max(0.0, min(1.0, edge / 0.10))
-                 - 0.03 * min(distance, 3.0))
-        candidates.append({
-            "leg": leg, "odds": odds, "model_p": model_p, "fair": fair,
-            "final_p": final_p, "edge": edge, "alignment": alignment,
-            "distance": distance, "score": score,
-            "banned": is_banned(leg),
-        })
-    allowed = [c for c in candidates if not c["banned"]]
-    if not allowed:
-        # No priced allowed leg. Pivot to the best offered allowed
-        # leg at fair price rather than emit No bet or invent a leg.
-        leg = _pivot_leg(fixture, dominant)
-        fair = _fair_probability(fixture, leg) or 0.5
-        chosen = {"leg": leg, "odds": _raw_odds(fixture, leg),
-                  "model_p": fair, "fair": fair, "final_p": _clip(fair),
-                  "edge": 0.0, "alignment": scores[story],
-                  "distance": 0.0, "score": 0.0, "banned": False}
-        pivot_from = None
-        banned = [c for c in candidates if c["banned"]]
-        if banned:
-            pivot_from = max(banned, key=lambda c: c["score"])["leg"]
-    else:
-        allowed.sort(key=lambda c: (-c["score"], c["leg"]["market_name"],
-                                    c["leg"]["specifier"],
-                                    c["leg"]["outcome"]))
-        chosen = allowed[0]
-        pivot_from = None
-        banned = [c for c in candidates if c["banned"]]
-        if banned:
-            best_banned = max(banned, key=lambda c: c["score"])
-            if best_banned["score"] > chosen["score"] + 0.02:
-                pivot_from = best_banned["leg"]
-                pivot = _pivot_leg(fixture, dominant)
-                match = [c for c in allowed if c["leg"] == pivot]
-                if match:
-                    chosen = match[0]
-                else:
-                    fair = _fair_probability(fixture, pivot) or 0.5
-                    chosen = {"leg": pivot,
-                              "odds": _raw_odds(fixture, pivot),
-                              "model_p": fair, "fair": fair,
-                              "final_p": _clip(fair), "edge": 0.0,
-                              "alignment": scores[story], "distance": 0.0,
-                              "score": 0.0, "banned": False}
-    leg = chosen["leg"]
-    priced_fraction = (len(priced_keys)
-                       / max(1, len(fixture["raw_markets"])))
-    stats_present = 1.0 if lambda_source != \
-        "market_implied_fallback_named" and \
-        lambda_source != "league_prior_no_stats_no_market_fit" else 0.0
-    coverage = {
-        "stats_rates": stats_present,
-        "markets_priced": round(priced_fraction, 4),
-        "markets_offered": 1.0,
-        "grid": 1.0,
-    }
-    coverage_frac = sum(coverage.values()) / len(coverage)
-    rationale = (
-        "Oracle stats-v1 read for %s v %s: expected goals %.2f home "
-        "and %.2f away from %s. Top story is %s. The grid prices %s "
-        "%s %s, line distance from the central estimate %.2f, and the "
-        "final chance blends 20 percent model with 80 percent fair "
-        "price." % (fixture["home"], fixture["away"], mu_home, mu_away,
-                    lambda_source.replace("_", " "), story.replace("_", " "),
-                    leg["market_name"], leg["specifier"], leg["outcome"],
-                    chosen["distance"]))
-    if pivot_from is not None:
-        rationale += (" The strongest grid read was a banned direction, "
-                      "so it pivoted to this offered allowed leg for "
-                      "the dominant team and the pivot is recorded.")
-    if stats_present == 0.0:
-        rationale += (" Bucket stats carried no scoring rates, so the "
-                      "expected goals came from the bucket prices and "
-                      "that fallback is named, not hidden.")
-    manifest = _manifest(fixture, leg, priced_keys, "Oracle")
+    for row in result.get("priced_market_keys") or []:
+        if isinstance(row, (list, tuple)) and len(row) == 2:
+            priced_keys.add((str(row[0]), str(row[1] or "")))
+    coverage_raw = result.get("coverage") or {}
+    coverage = {}
+    if isinstance(coverage_raw, dict):
+        for key, value in coverage_raw.items():
+            if _is_number(value):
+                coverage[str(key)] = max(0.0, min(1.0, float(value)))
+    if not coverage:
+        coverage = {
+            "markets": 1.0,
+            "oracle_stats": 1.0 if fixture.get("oracle_native_event")
+            or fixture.get("oracle_stats") else 0.0,
+        }
     event_key = str(fixture["event_id"])
-    evidence_ids = ["ev:%s:stats" % event_key,
-                    "ev:%s:markets" % event_key]
-    uncertainty = 0.03 + 0.05 * (1.0 - coverage_frac)
-    lower_bound_ev = chosen["final_p"] * chosen["odds"] - 1.0 - uncertainty
+    evidence_ids = ["ev:%s:markets" % event_key,
+                    "ev:%s:stats" % event_key]
     core = {
         "odds_age_s": _odds_age_s(packet, now_ts),
-        "raw_probability": _clip(chosen["model_p"]),
-        "story_code": story,
-        "story_alignment": round(chosen["alignment"], 6),
-        "coherence": round(scores[story], 6),
-        "honesty_prior": (fixture.get("oracle_evidence") or {}).get(
+        "evidence_ids": evidence_ids,
+        "oracle_imported_revision": "40ddf8a",
+        "oracle_status": result.get("status"),
+        "oracle_stats_src": result.get("stats_src"),
+        "oracle_fixture_class": result.get("fixture_class"),
+        "oracle_story_scores": result.get("story_scores") or {},
+        "oracle_story_unscored": result.get("story_unscored") or {},
+        "oracle_missing_features": result.get("missing_features")
+        or [],
+        "oracle_warnings": result.get("warnings") or [],
+        "raw_probability": None,
+        "story_code": None,
+        "story_alignment": None,
+        "coherence": None,
+        "honesty_prior": result.get("honesty_prior")
+        if _is_number(result.get("honesty_prior"))
+        else (fixture.get("oracle_evidence") or {}).get(
             "honesty_prior")
         if _is_number((fixture.get("oracle_evidence") or {}).get(
             "honesty_prior")) else None,
         "pick_stable": True,
-        "evidence_ids": evidence_ids,
-        "lower_bound_ev": round(lower_bound_ev, 6),
-        "slip_score": round(100.0 * (0.6 * chosen["final_p"]
-                                     + 0.4 * chosen["alignment"]), 2),
+        "slip_score": None,
         "tags": [],
-        "lambda_home": round(mu_home, 4),
-        "lambda_away": round(mu_away, 4),
-        "lambda_source": lambda_source,
-        "story_scores": scores,
-        "line_distance_from_central": round(chosen["distance"], 4),
-        "blend": {"model_weight": 0.20, "fair_weight": 0.80,
-                  "model_p": round(chosen["model_p"], 6),
-                  "fair_p": round(chosen["fair"], 6)},
-        "ev_pct": round((chosen["final_p"] * chosen["odds"] - 1.0)
-                        * 100.0, 4),
     }
-    return _finish_card(packet, fixture, "oracle", ORACLE_VERSION, leg,
-                        chosen["final_p"], rationale, coverage, manifest,
-                        core, now_ts, pivot_from=pivot_from)
+    chosen = result.get("chosen")
+    if not chosen:
+        reason = str(result.get("reason")
+                     or result.get("no_bet_reason")
+                     or "Oracle returned no pick for this fixture.")
+        rationale = (
+            "Oracle exactly as imported returned no pick for %s v %s. "
+            "Its own reason was: %s The Arbiter therefore chooses "
+            "the GOAT pick for this fixture and records why."
+            % (fixture["home"], fixture["away"], reason))
+        manifest = _manifest(fixture, None, priced_keys, "Oracle")
+        core["oracle_no_bet_reason"] = result.get("no_bet_reason")
+        return _oracle_no_bet_card(
+            packet, fixture,
+            str(result.get("no_bet_reason") or "oracle_no_pick"),
+            rationale, coverage, manifest, core)
+    leg = _resolve_oracle_leg(fixture, chosen)
+    core["oracle_chosen_verbatim"] = chosen
+    if leg is None:
+        rationale = (
+            "Oracle exactly as imported chose a leg for %s v %s that "
+            "is not an exact offered leg in the frozen bucket, so it "
+            "cannot be booked and nothing was swapped in its place. "
+            "Oracle's chosen leg is recorded verbatim on this card. "
+            "The Arbiter therefore chooses the GOAT pick for this "
+            "fixture and records why."
+            % (fixture["home"], fixture["away"]))
+        manifest = _manifest(fixture, None, priced_keys, "Oracle")
+        return _oracle_no_bet_card(
+            packet, fixture, "oracle_leg_not_exact_in_bucket",
+            rationale, coverage, manifest, core)
+    if is_banned(leg):
+        rationale = (
+            "Oracle exactly as imported chose %s %s %s for %s v %s. "
+            "That is a banned direction under the standing fence, "
+            "never Under and never GG-No, so it cannot be booked. "
+            "Oracle itself was not changed and its choice is "
+            "recorded verbatim on this card. The Arbiter therefore "
+            "chooses the GOAT pick for this fixture and records why."
+            % (leg["market_name"], leg["specifier"], leg["outcome"],
+               fixture["home"], fixture["away"]))
+        manifest = _manifest(fixture, None, priced_keys, "Oracle")
+        return _oracle_no_bet_card(
+            packet, fixture, "oracle_pick_banned_direction",
+            rationale, coverage, manifest, core)
+    probability = _probability(chosen.get("p_stats"))
+    probability_source = "oracle_p_stats"
+    if probability is None:
+        probability = _fair_probability(fixture, leg)
+        probability_source = "bucket_fair_fallback_named"
+    if probability is None:
+        raise ProducerError(
+            "Oracle pick has no probability and no fair price in "
+            "the bucket for event %s" % event_id)
+    story = chosen.get("story") or chosen.get("story_name")
+    strength = chosen.get("story_strength")
+    if not _is_number(strength):
+        scores = result.get("story_scores") or {}
+        strength = scores.get(story) if isinstance(scores, dict) \
+            else None
+    alignment = max(0.0, min(1.0, float(strength))) \
+        if _is_number(strength) else 0.5
+    rationale_parts = []
+    if isinstance(chosen.get("rationale"), str) and chosen[
+            "rationale"].strip():
+        rationale_parts.append(chosen["rationale"].strip())
+    for line in chosen.get("evidence_lines") or []:
+        if line:
+            rationale_parts.append(str(line))
+    base = ("Oracle exactly as imported chose %s %s %s at odds %s "
+            "for %s v %s. The adapter changed nothing in Oracle. "
+            "It fed Oracle the frozen bucket and read this leg back."
+            % (leg["market_name"], leg["specifier"], leg["outcome"],
+               chosen.get("odds"), fixture["home"], fixture["away"]))
+    if story:
+        base += " Oracle story: %s." % story
+    if chosen.get("chosen_by"):
+        base += " Oracle chose it by: %s." % chosen["chosen_by"]
+    rationale = " ".join([base] + rationale_parts)[:1500]
+    manifest = _manifest(fixture, leg, priced_keys, "Oracle")
+    core.update({
+        "raw_probability": _clip(probability),
+        "story_code": story or "oracle_imported",
+        "story_alignment": alignment,
+        "coherence": alignment,
+        "lower_bound_ev": chosen.get("ev")
+        if _is_number(chosen.get("ev")) else None,
+        "probability_source": probability_source,
+        "oracle_odds": chosen.get("odds"),
+        "oracle_chosen_by": chosen.get("chosen_by"),
+        "oracle_caveats": chosen.get("caveats") or [],
+    })
+    if _is_number(chosen.get("ev")):
+        core["ev_pct"] = float(chosen["ev"]) * 100.0
+    return _finish_card(packet, fixture, "oracle", ORACLE_VERSION,
+                        leg, probability, rationale, coverage,
+                        manifest, core, now_ts)
 
-
-def outcome_is_total(leg):
-    market = leg["market_name"].lower()
-    return ("over/under" in market or "total goals" in market) \
-        and "corner" not in market and "half" not in market
-
-
-# ------------------------------------------------------------------
-# Pair and board: always both picks, never reject both here
-# ------------------------------------------------------------------
 
 def produce_pair(packet, event_id, now_ts):
     """One GOAT pick and one Oracle pick from the same bucket.
@@ -1450,11 +1265,14 @@ def produce_pair(packet, event_id, now_ts):
     """
     goat = produce_goat_card(packet, event_id, now_ts)
     oracle = produce_oracle_card(packet, event_id, now_ts)
-    for card in (goat, oracle):
-        if card["decision"] != "pick" or card["leg"] is None:
-            raise ProducerError(
-                "%s producer emitted a non pick card for event %s"
-                % (card["engine"], event_id))
+    if goat["decision"] != "pick" or goat["leg"] is None:
+        raise ProducerError(
+            "goat producer emitted a non pick card for event %s"
+            % event_id)
+    # Oracle exactly as imported may return no pick. That is its
+    # own decision and it travels unchanged. The Arbiter then
+    # chooses the GOAT pick and records why. Reject both still has
+    # no room, because the GOAT analysis pick always stands.
     return {
         "schema": SCHEMA,
         "event_id": str(event_id),
@@ -1466,9 +1284,23 @@ def produce_pair(packet, event_id, now_ts):
     }
 
 
+_ORACLE_RESULT_CACHE = {}
+
+
 def produce_board(packet, now_ts):
-    """Pairs for every fixture in the frozen bucket, in bucket order."""
+    """Pairs for every fixture in the frozen bucket, in bucket order.
+
+    Imported Oracle runs once for the whole board in one process,
+    fixture by fixture through its own imported sequence. Each
+    result is then read back unchanged into its card.
+    """
     arbiter_card.verify_bucket_packet(packet)
+    results = oracle_adapter.run_oracle_many(
+        packet["fixtures"], now_ts)
+    for fixture, result in zip(packet["fixtures"], results):
+        _ORACLE_RESULT_CACHE[(packet["bucket_hash"],
+                              str(fixture["event_id"]),
+                              now_ts)] = result
     return [produce_pair(packet, fixture["event_id"], now_ts)
             for fixture in packet["fixtures"]]
 
@@ -1476,9 +1308,12 @@ def produce_board(packet, now_ts):
 def build_live_bundle(packet, now_ts, booking_ts=None, board_id=None):
     """Bundle for the live Arbiter runner, one pair per fixture.
 
-    Every fixture contributes a GOAT pick card and an Oracle pick
-    card from the same frozen bucket. Arbiter must pick one of the
-    two. There is no reject both path in this bundle.
+    Every fixture contributes a GOAT pick card and an Oracle card
+    from the same frozen bucket. Oracle exactly as imported may
+    return no pick on a fixture. The Arbiter fact-checks both
+    cards and chooses whichever pick aligns best with the data.
+    There is no reject both path in this bundle, because the GOAT
+    analysis pick always stands.
     """
     pairs = produce_board(packet, now_ts)
     return {

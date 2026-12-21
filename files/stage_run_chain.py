@@ -81,6 +81,10 @@ STAGE_FILES = (
     "arbiter_booking.py", "karpathy_audit.py", "arbiter_live.py",
     "arbiter_producer.py", "arbiter_producers.py",
     "arbiter_config.json",
+    # Oracle exactly as imported: the adapter stages with the chain
+    # and the imported Oracle tree stages beside it byte for byte,
+    # so a run folder never runs a changed or missing Oracle.
+    "oracle_adapter.py",
     # Slice 2, 20 Dec 2026: acquire.py imports this for batched,
     # cached, retry aware weather. Unstaged, weather would read
     # missing with a named module error instead of fetching.
@@ -167,6 +171,11 @@ def stage_chain(run_dir, files_dir=None):
             )
         sources[name] = src
 
+    oracle_src = os.path.join(files_dir, "oracle_imported")
+    if not os.path.isfile(os.path.join(oracle_src, "MANIFEST.json")):
+        raise FileNotFoundError(
+            "imported Oracle tree missing from files dir %s"
+            % files_dir)
     os.makedirs(run_dir, exist_ok=True)
     result = {"staged": [], "already": [], "replaced": []}
     for name in STAGE_FILES:
@@ -183,6 +192,24 @@ def stage_chain(run_dir, files_dir=None):
                 "staged copy failed verification (sha256 mismatch): %s" % dst
             )
         result["replaced" if existed else "staged"].append(name)
+    # Stage the imported Oracle tree byte for byte. Oracle works
+    # exactly as imported, so every staged file must hash identical
+    # to the imported copy or staging fails before any board runs.
+    oracle_dst = os.path.join(run_dir, "oracle_imported")
+    for dirpath, _dirnames, filenames in os.walk(oracle_src):
+        for filename in filenames:
+            src = os.path.join(dirpath, filename)
+            relative = os.path.relpath(src, oracle_src)
+            dst = os.path.join(oracle_dst, relative)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.isfile(dst) and _sha256(dst) == _sha256(src):
+                continue
+            shutil.copyfile(src, dst)
+            if _sha256(dst) != _sha256(src):
+                raise ValueError(
+                    "staged imported Oracle copy failed verification "
+                    "(sha256 mismatch): %s" % dst)
+    result["staged"].append("oracle_imported/")
     return result
 
 
@@ -201,6 +228,26 @@ def check_chain(run_dir, files_dir=None):
             problems.append("%s: missing from run folder" % name)
         elif _sha256(dst) != _sha256(src):
             problems.append("%s: stale copy in run folder" % name)
+    oracle_src = os.path.join(files_dir, "oracle_imported")
+    oracle_dst = os.path.join(os.path.abspath(run_dir),
+                              "oracle_imported")
+    if not os.path.isfile(os.path.join(oracle_src, "MANIFEST.json")):
+        problems.append("oracle_imported: missing from files dir %s"
+                        % files_dir)
+    else:
+        for dirpath, _dirnames, filenames in os.walk(oracle_src):
+            for filename in filenames:
+                src = os.path.join(dirpath, filename)
+                relative = os.path.relpath(src, oracle_src)
+                dst = os.path.join(oracle_dst, relative)
+                if not os.path.isfile(dst):
+                    problems.append(
+                        "oracle_imported/%s: missing from run folder"
+                        % relative)
+                elif _sha256(dst) != _sha256(src):
+                    problems.append(
+                        "oracle_imported/%s: stale copy in run folder"
+                        % relative)
     return (not problems, problems)
 
 
