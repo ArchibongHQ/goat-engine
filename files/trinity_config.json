@@ -1,0 +1,83 @@
+{
+ "alert_thresholds": [
+  0.5,
+  0.75,
+  0.9
+ ],
+ "budget_priority": [
+  "board",
+  "failure",
+  "subscriber_chat",
+  "report",
+  "coding"
+ ],
+ "budget_shares": {
+  "board": 0.5,
+  "coding": 0.05,
+  "failure": 0.2,
+  "report": 0.05,
+  "subscriber_chat": 0.2
+ },
+ "live_transport_enabled": false,
+ "models": {
+  "deepseek-v4.1-flash": {
+   "label": "DeepSeek V4.1 Flash",
+   "unit_multiplier": 0.25
+  },
+  "ergo-1.0": {
+   "label": "Ergo 1.0",
+   "unit_multiplier": 2.75
+  },
+  "gemini": {
+   "label": "Gemini",
+   "unit_multiplier": 0.0
+  },
+  "glm-5.3": {
+   "label": "GLM 5.3",
+   "unit_multiplier": 1.0
+  },
+  "glm-5.3-flash": {
+   "label": "GLM 5.3 Flash",
+   "unit_multiplier": 0.5
+  },
+  "kimi-k3.1-pro": {
+   "label": "Kimi K3.1 Pro",
+   "unit_multiplier": 7.0
+  }
+ },
+ "monthly_allowance_units": 1000000,
+ "note": "Trinity record and Token Pass Plus router configuration. The allowance is counted in weighted allowance units, where one unit is the common counting unit after each model multiplier is applied, so jobs on dearer models burn more units for the same token count. Nothing is bought and no key is captured. The live transport stays disabled until the owner approves purchase and key capture at wiring time.",
+ "operators": [
+  {
+   "holds_credential": false,
+   "internal_name": "Oracle the Father",
+   "key": "oracle",
+   "public_label": "Original engine",
+   "role": "The first engine. It works exactly as imported, with nothing changed, and gives a second complete judgement on the same frozen evidence."
+  },
+  {
+   "holds_credential": false,
+   "internal_name": "GOAT the Son",
+   "key": "goat",
+   "public_label": "Improved engine",
+   "role": "The improved engine. It must prove better analysis, accuracy, and hit rates on settled evidence rather than claim them."
+  },
+  {
+   "holds_credential": false,
+   "internal_name": "Arbiter the Holy Ghost",
+   "key": "arbiter",
+   "public_label": "Final checker",
+   "role": "The final checker. It fact-checks and verifies both analyses, chooses the pick that aligns best with all combined data, signs the slip manifest, and logs every issue it observes, while deterministic code populates slips and books."
+  }
+ ],
+ "paid_fallback_enabled": false,
+ "per_subscriber_quota_units": 2000,
+ "report_shed_at_fraction": 0.8,
+ "subscriber_chat_route": "gemini",
+ "subscriber_chat_route_options": [
+  "gemini",
+  "token_pass",
+  "hybrid"
+ ],
+ "version": "1.0.0"
+}
