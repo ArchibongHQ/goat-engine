@@ -134,6 +134,12 @@ articles, macros, tags, tier routes and the rota shape.
   failure counts and locks save with the durable admin records and load
   again at boot, with expired entries dropped, so restarting the admin
   does not clear a lock that still has minutes left.
+- Sign-in, failed sign-in, step-up, and sign-out each append an audit
+  entry, so the log shows who entered and who tried. The attempted
+  username is recorded, never the password. Sessions expire after
+  8 hours and an expired session is removed, not merely refused.
+  The heartbeat stream ends when its session signs out or expires,
+  so counts never keep flowing to a dead session.
 - Every mutation appends a hash-chained audit entry with actor, role,
   action, reference and reason. Entries are frozen, the log is admin only,
   filterable by actor, reference and action, and has no update or delete

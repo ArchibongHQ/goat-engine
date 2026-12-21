@@ -751,8 +751,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
   const sessionFor = (req) => {
-    const s = sessions.get(bearer(req));
-    if (!s || s.expiresAt < now().getTime()) return null;
+    const token = bearer(req);
+    const s = sessions.get(token);
+    if (!s) return null;
+    if (s.expiresAt < now().getTime()) {
+      // An expired session is removed, not merely refused, so dead
+      // tokens never accumulate in memory.
+      sessions.delete(token);
+      return null;
+    }
     return s;
   };
   const sameSecret = (given) => {
@@ -774,6 +781,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const audit = (session, action, target, reason, detail = {}) => auditLog.append({
     at: now().toISOString(), actor: session.account.id, role: session.account.role,
     action, target, reason, detail,
+  });
+  // Sign-in, failed sign-in, and sign-out are audited like step-up,
+  // so the audit log shows who entered and who tried. The attempted
+  // username is recorded, never the password.
+  const auditAuth = (action, account, username, reason) => auditLog.append({
+    at: now().toISOString(),
+    actor: account?.id ?? 'unauthenticated',
+    role: account?.role ?? 'none',
+    action,
+    target: String(username || '').trim().toLowerCase().slice(0, 64) || 'unknown',
+    reason,
+    detail: {},
   });
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
@@ -1263,15 +1282,22 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const account = ACCOUNTS[String(body.username || '').trim().toLowerCase()];
         if (!account || !sameSecret(body.password)) {
           recordLockoutFailure(loginFailures, ip);
+          auditAuth('auth.login_failed', account, body.username, 'Failed sign-in attempt');
           return fail(res, 401, 'invalid_credentials');
         }
         clearLockoutFailures(loginFailures, ip);
+        auditAuth('auth.login', account, body.username, 'Signed in');
         const token = randomBytes(24).toString('hex');
         sessions.set(token, { account, expiresAt: now().getTime() + SESSION_TTL_MS, steppedUpAt: null });
         return json(res, 200, { ok: true, token, account, mode: 'local placeholder login', note: 'Real auth provider and MFA plug in at deploy.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') {
-        sessions.delete(bearer(req));
+        const token = bearer(req);
+        const session = sessions.get(token);
+        sessions.delete(token);
+        if (session) {
+          auditAuth('auth.logout', session.account, session.account.username, 'Signed out');
+        }
         return json(res, 200, { ok: true });
       }
       if (path === '/api/auth/me' && req.method === 'GET') {
@@ -1310,9 +1336,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/heartbeat' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
-        const tick = () => res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
-        tick();
+        const token = bearer(req);
+        const tick = () => {
+          // The stream ends when the session signs out or expires,
+          // so counts never keep flowing to a dead session.
+          const current = sessions.get(token);
+          if (!current || current.expiresAt < now().getTime()) {
+            sessions.delete(token);
+            clearInterval(timer);
+            res.end();
+            return;
+          }
+          res.write(`event: heartbeat\ndata: ${JSON.stringify({ ok: true, at: now().toISOString(), buildId, counts: counts(), checks: { server: 'up', board: allBoardRuns().length ? 'seen' : 'none-yet', payments: 'test-mode-only', intercom: 'not-connected' } })}\n\n`);
+        };
         const timer = setInterval(tick, 1000);
+        tick();
         req.on('close', () => clearInterval(timer));
         return;
       }
