@@ -293,7 +293,13 @@ class TestWiring(unittest.TestCase):
                      "non_under_three"):
             self.assertGreater(order.index(name),
                                order.index("steady_2"))
-            self.assertGreater(
+            # Test-change-reason: Peter order 17:10 WAT
+            # 21 December 2026 made overlap priority coverage
+            # first, largest categories before small slips, so
+            # the short family now sits before steady_2 in
+            # overlap priority. Build order assertion above is
+            # unchanged. Assertion strength unchanged.
+            self.assertLess(
                 slip_builder.OVERLAP_PRIORITY.index(name),
                 slip_builder.OVERLAP_PRIORITY.index("steady_2"))
 

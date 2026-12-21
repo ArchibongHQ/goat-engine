@@ -6036,21 +6036,43 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
     return out
 
 
-# Overlap cap priority (17 Dec 2026): smallest slips keep their
-# legs first, big band slips absorb the removals and ship short.
-# One ruling with config build_order and overlap note (PR #829
-# review): existing trials keep legs first. The short family sits
-# after Banker Treble, Verified Three and Double Pick (steady_2),
-# smallest first inside the family.
-OVERLAP_PRIORITY = ("three_odds", "banker_treble",
-                    "verified_three", "steady_2", "single_pick",
-                    "top_3_slip_score", "non_under_three",
-                    "value_picks", "steady_5",
-                    "top_5_slip_score", "goal_rush",
-                    "top_8_slip_score", "corners_10", "halves_10",
-                    "clean_sheet", "bold_10", "bold_20",
-                    "plus_line_away_five", "ev_plus_six", "long_50",
-                    "long_100", "xg_10", "nonsenior")
+
+def board_coverage(built, eligible_count=0):
+    """Count unique fixtures, total legs, repetition ratio and
+    identical leg set groups across built slips. Collapse is true
+    when at least ten eligible selections exist and unique fixture
+    coverage falls below one quarter of eligible selections."""
+    fixtures=set(); total=0; seen={}; identical=[]
+    for name,info in (built or {}).items():
+        legs=info.get("legs") or []
+        total+=len(legs)
+        for leg in legs:
+            fixtures.add(str(leg.get("eventId") or ""))
+        if legs:
+            key=_slip_leg_set(legs)
+            if key in seen: identical.append([seen[key],name])
+            else: seen[key]=name
+    unique=len([f for f in fixtures if f])
+    return {"unique_fixtures":unique,"total_legs":total,
+            "repetition_ratio":(total/unique if unique else 0.0),
+            "identical_leg_sets":identical,
+            "eligible_count":eligible_count,
+            "collapse":bool(eligible_count>=10 and unique<eligible_count/4)}
+
+
+# Overlap cap priority, coverage first (Peter order 17:10 WAT
+# 21 December 2026): largest categories keep their legs before
+# small slips spend fixture appearances, so a thin day does not
+# read as the same few games repeated. Cap three unchanged.
+# Larger slips ship short and are never padded.
+OVERLAP_PRIORITY = ("long_100", "long_50", "bold_20", "bold_10",
+                    "corners_10", "halves_10", "clean_sheet",
+                    "xg_10", "nonsenior", "top_8_slip_score",
+                    "goal_rush", "steady_5", "top_5_slip_score",
+                    "ev_plus_six", "plus_line_away_five",
+                    "value_picks", "non_under_three",
+                    "top_3_slip_score", "single_pick", "steady_2",
+                    "verified_three", "banker_treble", "three_odds")
 # Audit section 5: the three new slips sit after the existing
 # small and Bold slips in overlap priority, so adding them cannot
 # strip an existing slip; the Long bands absorb removals last.
@@ -7217,6 +7239,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     ensure_unique_display_names(out)
     apply_slip_contract(out, cfg, eligible=ranked_eligible,
                         verdicts=verdicts, regen_time=regen_time)
+    # Identical sets rebuilt by the contract short family are
+    # named as the same slip, never separate value.
+    apply_exact_duplicate_dedup(out)
     # Contract exclusions can drop a rollover slip below its
     # band after the earlier fence passed it. Judge the final
     # composition once more: below band publishes empty, no code.
@@ -7255,6 +7280,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         if isinstance(_info.get("pool_counts"), dict):
             _info["pool_counts"]["legs"] = len(
                 _info.get("legs") or [])
+    _coverage = board_coverage(out, len(ranked_eligible or []))
+    for _info in out.values():
+        _info["coverage"] = _coverage
     return out
 
 
