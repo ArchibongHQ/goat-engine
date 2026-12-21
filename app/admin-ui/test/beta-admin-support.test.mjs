@@ -313,7 +313,9 @@ test('FinOps feed shape drives warn and breach alerts, unknown stays unknown', a
     assert.equal(r.body.costPerPaidUser.USD, 279);
     const vendors = await app.call('/api/vendors', { token: viewer });
     const gemini = vendors.body.vendors.find((v) => v.name === 'Gemini');
-    assert.equal(gemini.lastSuccessfulCall, '2026-12-16T00:00:00.000Z');
+    // A labelled feed report proves reporting, not a live vendor call,
+    // so the last successful call stays unknown.
+    assert.equal(gemini.lastSuccessfulCall, null);
     assert.equal(gemini.lastFeedReport, '2026-12-16T00:00:00.000Z');
     assert.equal(gemini.capHeadroom, 21);
   } finally { app.close(); }
