@@ -1369,16 +1369,17 @@ def main(argv=None):
             print("warning: fingerprint score record failed: %r"
                   % (_exc,), file=sys.stderr)
 
-    # Combined reports staging layer (20 Dec 2026): publish the
-    # learning integrity report beside the scores on every scoring
-    # run. Live measurement only. A failure warns and never blocks
-    # scoring, and every missing input is named in the report.
+    # Learning integrity report (Claude recommendations fourteen
+    # through twenty-five, 20 December 2026): publish the measurement
+    # report beside the scores on every scoring run, so the learning
+    # measurements are live rather than recorded only. Loud on
+    # failure, never blocks scoring, and it changes no pick or slip.
     if not args.dry_run:
         try:
-            import learning_integrity as _li
-            _report, _paths = _li.write_report(run_dir, files_dir=FILES)
-            print("Learning integrity report written to %s and %s."
-                  % _paths)
+            import learning_integrity as _learning
+            _report, _paths = _learning.write_report(run_dir)
+            print("Learning integrity report written beside the "
+                  "scores: %s" % (", ".join(_paths),))
         except Exception as _exc:
             print("warning: learning integrity report failed: %r"
                   % (_exc,), file=sys.stderr)
