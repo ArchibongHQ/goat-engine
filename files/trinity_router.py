@@ -51,6 +51,7 @@ JOB_CATEGORIES = {
     "verifier_reshaping": "board",
     "news_reshaping": "board",
     "gap_filling": "board",
+    "glm_enrichment_verification": "board",
     "failure_maker": "failure",
     "failure_checker": "failure",
     "report_writing": "report",
@@ -64,6 +65,7 @@ JOB_OPERATORS = {
     "verifier_reshaping": "goat",
     "news_reshaping": "goat",
     "gap_filling": "goat",
+    "glm_enrichment_verification": "goat",
     "failure_maker": "goat",
     "failure_checker": "goat",
     "report_writing": "goat",
@@ -361,6 +363,9 @@ class TrinityRouter:
             "operator": operator,
             "model": self._default_model(job, difficulty, latency, context,
                                          request),
+            "fallback_kind": ("template"
+                              if job in TEMPLATE_FALLBACK_JOBS
+                              else "deterministic"),
         }
 
     @staticmethod
@@ -383,6 +388,14 @@ class TrinityRouter:
             # same model verdict as the maker on hard cases.
             return "kimi-k3.1-pro" if difficulty == "hard" else "glm-5.3"
         if job == "gap_filling":
+            return "glm-5.3"
+        if job == "glm_enrichment_verification":
+            # GLM handles enrichment through Google AI Mode and
+            # verifies acquired data from multiple sources before
+            # acceptance. Deterministic fallback decides acceptance
+            # by named source agreement when the model is
+            # unavailable, behind mocked transport until the Token
+            # Pass purchase is approved at wiring time.
             return "glm-5.3"
         if job == "verifier_reshaping":
             # Ergo 1.0 reshapes structured extraction. DeepSeek V4.1
