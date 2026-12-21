@@ -3135,11 +3135,17 @@ for ev in events:
         except Exception:
             _avg_squad = {}
         _usual = _gmf.usual_lineup(_avg_squad) if _gmf is not None else None
+        _squad_rec = _mf_record("stats_team_squad/{uid}", uid=_uid) \
+            if isinstance(_uid, int) else None
+        _squad_value = (_squad_rec or {}).get("value") \
+            if (_squad_rec or {}).get("status") == "ok" else None
         if _usual is None:
-            _squad_rec = _mf_record("stats_team_squad/{uid}", uid=_uid) \
-                if isinstance(_uid, int) else None
-            if (_squad_rec or {}).get("status") == "ok":
-                _usual = (_squad_rec or {}).get("value")
+            _usual = _squad_value
+        # Squad averages fallback: when the average squad record is
+        # an empty shell, mean age, height and weight come from the
+        # team squad list already fetched. Shadow and display only.
+        _squad_averages = _gmf.squad_averages_fallback(
+            _avg_squad, _squad_value) if _gmf is not None else None
         _mf_block[_side] = {
             "position_history": _position_history,
             "conversion_pct": _conversion,
@@ -3147,6 +3153,9 @@ for ev in events:
             "highest_win": _highest,
             "manager_country": _manager_country,
             "usual_lineup": _usual,
+            "squad_averages": _squad_averages,
+            "display_limits": dict(_gmf.DISPLAY_LIMITS)
+            if _gmf is not None else {},
         }
         mp[_side]["position_history"] = val(
             _position_history,
@@ -3173,6 +3182,13 @@ for ev in events:
             or "sportradar gismo stats_team_averagesquad",
             "Verified" if _usual else NPA,
             note_text="Usual eleven, not confirmed. Display only.")
+        tac[_side]["squad_averages"] = val(
+            _squad_averages, (_squad_averages or {}).get("source")
+            or "sportradar gismo stats_team_squad via "
+               "stats_extras.squad_averages",
+            "Verified" if _squad_averages else NPA,
+            note_text=(_squad_averages or {}).get("fallback_reason")
+            or "Squad averages fallback. Shadow and display only.")
     mp["highest_win"] = {
         _side: val(_mf_block[_side]["highest_win"],
                    "sportradar gismo stats_team_versusrecent",

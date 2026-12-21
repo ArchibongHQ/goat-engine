@@ -163,7 +163,7 @@ class WeatherBatchCacheRetry(unittest.TestCase):
                   for i in range(101)]
         calls = []
 
-        def fetcher(url, timeout=25):
+        def fetcher(url, timeout=25, headers=None):
             calls.append(url)
             self.assertNotIn("geocoding-api", url)
             lats = url.split("latitude=")[1].split("&")[0].split(",")
@@ -196,7 +196,7 @@ class WeatherBatchCacheRetry(unittest.TestCase):
         sleeps = []
         calls = []
 
-        def fetcher(url, timeout=25):
+        def fetcher(url, timeout=25, headers=None):
             calls.append(url)
             return 429, None, {"Retry-After": "7"}
 
@@ -221,7 +221,7 @@ class WeatherBatchCacheRetry(unittest.TestCase):
         sleeps = []
         events = [weather_event(1)]
         summary = wx.attach_weather(
-            events, fetcher=lambda url, timeout=25: replies.pop(0),
+            events, fetcher=lambda url, timeout=25, headers=None: replies.pop(0),
             licence_cleared=True, sleep=sleeps.append)
         self.assertEqual(sleeps, [2.0])
         self.assertEqual(summary["with_weather"], 1)
@@ -231,7 +231,7 @@ class WeatherBatchCacheRetry(unittest.TestCase):
     def test_licence_blocked_never_fetches_and_missing_explicit(self):
         import weather_openmeteo as wx
 
-        def fetcher(url, timeout=25):
+        def fetcher(url, timeout=25, headers=None):
             raise AssertionError("fetch must not run: " + url)
 
         events = [weather_event(1), weather_event(2)]

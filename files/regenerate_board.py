@@ -150,18 +150,39 @@ def parse_regen_time(value):
     return dt
 
 
-def load_universe(run_dir):
-    """The day's fixture universe: events.json if present, else verdicts."""
+def iter_universe(run_dir):
+    """Stream the day fixture universe one fixture at a time.
+
+    The full events file is never loaded whole here, because that
+    reintroduces the memory failure the slim story file exists to
+    prevent. Each fixture is parsed, yielded and released, so peak
+    memory holds one fixture. When neither source file exists, or
+    the file cannot be streamed, this raises RegenError naming the
+    cause, so the manifest step fails closed by name. There is no
+    fallback that loads the full events file whole, here or for the
+    story stage.
+    """
+    import slim_events
     events_path = os.path.join(run_dir, "events.json")
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
     if os.path.exists(events_path):
-        with open(events_path, encoding="utf-8") as f:
-            data = json.load(f)
-        events = data.get("events") or data if isinstance(data, dict) else data
-        return list(events)
-    with open(os.path.join(run_dir, "verdicts.json"),
-              encoding="utf-8") as f:
-        verdicts = json.load(f)["verdicts"]
-    return verdicts
+        path, key = events_path, "events"
+    elif os.path.exists(verdicts_path):
+        path, key = verdicts_path, "verdicts"
+    else:
+        raise RegenError(
+            "regeneration manifest cannot stream the fixture "
+            f"universe: neither {events_path} nor {verdicts_path} "
+            "exists, so the manifest step fails closed")
+    try:
+        yield from slim_events.iter_json_items(path, key=key)
+    except RegenError:
+        raise
+    except Exception as exc:
+        raise RegenError(
+            "regeneration manifest cannot stream the fixture "
+            f"universe from {path}: {type(exc).__name__}: {exc}, "
+            "so the manifest step fails closed") from exc
 
 
 def build_manifest(run_dir, regen_time, out_dir=None):
@@ -172,16 +193,37 @@ def build_manifest(run_dir, regen_time, out_dir=None):
     NE14: the manifest lives under the regen folder (out_dir), never the
     morning run folder.
     """
-    universe = load_universe(run_dir)
-    included, excluded = slip_builder.split_by_kickoff(universe, regen_time)
+    included_ids, excluded_ids = [], []
+    total = 0
+    for item in iter_universe(run_dir):
+        total += 1
+        if not isinstance(item, dict) or not item.get("eventId"):
+            raise RegenError(
+                "regeneration manifest cannot name fixture number "
+                f"{total} in the streamed universe because it has "
+                "no event identifier, so the manifest step fails "
+                "closed")
+        try:
+            included, _excluded = slip_builder.split_by_kickoff(
+                [item], regen_time)
+        except Exception as exc:
+            raise RegenError(
+                "regeneration manifest cannot read the kickoff of "
+                f"fixture {item['eventId']}: "
+                f"{type(exc).__name__}: {exc}, so the manifest "
+                "step fails closed") from exc
+        (included_ids if included else excluded_ids).append(
+            item["eventId"])
     manifest = {
         "regen_time_wat": regen_time.isoformat(),
         "date": regen_time.strftime("%Y-%m-%d"),
-        "included_event_ids": [e["eventId"] for e in included],
-        "excluded_event_ids": [e["eventId"] for e in excluded],
-        "included": len(included),
-        "excluded": len(excluded),
-        "total": len(universe),
+        "included_event_ids": included_ids,
+        "excluded_event_ids": excluded_ids,
+        "included": len(included_ids),
+        "excluded": len(excluded_ids),
+        "total": total,
+        "universe_source": "streamed one fixture at a time, full "
+                           "events file never loaded whole",
     }
     path = os.path.join(out_dir or run_dir, "regen_manifest.json")
     tmp = path + ".tmp"

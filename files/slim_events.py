@@ -158,6 +158,58 @@ def _stream_events(reader, out):
             raise ValueError("expected ',' or '}' in events object")
 
 
+def _iter_array(reader):
+    reader.take("[")
+    if reader.peek() == "]":
+        reader.take("]")
+        return
+    while True:
+        yield reader.value()
+        nxt = reader.peek()
+        if nxt == ",":
+            reader.take(",")
+        elif nxt == "]":
+            reader.take("]")
+            return
+        else:
+            raise ValueError("expected ',' or ']' in events array")
+
+
+def iter_json_items(path, key="events"):
+    """Yield items one at a time from a JSON list file or from the
+    named list inside a JSON object file, without loading the whole
+    file into memory. Peak memory holds one item. A missing named
+    list raises ValueError naming the key, so callers fail closed.
+    """
+    with open(path, encoding="utf-8") as f:
+        reader = _Reader(f)
+        first = reader.peek()
+        if first == "[":
+            yield from _iter_array(reader)
+            return
+        if first != "{":
+            raise ValueError("events file must be a list or an object")
+        reader.take("{")
+        if reader.peek() == "}":
+            raise ValueError(
+                f"events file object has no {key!r} list to stream")
+        while True:
+            name = reader.value()
+            reader.take(":")
+            if name == key and reader.peek() == "[":
+                yield from _iter_array(reader)
+                return
+            reader.value()
+            nxt = reader.peek()
+            if nxt == ",":
+                reader.take(",")
+            elif nxt == "}":
+                raise ValueError(
+                    f"events file object has no {key!r} list to stream")
+            else:
+                raise ValueError("expected ',' or '}' in events object")
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) != 2:

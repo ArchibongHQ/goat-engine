@@ -899,7 +899,13 @@ def _weather_fetcher(url, timeout=25, headers=None):
     if dt < PACE:
         time.sleep(PACE - dt)
     _last_call[0] = time.time()
-    r = session.get(url, timeout=timeout, headers=headers)
+    # The shared session carries a browser like identity header for
+    # other sources. A lawful weather call must never carry that
+    # spoofed browser identity, so the honest product identity is
+    # set here unless the weather module already named its own.
+    weather_headers = dict(headers or {})
+    weather_headers.setdefault("User-Agent", "DefterWeather/1.0")
+    r = session.get(url, timeout=timeout, headers=weather_headers)
     try:
         data = r.json()
     except ValueError:

@@ -31,6 +31,12 @@ BATCH_SIZE = 50
 MAX_ATTEMPTS = 3
 RETRY_AFTER_CAP_S = 60.0
 ATTRIBUTION = "Weather data by Open-Meteo.com, CC BY 4.0"
+# Honest product identity for every weather call. The shared acquire
+# session carries a browser like identity header for other sources,
+# and a lawful weather call must never carry that spoofed browser
+# identity, so every weather fetch sends this header explicitly.
+USER_AGENT = "DefterWeather/1.0"
+WEATHER_HEADERS = {"User-Agent": USER_AGENT}
 LICENCE_BLOCK = (
     "weather_unavailable: blocked_by_licence, the Open-Meteo free "
     "API is non commercial only for this product and no lawful "
@@ -137,15 +143,18 @@ def fetch_with_retry(url, fetcher, sleep=time.sleep, timeout=25,
                      max_attempts=MAX_ATTEMPTS):
     """One URL, at most max_attempts tries.
 
-    ``fetcher(url, timeout)`` returns (status, json, headers).
-    Only 429 and 503 retry, after Retry-After when present.
-    Returns (status, json, attempts, error).
+    ``fetcher(url, timeout, headers)`` returns (status, json,
+    headers). The headers always carry the honest product identity,
+    never a browser identity inherited from a shared session. Only
+    429 and 503 retry, after Retry-After when present. Returns
+    (status, json, attempts, error).
     """
     attempts = 0
     while attempts < max_attempts:
         attempts += 1
         try:
-            status, data, headers = fetcher(url, timeout=timeout)
+            status, data, headers = fetcher(
+                url, timeout=timeout, headers=dict(WEATHER_HEADERS))
         except Exception as exc:  # transport failure, named not hidden
             return None, None, attempts, (
                 f"{type(exc).__name__}: {exc}")
