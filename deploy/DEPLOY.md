@@ -217,6 +217,14 @@ plaintext value, and a malformed file fails closed at boot.
 ADMIN_AUDIT_LOG_PATH is optional: set it to a private file path for
 the durable hash-chained audit log, leave it unset for in-memory
 only. A corrupt audit file also fails closed at boot.
+ADMIN_CONTROLS_PATH is optional: set it to a private file path and
+the kill switches, feature flags, cost feed, abuse rules, and harm
+controls load from it at boot and every change is written back
+atomically before its audit entry, so control settings survive a
+restart. Leave it unset for in-memory only. A corrupt or
+wrong-shaped controls file blocks control changes and is named in
+health, instead of silently resetting an engaged kill switch to
+its default.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
@@ -232,7 +240,13 @@ GOAT_DAILY_RUNS_DIR is optional: set it to the folder holding the
 daily board run folders when they live outside the default place
 beside the repository, and the admin overview and board runs
 screens read run counts and status from it and never return slip
-codes, fixture picks, credentials, or file paths.
+codes, fixture picks, credentials, or file paths. Admin durable
+controls, loopback only: ADMIN_CONTROLS_PATH is optional: set it to
+a private file path and the kill switches, feature flags, cost feed,
+abuse rules, and harm controls are saved to that file on every change
+and loaded again at boot, so an engaged kill switch survives restart.
+A corrupt controls file is named in health and blocks control
+changes, and leaving the setting unset keeps controls in memory only.
 Web push (Q86), optional until the push gate: GOAT_VAPID_PUBLIC_KEY
 is the public half only and is served to browsers. The private half
 never enters the public app process; sending stays gated on an
