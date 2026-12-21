@@ -24,6 +24,28 @@ import requests
 
 WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
 RUN_DATE = os.path.basename(WORK)  # "YYYY-MM-DD"; the run folder is the date
+
+
+def kickoff_on_run_date(kickoff, run_date):
+    """True when the kickoff falls on the run date given.
+
+    The run date is a parameter, never a hard coded old date, so a
+    later board run keeps its own fixtures instead of excluding
+    every fixture for its day.
+    """
+    return bool(kickoff) and str(kickoff).startswith(run_date)
+
+
+def kickoff_drop_reason(run_date):
+    """The drop code and plain reason for an off date kickoff.
+
+    Both name the run date given, so the exclusion record always
+    says which run date the kickoff missed.
+    """
+    return ("kickoff_not_%s" % run_date,
+            "Kickoff is not on the run date %s" % run_date)
+
+
 RAW = os.path.join(WORK, "raw")
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
 PACE = 0.15
@@ -323,9 +345,8 @@ def is_srl(r):
 
 for r in fixtures:
     ko = r.get("ko", "")
-    if not ko.startswith("2026-12-06"):
-        _drop(r, "kickoff_not_2026-12-06",
-              "Kickoff is not on the run date")
+    if not kickoff_on_run_date(ko, RUN_DATE):
+        _drop(r, *kickoff_drop_reason(RUN_DATE))
         continue
     if not r.get("home") or not r.get("away") or not r.get("eventId"):
         _drop(r, "missing_identity",
@@ -1179,7 +1200,7 @@ def odds_coverage_gate(events_total, odds_present_count,
 # ---------------------------------------------------------------- coverage
 n = len(events)
 cov = {
-    "date": "2026-12-06",
+    "date": RUN_DATE,
     "generated_at_utc": TS(),
     "events_after_filters": n,
     "listed_fixtures": len(fixtures),
