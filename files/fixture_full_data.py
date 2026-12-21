@@ -12,6 +12,11 @@ try:
 except Exception:  # staged run folders may predate the module
     derive_shadow_record = None
 
+try:
+    from extra_signal_shadow import shadow_record as _extra_shadow
+except Exception:  # staged run folders may predate the module
+    _extra_shadow = None
+
 PCT_SUFFIXES = ("_pct", "_share", "_rate")
 LABELS = {
     "eventId": "Event ID", "kickoff_wat": "Kickoff (WAT)", "league": "League",
@@ -31,6 +36,14 @@ LABELS = {
     "yellow_cards": "Yellow cards", "red_cards": "Red cards",
     "corners": "Corners", "conversion_pct": "Average conversion rate %",
     "ht_win_pct": "Half-time win %", "position_history": "League position history",
+    "commentary": "Commentary", "league_context": "League context",
+    "match_stats": "Match statistics", "goal_minutes": "Goal minutes",
+    "lineups": "Lineups", "transfers": "Transfers",
+    "confirmed_lineup": "Confirmed lineup",
+    "possession_pct": "Possession %",
+    "passing_accuracy_pct": "Passing accuracy %",
+    "field_tilt_pct": "Field tilt %",
+    "first_half_corners": "First half corners",
 }
 
 
@@ -81,6 +94,21 @@ def render_full_fixture_data(event, esc_fn=esc):
             parts.append(
                 '<details class="ff-block" open><summary><b>'
                 'SportyBet derived stats measurement</b>'
+                f' ({len(lines)} values)</summary>'
+                f'<div class="ff-lines">{body}</div></details>')
+    enrichment = event.get("enrichment")
+    if _extra_shadow is not None and isinstance(enrichment, dict):
+        record = _extra_shadow(enrichment)
+        lines = []
+        _walk("Extra high signal fields, shadow only", record, lines,
+              esc_fn)
+        if lines:
+            body = "".join(
+                f'<div class="ff-line"><span class="ff-key">{esc_fn(k)}:</span> {v}</div>'
+                for k, v in lines)
+            parts.append(
+                '<details class="ff-block" open><summary><b>'
+                'Extra high signal fields, shadow only</b>'
                 f' ({len(lines)} values)</summary>'
                 f'<div class="ff-lines">{body}</div></details>')
     for key in sorted(event.keys()):
