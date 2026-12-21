@@ -362,6 +362,14 @@ export function createState(seed = {}) {
 // local items beside them, and their decisions must survive restart
 // in the same records file as the other admin records.
 const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue', 'incidents'];
+// The local account lists the admin acts on. Real users, entitlements,
+// and payments live in the public app store and the billing store and
+// are joined read only. These lists hold the labelled local items
+// beside them, and an admin action on one of them, such as a grant, a
+// suspension, or a recorded credit, must survive restart in the same
+// records file, because the durable audit log already says it
+// happened and a silent revert would contradict that record.
+const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
@@ -497,7 +505,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           && QUEUE_LISTS.every((name) => Array.isArray(data.queues[name])
             && data.queues[name].every((x) => x && typeof x === 'object' && !Array.isArray(x)
               && typeof x.id === 'string' && x.id
-              && typeof x.status === 'string' && x.status))));
+              && typeof x.status === 'string' && x.status))))
+      // Local account lists were added after the first records files
+      // were written, so an absent local accounts field is an old
+      // file, not a corrupt one. A present field must hold the three
+      // lists, each item carrying a text identifier.
+      && (data.localAccounts === undefined
+        || (data.localAccounts && typeof data.localAccounts === 'object' && !Array.isArray(data.localAccounts)
+          && LOCAL_ACCOUNT_LISTS.every((name) => Array.isArray(data.localAccounts[name])
+            && data.localAccounts[name].every((x) => x && typeof x === 'object' && !Array.isArray(x)
+              && typeof x.id === 'string' && x.id))));
     if (!valid) {
       recordsStatus = 'corrupt';
     } else {
@@ -507,6 +524,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (data.consentRecords) state.consentRecords = structuredClone(data.consentRecords);
       if (data.queues) {
         for (const name of QUEUE_LISTS) state[name] = structuredClone(data.queues[name]);
+      }
+      if (data.localAccounts) {
+        for (const name of LOCAL_ACCOUNT_LISTS) state[name] = structuredClone(data.localAccounts[name]);
       }
       state.seq = Math.max(state.seq, data.seq);
     }
@@ -523,6 +543,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       milestones: state.milestones,
       consentRecords: state.consentRecords,
       queues: Object.fromEntries(QUEUE_LISTS.map((name) => [name, state[name]])),
+      localAccounts: Object.fromEntries(LOCAL_ACCOUNT_LISTS.map((name) => [name, state[name]])),
     });
   };
   // Returns false after answering with the unavailable response and
@@ -547,6 +568,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const commitQueues = (res, snapshot) => commitRecords(res, () => {
     state.seq = snapshot.seq;
     for (const name of QUEUE_LISTS) state[name] = snapshot.lists[name];
+  });
+  const snapshotLocalAccounts = () => ({
+    seq: state.seq,
+    lists: Object.fromEntries(LOCAL_ACCOUNT_LISTS.map((name) => [name, structuredClone(state[name])])),
+  });
+  const commitLocalAccounts = (res, snapshot) => commitRecords(res, () => {
+    state.seq = snapshot.seq;
+    for (const name of LOCAL_ACCOUNT_LISTS) state[name] = snapshot.lists[name];
   });
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
@@ -1552,14 +1581,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!TIERS.some((t) => t.code === body.tier)) return fail(res, 422, 'unknown_tier');
+          const snapshot = snapshotLocalAccounts();
           const before = user.tier; user.tier = body.tier;
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.tier_change', user.id, reason, { before, after: body.tier });
           return json(res, 200, { ok: true, user, auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'suspend') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
+          const snapshot = snapshotLocalAccounts();
           user.status = body.suspended ? 'suspended' : 'active';
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.suspend_toggle', user.id, reason, { status: user.status });
           return json(res, 200, { ok: true, user, auditId: entry.id });
         }
@@ -1567,7 +1600,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!ROLES.includes(body.role)) return fail(res, 422, 'unknown_role', { roles: ROLES });
+          const snapshot = snapshotLocalAccounts();
           const before = user.role ?? null; user.role = body.role;
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.role_change', user.id, reason, { before, after: body.role });
           return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
         }
@@ -1575,9 +1610,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (!['founding', 'beta', 'none'].includes(body.cohort)) return fail(res, 422, 'unknown_cohort');
+          const snapshot = snapshotLocalAccounts();
           const before = user.betaCohort ?? null;
           user.betaCohort = body.cohort === 'none' ? null : body.cohort;
           if (body.cohort === 'founding') user.foundingBadge = true;
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.beta_cohort', user.id, reason, { before, after: user.betaCohort });
           return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
         }
@@ -1585,7 +1622,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const user = find('users', seg[2]); if (!user) return fail(res, 404, 'user_not_found');
           if (typeof body.granted !== 'boolean') return fail(res, 422, 'granted_must_be_boolean');
+          const snapshot = snapshotLocalAccounts();
           user.foundingBadge = body.granted;
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.founding_badge', user.id, reason, { granted: body.granted });
           return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
         }
@@ -1622,7 +1661,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             expiresAt: new Date(now().getTime() + body.days * 24 * 3600e3).toISOString(),
             seededLocal: true, source: 'admin-grant-local',
           };
+          const snapshot = snapshotLocalAccounts();
           state.entitlements.push(entitlement);
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'entitlement.grant', entitlement.id, reason, { userId: user.id, tier: body.tier, days: body.days });
           return json(res, 201, { ok: true, entitlement, auditId: entry.id });
         }
@@ -1632,22 +1673,28 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (ent.status === 'revoked') return fail(res, 409, 'entitlement_revoked');
           if (!Number.isInteger(body.days) || body.days < 1 || body.days > 366) return fail(res, 422, 'days_1_to_366');
           const base = Math.max(now().getTime(), new Date(ent.expiresAt ?? now()).getTime() || now().getTime());
+          const snapshot = snapshotLocalAccounts();
           ent.expiresAt = new Date(base + body.days * 24 * 3600e3).toISOString();
           ent.status = 'active';
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'entitlement.extend', ent.id, reason, { days: body.days, expiresAt: ent.expiresAt });
           return json(res, 200, { ok: true, entitlement: ent, auditId: entry.id });
         }
         if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'revoke') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const ent = find('entitlements', seg[2]); if (!ent) return fail(res, 404, 'entitlement_not_found');
+          const snapshot = snapshotLocalAccounts();
           ent.status = 'revoked';
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'entitlement.revoke', ent.id, reason, {});
           return json(res, 200, { ok: true, entitlement: ent, auditId: entry.id });
         }
         if (seg[1] === 'payments' && seg[2] && seg[3] === 'reconcile') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
+          const snapshot = snapshotLocalAccounts();
           pay.reconciled = true; pay.reconciledAt = now().toISOString();
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'payment.reconcile', pay.id, reason, {});
           return json(res, 200, { ok: true, payment: pay, auditId: entry.id });
         }
@@ -1657,8 +1704,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (pay.status !== 'paid') return fail(res, 409, 'payment_not_creditable', { status: pay.status });
           // No refunds, credit only, except where law requires a
           // refund. This records service credit; no money moves here.
+          const snapshot = snapshotLocalAccounts();
           pay.status = 'credit_recorded_local';
           pay.creditRecordedAt = now().toISOString();
+          if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'payment.credit_recorded', pay.id, reason, { moneyMoved: false });
           return json(res, 200, { ok: true, payment: pay, moneyMoved: false, note: 'Credit recorded locally. No refunds, credit only. No money moved.', auditId: entry.id });
         }
