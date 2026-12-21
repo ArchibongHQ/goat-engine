@@ -9,10 +9,13 @@
 // Set ADMIN_CONTROLS_PATH so kill switches, feature flags, the cost
 // feed, abuse rules, and harm controls survive restart.
 // Set ADMIN_RECORDS_PATH so self-exclusions, announcements,
-// milestones, and the local queue items with their decisions survive
-// restart. An active self-exclusion must never vanish because the
-// admin restarted, and a moderation decision must not silently
-// revert to pending.
+// milestones, beta consent records, and the local queue items with
+// their decisions survive restart. An active self-exclusion must
+// never vanish because the admin restarted, a consent record must
+// not vanish either, and a moderation decision must not silently
+// revert to pending. A user who self-excluded in the public app
+// joins the harm screen read only from the public app store, so the
+// admin never reads a smaller exclusion count than the truth.
 import { createServer } from 'node:http';
 import {
   existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
@@ -474,6 +477,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         && typeof x.title === 'string'
         && MILESTONE_PHASES.includes(x.phase)
         && MILESTONE_STATUSES.includes(x.status))
+      // Beta consent records were added after the first records
+      // files were written, so an absent consent field is an old
+      // file, not a corrupt one. A present field must hold records
+      // with a text identifier, a text user identifier, and a text
+      // consent version.
+      && (data.consentRecords === undefined
+        || (Array.isArray(data.consentRecords)
+          && data.consentRecords.every((x) => x && typeof x === 'object' && !Array.isArray(x)
+            && typeof x.id === 'string' && x.id
+            && typeof x.userId === 'string' && x.userId
+            && typeof x.version === 'string' && x.version)))
       // Queue items were added after the first records files were
       // written, so an absent queues field is an old file, not a
       // corrupt one. A present field must hold the five queue lists,
@@ -490,6 +504,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       state.selfExclusions = structuredClone(data.selfExclusions);
       state.announcements = structuredClone(data.announcements);
       state.milestones = structuredClone(data.milestones);
+      if (data.consentRecords) state.consentRecords = structuredClone(data.consentRecords);
       if (data.queues) {
         for (const name of QUEUE_LISTS) state[name] = structuredClone(data.queues[name]);
       }
@@ -506,6 +521,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       selfExclusions: state.selfExclusions,
       announcements: state.announcements,
       milestones: state.milestones,
+      consentRecords: state.consentRecords,
       queues: Object.fromEntries(QUEUE_LISTS.map((name) => [name, state[name]])),
     });
   };
@@ -892,6 +908,32 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       ...state.consentRecords.filter((record) => !realIds.has(record.id))
         .map((record) => ({ ...record, source: 'local_placeholder', placeholder: true, readOnly: false }))];
   };
+  // A user who self-excluded in the public app is an active
+  // self-exclusion whether or not an operator also recorded one
+  // here. The public app stores the exclusion as a flag with no end
+  // date, so the joined row names that honestly instead of
+  // inventing an end date. The joined row is read only, because
+  // nobody reverses a self-exclusion early and the public app store
+  // is the record that enforces it.
+  const mergedSelfExclusions = (records) => {
+    const realExcluded = records.users
+      .filter((user) => user.status === 'excluded')
+      .map((user) => ({
+        id: `public-app-exclusion-${user.id}`,
+        userId: user.id,
+        status: 'active',
+        startedAt: null,
+        endsAt: null,
+        endDateKnown: false,
+        source: 'public_app_store',
+        readOnly: true,
+      }));
+    const realUserIds = new Set(realExcluded.map((x) => x.userId));
+    return [...realExcluded,
+      ...state.selfExclusions
+        .filter((x) => !(x.status === 'active' && realUserIds.has(x.userId)))
+        .map((x) => ({ ...x, endDateKnown: true, source: 'admin_records', readOnly: false }))];
+  };
   const denyRealAccountWrite = (res, session, action, id, reason) => {
     audit(session, 'account_record.write_denied', id, reason, { action, why: 'real_record_read_only' });
     return fail(res, 409, 'real_record_read_only', {
@@ -924,7 +966,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     announcements: state.announcements.length,
     milestones: state.milestones.length,
     consentRecords: records ? mergedConsentRecords(records).length : null,
-    selfExclusionsActive: state.selfExclusions.filter((x) => x.status === 'active').length,
+    selfExclusionsActive: records
+      ? mergedSelfExclusions(records).filter((x) => x.status === 'active').length
+      : null,
     abuseRules: state.abuseRules.length,
     };
   };
@@ -933,9 +977,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     betaCohort: u.betaCohort ?? null,
     foundingBadge: u.betaCohort === 'founding' || u.foundingBadge === true,
   });
-  const activeExclusion = (userId) => state.selfExclusions.find(
-    (x) => x.userId === userId && x.status === 'active' && new Date(x.endsAt).getTime() > now().getTime(),
-  );
+  const activeExclusion = (userId) => {
+    const records = safeAccountRecords();
+    const rows = records ? mergedSelfExclusions(records) : state.selfExclusions;
+    return rows.find(
+      (x) => x.userId === userId && x.status === 'active'
+        && (x.endsAt === null || new Date(x.endsAt).getTime() > now().getTime()),
+    );
+  };
   // Q83 FinOps feed shape: one line per vendor with spent, cap, currency,
   // period, source and asOf. Invalid lines are reported, never guessed.
   // Warn at 80 percent of cap, breach at 100 percent.
@@ -994,7 +1043,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         name: v.name, purpose: v.purpose, envVar: v.envVar, configured,
         status: feedValid ? 'feed_reporting' : (configured ? 'configured_unverified' : 'placeholder_not_configured'),
         health,
-        lastSuccessfulCall: feedValid ? cost.asOf : null,
+        // A labelled feed report proves reporting, not a live vendor
+        // call, so the last successful call stays unknown until a
+        // real vendor call is recorded.
+        lastSuccessfulCall: null,
         lastFeedReport: feedValid ? cost.asOf : null,
         feedAgeHours: ageHours,
         feedSource: feedValid ? (cost.source ?? 'unlabelled') : null,
@@ -1326,9 +1378,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/harm' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
+        const records = safeAccountRecords();
         return json(res, 200, {
-          ok: true, controlsStore: controlsStatus, recordsStore: recordsStatus, controls: state.harmControls, selfExclusions: state.selfExclusions,
+          ok: true, controlsStore: controlsStatus, recordsStore: recordsStatus,
+          accountStore: records ? 'joined' : 'corrupt_or_unjoined',
+          controls: state.harmControls,
+          selfExclusions: records ? mergedSelfExclusions(records) : state.selfExclusions,
           rule: 'Lower-variance first, Lottery behind an explicit tap gate, cooling-off before higher-variance play. A self-exclusion cannot be reversed early by support or admin.',
+          note: records
+            ? 'Self-exclusions started in the public app join this list read only. The public app stores no end date for them, so no end date is shown or invented.'
+            : 'The public app account store could not be read, so only admin records are shown and the true exclusion count is unknown, never zero.',
         });
       }
       if (path === '/api/announcements' && req.method === 'GET') {
@@ -1544,6 +1603,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             at: now().toISOString(), recordedBy: session.account.id, seededLocal: true,
           };
           state.consentRecords.push(record);
+          if (!commitRecords(res, () => { state.consentRecords.pop(); state.seq -= 1; })) return;
           const entry = audit(session, 'user.beta_consent', user.id, reason, { version: record.version, recordId: record.id });
           return json(res, 201, { ok: true, record, auditId: entry.id });
         }
