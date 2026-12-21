@@ -122,10 +122,13 @@ articles, macros, tags, tier routes and the rota shape.
 - Every mutation needs a written reason. No reason, no action (HTTP 422).
 - Admin mutations also need a step-up confirmation within the last 5 minutes
   (placeholder MFA; real MFA plugs in at deploy).
-- Ten failed sign-ins from one address, or ten failed step-up
-  confirmations for one account, lock that path for 15 minutes. The
-  refusal names the minutes left, and the lock expires on its own when
-  they pass. A successful sign-in or step-up clears its failure count.
+- Ten failed sign-ins from one address inside 15 minutes, or ten
+  failed step-up confirmations for one account inside 15 minutes,
+  lock that path for 15 minutes. Failures older than that window stop
+  counting. The refusal names the minutes left, and the lock expires
+  on its own when they pass. A request that started before the lock
+  cannot test its password after the lock. A successful sign-in or
+  step-up clears its failure count.
 - Every mutation appends a hash-chained audit entry with actor, role,
   action, reference and reason. Entries are frozen, the log is admin only,
   filterable by actor, reference and action, and has no update or delete
