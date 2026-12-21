@@ -140,10 +140,10 @@ test('screens map covers every Section C screen', async () => {
   const policy = await call('/liveproof/policy', { token });
   assert.equal(policy.body.screens.length, SCREENS.length);
   assert.ok(policy.body.mutations.every((m) => m.auditRequired
-    && (m.path === '/api/auth/step-up'
+    && (m.path === '/api/auth/step-up' || m.path === '/api/auth/logout-all'
       ? m.reasonRequired === false && m.stepUpRequired === false
       : m.reasonRequired && m.stepUpRequired)),
-  'guarded mutations need reason, step-up and audit; step-up itself is exempt');
+  'guarded mutations need reason, step-up and audit; step-up and sign out everywhere are exempt');
 });
 
 test('RBAC read matrix: anon, viewer, operator, admin on every read', async () => {
