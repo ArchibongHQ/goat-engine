@@ -208,7 +208,11 @@ articles, macros, tags, tier routes and the rota shape.
   with alerts and cost per paid user. No feed line means spend is unknown,
   never guessed. Invalid feed lines are reported, not dropped silently.
 - Feature flags carry an owner, expiry and rollout cohort. Expired,
-  expiring and unassigned flags alert on the flags screen.
+  expiring and unassigned flags alert on the flags screen. A flag whose
+  expiry has passed reads expired and not effectively enabled, whatever
+  the stored switch says. Enabling it again is refused and audited
+  until the expiry is extended in the same change. Disabling an
+  expired flag stays allowed.
 - Support drafts: operators prepare, only the owner role (admin, stepped
   up) approves or rejects. When GOAT_LOCAL_DB is set (the supervisor
   exports it to both processes), the queue lists real user threads from

@@ -342,7 +342,10 @@ test('feature flags carry owner, expiry and cohort, with expiry alerts', async (
     const admin = await app.steppedAdmin();
     const set = await app.call('/api/feature-flags/conversion', {
       method: 'POST', token: admin,
-      body: { enabled: true, cohort: 'founding-first', rolloutPercent: 10, reason: 'staged rollout rehearsal' },
+      body: {
+        enabled: true, cohort: 'founding-first', rolloutPercent: 10,
+        expiresAt: '2027-06-01T00:00:00.000Z', reason: 'staged rollout rehearsal',
+      },
     });
     assert.equal(set.status, 200);
     assert.equal(set.body.flag.rolloutPercent, 10);

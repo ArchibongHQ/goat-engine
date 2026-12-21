@@ -306,9 +306,12 @@ const RENDER = {
   flags(d) {
     return '<p class="sub">' + esc(d.note) + '</p>' +
       (d.alerts.length ? '<p class="sub">Flag alerts: ' + d.alerts.map((a) => esc(a.flag) + ' ' + esc(a.kind)).join('; ') + '</p>' : '') +
-      table(['Flag', 'State', 'Owner', 'Expires', 'Cohort', 'Rollout', 'Actions'], d.flags.map((f) => [esc(f.name), f.enabled ? badge('on', 'ok') : badge('off'),
+      table(['Flag', 'State', 'Owner', 'Expires', 'Cohort', 'Rollout', 'Actions'], d.flags.map((f) => [esc(f.name),
+        f.status === 'expired' ? badge('expired', 'bad') : (f.effectiveEnabled ? badge('on', 'ok') : badge('off')),
         esc(f.owner), esc(f.expiresAt || 'unknown'), esc(f.cohort), f.rolloutPercent + '%',
-        '<button class="act ghost" data-flag="' + esc(f.name) + '" data-enabled="' + (!f.enabled) + '">' + (f.enabled ? 'Turn off' : 'Turn on') + '</button>']));
+        f.status === 'expired' && !f.enabled
+          ? '<button class="act ghost" disabled>Expired</button>'
+          : '<button class="act ghost" data-flag="' + esc(f.name) + '" data-enabled="' + (!f.enabled) + '">' + (f.enabled ? 'Turn off' : 'Turn on') + '</button>']));
   },
   abuse(d) {
     return '<p class="sub">' + esc(d.note) + '</p>' +

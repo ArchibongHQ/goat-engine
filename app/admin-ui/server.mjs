@@ -1266,8 +1266,22 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       };
     });
   };
+  // A feature flag whose expiry has passed is expired, whatever the
+  // stored switch says, so the screen never shows an ended flag as
+  // live beside its own expired alert. The stored switch stays on the
+  // record for audit, and the effective switch is what a reader may
+  // act on. Extending the expiry is the way back to enabled.
+  const flagView = (f) => {
+    const expires = f.expiresAt ? new Date(f.expiresAt).getTime() : NaN;
+    const expired = Number.isFinite(expires) && expires <= now().getTime();
+    return {
+      ...f,
+      status: expired ? 'expired' : (f.enabled ? 'enabled' : 'disabled'),
+      effectiveEnabled: Boolean(f.enabled) && !expired,
+    };
+  };
   const flagReport = () => {
-    const flags = [...state.featureFlags.values()].map((f) => ({ ...f }));
+    const flags = [...state.featureFlags.values()].map((f) => flagView(f));
     const alerts = [];
     for (const f of flags) {
       const expires = f.expiresAt ? new Date(f.expiresAt).getTime() : NaN;
@@ -1901,10 +1915,21 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             ...(body.owner !== undefined ? { owner: String(body.owner).trim() } : {}),
             ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt).toISOString() } : {}),
           };
+          // Enabling a flag whose resulting expiry has already passed
+          // would record a live switch on an ended flag. Refuse it
+          // and audit the denial. Extending the expiry in the same
+          // change, or disabling the flag, stays allowed.
+          if (flag.enabled && new Date(flag.expiresAt).getTime() <= now().getTime()) {
+            audit(session, 'feature_flag.toggle_denied', seg[2], reason, { expiresAt: flag.expiresAt, why: 'flag_expired' });
+            return fail(res, 409, 'flag_expired', {
+              expiresAt: flag.expiresAt,
+              hint: 'This flag expiry has passed. Extend the expiry in the same change to enable it again.',
+            });
+          }
           state.featureFlags.set(seg[2], flag);
           if (!commitControls(res, () => state.featureFlags.set(seg[2], before))) return;
           const entry = audit(session, 'feature_flag.toggle', seg[2], reason, { before: before.enabled, after: flag.enabled, cohort: flag.cohort, rolloutPercent: flag.rolloutPercent });
-          return json(res, 200, { ok: true, flag, auditId: entry.id });
+          return json(res, 200, { ok: true, flag: flagView(flag), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'tier') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
