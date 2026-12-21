@@ -1,7 +1,12 @@
 // Notification router and role based access control for the
-// operations console. Peter approved the recommended defaults on
-// 21 December 2026. Board blocking alerts go to phone, Slack,
-// Telegram, and WhatsApp at once with sound. Quiet hours run from
+// operations console. Peter corrected the channel rule on
+// 21 December 2026: Slack is the only active push channel, and
+// phone, smart watch, email, Telegram, and WhatsApp stay inactive
+// unless Peter later orders otherwise. Sound is not a push
+// channel and never global. Sound goes only to an individual user
+// whose role based access assignment permits the alert section,
+// so accounts users hear account notifications and likewise for
+// every section. Quiet hours run from
 // 23:00 to 06:00 West Africa Time for non blocking alerts only.
 // Acknowledgement deadlines are fifteen minutes for board
 // blocking alerts and two hours for degraded quality alerts.
@@ -16,20 +21,24 @@ export const SEVERITIES = Object.freeze(['board_blocking',
   'money_or_account', 'data_corrupting', 'degraded_quality', 'cosmetic']);
 export const CHANNELS = Object.freeze(['phone', 'smart_watch',
   'email', 'sound', 'slack', 'telegram', 'whatsapp']);
+// Slack is the only active push channel. Sound is handled apart
+// from push, per user and per section, further down.
+export const ACTIVE_PUSH_CHANNELS = Object.freeze(['slack']);
+export const INACTIVE_CHANNELS = Object.freeze(CHANNELS.filter(
+  (channel) => channel !== 'slack' && channel !== 'sound'));
 export const ACK_DEADLINE_MINUTES = Object.freeze({
   board_blocking: 15, money_or_account: 30, data_corrupting: 30,
   degraded_quality: 120, cosmetic: 1440,
 });
-// Severity routing. Board blocking follows the approved default.
-// Sound rides with the phone route, and the smart watch mirrors
-// the phone, so both are named channels with device governed
-// behaviour proven on Peter devices, never claimed from code.
+// Severity routing. Every severity pushes to Slack only. Sound
+// is added per eligible user for the alert section, never as a
+// global channel in this table.
 export const SEVERITY_ROUTES = Object.freeze({
-  board_blocking: Object.freeze(['phone', 'sound', 'slack', 'telegram', 'whatsapp']),
-  money_or_account: Object.freeze(['phone', 'slack', 'telegram', 'email']),
-  data_corrupting: Object.freeze(['phone', 'slack', 'telegram', 'email']),
-  degraded_quality: Object.freeze(['slack', 'telegram', 'email']),
-  cosmetic: Object.freeze(['email']),
+  board_blocking: Object.freeze(['slack']),
+  money_or_account: Object.freeze(['slack']),
+  data_corrupting: Object.freeze(['slack']),
+  degraded_quality: Object.freeze(['slack']),
+  cosmetic: Object.freeze(['slack']),
 });
 export const QUIET_HOURS = Object.freeze({ startHour: 23, endHour: 6,
   timezone: 'Africa/Lagos', appliesTo: 'non_blocking_only' });
@@ -43,17 +52,26 @@ export function defaultToolRegistry() {
   return Object.fromEntries(CHANNELS.map((channel) => [channel, {
     channel, tool: `notify_${channel}`, scope: `notify:${channel}:send`,
     consent: null, destinationVerified: false, destinationLabel: null,
-    credentialRef: null, state: 'not_wired',
-    note: channel === 'smart_watch'
-      ? 'Mirrors phone notifications. Behaviour is governed by device settings.'
+    credentialRef: null,
+    state: channel === 'slack' ? 'not_wired'
+      : channel === 'sound' ? 'per_user_section_scoped' : 'inactive',
+    active: channel === 'slack',
+    note: channel === 'slack'
+      ? 'Register destination and Secure Vault credential to wire Slack.'
       : channel === 'sound'
-        ? 'Dashboard and device sound. Behaviour is governed by device settings.'
-        : 'Register destination and Secure Vault credential to wire this channel.',
+        ? 'Per user and per section under role based access control, never global.'
+        : 'Inactive. Slack is the only active push channel unless Peter later orders otherwise.',
   }]));
 }
 export function registerChannel(registry, { channel, consent,
   destinationLabel, destinationVerified, credentialRef, actor }) {
   if (!CHANNELS.includes(channel)) return { ok: false, error: 'unknown_channel' };
+  if (channel === 'sound') {
+    return { ok: false, error: 'sound_is_per_user_section_scoped' };
+  }
+  if (channel !== 'slack') {
+    return { ok: false, error: 'channel_inactive_slack_only' };
+  }
   if (!consent) return { ok: false, error: 'consent_required' };
   if (!destinationLabel) return { ok: false, error: 'destination_required' };
   if (credentialRef && !String(credentialRef).startsWith('vault:')) {
@@ -84,7 +102,31 @@ export function inQuietHours(now = Date.now()) {
   return hour >= QUIET_HOURS.startHour || hour < QUIET_HOURS.endHour;
 }
 const dedupeKey = (alert) => createHash('sha256')
-  .update([alert.severity, alert.source, alert.title].join('|')).digest('hex').slice(0, 16);
+  .update([alert.severity, alert.source, alert.section || '', alert.title]
+    .join('|')).digest('hex').slice(0, 16);
+// Section aliases in ordinary words. An accounts notification is
+// the users section in the permission catalogue.
+export const SECTION_ALIASES = Object.freeze({
+  account: 'users', accounts: 'users',
+});
+export const canonicalSection = (section) => SECTION_ALIASES[section] || section;
+// Sound eligibility for one individual user and one section. The
+// user must hold view permission for that section through role
+// or a live grant, must not have muted sound, and, where the user
+// named sound sections, the alert section must be among them.
+// No section or no named user means no sound, never global sound.
+export function soundEligibleUsers(section, users = [], now = Date.now()) {
+  const canonical = canonicalSection(section);
+  if (!canonical || !SECTIONS.includes(canonical)) return [];
+  return users.filter((user) => {
+    if (!user?.id && !user?.userId) return false;
+    if (user.soundEnabled === false) return false;
+    if (Array.isArray(user.soundSections) && !user.soundSections
+      .map(canonicalSection).includes(canonical)) return false;
+    return checkPermission({ role: user.role, grants: user.grants || [],
+      section: canonical, action: 'view', now }).ok;
+  });
+}
 
 // The router. Sending goes through injected Model Context
 // Protocol tool callers, one per channel, so tests inject fakes
@@ -97,10 +139,12 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
   const receipts = [];
   const deadLetters = [];
   let seq = 0;
-  async function route({ severity, source, title, detail = null }) {
+  async function route({ severity, source, title, detail = null,
+    section = null, soundUsers = [] }) {
     if (!SEVERITIES.includes(severity)) return { ok: false, error: 'unknown_severity' };
     const at = now();
-    const key = dedupeKey({ severity, source, title });
+    const canonical = canonicalSection(section);
+    const key = dedupeKey({ severity, source, section: canonical, title });
     const existing = [...alerts.values()].find((a) => a.dedupeKey === key
       && !a.acknowledgedAt && at - a.createdMs < 3600000);
     if (existing) {
@@ -111,12 +155,18 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const alert = { id: `alert-${seq}`, severity, source: String(source || 'unknown'),
       title: String(title || 'GOAT alert').slice(0, 120), detail,
       at: new Date(at).toISOString(), createdMs: at, dedupeKey: key,
-      occurrences: 1, acknowledgedAt: null, acknowledgedBy: null,
+      occurrences: 1, section: canonical || null,
+      soundUsers: Array.isArray(soundUsers) ? soundUsers : [],
+      acknowledgedAt: null, acknowledgedBy: null,
       ackDeadlineAt: new Date(at + ACK_DEADLINE_MINUTES[severity] * 60000).toISOString(),
       escalations: 0 };
     alerts.set(alert.id, alert);
     const quiet = severity !== 'board_blocking' && inQuietHours(at);
-    const channels = quiet ? [] : SEVERITY_ROUTES[severity];
+    // Slack only, even if a caller injected tools or a hand built
+    // registry for another channel. Inactive channels are never
+    // called, so a stale wiring cannot resurrect them.
+    const channels = quiet ? [] : SEVERITY_ROUTES[severity]
+      .filter((channel) => ACTIVE_PUSH_CHANNELS.includes(channel));
     const sent = [];
     for (const channel of channels) {
       const entry = registry[channel];
@@ -140,6 +190,43 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
         deadLetters.push(dead); sent.push({ channel, state: 'dead_letter', reason: dead.reason });
       }
     }
+    // Sound, per individual user and per section only. Quiet
+    // hours hold sound with the non blocking alert. A user with
+    // no permission for this section hears nothing.
+    if (!quiet) {
+      for (const user of soundEligibleUsers(alert.section, alert.soundUsers, at)) {
+        const recipient = user.id || user.userId;
+        const payload = { ...lockScreenPayload(alert), section: alert.section };
+        if (typeof tools.sound !== 'function') {
+          const dead = { alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: alert.at,
+            reason: 'tool_not_injected', payload };
+          deadLetters.push(dead);
+          sent.push({ channel: 'sound', recipient, section: alert.section,
+            state: 'dead_letter', reason: dead.reason });
+          continue;
+        }
+        try {
+          const result = await tools.sound({ tool: 'notify_sound',
+            scope: 'notify:sound:send', recipient, section: alert.section,
+            payload });
+          const receipt = { alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: new Date(now()).toISOString(),
+            receiptId: result?.receiptId || null, state: 'delivered' };
+          receipts.push(receipt);
+          sent.push({ channel: 'sound', recipient, section: alert.section,
+            state: 'delivered', receiptId: receipt.receiptId });
+        } catch (error) {
+          const dead = { alertId: alert.id, channel: 'sound', recipient,
+            section: alert.section, at: alert.at,
+            reason: `tool_failed:${String(error?.message || error).slice(0, 80)}`,
+            payload };
+          deadLetters.push(dead);
+          sent.push({ channel: 'sound', recipient, section: alert.section,
+            state: 'dead_letter', reason: dead.reason });
+        }
+      }
+    }
     return { ok: true, deduplicated: false, quietHoursHeld: quiet, alert, receipts: sent };
   }
   function acknowledge(id, actor) {
@@ -150,8 +237,9 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     return { ok: true, alert };
   }
   // Escalation sweep. An unacknowledged alert past its deadline
-  // escalates once per sweep to the board blocking channel set,
-  // and acknowledgement stops escalation for good.
+  // escalates once per sweep to Slack, with sound only to the
+  // same section scoped users, and acknowledgement stops
+  // escalation for good. Inactive channels are never called.
   async function escalateOverdue() {
     const at = now();
     const escalated = [];
@@ -159,7 +247,8 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
       alert.escalations += 1;
       alert.ackDeadlineAt = new Date(at + ACK_DEADLINE_MINUTES[alert.severity] * 60000).toISOString();
-      for (const channel of SEVERITY_ROUTES.board_blocking) {
+      for (const channel of SEVERITY_ROUTES.board_blocking
+        .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
         const entry = registry[channel];
         if (entry?.state === 'wired' && typeof tools[channel] === 'function') {
           try {
@@ -169,6 +258,25 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
             receipts.push({ alertId: alert.id, channel, at: new Date(now()).toISOString(),
               receiptId: result?.receiptId || null, state: 'escalated' });
           } catch { deadLetters.push({ alertId: alert.id, channel,
+            at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
+            payload: lockScreenPayload(alert) }); }
+        }
+      }
+      if (typeof tools.sound === 'function') {
+        for (const user of soundEligibleUsers(alert.section,
+          alert.soundUsers || [], at)) {
+          const recipient = user.id || user.userId;
+          try {
+            const result = await tools.sound({ tool: 'notify_sound',
+              scope: 'notify:sound:send', recipient,
+              section: alert.section,
+              payload: { ...lockScreenPayload(alert), section: alert.section },
+              escalation: alert.escalations });
+            receipts.push({ alertId: alert.id, channel: 'sound', recipient,
+              section: alert.section, at: new Date(now()).toISOString(),
+              receiptId: result?.receiptId || null, state: 'escalated' });
+          } catch { deadLetters.push({ alertId: alert.id, channel: 'sound',
+            recipient, section: alert.section,
             at: new Date(at).toISOString(), reason: 'escalation_tool_failed',
             payload: lockScreenPayload(alert) }); }
         }
@@ -298,8 +406,15 @@ export function attemptedMisuseMatrix() {
 export function notificationAccessSummary(routerState = null) {
   const registry = routerState?.registry || defaultToolRegistry();
   return {
+    activePushChannels: ACTIVE_PUSH_CHANNELS,
+    inactiveChannels: INACTIVE_CHANNELS,
+    soundRule: 'Sound is per individual user and per section under '
+      + 'role based access control, never global.',
     channels: CHANNELS.map((channel) => ({ channel,
-      state: registry[channel]?.state || 'not_wired',
+      active: channel === 'slack',
+      state: registry[channel]?.state
+        || (channel === 'sound' ? 'per_user_section_scoped'
+          : channel === 'slack' ? 'not_wired' : 'inactive'),
       scope: registry[channel]?.scope || `notify:${channel}:send`,
       destinationVerified: registry[channel]?.destinationVerified === true,
       credential: registry[channel]?.credentialRef ? 'vault_reference' : 'not_registered' })),
