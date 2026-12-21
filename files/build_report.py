@@ -2398,79 +2398,60 @@ def _num_or_none(x):
 
 
 def _audit_bound(audit, v):
-    """Exact-key binding: stamped market/outcome/specifier/odds
-    must match the shipped selection. No stamp is unbound."""
-    if not isinstance(audit, dict) or not isinstance(v, dict):
-        return False
-    key = audit.get("evidence_key")
-    if not isinstance(key, dict):
-        if not audit.get("audited_market"):
-            return False
-        key = {"eventId": audit.get("audited_eventId"),
-               "market": audit.get("audited_market"),
-               "outcome": audit.get("audited_outcome"),
-               "specifier": audit.get("audited_specifier"),
-               "odds": audit.get("audited_odds")}
-    if not key.get("market") or not key.get("outcome") \
-            or _num_or_none(key.get("odds")) is None:
-        return False
-    if key.get("eventId") and key.get("eventId") != v.get("eventId"):
-        return False
-    return (str(key.get("market") or "").strip()
-            == str(v.get("market") or "").strip()
-            and str(key.get("outcome") or "").strip()
-            == str(v.get("outcome") or "").strip()
-            and str(key.get("specifier") or "").strip()
-            == str(v.get("specifier") or "").strip()
-            and _num_or_none(key.get("odds"))
-            == _num_or_none(v.get("odds")))
+    """Exact-key binding, one truth in board_presentation."""
+    return board_presentation._audit_bound(audit, v)
 
 
 def _accepted_audit(v):
     """(audit, accepted label, stale) for the shipped selection.
 
-    The audit bound to the final pick judges it; a stale or
-    unbound SUPPORTED reads UNVERIFIABLE and never headlines or
-    counts as supported. NOT_SUPPORTED is kept."""
-    gv = v.get("goal_verifier") if isinstance(v, dict) else None
-    if not isinstance(gv, dict):
-        return None, None, False
-    audits = [gv.get(name) for name in
-              ("evidence_audit", "swap_target_audit")
-              if isinstance(gv.get(name), dict)]
-    if not audits:
-        return None, None, False
-    for audit in audits:
-        if _audit_bound(audit, v):
-            label = audit.get("verdict_before_downgrade") \
-                or audit.get("verdict")
-            return audit, str(label).upper() if label else None, False
-    preferred = gv.get("swap_target_audit") \
-        if gv.get("action") == "SWAP" else gv.get("evidence_audit")
-    audit = preferred if isinstance(preferred, dict) else audits[0]
-    original = str(audit.get("verdict_before_downgrade")
-                   or audit.get("verdict") or "").upper()
-    accepted = "NOT_SUPPORTED" if original == "NOT_SUPPORTED" \
-        else "UNVERIFIABLE"
-    return audit, accepted, True
+    One label truth: board_presentation.audit_state. The audit
+    bound to the exact final market, line, outcome and odds
+    judges it; a stamped audit that mismatches the shipped
+    pick reads UNVERIFIABLE (watchlist) and NOT_SUPPORTED
+    is kept (hard
+    block). Header, cards, headline pool and slip pool read
+    the same label."""
+    state = board_presentation.audit_state(v)
+    return state["audit"], state["label"], state["stale"]
 
 
 def _audit_verdict(v):
-    # A3 closeout: NOT_SUPPORTED can sit in the direct stamp or in
-    # engine_selfcheck, not only goal_verifier. Any location wins,
-    # fail closed, so a headline never crowns it.
-    labels = [str(v.get("evidence_verdict") or "").upper(),
-              str(v.get("evidence_audit_verdict") or "").upper()]
-    esc = v.get("engine_selfcheck") or {}
-    if isinstance(esc, dict):
-        labels.append(str((esc.get("evidence_audit") or {})
-                          .get("verdict") or "").upper())
-    if "NOT_SUPPORTED" in labels:
-        return "NOT_SUPPORTED"
-    _audit, accepted, _stale = _accepted_audit(v)
-    if accepted:
-        return accepted
-    return next((label for label in labels if label), None)
+    return board_presentation.accepted_audit_label(v)
+
+
+def reaudit_stale_verdicts(verdicts, enrichment):
+    """Fresh exact audit for stale rows, before slips build.
+
+    An odds refresh after verification (Arsenal v Man Utd
+    corners audited at 1.45, shipped at 1.46) left the audit
+    stale, so the card read watchlist and the header counted
+    zero slip-eligible while the verdict stamp said eligible.
+    The cure is a fresh audit on the final market, line,
+    outcome and odds with the fixture enrichment record, not
+    a relaxed binding: Q4 stays, NOT_SUPPORTED hard-blocks
+    every slip and UNVERIFIABLE is watchlist only. A re-audit
+    that fails leaves the row stale and downgraded, named on
+    the card, never silently supported. Picks never change;
+    the arbiter still only chooses GOAT, Oracle or reject.
+    Returns (verdicts, stats)."""
+    import repair_evidence
+
+    def _reaudit(verdict, record):
+        if not isinstance(record, dict) or not record:
+            # No enrichment record: a fresh audit would judge
+            # an empty packet, not the fixture. Stay stale and
+            # downgraded (watchlist) instead of inventing a
+            # NOT_SUPPORTED from missing inputs.
+            raise ValueError("no enrichment record for re-audit")
+        return repair_evidence._default_reaudit(verdict, record)
+
+    repaired, stats = repair_evidence.repair_verdicts(
+        {"verdicts": verdicts},
+        reaudit_fn=_reaudit,
+        enrichment=enrichment if isinstance(enrichment, dict)
+        else {})
+    return repaired.get("verdicts") or verdicts, stats
 
 
 def verifier_headline(result, swap_records=None,
@@ -2679,6 +2660,101 @@ def dashboard_honesty_html(verdicts, now=None):
             + "".join(_pick_row(i, v)
                       for i, v in enumerate(h["top10"], 1))
             + "</table>")
+    return "\n".join(parts)
+
+
+def future_selections_index_html(verdicts, now, anchor_by_id=None):
+    """Future selections first, as an index into the cards.
+
+    A late board can carry hundreds of started fixtures. The
+    selections a reader can still act on are listed first, in
+    kickoff order, each linking to its fixture card. Started
+    selections never enter the index.
+    """
+    rows = board_presentation.future_selection_index(
+        verdicts, now, anchor_by_id=anchor_by_id)
+    parts = ["<h2 id='future-selections'>Future selections "
+             "index (%d)</h2>" % len(rows),
+             "<p class='sub'>Selections kicking off outside the "
+             "10 minute booking buffer, earliest first. Started "
+             "fixtures are listed after the future ones.</p>"]
+    if not rows:
+        parts.append("<p>No future selections on this board.</p>")
+        return "\n".join(parts)
+    parts.append("<table><tr><th>Kickoff WAT</th><th>Fixture</th>"
+                 "<th>Selection</th><th>Odds</th>"
+                 "<th>Confidence</th></tr>")
+    for row in rows:
+        label = "%s v %s" % (row.get("home"), row.get("away"))
+        if row.get("anchor"):
+            label = "<a href='#%s'>%s</a>" % (
+                esc(row["anchor"]), esc(label))
+        else:
+            label = esc(label)
+        selection = "%s %s%s" % (
+            row.get("market") or "", row.get("outcome") or "",
+            (" (%s)" % row["specifier"])
+            if row.get("specifier") else "")
+        parts.append(
+            "<tr><td>%s</td><td>%s<br><span class='meta'>%s "
+            "%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (esc(kickoff_short(
+                {"kickoff_wat": row.get("kickoff_wat") or ""})), label,
+               esc(row.get("league")), esc(row.get("eventId")),
+               esc(selection.strip()), esc(fmt_odds(row.get("odds"))),
+               esc(row.get("confidence"))))
+    parts.append("</table>")
+    return "\n".join(parts)
+
+
+def count_reconciliation_html(listed, verdicts, excluded=None):
+    """Listed = reported + excluded, on the board itself.
+
+    Every excluded fixture is named with its reason. A count
+    that does not reconcile prints its problems here and
+    FAILs the checklist acq-count item.
+    """
+    parts = ["<h2 id='count-reconciliation'>Fixture count "
+             "reconciliation</h2>"]
+    if listed is None:
+        parts.append(
+            "<p><b>Listed fixtures not recorded</b> (no "
+            "fixtures.json beside this report), so listed = "
+            "reported + excluded cannot be checked here. The "
+            "checklist records the same gap.</p>")
+        return "\n".join(parts)
+    record = board_presentation.reconcile_fixture_counts(
+        listed, verdicts, excluded)
+    counts = record["counts"]
+    by_reason = ", ".join(
+        "%s: %d" % kv for kv in
+        sorted(record["excluded_by_reason"].items())) or "none"
+    parts.append(
+        "<p>Listed <b>%d</b> %s reported <b>%d</b> + excluded "
+        "<b>%d</b> (%s).</p>"
+        % (counts["listed"], "=" if record["ok"] else "!=",
+           counts["reported"],
+           counts["excluded"], esc(by_reason)))
+    if record["excluded"]:
+        parts.append("<p><b>Excluded fixtures, named:</b></p><ul>")
+        for rec in record["excluded"]:
+            parts.append(
+                "<li>%s v %s (%s, %s, kickoff %s, source %s, "
+                "markets %s, bindable %s) [%s] %s</li>"
+                % (esc(rec.get("home")), esc(rec.get("away")),
+                   esc(rec.get("league")), esc(rec.get("eventId")),
+                   esc(rec.get("kickoff_wat")),
+                   esc(rec.get("event_source") or "not recorded"),
+                   esc(rec.get("market_count")),
+                   esc(rec.get("bindable_markets")),
+                   esc(rec.get("reason_code")),
+                   esc(rec.get("reason"))))
+        parts.append("</ul>")
+    if record["problems"]:
+        parts.append("<p><b>Count reconciliation FAILED:</b></p><ul>")
+        for problem in record["problems"]:
+            parts.append("<li>%s</li>" % esc(problem))
+        parts.append("</ul>")
     return "\n".join(parts)
 
 
@@ -2916,8 +2992,13 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
             _age = board_presentation.leg_odds_age(v, now or datetime.now(timezone.utc))
             body += f"<p class='meta'>{esc(_age['text'])}.</p>"
             _cov = board_presentation.coverage_vector(
-                v, now or datetime.now(timezone.utc))
+                v, now or datetime.now(timezone.utc),
+                enrich=enrich, event=event)
             body += f"<p class='meta'>{esc(_cov['text'])}</p>"
+            _watch = board_presentation.watchlist_reason(v, now)
+            if _watch:
+                body += (f"<p class='meta'>Watchlist reason: "
+                         f"{esc(_watch)}.</p>")
             _conflict = board_presentation.story_conflict_line(v)
             if _conflict:
                 body += f"<p class='meta'>{esc(_conflict)}</p>"
@@ -3367,7 +3448,8 @@ def evidence_direction_monitor_line(verdicts):
            share(plus, n), fam_text))
 
 
-def ad_wiring_section(verdicts, slips, events, coverage=None):
+def ad_wiring_section(verdicts, slips, events, coverage=None,
+                      enrichment=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
     board honesty (coherence, odds age, category contents), market
     pricing coverage table, and selection family distribution.
@@ -3421,7 +3503,7 @@ def ad_wiring_section(verdicts, slips, events, coverage=None):
             comp = report.get("data_completeness") or {}
             parts.append(
                 f"<p>Data lines: coverage tiers "
-                f"{esc(str(board_presentation.coverage_counts(verdicts)['tiers']) if True else 'not recorded')}, "
+                f"{esc(str(board_presentation.coverage_counts(verdicts, enrichment=enrichment, events={e.get('eventId'): e for e in events or [] if isinstance(e, dict)})['tiers']))}, "
                 f"{comp.get('with_data_score')}/"
                 f"{comp.get('fixtures')} fixtures with a quality score, "
                 f"{comp.get('with_previews')} with preview count "
@@ -4482,6 +4564,19 @@ def main(argv=None):
     enrichment = load("enrichment_v2.json", None)
     if not isinstance(enrichment, dict):
         enrichment = None
+    if not args.use_existing_slips:
+        # Fresh exact audit at the final price before slips,
+        # cards and header read the label. Gated-slips mode
+        # renders the booked board as gated, so it never
+        # re-audits under a frozen slip table.
+        verdicts, _reaudit_stats = reaudit_stale_verdicts(
+            verdicts, enrichment)
+        verdicts_data["verdicts"] = verdicts
+        if _reaudit_stats.get("reaudited") \
+                or _reaudit_stats.get("reaudit_failed") \
+                or _reaudit_stats.get("stale"):
+            print("[build_report] evidence re-audit: %s"
+                  % _reaudit_stats, file=sys.stderr)
     codes_raw = load("codes.json", None)
     codes = None
     booked_names = {}
@@ -4657,6 +4752,35 @@ def main(argv=None):
     # not-NOT_SUPPORTED pool; value means EV. See dashboard_honesty_html.
     ev_pos = [v for v in bookable if (_ev_pts(v) or 0) > 0]
     dashboard_html = dashboard_honesty_html(verdicts_sorted, build_time)
+    # Future selections index first (20 Dec 2026): on a late
+    # board most fixtures have started, so the bookable
+    # selections are indexed before the slip codes and the
+    # fixture cards, each linking to its card. The count
+    # reconciliation beside it names every excluded fixture.
+    _anchor_by_id = {v["eventId"]: "f%d" % i
+                     for i, v in enumerate(verdicts_sorted, 1)}
+    future_index_html = future_selections_index_html(
+        verdicts_sorted, build_time, anchor_by_id=_anchor_by_id)
+    _listed_raw = load("fixtures.json", None)
+    if isinstance(_listed_raw, list):
+        _listed = _listed_raw
+    elif isinstance(_listed_raw, dict) and isinstance(
+            _listed_raw.get("fixtures")
+            or _listed_raw.get("events"), list):
+        _listed = (_listed_raw.get("fixtures")
+                   or _listed_raw.get("events"))
+    else:
+        _listed = None
+    _excluded_doc = load("excluded_fixtures.json", None)
+    _excluded = []
+    if isinstance(_excluded_doc, dict):
+        _excluded = _excluded_doc.get("excluded_fixtures") or []
+    elif isinstance(_excluded_doc, list):
+        _excluded = _excluded_doc
+    if not _excluded and isinstance(coverage, dict):
+        _excluded = coverage.get("excluded_fixtures") or []
+    reconciliation_html = count_reconciliation_html(
+        _listed, verdicts_sorted, _excluded)
     membership = slip_membership(slips)
 
     # Group fixtures by time block
@@ -4820,7 +4944,8 @@ def main(argv=None):
     calibration_html = _calibration_line_html(BASE)
     information_html = _information_test_html(BASE)
     ad_html = ad_wiring_section(verdicts_sorted, slips, events,
-                                coverage=coverage)
+                                coverage=coverage,
+                                enrichment=enrichment)
     # A4/D4: one coverage manifest for dashboard, fixture header
     # and Notes; Notes generated from it, never hand-quoted shares.
     manifest = coverage_manifest(coverage, _ss_census, verdicts_sorted)
@@ -4874,7 +4999,8 @@ def main(argv=None):
         verdicts_sorted, build_time,
         delivery_time=verdicts_data.get("delivered_at"),
         cutoff_time=_cutoff_time, scored_days=_scored_days,
-        sample_size=_sample)
+        sample_size=_sample, enrichment=enrichment,
+        events=ev_by_id)
 
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -4882,7 +5008,7 @@ def main(argv=None):
 <title>{revised_title}GOAT AI — Daily report — {report_date_long}</title>
 <style>{CSS}</style></head>
 <body><main>
-<nav><a href="#dashboard">Dashboard</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
+<nav><a href="#dashboard">Dashboard</a><a href="#future-selections">Future selections</a><a href="#count-reconciliation">Count reconciliation</a><a href="#codes">Slip codes</a><a href="#verifier-swaps">Verifier swaps</a>
 <a href="#block-early">Early</a><a href="#block-morning">Morning</a>
 <a href="#block-afternoon">Afternoon</a><a href="#block-evening">Evening</a>
 <a href="#p0-live">Claims &amp; edge</a><a href="#notes">Notes</a></nav>
@@ -4915,6 +5041,10 @@ Odds are acquisition-time Bookie Nigeria prices — booking re-reads live odds.<
 <p><b>Coverage.</b> {esc(cov_line)}</p>
 {verifier_line}
 {_ss_note}
+
+{future_index_html}
+
+{reconciliation_html}
 
 <h2 id="codes">Slip codes — SportyBet</h2>
 {slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted)}

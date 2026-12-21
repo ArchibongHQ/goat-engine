@@ -14,6 +14,7 @@ reprice line, thin cap) are the integration points to re-point at it.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -165,49 +166,227 @@ def _labels(v):
     return out
 
 
-def _audit_label(v):
+def _audit_key(audit):
+    """Stamped selection key of an audit, or None when unbound."""
+    if not isinstance(audit, dict):
+        return None
+    key = audit.get("evidence_key")
+    if not isinstance(key, dict):
+        if not audit.get("audited_market"):
+            return None
+        key = {"eventId": audit.get("audited_eventId"),
+               "market": audit.get("audited_market"),
+               "outcome": audit.get("audited_outcome"),
+               "specifier": audit.get("audited_specifier"),
+               "odds": audit.get("audited_odds")}
+    if not key.get("market") or not key.get("outcome") \
+            or _num(key.get("odds")) is None:
+        return None
+    return key
+
+
+def _audit_bound(audit, v):
+    """Exact final-selection binding: event, market, line
+    (specifier), outcome and odds must all match the shipped
+    pick. An odds refresh alone (1.45 to 1.46 on the same
+    market) makes the old audit stale, never fresh by
+    assumption: the cure is a fresh audit at the final price,
+    not a relaxed binding (Q4)."""
+    key = _audit_key(audit)
+    if key is None or not isinstance(v, dict):
+        return False
+    if key.get("eventId") and key.get("eventId") != v.get("eventId"):
+        return False
+    return (str(key.get("market") or "").strip()
+            == str(v.get("market") or "").strip()
+            and str(key.get("outcome") or "").strip()
+            == str(v.get("outcome") or "").strip()
+            and str(key.get("specifier") or "").strip()
+            == str(v.get("specifier") or "").strip()
+            and _num(key.get("odds")) == _num(v.get("odds")))
+
+
+def audit_state(v):
+    """The one audit truth for a shipped pick.
+
+    Returns {label, stale, bound, audit}. The audit bound to
+    the exact final selection judges it. A stale or unbound
+    audit never supports the pick: SUPPORTED and
+    WEAKLY_SUPPORTED read UNVERIFIABLE (watchlist, Q4) and
+    NOT_SUPPORTED stays NOT_SUPPORTED (hard block, Q4).
+    NOT_SUPPORTED recorded in any location wins, fail closed.
+    Header, cards, headline pool and slip pool all read this
+    one label, so they cannot disagree."""
     v = v or {}
-    # NOT_SUPPORTED in any recorded location blocks, fail closed.
-    labels = []
+    direct = []
     for key in ("evidence_audit_accepted_verdict",
                 "evidence_audit_verdict", "evidence_verdict",
                 "audit_label"):
         if v.get(key):
-            labels.append(str(v[key]))
-    for holder in (v, v.get("goal_verifier") or {},
-                   v.get("engine_selfcheck") or {}):
+            direct.append(str(v[key]).upper())
+    gv = v.get("goal_verifier") or {}
+    # Every recorded audit location counts (20 Dec drift port):
+    # top level, goal_verifier and engine_selfcheck, both audit
+    # names. Reading only goal_verifier let an exact-leg
+    # UNVERIFIABLE hide behind a WEAKLY_SUPPORTED stamp.
+    audits = []
+    for holder in (v, gv, v.get("engine_selfcheck") or {}):
         if isinstance(holder, dict):
-            audit = holder.get("evidence_audit")
-            if isinstance(audit, dict) and audit.get("verdict"):
-                labels.append(str(audit["verdict"]))
-    for label in labels:
-        if label.upper() in ("NOT_SUPPORTED", "UNVERIFIABLE"):
-            return label
-    return labels[0] if labels else None
+            audits += [holder.get(name) for name in
+                       ("evidence_audit", "swap_target_audit")
+                       if isinstance(holder.get(name), dict)
+                       and holder.get(name)]
+    bound = next((a for a in audits if _audit_bound(a, v)), None)
+    audit_labels = [str(a.get("verdict_before_downgrade")
+                        or a.get("verdict") or "").upper()
+                    for a in audits]
+    if "NOT_SUPPORTED" in direct or "NOT_SUPPORTED" in audit_labels:
+        # A NOT_SUPPORTED stamp in any recorded location is
+        # never dropped because the price moved after it.
+        return {"label": "NOT_SUPPORTED", "stale": bound is None,
+                "bound": bound is not None,
+                "audit": bound or (audits[0] if audits else None)}
+    if bound is not None and not v.get("evidence_audit_stale"):
+        # Fail closed on a conflicting UNVERIFIABLE recorded
+        # elsewhere, unless it is a stamped audit of a different
+        # (stale) selection that the fresh bound audit replaces.
+        conflict = "UNVERIFIABLE" in direct or any(
+            label == "UNVERIFIABLE" and a is not bound
+            and _audit_key(a) is None
+            for a, label in zip(audits, audit_labels))
+        if conflict:
+            return {"label": "UNVERIFIABLE", "stale": False,
+                    "bound": True, "audit": bound}
+        label = bound.get("verdict_before_downgrade") \
+            or bound.get("verdict")
+        return {"label": str(label).upper() if label else None,
+                "stale": False, "bound": True, "audit": bound}
+    if audits:
+        preferred = gv.get("swap_target_audit") \
+            if isinstance(gv, dict) and gv.get("action") == "SWAP" \
+            else (gv.get("evidence_audit")
+                  if isinstance(gv, dict) else None)
+        audit = preferred if isinstance(preferred, dict) \
+            and preferred else audits[0]
+        original = str(audit.get("verdict_before_downgrade")
+                       or audit.get("verdict") or "").upper()
+        stamped = any(_audit_key(a) is not None for a in audits)
+        if "UNVERIFIABLE" in direct and not stamped:
+            return {"label": "UNVERIFIABLE", "stale": False,
+                    "bound": False, "audit": audit}
+        if not stamped and not v.get("evidence_audit_stale"):
+            # An unstamped blocking audit in any location wins
+            # over a supported one elsewhere, fail closed.
+            for a, label in zip(audits, audit_labels):
+                if label in ("NOT_SUPPORTED", "UNVERIFIABLE"):
+                    return {"label": label, "stale": False,
+                            "bound": False, "audit": a}
+            # Legacy unstamped audit: no stamp proves it judged
+            # a different selection, and coherence normalise
+            # downgrades these in the pipeline. Accept the
+            # recorded label here so every reader agrees; a
+            # stamped audit that mismatches the shipped pick
+            # is the stale case below and never supports it.
+            return {"label": original or None, "stale": False,
+                    "bound": False, "audit": audit}
+        label = "NOT_SUPPORTED" if original == "NOT_SUPPORTED" \
+            else "UNVERIFIABLE"
+        return {"label": label, "stale": True, "bound": False,
+                "audit": audit}
+    if v.get("evidence_audit_stale"):
+        return {"label": "UNVERIFIABLE", "stale": True,
+                "bound": False, "audit": None}
+    label = next((x for x in direct if x), None)
+    return {"label": label, "stale": False, "bound": False,
+            "audit": None}
+
+
+def accepted_audit_label(v):
+    return audit_state(v)["label"]
+
+
+def _audit_label(v):
+    return accepted_audit_label(v)
 
 
 def audit_blocked(v):
-    # Every recorded audit location counts, fail closed. The
-    # accepted verdict can say WEAKLY_SUPPORTED while the exact-leg
-    # verifier audit says UNVERIFIABLE; labelling that card
-    # Slip-eligible withheld the 20 Dec 2026 board at release.
-    labels = []
+    return accepted_audit_label(v) in (
+        "NOT_SUPPORTED", "UNVERIFIABLE")
+
+
+def watchlist_reason(v, booking_time=None):
+    """Plain reason a selection is watchlist, or None when it
+    is slip-eligible. A rich fixture blocked by its audit is
+    named with the label, the stale state and the recomputed
+    probability, never buried silently behind a header count."""
     v = v or {}
-    for key in ("evidence_audit_accepted_verdict",
-                "evidence_audit_verdict", "evidence_verdict",
-                "audit_label"):
-        if v.get(key):
-            labels.append(str(v[key]).upper())
-    for holder in (v, v.get("goal_verifier") or {},
-                   v.get("engine_selfcheck") or {}):
-        if isinstance(holder, dict):
-            for name in ("evidence_audit", "swap_target_audit"):
-                audit = holder.get(name)
-                if isinstance(audit, dict) and audit.get("verdict"):
-                    labels.append(str(audit["verdict"]).upper())
-    return any(label in ("NOT_SUPPORTED", "UNVERIFIABLE")
-               for label in labels) \
-        or bool(v.get("evidence_audit_stale"))
+    if v.get("verdict") != "SELECTION":
+        return None
+    if booking_time is not None and started(v, booking_time):
+        return "started, not bookable"
+    if gate_pass(v, booking_time):
+        return None
+    state = audit_state(v)
+    if state["label"] in ("NOT_SUPPORTED", "UNVERIFIABLE"):
+        audit = state["audit"] or {}
+        bits = ["evidence audit %s" % state["label"]]
+        if state["stale"]:
+            key = _audit_key(audit) or {}
+            bits.append(
+                "stale: audited %s %s at %s, shipped at %s; "
+                "a fresh audit at the final price is required"
+                % (key.get("market") or "an unrecorded market",
+                   key.get("outcome") or "",
+                   key.get("odds"), v.get("odds")))
+        recomp = _num(audit.get("recomputed_prob"))
+        if recomp is not None:
+            bits.append("recomputed %.1f%%" % recomp)
+        if state["label"] == "NOT_SUPPORTED":
+            bits.append("hard block: no slip, Lottery included")
+        else:
+            bits.append("watchlist only: no slip")
+        return "; ".join(bits)
+    if (_is_corners(v) or _is_clean_sheet(v)) \
+            and state["label"] != "SUPPORTED":
+        kind = "corners" if _is_corners(v) else "clean-sheet"
+        return ("evidence audit %s; a %s leg needs a SUPPORTED "
+                "audit for slips, so this pick is watchlist only"
+                % (state["label"] or "not recorded", kind))
+    if _is_corners(v) and not _corners_lambda_sourced(v):
+        return ("corners lambda not sourced on record; "
+                "watchlist only")
+    if v.get("thin_data") or v.get("verdict_thin_data") \
+            or v.get("story_thin_data"):
+        return "thin data: speculative, not suitable for slips"
+    if v.get("slip_eligible") is False:
+        return "gate marked this pick slip-ineligible"
+    return "no positive gate proof recorded for this pick"
+
+
+def _is_corners(v):
+    fam = str((v or {}).get("market_family")
+              or (v or {}).get("family") or "").lower()
+    return fam == "corners" or "corners" in str(
+        (v or {}).get("market") or "").lower()
+
+
+def _is_clean_sheet(v):
+    fam = str((v or {}).get("market_family")
+              or (v or {}).get("family") or "").lower()
+    market = str((v or {}).get("market") or "").lower()
+    return fam == "clean_sheet" or "clean sheet" in market \
+        or "win to nil" in market
+
+
+def _corners_lambda_sourced(v):
+    rec = (v or {}).get("corners_lambda")
+    if isinstance(rec, dict) and rec.get("source") and (
+            _num(rec.get("total")) is not None
+            or _num(rec.get("home")) is not None):
+        return True
+    fam = ((v or {}).get("evaluated_families") or {}).get(
+        "corners") or {}
+    return "Corner lambdas" in str(fam.get("reason") or "")
 
 
 CLEAN_BAND_LB_EV_PTS = -21.8  # Q11: clean slips admit LB EV to here
@@ -248,21 +427,69 @@ def gate_pass(v, booking_time=None):
             return False
     if audit_blocked(v):
         return False
-    if (_audit_label(v) or "").upper() not in (
-            "SUPPORTED", "WEAKLY_SUPPORTED"):
+    # Corners and clean-sheet legs need a SUPPORTED audit in
+    # the slip pool (slip_builder.slip_admission). The card
+    # gate requires the same, so header, card and slip pool
+    # cannot split on a WEAKLY_SUPPORTED corners pick. A
+    # corners leg also needs its sourced lambda on record.
+    if (_is_corners(v) or _is_clean_sheet(v)) \
+            and accepted_audit_label(v) != "SUPPORTED":
+        return False
+    if _is_corners(v) and not _corners_lambda_sourced(v):
         return False
     labels = _labels(v)
     if "story_unaligned" in labels and not v.get("pivot_exception"):
         return False
+    # Standing direction rule, same as the slip pool: never
+    # Under or GG-No on a card labelled slip-eligible.
     outcome = str(v.get("outcome") or "").strip().lower()
     market = str(v.get("market") or "").lower()
     if outcome.startswith("under") or (
             "or under" in market
             and not outcome.startswith("over")) or (
-            ("gg" in market or "btts" in market or "both teams" in market)
-            and outcome == "no"):
+            ("gg" in market or "btts" in market
+             or "both teams" in market) and outcome == "no"):
         return False
-    return headline_ev(v) is not None
+    ev = headline_ev(v)
+    # A negative_ev label is the expected stamp on a stamped
+    # clean-band pick, not an extra blocker on that path (Q11).
+    lb = _num(v.get("lb_ev"))
+    clean_band = (v.get("slip_eligible") is True and ev is not None
+                  and ev <= 0 and lb is not None
+                  and lb * 100.0 >= CLEAN_BAND_LB_EV_PTS)
+    blocking = {"negative_ev", "negative_value_edge", "data_thin",
+                "raw_edge_quarantine", "below_confidence_floor",
+                "raw_edge_nonpositive"}
+    if clean_band or (v.get("slip_eligible") is True
+                      and ev is not None and ev > 0):
+        # A stale negative label on a stamped pick whose final
+        # price is positive, or inside the clean band, ranks
+        # the pick; it is not a second gate the slip pool does
+        # not apply (20 Dec label/pool split).
+        blocking.discard("negative_ev")
+        blocking.discard("negative_value_edge")
+    if blocking & set(labels):
+        return False
+    if v.get("slip_eligible") is True:
+        if ev is not None and ev <= 0:
+            lb = _num(v.get("lb_ev"))
+            lb_pts = lb * 100.0 if lb is not None else None
+            return lb_pts is not None and lb_pts >= CLEAN_BAND_LB_EV_PTS
+        return ev is not None
+    # No stamp: every gate input must be present and EV positive.
+    if ev is None or ev <= 0:
+        return False
+    if _num(v.get("implied_prob")) is None:
+        return False
+    if (_audit_label(v) or "").upper() not in (
+            "SUPPORTED", "WEAKLY_SUPPORTED"):
+        return False
+    if not v.get("odds_retrieved_at"):
+        return False
+    if v.get("story_aligned") is not True and \
+            "story_aligned" not in labels:
+        return False
+    return True
 
 
 def pick_label(v, booking_time=None):
@@ -451,6 +678,372 @@ def assert_board_counts(rendered, verdicts):
     return actual
 
 
+# Count reconciliation and placeholder ids (20 Dec 2026, Slice B).
+# A listed fixture must end up reported or excluded with a named
+# reason. The 20 Dec board listed 535 fixtures and reported 526:
+# 9 placeholder ids were dropped by the phantom guard with no
+# exclusion surface, even though the listing carried priced
+# BET_GENIUS markets for them. A placeholder id with priced,
+# active markets is a real bookable fixture and must not be
+# dropped. One with no bindable market may be excluded, but only
+# as a named record the report, all-fixtures file and checklist
+# can all show.
+PLACEHOLDER_ID_RE = re.compile(r"^sr:match:11111111")
+
+
+def is_placeholder_id(event_id):
+    """True for sr:match:11111111-prefixed placeholder ids."""
+    return bool(event_id) and bool(
+        PLACEHOLDER_ID_RE.match(str(event_id)))
+
+
+def is_srl_row(row):
+    row = row or {}
+    league = str(row.get("league") or "")
+    home = str(row.get("home") or "")
+    away = str(row.get("away") or "")
+    return ("srl" in league.lower()
+            or home.strip().lower().endswith(" srl")
+            or away.strip().lower().endswith(" srl"))
+
+
+def _odds_num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _market_bindable(market):
+    """One market binds when it has a priced, active outcome."""
+    if not isinstance(market, dict):
+        return False
+    outcomes = market.get("outcomes")
+    if isinstance(outcomes, dict):
+        inactive = {str(x) for x in
+                    (market.get("inactive_outcomes")
+                     or market.get("outcomes_inactive") or [])}
+        return any(str(desc) not in inactive
+                   and (_odds_num(odds) or 0) > 1
+                   for desc, odds in outcomes.items())
+    if isinstance(outcomes, list):
+        return any(isinstance(o, dict)
+                   and o.get("isActive") not in (0, False, "0")
+                   and (_odds_num(o.get("odds")) or 0) > 1
+                   for o in outcomes)
+    return False
+
+
+def bindable_market_count(row):
+    """Priced, active markets on a fixture, event or verdict row.
+
+    Reads the listing snapshot, the event odds packet, or a raw
+    markets list, whichever carries the most bindable markets.
+    A stamped count from acquisition also counts: slim gate rows
+    keep scalar stamps but drop outcome payloads, so the stamp
+    is the proof that travels to the checklist and validator.
+    A bare market total with no priced outcome is not proof.
+    """
+    if not isinstance(row, dict):
+        return 0
+    counts = []
+    sources = [row.get("listing_markets"),
+               (row.get("odds") or {}).get("markets")
+               if isinstance(row.get("odds"), dict) else None,
+               row.get("markets")
+               if isinstance(row.get("markets"), list) else None]
+    for markets in sources:
+        if isinstance(markets, list):
+            counts.append(sum(1 for m in markets
+                              if _market_bindable(m)))
+    if row.get("placeholder_markets_bind") is True:
+        stamped = _num(row.get("placeholder_bindable_markets"))
+        if stamped is not None:
+            counts.append(int(stamped))
+    return max(counts) if counts else 0
+
+
+def placeholder_markets_bind(row):
+    """True when a placeholder id carries bindable markets."""
+    return (isinstance(row, dict)
+            and is_placeholder_id(row.get("eventId"))
+            and bindable_market_count(row) > 0)
+
+
+def stamp_placeholder(row):
+    """Stamp the placeholder probe result on a row, in place."""
+    if isinstance(row, dict) and is_placeholder_id(row.get("eventId")):
+        count = bindable_market_count(row)
+        row["placeholder_id"] = True
+        row["placeholder_bindable_markets"] = count
+        row["placeholder_markets_bind"] = count > 0
+    return row
+
+
+def _listed_market_total(row):
+    for key in ("markets", "marketCount_listing", "market_count"):
+        value = _num((row or {}).get(key))
+        if value is not None:
+            return int(value)
+    odds = (row or {}).get("odds")
+    if isinstance(odds, dict):
+        value = _num(odds.get("market_count"))
+        if value is not None:
+            return int(value)
+        if isinstance(odds.get("markets"), list):
+            return len(odds["markets"])
+    if isinstance((row or {}).get("listing_markets"), list):
+        return len(row["listing_markets"])
+    return None
+
+
+def exclusion_record(row, reason_code=None, reason=None):
+    """One named exclusion record for a listed fixture."""
+    row = row or {}
+    bindable = bindable_market_count(row)
+    if reason_code is None:
+        if is_srl_row(row):
+            reason_code = "srl_simulated"
+            reason = reason or ("Simulated fixture (SRL), excluded "
+                                "from analysis by the standing guard")
+        elif is_placeholder_id(row.get("eventId")) and bindable:
+            reason_code = "placeholder_id_bindable_markets_excluded"
+            reason = reason or (
+                "Placeholder id with %d bindable market(s) was "
+                "excluded; a real fixture must not be dropped"
+                % bindable)
+        elif is_placeholder_id(row.get("eventId")):
+            reason_code = "placeholder_id_no_bindable_markets"
+            reason = reason or (
+                "Placeholder id with no bindable market in the "
+                "listing, so there is nothing to price or book")
+        else:
+            reason_code = "no_verdict_unexplained"
+            reason = reason or ("Listed fixture has no verdict and "
+                                "no recorded exclusion reason")
+    return {
+        "eventId": row.get("eventId"),
+        "home": row.get("home"),
+        "away": row.get("away"),
+        "league": row.get("league"),
+        "kickoff_wat": row.get("kickoff_wat") or row.get("ko"),
+        "event_source": row.get("event_source"),
+        "market_count": _listed_market_total(row),
+        "bindable_markets": bindable,
+        "reason_code": reason_code,
+        "reason": reason,
+    }
+
+
+def split_placeholder_fixtures(rows):
+    """Split listed rows into (kept, excluded records).
+
+    Placeholder rows with bindable markets are kept and stamped.
+    Placeholder rows with none are excluded as named records.
+    Every other row is kept untouched.
+    """
+    kept, excluded = [], []
+    for row in rows or []:
+        if isinstance(row, dict) and is_placeholder_id(
+                row.get("eventId")):
+            stamp_placeholder(row)
+            if row["placeholder_markets_bind"]:
+                kept.append(row)
+            else:
+                excluded.append(exclusion_record(row))
+        else:
+            kept.append(row)
+    return kept, excluded
+
+
+def _row_id(row):
+    if isinstance(row, dict):
+        return row.get("eventId")
+    return row
+
+
+def reconcile_fixture_counts(listed, reported, excluded=None):
+    """Listed must equal reported plus excluded, with reasons.
+
+    listed and reported are fixture or verdict rows (or ids).
+    excluded is a list of exclusion records, each with a named
+    reason_code or reason. A listed row missing from both sides
+    is classified here: SRL and placeholder-with-no-bindable-
+    market rows become named exclusions, a placeholder row with
+    bindable markets is a problem (a real fixture was dropped),
+    and anything else is unexplained. Duplicates, reported rows
+    that were never listed, and exclusions for unlisted rows
+    are problems. Returns counts, the full excluded list,
+    excluded counts by reason, problems, and ok.
+    """
+    listed_rows = list(listed or [])
+    reported_rows = list(reported or [])
+    listed_by_id = {}
+    problems = []
+    for row in listed_rows:
+        eid = _row_id(row)
+        if not eid:
+            problems.append("listed fixture with no eventId: %r"
+                            % (row,))
+        elif eid in listed_by_id:
+            problems.append("duplicate listed eventId %s" % eid)
+        else:
+            listed_by_id[eid] = row if isinstance(row, dict) else {
+                "eventId": eid}
+    reported_ids = []
+    for row in reported_rows:
+        eid = _row_id(row)
+        if not eid:
+            problems.append("reported fixture with no eventId")
+        elif eid in reported_ids:
+            problems.append("duplicate reported eventId %s" % eid)
+        else:
+            reported_ids.append(eid)
+    reported_set = set(reported_ids)
+    for eid in reported_ids:
+        if eid not in listed_by_id:
+            problems.append(
+                "reported fixture %s was never listed" % eid)
+    excluded_records = []
+    excluded_ids = []
+    for rec in excluded or []:
+        if not isinstance(rec, dict) or not rec.get("eventId"):
+            problems.append("exclusion record with no eventId: %r"
+                            % (rec,))
+            continue
+        eid = rec["eventId"]
+        if eid in excluded_ids:
+            problems.append("duplicate exclusion for %s" % eid)
+            continue
+        if eid in reported_set:
+            problems.append(
+                "fixture %s is both reported and excluded" % eid)
+            continue
+        if eid not in listed_by_id:
+            problems.append(
+                "excluded fixture %s was never listed" % eid)
+            continue
+        if not (rec.get("reason_code") or rec.get("reason")):
+            problems.append(
+                "excluded fixture %s has no named reason" % eid)
+            continue
+        row = listed_by_id[eid]
+        if (placeholder_markets_bind(row)
+                and not is_srl_row(row)
+                and rec.get("reason_code") != "srl_simulated"):
+            problems.append(
+                "placeholder fixture %s has %d bindable market(s) "
+                "but was excluded (%s); a real fixture must not "
+                "be dropped" % (eid, bindable_market_count(row),
+                                rec.get("reason_code")
+                                or rec.get("reason")))
+            continue
+        excluded_records.append(rec)
+        excluded_ids.append(eid)
+    excluded_set = set(excluded_ids)
+    unexplained = []
+    for eid, row in listed_by_id.items():
+        if eid in reported_set or eid in excluded_set:
+            continue
+        if is_srl_row(row) or (
+                is_placeholder_id(eid)
+                and not placeholder_markets_bind(row)):
+            rec = exclusion_record(row)
+            excluded_records.append(rec)
+            excluded_ids.append(eid)
+            excluded_set.add(eid)
+        elif placeholder_markets_bind(row):
+            problems.append(
+                "placeholder fixture %s (%s v %s) has %d bindable "
+                "market(s) but no verdict; a real fixture was "
+                "dropped with no exclusion surface"
+                % (eid, row.get("home"), row.get("away"),
+                   bindable_market_count(row)))
+            unexplained.append(eid)
+        else:
+            problems.append(
+                "listed fixture %s (%s v %s) has no verdict and "
+                "no named exclusion reason"
+                % (eid, row.get("home"), row.get("away")))
+            unexplained.append(eid)
+    by_reason = {}
+    for rec in excluded_records:
+        code = rec.get("reason_code") or "named_reason"
+        by_reason[code] = by_reason.get(code, 0) + 1
+    counts = {"listed": len(listed_rows),
+              "reported": len(reported_rows),
+              "excluded": len(excluded_records)}
+    if counts["listed"] != counts["reported"] + counts["excluded"]:
+        problems.append(
+            "count reconciliation failed: listed %d != reported "
+            "%d + excluded %d" % (counts["listed"],
+                                  counts["reported"],
+                                  counts["excluded"]))
+    return {"ok": not problems, "counts": counts,
+            "excluded": excluded_records,
+            "excluded_by_reason": by_reason,
+            "problems": problems,
+            "unexplained_ids": unexplained}
+
+
+def future_selections(verdicts, now):
+    """Bookable selections, earliest kickoff first.
+
+    Future means kickoff is outside the booking buffer, the
+    same rule the cards use. Started selections never enter
+    the index, however strong they were.
+    """
+    rows = [v for v in verdicts or []
+            if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"
+            and bookable(v, now)]
+    return sorted(rows, key=lambda v: (
+        str(v.get("kickoff_wat") or v.get("kickoff") or ""),
+        str(v.get("eventId") or "")))
+
+
+def future_selection_index(verdicts, now, anchor_by_id=None):
+    """Index rows for the future selections, in kickoff order."""
+    anchors = anchor_by_id or {}
+    return [{
+        "eventId": v.get("eventId"),
+        "home": v.get("home"), "away": v.get("away"),
+        "league": v.get("league"),
+        "kickoff_wat": v.get("kickoff_wat") or v.get("kickoff"),
+        "market": v.get("market"), "outcome": v.get("outcome"),
+        "specifier": v.get("specifier"),
+        "odds": v.get("odds"), "confidence": v.get("confidence"),
+        "anchor": anchors.get(v.get("eventId")),
+    } for v in future_selections(verdicts, now)]
+
+
+def presentation_order(fixtures, verdicts_by_id, now):
+    """Future selections first, then future fixtures, then started.
+
+    Each group stays in kickoff order. A late board with most
+    fixtures already started must not bury the fixtures a
+    reader can still act on under the started ones.
+    """
+    verdicts_by_id = verdicts_by_id or {}
+
+    def key(fx):
+        verdict = verdicts_by_id.get(fx.get("eventId")) or {}
+        probe = {"kickoff_wat": verdict.get("kickoff_wat")
+                 or fx.get("kickoff_wat") or fx.get("ko")}
+        if verdict.get("verdict") == "SELECTION" and bookable(
+                probe, now):
+            rank = 0
+        elif bookable(probe, now):
+            rank = 1
+        else:
+            rank = 2
+        return (rank, str(probe["kickoff_wat"] or ""),
+                str(fx.get("eventId") or ""))
+
+    return sorted([f for f in fixtures or []
+                   if isinstance(f, dict)], key=key)
+
+
 def postmortem_label(run_date):
     """Q14: yesterday label from the run date, never hardcoded."""
     dt = parse_time(run_date)
@@ -470,16 +1063,48 @@ def _present(*values):
         if isinstance(value, str) and value.strip().lower() in (
                 "", "none", "not publicly available", "unknown"):
             continue
+        if isinstance(value, (list, tuple, dict)) and not value:
+            continue
         if isinstance(value, (int, float)) and not _num(value):
             continue
         return True
     return False
 
 
-def coverage_vector(v, now=None):
+def _cell_value(cell):
+    """Value of an enrichment val() cell, or the raw value."""
+    if isinstance(cell, dict) and "value" in cell:
+        return cell.get("value")
+    return cell
+
+
+def _dig(block, *keys):
+    cur = block
+    for key in keys:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(key)
+    return cur
+
+
+def coverage_vector(v, now=None, enrich=None, event=None):
     """Q15: coverage vector plus plain tier replaces the data score
-    headline. Quality is capped when core inputs are missing."""
+    headline. Quality is capped when core inputs are missing.
+
+    The vector reads the fixture enrichment record and the
+    event packet, not only verdict fields: a rich Premier
+    League fixture carries xG, Elo, injuries, weather and
+    previews in enrichment_v2.json, and reading the verdict
+    alone printed every card as thin with an empty vector."""
     v = v or {}
+    enrich = enrich if isinstance(enrich, dict) else (
+        v.get("enrichment") if isinstance(v.get("enrichment"), dict)
+        else {})
+    inner = enrich.get("enrichment") \
+        if isinstance(enrich.get("enrichment"), dict) else {}
+    ext = (event or {}).get("external") \
+        if isinstance(event, dict) else {}
+    ext = ext if isinstance(ext, dict) else {}
     xg_kind = str(v.get("xg_kind") or "").strip().lower()
     xg = xg_kind in ("real", "measured", "proxy", "proxy_shots",
                      "shots-proxy", "mirrored", "copied") \
@@ -489,6 +1114,14 @@ def coverage_vector(v, now=None):
         xg = _num(block.get("home")) is not None \
             and _num(block.get("away")) is not None \
             and "apwin" not in str(block.get("source") or "").lower()
+    if not xg:
+        # Enrichment attacking xG (FotMob val cells, both sides)
+        # or the event packet FotMob block.
+        xg = all(_num(_cell_value(_dig(
+            inner, "attacking", side, "xg"))) is not None
+            for side in ("home", "away")) or all(
+            _num(_dig(ext, "fotmob", "xg_" + side, "xg"))
+            is not None for side in ("home", "away"))
     nested = {}
     for holder in (v.get("one_engine"), v.get("coverage"),
                    v.get("enrichment")):
@@ -497,47 +1130,82 @@ def coverage_vector(v, now=None):
             cov = holder.get("coverage")
             if isinstance(cov, dict):
                 nested.update(cov)
-    elo = (_present(v.get("elo_home"), nested.get("elo_home"))
-           and _present(v.get("elo_away"), nested.get("elo_away"))) \
-        or (_num(v.get("elo_w")) or 0) > 0 \
-        or (_num(nested.get("elo_w")) or 0) > 0
+    elo_home = _present(
+        v.get("elo_home"), nested.get("elo_home"),
+        _cell_value(_dig(inner, "elo", "home")),
+        _dig(ext, "elo", "home", "elo"))
+    elo_away = _present(
+        v.get("elo_away"), nested.get("elo_away"),
+        _cell_value(_dig(inner, "elo", "away")),
+        _dig(ext, "elo", "away", "elo"))
+    if (_num(v.get("elo_w")) or 0) > 0 or \
+            (_num(nested.get("elo_w")) or 0) > 0:
+        elo_home = elo_away = True
+    if isinstance(v.get("elo"), dict):
+        elo_home = elo_home or _present(
+            _cell_value(v["elo"].get("home")))
+        elo_away = elo_away or _present(
+            _cell_value(v["elo"].get("away")))
+    elif _present(v.get("elo")):
+        elo_home = elo_away = True
+    availability = _present(
+        v.get("availability"), v.get("injuries"), v.get("lineups"),
+        nested.get("availability"), nested.get("injuries"),
+        nested.get("lineups")) \
+        or any(_present(_cell_value(_dig(
+            inner, "squad_availability", side, key)))
+            for side in ("home", "away")
+            for key in ("confirmed_injuries_fotmob",
+                        "confirmed_injuries", "injuries",
+                        "lineups", "availability"))
+    weather = _present(
+        v.get("weather"), nested.get("weather"),
+        _cell_value(_dig(inner, "match_context", "weather")),
+        _dig(ext, "weather", "value"))
+    news_block = enrich.get("news") \
+        if isinstance(enrich.get("news"), dict) else {}
+    news_rows = sum(
+        len(_dig(news_block, side, "rows") or [])
+        for side in ("home", "away")
+        if isinstance(_dig(news_block, side, "rows"), list))
+    previews = _num(enrich.get("previews_found"))
+    if previews is None:
+        previews = _num(v.get("previews_found"))
+    news = (_num(v.get("news_rows_verified")) or 0) > 0 \
+        or _present(v.get("news"), nested.get("news")) \
+        or news_rows > 0 \
+        or (previews or 0) > 0 \
+        or _present(enrich.get("previews"))
     vector = {
         "xG": "present" if xg else "missing",
-        "Elo": "present" if elo else "missing",
-        "availability": "present" if _present(
-            v.get("availability"), v.get("injuries"), v.get("lineups"),
-            nested.get("availability"), nested.get("injuries"),
-            nested.get("lineups")) else "missing",
-        "weather": "present" if _present(
-            v.get("weather"), nested.get("weather")) else "missing",
-        "news": "present" if (_num(v.get("news_rows_verified")) or 0) > 0
-                or _present(v.get("news"), nested.get("news"))
-                else "missing",
+        "Elo": "present" if elo_home and elo_away else "missing",
+        "availability": "present" if availability else "missing",
+        "weather": "present" if weather else "missing",
+        "news": "present" if news else "missing",
         "odds age": "present" if _age_minutes(v, now) is not None
                     or v.get("odds_retrieved_at") else "missing",
     }
     present = sum(1 for s in vector.values() if s == "present")
     core_missing = [k for k in ("xG", "Elo") if vector[k] == "missing"]
-    score = None
-    for key in ("data_score_published", "story_data_100", "data_100",
-                "data_score"):
-        score = _num(v.get(key))
-        if score is not None:
-            break
+    score = next((_num(v.get(key)) for key in (
+        "data_score_published", "story_data_100", "data_100",
+        "data_score") if _num(v.get(key)) is not None), None)
     if score is None and isinstance(v.get("score_breakdown"), dict):
         score = _num(v["score_breakdown"].get("data"))
     components = v.get("story_data_score_components") or {}
     rich_stats = isinstance(components, dict) and sum(
         _num(components.get(k)) or 0
-        for k in ("last5", "h2h", "stats", "venue", "corners_rates")) >= 40
-    previews = _num(v.get("previews_found")) or 0
+        for k in ("last5", "h2h", "stats", "venue",
+                  "corners_rates")) >= 40
     if present >= 5 and not core_missing:
         tier = "full"
     elif present >= 3 and len(core_missing) < 2:
         tier = "partial"
-    elif score is not None and score >= 55 and (rich_stats or previews):
-        # Rich form, head to head, venue and preview data is not
-        # thin merely because xG and Elo fields were not stamped.
+    elif score is not None and score >= 55 and (
+            rich_stats or (previews or 0) > 0):
+        # Rich form, head to head, venue and preview data is
+        # not thin merely because xG and Elo were not stamped
+        # on the verdict (20 Dec rich fixture read thin).
         tier = "partial"
     else:
         tier = "thin"
@@ -556,26 +1224,32 @@ def coverage_vector(v, now=None):
             "capped_quality": capped, "text": text}
 
 
-def is_thin_tier(v, now=None):
+def is_thin_tier(v, now=None, enrich=None, event=None):
     """Thin-data rule mapped to the tier (Q15): the old score<40
     rule and the tier agree on thin, either one flags it."""
     v = v or {}
     if v.get("thin_data") or v.get("verdict_thin_data") \
             or v.get("story_thin_data"):
         return True
-    cov = coverage_vector(v, now)
+    cov = coverage_vector(v, now, enrich=enrich, event=event)
     return cov["tier"] == "thin" and (
         cov["capped_quality"] is None
         or cov["capped_quality"] <= THIN_QUALITY_CAP)
 
 
-def coverage_counts(verdicts, now=None):
-    """Dashboard counts from the same feature table as the cards."""
+def coverage_counts(verdicts, now=None, enrichment=None,
+                    events=None):
+    """Dashboard counts from the same feature table as the cards.
+    enrichment and events map eventId to the fixture record, the
+    same records the cards read, so counts and cards agree."""
     vs = [v for v in verdicts or [] if isinstance(v, dict)]
     tiers = {"full": 0, "partial": 0, "thin": 0}
     present = {}
     for v in vs:
-        cov = coverage_vector(v, now)
+        cov = coverage_vector(
+            v, now,
+            enrich=(enrichment or {}).get(v.get("eventId")),
+            event=(events or {}).get(v.get("eventId")))
         tiers[cov["tier"]] += 1
         for key, state in cov["vector"].items():
             present[key] = present.get(key, 0) \
@@ -654,14 +1328,14 @@ def card_text(v, booking_time=None):
     lb = _num(v.get("lb_ev"))
     audit_note = ""
     if v.get("evidence_audit_stale"):
-        audit_note = (" Evidence audit is stale for the final pick "
-                      "and odds, so this pick is watchlist until a "
-                      "fresh exact audit passes.")
-    elif (_audit_label(v) or "").upper() in (
+        audit_note = (" Evidence audit is stale for the final "
+                      "pick and odds, so this pick is watchlist "
+                      "until a fresh exact audit passes.")
+    elif accepted_audit_label(v) in (
             "NOT_SUPPORTED", "UNVERIFIABLE"):
         audit_note = (" Evidence audit is %s, so this pick is "
                       "watchlist and not in slips."
-                      % (_audit_label(v) or "").upper())
+                      % accepted_audit_label(v))
     return ("%s: %s%s \u2014 %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
             "Implied (de-vigged fair) %s \u00b7 Value edge %s \u00b7 "
             "Headline EV %s points per 100 staked (%s) \u00b7 "
@@ -679,7 +1353,8 @@ def card_text(v, booking_time=None):
 
 
 def board_data(verdicts, build_time, delivery_time=None,
-               cutoff_time=None, scored_days=None, sample_size=None):
+               cutoff_time=None, scored_days=None, sample_size=None,
+               enrichment=None, events=None):
     """Structured board data beside the HTML (checker wiring).
 
     Percent fields stay percent in *_pct names and are divided by
@@ -691,7 +1366,11 @@ def board_data(verdicts, build_time, delivery_time=None,
     for v in verdicts or []:
         if not isinstance(v, dict):
             continue
-        cov = coverage_vector(v, build_time)
+        cov = coverage_vector(
+            v, build_time,
+            enrich=(enrichment or {}).get(v.get("eventId")),
+            event=(events or {}).get(v.get("eventId")))
+        state = audit_state(v)
         ev = headline_ev(v)
         conf = _num(v.get("confidence"))
         reason = (no_bet_reason(v, build_time)
@@ -704,6 +1383,9 @@ def board_data(verdicts, build_time, delivery_time=None,
             "data_tier": cov["tier"],
             "reason_code": reason["code"] if reason else None,
             "slip_eligible": gate_pass(v, build_time),
+            "audit_label": state["label"],
+            "audit_stale": state["stale"],
+            "watchlist_reason": watchlist_reason(v, build_time),
             "started": started(v, build_time),
             "story_status": ("story_unaligned"
                              if "story_unaligned" in _labels(v)

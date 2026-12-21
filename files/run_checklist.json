@@ -16,8 +16,8 @@
       "id": "acq-count",
       "rule": "Plan \u00a73",
       "stage": "A. Acquisition & identity",
-      "title": "Fixture count reconciles: sweep total = events.json records; every event has odds + market inventory",
-      "verify": "fixtures.json totalNum vs len(events.json); every event has odds.markets non-empty."
+      "title": "Fixture count reconciles: listed = reported + excluded with named reasons; every board event has odds + market inventory",
+      "verify": "fixtures.json listed rows vs verdicts reported plus excluded_fixtures.json and coverage exclusion records, each with a named reason; a placeholder id with bindable markets excluded, or any unexplained listed fixture, FAILs. Every board event has odds.markets non-empty."
     },
     {
       "blocking": true,

@@ -121,6 +121,35 @@ def _no_bet_codes():
     return frozenset()
 
 
+def _board_presentation():
+    """Shared presentation helpers beside this script or in the
+    live files dir. None when unavailable, which fails check 1
+    instead of passing an unverified fixture order."""
+    live = os.path.expanduser(
+        "~/workspace/goals/daily-oracle-report-pipeline/files")
+    for d in (os.path.dirname(os.path.abspath(__file__)), live):
+        path = os.path.join(d, "board_presentation.py")
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location(
+                "goat_board_presentation_verify", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+def _generated_now(html_text, bp):
+    """Build time from the dashboard Generated row."""
+    m = re.search(r"<tr><td>Generated</td><td>([^<]+)</td>",
+                  html_text or "")
+    if not m or bp is None:
+        return None
+    text = html_mod.unescape(m.group(1)).strip()
+    if text.endswith(" WAT"):
+        text = text[:-4].strip().replace(" ", "T") + "+01:00"
+    return bp.parse_time(text)
+
+
 def verdict_list(verdicts):
     """Verdict rows from verdicts.json in any of its known shapes."""
     if isinstance(verdicts, dict) and isinstance(
@@ -289,8 +318,29 @@ def main():
     unavailable_ids = [i for i in fx_ids
                        if i not in ev_map
                        or not ((ev_map[i].get("odds") or {}).get("markets"))]
-    expected_order = [f["eventId"] for f in
-                      sorted(fixtures, key=lambda f: (f.get("ko") or "", f.get("eventId") or ""))]
+    # Presentation order (20 Dec 2026): future selections first,
+    # then future fixtures, then started, each by kickoff at
+    # the build time printed in the dashboard. A late board
+    # must not bury bookable selections under started fixtures.
+    _bp = _board_presentation()
+    _now = _generated_now(html_text, _bp)
+    _verdicts_by_id = {v["eventId"]: v for v in _rows
+                       if v.get("eventId")}
+    if _bp is not None and _now is not None:
+        expected_order = [f["eventId"] for f in
+                          _bp.presentation_order(
+                              fixtures, _verdicts_by_id, _now)]
+        _future_ids = [v["eventId"] for v in
+                       _bp.future_selections(_rows, _now)]
+    else:
+        expected_order = []
+        _future_ids = []
+    _index_at = html_text.find("id='future-selections'")
+    _first_block_at = html_text.find("<section class='card'")
+    _index_first = (_index_at >= 0 and _first_block_at >= 0
+                    and _index_at < _first_block_at
+                    and all(("href='#%s'" % eid) in html_text
+                            for eid in _future_ids))
 
     blocks = section_blocks(html_text)
     block_map = {}
@@ -317,6 +367,7 @@ def main():
     v_problems = verdict_mismatches(blocks, _rows)
     c1 = (len(blocks) == len(fixtures) and not dupes and not missing_in_html
           and not extra_in_html and html_order == expected_order
+          and _index_first
           and sorted(no_record_blocks) == sorted(unavailable_ids)
           and not v_problems)
     record(1, "Fixture presence", c1, [
@@ -325,7 +376,8 @@ def main():
         "duplicate eventIds in HTML: %s" % (dupes or "none"),
         "fixture ids missing from HTML: %s" % (missing_in_html or "none"),
         "extra ids in HTML: %s" % (extra_in_html or "none"),
-        "HTML order == fixtures sorted by (ko, eventId): %s" % (html_order == expected_order),
+        "HTML order == future selections, future fixtures, started (kickoff order inside each): %s" % (html_order == expected_order),
+        "future selections index first, %d future selection link(s): %s" % (len(_future_ids), _index_first),
         "fixtures missing from events.json: %d %s" % (len(missing_ids), missing_ids),
         "'Acquisition record unavailable' blocks: %d, ids match missing set: %s"
         % (len(no_record_blocks), sorted(no_record_blocks) == sorted(unavailable_ids)),

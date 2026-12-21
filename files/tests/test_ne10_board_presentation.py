@@ -35,7 +35,13 @@ def verdict(**over):
          "outcome": "Over 2.5", "odds": 1.85, "confidence": 68,
          "implied_prob": 54.1, "value_edge": 13.9,
          "rationale": "Test rationale.", "specifier": "total=2.5",
-         "edge_basis": "implied"}
+         "edge_basis": "implied",
+         # A real verdict carries the time its odds were retrieved
+         # and its story alignment record. The card gate fails
+         # closed without that gate proof, so the fixture carries
+         # both fields exactly as a real slip-eligible pick does.
+         "odds_retrieved_at": "2026-12-02T08:00:00+00:00",
+         "story_aligned": True}
     v.update(over)
     return v
 
@@ -104,9 +110,13 @@ class FullVerifierCase(unittest.TestCase):
         with_gv = card(verdict(goal_verifier=full_gv()))
         # Market, odds and confidence are identical with and
         # without the block. The label differs on purpose since
-        # 20 Dec 2026: a SUPPORTED audit is the positive proof
-        # for Slip-eligible, and no audit means watchlist. One
-        # pool truth for card, header and slips.
+        # 20 December 2026. The fixture carries the odds retrieval
+        # time and the story alignment record that a real verdict
+        # carries, and the supported audit bound to the exact
+        # selection completes the positive gate proof for the
+        # slip-eligible label. No audit means the proof is
+        # incomplete, so the plain card stays on the watchlist.
+        # One pool truth for card, header and slips.
         sel_suffix = ("Over/Under (total=2.5) \u2014 Over 2.5 @ "
                       "1.85 · Confidence 68%")
         self.assertIn("Analysis pick (watchlist): " + sel_suffix,
