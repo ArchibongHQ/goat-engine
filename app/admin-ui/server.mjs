@@ -41,6 +41,7 @@ import {
   isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
 import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
+import { buildEvaluations, regressionGate, injectedRegressionProof } from './evaluations.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -246,6 +247,9 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/operations/personal-record', minRole: 'operator' },
   { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true },
   { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator' },
+  { method: 'GET', path: '/api/evaluations', minRole: 'viewer' },
+  { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator' },
+  { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true },
   { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
   { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
   { method: 'GET', path: '/api/support', minRole: 'viewer' },
@@ -1765,6 +1769,34 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         godModeRestrictions = result.state;
         return json(res, 200, { ok: true,
           restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
+      }
+      if (path === '/api/evaluations' && req.method === 'GET') {
+        const session = gate(req, res); if (!session) return;
+        audit(session, 'evaluations.view', 'evaluations-console',
+          'Viewed holistic evaluations console', { identityHiddenByDefault: true });
+        return json(res, 200, { ok: true,
+          ...buildEvaluations({ now: now().getTime() }) });
+      }
+      if (path === '/api/evaluations/injected-regression-proof' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const proof = injectedRegressionProof();
+        audit(session, 'evaluations.injected_regression_proof', 'evaluations-console',
+          'Ran injected regression proof', { ok: proof.ok,
+            named: proof.named.map((item) => item.workflow + ':' + item.verdict) });
+        return json(res, 200, { ok: proof.ok, ...proof });
+      }
+      if (path === '/api/evaluations/regression-gate' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          reason: body.reason, mutation: true }); if (!session) return;
+        const result = regressionGate(body);
+        audit(session, result.blocks ? 'evaluations.gate_blocked'
+          : result.alerts ? 'evaluations.gate_alert' : 'evaluations.gate_recorded',
+          String(body.workflow || 'evaluations'), body.reason,
+          { changeType: result.changeType, verdict: result.verdict,
+            mode: result.mode, hardFailures: result.hardFailures,
+            changedFailures: result.changedFailuresFirst });
+        return json(res, result.blocks ? 403 : 200, { ok: !result.blocks, result });
       }
       if (path === '/api/challenge' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
