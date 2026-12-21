@@ -48,6 +48,10 @@ import {
   assignPermission, revokePermission,
   recertificationState, attemptedMisuseMatrix,
 } from './notification-rbac.mjs';
+import {
+  buildAgentsConsole, createHerdrClient, dispatchRepairViaHerdr,
+  injectedAgentsProof, PROMPT_TEMPLATES,
+} from './herdr-agents.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -253,6 +257,10 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/operations/personal-record', minRole: 'operator' },
   { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true },
   { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator' },
+  { method: 'GET', path: '/api/agents', minRole: 'operator' },
+  { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator' },
+  { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true },
+  { method: 'POST', path: '/api/agents/prompt', minRole: 'operator', stepUp: true },
   { method: 'GET', path: '/api/evaluations', minRole: 'viewer' },
   { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator' },
   { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true },
@@ -899,6 +907,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     now: () => now().getTime() });
   const accessGrants = [];
   const deniedAttempts = [];
+  // Herdr manages every worker and reviewer session from the
+  // dedicated agents section. The client talks to the local
+  // Herdr command line program with argument arrays and no
+  // shell. Tests inject a fake client. Production injects the
+  // real client only where Herdr is installed and running, and
+  // a missing Herdr reads as missing, never as running agents.
+  const herdrClient = env.herdrClient || createHerdrClient({
+    binary: env.HERDR_BIN || 'herdr',
+    session: env.HERDR_SESSION || null, timeoutMs: 8000 });
+  const agentDispatchBoard = [];
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // A written reason is text a person typed: no coercion of objects,
@@ -1815,6 +1833,92 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         godModeRestrictions = result.state;
         return json(res, 200, { ok: true,
           restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
+      }
+      if (path === '/api/agents' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'operator',
+          permission: 'agents:view' }); if (!session) return;
+        const [status, listed] = await Promise.all([
+          herdrClient.status(), herdrClient.listAgents()]);
+        const liveAgents = Array.isArray(listed.result)
+          ? listed.result
+          : (listed.result?.agents || listed.result?.result?.agents || []);
+        const view = buildAgentsConsole({
+          herdr: status.ok || listed.ok ? {
+            state: 'running', session: env.HERDR_SESSION || 'default',
+            version: status.result?.version || null,
+          } : null,
+          agents: listed.ok ? liveAgents : [],
+          receipts: env.modelReceipts || [],
+          tokenPass: env.tokenPass || null,
+          repairQueue: agentDispatchBoard,
+          now: now().getTime(),
+        });
+        audit(session, 'agents.view', 'herdr-agents-console',
+          'Viewed Herdr managed agents console',
+          { herdrState: view.herdr.state, agents: view.counts.total,
+            blocked: view.counts.blocked,
+            tokenPassState: view.tokenPass.state });
+        return json(res, 200, { ok: true, ...view });
+      }
+      if (path === '/api/agents/injected-proof' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'operator',
+          permission: 'agents:view' }); if (!session) return;
+        const proof = await injectedAgentsProof();
+        audit(session, 'agents.injected_proof', 'herdr-agents-console',
+          'Ran Herdr agents injected failure proof', { ok: proof.ok });
+        return json(res, 200, { ok: proof.ok, ...proof });
+      }
+      if (path === '/api/agents/dispatch-repair' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'agents:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const result = await dispatchRepairViaHerdr(body, {
+          client: herdrClient, cwd: env.HERDR_WORKSPACE_CWD || null,
+          now: now().getTime(),
+          notify: async (note) => notificationRouter.route({
+            severity: note.severity, source: 'herdr-agents',
+            title: 'Repair dispatched', section: 'agents',
+            soundUsers: [{ id: session.account.id,
+              role: session.account.role, soundSections: ['agents'] }],
+          }),
+        });
+        agentDispatchBoard.unshift({
+          trigger: body.trigger || null,
+          severity: result.assignment?.severity || null,
+          breakClass: result.assignment?.breakClass || null,
+          worker: result.pairing?.workerKind || result.assignment?.model || null,
+          reviewer: result.pairing?.reviewerKind || result.assignment?.checker || null,
+          state: result.stage, target: body.target || null,
+          needsPeterApproval: Boolean(result.needsPeterApproval
+            || result.assignment?.needsPeterApproval),
+        });
+        audit(session, result.ok ? 'agents.repair_dispatched'
+          : 'agents.repair_dispatch_refused',
+        String(body.target || body.trigger || 'agents'), body.reason,
+        { stage: result.stage, error: result.error || null,
+          workerName: result.workerName || null,
+          reviewerName: result.reviewerName || null,
+          needsPeterApproval: Boolean(result.needsPeterApproval) });
+        return json(res, result.ok ? 200 : 403, result);
+      }
+      if (path === '/api/agents/prompt' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'agents:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const target = String(body.target || '').trim();
+        const text = body.simplicityOnly
+          ? PROMPT_TEMPLATES.simplicity
+          : String(body.text || '').trim().slice(0, 4000);
+        if (!target || !text) return fail(res, 422, 'target_and_text_required');
+        const result = await herdrClient.promptAgent({ target, text });
+        audit(session, result.ok ? 'agents.prompted' : 'agents.prompt_refused',
+          target, body.reason,
+          { simplicityOnly: Boolean(body.simplicityOnly),
+            error: result.error || null });
+        return json(res, result.ok ? 200 : 502,
+          { ok: result.ok, error: result.error || null, target });
       }
       if (path === '/api/evaluations' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
