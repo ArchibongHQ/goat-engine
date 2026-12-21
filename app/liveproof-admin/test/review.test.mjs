@@ -96,23 +96,27 @@ for (const [label, path, body] of ENCODED_OPERATOR_MUTATIONS) {
     const { app } = await fresh(t);
     const operator = await login(app, 'operator');
     const beforeState = stateSnapshot(app);
+    const auditBefore = auditSnapshot(app);
+    assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
     const r = await raw(app, 'POST', path, { token: operator, body: { ...body, reason: 'encoded probe' } });
     assert.equal(r.status, 403, `${path} got ${r.status} ${r.text}`);
     assert.equal(r.body.error, 'step_up_required');
     assert.deepEqual(stateSnapshot(app), beforeState, 'refused mutation changed state');
-    assert.deepEqual(auditSnapshot(app), [], 'refused mutation wrote audit');
+    assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
   });
 }
 
 test('RBAC bypass: encoded admin mutation without step-up stays refused upstream', async (t) => {
   const { app } = await fresh(t);
   const admin = await login(app, 'admin');
+  const auditBefore = auditSnapshot(app);
+  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
   const r = await raw(app, 'POST', '/%61pi/kill-switches/feature%3Apayments', {
     token: admin, body: { engaged: true, reason: 'encoded probe' },
   });
   assert.equal(r.status, 403, r.text);
   assert.equal(app.upstreamState.killSwitches.get('feature:payments'), true, 'switch state flipped');
-  assert.deepEqual(auditSnapshot(app), []);
+  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
 });
 
 test('RBAC bypass: encoded audit read still denies viewer and operator', async (t) => {
@@ -152,10 +156,12 @@ test('RBAC bypass: viewer cannot step up, then cannot mutate', async (t) => {
   const step = await raw(app, 'POST', '/api/auth/step-up', { token: viewer, body: { password: PASSWORD } });
   assert.equal(step.status, 403, step.text);
   const beforeState = stateSnapshot(app);
+  const auditBefore = auditSnapshot(app);
+  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
   const r = await raw(app, 'POST', '/api/support/s1/draft-approve', { token: viewer, body: { reason: 'viewer probe' } });
   assert.equal(r.status, 403, r.text);
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), []);
+  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
 });
 
 test('RBAC bypass: tampered token and wrong auth scheme are refused', async (t) => {
@@ -179,12 +185,14 @@ test('RBAC bypass: lowercase post method does not skip the guard', async (t) => 
   const { app } = await fresh(t);
   const operator = await login(app, 'operator');
   const beforeState = stateSnapshot(app);
+  const auditBefore = auditSnapshot(app);
+  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
   const r = await raw(app, 'post', '/api/board-runs/incidents/i1/acknowledge', {
     token: operator, body: { reason: 'lowercase probe' },
   });
   assert.equal(r.status, 403, r.text);
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), []);
+  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
 });
 
 test('RBAC bypass: path shape variants never mutate without step-up', async (t) => {
@@ -204,12 +212,14 @@ test('RBAC bypass: path shape variants never mutate without step-up', async (t) 
     '/api/support/s1/draft-approve?reason=query',
   ];
   const beforeState = stateSnapshot(app);
+  const auditBefore = auditSnapshot(app);
+  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
   for (const path of variants) {
     const r = await raw(app, 'POST', path, { token: operator, body: { reason: 'variant probe' } });
     assert.ok([403, 404].includes(r.status), `${path} got ${r.status} ${r.text}`);
   }
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), []);
+  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
 });
 
 test('RBAC bypass: non-POST methods on mutation routes change nothing', async (t) => {
