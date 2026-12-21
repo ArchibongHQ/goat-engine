@@ -166,6 +166,35 @@ def _labels(v):
     return out
 
 
+def arbiter_final(v):
+    """One definition, shared with the clean pool and slips."""
+    try:
+        import leg_parity
+        return leg_parity.arbiter_final(v)
+    except Exception:  # noqa: BLE001 - recorded stamp stands
+        arbiter = (v or {}).get("arbiter")
+        return isinstance(arbiter, dict) \
+            and arbiter.get("mode") == "live"
+
+
+RANKING_LABELS = ("negative_ev", "negative_value_edge",
+                  "story_unaligned", "audit_weakly_supported",
+                  "data_thin", "thin_data")
+
+
+def ranking_labels(v):
+    """Ranking labels named honestly. On an Arbiter final they
+    rank the leg behind cleaner legs. They never fence it."""
+    labels = set(_labels(v))
+    out = [name for name in RANKING_LABELS if name in labels]
+    if (v or {}).get("thin_data") and "thin_data" not in out:
+        out.append("thin_data")
+    if accepted_audit_label(v) == "WEAKLY_SUPPORTED" \
+            and "audit_weakly_supported" not in out:
+        out.append("audit_weakly_supported")
+    return out
+
+
 def _audit_key(audit):
     """Stamped selection key of an audit, or None when unbound."""
     if not isinstance(audit, dict):
@@ -427,11 +456,14 @@ def gate_pass(v, booking_time=None):
         return False
     if booking_time is not None and not bookable(v, booking_time):
         return False
-    if v.get("thin_data") or v.get("verdict_thin_data") \
-            or v.get("story_thin_data"):
+    final = arbiter_final(v)
+    if not final and (v.get("thin_data")
+                      or v.get("verdict_thin_data")
+                      or v.get("story_thin_data")):
         return False
-    if _under_direction(v) or audit_blocked(v) \
-            or _speculative_only(v):
+    if _under_direction(v) or audit_blocked(v):
+        return False
+    if _speculative_only(v) and not final:
         return False
     # Corners and clean-sheet legs need a SUPPORTED audit in
     # the slip pool, and a corners leg needs its sourced
@@ -462,8 +494,9 @@ def watchlist_reason(v, booking_time=None):
     if v.get("slip_eligible") is False \
             or nested.get("slip_eligible") is False:
         parts.append("marked slip-ineligible by the gate")
-    if v.get("thin_data") or v.get("verdict_thin_data") \
-            or v.get("story_thin_data"):
+    if not arbiter_final(v) and (v.get("thin_data")
+                                 or v.get("verdict_thin_data")
+                                 or v.get("story_thin_data")):
         parts.append("thin data")
     if _under_direction(v):
         parts.append("Under or GG-No direction never slips")
@@ -487,7 +520,7 @@ def watchlist_reason(v, booking_time=None):
         parts.append("evidence audit is stale, " + detail +
                      "so a fresh audit on the exact final leg "
                      "is required before slip use")
-    if _speculative_only(v):
+    if _speculative_only(v) and not arbiter_final(v):
         parts.append("speculative only, Lottery labelled, never a "
                      "clean slip")
     if (_is_corners(v) or _is_clean_sheet(v)) \
@@ -1456,7 +1489,7 @@ def card_text(v, booking_time=None):
         audit_note = (" Evidence audit is %s, so this pick is "
                       "watchlist and not in slips."
                       % accepted_audit_label(v))
-    return ("%s: %s%s \u2014 %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
+    return ("%s: %s%s: %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
             "Implied (de-vigged fair) %s \u00b7 Value edge %s \u00b7 "
             "Headline EV %s points per 100 staked (%s) \u00b7 "
             "lower-bound EV %s (pessimistic chance; see Notes)"
@@ -1500,10 +1533,26 @@ def board_data(verdicts, build_time, delivery_time=None,
                   if v.get("verdict") != "SELECTION" else None)
         cards.append({
             "fixture_id": v.get("eventId"),
+            "home": v.get("home"), "away": v.get("away"),
+            "kickoff": v.get("kickoff_wat") or v.get("kickoff"),
+            "verdict": v.get("verdict"),
+            "market": v.get("market"),
+            "specifier": v.get("specifier") or "",
+            "outcome": v.get("outcome"), "odds": v.get("odds"),
+            "thin_data": bool(v.get("thin_data")),
+            "verdict_data_tier": v.get("data_tier"),
+            "headline_market": v.get("headline_market")
+            or v.get("market"),
+            "headline_outcome": v.get("headline_outcome")
+            or v.get("outcome"),
+            "headline_divergence": v.get("headline_divergence"),
+            "ranking_labels": ranking_labels(v),
+            "arbiter_final": arbiter_final(v),
             "card_label": pick_label(v, build_time),
             "card_text": card_text(v, build_time),
             "coverage_vector": cov["vector"],
-            "data_tier": cov["tier"],
+            "coverage_tier": cov["tier"],
+            "data_tier": v.get("data_tier") or cov["tier"],
             "reason_code": reason["code"] if reason else None,
             "slip_eligible": gate_pass(v, build_time),
             "audit_label": state["label"],
@@ -1537,6 +1586,33 @@ def board_data(verdicts, build_time, delivery_time=None,
     assert counts["slip_eligible"] + counts["watchlist"] \
         + counts["no_bets"] + counts["started"] == counts["fixtures"], \
         "dashboard counts do not sum to fixtures: %r" % counts
+    rows = [v for v in verdicts or [] if isinstance(v, dict)]
+    reconciliation = {
+        "fixtures": len(rows),
+        "selections": sum(1 for v in rows
+                          if v.get("verdict") == "SELECTION"),
+        "no_bets": sum(1 for v in rows
+                       if v.get("verdict") != "SELECTION"),
+        "arbiter_finals": sum(1 for c in cards
+                              if c["arbiter_final"]),
+        "slip_eligible": counts["slip_eligible"],
+        "watchlist": counts["watchlist"],
+        "started": counts["started"],
+        "thin_mismatches": sum(
+            1 for v in rows
+            if isinstance(v.get("thin_data"), bool)
+            and v.get("data_tier") in ("thin", "full")
+            and bool(v["thin_data"]) != (v["data_tier"] == "thin")),
+        "headline_divergences": sum(
+            1 for c in cards if c["headline_divergence"]),
+        "unstamped_eligibility": sum(
+            1 for v in rows
+            if not isinstance(v.get("slip_eligible"), bool)),
+    }
+    assert reconciliation["selections"] \
+        + reconciliation["no_bets"] == reconciliation["fixtures"], \
+        "selection and No bet counts do not sum to fixtures: %r" \
+        % reconciliation
     return {
         "header": {
             "build_time": str(build_time),
@@ -1548,6 +1624,7 @@ def board_data(verdicts, build_time, delivery_time=None,
             "scored_days": scored_days,
             "sample_size": sample_size,
             "counts": counts,
+            "reconciliation": reconciliation,
             "odds_age": odds_age_stats(verdicts, build_time),
         },
         "cards": cards,

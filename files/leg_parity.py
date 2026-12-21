@@ -88,6 +88,23 @@ LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
 # only the two named exceptions may carry an excluded leg, so a
 # new slip cannot become label-only by omission.
 LABEL_ONLY_CATEGORIES = frozenset({"lottery_ticket", "overnight"})
+
+
+def arbiter_final(leg):
+    """True when this row is the Arbiter final selection.
+
+    Peter ruling, 17:50 West Africa Time on 21 December 2026:
+    ranking labels on an Arbiter final rank it behind cleaner
+    legs. They do not fence it from clean category consideration.
+    Hard blocks still fence it. This one definition is read by
+    the board cards, the clean pool and the slip builder, so the
+    three surfaces cannot split again.
+    """
+    leg = leg or {}
+    arbiter = leg.get("arbiter")
+    if isinstance(arbiter, dict) and arbiter.get("mode") == "live":
+        return True
+    return leg.get("source") == "arbiter_final"
 CLEAN_CATEGORIES = frozenset({
     # Strategy slips, 17 Dec 2026 (12 categories, clean floor).
     "steady_2", "steady_5", "bold_10", "bold_20", "long_50",
@@ -629,7 +646,9 @@ def slip_admission_ok(category, leg, odds=None):
     # above is already booked and cannot be unbooked.
     if audit_block_reasons(leg):
         return False
-    if (leg or {}).get("thin_data"):
+    if (leg or {}).get("thin_data") and not (
+            arbiter_final(leg)
+            and _cat(category) not in LOTTERY_CATEGORIES):
         return False
     if _coherence_blocks(leg):
         return False
@@ -648,7 +667,9 @@ def admission_reasons(category, leg, odds=None):
     if overnight_record_exempt(category, leg):
         return []
     reasons = list(audit_block_reasons(leg))
-    if (leg or {}).get("thin_data"):
+    if (leg or {}).get("thin_data") and not (
+            arbiter_final(leg)
+            and _cat(category) not in LOTTERY_CATEGORIES):
         reasons.append("thin_data")
     if _coherence_blocks(leg):
         reasons.append("coherence_quarantine")
