@@ -129,10 +129,10 @@ const SCREENS = [
   ['stepup', 'Step-up MFA', '/api/auth/me'],
 ];
 const SUBS = {
-  overview: 'Counts from the local store. Empty is honest: no users, wins or money are invented.',
-  users: 'Tier catalogue as decided, with local user records below. Tier changes and suspension need admin, step-up and a reason.',
-  entitlements: 'What each account may access. Entitlement comes from a signed payment webhook at deploy, never from this screen alone.',
-  payments: 'Payment records and reconciliation state. No money moves in this local UI.',
+  overview: 'Counts from the joined local stores. Empty is honest: no users, wins or money are invented.',
+  users: 'Tier catalogue as decided, with real user records below when the public app store is joined. Real records are read only until write-through proof exists.',
+  entitlements: 'What each account may access. Real entitlements come from the public app and billing stores and stay read only in admin.',
+  payments: 'Real checkout records and reconciliation state from the joined stores. No money moves in this local UI, and real records stay read only.',
   board: 'Daily board runs and withheld incidents. A withheld board is an incident to acknowledge, never a silent fallback.',
   challenge: 'Moderate Challenge entries and fulfil prizes. Prize fulfilment needs admin, step-up and a reason.',
   codehub: 'Moderate real shared codes from the public app, with report and decision history. Bookmaker is compulsory on every post.',
@@ -170,11 +170,15 @@ function table(headers, rows) {
 }
 const badge = (t, cls) => '<span class="badge ' + (cls || '') + '">' + esc(t) + '</span>';
 const ph = (item) => item.placeholder ? ' ' + badge('local placeholder') : '';
+const sourceLabel = (item) => item.placeholder ? badge('local placeholder')
+  : item.source === 'billing_store' ? badge('billing store', 'ok')
+  : item.source === 'public_app_store' ? badge('public app store', 'ok')
+  : esc(item.source || 'local');
 const seedBtn = (kind, label) => '<button class="act ghost" data-seed="' + kind + '">' + label + '</button>';
 
 const RENDER = {
   overview(d) {
-    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + v + '</b><span>' + esc(k) + '</span></div>').join('');
+    const cards = Object.entries(d.counts).map(([k, v]) => '<div class="card"><b>' + esc(v ?? 'unknown') + '</b><span>' + esc(k) + '</span></div>').join('');
     const latest = d.boardHistory && d.boardHistory.latestRun;
     const boardNote = '<p class="sub">' + esc(d.note || '') + '</p>' +
       (latest ? '<p class="sub">Latest board run: ' + esc(latest.date) + ', status ' + esc(latest.status) +
@@ -186,25 +190,43 @@ const RENDER = {
       table(['Kill switch', 'State'], d.killSwitches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok')]));
   },
   users(d) {
-    return table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      table(['Tier', 'Price (naira)', 'Days', 'Note'], d.tiers.map((t) => [esc(t.label) + ' (' + esc(t.code) + ')', t.naira, t.days, esc(t.note)])) +
       '<p class="sub">Beta cohort: ' + d.betaCohort.founding + ' founding of ' + d.betaCohort.target + ' target. Consent records: ' + d.consentRecords.length + '.</p>' +
-      table(['User', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Actions'], d.users.map((u) => [esc(u.id), esc(u.tier), esc(u.status || 'active'),
-        esc(u.betaCohort || 'none'), u.foundingBadge ? badge('founding', 'ok') : 'no',
-        '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>']));
+      table(['User', 'Email', 'Tier', 'Status', 'Beta cohort', 'Founding badge', 'Source', 'Actions'], d.users.map((u) => [
+        esc(u.id), esc(u.email || 'not recorded'), esc(u.tier), esc(u.status || 'active'),
+        esc(u.betaCohort || 'none'), u.foundingBadge ? badge('founding', 'ok') : 'no', sourceLabel(u),
+        u.readOnly ? badge('read only') : '<button class="act ghost" data-user-suspend="' + esc(u.id) + '">Suspend or restore</button>',
+      ]));
   },
   entitlements(d) {
-    return '<p class="sub">Grant, extend and revoke need admin, step-up and a reason. An active self-exclusion blocks grants.</p>' +
-      table(['Entitlement', 'User', 'Tier', 'Status', 'Expires', 'Actions'], d.entitlements.map((e) => [esc(e.id), esc(e.userId), esc(e.tier), esc(e.status), esc(e.expiresAt || 'unknown'),
-      e.status === 'revoked' ? '' : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>']));
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      '<p class="sub">Placeholder grant, extend and revoke actions need admin, step-up and a reason. Real entitlements stay read only. An active self-exclusion blocks placeholder grants.</p>' +
+      table(['Entitlement', 'User', 'Tier', 'Status', 'Granted', 'Expires', 'Source', 'Actions'], d.entitlements.map((e) => [
+        esc(e.id), esc(e.userId), esc(e.tier), esc(e.status), esc(e.grantedAt || 'unknown'),
+        esc(e.expiresAt || 'unknown'), sourceLabel(e),
+        e.readOnly ? badge('read only') : e.status === 'revoked' ? ''
+          : '<button class="act ghost" data-ent-extend="' + esc(e.id) + '">Extend 1 day</button><button class="act danger" data-ent-revoke="' + esc(e.id) + '">Revoke</button>',
+      ]));
   },
   payments(d) {
     const r = d.reconciliation;
-    return '<div class="cards"><div class="card"><b>' + r.total + '</b><span>payments</span></div>' +
+    return '<p class="sub">' + esc(d.note || '') + '</p>' +
+      '<div class="cards"><div class="card"><b>' + r.total + '</b><span>payments</span></div>' +
       '<div class="card"><b>' + r.mismatches + '</b><span>unreconciled</span></div></div><p class="sub">' + esc(r.rule) + '</p>' +
-      table(['Payment', 'User', 'Amount', 'Status', 'Reconciled', 'Actions'], d.payments.map((p) => [esc(p.id), esc(p.userId), esc(p.amount ?? 'unknown'), esc(p.status),
-        p.reconciled ? badge('yes', 'ok') : badge('no', 'bad'),
-        (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
-        (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record refund</button>' : '')]));
+      table(['Payment', 'User', 'Tier', 'Amount', 'Provider', 'Status', 'Reconciled', 'Source', 'Actions'], d.payments.map((p) => [
+        esc(p.id), esc(p.userId), esc(p.tier || 'not recorded'),
+        esc(p.amount ?? 'unknown') + ' ' + esc(p.currency || 'NGN'), esc(p.provider || 'not recorded'), esc(p.status),
+        p.reconciled ? badge('yes', 'ok') : badge(p.reconciliationStatus || 'no', 'bad'), sourceLabel(p),
+        p.readOnly ? badge('read only')
+          : (p.reconciled ? '' : '<button class="act" data-pay-reconcile="' + esc(p.id) + '">Mark reconciled</button>') +
+            (p.status === 'paid' ? '<button class="act danger" data-pay-refund="' + esc(p.id) + '">Record credit</button>' : ''),
+      ])) +
+      (r.mismatchQueue?.length
+        ? '<h3>Mismatch queue</h3>' + table(['Reference', 'Reason', 'At'], r.mismatchQueue.map((m) => [
+          esc(m.reference || 'not recorded'), esc(m.reason), esc(m.at || 'unknown'),
+        ]))
+        : '');
   },
   board(d) {
     return '<p class="sub">' + esc(d.note || '') + '</p><h3>Runs</h3>' +

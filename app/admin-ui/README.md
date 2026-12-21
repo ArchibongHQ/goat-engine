@@ -3,15 +3,21 @@
 GOAT AI admin UI is local operations software to help beta operators run the
 service safely with role gates, reason-required actions and an audit log.
 
-Standalone. No dependencies. User, payment, and vendor state is seeded empty
-and labelled local placeholder until the real providers are wired. The
-overview and board runs screens read real summary history from the local
-daily run folders, showing run status, fixture and selection counts, booked
-slip count, checklist counts, withheld causes, and fix attempt status. Slip
-codes and fixture picks are not shown on those admin screens. Set
-`GOAT_DAILY_RUNS_DIR` when the daily run folders live somewhere else. No
-invented users, wins or money. No vendor keys are read, and no money moves
-here. The audit log is the one durable part:
+Standalone. No dependencies. The overview, users and tiers, entitlements,
+and payments screens read real account records from the public app store
+named by `GOAT_LOCAL_DB` and the billing store named by
+`GOAT_PAYMENTS_STORE_PATH`, plus any clearly labelled local placeholder
+items. Real records are read only in admin until public app merge
+protection makes write-through safe. Password material, session hashes,
+provider event identifiers, and private account link identifiers are never
+shown. The overview and board runs screens also read real summary history
+from the local daily run folders, showing run status, fixture and selection
+counts, booked slip count, checklist counts, withheld causes, and fix
+attempt status. Slip codes and fixture picks are not shown on those admin
+screens. Set `GOAT_DAILY_RUNS_DIR` when the daily run folders live somewhere
+else. Vendor state remains local placeholder until the real providers are
+wired. No invented users, wins or money. No vendor keys are read, and no
+money moves here. The audit log is the one durable part:
 set `ADMIN_AUDIT_LOG_PATH` to a file path and the hash-chained audit entries
 are appended to that file (one JSON entry per line, fsynced) and survive
 restart. Without it the audit log stays in memory, as before.
@@ -148,6 +154,18 @@ articles, macros, tags, tier routes and the rota shape.
   and decision history. One decision only, a second returns 409, and a
   rejected entry stops counting on the public leaderboard. Without the
   store the queue says it is not joined, and a corrupt store returns 503.
+- Account record join: with `GOAT_LOCAL_DB` set, real users, legal consent
+  records, founding rows, trial state, local checkouts, and local
+  entitlements reach the admin screens. With `GOAT_PAYMENTS_STORE_PATH`
+  set, billing checkouts, billing entitlements including queued passes,
+  and the mismatch queue join the same screens. The localhost supervisor
+  exports the billing path beside the public app store for both
+  processes. Real records are read only, and a mutation aimed at one
+  returns 409 after the normal role, step-up, and reason gate, with the
+  denial written to audit. Placeholder records stay labelled and mutable
+  for rehearsal. Without either path the screens say they are not joined.
+  A corrupt account store returns 503 on the account routes and makes
+  health account counts unknown, never zero.
 - The public app carries no admin route, import or credential. A test
   scans it. Locally the admin server binds loopback only.
 - Queue rehearsal: operator and admin can add a clearly labelled local

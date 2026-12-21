@@ -15,6 +15,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export HOST="${HOST:-127.0.0.1}"
 export GOAT_LOCAL_DB="${GOAT_LOCAL_DB:-$HOME/workspace/scratch/goat-deploy-prep-2026-12-16/local-db.json}"
+export GOAT_PAYMENTS_STORE_PATH="${GOAT_PAYMENTS_STORE_PATH:-$(dirname "$GOAT_LOCAL_DB")/payments.json}"
 export GEMINI_HELPER_PATH="${GEMINI_HELPER_PATH:-$HOME/workspace/custom-connectors/custom.gemini-defter3/bin/gemini_chat.py}"
 export PAYSTACK_HELPER_PATH="${PAYSTACK_HELPER_PATH:-$HOME/workspace/custom-connectors/custom.paystack-test/bin/paystack_test.py}"
 cd "$ROOT"
