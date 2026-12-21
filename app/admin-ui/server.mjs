@@ -2290,9 +2290,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const exclusion = find('selfExclusions', seg[3]); if (!exclusion) return fail(res, 404, 'exclusion_not_found');
           if (exclusion.status !== 'active') return fail(res, 409, 'already_decided', { status: exclusion.status });
-          if (new Date(exclusion.endsAt).getTime() <= now().getTime()) {
-            return fail(res, 409, 'already_decided', { status: 'expired' });
-          }
+          // An exclusion whose end date has passed reads expired on
+          // every screen, and reversing it here is the close out that
+          // records the ending, so it succeeds and is audited below.
           // Q14 hard rule: nobody reverses a self-exclusion early. Not
           // support, not admin. The denial itself is audited.
           if (new Date(exclusion.endsAt).getTime() > now().getTime()) {
