@@ -48,6 +48,7 @@ const seed = {
     },
     { id: 'pay-pending', userId: 'seed-user', amount: 200, status: 'pending', reconciled: false },
     { id: 'pay-success', userId: 'seed-user', amount: 200, status: 'success', reconciled: false },
+    { id: 'pay-successful', userId: 'seed-user', amount: 200, status: 'successful', reconciled: false },
     {
       id: 'pay-credit', userId: 'seed-user', amount: 200,
       status: 'credit_recorded_local', reconciled: false,
@@ -133,6 +134,54 @@ test('a payment recorded with the success spelling of paid reconciles the same w
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.equal(first.body.payment.reconciled, true);
     assert.equal(first.body.payment.reconciledAt, NOW.toISOString());
+  } finally {
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('credit is recorded for every settled spelling of paid, and only once', async () => {
+  const app = await start(structuredClone(seed));
+  try {
+    for (const id of ['pay-open', 'pay-success', 'pay-successful']) {
+      const credited = await app.call(`/api/payments/${id}/refund`, {
+        method: 'POST', token: app.token,
+        body: { reason: 'record service credit for a settled payment' },
+      });
+      assert.equal(credited.status, 200, JSON.stringify(credited.body));
+      assert.equal(credited.body.payment.status, 'credit_recorded_local');
+      assert.equal(credited.body.payment.creditRecordedAt, NOW.toISOString());
+      assert.equal(credited.body.moneyMoved, false);
+      const second = await app.call(`/api/payments/${id}/refund`, {
+        method: 'POST', token: app.token,
+        body: { reason: 'record credit for the same payment again' },
+      });
+      assert.equal(second.status, 409, JSON.stringify(second.body));
+      assert.equal(second.body.error, 'payment_not_creditable');
+      assert.equal(second.body.status, 'credit_recorded_local');
+    }
+    const audit = await app.call('/api/audit?action=payment.credit_recorded', { token: app.token });
+    assert.equal(audit.body.entries.length, 3);
+  } finally {
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('a payment that is not settled cannot be credited', async () => {
+  const app = await start(structuredClone(seed));
+  try {
+    for (const [id, status] of [['pay-pending', 'pending'], ['pay-credit', 'credit_recorded_local']]) {
+      const refused = await app.call(`/api/payments/${id}/refund`, {
+        method: 'POST', token: app.token,
+        body: { reason: 'record credit for an unsettled payment' },
+      });
+      assert.equal(refused.status, 409, JSON.stringify(refused.body));
+      assert.equal(refused.body.error, 'payment_not_creditable');
+      assert.equal(refused.body.status, status);
+    }
+    const payments = await app.call('/api/payments', { token: app.token });
+    const pending = payments.body.payments.find((p) => p.id === 'pay-pending');
+    assert.equal(pending.status, 'pending');
+    assert.equal(pending.creditRecordedAt, undefined);
   } finally {
     await new Promise((resolve) => app.server.close(resolve));
   }

@@ -213,7 +213,12 @@ articles, macros, tags, tier routes and the rota shape.
   recorded credit is already settled, and reconciling a payment
   that is already reconciled is refused as already decided, so
   the first reconciliation time stands and no settled record is
-  decided twice. Both refusals are audited.
+  decided twice. Both refusals are audited. Credit recording
+  accepts the same three settled spellings of paid that
+  reconciliation accepts, so a payment recorded as success or
+  successful can be credited the same way as a payment recorded
+  as paid. A payment that has not settled, or whose credit is
+  already recorded, cannot be credited.
 - Harm controls: lower-variance first, Lottery tap gate, cooling-off.
   A self-exclusion cannot be reversed early by support or admin; the
   denial is audited. An exclusion whose end date has passed reads
