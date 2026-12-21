@@ -52,7 +52,7 @@
   .ops-wall { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-bottom:18px; }
   .ops-tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; animation:ops-in .5s ease both; transition:transform .25s ease,border-color .25s ease; }
   .ops-tile:hover,.ops-tile:focus-within { transform:translateY(-3px); border-color:var(--accent); }
-  .ops-tile b { font-size:20px; display:block; font-variant-numeric:tabular-nums; }
+  .ops-tile { overflow-wrap:anywhere; min-width:0; } .ops-tile b { font-size:20px; display:block; font-variant-numeric:tabular-nums; }
   .ops-tile .state-healthy { color:var(--ok); } .ops-tile .state-missing,.ops-tile .state-unknown { color:var(--warn); }
   .ops-pulse { animation:ops-pulse 1.6s ease-in-out infinite; }
   @keyframes ops-in { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
@@ -123,6 +123,8 @@ const SCREENS = [
   ['overview', 'Overview', '/api/overview'],
   ['operations', 'Operations console', '/api/operations'],
   ['evaluations', 'Evaluations', '/api/evaluations'],
+  ['notifications', 'Notifications', '/api/notifications'],
+  ['access', 'Access control', '/api/access'],
   ['users', 'Users and tiers', '/api/users'],
   ['entitlements', 'Entitlements', '/api/entitlements'],
   ['payments', 'Payments and reconciliation', '/api/payments'],
@@ -144,6 +146,8 @@ const SCREENS = [
 const SUBS = {
   overview: 'Counts from the joined local stores. Empty is honest: no users, wins or money are invented.',
   evaluations: 'Whether GOAT is getting better, staying the same, or getting worse, workflow by workflow. Missing evaluation records read as missing rather than green, hard invariants block, and numeric gates record without binding until margins are approved.',
+  notifications: 'Push alerts wired through Model Context Protocol tools to phone, smart watch, email, sound, Slack, Telegram, and WhatsApp. Board blocking alerts go at once with sound, quiet hours hold non blocking alerts, and unwired channels dead letter by name rather than pretending delivery.',
+  access: 'Role based access control for every section and action, with just in time elevation, automatic expiry, monthly recertification, separation of duties, and denied attempts recorded and alerted.',
   operations: 'Live internal and external monitoring. Subscriber identity is hidden by default, every view is audited, and missing records read as missing rather than green.',
   users: 'Tier catalogue as decided, with real user records below when the public app store is joined. Real records are read only until write-through proof exists.',
   entitlements: 'What each account may access. Real entitlements come from the public app and billing stores and stay read only in admin.',
@@ -238,6 +242,27 @@ const RENDER = {
       + '<h3>Workflow evaluation tiles</h3><div class="ops-wall">' + tiles + '</div>'
       + '<h3>Hill climbing governance</h3>' + table(['State', 'Candidates', 'Rejected', 'Comparisons', 'Note'], [[esc(d.hillClimbing?.state || 'missing'), esc(d.hillClimbing?.candidateCount ?? 'unknown'), esc(d.hillClimbing?.rejectedCount ?? 'unknown'), esc(d.hillClimbing?.totalComparisons ?? 'unknown'), esc(d.hillClimbing?.note || '')]])
       + '<h3>Model task, safety, cost, and latency</h3>' + table(['Task', 'State', 'Calls', 'Quality', 'Harmful compliance', 'False refusal', 'Cost', 'Median latency'], (d.modelTasks || []).map((t) => [esc(t.task), esc(t.state), esc(t.calls), esc(t.quality ?? 'unknown'), esc(t.harmfulCompliance ?? 'unknown'), esc(t.falseRefusal ?? 'unknown'), esc(t.cost), esc(t.latencyMedianMs ?? 'unknown')]));
+  },
+  notifications(d) {
+    const tiles = (d.channels || []).map((c, i) => '<div class="ops-tile" style="animation-delay:' + (i * 50) + 'ms" tabindex="0"><span>' + esc(c.channel) + '</span><b>' + esc(c.state) + '</b><span>Scope ' + esc(c.scope) + ', destination verified ' + esc(c.destinationVerified) + ', credential ' + esc(c.credential) + '</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+      + badge('quiet hours apply', '') + ' ' + esc(d.lockScreenRule || '') + '</p>'
+      + '<h3>Notification channels</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Severity routing</h3>' + table(['Severity', 'Channels', 'Acknowledgement deadline in minutes'],
+        Object.entries(d.severityRoutes || {}).map(([sev, chans]) => [esc(sev), esc(chans.join(', ')), esc(d.ackDeadlineMinutes?.[sev])]))
+      + '<h3>Delivery record</h3>' + table(['Alerts', 'Receipts', 'Dead letters'],
+        [[esc(d.alerts), esc(d.receipts), esc(d.deadLetters)]]);
+  },
+  access(d) {
+    const tiles = Object.entries(d.roles || {}).map(([role, count], i) => '<div class="ops-tile" style="animation-delay:' + (i * 50) + 'ms" tabindex="0"><span>' + esc(role) + '</span><b>' + esc(count) + ' permissions</b><span>Composed by job task, never by rank alone.</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+      + badge(esc(d.permissionCount) + ' permissions', 'ok')
+      + ' permissions across ' + esc((d.sections || []).length) + ' sections. Recertification: ' + esc(d.recertification || '') + '.</p>'
+      + '<h3>Roles</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Sections</h3>' + table(['Section', 'Actions'],
+        (d.sections || []).map((section) => [esc(section), esc((d.actions || []).join(', '))]))
+      + '<h3>Grants and denied attempts</h3>' + table(['Grants', 'Denied attempts recorded'],
+        [[esc((d.grants || []).length), esc((d.deniedAttempts || []).length)]]);
   },
   users(d) {
     return '<p class="sub">' + esc(d.note || '') + '</p>' +

@@ -42,6 +42,11 @@ import {
 } from './god-mode.mjs';
 import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
 import { buildEvaluations, regressionGate, injectedRegressionProof } from './evaluations.mjs';
+import {
+  createNotificationRouter, defaultToolRegistry, registerChannel,
+  notificationAccessSummary, checkPermission, requestElevation,
+  recertificationState, attemptedMisuseMatrix,
+} from './notification-rbac.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -250,6 +255,13 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/evaluations', minRole: 'viewer' },
   { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator' },
   { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true },
+  { method: 'GET', path: '/api/notifications', minRole: 'viewer' },
+  { method: 'POST', path: '/api/notifications/route', minRole: 'operator' },
+  { method: 'POST', path: '/api/notifications/:id/acknowledge', minRole: 'operator' },
+  { method: 'POST', path: '/api/notifications/channels/:channel', minRole: 'admin', stepUp: true },
+  { method: 'GET', path: '/api/access', minRole: 'operator' },
+  { method: 'POST', path: '/api/access/elevations', minRole: 'admin', stepUp: true },
+  { method: 'GET', path: '/api/access/misuse-matrix', minRole: 'operator' },
   { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
   { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
   { method: 'GET', path: '/api/support', minRole: 'viewer' },
@@ -873,6 +885,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       : 'Session ended after thirty idle minutes',
   );
   let godModeRestrictions = defaultRestrictions();
+  // Notification router and access grants. Channel tools are
+  // injected at deploy through Model Context Protocol with Secure
+  // Vault credentials. Until a channel is wired, routing records
+  // dead letters by name and never pretends delivery.
+  let notificationRegistry = defaultToolRegistry();
+  const notificationTools = env.notificationTools || {};
+  let notificationRouter = createNotificationRouter({
+    registry: notificationRegistry, tools: notificationTools,
+    now: () => now().getTime() });
+  const accessGrants = [];
+  const deniedAttempts = [];
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // A written reason is text a person typed: no coercion of objects,
@@ -885,15 +908,35 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Gate helper. Returns the session, or sends the error and returns null.
   // Order matters: auth, then role, then step-up, then reason. Every
   // non-owner mutation needs a non-empty reason and writes an audit
-  // entry. The owner bypasses role, step-up, and reason gates, and
-  // the audit entry still records the owner action.
-  function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false, touch = true } = {}) {
+  // entry. The owner bypasses role, permission, step-up, and reason
+  // gates, and the audit entry still records the owner action.
+  function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false, touch = true, permission = null } = {}) {
     const session = sessionFor(req, { touch });
     if (!session) { fail(res, 401, 'auth_required', { hint: 'Sign in with a local placeholder account.' }); return null; }
     const owner = isOwner(session.account.role);
     if (!owner && RANK[session.account.role] < RANK[minRole]) {
+      deniedAttempts.push({ at: now().toISOString(), actor: session.account.id,
+        role: session.account.role, need: minRole, permission });
+      audit(session, 'access.denied', permission || minRole,
+        'Denied attempt recorded and alerted', { need: minRole });
       fail(res, 403, 'forbidden', { need: minRole, have: session.account.role });
       return null;
+    }
+    if (!owner && permission) {
+      const [section, action] = permission.split(':');
+      const check = checkPermission({ role: session.account.role,
+        grants: accessGrants.filter((g) => (g.subject || g.requester) === session.account.id),
+        section, action, purpose: 'security_incident',
+        caseReference: 'dashboard', steppedUpAt: session.steppedUpAt,
+        now: now().getTime() });
+      if (!check.ok) {
+        deniedAttempts.push({ at: now().toISOString(), actor: session.account.id,
+          role: session.account.role, need: permission, permission });
+        audit(session, 'access.denied', permission,
+          'Denied attempt recorded and alerted', { error: check.error });
+        fail(res, 403, 'forbidden', { need: permission, have: session.account.role });
+        return null;
+      }
     }
     if (!owner && stepUp && (!session.steppedUpAt || now().getTime() - session.steppedUpAt > STEP_UP_WINDOW_MS)) {
       fail(res, 403, 'step_up_required', { hint: 'Confirm the local placeholder password again, then retry within 5 minutes. Real MFA plugs in at deploy.' });
@@ -1730,7 +1773,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           body.reason || 'Personal record opening request',
           { purpose: body.purpose || null, caseReference: body.caseReference || null,
             result: result.ok ? (result.masked ? 'allowed_masked' : 'allowed_owner_unfettered') : result.error });
-        if (!result.ok) return fail(res, 403, result.error);
+        if (!result.ok) return fail(res, 422, result.error);
         return json(res, 200, { ok: true, ...result,
           record: { reference: String(body.recordReference || 'masked'),
             identity: result.identityVisible
@@ -1749,7 +1792,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         audit(session, result.ok ? 'operations.export_approved'
           : 'operations.export_refused', 'export', body.reason,
           { purpose: body.purpose || null, result: result.ok ? 'approved' : result.error });
-        if (!result.ok) return fail(res, 403, result.error);
+        if (!result.ok) return fail(res, 422, result.error);
         return json(res, 200, { ok: true, ...result });
       }
       const restrictionMatch = path.match(/^\/api\/operations\/restrictions\/([a-z_-]+)$/);
@@ -1797,6 +1840,94 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             mode: result.mode, hardFailures: result.hardFailures,
             changedFailures: result.changedFailuresFirst });
         return json(res, result.blocks ? 403 : 200, { ok: !result.blocks, result });
+      }
+      if (path === '/api/notifications' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'notifications:view' }); if (!session) return;
+        audit(session, 'notifications.view', 'notification-router',
+          'Viewed notification router', {});
+        return json(res, 200, { ok: true,
+          ...notificationAccessSummary(notificationRouter.state()),
+          alertsList: notificationRouter.state().alerts,
+          deadLetterList: notificationRouter.state().deadLetters });
+      }
+      if (path === '/api/notifications/route' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator',
+          permission: 'notifications:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const result = await notificationRouter.route(body);
+        audit(session, result.ok ? 'notifications.routed' : 'notifications.refused',
+          String(body.source || 'notifications'), body.reason,
+          { severity: body.severity, deduplicated: result.deduplicated === true,
+            receipts: (result.receipts || []).map((r) => r.channel + ':' + r.state) });
+        return json(res, result.ok ? 200 : 422, result);
+      }
+      const ackMatch = path.match(/^\/api\/notifications\/([a-z0-9-]+)\/acknowledge$/);
+      if (ackMatch && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator',
+          permission: 'notifications:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const result = notificationRouter.acknowledge(ackMatch[1], session.account.id);
+        audit(session, result.ok ? 'notifications.acknowledged' : 'notifications.ack_refused',
+          ackMatch[1], body.reason, {});
+        return json(res, result.ok ? 200 : 422, result);
+      }
+      const channelMatch = path.match(/^\/api\/notifications\/channels\/([a-z_]+)$/);
+      if (channelMatch && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'admin', stepUp: true,
+          permission: 'notifications:administer', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const result = registerChannel(notificationRegistry,
+          { ...body, channel: channelMatch[1], actor: session.account.id });
+        if (result.ok) {
+          notificationRegistry = result.registry;
+          const prior = notificationRouter.state();
+          notificationRouter = createNotificationRouter({
+            registry: notificationRegistry, tools: notificationTools,
+            now: () => now().getTime() });
+          audit(session, 'notifications.channel_registered', channelMatch[1],
+            body.reason, { state: notificationRegistry[channelMatch[1]].state,
+              priorAlerts: prior.alerts.length });
+        } else {
+          audit(session, 'notifications.channel_refused', channelMatch[1],
+            body.reason, { error: result.error });
+        }
+        return json(res, result.ok ? 200 : 422,
+          { ok: result.ok, error: result.error || null,
+            channel: notificationRegistry[channelMatch[1]] });
+      }
+      if (path === '/api/access' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'access:view' }); if (!session) return;
+        audit(session, 'access.view', 'access-console',
+          'Viewed role based access control console', {});
+        return json(res, 200, { ok: true,
+          ...notificationAccessSummary(notificationRouter.state()),
+          grants: recertificationState(accessGrants, now().getTime()),
+          deniedAttempts: deniedAttempts.slice(-50) });
+      }
+      if (path === '/api/access/elevations' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'admin', stepUp: true,
+          permission: 'access:administer', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const result = requestElevation({ ...body,
+          now: now().getTime() });
+        if (result.ok) accessGrants.push(result.grant);
+        audit(session, result.ok ? 'access.elevation_granted' : 'access.elevation_refused',
+          String(body.permission || 'access'), body.reason,
+          { error: result.error || null });
+        return json(res, result.ok ? 200 : 422, result);
+      }
+      if (path === '/api/access/misuse-matrix' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'operator',
+          permission: 'access:view' }); if (!session) return;
+        const matrix = attemptedMisuseMatrix();
+        audit(session, 'access.misuse_matrix', 'access-console',
+          'Ran attempted misuse matrix', { ok: matrix.ok, checked: matrix.checked });
+        return json(res, 200, { ok: matrix.ok, checked: matrix.checked,
+          unexpected: matrix.unexpected });
       }
       if (path === '/api/challenge' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;

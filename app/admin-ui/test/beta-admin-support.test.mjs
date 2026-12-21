@@ -57,7 +57,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     const viewer = await app.token('viewer');
     const operator = await app.token('operator');
     let admin = await app.steppedAdmin();
-    const fill = (p) => p
+    const fill = (p) => p.replace(':channel', 'slack')
       .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : s.includes('operations') ? 'export' : 'trial-farming'))
       .replace(':id', (m, off, s) => s.includes('entitlements') ? 'seed-ent'
         : s.includes('payments') ? 'seed-pay'
@@ -78,6 +78,9 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       legalAccept: true, version: 'beta-consent-v1',
       tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
       purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x',
+      severity: 'cosmetic', source: 'probe', title: 'Probe alert',
+      permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1,
+      consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null,
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {

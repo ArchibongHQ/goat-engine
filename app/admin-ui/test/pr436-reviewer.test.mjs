@@ -56,7 +56,7 @@ test('reviewer: stepped operator cannot approve, reject or send a support draft'
       assert.equal(r.body.need, 'admin');
     }
     assert.equal(app.server.adminState.supportQueue[0].status, 'draft_prepared');
-    assert.equal(app.server.adminState.audit.length, auditBefore, 'refusals wrote audit');
+    assert.equal(app.server.adminState.audit.length, auditBefore + 3, 'denied attempts are audited and alerted');
   } finally { app.close(); }
 });
 
