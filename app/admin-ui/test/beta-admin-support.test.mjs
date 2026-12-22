@@ -58,7 +58,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     const operator = await app.token('operator');
     let admin = await app.steppedAdmin();
     const fill = (p) => p
-      .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : 'trial-farming'))
+      .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : s.includes('operations') ? 'export' : 'trial-farming'))
       .replace(':id', (m, off, s) => s.includes('entitlements') ? 'seed-ent'
         : s.includes('payments') ? 'seed-pay'
         : s.includes('support') ? 'seed-support'
@@ -70,13 +70,14 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
         : s.includes('milestones') ? 'audio'
         : 'seed-user');
     const body = {
-      reason: 'manifest probe', engaged: true, enabled: false, decision: 'approve',
+      reason: 'manifest probe', engaged: true, enabled: true, decision: 'approve',
       tier: 'jjc', days: 1, userId: 'seed-user', role: 'viewer', cohort: 'founding',
       granted: true, suspended: false, title: 'Probe', text: 'Probe announcement',
       observed: 999, threshold: 5, action: 'warn', owner: 'local-owner',
       coolingOffHours: 24, endsAt: '2027-01-01T00:00:00.000Z',
       legalAccept: true, version: 'beta-consent-v1',
       tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
+      purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x',
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {

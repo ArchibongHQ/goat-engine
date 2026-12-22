@@ -192,3 +192,40 @@ test('index page carries every admin screen and no banned writing', () => {
   assert.ok(!serverSource.includes(String.fromCharCode(0x2014)), 'no banned dash character in server');
   assert.ok(!serverSource.toLowerCase().includes('jar' + 'vis'), 'no banned name in server');
 });
+
+test('owner is unfettered in every view and still audited', async () => {
+  const owner = await login('owner');
+  for (const audience of ['owner', 'admin', 'operator', 'support',
+    'viewer', 'demonstration', 'masked_support', 'aggregate']) {
+    const view = await call(`/api/operations?audience=${audience}`,
+      { token: owner });
+    assert.equal(view.status, 200, audience);
+    assert.equal(view.body.audienceView, audience);
+  }
+  const viewer = await login('viewer');
+  assert.equal((await call('/api/operations?audience=owner',
+    { token: viewer })).status, 403);
+  const opened = await call('/api/operations/personal-record', {
+    method: 'POST', token: owner, body: { recordReference: 'case-x' } });
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.record.identity, 'visible_to_owner');
+  assert.equal(opened.body.record.fields, 'full_record');
+  const exported = await call('/api/operations/export', {
+    method: 'POST', token: owner, body: {} });
+  assert.equal(exported.status, 200);
+  const assigned = await call('/api/operations/restrictions/export', {
+    method: 'POST', token: owner,
+    body: { enabled: true, assignedRoles: ['operator'] } });
+  assert.equal(assigned.status, 200);
+  assert.deepEqual(assigned.body.restrictions.export.roles,
+    ['owner', 'operator']);
+  const audit = await call('/api/audit', { token: owner });
+  assert.equal(audit.status, 200);
+  const ownerEntries = audit.body.entries.filter((e) => e.role === 'owner');
+  assert.ok(ownerEntries.some((e) => e.action === 'operations.view'));
+  assert.ok(ownerEntries.some(
+    (e) => e.action === 'operations.personal_record_opened'));
+  assert.ok(ownerEntries.some((e) => e.action === 'operations.export_approved'));
+  assert.ok(ownerEntries.some(
+    (e) => e.action === 'operations.restriction_changed'));
+});

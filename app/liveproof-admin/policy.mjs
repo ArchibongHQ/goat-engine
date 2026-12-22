@@ -90,6 +90,9 @@ export const MUTATIONS = [
   { id: 'milestone.create', method: 'POST', path: '/api/milestones', minRole: 'operator', auditAction: 'milestone.create', status: 'ready' },
   { id: 'milestone.update', method: 'POST', path: '/api/milestones/:id', minRole: 'operator', auditAction: 'milestone.update', status: 'ready' },
   { id: 'costs.feed', method: 'POST', path: '/api/costs/feed', minRole: 'admin', auditAction: 'costs.feed_ingest', status: 'ready' },
+  { id: 'operations.restriction', method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', auditAction: 'operations.restriction_changed', status: 'ready' },
+  { id: 'operations.personal-record', method: 'POST', path: '/api/operations/personal-record', minRole: 'operator', auditAction: 'operations.personal_record_opened', status: 'ready' },
+  { id: 'operations.export', method: 'POST', path: '/api/operations/export', minRole: 'admin', auditAction: 'operations.export_approved', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));
