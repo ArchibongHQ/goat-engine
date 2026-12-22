@@ -569,11 +569,15 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(built["lottery_ticket"]["legs"], [])
         self.assertIn("empty: no eligible leg in the pool",
                       built["lottery_ticket"]["shortfall"])
-        # Long 100+ also books empty on this recorded board under
-        # the fence-era admission rules; the dedup invariant is
-        # pinned on every legged slip instead of a set difference
-        # between two empty slips.
-        self.assertEqual(built["long_100"]["legs"], [])
+        # Test-change-reason: an exact duplicate slip now refills
+        # from its own pool under the overlap cap instead of
+        # staying empty, so Long 100+ books the two senior legs
+        # its pool can refill. The dedup invariant below is
+        # pinned on every legged slip.
+        self.assertEqual(len(built["long_100"]["legs"]), 2)
+        self.assertTrue(all(
+            not slip_builder.is_nonsenior_leg(v)
+            for v in built["long_100"]["legs"]))
         seen = {}
         for name, info in built.items():
             if not info.get("legs"):
