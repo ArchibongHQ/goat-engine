@@ -70,7 +70,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
         : s.includes('milestones') ? 'audio'
         : 'seed-user');
     const body = {
-      reason: 'manifest probe', engaged: true, enabled: false, decision: 'approve',
+      reason: 'manifest probe', engaged: true, enabled: true, decision: 'approve',
       tier: 'jjc', days: 1, userId: 'seed-user', role: 'viewer', cohort: 'founding',
       granted: true, suspended: false, title: 'Probe', text: 'Probe announcement',
       observed: 999, threshold: 5, action: 'warn', owner: 'local-owner',
