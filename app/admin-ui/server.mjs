@@ -33,7 +33,7 @@ import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
 import { loadAccountRecords } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
-import { CHAT_ROUTES, createTrinityDashboard } from './trinity-dashboard.mjs';
+import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
 import { loadRecordsFile, saveRecordsFile } from './records-store.mjs';
 import {
   buildOperations, demoOperations, defaultRestrictions,
@@ -322,6 +322,7 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', stepUp: true },
+  { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true },
   { method: 'POST', path: '/api/trinity/usage', minRole: 'admin', stepUp: true },
 ].map((r) => Object.freeze(r)));
 
@@ -453,6 +454,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // the Gemini testing route, not a corrupt file. A present field must
   // name one of the three approved routes.
   let savedTrinityChatRoute = null;
+  // The selected Token Pass tier rides in the same durable controls
+  // file. An absent field means the twenty dollar Plus default. A
+  // present field must name one of the two selectable owner options.
+  // Selecting a tier buys nothing and captures no key.
+  let savedTrinityTokenPassTier = null;
   if (loadedControls.data) {
     const data = loadedControls.data;
     const valid = data.version === 1
@@ -476,7 +482,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       && typeof data.harmControls.lotteryTapGate === 'boolean'
       && Number.isFinite(data.harmControls.coolingOffHours) && data.harmControls.coolingOffHours >= 0
       && (data.trinityChatRoute === undefined
-        || CHAT_ROUTES.some((route) => route.id === data.trinityChatRoute));
+        || CHAT_ROUTES.some((route) => route.id === data.trinityChatRoute))
+      && (data.trinityTokenPassTier === undefined
+        || TOKEN_PASS_TIERS.some((tier) => tier.id === data.trinityTokenPassTier));
     if (!valid) {
       controlsStatus = 'corrupt';
     } else {
@@ -501,6 +509,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         coolingOffHours: data.harmControls.coolingOffHours,
       };
       savedTrinityChatRoute = data.trinityChatRoute ?? null;
+      savedTrinityTokenPassTier = data.trinityTokenPassTier ?? null;
     }
   }
   const persistControls = () => {
@@ -515,6 +524,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       abuseRules: state.abuseRules.map(({ id, threshold, action, owner }) => ({ id, threshold, action, owner })),
       harmControls: state.harmControls,
       trinityChatRoute: savedTrinityChatRoute ?? 'gemini',
+      trinityTokenPassTier: savedTrinityTokenPassTier ?? 'twenty-dollar-plus',
     });
   };
   // Returns false after answering with the unavailable response and
@@ -712,6 +722,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     && CHAT_ROUTES.some((route) => route.id === seed.trinityChatRoute)) {
     savedTrinityChatRoute = seed.trinityChatRoute;
   }
+  if (!savedTrinityTokenPassTier
+    && TOKEN_PASS_TIERS.some((tier) => tier.id === seed.trinityTokenPassTier)) {
+    savedTrinityTokenPassTier = seed.trinityTokenPassTier;
+  }
   const trinityDashboard = createTrinityDashboard({
     now,
     audit: ({ actor, action, target, reason, detail }) => auditLog.append({
@@ -719,6 +733,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       action, target, reason, detail,
     }),
     initialRoute: savedTrinityChatRoute ?? 'gemini',
+    initialTier: savedTrinityTokenPassTier ?? 'twenty-dollar-plus',
     allowance: seed.trinityAllowance ?? {},
     usage: seed.trinityUsage ?? [],
     sectionMembers: seed.trinitySectionMembers
@@ -732,8 +747,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         throw error;
       }
     },
+    persistTier: (tier) => {
+      if (controlsStatus === 'corrupt') throw new Error('controls store is corrupt');
+      const before = savedTrinityTokenPassTier;
+      savedTrinityTokenPassTier = tier;
+      try { persistControls(); } catch (error) {
+        savedTrinityTokenPassTier = before;
+        throw error;
+      }
+    },
   });
   savedTrinityChatRoute = trinityDashboard.chatRoute();
+  savedTrinityTokenPassTier = trinityDashboard.tokenPassTier();
   const trinityActor = (session) => {
     const assigned = seed.trinityPermissions?.[session.account.id];
     if (Array.isArray(assigned)) {
@@ -2422,6 +2447,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             });
           }
           return json(res, 200, { ok: true, before: result.before, chatRoute: result.chatRoute, boardReserveProtected: true, auditId: result.auditId });
+        }
+        if (seg[1] === 'trinity' && seg[2] === 'token-pass-tier' && !seg[3]) {
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const result = trinityDashboard.setTokenPassTier(trinityActor(session), body.tier, reason);
+          if (!result.ok) {
+            const code = result.error === 'forbidden' ? 403
+              : result.error === 'tier_store_unavailable' ? 503 : 422;
+            return fail(res, code, result.error, {
+              need: result.need ?? undefined,
+              tiers: result.tiers ?? undefined,
+              auditId: result.auditId ?? undefined,
+            });
+          }
+          return json(res, 200, { ok: true, before: result.before, tokenPassTier: result.tokenPassTier, buysNothing: true, auditId: result.auditId });
         }
         if (seg[1] === 'trinity' && seg[2] === 'usage' && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;

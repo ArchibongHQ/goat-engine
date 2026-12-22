@@ -167,7 +167,7 @@ const SUBS = {
   codehub: 'Moderate real shared codes from the public app, with report and decision history. Bookmaker is compulsory on every post.',
   support: 'Real user threads join this queue when admin shares the local store. Operator drafts, owner approves, send delivers into the user thread. Placeholder items stay queued-not-sent.',
   costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
-  trinity: 'Internal operator names live here only. Gemini stays the subscriber chat route for testing until launch. The board allowance reserve is protected under every route, and every switch needs step-up, a reason, and an audit entry.',
+  trinity: 'Internal operator names live here only. Gemini stays the subscriber chat route for testing until launch. Both Token Pass tiers are owner options and selecting one buys nothing. The board allowance reserve is protected under every route and tier, and every switch needs step-up, a reason, and an audit entry.',
   kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
   audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
   vendors: 'Configured means the named setting is present and its value is never shown. Health comes from the labelled cost feed report time, with cap headroom beside it.',
@@ -426,6 +426,11 @@ const RENDER = {
       table(['Route', 'What it means', 'State', 'Action'], d.chatRoutes.map((r) => [esc(r.label), esc(r.plainDescription),
         r.id === d.chatRoute ? badge('current route', 'ok') : badge('not current'),
         '<button class="act ghost" data-trinity-route="' + esc(r.id) + '">Switch to ' + esc(r.label) + '</button>'])) +
+      '<h3>Token Pass tier, owner option for wiring time</h3>' +
+      '<p class="sub">Selecting a tier buys nothing and captures no key. The purchase returns to the owner at wiring time, and live transport refuses plainly until purchase and key capture are approved then.</p>' +
+      table(['Tier', 'Window and allowance rules', 'State', 'Action'], d.tokenPassTiers.map((t) => [esc(t.label), esc(t.plainDescription),
+        t.id === d.tokenPassTier ? badge('selected tier', 'ok') : badge('not selected'),
+        '<button class="act ghost" data-trinity-tier="' + esc(t.id) + '">Select ' + esc(t.label) + '</button>'])) +
       '<h3>Token Pass allowance</h3>' +
       '<p class="sub">' + esc(a.note) + ' Alerts go to Slack only, with sound only for users permitted for this section.</p>' +
       table(['Measure', 'Value'], [
@@ -434,6 +439,14 @@ const RENDER = {
         ['Percent used', a.percentUsed === null ? 'unknown' : a.percentUsed + '%'],
         ['Board reserve units, protected from chat', a.boardReserveUnits],
         ['Chat headroom units outside the reserve', a.chatHeadroomUnits === null ? 'unknown' : a.chatHeadroomUnits],
+        ['Selected tier', esc(a.tier.label)],
+        ['List price usage cap in dollars', a.tier.listPriceUsageCapUsd],
+        ['Window rule', a.window.capUnits === null ? 'no five hour window cap on this tier' : 'each five hour window may use at most twenty percent of the monthly allowance'],
+        ['Window cap units', a.window.capUnits === null ? 'no window cap' : a.window.capUnits],
+        ['Window units used', a.window.usedUnits === null ? 'no window cap' : a.window.usedUnits],
+        ['Window units remaining', a.window.remainingUnits === null ? 'no window cap' : a.window.remainingUnits],
+        ['Board reserve units inside the window', a.window.boardReserveUnits === null ? 'no window cap' : a.window.boardReserveUnits],
+        ['Chat headroom units inside the window', a.window.chatHeadroomUnits === null ? 'no window cap' : a.window.chatHeadroomUnits],
         ['Burn units per day', a.burnUnitsPerDay === null ? 'unknown' : a.burnUnitsPerDay],
         ['Projected exhaustion', a.projectedExhaustionAt === null ? 'unknown, no honest projection yet' : esc(a.projectedExhaustionAt)],
         ['Fallback count', a.fallbackCount],
@@ -531,6 +544,7 @@ document.addEventListener('click', (ev) => {
   else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
   else if (b.dataset.trinityRoute) act(() => post('/api/trinity/chat-route', { route: b.dataset.trinityRoute }), 'Subscriber chat route switched. The board reserve stays protected.', 'trinity');
+  else if (b.dataset.trinityTier) act(() => post('/api/trinity/token-pass-tier', { tier: b.dataset.trinityTier }), 'Token Pass tier selected. Nothing was bought and no key was captured.', 'trinity');
   else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
   else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
   else if (b.dataset.support) {

@@ -284,6 +284,125 @@ class TestBurnTracking(unittest.TestCase):
         self.assertFalse(config["live_transport_enabled"])
         self.assertEqual(config["subscriber_chat_route"], "gemini")
 
+class TestTokenPassTiers(unittest.TestCase):
+    """Both purchase tiers are owner options with plain window rules."""
+
+    def test_both_tiers_are_selectable_with_plain_rules(self):
+        config = tr.load_config()
+        tiers = {tier["id"]: tier for tier in config["token_pass_tiers"]}
+        self.assertEqual(sorted(tiers), ["five-dollar", "twenty-dollar-plus"])
+        five = tiers["five-dollar"]
+        self.assertEqual(five["monthly_price_usd"], 5)
+        self.assertEqual(five["list_price_usage_cap_usd"], 100)
+        self.assertEqual(five["window_hours"], 5)
+        self.assertEqual(five["window_cap_fraction"], 0.2)
+        plus = tiers["twenty-dollar-plus"]
+        self.assertEqual(plus["monthly_price_usd"], 20)
+        self.assertEqual(plus["list_price_usage_cap_usd"], 200)
+        self.assertIsNone(plus["window_hours"])
+        self.assertIsNone(plus["window_cap_fraction"])
+        for tier in tiers.values():
+            self.assertTrue(tier["shared_monthly_allowance"])
+            self.assertTrue(tier["unused_allowance_expires"])
+            self.assertFalse(tier["early_renewal_or_top_up_documented"])
+            self.assertTrue(tier["scoped_key_stops_with_no_overage"])
+            self.assertIn("featured models", tier["plain_description"])
+        # The previously approved Plus tier stays the default selection.
+        # Selecting a tier buys nothing and captures no key.
+        self.assertEqual(config["selected_token_pass_tier"], "twenty-dollar-plus")
+        self.assertFalse(config["live_transport_enabled"])
+
+    def test_unknown_or_drifted_tier_is_refused(self):
+        with self.assertRaises(ValueError):
+            make_router({"selected_token_pass_tier": "free-forever"})
+        config = tr.load_config()
+        config["token_pass_tiers"][0]["window_cap_fraction"] = 0.5
+        with self.assertRaises(ValueError):
+            tr.TrinityRouter(config=config, transport=tr.MockTransport())
+
+    def test_five_dollar_window_cap_stops_calls_and_falls_back(self):
+        router = make_router({"monthly_allowance_units": 100,
+                              "selected_token_pass_tier": "five-dollar"})
+        now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+        first = router.route(request("arbiter_judgement", estimated_units=20), now=now)
+        self.assertTrue(first["model_ran"])
+        self.assertEqual(first["token_pass_tier"], "five-dollar")
+        second = router.route(request("arbiter_judgement", estimated_units=1), now=now)
+        self.assertFalse(second["model_ran"])
+        self.assertEqual(second["fallback_reason"], "window_cap")
+        self.assertEqual(second["fallback_kind"], "deterministic")
+        self.assertFalse(second["paid_fallback_used"])
+        later = router.route(request("arbiter_judgement", estimated_units=1),
+                             now=now + timedelta(hours=5, minutes=1))
+        self.assertTrue(later["model_ran"])
+
+    def test_plus_tier_has_no_five_hour_window_cap(self):
+        router = make_router({"monthly_allowance_units": 100,
+                              "selected_token_pass_tier": "twenty-dollar-plus"})
+        now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+        result = router.route(request("arbiter_judgement", estimated_units=80), now=now)
+        self.assertTrue(result["model_ran"])
+        summary = router.burn_summary(now=now)
+        self.assertIsNone(summary["window"]["cap_units"])
+        self.assertEqual(summary["token_pass_tier"]["id"], "twenty-dollar-plus")
+
+    def test_window_budget_shares_protect_the_board_reserve(self):
+        router = make_router({"monthly_allowance_units": 100,
+                              "selected_token_pass_tier": "five-dollar",
+                              "subscriber_chat_route": "token_pass"})
+        now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+        # The window holds twenty units. Subscriber chat owns twenty
+        # percent of the window, which is four units, so five units of
+        # chat would borrow the board window reserve and must fall back
+        # by template instead of spending.
+        chat = router.route(request("subscriber_chat", estimated_units=5,
+                                    subscriber_id="person-a"), now=now)
+        self.assertFalse(chat["model_ran"])
+        self.assertEqual(chat["fallback_kind"], "template")
+        board = router.route(request("arbiter_judgement", estimated_units=10), now=now)
+        self.assertTrue(board["model_ran"])
+
+    def test_per_subscriber_quota_respects_the_window(self):
+        router = make_router({"monthly_allowance_units": 1000,
+                              "selected_token_pass_tier": "five-dollar",
+                              "subscriber_chat_route": "token_pass",
+                              "per_subscriber_quota_units": 100})
+        now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+        # The monthly quota is one hundred units, so the five hour
+        # window slice of that quota is twenty units for one person.
+        first = router.route(request("subscriber_chat", estimated_units=20,
+                                     subscriber_id="person-a"), now=now)
+        self.assertTrue(first["model_ran"])
+        second = router.route(request("subscriber_chat", estimated_units=1,
+                                      subscriber_id="person-a"), now=now)
+        self.assertFalse(second["model_ran"])
+        self.assertEqual(second["fallback_reason"], "subscriber_quota")
+        other = router.route(request("subscriber_chat", estimated_units=1,
+                                     subscriber_id="person-b"), now=now)
+        self.assertTrue(other["model_ran"])
+
+    def test_burn_summary_names_the_selected_tier_and_window(self):
+        router = make_router({"monthly_allowance_units": 100,
+                              "selected_token_pass_tier": "five-dollar"})
+        now = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+        router.route(request("arbiter_judgement", estimated_units=10), now=now)
+        summary = router.burn_summary(now=now)
+        self.assertEqual(summary["token_pass_tier"]["monthly_price_usd"], 5)
+        self.assertEqual(summary["window"]["hours"], 5)
+        self.assertEqual(summary["window"]["cap_units"], 20)
+        self.assertEqual(summary["window"]["used_units"], 10)
+        self.assertEqual(summary["window"]["remaining_units"], 10)
+        self.assertEqual(
+            summary["window"]["budget_share_cap_units"]["board"], 10)
+        self.assertEqual(len(summary["token_pass_tiers"]), 2)
+
+    def test_live_transport_still_refuses_on_both_tiers(self):
+        for tier in ("five-dollar", "twenty-dollar-plus"):
+            router = make_router({"selected_token_pass_tier": tier},
+                                 transport=tr.LiveTransport())
+            with self.assertRaises(tr.LiveTransportRefused):
+                router.route(request("arbiter_judgement"))
+
 
 if __name__ == "__main__":
     unittest.main()
