@@ -179,6 +179,14 @@ class Recurrence20261222Test(unittest.TestCase):
         disposition = release_gates.audit_disposition(verdict)
         self.assertEqual(disposition["status"], "ok")
 
+    def test_report_css_contains_wide_content(self):
+        # 22 Dec design proof: sideways overflow at phone and
+        # desktop widths from wide preformatted and table content.
+        css = build_report.CSS
+        self.assertIn("pre{white-space:pre-wrap", css)
+        self.assertIn("overflow-wrap:anywhere", css)
+        self.assertIn("min-width:0", css)
+
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only
         # when the validator reads the finished board.
