@@ -48,6 +48,19 @@ def classify_fixture(event):
            for m in dev_markers):
         return {"class": "development",
                 "reason": "development/reserve/youth marker in competition or team name"}
+    # An explicit non-senior level marker is honoured after the
+    # name checks and before the senior return, so a senior
+    # sounding competition name can never override it.
+    level = str(event.get("level") or "").strip().lower()
+    if level and level != "senior":
+        if any(k in level for k in ("women", "wom", "female", "ladies")):
+            intl = "international" in level or any(k in league for k in (
+                "international", "world cup", "euro", "euros", "nations",
+                "olympic", "friendly", "championship", "qualif"))
+            return {"class": "women_senior" if intl else "women_club",
+                    "reason": "explicit non-senior level marker: %s" % level}
+        return {"class": "development",
+                "reason": "explicit non-senior level marker: %s" % level}
     return {"class": "senior", "reason": "senior competition"}
 
 

@@ -226,6 +226,18 @@ def classify_nonsenior(v):
         return ("development",
                 "development/reserve/youth marker in competition "
                 "or team name")
+    # An explicit non-senior level marker is honoured after the
+    # name checks and before the senior return, so a senior
+    # sounding competition name can never override it.
+    level = str(v.get("level") or "").strip().lower()
+    if level and level != "senior":
+        if any(k in level for k in ("women", "wom", "female", "ladies")):
+            intl = "international" in level or any(
+                k in low_league for k in _NONSENIOR_WOMEN_INTL_MARKERS)
+            return ("women_senior" if intl else "women_club",
+                    "explicit non-senior level marker: %s" % level)
+        return ("development",
+                "explicit non-senior level marker: %s" % level)
     return "senior", "senior competition"
 
 

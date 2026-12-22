@@ -416,9 +416,18 @@ def synthetic_leg_reconciliation(leg):
         out.append("synthetic_leg_confidence_mismatch")
     implied = _num(leg.get("implied_prob"))
     value_edge = _num(leg.get("value_edge"))
+    implied = _num(leg.get("implied_prob"))
+    if implied is None and odds and odds > 1.0:
+        implied = 100.0 / odds
     if value_edge is None or conf is None or implied is None or \
             abs(value_edge - (conf - implied)) > 0.11:
         out.append("synthetic_leg_value_edge_incoherent")
+    raw_edge = _num(leg.get("raw_edge"))
+    raw_prob = _num(leg.get("raw_prob"))
+    if raw_edge is not None and raw_prob is not None and \
+            implied is not None and abs(
+                raw_edge - (raw_prob - implied)) > 0.11:
+        out.append("synthetic_leg_raw_edge_incoherent")
     return out
 
 
@@ -505,18 +514,11 @@ def quarantine_check(v, cfg=None):
         raw_prob = _num(v.get("raw_prob"))
         push_pct = _num(v.get("p_push_pct")) or 0.0
         checks = []
-        # A Tier 1 synthetic leg stamps its edge basis in the score
-        # breakdown: value_edge and raw_edge agree with the printed
-        # c_hat and the booked price, while implied_prob carries
-        # the market probability. Judge those legs on the basis
-        # they declare, or every coherent Tier 1 leg quarantines.
-        basis = str((v.get("score_breakdown") or {}).get(
-            "value_edge_basis") or "")
-        if "100/odds" in basis:
-            expected = p * 100.0 + push_pct / 2.0 - 100.0 / odds
-            checks.append(("value_edge", expected))
-            checks.append(("raw_edge", expected))
-        elif implied is not None:
+        # One frozen edge definition judges every leg, Tier 1
+        # synthetic legs included. A leg recorded on the old
+        # raw one hundred over odds basis quarantines until it
+        # is rebuilt, never passes on a declared exception.
+        if implied is not None:
             checks.append(("value_edge",
                            p * 100.0 + push_pct / 2.0 - implied))
             if raw_prob is not None:

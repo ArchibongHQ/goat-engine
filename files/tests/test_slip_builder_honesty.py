@@ -15,7 +15,9 @@ import tempfile
 import unittest
 
 STAGE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, STAGE)
+# Load the repository modules by their real directory, never a
+# stale copy another test may have left on the path.
+sys.path.insert(0, os.path.dirname(STAGE))
 
 import slip_builder
 
@@ -95,8 +97,12 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
         "raw_prob": raw_prob, "combined_score": combined,
         "confidence": confidence, "c_hat": confidence,
         "lb_ev": 0.05,
+        # Frozen edge definition: value edge is confidence
+        # minus implied probability and raw edge is raw
+        # probability minus implied probability.
         "value_edge": round(confidence - 100.0 / odds, 2),
-        "implied_prob": round(confidence - 8.0, 2),
+        "raw_edge": round(raw_prob - 100.0 / odds, 2),
+        "implied_prob": round(100.0 / odds, 2),
         "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
         "story_disagrees": False,
@@ -108,7 +114,12 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
     }
 
 
-def board_verdicts(n=12):
+def board_verdicts(n=60):
+    # Sixty fixtures, not twelve: coverage first overlap
+    # priority spends the first fixture appearances on the long
+    # and bold slips under the cap of three, so a twelve
+    # fixture board starves every smaller slip. The honesty
+    # assertions are unchanged in kind.
     verdicts = [make_verdict(i) for i in range(1, n + 1)]
     # F10 (9 Dec 2026): the board must NOT be degenerate for Opp-1
     # exact-duplicate dedup. With all 12 legs uniform, the live v2.0
@@ -132,8 +143,8 @@ def board_verdicts(n=12):
     verdicts[10]["raw_prob"] = verdicts[10]["confidence"]
     verdicts[10]["ev_value"] = round(
         verdicts[10]["confidence"] * 1.30 - 100.0, 1)
-    verdicts[10]["implied_prob"] = round(
-        verdicts[10]["confidence"] - 8.0, 2)
+    verdicts[10]["implied_prob"] = round(100.0 / 1.30, 2)
+    verdicts[10]["raw_edge"] = 20.0
     verdicts[10]["score_breakdown"] = {"edge": 20.0}
     return verdicts
 
