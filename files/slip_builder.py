@@ -5434,11 +5434,30 @@ def apply_exact_duplicate_dedup(built):
         legs = info.get("legs") or []
         if not legs:
             continue
+        # A slip emptied as a duplicate can refill from its own
+        # pool before the next dedup pass. Its old duplicate
+        # markers describe the emptied slip, not the refilled
+        # one, so clear them before judging the current legs.
+        # This pass re-marks the slip below if the refilled set
+        # is still an exact duplicate.
+        if info.get("duplicate_of"):
+            info["duplicate_of"] = None
+            info.pop("duplicate_legs", None)
+            if str(info.get("empty_reason") or "").startswith(
+                    "identical leg set to "):
+                info["empty_reason"] = None
+            info["notes"] = [
+                note for note in info.get("notes") or []
+                if not (isinstance(note, str)
+                        and note.startswith("Identical to ")
+                        and note.endswith("not booked separately"))]
         key = _slip_leg_set(legs)
         if key in seen and name in family_products:
-            info.setdefault("notes", []).append(
+            _note = (
                 f"Identical leg set to {seen[key]} — family product, "
                 "booked separately under its own category (F-342)")
+            if _note not in info.setdefault("notes", []):
+                info["notes"].append(_note)
             continue
         if key in seen:
             kept = seen[key]
