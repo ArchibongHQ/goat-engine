@@ -2028,8 +2028,8 @@ def inventory_rows(event, verdict):
 # ---------------------------------------------------------------- HTML
 CSS = """
 :root{--black:#05070a;--ink:#101722;--text:#101722;--muted:#5b6b7d;--sky:#2e96ff;--sky-dark:#0874d8;--sky-soft:#e8f4ff;--white:#fff;--card:#fff;--bg:#f4f8fc;--line:#dbe7f3;--border:#dbe7f3;--good:#087a45;--good-bg:#e7f7ee;--caution:#9a6200;--caution-bg:#fff4d6;--bad:#b42318;--bad-bg:#fdeceb;--accent:#0874d8;--accent-bg:#e8f4ff}
-*{box-sizing:border-box}html{scroll-behavior:smooth;overflow-x:clip}body{margin:0;overflow-x:clip;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
-a{color:var(--sky-dark)}button{font:inherit}main,.wrap{max-width:1180px;margin:0 auto;padding:0 20px 56px}
+*{box-sizing:border-box}html{scroll-behavior:smooth;overflow-x:clip}body{margin:0;overflow-x:clip;max-width:100vw;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+a{color:var(--sky-dark)}button{font:inherit}main,.wrap{max-width:min(1180px,100vw);margin:0 auto;padding:0 20px 56px}
 .hero{background:radial-gradient(circle at 88% 12%,rgba(46,150,255,.55),transparent 34%),linear-gradient(135deg,#05070a,#07182b 62%,#0a2c4d);color:var(--white);overflow:hidden;position:relative}
 .hero:before{content:"";position:absolute;inset:auto -10% -55% 45%;height:320px;background:repeating-linear-gradient(115deg,rgba(255,255,255,.13) 0 2px,transparent 2px 18px);transform:rotate(-4deg);animation:drift 14s linear infinite}
 @keyframes drift{to{transform:rotate(-4deg) translateX(54px)}}
