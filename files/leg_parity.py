@@ -613,6 +613,11 @@ def audit_block_reasons(leg):
     coordinator ruling): UNVERIFIABLE, NOT_SUPPORTED and a stale
     audit (judged a different pick) never slip."""
     reasons = []
+    if (leg or {}).get("edge_suppressed"):
+        # A suppressed edge claim never slips, Lottery included.
+        # The selection stays eligible under C-plus, so this bar
+        # is what keeps the unpriced leg off every slip.
+        reasons.append("edge_suppressed")
     verdict = evidence_verdict_of(leg)
     if verdict == "NOT_SUPPORTED":
         reasons.append("audit_not_supported")
