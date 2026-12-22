@@ -84,7 +84,8 @@ DEFAULT_SPLIT_MB = 0.0  # Peter zip: split disabled by default
 FULL_DATA_CSS = (".ff-line{font-size:12px;overflow-wrap:anywhere}"
                  ".ff-key{font-weight:600}"
                  ".ff-block{margin:4px 0;min-width:0;overflow-wrap:anywhere}"
-                 "main,section{max-width:100vw}")
+                 "main,section{max-width:100vw}"
+                 "ul{overflow-wrap:anywhere;word-break:break-word}")
 
 # Standing "not publicly available" list (plan SS3c): no source has these.
 NPA_LIST = ["npxG", "PSxG", "set-piece xG", "lower-league injuries",

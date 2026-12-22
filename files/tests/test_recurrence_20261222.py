@@ -16,6 +16,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate  # noqa: E402
+import build_fixtures_file  # noqa: E402
 import build_report  # noqa: E402
 import completeness_coverage  # noqa: E402
 import leg_parity  # noqa: E402
@@ -199,6 +200,18 @@ class Recurrence20261222Test(unittest.TestCase):
         # wrap anywhere, not only preformatted and code text.
         self.assertIn("p,li,a,span,div{overflow-wrap:anywhere}",
                       css)
+        # 22 Dec 2026 extract proof: the reconciliation list
+        # itself, carrying the long underscore token
+        # placeholder_id_bindable_markets_excluded, pushed the
+        # all fixtures page to 396 pixels wide on a 390 pixel
+        # phone. The list element needs its own break rule on
+        # both style surfaces, because the all fixtures page
+        # joins the shared report style with its full data
+        # style. Adding this rule cut the extract width from
+        # 396 pixels to 375 pixels.
+        ul_rule = "ul{overflow-wrap:anywhere;word-break:break-word}"
+        self.assertIn(ul_rule, css)
+        self.assertIn(ul_rule, build_fixtures_file.FULL_DATA_CSS)
 
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only
