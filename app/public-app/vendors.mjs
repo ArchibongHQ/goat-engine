@@ -13,9 +13,9 @@ import { vendorStatus, validateVendorEnv, isProductionEnv } from './local-servic
 export { validateVendorEnv };
 import { createClerkSessionVerifier } from '../auth/src/clerk-session.js';
 import {
-  GEMINI_CHAT_FALLBACK_MODEL, geminiChatGenerationConfig,
+  geminiChatGenerationConfig,
   geminiChatThinkingLevel, geminiFallbackEligible, geminiReceipt,
-  normalizeGeminiUsage, resolveGeminiChatModel,
+  normalizeGeminiUsage, resolveGeminiChatModel, resolveGeminiFallbackModel,
 } from '../llm-adapters/src/gemini-models.js';
 
 // User-chat model (Peter, 19 Dec 2026): Helium at medium thinking,
@@ -532,8 +532,9 @@ export function createVendorClients({ env = process.env, fetchImpl = globalThis.
             return first;
           const fallbackReason = first.status
             ? `vendor_http_${first.status}` : 'vendor_unavailable';
-          if (chatModel !== GEMINI_CHAT_FALLBACK_MODEL) {
-            const second = await attemptGemini(GEMINI_CHAT_FALLBACK_MODEL);
+          const fallbackModel = resolveGeminiFallbackModel(env);
+          if (chatModel !== fallbackModel) {
+            const second = await attemptGemini(fallbackModel);
             if (second.ok) {
               const receipt = geminiReceipt({ model: second.model,
                 usage: second.usage, fallback: true,
