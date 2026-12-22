@@ -55,6 +55,7 @@ Usage (same CLI as the old goal_verifier.py, plus --verify-codes):
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -332,6 +333,22 @@ def _load_json(path):
         return json.load(fh)
 
 
+def _base_slip_name(name):
+    """Slip name without achieved odds or leg count suffixes.
+
+    The slips record renames a category to what it achieved,
+    for example Long 50 with achieved odds in brackets,
+    while the codes record keeps the base name. Both names
+    are the same slip and verification must judge them as
+    one, or an empty recorded no code outcome reads as a
+    missing code and an orphan at the same time.
+    """
+    text = str(name or "")
+    text = re.sub(r" \(achieved [0-9.]+ odds\)$", "", text)
+    text = re.sub(r" \([0-9]+ legs\)$", "", text)
+    return text
+
+
 def verify_booked_codes(run_dir, date):
     """Post-booking verification, engine-owned (Phase 5, step 7).
 
@@ -419,7 +436,9 @@ def verify_booked_codes(run_dir, date):
             problems.append("slips[] entry has no category/display_name")
         elif not code:
             names = {entry.get("category"), entry.get("display_name"),
-                     entry.get("name")} - {None}
+                     entry.get("name"),
+                     _base_slip_name(entry.get("display_name")),
+                     _base_slip_name(entry.get("name"))} - {None, ""}
             explicit_empty = any(
                 n in codes_map and not codes_map[n] for n in names) or (
                 entry.get("category") == "singles_basket"
@@ -491,8 +510,16 @@ def verify_booked_codes(run_dir, date):
     for centry in codes_doc.get("slips") or []:
         if isinstance(centry, dict) and centry.get("display_name"):
             mapped_names.add(centry["display_name"])
-    for name in codes_map:
+    mapped_names.update(_base_slip_name(name)
+                        for name in list(mapped_names))
+    for name, code in codes_map.items():
         if name == "Singles Basket (separate codes)":
+            continue
+        if not code:
+            # An empty code is a recorded no code outcome,
+            # never an orphan code. The missing code check
+            # above already fails a slip with legs and no
+            # recorded outcome.
             continue
         if name not in mapped_names:
             problems.append("codes.json entry %r has no slips[] entry "
