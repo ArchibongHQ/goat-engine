@@ -20,6 +20,7 @@ import board_gate  # noqa: E402
 import build_fixtures_file  # noqa: E402
 import build_report  # noqa: E402
 import completeness_coverage  # noqa: E402
+import engine_selfcheck  # noqa: E402
 import leg_parity  # noqa: E402
 import refresh_selection_odds  # noqa: E402
 import release_gates  # noqa: E402
@@ -385,6 +386,43 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertEqual(
             restored[0]["no_bet_reason_code"], "kicked_off")
         self.assertTrue(restored[0]["placeholder_markets_bind"])
+
+
+    def test_booked_code_verify_achieved_names_and_empty(self):
+        # 22 Dec shape: empty long slips carry achieved odds
+        # names in slips.json while codes.json carries their
+        # base names with empty codes, and one numbered
+        # Singles Basket entry records an empty code. The
+        # verifier called those empty entries orphan codes
+        # and withheld delivery after codes were minted and
+        # reload verified. An empty code is a recorded no
+        # code outcome, never an orphan code.
+        with tempfile.TemporaryDirectory() as tmp:
+            slips = [
+                {"name": "Long 50 (achieved 17.65 odds)",
+                 "category": "long_50", "legs": []},
+                {"name": "Singles Basket (separate codes) (7 legs)",
+                 "category": "singles_basket", "legs": []}]
+            codes = {"codes": {"Long 50": "",
+                               "Singles Basket (separate codes) 07": ""},
+                     "slips": []}
+            booking = {"slips": {
+                "Long 50 (achieved 17.65 odds)": {
+                    "code": "", "category": "long_50",
+                    "display_name": "Long 50"},
+                "Singles Basket (separate codes) 07": {
+                    "code": "", "category": "singles_basket"}}}
+            for name, doc in (("slips.json", {"slips": slips}),
+                              ("codes.json", codes),
+                              ("verdicts.json", {"verdicts": []}),
+                              ("booking_2026-12-22.json", booking)):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+            ok, problems, _detail = (
+                engine_selfcheck.verify_booked_codes(
+                    tmp, "2026-12-22"))
+            self.assertTrue(ok, problems)
 
 
 if __name__ == "__main__":
