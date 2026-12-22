@@ -36,7 +36,26 @@ import time
 import urllib.parse
 from datetime import datetime, timezone
 
-RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
+def resolve_run_dir(env=None, here=None):
+    """Run folder and date without a hand patched copy (23 Dec 2026).
+
+    GOAT_RUN_DIR wins, then a date-named script folder, then the
+    legacy default for imports in tests. The stale hardcoded folder
+    pointed booking at an old date, so the checklist booking items
+    stayed pending and Telegram refused the board as withheld.
+    """
+    env = os.environ if env is None else env
+    here = os.path.dirname(os.path.abspath(__file__)) if here is None else here
+    run = env.get("GOAT_RUN_DIR") or here
+    base = os.path.basename(os.path.abspath(run))
+    if len(base) == 10 and base[4] == "-" and base[7] == "-":
+        return run, base
+    if env.get("GOAT_RUN_DIR"):
+        return run, env.get("GOAT_RUN_DATE") or base
+    return "/home/hatch/workspace/daily-runs/2026-12-06", "2026-12-06"
+
+
+RUN, DATE = resolve_run_dir()
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 E2 = "https://www.sportybet.com/api/ng/factsCenter/event"
 E3 = "https://www.sportybet.com/api/ng/orders/share"
@@ -128,7 +147,7 @@ def post_share(payload, timeout=60):
 
 def load_journal():
     if not os.path.exists(JOURNAL):
-        return {"date": "2026-12-06", "run": "early_pass", "slips": {}}
+        return {"date": DATE, "run": "early_pass", "slips": {}}
     try:
         with open(JOURNAL, encoding="utf-8") as f:
             data = json.load(f)
@@ -332,7 +351,7 @@ def main():
 
     event_cache = {}
     results = {}
-    booking = {"date": "2026-12-06", "run": "early_pass", "booked_at_utc": ts(), "slips": {}}
+    booking = {"date": DATE, "run": "early_pass", "booked_at_utc": ts(), "slips": {}}
     # Bind every unique leg event once.
     all_legs = []
     for name, s in cats:
@@ -386,7 +405,11 @@ def main():
             else:
                 sels.append(sel)
         if not sels:
-            results[name] = {"status": "not_booked", "reason": "all legs dropped", "unmatched": dropped,
+            results[name] = {"status": "not_booked",
+                             "reason": (s.get("empty_reason")
+                                        if not s["legs"]
+                                        else "all legs dropped"),
+                             "unmatched": dropped,
                              "requested": len(s["legs"]), "booked": 0}
             booking["slips"][name] = results[name]
             print(f"  {name}: NOT BOOKED — all legs dropped ({dropped})")
@@ -427,7 +450,7 @@ def main():
         print(f"  {name}: BOOKED {code_info['code']} ({len(sels)}/{len(s['legs'])} legs, live odds {entry['combined_odds_live']})")
 
     with open(os.path.join(RUN, "early_codes.json"), "w") as f:
-        json.dump({"date": "2026-12-06", "run": "early_pass", "generated_at_utc": ts(),
+        json.dump({"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                    "slips": [{"category": n, "code": r.get("code"), "status": r.get("status"),
                               "loadUrl": r.get("loadUrl"), "legs": r.get("booked"),
                               "combined_odds": r.get("totalOdds")}
