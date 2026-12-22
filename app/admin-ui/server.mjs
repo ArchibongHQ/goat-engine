@@ -1722,7 +1722,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (!result.ok) return fail(res, 403, result.error);
         return json(res, 200, { ok: true, ...result });
       }
-      const restrictionMatch = path.match(/^\/api\/operations\/restrictions\/([a-z_]+)$/);
+      const restrictionMatch = path.match(/^\/api\/operations\/restrictions\/([a-z_-]+)$/);
       if (restrictionMatch && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'admin', stepUp: true,
