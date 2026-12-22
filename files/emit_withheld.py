@@ -254,6 +254,38 @@ def _preflight_failure_items(run_dir, run_date):
     return None
 
 
+def _completeness_failure_items(run_dir):
+    """Gate failures from the completeness record, for a board that
+    withheld before any checklist existed (22 Dec 2026: the unique
+    slip fixture count was one of sixty five, the completeness
+    check withheld the board, and no withheld page could be
+    produced). Returns (failing_items, record_basename), or None
+    when no completeness record is present. A record with no
+    problems returns an empty list: nothing withheld."""
+    name = "completeness_coverage_record.json"
+    path = os.path.join(run_dir, name)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None
+    problems = record.get("problems") if isinstance(record, dict) \
+        else None
+    if not isinstance(problems, list):
+        return None
+    failing = [{
+        "id": "completeness-coverage",
+        "title": "Completeness and coverage check",
+        "rule": "blocking: every acquired fixture has a verdict "
+                "row and the slip legs cover more than the six "
+                "fixture fault",
+        "blocking": True, "status": "FAIL",
+        "evidence": str(problem)} for problem in problems]
+    return failing, name
+
+
 def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              chat_id="chat"):
     verdict_file = "checklist.json"
@@ -262,6 +294,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         checklist = _load_checklist(run_dir)
     except FileNotFoundError:
         preflight = _preflight_failure_items(run_dir, run_date)
+        if preflight is None:
+            preflight = _completeness_failure_items(run_dir)
         if preflight is None:
             print("ERROR: no checklist.json in %s; cannot tell what failed"
                   % run_dir, file=sys.stderr)
