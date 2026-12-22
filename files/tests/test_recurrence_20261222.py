@@ -192,6 +192,13 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertIn("html{scroll-behavior:smooth;overflow-x:clip}", css)
         self.assertIn(
             ".slips,.fixtures{grid-template-columns:1fr}", css)
+        # 22 Dec 2026 all fixtures shape: a long unbroken fixture
+        # identifier inside a list item in the count
+        # reconciliation card pushed the phone layout six pixels
+        # past the phone window. List and paragraph text must
+        # wrap anywhere, not only preformatted and code text.
+        self.assertIn("p,li,a,span,div{overflow-wrap:anywhere}",
+                      css)
 
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only
