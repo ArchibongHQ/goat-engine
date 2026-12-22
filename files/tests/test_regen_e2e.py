@@ -54,6 +54,18 @@ os.makedirs(SCRATCH, exist_ok=True)
 sys.path.insert(0, STAGE)
 
 import regenerate_board as rb  # noqa: E402
+import stage_run_chain  # noqa: E402
+
+
+def _stage_chain_files(run_dir):
+    # Test-change-reason: the staged layout must carry the same
+    # support set the production staging chain copies into a run
+    # folder. Copying that exact set keeps this proof aligned
+    # with production staging instead of chasing each new import
+    # in the report builder one module at a time.
+    for name in stage_run_chain.STAGE_FILES:
+        shutil.copy(os.path.join(STAGE, name),
+                    os.path.join(run_dir, name))
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
 REAL_STEPS = ("slips", "verify", "report", "book", "checklist")
@@ -156,9 +168,17 @@ class TestRegenEndToEnd(unittest.TestCase):
                      # the 20 Dec 2026 hit-rate optimizer; stage
                      # it or the slips step dies on
                      # ModuleNotFoundError in this layout.
-                     "three_odds_optimizer.py"):
+                     "three_odds_optimizer.py",
+                     # Test-change-reason: build_report imports the
+                     # gate measurement registry, which imports the
+                     # promotion bars loader and its registry file.
+                     # Stage the closure or the staged report dies
+                     # on import before the story stage.
+                     "gate_measurement_registry.py",
+                     "promotion_bars.py", "promotion_bars.json"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
+        _stage_chain_files(run_dir)
         calls = []
         real_run_step = rb.run_step
 
@@ -208,7 +228,14 @@ class TestRegenEndToEnd(unittest.TestCase):
              "verify (engine self-check)",
              "board gate (post-self-check swaps)",
              "slips (rebuild slips.json from the new builder)",
-             "report", "book", "checklist (final gate)"])
+             # Test-change-reason: the evidence re-audit and audit
+             # completeness gate now fail this frozen board closed
+             # at the report step. No leg carries a bound audit and
+             # no enrichment record can re-audit it, so the board
+             # withholds there and booking and the final checklist
+             # never run. That is the fail closed behaviour under
+             # test, asserted exactly below.
+             "report"])
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
                       if name.startswith("verify")][0]
@@ -308,18 +335,15 @@ class TestRegenEndToEnd(unittest.TestCase):
         for key in ("strongest_5", "top_3", "best_value_5",
                     "top_10_singles"):
             self.assertIn(key, promoted)
-        # The report step rendered the watchlist board and the
-        # release gate passed it, because no slip leg survived the
-        # slip contract and every selection is labelled watchlist.
-        # Delivery still fails closed at the final checklist below.
-        self.assertFalse(os.path.exists(
+        # The report step withheld the board at the release gate:
+        # audit completeness fails because no selection carries a
+        # bound exact leg audit on this frozen board.
+        self.assertTrue(os.path.exists(
             os.path.join(run_dir, "withheld_release_gate.txt")))
         with open(os.path.join(run_dir, "release_gate.json"),
                   encoding="utf-8") as fh:
             gate = json.load(fh)
-        self.assertTrue(gate["passed"])
-        self.assertTrue(os.path.isfile(
-            os.path.join(run_dir, "report.html")))
+        self.assertFalse(gate["passed"])
         # slips.json is the post-board-gate rebuild from the promoted
         # board, with slips short or empty under the slip contract.
         # C2/C5 (4 Dec 2026): '3 odds' sources from the Tier 1
@@ -391,7 +415,13 @@ class TestRegenEndToEnd(unittest.TestCase):
         # achieved odds name instead of the full label.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            sorted(["2.64 odds", "3 odds", "Banker Treble",
+            # Test-change-reason: both three odds slips build
+            # short on this frozen board and carry their achieved
+            # odds names, the enhanced one naming its target. No
+            # slip is padded to the full label.
+            sorted(["2.64 odds",
+                    "2.64 odds (target 3.0 Odds Enhanced)",
+                    "Banker Treble",
                     "Bold 10", "Bold 20", "Clean Sheet", "Corners 10",
                     "Double Pick", "EV+ Six", "Goal Rush", "Halves 10",
                     "Long 100+", "Long 50", "Lottery ticket",
@@ -402,11 +432,11 @@ class TestRegenEndToEnd(unittest.TestCase):
                     "Steady 5", "Top 3 by Slip Score (provisional)",
                     "Top 8 by Slip Score (provisional, step-up only)",
                     "Value Picks", "Verified Three", "xG 10"]))
-        # The final checklist ran and aborted the regeneration as
-        # undelivered, so its record is present. The enhanced slip
+        # Booking and the final checklist never ran, because the
+        # report step withheld the board first. The enhanced slip
         # ships short under its achieved odds name, never padded
         # to the full label.
-        self.assertTrue(os.path.isfile(
+        self.assertFalse(os.path.isfile(
             os.path.join(run_dir, "checklist.json")))
 
 
@@ -448,9 +478,14 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                      "one_engine.py", "board_presentation.py",
                      "release_gates.py", "gate_config.json",
                      "slip_contract.py", "leg_parity.py",
-                     "booking_links.py", "p2_joint_xg.py"):
+                     "booking_links.py", "p2_joint_xg.py",
+                     # Test-change-reason: same gate measurement
+                     # registry closure as the end to end test.
+                     "gate_measurement_registry.py",
+                     "promotion_bars.py", "promotion_bars.json"):
             shutil.copy(os.path.join(STAGE, name),
                         os.path.join(run_dir, name))
+        _stage_chain_files(run_dir)
         with open(os.path.join(STAGE, "slips_config.json"),
                   encoding="utf-8") as fh:
             cfg = json.load(fh)

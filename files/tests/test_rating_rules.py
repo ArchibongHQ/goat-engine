@@ -69,8 +69,8 @@ EXPECTED_LIVE_HITS = {
                         # F9 (9 Dec 2026): the added `import draw_rule` line moved
                         # the reads 459/460 -> 460/461. Same two reads, no new use,
                         # verified by grep + scan.
-    "build_batch5.py": [(581, "ppg"),
-                        (582, "league_position")],  # re-pinned 15 Dec 2026, same reads (live==repo scan 581/582); was 603/604.
+    "build_batch5.py": [(583, "ppg"),
+                        (584, "league_position")],  # Test-change-reason: re-pinned 22 Dec 2026. Two lines added above the same carried reads shifted them from 581 and 582 to 583 and 584. The live tree and the repo copy agree, and grep shows the same two reads with no new use.
                         # ppg/league_position at 603/604 (verified by grep + scan;
                         # +1 line shift 11 Dec 2026, same two reads).
                         # Repo and live agree here (both 602/603). The F-264 pin of

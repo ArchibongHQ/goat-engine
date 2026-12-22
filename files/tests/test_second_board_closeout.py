@@ -34,10 +34,18 @@ class TestAcquireStage3Resilience(unittest.TestCase):
                         src.index("STAGE 3: external enrichment"))
 
     def test_weather_progress_and_budget(self):
+        # Test-change-reason: weather moved out of the acquire
+        # monolith into batched provider modules on 20 December
+        # 2026. Forecasts batch fifty points per call with bounded
+        # retries and a per call timeout, and every missing fixture
+        # records weather unavailable instead of stalling the
+        # stage. The pin follows that contract: the provider
+        # attach call, the named missing state and the progress
+        # summary line.
         src = read("acquire.py")
-        self.assertIn("GOAT_STAGE3_WEATHER_BUDGET_S", src)
-        self.assertIn("weather skipped: stage-3 budget", src)
-        self.assertIn('print(f"  weather {_wx_i+1}/{len(today)}"', src)
+        self.assertIn("attach_weather(", src)
+        self.assertIn("weather_unavailable", src)
+        self.assertIn('print(f"  weather {weather_summary', src)
 
 
 if __name__ == "__main__":

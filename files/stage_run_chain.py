@@ -171,6 +171,14 @@ STAGE_FILES = (
     # module and the report builder imports it in the run folder,
     # so it stages with the chain like every other support file.
     "calibration_freeze.py",
+    # The report builder reaudits stale verdicts through this
+    # module on a hard import, so a run folder without it dies
+    # before the release gate can withhold or deliver.
+    "repair_evidence.py",
+    # repair_evidence hard imports the coherence gate beside
+    # itself, so the gate stages with it or the import above
+    # still dies in the run folder.
+    "coherence_gate.py",
 )
 
 
