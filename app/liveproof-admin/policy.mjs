@@ -100,6 +100,10 @@ export const MUTATIONS = [
   { id: 'access.elevation', method: 'POST', path: '/api/access/elevations', minRole: 'admin', auditAction: 'access.elevation_granted', status: 'ready' },
   { id: 'access.assignment', method: 'POST', path: '/api/access/assignments', minRole: 'owner', auditAction: 'access.assignment_granted', status: 'ready' },
   { id: 'access.assignment-revoke', method: 'POST', path: '/api/access/assignments/revoke', minRole: 'owner', auditAction: 'access.assignment_revoked', status: 'ready' },
+  // Herdr is not installed yet, so these routes refuse honestly by name
+  // until Peter approves installing it. They join the ready matrix then.
+  { id: 'agents.dispatch-repair', method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', auditAction: 'agents.repair_dispatched', status: 'blocked-herdr-missing' },
+  { id: 'agents.prompt', method: 'POST', path: '/api/agents/prompt', minRole: 'operator', auditAction: 'agents.prompted', status: 'blocked-herdr-missing' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));

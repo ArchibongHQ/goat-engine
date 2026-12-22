@@ -82,7 +82,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x',
       severity: 'cosmetic', source: 'probe', title: 'Probe alert',
       permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1,
-      consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null, subject: 'local-admin', days: 30,
+      consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null, subject: 'local-admin', days: 30, trigger: 'gate_failure', breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing', target: 'proof', task: 'Fix the proof fault.', text: 'Proof prompt.',
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {
@@ -105,7 +105,11 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       const a = await app.call(path, { method: route.method, token: (route.minRole === 'owner' || route.path.includes('notifications/channels') || route.path.includes('access/elevations')) ? ownerToken : admin, body: route.method === 'POST' ? body : undefined });
       assert.notEqual(a.status, 404, `route exists for admin: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       assert.notEqual(a.status, 401, `admin authenticated: ${route.method} ${route.path}`);
-      assert.notEqual(a.status, 403, `admin allowed: ${route.method} ${route.path} got ${JSON.stringify(a.body)}`);
+      if (route.path.startsWith('/api/agents/')) {
+        assert.ok([200, 403, 502].includes(a.status), `agents route answered by name: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
+      } else {
+        assert.notEqual(a.status, 403, `admin allowed: ${route.method} ${route.path} got ${JSON.stringify(a.body)}`);
+      }
       if (route.path === '/api/auth/logout-all') {
         // That probe signed the admin out everywhere, which is the
         // route working as designed, so sign in again before the
