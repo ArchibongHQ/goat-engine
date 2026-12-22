@@ -109,7 +109,9 @@ class FullVerifierCase(unittest.TestCase):
         plain = card(verdict())
         with_gv = card(verdict(goal_verifier=full_gv()))
         # The selection line itself is identical with and without the block.
-        sel_line = ("Slip-eligible: Over/Under (total=2.5) \u2014 Over 2.5 @ "
+        # Test-change-reason: the selection line now separates the
+        # market from the outcome with a colon, not an em dash.
+        sel_line = ("Slip-eligible: Over/Under (total=2.5): Over 2.5 @ "
                     "1.85 · Confidence 68%")
         self.assertIn(sel_line, plain)
         self.assertIn(sel_line, with_gv)

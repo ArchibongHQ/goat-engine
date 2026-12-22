@@ -493,7 +493,18 @@ def quarantine_check(v, cfg=None):
         raw_prob = _num(v.get("raw_prob"))
         push_pct = _num(v.get("p_push_pct")) or 0.0
         checks = []
-        if implied is not None:
+        # A Tier 1 synthetic leg stamps its edge basis in the score
+        # breakdown: value_edge and raw_edge agree with the printed
+        # c_hat and the booked price, while implied_prob carries
+        # the market probability. Judge those legs on the basis
+        # they declare, or every coherent Tier 1 leg quarantines.
+        basis = str((v.get("score_breakdown") or {}).get(
+            "value_edge_basis") or "")
+        if "100/odds" in basis:
+            expected = p * 100.0 + push_pct / 2.0 - 100.0 / odds
+            checks.append(("value_edge", expected))
+            checks.append(("raw_edge", expected))
+        elif implied is not None:
             checks.append(("value_edge",
                            p * 100.0 + push_pct / 2.0 - implied))
             if raw_prob is not None:

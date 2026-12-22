@@ -38,12 +38,13 @@ class TestAdWiringSection(unittest.TestCase):
                        "Market pricing coverage",
                        "Data lines:", "Per-fixture data lines (2)",
                        # Test-change-reason: Q15 coverage tier
-                       # replaces the Data score headline, and
-                       # quality caps at 40 when core inputs
-                       # (xG, Elo) are missing, so a Data 80
+                       # replaces the Data score headline. Rich
+                       # preview data with a Data 80 score reads
+                       # partial, not thin, when xG and Elo are
+                       # missing, and quality caps at 65, so the
                        # fixture renders capped, never as 80.
-                       "Coverage tier: thin",
-                       "Quality 40 (capped: core input missing)",
+                       "Coverage tier: partial",
+                       "Quality 65 (capped: core input missing)",
                        "previews 5"):
             self.assertIn(needle, html)
 
