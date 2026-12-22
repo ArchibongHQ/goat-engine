@@ -417,6 +417,32 @@ class TestDedupUnit(unittest.TestCase):
         self.assertTrue(any("family product" in n
                             for n in built["corners_10"]["notes"]))
 
+    def test_refilled_duplicate_clears_stale_markers(self):
+        # A duplicate emptied by one pass can refill from its own
+        # pool before the next pass. The refilled slip must not
+        # keep the old duplicate marker or note, and a refill that
+        # recreates the same set is marked again.
+        a = [leg("sr:match:1"), leg("sr:match:2")]
+        built = built_from({"long_50": list(a),
+                            "long_100": list(a)})
+        slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(built["long_100"]["duplicate_of"], "long_50")
+        built["long_100"]["legs"] = [leg("sr:match:1"),
+                                     leg("sr:match:3")]
+        self.assertEqual(
+            slip_builder.apply_exact_duplicate_dedup(built), [])
+        self.assertIsNone(built["long_100"]["duplicate_of"])
+        self.assertNotIn("duplicate_legs", built["long_100"])
+        self.assertFalse(any(
+            note.endswith("not booked separately")
+            for note in built["long_100"]["notes"]))
+        built["long_100"]["legs"] = list(a)
+        built["long_100"]["duplicate_of"] = "long_50"
+        self.assertEqual(
+            slip_builder.apply_exact_duplicate_dedup(built),
+            [("long_100", "long_50")])
+        self.assertEqual(built["long_100"]["legs"], [])
+
     def test_odds_not_part_of_identity(self):
         # Same selection at a refreshed price is still the same leg.
         a = [leg("sr:match:1", odds=1.90)]
@@ -572,12 +598,23 @@ class TestReplay(unittest.TestCase):
         # Test-change-reason: an exact duplicate slip now refills
         # from its own pool under the overlap cap instead of
         # staying empty, so Long 100+ books the two senior legs
-        # its pool can refill. The dedup invariant below is
-        # pinned on every legged slip.
-        self.assertEqual(len(built["long_100"]["legs"]), 2)
+        # its pool can refill, with a leg set distinct from
+        # Long 50, its shortfall named, and no stale duplicate
+        # marker on any legged slip. The dedup invariant below
+        # is pinned on every legged slip at full strength.
+        long_100 = built["long_100"]
+        self.assertEqual(len(long_100["legs"]), 2)
         self.assertTrue(all(
             not slip_builder.is_nonsenior_leg(v)
-            for v in built["long_100"]["legs"]))
+            for v in long_100["legs"]))
+        self.assertNotEqual(
+            slip_builder._slip_leg_set(long_100["legs"]),
+            slip_builder._slip_leg_set(built["long_50"]["legs"]))
+        self.assertIsNone(long_100.get("duplicate_of"))
+        self.assertIn("ships short", long_100["shortfall"])
+        for name, info in built.items():
+            if info.get("legs"):
+                self.assertIsNone(info.get("duplicate_of"), name)
         seen = {}
         for name, info in built.items():
             if not info.get("legs"):
