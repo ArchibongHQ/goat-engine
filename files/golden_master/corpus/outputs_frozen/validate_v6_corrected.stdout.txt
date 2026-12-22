@@ -596,9 +596,9 @@ validate_board: 124 verdicts checked, 657 FAIL, 62 WARN
   FAIL R29 SS San Giovanni v AC Juvenes/Dogana (sr:match:76224070): no_story_pick — Goal Bounds 1-3 (C-plus label) [unlabelled violation]
   FAIL R29 Canada v Mexico (sr:match:77285892): no_story_pick — Handicap Home (+0.5) (C-plus label) [unlabelled violation]
   FAIL R29 Club Sando v Violette AC (sr:match:76244858): no_story_pick — Double Chance Home or Away (C-plus label) [unlabelled violation]
-  FAIL R11 Gomora United v North West University FC (sr:match:111111114714240): phantom 11111111 eventId (no Sportradar record) — drop at acquisition, do not book
-  FAIL R11 Midlands Wanderers v Lerumo Lions (sr:match:111111114714243): phantom 11111111 eventId (no Sportradar record) — drop at acquisition, do not book
-  FAIL R11 Orbit College FC v Cape Town City F.C. (sr:match:111111114714244): phantom 11111111 eventId (no Sportradar record) — drop at acquisition, do not book
+  FAIL R11 Gomora United v North West University FC (sr:match:111111114714240): phantom 11111111 eventId (no Sportradar record, no bindable markets) - drop at acquisition as a named exclusion, do not book
+  FAIL R11 Midlands Wanderers v Lerumo Lions (sr:match:111111114714243): phantom 11111111 eventId (no Sportradar record, no bindable markets) - drop at acquisition as a named exclusion, do not book
+  FAIL R11 Orbit College FC v Cape Town City F.C. (sr:match:111111114714244): phantom 11111111 eventId (no Sportradar record, no bindable markets) - drop at acquisition as a named exclusion, do not book
   FAIL R22 Papua New Guinea v Chinese Taipei (sr:match:76708012): combined_score 52.9 != recomputed 45.60
   FAIL R22 AL Shamal Future v Umm-Salal SC (sr:match:74289550): combined_score 80.5 != recomputed 83.00
   FAIL R22 AL Adalh FC v Al-Raed Club (sr:match:73206622): combined_score 45.85 != recomputed 39.65

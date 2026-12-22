@@ -238,5 +238,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Peter Archibong (17 Dec 2026 no-shortcut closeout order: red gates fixed at cause, full suite to completion)",
+  "at_utc": "2026-12-22T22:22:23.630635+00:00",
+  "from_version": "v13",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "22 Dec 2026 nightly closeout: validator rule R11 wording now names the phantom fixture exclusion and uses a plain hyphen, so three frozen validate lines change wording only. The frozen board, every count and every verdict are unchanged. Reviewed diff before commit; legitimate approved behaviour change, not a regression.",
+  "to_version": "v14",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]
