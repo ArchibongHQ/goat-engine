@@ -1664,6 +1664,7 @@ PROVEN_EMPTY_MARKERS = (
     "rollover guard:",
     "identical leg set to",
     "not booked separately",
+    "clean gate removed every leg",
 )
 
 
