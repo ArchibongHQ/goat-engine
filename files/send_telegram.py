@@ -707,6 +707,26 @@ def write_sent_snapshot(run_dir, artifact, source_file, source_text,
     return entry
 
 
+
+def is_exact_withheld_notice(artifact, filename):
+    """True only for the exact withheld artefacts that may send
+    while the board gate is failed: the emitted withheld page,
+    or the all fixtures withheld notice text. The match is exact
+    on artifact label and file name, never name based, so a board
+    artefact cannot borrow the exemption. 22 Dec 2026: the hand
+    naming withheld notice was refused by the picks as text
+    guard, which exists for the codes text companion, so the
+    failing checks could not be named on Telegram at all."""
+    artifact = str(artifact or "")
+    fname = os.path.basename(str(filename or ""))
+    return (
+        (fname == "withheld.html"
+         and artifact in ("withheld.html", "withheld"))
+        or (artifact == "all_fixtures_withheld"
+            and fname.startswith("all_fixtures_withheld")
+            and fname.endswith(".txt")))
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
@@ -724,7 +744,8 @@ def cmd_send_text(args):
     # FIRST, before any file read or ledger write, so a refused send
     # leaves no trace.
     if not (args.allow_picks_text
-            or os.environ.get("GOAT_ALLOW_PICKS_TEXT") == "on"):
+            or os.environ.get("GOAT_ALLOW_PICKS_TEXT") == "on"
+            or is_exact_withheld_notice(artifact, args.file)):
         raise TelegramError(
             "picks-as-text refused: GOAT_ALLOW_PICKS_TEXT is not 'on' and "
             "--allow-picks-text was not passed. The HTML report is the "
@@ -1026,12 +1047,7 @@ def main(argv):
         # 20 Dec 2026 P0: exemption is exact, never name-based. Only
         # the emitted withheld page or the all-fixtures withheld
         # notice, code-free at the send boundary, may skip the gate.
-        _exact_withheld = (
-            (fname == "withheld.html"
-             and artifact in ("withheld.html", "withheld"))
-            or (artifact == "all_fixtures_withheld"
-                and fname.startswith("all_fixtures_withheld")
-                and fname.endswith(".txt")))
+        _exact_withheld = is_exact_withheld_notice(artifact, fname)
         if _exact_withheld:
             if _withheld_page is None:
                 print("send_telegram: WITHHELD -- withheld_page "

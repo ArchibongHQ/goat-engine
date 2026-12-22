@@ -286,6 +286,53 @@ def _completeness_failure_items(run_dir):
     return failing, name
 
 
+def _design_checker_failure_items(run_dir):
+    """Gate failures from the report design checker records.
+
+    22 Dec 2026: the board withheld on the all fixtures page
+    phone sideways overflow check, the completeness record was
+    clean, and no checklist existed yet, so the withheld page
+    program emitted no page and the failing check could not be
+    named through the normal route. The checker records are
+    gate evidence and must produce the page. Returns
+    (failing_items, record_basename), or None when no checker
+    record is present. A record with no failed check returns
+    an empty list.
+    """
+    failing = []
+    names = []
+    for name in ("report_design_proof_check.json",
+                 "report_design_proof_check_all_fixtures.json",
+                 "report_design_delivered_check.json"):
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            continue
+        checks = record.get("checks") if isinstance(record, dict) \
+            else None
+        if not isinstance(checks, list):
+            continue
+        names.append(name)
+        for check in checks:
+            if isinstance(check, dict) and check.get("passed") is False:
+                failing.append({
+                    "id": "report-design-checker",
+                    "title": "Report design checker: %s"
+                             % check.get("check", "unnamed check"),
+                    "rule": "blocking: the report page and the all "
+                            "fixtures page must pass every named "
+                            "design check before booking",
+                    "blocking": True, "status": "FAIL",
+                    "evidence": str(check.get("detail") or "")})
+    if not names:
+        return None
+    return failing, names[0]
+
+
 def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              chat_id="chat"):
     verdict_file = "checklist.json"
@@ -294,13 +341,29 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         checklist = _load_checklist(run_dir)
     except FileNotFoundError:
         preflight = _preflight_failure_items(run_dir, run_date)
-        if preflight is None:
-            preflight = _completeness_failure_items(run_dir)
-        if preflight is None:
-            print("ERROR: no checklist.json in %s; cannot tell what failed"
-                  % run_dir, file=sys.stderr)
-            return 1
-        failing, verdict_file = preflight
+        if preflight is not None and preflight[0]:
+            failing, verdict_file = preflight
+        else:
+            # A clean completeness record must not hide a design
+            # checker failure, and a clean design record must not
+            # hide a completeness failure. Both are gate evidence
+            # before any checklist exists.
+            sources = [source for source in (
+                _completeness_failure_items(run_dir),
+                _design_checker_failure_items(run_dir))
+                if source is not None]
+            if not sources and preflight is None:
+                print("ERROR: no checklist.json in %s; cannot tell "
+                      "what failed" % run_dir, file=sys.stderr)
+                return 1
+            failing = []
+            verdict_file = "completeness_coverage_record.json"
+            for items, name in sources:
+                if items and not failing:
+                    verdict_file = name
+                failing.extend(items)
+            if not failing and preflight is not None:
+                failing, verdict_file = preflight
     except ValueError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 1
@@ -316,6 +379,10 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
                                 "checklist withholds, never passes",
                         "blocking": True, "status": "FAIL",
                         "evidence": fp_problem}] + failing
+    if verdict_file == "checklist.json":
+        design = _design_checker_failure_items(run_dir)
+        if design is not None:
+            failing = failing + design[0]
     if not failing:
         print("no gate failure in %s; nothing withheld" % run_dir)
         return 2
@@ -358,20 +425,20 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     }
     _atomic_write_json(event_file, event)
     try:
-        if verdict_file == "checklist.json":
-            page_path, n_named = build_withheld_page(
-                run_dir, run_date=run_date, artifact=artifact,
-                fix_note=fix_note)
-        else:
-            page_path = os.path.join(run_dir, "withheld.html")
-            with open(page_path, "w", encoding="utf-8") as f:
-                f.write(build_withheld_html(
-                    run_date=run_date,
-                    run_dir_name=os.path.basename(
-                        os.path.abspath(run_dir)),
-                    artifact=artifact, failing=failing,
-                    checklist_path=verdict_file, fix_note=fix_note))
-            n_named = len(failing)
+        # Render from the failing list gathered above, so design
+        # checker failures are named on the page even when a clean
+        # checklist also exists. Re-reading the checklist alone
+        # would drop those checks from the page.
+        page_path = os.path.join(run_dir, "withheld.html")
+        with open(page_path, "w", encoding="utf-8") as f:
+            f.write(build_withheld_html(
+                run_date=run_date,
+                run_dir_name=os.path.basename(
+                    os.path.abspath(run_dir)),
+                artifact=artifact, failing=failing,
+                summary=checklist_summary,
+                checklist_path=verdict_file, fix_note=fix_note))
+        n_named = len(failing)
     except WithheldPageUnsafeError as exc:
         # Plan §A1 / C1 §8.1: the page is NOT sent; the failure escalates
         # as a withheld-event of type WITHHELD_PAGE_UNSAFE. The event
