@@ -125,8 +125,27 @@ def _run_early_story_measurement_or_report(run_dir):
                 "error": "%s: %s" % (type(exc).__name__, exc)}
 
 
-RUN = "/home/hatch/workspace/daily-runs/2026-12-06"
-DATE = "2026-12-06"
+def resolve_run_dir(env=None, here=None):
+    """Run folder and date without a hand patched copy.
+
+    The synced run-folder copy used to carry a date patch that the
+    next sync overwrote, pointing the early merge at a stale folder.
+    GOAT_RUN_DIR wins, then a date-named script folder, then the
+    legacy default for imports in tests.
+    """
+    env = os.environ if env is None else env
+    here = os.path.dirname(os.path.abspath(__file__)) if here is None else here
+    run = env.get("GOAT_RUN_DIR") or here
+    base = os.path.basename(os.path.abspath(run))
+    if len(base) == 10 and base[4] == "-" and base[7] == "-":
+        return run, base
+    if env.get("GOAT_RUN_DIR"):
+        return run, env.get("GOAT_RUN_DATE") or base
+    return ("/home/hatch/workspace/daily-runs/2026-12-06",
+            "2026-12-06")
+
+
+RUN, DATE = resolve_run_dir()
 
 def ts():
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
