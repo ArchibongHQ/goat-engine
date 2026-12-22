@@ -437,5 +437,23 @@ class Recurrence20261222Test(unittest.TestCase):
             build_report._slip_code(codes, slip, {}), "MKB69U")
 
 
+    def test_report_booked_card_with_no_slip_legs_shows_code(self):
+        # 22 Dec shape: Double Pick booked two legs through
+        # the booking pool while slips.json carries zero legs
+        # for the category, so the report printed Booked with
+        # a copy control beside No code wording and the
+        # delivered checker failed the card honesty check.
+        slip = {"name": "Double Pick", "category": "steady_2",
+                "legs": [], "leg_summaries": [], "note": "",
+                "hit_rate": None, "combined_odds": None,
+                "empty_reason": "no selections in this category"}
+        html = build_report.slip_table(
+            [slip], {"Double Pick (achieved 1.49 odds)": "MKB69U"},
+            display={}, booked_names={
+                "steady_2": "Double Pick (achieved 1.49 odds)"})
+        self.assertIn("MKB69U", html)
+        self.assertNotIn("No code", html)
+
+
 if __name__ == "__main__":
     unittest.main()
