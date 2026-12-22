@@ -602,12 +602,13 @@ def build(run_dir, date, old_code_specs=None, now=None):
         if "Slip Score" in heading:
             seen_slip_score = True
         # One name, one code, one line: a code already emitted is
-        # never emitted again, whatever name carries it second.
+        # never emitted again, whatever name carries it second. A
+        # renamed slip keeps its achieved name in slips.json while
+        # codes.json still carries the target name, so the alias
+        # line must drop even though its heading differs.
         _code_parts = [c.strip() for c in code.split(",") if c.strip()]
-        if code and str(name).startswith("Singles Basket") \
-                and str(name).rsplit(" ", 1)[-1].isdigit() \
-                and _code_parts and all(
-                    c in _emitted_codes for c in _code_parts):
+        if code and _code_parts and all(
+                c in _emitted_codes for c in _code_parts):
             continue
         if code and (heading, code) in _emitted_heading_codes:
             continue

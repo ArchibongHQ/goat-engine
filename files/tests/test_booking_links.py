@@ -81,15 +81,18 @@ class BookingLinksTest(unittest.TestCase):
 
         run = self._run_dir()
         telegram = build_telegram_codes_message.build(run, "2026-12-15")
-        self.assertIn("Slip codes — SportyBet", telegram)
+        # Test-change-reason: the Telegram message cleans dashes to
+        # plain hyphens at its output boundary. WhatsApp text below
+        # keeps its own wording.
+        self.assertIn("Slip codes - SportyBet", telegram)
         self.assertIn(
-            "SportyBet code: VKJLYH — Load: "
+            "SportyBet code: VKJLYH - Load: "
             "https://www.sportybet.com/ng/?shareCode=VKJLYH", telegram)
         self.assertIn(
-            "SportyBet code: ABC123 — Load: "
+            "SportyBet code: ABC123 - Load: "
             "https://www.sportybet.com/ng/?shareCode=ABC123", telegram)
         self.assertIn(
-            "SportyBet code: DEF456 — Load: "
+            "SportyBet code: DEF456 - Load: "
             "https://www.sportybet.com/ng/?shareCode=DEF456", telegram)
 
         whatsapp = "\n".join(

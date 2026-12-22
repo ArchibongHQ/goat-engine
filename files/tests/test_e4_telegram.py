@@ -1,14 +1,16 @@
-"""Staged E4 tests — Telegram delivery (send_telegram.py + ledger + builder).
-
-STAGED, not in the live suite: copy into
-~/workspace/goals/daily-oracle-report-pipeline/files/tests/ as
-test_e4_telegram.py when the coordinator applies the E4 patches.
+"""E4 tests: Telegram delivery (send_telegram.py + ledger + builder).
 
 Run from this directory:
     python3 test_e4_telegram.py
-or with the live suite's discovery once copied in.
+or with the suite's discovery.
 
-These tests import the LIVE modules read-only (sys.path only) and never
+Test-change-reason: these tests used to import the live pipeline
+copy of the modules. That copy drifts from the repo, so the suite
+judged stale code, missed new functions, and polluted sys.modules
+for later tests in the same shard. They now import the repo copy
+beside this file, which is the code under change.
+
+These tests import the repo modules read-only (sys.path only) and never
 touch the live ledger, live crons or the real bot: every network call is
 faked, every ledger/chat file lives in a temp dir, and the only real
 token used is the literal string "FAKE" (never a real credential).
@@ -19,6 +21,7 @@ Covers (task requirement): dry-run tests with a fake token proving
 UTF-16 splitting; verify/get-chat-id behaviour; the codes-message
 builder (patch 02), including on the real 1 Dec run folder.
 """
+import hashlib
 import io
 import json
 import os
@@ -28,10 +31,9 @@ import unittest
 from ci_skip import requires_fixture
 from contextlib import redirect_stdout
 
-LIVE_FILES = os.path.expanduser(
-    "~/workspace/goals/daily-oracle-report-pipeline/files")
-sys.path.insert(0, LIVE_FILES)
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_FILES = os.path.dirname(HERE)
+sys.path.insert(0, REPO_FILES)
 sys.path.insert(0, HERE)
 
 import delivery_ledger as dl
@@ -42,9 +44,9 @@ import build_telegram_codes_message as bcm
 def _repo_bcm():
     """The REPO copy of the codes-message builder (F-267).
 
-    The module-level ``bcm`` is the LIVE copy by this file's design —
-    it must not be rebound. F-267 tests load the repo copy explicitly
-    so they exercise the code under change.
+    The module-level ``bcm`` is the repo copy. F-267 tests load a
+    second copy explicitly so they exercise the code under change
+    without rebinding the module-level name.
     """
     import importlib.util
     path = os.path.normpath(os.path.join(
@@ -67,9 +69,24 @@ def _init_ledger(path):
 def _passing_checklist(tmp):
     # Hard gate: board delivery needs a passing checklist beside
     # the file, validator_exit 0 recorded, or exit 3 WITHHELD.
+    # Test-change-reason: the gate also fails closed without a
+    # board fingerprint, so bind the checklist to verdicts.json
+    # and slips.json like run_checklist.py does.
+    for _name, _doc in (("verdicts.json", {"verdicts": []}),
+                        ("slips.json", {"slips": []})):
+        with open(os.path.join(tmp, _name), "w",
+                  encoding="utf-8") as f:
+            json.dump(_doc, f)
+    def _sha(_name):
+        with open(os.path.join(tmp, _name), "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    _fp = {"verdicts": {"file": "verdicts.json",
+                        "sha256": _sha("verdicts.json")},
+           "slips": {"file": "slips.json",
+                     "sha256": _sha("slips.json")}}
     with open(os.path.join(tmp, "checklist.json"), "w",
               encoding="utf-8") as f:
-        json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
+        json.dump({"validator_exit": 0, "board_fingerprint": _fp, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
 
 
 def _codes_text(tmp):
@@ -455,13 +472,13 @@ class TestCodesMessageBuilder(unittest.TestCase):
             for code in ("AAAAAA", "BBBBBB", "CCCCCC", "DDDDDD", "EEEEEE",
                          "FFFFFF"):
                 self.assertIn(code, text)
-            self.assertIn("Value Picks — no qualifying selections", text)
-            self.assertNotIn("Defensible 10 — no qualifying selections", text)
+            self.assertIn("Value Picks - no qualifying selections", text)
+            self.assertNotIn("Defensible 10 - no qualifying selections", text)
             # Lottery flag from hit_rate < 1%.
             self.assertIn(
-                "Best value 5 — SportyBet code: FFFFFF — Load: "
+                "Best value 5 - SportyBet code: FFFFFF - Load: "
                 "https://www.sportybet.com/ng/?shareCode=FFFFFF "
-                "— 5 legs @20.75 — lottery ticket", text)
+                "- 5 legs @20.75 - lottery ticket", text)
             self.assertIn("Lottery tickets (hit rate below 1%): "
                           "Best value 5.", text)
 
@@ -497,7 +514,7 @@ class TestCodesMessageBuilder(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 text = f.read()
             self.assertIn(
-                "Best value 5 — unbooked — no code (the booking request "
+                "Best value 5 - unbooked - no code (the booking request "
                 "failed and was not retried)", text)
             # The other codes still survive.
             for code in ("AAAAAA", "BBBBBB", "CCCCCC", "DDDDDD", "EEEEEE"):
@@ -521,8 +538,8 @@ class TestCodesMessageBuilder(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 text = f.read()
             self.assertIn(
-                "Best value 5 — unbooked — no code "
-                "(E3 POST ambiguous — NOT retried)", text)
+                "Best value 5 - unbooked - no code "
+                "(E3 POST ambiguous - NOT retried)", text)
 
     def test_renamed_slip_code_emitted_once_not_duplicate_line(self):
         # 14 Dec 2026 duplicate-line defect: slips.json carries the
@@ -560,9 +577,9 @@ class TestCodesMessageBuilder(unittest.TestCase):
             self.assertEqual(text.count("SportyBet code: GGGGGG"), 1)
             self.assertNotIn("0 legs @?", text)
             self.assertIn(
-                "1000 odds — SportyBet code: GGGGGG — Load: "
+                "1000 odds - SportyBet code: GGGGGG - Load: "
                 "https://www.sportybet.com/ng/?shareCode=GGGGGG "
-                "— 2 legs @800.17", text)
+                "- 2 legs @800.17", text)
 
     @requires_fixture("runs_2026_12_01")
     def test_builds_from_the_real_1_dec_run_folder(self):
