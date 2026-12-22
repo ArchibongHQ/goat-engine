@@ -815,8 +815,9 @@ def apply_to_verdicts(result, rows, now=None):
                     if "arbiter_chosen_leg_regate" not in labels:
                         labels.append("arbiter_chosen_leg_regate")
                     new["gate_labels"] = labels
-                audit_status = ((chosen_card.get("core") or {})
-                                .get("audit") or {}).get("status")
+                audit_card = ((chosen_card.get("core") or {})
+                              .get("audit") or {})
+                audit_status = audit_card.get("status")
                 if audit_status:
                     existing = ((new.get("goal_verifier") or {})
                                 .get("evidence_audit") or {})
@@ -834,6 +835,12 @@ def apply_to_verdicts(result, rows, now=None):
                             "audited_specifier": final["specifier"],
                             "audited_outcome": final["outcome"],
                             "audited_odds": final["odds"],
+                            # Keep the method on the stamp. A
+                            # no-bound-audit UNVERIFIABLE is a stub
+                            # awaiting a fresh audit, never a real
+                            # audit verdict, and the repair stage
+                            # must be able to tell the two apart.
+                            "method": audit_card.get("method"),
                         }
                         new["goal_verifier"] = verifier
                     new["evidence_audit_stale"] = False

@@ -25,6 +25,11 @@ Repair, without changing any pick:
   the current market, outcome, specifier and odds; the old
   audit is kept under evidence_audit_superseded. A re-audit
   that fails leaves the row stale and downgraded, never fresh.
+- A row with no audit, or with only a bound UNVERIFIABLE stub
+  (22 Dec 2026: the Arbiter producer stamped its no-bound-audit
+  status before any audit had run, and the stub blocked every
+  slip leg), is re-audited the same way. A real UNVERIFIABLE
+  audit with evidence stays blocked and is never re-audited.
 - Idempotent: a second run changes nothing.
 
 Usage:
@@ -56,6 +61,63 @@ def _default_reaudit(verdict, enrichment=None):
     return audit_pick(verdict, enrichment)
 
 
+def _is_audit_stub(audit):
+    """True for a bound UNVERIFIABLE stamp with no audit behind it.
+
+    22 Dec 2026: no evidence audit had run before the Arbiter
+    producer, so it stamped its honest no-bound-audit status as a
+    bound UNVERIFIABLE evidence_audit. The stamp names the exact
+    leg, so binding read it as fresh and the stale-only re-audit
+    never replaced it, and the audit bar then blocked every slip
+    leg. A stub carries no evidence text, no flags and no
+    recomputed probability. A real UNVERIFIABLE audit carries
+    evidence and flags, stays blocked, and is never re-audited.
+    """
+    if not isinstance(audit, dict):
+        return False
+    if str(audit.get("verdict") or "").upper() != "UNVERIFIABLE":
+        return False
+    if audit.get("evidence") or audit.get("flags"):
+        return False
+    if audit.get("recomputed_prob") is not None:
+        return False
+    return audit.get("method") in (None, "no_bound_audit_for_exact_leg")
+
+
+def _reaudit_row(v, reaudit_fn, enrichment, stats):
+    """Fresh audit on the final pick. Returns True when stamped.
+
+    A failure leaves the row exactly as blocked as it was, with
+    the error named on the row. Nothing is forced supported.
+    """
+    gv = v.setdefault("goal_verifier", {})
+    if not isinstance(gv, dict):
+        gv = {}
+        v["goal_verifier"] = gv
+    record = (enrichment or {}).get(v.get("eventId"))
+    try:
+        fresh = reaudit_fn(v, record)
+        if not isinstance(fresh, dict) or not fresh.get("verdict"):
+            raise ValueError("re-audit returned no verdict")
+    except Exception as exc:  # fail closed: stays blocked
+        stats["reaudit_failed"] += 1
+        gv["reaudit_error"] = "%s: %s" % (type(exc).__name__, exc)
+        return False
+    old = gv.get("evidence_audit")
+    if isinstance(old, dict) and old:
+        gv["evidence_audit_superseded"] = old
+    gv.pop("reaudit_error", None)
+    gv["evidence_audit"] = cg.stamp_evidence_audit(fresh, v)
+    stats["reaudited"] += 1
+    return True
+
+
+def _binding_after_reaudit(v, fallback):
+    if cg._audits(v):
+        return cg.apply_evidence_binding(v)
+    return fallback
+
+
 def repair_verdicts(doc, reference_verdicts=None, reaudit_fn=None,
                     enrichment=None):
     """Return (repaired deep copy, stats). Picks never change.
@@ -78,7 +140,19 @@ def repair_verdicts(doc, reference_verdicts=None, reaudit_fn=None,
         audits = cg._audits(v)
         if not audits:
             stats["no_audit"] += 1
-            v["evidence_audit_stale"] = False
+            if reaudit_fn is None:
+                v["evidence_audit_stale"] = False
+                continue
+            # No audit has judged this leg yet. A fresh audit is
+            # the cure, never a free pass: without one the audit
+            # bar cannot judge the leg at all.
+            result = {"stale": True, "unbound": True, "downgraded": 0}
+            _reaudit_row(v, reaudit_fn, enrichment, stats)
+            result = _binding_after_reaudit(v, result)
+            if result["stale"]:
+                stats["stale"] += 1
+            else:
+                stats["bound"] += 1
             continue
         ref = reference.get(v.get("eventId"))
         if ref is not None:
@@ -112,26 +186,9 @@ def repair_verdicts(doc, reference_verdicts=None, reaudit_fn=None,
                 else:
                     cg.stamp_evidence_audit(audit, ref)
         result = cg.apply_evidence_binding(v)
-        if result["stale"] and reaudit_fn is not None:
-            gv = v.setdefault("goal_verifier", {})
-            record = (enrichment or {}).get(v.get("eventId"))
-            try:
-                fresh = reaudit_fn(v, record)
-                if not isinstance(fresh, dict) or \
-                        not fresh.get("verdict"):
-                    raise ValueError("re-audit returned no verdict")
-            except Exception as exc:  # fail closed: stays stale
-                stats["reaudit_failed"] += 1
-                gv["reaudit_error"] = "%s: %s" % (
-                    type(exc).__name__, exc)
-            else:
-                old = gv.get("evidence_audit")
-                if isinstance(old, dict) and old:
-                    gv["evidence_audit_superseded"] = old
-                gv.pop("reaudit_error", None)
-                gv["evidence_audit"] = cg.stamp_evidence_audit(
-                    fresh, v)
-                stats["reaudited"] += 1
+        stub = any(_is_audit_stub(audit) for _name, audit in audits)
+        if (result["stale"] or stub) and reaudit_fn is not None:
+            if _reaudit_row(v, reaudit_fn, enrichment, stats):
                 result = cg.apply_evidence_binding(v)
         if result["stale"]:
             stats["stale"] += 1
