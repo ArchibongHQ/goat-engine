@@ -117,9 +117,12 @@ def gate_clean(verdicts):
     The recorded audit verdict stands as recorded; only its
     exact-leg identity is stamped, from the verdict own market,
     specifier, outcome and price, which is the selection that
-    audit judged. Confidence stays as recorded; edge, raw edge
-    and EV are derived from it so they agree, and odds age is
-    recorded fresh. A verdict with no audit stays audit-missing
+    audit judged. Confidence stays as recorded; value edge is
+    confidence minus the recorded de-vigged implied chance,
+    raw edge is raw probability minus that same implied chance,
+    and EV and the lower bound fields are derived so they agree.
+    Odds age is recorded fresh. A verdict with no audit stays
+    audit-missing
     and the gate drops it. Without this every recorded leg
     drops as audit_stale, quarantined or odds_age_missing and
     the dedup and routing assertions judge an empty board.
@@ -130,10 +133,18 @@ def gate_clean(verdicts):
         if not odds or conf is None:
             continue
         v["c_hat"] = conf
-        v["value_edge"] = v["raw_edge"] = round(
-            conf - 100.0 / odds, 2)
+        implied = v.get("implied_prob")
+        if implied is None:
+            implied = round(100.0 / odds, 2)
+            v["implied_prob"] = implied
+        v["value_edge"] = round(conf - implied, 2)
+        raw = v.get("raw_prob")
+        v["raw_edge"] = round(
+            (raw if raw is not None else conf) - implied, 2)
         v["ev_value"] = round(conf * odds - 100.0, 1)
         v["odds_age_hours"] = 1.0
+        if slip_builder._parity is not None:
+            slip_builder._parity.ensure_lb_fields(v)
         audit = ((v.get("goal_verifier") or {})
                  .get("evidence_audit"))
         if isinstance(audit, dict) and audit.get("verdict"):

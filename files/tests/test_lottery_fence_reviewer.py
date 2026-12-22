@@ -27,8 +27,10 @@ from engine import goat_verifier  # noqa: E402
 CFG = slip_builder.load_config()
 
 
-def leg(eid="e1", odds=1.80, conf=62.0, implied=52.0, lb_ev=-0.10,
+def leg(eid="e1", odds=1.80, conf=62.0, implied=None, lb_ev=-0.10,
         aligned=True):
+    if implied is None:
+        implied = round(100.0 / odds, 2)
     return {
         "eventId": eid, "home": "Home", "away": "Away",
         "league": "Premier League", "verdict": "SELECTION",
@@ -164,9 +166,9 @@ class TestRefillPaths(unittest.TestCase):
                          "lottery_fence")
 
     def test_refill_bound_out_of_band_backfills(self):
-        cand = leg("cand", odds=2.40, conf=62.0, implied=52.0,
+        cand = leg("cand", odds=2.40, conf=62.0,
                    lb_ev=-0.05)
-        good = leg("good", odds=1.80, conf=62.0, implied=52.0,
+        good = leg("good", odds=1.80, conf=62.0,
                    lb_ev=-0.05)
         good["ranking_penalty_pts"] = 1.0
 
@@ -211,8 +213,9 @@ class TestBoundPriceJudgement(unittest.TestCase):
     def test_drift_boundary_admits_but_fence_still_judges(self):
         # Exactly 25 percent drift down to 1.35: drift admits,
         # the Lottery fence at the bound price still rejects on
-        # repriced lb_ev.
-        v = leg()
+        # repriced lb_ev. Confidence 60 keeps the analysed leg
+        # inside the fence and puts the bound lb_ev below it.
+        v = leg(conf=60.0)
         self.assertEqual(
             parity.bound_admission_reason(
                 "lottery_ticket", copy.deepcopy(v), 1.35),

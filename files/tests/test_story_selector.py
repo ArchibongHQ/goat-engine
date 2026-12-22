@@ -943,8 +943,10 @@ class TestSelection(unittest.TestCase):
         s_zero = ss.combined_score(leg_zero, feats)
         self.assertLess(s_neg["edge"], s_zero["edge"])
         self.assertLess(s_neg["combined"], s_zero["combined"])
-        self.assertAlmostEqual(s_zero["edge"], 20.0, places=6)
-        self.assertAlmostEqual(s_neg["edge"], 15.0, places=6)
+        # Shrunk combined weights put W_EDGE at 30.0, so zero edge is
+        # 50/100 of 30.0 and minus five edge points is 37.5/100 of 30.0.
+        self.assertAlmostEqual(s_zero["edge"], 15.0, places=6)
+        self.assertAlmostEqual(s_neg["edge"], 11.25, places=6)
         # Corner picks take a further -4 (flag OFF, the pre-Phase-2
         # rule). Phase 2 story-first (flag ON) removes the -4.
         leg_c = dict(leg_a, story="CORNERS")

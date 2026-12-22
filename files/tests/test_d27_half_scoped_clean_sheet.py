@@ -258,7 +258,11 @@ class TestD27RegisterAndMaps(unittest.TestCase):
         self.assertIn('F["clean_sheet"] = fam("clean_sheet", False,', src)
 
     def test_story_map_carry_new_labels(self):
-        src = _read("story_selector.py")
+        # Selector extraction stage five moved the market mapping into
+        # selector_market_mapping.py beside story_selector.py, so the
+        # labels are pinned across both files.
+        src = _read("story_selector.py") + _read(
+            "selector_market_mapping.py")
         for key in ("Clean Sheet", "Win To Nil", "1st Half - Double Chance",
                     "1st Half - 1X2", "2nd Half - 1X2",
                     "1st Half - Home O/U", "2nd Half - Home Team Total"):

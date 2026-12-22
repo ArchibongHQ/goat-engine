@@ -54,17 +54,22 @@ def verdict(i, lb_ev, edge):
 
 
 class TestFillToName(unittest.TestCase):
-    def board(self):
+    def board(self, admitted=15):
         # Best-ranked 5 are below the clean floor but inside the
-        # Lottery fence; 15 admitted below.
+        # Lottery fence; the admitted legs sit below them.
         vs = [verdict(i, -0.30, 30.0 - i) for i in range(5)]
-        vs += [verdict(10 + i, 0.05, 20.0 - i) for i in range(15)]
+        vs += [verdict(10 + i, 0.05, 20.0 - i * 0.1)
+               for i in range(admitted)]
         return sb.build_slips(vs, cfg=sb.load_config())
 
     def test_value_picks_fills_to_6_from_admitted(self):
         # Test-change-reason: defensible_10 retired with strategy
         # slips; Value Picks is the top_n fill-to-name slip.
-        built = self.board()
+        # Coverage first overlap priority (21 Dec 2026) spends
+        # fixture appearances on long and bold slips first, so
+        # this fill proof uses a wider admitted pool. The fill
+        # assertion is unchanged.
+        built = self.board(admitted=60)
         legs = built["value_picks"]["legs"]
         self.assertEqual(len(legs), 6)
         self.assertTrue(all(l["lb_ev"] >= 0 for l in legs))
@@ -93,7 +98,10 @@ class TestGoalRushFill(unittest.TestCase):
     def test_no_band_ceiling_fills_to_eight(self):
         # Goal Rush is top_n 8 under strategy slips: no odds-band
         # ceiling stops it at the old 3-odds band.
-        vs = [verdict(10 + i, 0.05, 20.0 - i) for i in range(15)]
+        # Wider pool for the same coverage first overlap
+        # priority reason as Value Picks above.
+        vs = [verdict(10 + i, 0.05, 20.0 - i * 0.1)
+              for i in range(60)]
         built = sb.build_slips(vs, cfg=sb.load_config())
         legs = built["goal_rush"]["legs"]
         self.assertEqual(len(legs), 8)

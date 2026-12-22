@@ -61,7 +61,7 @@ def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier=""):
                     "audited_odds": odds}},
             # De-vigged implied near confidence: a normal coherent
             # leg (Option A coherence quarantine, 17 Dec 2026).
-            "implied_prob": round(conf - 8.0, 2),
+            "implied_prob": round(100.0 / odds, 2),
             "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                                 "data": 70, "lowvar": 85, "news": 70,
                                 "total": 60.0}}
@@ -85,7 +85,7 @@ def mk(i, edge=5.0, odds=1.50, conf=80.0, thin=False, lb_ev=0.05,
         # De-vigged implied near confidence: coherent normal leg.
         # value_edge derived from confidence and odds so the
         # quarantine check agrees with the claim (Q4/Q17).
-        "implied_prob": conf - 8.0,
+        "implied_prob": round(100.0 / odds, 2),
         "value_edge": round(conf - 100.0 / odds, 2),
         "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
@@ -249,11 +249,43 @@ class TestStrategyBuild(unittest.TestCase):
                                   leg.get("outcome")))
 
     def test_banker_is_highest_confidence(self):
+        # Coverage first overlap priority (21 Dec 2026) puts
+        # Banker Treble near the end, so the highest confidence
+        # legs may already sit on three clean slips. The banker
+        # must still take the highest confidence legs that stay
+        # under the overlap cap of three.
         legs = self.built["banker_treble"]["legs"]
         self.assertEqual(len(legs), 3)
-        self.assertEqual([l["eventId"] for l in legs],
-                         ["sr:match:93000000", "sr:match:93000001",
-                          "sr:match:93000002"])
+        counts = Counter()
+        for name in slip_builder.OVERLAP_PRIORITY:
+            if name == "banker_treble":
+                break
+            info = self.built.get(name, {})
+            # A slip deduped empty after the overlap cap still
+            # spent its fixture appearances during the cap, when
+            # it could have diverged. Its duplicate legs are the
+            # record of those appearances.
+            spent = info.get("legs") or info.get(
+                "duplicate_legs") or []
+            for leg in spent:
+                counts[leg["eventId"]] += 1
+        # Candidate universe: legs that reached a clean slip.
+        # Cut markets never reach one and cannot be banker legs.
+        universe = set()
+        for name, info in self.built.items():
+            if name in ("lottery_ticket", "singles_basket",
+                        "overnight"):
+                continue
+            universe.update(l["eventId"]
+                            for l in info.get("legs", []))
+        want = []
+        for i in range(60):
+            eid = "sr:match:930000%02d" % i
+            if eid in universe and counts[eid] < 3:
+                want.append(eid)
+            if len(want) == 3:
+                break
+        self.assertEqual([l["eventId"] for l in legs], want)
 
     def test_goal_rush_goals_only(self):
         for leg in self.built["goal_rush"]["legs"]:

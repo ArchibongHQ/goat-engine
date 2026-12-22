@@ -125,13 +125,31 @@ class CornersMarketsTest(unittest.TestCase):
 
 
 class RecordOnlyWiringTest(unittest.TestCase):
-    def test_no_driver_imports_shadow(self):
+    def test_only_sidecar_runner_and_staging_name_shadow(self):
+        # Live measurement sidecars approved on 20 December 2026 write
+        # corners pressure records beside the board and change no
+        # pick. Only the merge sidecar runner may call the module,
+        # and only the staging list may name its file. Every analysis
+        # and selection driver must stay clear of it, so the signal
+        # can never reach a pick, a rank, a slip or a booking.
         files_dir = os.path.join(os.path.dirname(__file__), "..")
+        allowed = {"corners_pressure_shadow.py", "merge_main.py",
+                   "stage_run_chain.py"}
         for name in os.listdir(files_dir):
-            if name.endswith(".py") and name != "corners_pressure_shadow.py":
+            if name.endswith(".py") and name not in allowed:
                 with open(os.path.join(files_dir, name)) as fh:
                     self.assertNotIn("corners_pressure_shadow", fh.read(),
                                      name)
+        with open(os.path.join(files_dir, "merge_main.py")) as fh:
+            merge_src = fh.read()
+        runner = merge_src.split(
+            "def run_live_measurement_sidecars", 1)[1].split(
+                "\ndef main", 1)[0]
+        self.assertIn("corners_pressure_shadow", runner)
+        self.assertEqual(
+            merge_src.count("corners_pressure_shadow"),
+            runner.count("corners_pressure_shadow"),
+            "shadow module named outside the sidecar runner")
 
 
 if __name__ == "__main__":

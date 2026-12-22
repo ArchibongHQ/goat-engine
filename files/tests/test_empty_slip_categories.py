@@ -47,7 +47,7 @@ def line(market, market_id, outcome, odds=1.50, edge=8.0, specifier="",
                     "audited_odds": odds}},
             # De-vigged implied near confidence: coherent leg
             # (Option A coherence quarantine, 17 Dec 2026).
-            "implied_prob": round(conf - 8.0, 2),
+            "implied_prob": round(100.0 / odds, 2),
             "score_breakdown": {"edge": 50.0 + edge, "confidence": 92,
                                 "data": 70, "lowvar": 85, "news": 70,
                                 "total": 60.0}}
@@ -71,7 +71,7 @@ def mk(i, edge=5.0, odds=1.50, action="KEEP", trigger="NONE",
         "specifier": "total=2.5", "odds": odds, "raw_prob": conf,
         "combined_score": 60.0, "confidence": conf, "c_hat": conf,
         "ev_value": round(conf * odds - 100.0, 1), "lb_ev": 0.05,
-        "implied_prob": round(conf - 8.0, 2),
+        "implied_prob": round(100.0 / odds, 2),
         "value_edge": round(conf - 100.0 / odds, 2),
         "odds_age_hours": 1.0,
         "story_pick": {"market": market, "outcome": outcome},
@@ -217,7 +217,11 @@ class TestFamilyPools(unittest.TestCase):
     def test_family_categories_fill_from_best_lines(self):
         # Audit 18 Dec 2026: slips share the overlap cap, so the
         # board needs enough fixtures for every family to fill.
-        out = build(family_board(30))
+        # Coverage first overlap priority (21 Dec 2026) spends
+        # fixture appearances on the long and bold slips first,
+        # so the family board widens to forty fixtures. The
+        # fill assertions below are unchanged.
+        out = build(family_board(40))
         for name, market, want in (
                 ("corners_10", "Corners - Over/Under", 10),
                 ("goal_rush", "Over/Under", 8),
@@ -369,7 +373,7 @@ class TestTelegramEmptyReason(unittest.TestCase):
             with open(os.path.join(d, "verdicts.json"), "w") as f:
                 json.dump({"verdicts": []}, f)
             text = telegram.build(d, "2026-12-11")
-        self.assertIn("xG 10 — 0/172 fixtures with xG values", text)
+        self.assertIn("xG 10 - 0/172 fixtures with xG values", text)
 
 
 if __name__ == "__main__":

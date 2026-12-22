@@ -34,7 +34,7 @@ def leg(i, conf=80.0, odds=1.50, **kw):
         "ev_value": round(conf * odds - 100.0, 2),
         "lb_ev": 0.05, "lb_chance": round(1.05 / odds, 4),
         "lb_basis": "push_included", "p_push": 0.0,
-        "implied_prob": conf - 8.0,
+        "implied_prob": round(100.0 / odds, 2),
         "value_edge": round(conf - 100.0 / odds, 2),
         "combined_score": 60.0 + conf / 10.0,
         "thin_data": False, "early_pass_done": False,

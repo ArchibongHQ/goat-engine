@@ -313,8 +313,13 @@ class TestNonseniorSlip(unittest.TestCase):
         # off every main slip, Steady 2 included.
         def board(league):
             fixtures = []
-            for i, (edge, combined) in enumerate(
-                    [(12.0, 99.0), (11.0, 98.0), (10.0, 97.0)]):
+            # Thirty six fixtures, not three: coverage first overlap
+            # priority (21 Dec 2026) spends the first fixture
+            # appearances on long and bold slips, and Steady 2
+            # must refill from legs still under the cap. The
+            # routing assertions below are unchanged in kind.
+            for i in range(36):
+                edge, combined = 12.0 - i * 0.1, 99.0 - i
                 # Over 1.5 at 1.50 clears the clean-slip lb_ev
                 # gate, so this proves routing, not the lb_ev trim.
                 v, ev = w_fixture(i + 1, edge=edge, combined=combined,
@@ -329,7 +334,7 @@ class TestNonseniorSlip(unittest.TestCase):
         self.assertEqual(women["steady_2"]["legs"], [])
         self.assertEqual(
             {k: len(v["legs"]) for k, v in women.items()
-             if v["legs"]}, {"nonsenior": 3})
+             if v["legs"]}, {"nonsenior": 36})
         senior = board("Premier League")
         # Steady 2 is exact 2 since the 18 Dec 2026 audit.
         self.assertEqual(len(senior["steady_2"]["legs"]), 2)
