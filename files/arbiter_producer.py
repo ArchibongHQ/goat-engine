@@ -22,10 +22,15 @@ final picks only, under the approved slip rules, with no padding
 and no run folder sorting.
 
 Output: arbiter_record.json plus verdicts_arbiter.json. The second
-file keeps the verdict shape slips and report already read, with
-final market fields replaced by the Arbiter chosen exact leg and an
-arbiter stamp naming both engine picks. Slip eligibility stays
-separate from final pick existence.
+file keeps the verdict shape slips and report already read, with an
+arbiter stamp naming both engine picks and the chosen engine. The
+Arbiter record chooses one engine pick for every fixture, but the
+board verdict keeps its own gates. A no bet verdict stays no bet
+with its reason, because a story pick behind a no bet gate is not a
+board selection. A selection keeps the board slip eligibility and
+gate labels the engine gates decided for that exact leg. The
+Arbiter record eligibility is its own audit gate and is stamped
+under its own name. It never overwrites board slip eligibility.
 """
 from __future__ import annotations
 
@@ -533,46 +538,90 @@ def apply_to_verdicts(result, rows):
         if fixture and fixture.get("final_pick"):
             final = fixture["final_pick"]
             record = fixture["record"]
-            new["verdict"] = "SELECTION"
-            new["market"] = final["market"]
-            new["specifier"] = final["specifier"]
-            new["outcome"] = final["outcome"]
-            new["odds"] = final["odds"]
-            new["confidence"] = round(final["probability"] * 100, 1)
-            new["implied_prob"] = round(100 / final["odds"], 2)
-            new["ev_value"] = round((final["probability"] * final["odds"] - 1) * 100, 2)
-            new["slip_eligible"] = bool(record.get("slip_eligible"))
-            new["thin_data"] = bool(final.get("thin_data"))
-            new["data_tier"] = final.get("data_tier") or (
-                "thin" if final.get("thin_data") else "full")
             chosen_card = (fixture["goat_card"]
                            if final["chosen_engine"] == "goat"
                            else fixture["oracle_card"])
-            audit_status = ((chosen_card.get("core") or {}).get("audit")
-                            or {}).get("status")
-            if audit_status:
-                verifier = dict(new.get("goal_verifier") or {})
-                verifier["evidence_audit"] = {
-                    "verdict": audit_status,
-                    "audited_market": final["market"],
-                    "audited_specifier": final["specifier"],
-                    "audited_outcome": final["outcome"],
-                    "audited_odds": final["odds"],
-                }
-                new["goal_verifier"] = verifier
-            new["no_bet_reason"] = None
-            new["no_bet_reason_code"] = None
+            # The Arbiter stamp always records the fact check and the
+            # choice between the GOAT pick and the Oracle pick. The
+            # record eligibility keeps its own name so it can never
+            # be read as board slip eligibility.
             new["arbiter"] = {
                 "mode": "live", "chosen_engine": final["chosen_engine"],
                 "path": record.get("path"), "reason": record.get("reason"),
                 "agreement": final.get("agreement"),
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
+                "final_pick": {
+                    "market": final["market"],
+                    "specifier": final["specifier"],
+                    "outcome": final["outcome"],
+                    "odds": final["odds"],
+                },
                 "presentation": fixture.get("presentation"),
-                "slip_eligible": bool(record.get("slip_eligible")),
+                "record_slip_eligible": bool(record.get("slip_eligible")),
                 "gate_failures": record.get("gate_failures"),
             }
             new["arbiter_agreement"] = bool(final.get("agreement"))
+            if row.get("verdict") == "SELECTION":
+                if not new.get("data_tier"):
+                    new["data_tier"] = (
+                        "thin" if row.get("thin_data") else "full")
+                same_leg = (
+                    str(row.get("market") or "") == str(final["market"])
+                    and str(row.get("specifier") or "")
+                    == str(final["specifier"] or "")
+                    and str(row.get("outcome") or "")
+                    == str(final["outcome"]))
+                if same_leg:
+                    # The Arbiter chose the board selection itself.
+                    # Every board field was decided for this exact
+                    # leg, so keep the row exactly as written. The
+                    # de-vigged implied chance, the push aware value,
+                    # the thin data flag, the gate labels, and the
+                    # slip eligibility must never be recomputed from
+                    # the Arbiter card, whose coverage and audit
+                    # fields answer a different question.
+                    pass
+                else:
+                    new["market"] = final["market"]
+                    new["specifier"] = final["specifier"]
+                    new["outcome"] = final["outcome"]
+                    new["odds"] = final["odds"]
+                    new["confidence"] = round(
+                        final["probability"] * 100, 1)
+                    new["implied_prob"] = round(100 / final["odds"], 2)
+                    new["ev_value"] = round(
+                        (final["probability"] * final["odds"] - 1) * 100, 2)
+                    # The Arbiter chose a different exact leg than
+                    # the board selection. That leg has not passed
+                    # the board gates, so eligibility is undecided
+                    # and the slip builder must gate it itself. A
+                    # stale true or false from the other leg must
+                    # never carry across.
+                    new["slip_eligible"] = None
+                    new["slip_ineligible_reason"] = None
+                    labels = list(new.get("gate_labels") or [])
+                    if "arbiter_chosen_leg_regate" not in labels:
+                        labels.append("arbiter_chosen_leg_regate")
+                    new["gate_labels"] = labels
+                audit_status = ((chosen_card.get("core") or {}).get("audit")
+                                or {}).get("status")
+                if audit_status and not same_leg:
+                    verifier = dict(new.get("goal_verifier") or {})
+                    verifier["evidence_audit"] = {
+                        "verdict": audit_status,
+                        "audited_market": final["market"],
+                        "audited_specifier": final["specifier"],
+                        "audited_outcome": final["outcome"],
+                        "audited_odds": final["odds"],
+                    }
+                    new["goal_verifier"] = verifier
+                new["no_bet_reason"] = None
+                new["no_bet_reason_code"] = None
+            # A no bet verdict keeps its verdict, its empty market
+            # fields, its reason, its gate labels, and its slip
+            # eligibility exactly as written. Only the Arbiter stamp
+            # above is added, for the record and for scoring.
         out.append(new)
     # Future fixtures first, then started, each by kickoff.
     now = datetime.now(WAT)
