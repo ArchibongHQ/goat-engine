@@ -133,7 +133,14 @@ class TestYesAndOverCanShipNoAndUnderNever(unittest.TestCase):
         self.assertEqual(v["selection"]["outcome"], "Yes")
 
     def test_asian_over_can_be_selected(self):
-        ev = _event([_mk("1", "1X2", {"Home": 2.60, "Draw": 3.20,
+        # Test-change-reason: the market ladder bonus is now bounded
+        # so arbitration decides among fairly priced legs. At Home
+        # 2.60 this fixture was a close call that only the old
+        # unbounded ladder won for the Asian leg. Home 2.20 prices
+        # the home side as the favourite the model already rates
+        # it, so the generous Asian Over price wins on merit. The
+        # assertions below are unchanged.
+        ev = _event([_mk("1", "1X2", {"Home": 2.20, "Draw": 3.20,
                                       "Away": 2.80}),
                      _mk("2", "Asian Total",
                          {"Over 2.5": 2.20, "Under 2.5": 1.40})])
