@@ -72,6 +72,14 @@ async function stepped(app, role) {
   return token;
 }
 const auditSnapshot = (app) => structuredClone(app.upstreamState.audit);
+// Denied attempts write an access.denied audit entry by design, so a
+// refusal may append only those entries and must change nothing else.
+const assertOnlyDeniedAuditAdded = (app, auditBefore, message) => {
+  const auditAfter = auditSnapshot(app);
+  assert.deepEqual(auditAfter.slice(0, auditBefore.length), auditBefore, message);
+  assert.ok(auditAfter.slice(auditBefore.length)
+    .every((entry) => entry.action === 'access.denied'), message);
+};
 const stateSnapshot = (app) => structuredClone({
   users: app.upstreamState.users, incidents: app.upstreamState.incidents,
   supportQueue: app.upstreamState.supportQueue, challengeQueue: app.upstreamState.challengeQueue,
@@ -97,12 +105,13 @@ for (const [label, path, body] of ENCODED_OPERATOR_MUTATIONS) {
     const operator = await login(app, 'operator');
     const beforeState = stateSnapshot(app);
     const auditBefore = auditSnapshot(app);
-    assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
+    assert.equal(auditBefore[0].action, 'auth.login', 'sign-in was not audited');
+  assert.ok(auditBefore.slice(1).every((entry) => entry.action === 'access.denied'), 'only denied attempts audited');
     const r = await raw(app, 'POST', path, { token: operator, body: { ...body, reason: 'encoded probe' } });
     assert.equal(r.status, 403, `${path} got ${r.status} ${r.text}`);
     assert.equal(r.body.error, 'step_up_required');
     assert.deepEqual(stateSnapshot(app), beforeState, 'refused mutation changed state');
-    assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
+    assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
   });
 }
 
@@ -110,13 +119,14 @@ test('RBAC bypass: encoded admin mutation without step-up stays refused upstream
   const { app } = await fresh(t);
   const admin = await login(app, 'admin');
   const auditBefore = auditSnapshot(app);
-  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
+  assert.equal(auditBefore[0].action, 'auth.login', 'sign-in was not audited');
+  assert.ok(auditBefore.slice(1).every((entry) => entry.action === 'access.denied'), 'only denied attempts audited');
   const r = await raw(app, 'POST', '/%61pi/kill-switches/feature%3Apayments', {
     token: admin, body: { engaged: true, reason: 'encoded probe' },
   });
   assert.equal(r.status, 403, r.text);
   assert.equal(app.upstreamState.killSwitches.get('feature:payments'), true, 'switch state flipped');
-  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('RBAC bypass: encoded audit read still denies viewer and operator', async (t) => {
@@ -161,11 +171,12 @@ test('RBAC bypass: viewer cannot step up, then cannot mutate', async (t) => {
   assert.equal(step.status, 403, step.text);
   const beforeState = stateSnapshot(app);
   const auditBefore = auditSnapshot(app);
-  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
+  assert.equal(auditBefore[0].action, 'auth.login', 'sign-in was not audited');
+  assert.ok(auditBefore.slice(1).every((entry) => entry.action === 'access.denied'), 'only denied attempts audited');
   const r = await raw(app, 'POST', '/api/support/s1/draft-approve', { token: viewer, body: { reason: 'viewer probe' } });
   assert.equal(r.status, 403, r.text);
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('RBAC bypass: tampered token and wrong auth scheme are refused', async (t) => {
@@ -190,13 +201,14 @@ test('RBAC bypass: lowercase post method does not skip the guard', async (t) => 
   const operator = await login(app, 'operator');
   const beforeState = stateSnapshot(app);
   const auditBefore = auditSnapshot(app);
-  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
+  assert.equal(auditBefore[0].action, 'auth.login', 'sign-in was not audited');
+  assert.ok(auditBefore.slice(1).every((entry) => entry.action === 'access.denied'), 'only denied attempts audited');
   const r = await raw(app, 'post', '/api/board-runs/incidents/i1/acknowledge', {
     token: operator, body: { reason: 'lowercase probe' },
   });
   assert.equal(r.status, 403, r.text);
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('RBAC bypass: path shape variants never mutate without step-up', async (t) => {
@@ -217,13 +229,14 @@ test('RBAC bypass: path shape variants never mutate without step-up', async (t) 
   ];
   const beforeState = stateSnapshot(app);
   const auditBefore = auditSnapshot(app);
-  assert.deepEqual(auditBefore.map((entry) => entry.action), ['auth.login'], 'sign-in was not audited');
+  assert.equal(auditBefore[0].action, 'auth.login', 'sign-in was not audited');
+  assert.ok(auditBefore.slice(1).every((entry) => entry.action === 'access.denied'), 'only denied attempts audited');
   for (const path of variants) {
     const r = await raw(app, 'POST', path, { token: operator, body: { reason: 'variant probe' } });
     assert.ok([403, 404].includes(r.status), `${path} got ${r.status} ${r.text}`);
   }
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused mutation wrote audit');
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('RBAC bypass: non-POST methods on mutation routes change nothing', async (t) => {
@@ -238,7 +251,7 @@ test('RBAC bypass: non-POST methods on mutation routes change nothing', async (t
     assert.ok(r.status >= 400, `${method} got ${r.status} ${r.text}`);
   }
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 // --- Step-up staleness ------------------------------------------------------
@@ -259,7 +272,7 @@ test('step-up stale: exact 5 minute boundary works, 1ms past it refuses clean', 
   assert.equal(stale.status, 403, stale.text);
   assert.equal(stale.body.error, 'step_up_required');
   assert.equal(app.upstreamState.killSwitches.get('feature:payments'), true);
-  assert.deepEqual(auditSnapshot(app), auditBefore, 'stale refusal wrote audit');
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('step-up stale: operator mutation refuses after window, re-step restores', async (t) => {
@@ -277,7 +290,7 @@ test('step-up stale: operator mutation refuses after window, re-step restores', 
   assert.equal(stale.status, 403, stale.text);
   assert.equal(stale.body.error, 'step_up_required');
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
   const reStep = await raw(app, 'POST', '/api/auth/step-up', { token: operator, body: { password: PASSWORD } });
   assert.equal(reStep.status, 200, reStep.text);
   const retry = await raw(app, 'POST', '/api/board-runs/incidents/i1/acknowledge', {
@@ -298,7 +311,7 @@ test('RBAC: support draft approval is owner-only, stepped operator refused, step
   assert.equal(refused.body.error, 'forbidden');
   assert.equal(refused.body.need, 'admin');
   assert.deepEqual(stateSnapshot(app), beforeState, 'refused approval changed state');
-  assert.deepEqual(auditSnapshot(app), auditBefore, 'refused approval wrote audit');
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
   const admin = await stepped(app, 'admin');
   const approved = await raw(app, 'POST', '/api/support/s1/draft-approve', {
     token: admin, body: { reason: 'owner approves this draft' },
@@ -350,7 +363,7 @@ test('step-up stale: clock moved backwards before step-up does not keep it fresh
   });
   assert.equal(r.status, 403, `future step-up timestamp got ${r.status} ${r.text}`);
   assert.equal(r.body.error, 'step_up_required');
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('step-up stale: failed step-up neither creates nor refreshes the window', async (t) => {
@@ -388,7 +401,7 @@ test('blank reason: whitespace-only variants refuse with no state or audit chang
     assert.equal(r.status, 422, `reason ${JSON.stringify(reason)} got ${r.status} ${r.text}`);
     assert.equal(r.body.error, 'reason_required');
   }
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 // A written reason is text a person typed. Coerced values are not a reason:
@@ -412,7 +425,7 @@ for (const [label, reason] of NON_TEXT_REASONS) {
     });
     assert.equal(r.status, 422, `reason ${JSON.stringify(reason)} got ${r.status} ${r.text}`);
     assert.equal(r.body.error, 'reason_required');
-    assert.deepEqual(auditSnapshot(app), auditBefore, 'coerced reason wrote audit');
+    assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
   });
 }
 
@@ -430,7 +443,7 @@ test('blank reason: reason in query, header or nested object does not count', as
     }),
   ];
   for (const r of attempts) assert.equal(r.status, 422, r.text);
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('blank reason: null JSON body refuses clean, never a 500 with internals', async (t) => {
@@ -440,7 +453,7 @@ test('blank reason: null JSON body refuses clean, never a 500 with internals', a
   const r = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', { token: admin, rawBody: 'null' });
   assert.ok([400, 422].includes(r.status), `null body got ${r.status} ${r.text}`);
   assert.ok(!r.text.includes('Cannot read properties'), 'internal error detail leaked');
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 test('blank reason: malformed and non-object JSON bodies refuse without state change', async (t) => {
@@ -451,7 +464,7 @@ test('blank reason: malformed and non-object JSON bodies refuse without state ch
     const r = await raw(app, 'POST', '/api/kill-switches/feature%3Apayments', { token: admin, rawBody });
     assert.ok([400, 422].includes(r.status), `body ${JSON.stringify(rawBody)} got ${r.status} ${r.text}`);
   }
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
 });
 
 // --- Audit tamper and delete ------------------------------------------------
