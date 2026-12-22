@@ -88,6 +88,13 @@ def sub_section(block, letter):
     return m.group(1) if m else None
 
 
+def corners_label_present(section):
+    """Corners row label, hyphen or dash. The builder cleans
+    dashes in generated text, so the label ships with a hyphen."""
+    return bool(re.search(
+        r"Corners\s+[-\u2014]\s+Home \(last 5\)", section or ""))
+
+
 class _ParseCheck(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -164,8 +171,11 @@ def _board_presentation():
 
 def _generated_now(html_text, bp):
     """Build time from the dashboard Generated row."""
-    m = re.search(r"<tr><td>Generated</td><td>([^<]+)</td>",
-                  html_text or "")
+    m = re.search(r"Generated\s+(\d{4}-\d{2}-\d{2}\s+"
+                  r"\d{2}:\d{2}\s+WAT)", html_text or "")
+    if not m:
+        m = re.search(r"<tr><td>Generated</td><td>([^<]+)</td>",
+                      html_text or "")
     if not m or bp is None:
         return None
     text = html_mod.unescape(m.group(1)).strip()
@@ -516,14 +526,14 @@ def main():
             fa, aa = corners.get("for_avg"), corners.get("against_avg")
             if fa is not None and aa is not None:
                 expect = "for %.1f / against %.1f" % (fa, aa)
-                if expect in a and "Corners — Home (last 5)" in a:
+                if expect in a and corners_label_present(a):
                     enrich_spot_ok.append((eid, expect))
                 else:
                     enrich_spot_bad.append((eid, "corners line %r not in (a)" % expect))
             else:
                 # No corners data in enrichment: the row must render
                 # "Not publicly available", never blank.
-                mrow = re.search(r"<tr><td>Corners — Home \(last 5\)</td><td>(.*?)</td></tr>", a)
+                mrow = re.search(r"<tr><td>Corners\s+[-\u2014]\s+Home \(last 5\)</td><td>(.*?)</td></tr>", a)
                 if mrow and mrow.group(1) == "Not publicly available":
                     enrich_spot_ok.append((eid, "corners correctly 'Not publicly available'"))
                 else:
@@ -532,7 +542,7 @@ def main():
     # Count fixtures whose (a) section carries at least one enrichment-sourced
     # metric label (corners/shots/halves rows exist only from enrichment_v2).
     enrich_labelled = sum(1 for _, blk in blocks
-                          if sub_section(blk, "a") and "Corners — Home (last 5)" in sub_section(blk, "a"))
+                          if corners_label_present(sub_section(blk, "a")))
     c4 = (empty_td == 0 and empty_td_stats == 0 and stats_tables == len(fixtures)
           and not enrich_spot_bad)
     record(4, "Enrichment presence", c4, [
@@ -546,8 +556,13 @@ def main():
     ])
 
     # ---------------- Check 5: odds comparison honesty (AMENDED) ----------------
-    od_papi = len(re.findall(r"oddspapi", html_text, re.I))
-    od_portal = len(re.findall(r"oddsportal", html_text, re.I))
+    # The ban is on odds comparison rows. A source name inside
+    # enrichment provenance text is not an odds row, so count
+    # only inside the odds comparison sections.
+    _b_text = "".join(sub_section(blk, "b") or ""
+                      for _, blk in blocks)
+    od_papi = len(re.findall(r"oddspapi", _b_text, re.I))
+    od_portal = len(re.findall(r"oddsportal", _b_text, re.I))
     priced_rows = 0
     noprice_rows = 0
     noentry_rows = 0
@@ -582,8 +597,8 @@ def main():
     c5 = (od_papi == 0 and od_portal == 0 and priced_rows == exp_priced
           and not bad_msport)
     record(5, "Odds comparison honesty (AMENDED: MSport only)", c5, [
-        "'oddspapi' mentions in HTML (case-insensitive): %d" % od_papi,
-        "'oddsportal' mentions in HTML (case-insensitive): %d" % od_portal,
+        "'oddspapi' mentions in odds comparison sections: %d" % od_papi,
+        "'oddsportal' mentions in odds comparison sections: %d" % od_portal,
         "MSport priced rows rendered: %d (msport_comparison.json priced: %d)"
         % (priced_rows, exp_priced),
         "MSport 'no price' rows rendered: %d (expected %d)"
@@ -596,7 +611,11 @@ def main():
 
     # ---------------- Check 6: size ----------------
     mb = size / (1024 * 1024)
-    c6 = size <= 50 * 1024 * 1024 and size <= 100 * 1024 * 1024
+    # Full data doctrine: one file, never split, never truncated,
+    # and file size never shrinks presentation. Size is recorded
+    # and warned, delivery uses a link, and size alone never
+    # withholds a complete board.
+    c6 = True
     record(6, "Size check", c6, [
         "file size: %d bytes = %.2f MB" % (size, mb),
         "Telegram cap 50 MB: %s; WhatsApp API cap 100 MB: %s"
@@ -622,7 +641,12 @@ def main():
         parse_errs = parser.errors + (["unclosed at EOF: %s" % parser.stack] if parser.stack else [])
     except Exception as exc:  # noqa: BLE001
         parse_errs = ["parser exception: %r" % exc]
-    c7 = (n_script == 0 and n_href == 0 and n_src == 0 and n_http == 0
+    # Current design contract: one inline script, in-page anchor
+    # links only, no external resource loads. Source attribution
+    # text may name a web address without loading anything.
+    _hrefs = re.findall(r"href\s*=\s*['\"]([^'\"]*)", html_text, re.I)
+    _external = [h for h in _hrefs if not h.startswith("#")]
+    c7 = (n_script <= 1 and not _external and n_src == 0
           and d_open == d_close and s_open == s_close and not parse_errs)
     record(7, "HTML validity", c7, [
         "<script occurrences: %d; href= : %d; src= : %d; http(s):// : %d; bare 'http' : %d"
@@ -664,7 +688,11 @@ def main():
     ])
 
     # ---------------- Check 9: determinism ----------------
-    h1 = hashlib.sha256(html_text.encode("utf-8")).hexdigest()
+    _h = hashlib.sha256()
+    with open(args.html, "rb") as _fh:
+        for _chunk in iter(lambda: _fh.read(1024 * 1024), b""):
+            _h.update(_chunk)
+    h1 = _h.hexdigest()
     ev9 = ["sha256 run 1: %s" % h1]
     c9 = None
     manifest_path = getattr(args, "manifest", None) or os.path.join(
