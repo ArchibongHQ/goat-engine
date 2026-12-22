@@ -9,6 +9,24 @@
  },
  "clean_floor_lower_bound_ev": -0.218,
  "exposure_cap_codes_per_leg": 3,
+ "judge": {
+  "agreement_audit_sample_rate": 0.1,
+  "deterministic_fallback": "deterministic-evidence-checker-v1",
+  "judge_model": "Kimi K3.1 Pro",
+  "low_margin_threshold_points": 10,
+  "owner_options": [
+   "low_margin_threshold_points",
+   "agreement_audit_sample_rate"
+  ],
+  "triggers": [
+   "disagreement",
+   "low_margin",
+   "no_bet_vs_pick",
+   "conflicting_or_unverifiable_evidence",
+   "odds_anomaly",
+   "agreement_audit_sample"
+  ]
+ },
  "karpathy": {
   "auto_keep_live": true,
   "auto_keep_ranges_live": {

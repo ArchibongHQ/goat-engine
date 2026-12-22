@@ -44,6 +44,11 @@ CANDIDATES = {
 # Files whose reads can move a price, a rank or a pick.
 PRICING_FILES = {
     "story_selector.py", "selector_maths.py", "selector_grid.py",
+    # Stage six extracted the selector data scoring helpers, which
+    # carry the data score, the band discount and the news score,
+    # so reads here can move a rank or a pick exactly as they did
+    # inside the story selector.
+    "selector_data_scoring.py",
     "one_engine.py",
     "slip_builder.py",
     "model_core.py", "goat_scoring.py", "goat_merge.py",

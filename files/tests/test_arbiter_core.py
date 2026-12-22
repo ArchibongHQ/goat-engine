@@ -115,13 +115,24 @@ class ScoreAndPaths(unittest.TestCase):
         s = arb.score_card(bare)
         self.assertEqual(set(s["missing"]), {"honesty", "coverage", "story", "coherence"})
 
-    def test_clear_margin_deterministic_no_checker(self):
+    def test_clear_margin_disagreement_routes_and_falls_back_honestly(self):
+        # Approved Trinity routing changed this behaviour on
+        # 21 December 2026. Every disagreement routes to the judge,
+        # even at a clear margin. With no judge checker injected, the
+        # deterministic evidence checker decides and the record says
+        # plainly that no model fact check ran.
         weak = card("oracle", leg=LEG_B, honesty_prior=0.1, story_alignment=0.1,
                     coherence=0.1, coverage={"form": "missing"})
         weak["audit"] = {"status": "SUPPORTED", "leg": LEG_B, "ts": NOW}
         r = run(card(), weak)
-        self.assertEqual((r["chosen"], r["path"]), ("a", "deterministic"))
-        self.assertIsNone(r["factcheck"])
+        self.assertGreater(r["margin"], 10)
+        self.assertIn("disagreement", r["judge_triggers"])
+        self.assertEqual((r["chosen"], r["path"]),
+                         ("a", "deterministic_fallback"))
+        self.assertEqual(r["judge_route"], "deterministic_fallback")
+        self.assertFalse(r["model_fact_check_ran"])
+        self.assertIn("No model fact check ran", r["model_fact_check_note"])
+        self.assertIsNotNone(r["factcheck"])
 
     def test_low_evidence_still_must_pick_one(self):
         thin = dict(honesty_prior=0.0, story_alignment=0.0, coherence=0.0,
@@ -229,7 +240,7 @@ class Factcheck(unittest.TestCase):
     def test_sampled_agreement_audit_hook_deterministic(self):
         due = [run(card(), card("oracle"), seed="s%d" % i)["agreement_audit_due"]
                for i in range(200)]
-        self.assertTrue(0 < sum(due) < 40)  # about 5 percent
+        self.assertTrue(0 < sum(due) < 40)  # about 10 percent
 
     def test_checker_failure_never_withholds_live_board(self):
         fixtures = []

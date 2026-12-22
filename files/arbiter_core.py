@@ -1,19 +1,30 @@
 """Arbiter core, live.
 
-Deterministic scorecard plus AI fact-check contract for two engine
-candidate cards read from one frozen data bucket. Peter order
-20 Dec 2026: Arbiter is live, not shadow. It must choose the GOAT
-pick or the Oracle pick. It never rejects both as No bet, never
-invents a third pick, never swaps markets, never places a stake,
-and makes no network call. A checker is injected by the caller
-through the registered connector route, with keys held in the
-Secure Vault, never in a packet. Checker failure falls back to the
-scorecard. Gate faults change slip eligibility, not whether a final
-pick exists.
+Deterministic scorecard plus judge fact-check contract for two engine
+candidate cards read from one frozen data bucket. The Arbiter is
+live, not shadow. It only fact-checks and verifies, then chooses the
+GOAT pick or the Oracle pick, whichever aligns best with the data, at
+whatever odds that engine chose. It never rejects both as No bet,
+never invents a third pick, never swaps markets, never meddles,
+never places a stake, and makes no network call. Oracle works
+exactly as imported, and nothing in this module changes Oracle.
 
-Weights and margin are the approved provisional values
-(30, 20, 15, 15, 10, 10, margin 8). Raw confidence and headline
-EV earn no points alone.
+Trinity judgement routing, approved 21 December 2026: Kimi K3.1 Pro
+is the Arbiter judge model on every disagreement, every low-margin
+case at ten points or less on the hundred point deterministic
+scorecard, every No bet against pick split, every conflicting or
+unverifiable evidence case including odds anomaly, and a daily audit
+sample of ten percent of strong agreements. The judge checker is
+injected by the caller through the registered connector route, with
+keys held in the Secure Vault, never in a packet, so mocked
+transport proves the routing with no key and no purchase. When the
+judge model is unavailable or out of token, the deterministic
+evidence checker and scorecard decide instead, and the record says
+plainly that no model fact check ran. A strong agreement outside the
+audit sample passes on the deterministic fast path and carries the
+agreement badge. Gate faults change slip eligibility, not whether a
+final pick exists. Raw confidence and headline expected value earn
+no points alone.
 """
 import hashlib
 import json
@@ -21,13 +32,32 @@ import re
 
 WEIGHTS = {"honesty": 30, "coverage": 20, "story": 15,
            "coherence": 15, "price": 10, "freshness": 10}
+JUDGE_MODEL = "Kimi K3.1 Pro"
+DETERMINISTIC_CHECKER_MODEL = "deterministic-evidence-checker-v1"
+# The margin threshold and the agreement audit sample rate are owner
+# options on the dashboard. The owner tunes them on settled evidence.
+# Sampling narrows before disagreement judgement when judge burn runs
+# high, so the sample rate is the first lever, never the triggers.
+OWNER_OPTIONS = {
+    "margin_threshold": {
+        "surface": "dashboard_owner_option",
+        "label": "Low margin judge threshold in scorecard points",
+        "default": 10, "minimum": 0, "maximum": 100,
+    },
+    "agreement_audit_rate": {
+        "surface": "dashboard_owner_option",
+        "label": "Strong agreement daily audit sample rate",
+        "default": 0.10, "minimum": 0.0, "maximum": 1.0,
+    },
+}
 DEFAULT_CONFIG = {
-    "mode": "live",              # Peter order 20 Dec 2026: no shadow
+    "mode": "live",              # live only, never shadow
     "weights": dict(WEIGHTS),
-    "margin_threshold": 8,
+    "judge_model": JUDGE_MODEL,
+    "margin_threshold": 10,      # owner option, ten points or less
     "evidence_floor": 0,         # ranking only, never reject both
     "slip_evidence_floor": 35,   # below: final pick prints, no slip
-    "agreement_audit_rate": 0.05,
+    "agreement_audit_rate": 0.10,  # owner option, ten percent sample
     "kickoff_cutoff_s": 600,
     "audit_max_age_s": 4 * 3600,
     "odds_max_age_s": 4 * 3600,
@@ -365,15 +395,18 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
     return {"verdict": verdict, "killed_premises": killed,
             "unsupported_claims": unsupported,
             "checker_confidence": confidence, "reason": reason,
-            "_meta": {"model": "deterministic-evidence-checker-v1",
+            "_meta": {"model": DETERMINISTIC_CHECKER_MODEL,
                       "cost": 0.0, "tokens_in": 0, "tokens_out": 0}}
 
 
-def run_factcheck(packet, checker, code="different_story", routes=None):
+def run_factcheck(packet, checker, code="different_story", routes=None,
+                  judge_route=None):
     """Checker interface. Abstain or invalid twice, or checker down,
-    is reported, never guessed past. Cost and model are logged.
+    is reported, never guessed past. Cost and model are logged. The
+    judge route names the approved judge model and the triggers that
+    fired, so an injected checker receives its routing in the open.
     """
-    route = choose_model(code, routes) if routes else None
+    route = judge_route or (choose_model(code, routes) if routes else None)
     log = {"taxonomy": code, "packet_hash": packet["packet_hash"],
            "prompt_version": packet["prompt_version"],
            "model": (route or {}).get("model"), "attempts": 0,
@@ -387,6 +420,13 @@ def run_factcheck(packet, checker, code="different_story", routes=None):
             raw = checker(packet, feedback=feedback, route=route)
         except Exception as exc:  # checker down fails closed upstream
             log["error"] = type(exc).__name__
+            # The failure kind is recorded without the error message,
+            # because a provider message could echo a credential.
+            text = (type(exc).__name__ + " " + str(exc)).lower()
+            log["failure_kind"] = (
+                "out_of_token" if any(word in text for word in (
+                    "token", "quota", "allowance", "cap reached",
+                    "rate limit", "rate_limit")) else "unavailable")
             return {"status": "unavailable", "log": log}
         meta = raw.pop("_meta", {}) if isinstance(raw, dict) else {}
         log["model"] = meta.get("model", log["model"])
@@ -406,6 +446,88 @@ def run_factcheck(packet, checker, code="different_story", routes=None):
 
 def _sampled(seed, rate):
     return int(hashlib.sha256(str(seed).encode()).hexdigest(), 16) % 10000 < rate * 10000
+
+
+# Gate failures that mean the evidence conflicts or cannot be verified
+# from the frozen bucket. Kickoff timing and the banned direction are
+# rules, not evidence, so they do not fire this trigger on their own.
+_EVIDENCE_FAILURES = (
+    "unsupported_premise", "audit_not_supported", "audit_leg_mismatch",
+    "stale_input", "bucket_hash_mismatch", "quarantine",
+    "identity_or_shape_fault", "exact_leg_not_offered",
+    "pivot_record_missing", "low_evidence_not_slip_eligible",
+)
+
+
+def _odds_anomaly(card):
+    """Price behaviour the evidence cannot explain, named as evidence.
+
+    An odds anomaly is logged and judged. It never swaps a market and
+    never prefers an engine because its odds look nicer.
+    """
+    if card.get("odds_anomaly"):
+        return True
+    interim, fair = (card.get("interim_probability"),
+                     card.get("fair_probability"))
+    if isinstance(interim, (int, float)) and isinstance(fair, (int, float)) \
+            and abs(interim - fair) > 0.25:
+        return True
+    if (card.get("ev_pct") or 0) > 100 or (card.get("raw_edge_points") or 0) > 25:
+        return True
+    odds = card.get("odds")
+    if card.get("verdict") == "pick" and (
+            not isinstance(odds, (int, float)) or odds <= 1.0):
+        return True
+    analysed, bound = card.get("analysed_odds"), card.get("bound_odds")
+    if isinstance(analysed, (int, float)) and isinstance(bound, (int, float)) \
+            and analysed > 0 and abs(bound - analysed) / analysed > 0.25:
+        return True
+    return False
+
+
+def judge_triggers(a, b, fails, scores, margin, config=DEFAULT_CONFIG):
+    """The approved judge triggers that fired for this fixture.
+
+    Every disagreement routes to the judge. A low margin at the owner
+    threshold or less is recorded beside the disagreement, because
+    the margin only separates competing picks. A strong agreement is
+    not a low-margin case, so it reaches the judge only through the
+    daily audit sample or an evidence trigger.
+    """
+    triggers = []
+    a_nb, b_nb = a.get("verdict") == "no_bet", b.get("verdict") == "no_bet"
+    same_leg = (leg_key(a.get("leg")) is not None
+                and leg_key(a.get("leg")) == leg_key(b.get("leg")))
+    claim_gap = abs((a.get("interim_probability") or 0)
+                    - (b.get("interim_probability") or 0))
+    disagreement = (not a_nb and not b_nb
+                    and (not same_leg or claim_gap > 0.10))
+    if disagreement:
+        triggers.append("disagreement")
+        if margin <= config["margin_threshold"]:
+            triggers.append("low_margin")
+    if a_nb != b_nb:
+        triggers.append("no_bet_vs_pick")
+    anomaly = _odds_anomaly(a) or _odds_anomaly(b)
+    evidence_fault = any(
+        failure.startswith(_EVIDENCE_FAILURES)
+        for failures in fails.values() for failure in failures)
+    missing_input = any(score["missing"] for score in scores.values())
+    if evidence_fault or missing_input or anomaly:
+        triggers.append("conflicting_or_unverifiable_evidence")
+    if anomaly:
+        triggers.append("odds_anomaly")
+    return triggers
+
+
+def _validate_owner_options(config):
+    for name, option in OWNER_OPTIONS.items():
+        value = config.get(name, option["default"])
+        if not isinstance(value, (int, float)) \
+                or not option["minimum"] <= value <= option["maximum"]:
+            raise ValueError(
+                "The dashboard owner option %s must be between %s and %s."
+                % (name, option["minimum"], option["maximum"]))
 
 
 
@@ -437,30 +559,60 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               config=DEFAULT_CONFIG, routes=None, seed=None):
     """Choose GOAT card a or Oracle card b. Live, never reject both.
 
-    Both producers must supply an analysis pick. If one supplies
-    No bet or a producer fault, the other pick stands. If both do,
-    the record is a producer contract fault for the board gate. The
-    Arbiter still does not invent a pick or call it No bet.
+    Deterministic verification runs first on every fixture. The
+    approved triggers then route the fixture to the injected judge
+    checker, which fact-checks and verifies and names which card
+    stands. The Arbiter chooses that card when it is an exact pick,
+    and otherwise the exact pick stands, because the judge can never
+    invent a third pick, swap markets, or reject both. When no judge
+    checker is injected, or the judge is unavailable or out of token,
+    the deterministic evidence checker and scorecard decide and the
+    record says plainly that no model fact check ran. A strong
+    agreement outside the daily audit sample passes on the fast path
+    with the agreement badge. Both producers must supply an analysis
+    pick. If neither supplies an exact pick, the record is a producer
+    contract fault for the board gate, and the Arbiter still does not
+    invent a pick or call it No bet.
     """
     assert config["mode"] == "live", "arbiter core is live only"
-    if checker is None:
-        checker = deterministic_evidence_checker
+    _validate_owner_options(config)
     seed = seed if seed is not None else bucket.get("bucket_hash")
     fails = {"a": hard_gates(a, bucket, now_ts, booking_ts, config),
              "b": hard_gates(b, bucket, now_ts, booking_ts, config)}
     scores = {k: score_card(c, config) for k, c in (("a", a), ("b", b))}
     code = taxonomy(a, b, fails["a"], fails["b"])
     cards = {"a": a, "b": b}
+    margin = round(abs(scores["a"]["total"] - scores["b"]["total"]), 4)
+    triggers = judge_triggers(a, b, fails, scores, margin, config)
+    same_leg = (leg_key(a.get("leg")) is not None
+                and leg_key(a.get("leg")) == leg_key(b.get("leg")))
+    agreement_case = same_leg and code == "agreement"
+    strong_agreement = agreement_case and not triggers
+    agreement_audit_due = bool(
+        strong_agreement
+        and _sampled(seed, config["agreement_audit_rate"]))
+    if agreement_audit_due:
+        triggers = triggers + ["agreement_audit_sample"]
+    intended_model = config.get("judge_model", JUDGE_MODEL)
     record = {"mode": "live", "booking_allowed": False,
               "slip_eligible": False, "producer_fault": False,
               "event_id": bucket.get("event_id"),
               "bucket_hash": bucket.get("bucket_hash"),
               "taxonomy": code, "gate_failures": fails, "scores": scores,
-              "margin": round(abs(scores["a"]["total"] - scores["b"]["total"]), 4),
+              "margin": margin,
               "chosen": None, "chosen_engine": None, "chosen_leg": None,
               "badge": None, "confidence": None, "path": "producer_fault",
               "reason": None, "factcheck": None,
-              "agreement_audit_due": False}
+              "agreement_audit_due": agreement_audit_due,
+              "judge_route": "none_producer_fault",
+              "judge_triggers": triggers,
+              "judge_model": None,
+              "intended_judge_model": intended_model,
+              "judge_verdict": None, "judge_reason": None,
+              "model_fact_check_ran": False,
+              "model_fact_check_note": (
+                  "No model fact check ran for this fixture, because "
+                  "neither engine supplied an exact pick to choose.")}
     offered = {leg_key(x) for x in bucket.get("legs", [])}
 
     def usable(key):
@@ -496,62 +648,101 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
             slip_eligible=eligible, booking_allowed=eligible)
         return record
 
-    if len(usable_keys) == 1:
-        return choose(usable_keys[0], "deterministic",
+    badge = "agreement" if agreement_case else None
+    if not triggers:
+        # The strong agreement fast path, and the single exact pick
+        # with no judge trigger, decide deterministically. The record
+        # still says honestly that no model fact check ran.
+        record.update(
+            judge_route="deterministic_fast_path",
+            judge_model=DETERMINISTIC_CHECKER_MODEL,
+            model_fact_check_note=(
+                "No model fact check ran for this fixture, because no "
+                "approved judge trigger fired and the deterministic "
+                "verification decided on the fast path."))
+        if strong_agreement:
+            return choose(winner_by_score(), "agreement", badge=badge)
+        return choose(winner_by_score(), "deterministic",
                       reason="only_exact_pick_stands")
 
-    same_leg = leg_key(a.get("leg")) == leg_key(b.get("leg"))
-    if same_leg:
-        winner = winner_by_score()
-        record["agreement_audit_due"] = _sampled(
-            seed, config["agreement_audit_rate"])
-        if record["agreement_audit_due"]:
-            packet, order = build_factcheck_packet(bucket, a, b, seed, config)
-            result = run_factcheck(packet, checker, code, routes)
-            record["factcheck"] = result["log"]
-            if result["status"] == "ok":
-                verdict = result["output"]["verdict"]
-                checked = order[0] if verdict == "A_stands" else order[1]
-                if checked in usable_keys:
-                    winner = checked
-        return choose(winner, "agreement", badge="agreement")
-
-    if record["margin"] >= config["margin_threshold"]:
-        return choose(winner_by_score(), "deterministic")
-
     packet, order = build_factcheck_packet(bucket, a, b, seed, config)
-    result = run_factcheck(packet, checker, code, routes)
-    record["factcheck"] = result["log"]
-    if result["status"] != "ok":
-        return choose(winner_by_score(), "deterministic_fallback",
-                      reason="factcheck_%s_scorecard_stands" % result["status"])
-    verdict = result["output"]["verdict"]
-    winner = order[0] if verdict == "A_stands" else order[1]
-    if winner not in usable_keys:
-        return choose(winner_by_score(), "deterministic_fallback",
-                      reason="factcheck_winner_not_exact_pick_scorecard_stands")
-    return choose(winner, "factcheck")
+    judge_route = {"model": intended_model, "judge_route": "kimi_judge",
+                   "triggers": list(triggers)}
+    injected_judge = checker is not None \
+        and checker is not deterministic_evidence_checker
+    fallback_cause = None
+    if injected_judge:
+        result = run_factcheck(packet, checker, code, routes,
+                               judge_route=judge_route)
+        if result["status"] == "ok":
+            verdict = result["output"]["verdict"]
+            winner = order[0] if verdict == "A_stands" else order[1]
+            record.update(
+                factcheck=result["log"], judge_route="kimi_judge",
+                judge_model=result["log"].get("model") or intended_model,
+                judge_verdict=verdict,
+                judge_reason=result["output"].get("reason"),
+                model_fact_check_ran=True,
+                model_fact_check_note=(
+                    "A model fact check ran for this fixture through "
+                    "the injected judge checker."))
+            if winner in usable_keys:
+                path = "agreement" if agreement_case else "factcheck"
+                return choose(winner, path, badge=badge,
+                              reason="judge_factcheck_stands")
+            # The judge named the No bet card or a producer fault card.
+            # That verdict is recorded, and the exact pick still
+            # stands, because rejecting both is never allowed.
+            return choose(winner_by_score(), "factcheck", badge=badge,
+                          reason="judge_verdict_cannot_replace_exact_pick")
+        fallback_cause = result["log"].get("failure_kind") or result["status"]
+    else:
+        fallback_cause = "no_judge_checker_injected"
+
+    # Deterministic fallback. The evidence checker verifies what the
+    # frozen bucket proves, and the scorecard decides when the
+    # evidence does not separate the two cards.
+    fallback = run_factcheck(packet, deterministic_evidence_checker, code)
+    record.update(
+        factcheck=fallback["log"], judge_route="deterministic_fallback",
+        judge_model=DETERMINISTIC_CHECKER_MODEL,
+        model_fact_check_ran=False,
+        model_fact_check_note=(
+            "No model fact check ran for this fixture. The judge model "
+            "was %s, so the deterministic evidence checker and "
+            "scorecard decided instead."
+            % ("out of token" if fallback_cause == "out_of_token"
+               else "unavailable")))
+    if fallback["status"] == "ok":
+        verdict = fallback["output"]["verdict"]
+        winner = order[0] if verdict == "A_stands" else order[1]
+        record["judge_verdict"] = verdict
+        record["judge_reason"] = fallback["output"].get("reason")
+        if winner in usable_keys:
+            path = "agreement" if agreement_case else "deterministic_fallback"
+            return choose(winner, path, badge=badge,
+                          reason="deterministic_evidence_checker_stands")
+    path = "agreement" if agreement_case else "deterministic_fallback"
+    return choose(winner_by_score(), path, badge=badge,
+                  reason="deterministic_scorecard_stands")
 
 
 def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
     """Live board. Every fixture gets GOAT or Oracle final pick.
 
-    Checker failure falls back to the scorecard and never withholds.
-    A producer contract fault withholds because no exact pick exists
-    to choose without inventing one.
+    Judge failure falls back to the deterministic evidence checker
+    and scorecard and never withholds. A producer contract fault
+    withholds because no exact pick exists to choose without
+    inventing one. The board summary names how many fixtures routed
+    to the judge, how many model fact checks ran, and how many fell
+    back, so daily scoring can split results by judge route.
     """
-    records, needing, failed = [], 0, 0
+    records = []
     for fx in fixtures:
-        rec = arbitrate(fx["bucket"], fx["a"], fx["b"], fx["now_ts"],
-                        fx["booking_ts"], checker, config, routes,
-                        seed=fx.get("seed"))
-        records.append(rec)
-        if rec["factcheck"] is not None:
-            needing += 1
-            if str(rec["reason"]).startswith("factcheck_"):
-                failed += 1
-    ran = sum(1 for r in records
-              if (r.get("factcheck") or {}).get("attempts", 0) > 0)
+        records.append(arbitrate(
+            fx["bucket"], fx["a"], fx["b"], fx["now_ts"],
+            fx["booking_ts"], checker, config, routes,
+            seed=fx.get("seed")))
     producer_faults = sum(1 for r in records if r["producer_fault"])
     return {"mode": "live",
             "booking_allowed": producer_faults == 0,
@@ -559,7 +750,22 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
             "producer_faults": producer_faults,
             "chosen": sum(1 for r in records if r["chosen"]),
             "records": records,
-            "factcheck_needed": needing, "factcheck_ran": ran,
-            "factcheck_failed": failed,
+            "factcheck_needed": sum(1 for r in records
+                                    if r["judge_triggers"]
+                                    and not r["producer_fault"]),
+            "factcheck_ran": sum(1 for r in records
+                                 if (r.get("factcheck") or {})
+                                 .get("attempts", 0) > 0),
+            "factcheck_failed": sum(
+                1 for r in records
+                if r["judge_route"] == "deterministic_fallback"),
+            "judge_routed": sum(1 for r in records
+                                if r["judge_triggers"]
+                                and not r["producer_fault"]),
+            "model_fact_checks_ran": sum(
+                1 for r in records if r["model_fact_check_ran"]),
+            "deterministic_fallbacks": sum(
+                1 for r in records
+                if r["judge_route"] == "deterministic_fallback"),
             "factcheck_cost": round(sum((r["factcheck"] or {}).get("cost", 0)
                                         for r in records), 6)}
