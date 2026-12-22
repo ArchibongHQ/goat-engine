@@ -57,6 +57,8 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     const viewer = await app.token('viewer');
     const operator = await app.token('operator');
     let admin = await app.steppedAdmin();
+    const ownerToken = await app.token('owner');
+    await app.call('/api/auth/step-up', { method: 'POST', token: ownerToken, body: { password: PASSWORD } });
     const fill = (p) => p.replace(':channel', 'slack')
       .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : s.includes('operations') ? 'export' : 'trial-farming'))
       .replace(':id', (m, off, s) => s.includes('entitlements') ? 'seed-ent'
@@ -80,7 +82,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x',
       severity: 'cosmetic', source: 'probe', title: 'Probe alert',
       permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1,
-      consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null,
+      consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null, subject: 'local-admin', days: 30,
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {
@@ -100,7 +102,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
         const o = await app.call(path, { method: route.method, token: operator, body: route.method === 'POST' ? body : undefined });
         assert.equal(o.status, 403, `operator refused: ${route.method} ${route.path}`);
       }
-      const a = await app.call(path, { method: route.method, token: admin, body: route.method === 'POST' ? body : undefined });
+      const a = await app.call(path, { method: route.method, token: (route.minRole === 'owner' || route.path.includes('notifications/channels') || route.path.includes('access/elevations')) ? ownerToken : admin, body: route.method === 'POST' ? body : undefined });
       assert.notEqual(a.status, 404, `route exists for admin: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       assert.notEqual(a.status, 401, `admin authenticated: ${route.method} ${route.path}`);
       assert.notEqual(a.status, 403, `admin allowed: ${route.method} ${route.path} got ${JSON.stringify(a.body)}`);

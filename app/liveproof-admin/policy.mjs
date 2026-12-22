@@ -98,6 +98,8 @@ export const MUTATIONS = [
   { id: 'notifications.acknowledge', method: 'POST', path: '/api/notifications/:id/acknowledge', minRole: 'operator', auditAction: 'notifications.acknowledged', status: 'ready' },
   { id: 'notifications.channel', method: 'POST', path: '/api/notifications/channels/:channel', minRole: 'admin', auditAction: 'notifications.channel_registered', status: 'ready' },
   { id: 'access.elevation', method: 'POST', path: '/api/access/elevations', minRole: 'admin', auditAction: 'access.elevation_granted', status: 'ready' },
+  { id: 'access.assignment', method: 'POST', path: '/api/access/assignments', minRole: 'owner', auditAction: 'access.assignment_granted', status: 'ready' },
+  { id: 'access.assignment-revoke', method: 'POST', path: '/api/access/assignments/revoke', minRole: 'owner', auditAction: 'access.assignment_revoked', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));
