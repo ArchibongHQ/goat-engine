@@ -189,6 +189,7 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertIn("minmax(0,1fr)", css)
         self.assertIn("code{overflow-wrap:anywhere}", css)
         self.assertIn("overflow-x:clip", css)
+        self.assertIn("html{scroll-behavior:smooth;overflow-x:clip}", css)
         self.assertIn(
             ".slips,.fixtures{grid-template-columns:1fr}", css)
 
