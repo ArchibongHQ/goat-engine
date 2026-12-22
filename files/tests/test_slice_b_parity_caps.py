@@ -35,13 +35,18 @@ CFG = json.load(open(os.path.join(FILES, "slips_config.json")))
 
 def leg(eid, odds=1.25, family="totals", market="Over/Under",
         outcome="Over 1.5", **kw):
+    # Confidence follows the price, eight points over the raw
+    # implied chance and capped, so a long price is not an
+    # incoherent 88 percent claim. A caller confidence wins.
+    conf0 = float(kw.get("confidence") or
+                  min(92.0, round(100.0 / odds + 8.0, 2)))
     d = {"eventId": eid, "home": f"H{eid}", "away": f"A{eid}",
          "market": market, "market_family": family,
          "market_id": "18", "specifier": "total=1.5",
          "outcome": outcome, "odds": odds,
          "kickoff_wat": "2099-01-01T00:00:00Z",
-         "c_hat": 88.0, "confidence": 88.0,
-         "confidence_calibrated": 88.0,
+         "c_hat": conf0, "confidence": conf0,
+         "confidence_calibrated": conf0,
          "story_pick": {"market": market, "outcome": outcome},
          "story_disagrees": False,
          "lb_ev": 0.1}
@@ -54,7 +59,7 @@ def leg(eid, odds=1.25, family="totals", market="Over/Under",
     conf = float(d.get("confidence") or 88.0)
     d.setdefault("value_edge", round(conf - 100.0 / odds, 2))
     d.setdefault("ev_value", round(conf * odds - 100.0, 1))
-    d.setdefault("implied_prob", round(conf - 8.0, 2))
+    d.setdefault("implied_prob", round(100.0 / odds, 2))
     d.setdefault("odds_age_hours", 1.0)
     d.setdefault("goal_verifier", {"action": "KEEP",
         "evidence_audit": {"verdict": "SUPPORTED",

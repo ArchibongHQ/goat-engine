@@ -33,7 +33,7 @@ def leg(i, conf=80.0, odds=1.50, market="Over/Under", outcome="Over 2.5",
         "ev_value": round(conf * odds - 100.0, 2),
         "lb_ev": lb_ev, "lb_chance": round((lb_ev + 1.0) / odds, 4),
         "lb_basis": "push_included", "p_push": 0.0,
-        "implied_prob": conf - 8.0,
+        "implied_prob": round(100.0 / odds, 2),
         "value_edge": round(conf - 100.0 / odds, 2),
         "combined_score": 60.0 + conf / 10.0,
         "thin_data": False, "early_pass_done": False,
@@ -393,7 +393,7 @@ class TestDs19SlipContract(unittest.TestCase):
         def scored(conf, odds, tier, age, pivoted=False):
             one = leg(0, conf=conf, odds=odds, data_tier=tier,
                       odds_age_hours=age, pivoted=pivoted,
-                      implied_prob=conf - 8.0)
+                      implied_prob=round(100.0 / odds, 2))
             return sc.compute_slip_score(one, booking_time=BOOKING)
         a = scored(84.0, 1.14, "Standard", 3.5)
         b = scored(72.0, 1.48, "Full", 0.5)
