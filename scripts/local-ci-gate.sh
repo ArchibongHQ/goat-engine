@@ -75,7 +75,8 @@ case "$MODE" in
       files.tests.test_recurrence_20261222 \
       files.tests.test_audit_stub_reaudit \
       files.tests.test_board_resume_causes \
-      files.tests.test_withheld_completeness_page
+      files.tests.test_withheld_completeness_page \
+      files.tests.test_all_fixtures_verifier_20261222
     run app-test sh -c 'cd app && npm test'
     run app-liveproof sh -c 'cd app && npm run test:liveproof'
     run app-lint sh -c 'cd app && npm run lint'
