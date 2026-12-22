@@ -52,3 +52,15 @@ SLIM INDEX (F-341, 12 Dec 2026): acquire.py writes `events.json.slim.json` besid
 REPORT ACCESS (Peter, 18 Dec 2026, supersedes Cloudflare public publishing same day): the punter report and all-fixtures file are never published to a public link. Paid users see them only inside the user dashboard, view only, no download route or button, served by the dashboard entitlement route (app/backend/reports) with tier delay and early board top tier only. WhatsApp delivery carries the attachments for Peter and no report links.
 
 End the final reply with this exact line: "MAIN-CHAT CLOSE-OUT OWED: the agent receiving this delivery in main chat must record this presentation in the delivery ledger immediately, per MAIN-CHAT RECORDING OWNER below."
+
+PINNED PIPELINE STEPS (restored 22 Dec 2026 after the slim body dropped them; these steps are binding, not decoration). Analysis runs through files/one_engine.py as the single engine entry. Before analysis, slim the events packet with slim_events.py, then run the preflight-story check; on failure stop with a named WITHHELD reason and no fallback to an older board or an ungated path. Preview credits stay capped with limit=10 on the preview call. Never Under or GG-No: pivot to the best dominant-team market the story supports, with Asian Handicap preferred only when it is that market, and record the pivot.
+
+VALIDATION GATE: run the board validation gate on the built board before the report step. A failing gate withholds the board with the failing checks named; never route around it.
+
+7B. Report build and release gate: build the report with build_report.py on the full render path, never --slips-only, so the release gate runs before any booking. If the build exits nonzero, DO NOT BOOK: write withheld_release_gate.txt naming the failure, and only proceed when release_gate.json records passed true for this run and is not stale. Verify the board with engine_selfcheck.py and pass --verifier engine_selfcheck_result_<date>.json to the report build.
+
+8. Booking, only after step 7B passed: book through the booking step named in the pipeline order above, codes only, never log in, never stake.
+
+9. Re-run the HTML report build after booking so the delivered report carries the booked codes; step 7B must exit 0 again on this rerun before delivery.
+
+9B. Delivery follows the delivery step in the pipeline order above, with the release gate result named in the delivery message.
