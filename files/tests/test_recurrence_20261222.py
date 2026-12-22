@@ -425,5 +425,17 @@ class Recurrence20261222Test(unittest.TestCase):
             self.assertTrue(ok, problems)
 
 
+    def test_report_code_lookup_achieved_name_key(self):
+        # 22 Dec shape: Double Pick booked under its achieved
+        # odds name in codes.json while slips.json carries
+        # the base name, so the report printed the booked
+        # heading without its code and the delivered checker
+        # failed the slip card honesty check.
+        codes = {"Double Pick (achieved 1.49 odds)": "MKB69U"}
+        slip = {"name": "Double Pick", "category": "steady_2"}
+        self.assertEqual(
+            build_report._slip_code(codes, slip, {}), "MKB69U")
+
+
 if __name__ == "__main__":
     unittest.main()
