@@ -353,7 +353,8 @@ def leg(v):
     # Stamp the leg's own lb fields (existing lb_ev is kept).
     return _parity_or_die().ensure_lb_fields(out)
 
-def slip_doc(name, display_name, legs, hit_rate_note=None):
+def slip_doc(name, display_name, legs, hit_rate_note=None,
+             qualified=None, empty_detail=None):
     odds = 1.0
     for lg in legs:
         odds *= lg["odds"]
@@ -370,11 +371,27 @@ def slip_doc(name, display_name, legs, hit_rate_note=None):
     category = {"Overnight": "overnight",
                 "NONSENIOR": "nonsenior"}.get(name, name)
     label = _parity_or_die().lottery_label(category, legs)
+    # 23 Dec 2026 withheld recurrence: an honest empty early slip
+    # carried only a hit-rate note, so the checklist failed it as
+    # empty with no named reason. Stamp the qualified pool count
+    # and the exact reason; never pad to clear the gate.
+    empty = {}
+    if not legs:
+        q = len(legs) if qualified is None else int(qualified)
+        detail = (empty_detail or
+                  "no eligible early selection reached this slip")
+        empty = {
+            "qualified": q,
+            "empty_reason": "%d qualified, 0 legs shipped: %s; "
+                            "slip ships empty, never padded"
+                            % (q, detail),
+        }
     return {
         "name": name,
         "category": category,
         "display_name": display_name,
         "legs": legs,
+        **empty,
         **({"notes": [label]} if label else {}),
         "combined_odds": round(odds, 2),
         "estimated_hit_rate": round(hit, 4),
@@ -452,10 +469,16 @@ def main():
             [leg(v) for v in ranked_verdicts("nonsenior", nonsenior_v)]
         )[:NONSENIOR_MAX_LEGS]
         s = slip_doc("Overnight", "Overnight", senior_legs,
+                     qualified=len(senior_v),
+                     empty_detail="no senior early selection reached Overnight",
                      hit_rate_note="All early senior selections as one slip (pre-verifier board); "
                                    "the post-verifier rebuild keeps supported legs only. "
                                    "Non-senior early fixtures are on the NONSENIOR slip (D-17).")
         ns = slip_doc("NONSENIOR", "NONSENIOR", nonsenior_legs,
+                      qualified=len(nonsenior_v),
+                      empty_detail=("clean gate removed every leg"
+                                    if nonsenior_v else
+                                    "no non-senior early selection reached NONSENIOR"),
                       hit_rate_note="D-17: non-senior early fixtures (junior / reserve / youth / women's) "
                                     "as their own slip (pre-verifier board); the post-verifier rebuild keeps "
                                     "supported legs only. Cap 40, never a quota.")
@@ -493,12 +516,23 @@ def main():
             [leg(v) for v in ranked_verdicts(
                 "nonsenior", [v for v, _ in nonsenior_elig])]
         )[:NONSENIOR_MAX_LEGS]
+        _inelig_detail = ", ".join(
+            "%s x%d" % (r, sum(1 for _v, rr in inelig if rr == r))
+            for r in sorted({r for _v, r in inelig})) or "none"
         s = slip_doc("Overnight", "Overnight", legs,
+                     qualified=len(senior_elig),
+                     empty_detail=("no supported senior early leg was eligible; "
+                                   "ineligible: " + _inelig_detail),
                      hit_rate_note="Post-verifier rebuild: supported legs only "
                                    "(KEEP+SUPPORTED or SWAP+SUPPORTED-target). "
                                    "Ineligible legs stay on the board, off the slip. "
                                    "Non-senior early fixtures are on the NONSENIOR slip (D-17).")
         ns = slip_doc("NONSENIOR", "NONSENIOR", ns_legs,
+                      qualified=len(nonsenior_elig),
+                      empty_detail=("clean gate removed every leg"
+                                    if nonsenior_elig else
+                                    "no supported non-senior early leg was eligible; "
+                                    "ineligible: " + _inelig_detail),
                       hit_rate_note="D-17 post-verifier rebuild: supported non-senior legs only. "
                                     "Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
