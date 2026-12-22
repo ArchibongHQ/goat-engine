@@ -118,9 +118,12 @@ class VacuousOkTest(unittest.TestCase):
 
 
 class CronWordingTest(unittest.TestCase):
-    def test_midday_enabled_in_repo_copy(self):
+    def test_midday_disabled_in_repo_copy(self):
+        # Test-change-reason: Peter approved re-enabling only after
+        # settled proof, in a named order. The repository copy must
+        # not silently re-enable midday before that gate.
         text = body(MIDDAY)
-        self.assertIn("\nenabled: true\n", text.split("---", 2)[1])
+        self.assertIn("\nenabled: false\n", text.split("---", 2)[1])
 
     def test_midday_ledger_recording_wording(self):
         text = body(MIDDAY)
