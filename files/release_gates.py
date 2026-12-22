@@ -327,6 +327,11 @@ def _audit_stale(v):
     evidence_verdict stamp alone cannot prove that, so it is
     stale here. No import fallback: this check is local and
     deterministic."""
+    v = v or {}
+    if v.get("evidence_audit_stale") is True or \
+            v.get("audit_stale") is True or \
+            "evidence_audit_stale" in (v.get("gate_labels") or []):
+        return True
     audits = []
     for block in ("goal_verifier", "engine_selfcheck"):
         audit = ((v or {}).get(block) or {}).get("evidence_audit")
@@ -335,6 +340,9 @@ def _audit_stale(v):
     if not audits:
         return True
     for audit in audits:
+        if audit.get("evidence_stale") is True or \
+                audit.get("stale") is True:
+            return True
         stamp = (str(audit.get("audited_market") or "").strip(),
                  str(audit.get("audited_specifier") or "").strip(),
                  str(audit.get("audited_outcome") or "").strip())
