@@ -455,5 +455,24 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertNotIn("No code", html)
 
 
+    def test_booking_accounting_pool_filled_empty_slip(self):
+        # 22 Dec shape: Double Pick slips record carried
+        # zero legs, the booking pool backfilled both
+        # requested places, both booked, none unmatched.
+        # Requested plus backfilled double counts the
+        # filled places and failed the final checklist.
+        entry = {"requested": 2, "booked": 2, "unmatched": [],
+                 "backfill_added": [{"eventId": "a"},
+                                    {"eventId": "b"}]}
+        self.assertIsNone(run_checklist.booking_accounting_problem(
+            "Double Pick", entry, original_n=0, cand_n=0))
+        # A genuinely unaccounted leg still fails.
+        entry["booked"] = 1
+        self.assertIn("unaccounted shortfall",
+                      run_checklist.booking_accounting_problem(
+                          "Double Pick", entry, original_n=0,
+                          cand_n=0))
+
+
 if __name__ == "__main__":
     unittest.main()
