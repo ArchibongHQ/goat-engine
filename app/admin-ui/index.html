@@ -122,6 +122,7 @@
 const SCREENS = [
   ['overview', 'Overview', '/api/overview'],
   ['operations', 'Operations console', '/api/operations'],
+  ['evaluations', 'Evaluations', '/api/evaluations'],
   ['users', 'Users and tiers', '/api/users'],
   ['entitlements', 'Entitlements', '/api/entitlements'],
   ['payments', 'Payments and reconciliation', '/api/payments'],
@@ -142,6 +143,7 @@ const SCREENS = [
 ];
 const SUBS = {
   overview: 'Counts from the joined local stores. Empty is honest: no users, wins or money are invented.',
+  evaluations: 'Whether GOAT is getting better, staying the same, or getting worse, workflow by workflow. Missing evaluation records read as missing rather than green, hard invariants block, and numeric gates record without binding until margins are approved.',
   operations: 'Live internal and external monitoring. Subscriber identity is hidden by default, every view is audited, and missing records read as missing rather than green.',
   users: 'Tier catalogue as decided, with real user records below when the public app store is joined. Real records are read only until write-through proof exists.',
   entitlements: 'What each account may access. Real entitlements come from the public app and billing stores and stay read only in admin.',
@@ -228,6 +230,14 @@ const RENDER = {
         ['Delivery channels', esc((d.external?.deliveryChannels || []).length + ' channels joined')],
         ['Payment webhooks', esc(d.external?.paymentWebhooks?.state || 'unknown')],
       ]);
+  },
+  evaluations(d) {
+    const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + '</span></div>').join('');
+    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+      + badge('margins awaiting approval', '') + ' ' + esc(d.note || '') + '</p>'
+      + '<h3>Workflow evaluation tiles</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Hill climbing governance</h3>' + table(['State', 'Candidates', 'Rejected', 'Comparisons', 'Note'], [[esc(d.hillClimbing?.state || 'missing'), esc(d.hillClimbing?.candidateCount ?? 'unknown'), esc(d.hillClimbing?.rejectedCount ?? 'unknown'), esc(d.hillClimbing?.totalComparisons ?? 'unknown'), esc(d.hillClimbing?.note || '')]])
+      + '<h3>Model task, safety, cost, and latency</h3>' + table(['Task', 'State', 'Calls', 'Quality', 'Harmful compliance', 'False refusal', 'Cost', 'Median latency'], (d.modelTasks || []).map((t) => [esc(t.task), esc(t.state), esc(t.calls), esc(t.quality ?? 'unknown'), esc(t.harmfulCompliance ?? 'unknown'), esc(t.falseRefusal ?? 'unknown'), esc(t.cost), esc(t.latencyMedianMs ?? 'unknown')]));
   },
   users(d) {
     return '<p class="sub">' + esc(d.note || '') + '</p>' +

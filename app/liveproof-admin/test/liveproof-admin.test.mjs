@@ -123,6 +123,7 @@ const CALLS = {
   'operations.restriction': ['/api/operations/restrictions/export', { enabled: true }],
   'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x', purpose: 'support_case', caseReference: 'case-x' }],
   'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver' }],
+  'evaluations.regression-gate': ['/api/evaluations/regression-gate', {}],
 };
 
 test('admin binds loopback only and health says never public', async () => {

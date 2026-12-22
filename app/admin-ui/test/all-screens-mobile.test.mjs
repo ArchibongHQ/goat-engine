@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 
 const SCREENS = [
-  'overview', 'operations', 'users', 'entitlements', 'payments', 'board', 'challenge',
+  'overview', 'operations', 'evaluations', 'users', 'entitlements', 'payments', 'board', 'challenge',
   'codehub', 'support', 'costs', 'kill', 'audit', 'vendors', 'flags',
   'abuse', 'harm', 'announcements', 'stepup',
 ];
@@ -20,7 +20,7 @@ const LONG = 'seeded-record-with-a-deliberately-long-unbroken-identifier-0001';
 // A marker that only appears when the screen rendered its seeded or
 // default rows, so an error or empty state cannot pass as proof.
 const MARKERS = {
-  overview: 'Free Trial', operations: 'Pipeline stages', users: LONG, entitlements: LONG, payments: LONG,
+  overview: 'Free Trial', operations: 'Pipeline stages', evaluations: 'Workflow evaluation tiles', users: LONG, entitlements: LONG, payments: LONG,
   board: LONG, challenge: 'Seeded challenge entry', codehub: 'Seeded Code Hub post',
   support: 'draft_prepared', costs: 'Paystack', kill: 'bundle:publish',
   audit: LONG, vendors: 'placeholder_not_configured', flags: 'conversion',
@@ -39,7 +39,7 @@ function findChrome() {
   return candidates.find((p) => p && existsSync(p)) || null;
 }
 
-test('all 18 admin screens plus login fit 390px and 360px with no horizontal scroll', async (t) => {
+test('all 19 admin screens plus login fit 390px and 360px with no horizontal scroll', async (t) => {
   const chromePath = findChrome();
   if (!chromePath) return t.skip('no Chromium found (set CHROME_PATH); overflow not measured');
 

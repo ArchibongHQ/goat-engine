@@ -93,6 +93,7 @@ export const MUTATIONS = [
   { id: 'operations.restriction', method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', auditAction: 'operations.restriction_changed', status: 'ready' },
   { id: 'operations.personal-record', method: 'POST', path: '/api/operations/personal-record', minRole: 'operator', auditAction: 'operations.personal_record_opened', status: 'ready' },
   { id: 'operations.export', method: 'POST', path: '/api/operations/export', minRole: 'admin', auditAction: 'operations.export_approved', status: 'ready' },
+  { id: 'evaluations.regression-gate', method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', auditAction: 'evaluations.gate_recorded', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));
