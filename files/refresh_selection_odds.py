@@ -1408,12 +1408,16 @@ def build_parser():
 
 
 def _repair_dc_selections(verdicts):
-    """Final R33 sweep: every shipped DC pick is priced from its
+    """Final R33 sweep: every shipped pick carries one coherent
+    set of printed values, and every DC pick is priced from its
     actual triple margin-removed, or its edge claim is suppressed.
 
-    Covers DC legs assigned by rescue/regate after their snapshot
-    fetch. A stored triple is used only when its entry for the
-    shipped outcome still equals the shipped odds; a stale triple
+    Covers legs assigned by rescue/regate after their snapshot
+    fetch. 22 Dec 2026 this sweep repaired Double Chance rows
+    only, so non-DC rows reached validation with printed values
+    describing the raw chance instead of the calibrated chance.
+    A stored triple is used only when its entry for the shipped
+    outcome still equals the shipped odds; a stale triple
     suppresses the claim instead of pricing from old odds.
     Returns (priced, suppressed) counts."""
     priced = suppressed = 0
@@ -1428,11 +1432,10 @@ def _repair_dc_selections(verdicts):
         if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
             continue
         fam = str(v.get("market_family") or "").strip().lower()
-        if not (fam == "double_chance" or (
-                not fam and "double chance"
-                in str(v.get("market") or "").lower())):
-            continue
-        triple = v.get("dc_odds")
+        is_dc = fam == "double_chance" or (
+            not fam and "double chance"
+            in str(v.get("market") or "").lower())
+        triple = v.get("dc_odds") if is_dc else None
         key = keys.get(str(v.get("outcome") or "").strip().lower())
         odds = v.get("odds")
         usable = (isinstance(triple, dict) and key

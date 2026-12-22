@@ -1,0 +1,192 @@
+"""Permanent recurrence prevention for the 22 Dec 2026 families.
+
+Each test uses the real shape of that day at the seam where the
+failure crossed from one stage to the next, because the targeted
+unit tests each passed inside their own stage while the board
+failed between stages. One test per family: audit stub coverage
+collapse, audit write-back, single odds snapshot, printed value
+coherence shape, thin gate at selection time, calibration freeze
+order, completeness collapse, and the withheld page.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import board_gate  # noqa: E402
+import build_report  # noqa: E402
+import completeness_coverage  # noqa: E402
+import leg_parity  # noqa: E402
+import refresh_selection_odds  # noqa: E402
+import repair_evidence  # noqa: E402
+import stage_run_chain  # noqa: E402
+import validate_board  # noqa: E402
+
+
+def stub_selection(index):
+    """One selection carrying the bound audit stub of 22 Dec."""
+    return {
+        "eventId": "sr:match:%d" % (73400000 + index),
+        "verdict": "SELECTION",
+        "market": "1X2", "outcome": "Home", "odds": 1.80,
+        "thin_data": False, "level": "Senior",
+        "goal_verifier": {"evidence_audit": {
+            "verdict": "UNVERIFIABLE",
+            "method": "no_bound_audit_for_exact_leg",
+            "audited_market": "1X2", "audited_outcome": "Home",
+            "audited_odds": 1.80}},
+        "evidence_audit_stale": False,
+    }
+
+
+class Recurrence20261222Test(unittest.TestCase):
+    def test_audit_stub_pool_collapse_and_repair(self):
+        # Coverage collapse simulation: sixty stub selections,
+        # zero admitted before repair, admitted after a fresh
+        # audit. The bar itself never moves.
+        legs = [stub_selection(i) for i in range(60)]
+        blocked = [leg for leg in legs
+                   if leg_parity.audit_block_reasons(leg)]
+        self.assertEqual(len(blocked), 60)
+
+        def fresh(verdict, record):
+            return {"verdict": "SUPPORTED",
+                    "evidence": "form and price agree",
+                    "flags": [], "recomputed_probability": 0.60}
+
+        repaired, stats = repair_evidence.repair_verdicts(
+            {"verdicts": legs}, reaudit_fn=fresh, enrichment={})
+        self.assertEqual(stats["reaudited"], 60)
+        still = [leg for leg in repaired["verdicts"]
+                 if leg_parity.audit_block_reasons(leg)]
+        self.assertEqual(still, [])
+
+    def test_repaired_board_is_the_board_on_disk(self):
+        # The seam: slips read memory, the self check reads disk.
+        with tempfile.TemporaryDirectory() as tmp:
+            verdicts = [stub_selection(1)]
+            verdicts[0]["goal_verifier"]["evidence_audit"][
+                "verdict"] = "SUPPORTED"
+            wrote = build_report.persist_repaired_verdicts(
+                {"verdicts": verdicts}, verdicts,
+                {"reaudited": 1}, base=tmp)
+            self.assertTrue(wrote)
+            saved = json.load(open(os.path.join(
+                tmp, "verdicts.json")))
+            audit = saved["verdicts"][0]["goal_verifier"][
+                "evidence_audit"]
+            self.assertEqual(audit["verdict"], "SUPPORTED")
+
+    def test_single_odds_snapshot_proven(self):
+        # One snapshot prices the board, or validation names it.
+        good = []
+        for i in range(3):
+            row = stub_selection(i)
+            row["odds_snapshot_id"] = "snap-20261222-0930"
+            row["needs_odds_refresh"] = False
+            row["odds_check"] = {
+                "snapshot_id": "snap-20261222-0930",
+                "checked_at": "2026-12-22T08:30:00Z"}
+            good.append(row)
+        self.assertEqual(
+            validate_board.snapshot_coherence_violations(good), [])
+        mixed = [dict(row) for row in good]
+        mixed[1]["odds_snapshot_id"] = "snap-other"
+        mixed[1]["odds_check"] = {
+            "snapshot_id": "snap-other",
+            "checked_at": "2026-12-22T08:30:00Z"}
+        problems = validate_board.snapshot_coherence_violations(
+            mixed)
+        self.assertTrue(any("mixed odds snapshot" in problem
+                            for problem in problems))
+        unstamped = [dict(row) for row in good]
+        del unstamped[0]["odds_snapshot_id"]
+        problems = validate_board.snapshot_coherence_violations(
+            unstamped)
+        self.assertTrue(any("no odds_snapshot_id" in problem
+                            for problem in problems))
+
+    def test_printed_values_repaired_for_every_selection(self):
+        # 22 Dec shape: raw win chance ninety two point eight,
+        # calibrated chance eighty seven point eight, printed
+        # fields describing the raw number. The final pricing
+        # sweep repaired Double Chance rows only, so this row
+        # reached validation incoherent.
+        verdict = {
+            "eventId": "sr:match:77499740", "verdict": "SELECTION",
+            "market": "Home Team Or Over X.5", "outcome": "Yes",
+            "market_family": "result_and_totals", "odds": 1.02,
+            "c_hat": 87.8, "p_win_pct": 92.8, "raw_prob": 92.8,
+            "implied_prob": 89.6, "claimed_raw_edge_pts": 10.0,
+            "value_edge": 5.0, "ev_value": 5.0}
+        refresh_selection_odds._repair_dc_selections([verdict])
+        self.assertEqual(verdict["p_win_pct"], 87.8)
+        self.assertAlmostEqual(
+            verdict["claimed_raw_edge_pts"], 3.2, places=4)
+        self.assertAlmostEqual(
+            verdict["value_edge"], -1.8, places=4)
+
+    def test_thin_gate_holds_at_selection_time(self):
+        # The thin exclusion holds in the gate itself, not only
+        # when the validator reads the finished board.
+        verdict = {
+            "eventId": "sr:match:77192576", "verdict": "NO_BET",
+            "no_bet_reason_code": "nonsenior_thin",
+            "level": "Senior", "thin_data": True,
+            "data_score": 39.0}
+        self.assertEqual(board_gate._no_market_or_data(verdict),
+                         "nonsenior_thin")
+        self.assertEqual(board_gate.classify_bucket(verdict),
+                         "nonsenior_thin")
+
+    def test_calibration_freeze_before_price_scrape(self):
+        # Staging freezes the map, and only then may a price file
+        # appear. The freeze record carries its true time.
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = os.path.join(tmp, "2026-12-22")
+            os.makedirs(run_dir)
+            frozen = stage_run_chain.freeze_calibration_for_run(
+                run_dir)
+            self.assertIsNotNone(frozen)
+            path, created = frozen
+            self.assertTrue(created)
+            self.assertTrue(os.path.isfile(path))
+            price_path = os.path.join(run_dir, "fixtures.json")
+            with open(price_path, "w", encoding="utf-8") as fh:
+                json.dump([], fh)
+            self.assertLessEqual(os.path.getmtime(path),
+                                 os.path.getmtime(price_path))
+            again = stage_run_chain.freeze_calibration_for_run(
+                run_dir)
+            self.assertFalse(again[1])
+
+    def test_completeness_collapse_simulation(self):
+        # Sixty five acquired, one unique slip fixture: withheld.
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures = [{"eventId": "sr:match:%d" % i}
+                        for i in range(65)]
+            verdicts = [{"eventId": "sr:match:%d" % i,
+                         "market": "1X2"} for i in range(65)]
+            slips = [{"name": "Bold 20", "legs": [
+                {"eventId": "sr:match:0"}]}]
+            for name, doc in (("fixtures.json", fixtures),
+                              ("verdicts.json",
+                               {"verdicts": verdicts}),
+                              ("slips.json", {"slips": slips})):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+            record = completeness_coverage.check_completeness(tmp)
+            self.assertEqual(record["acquired_fixture_count"], 65)
+            self.assertEqual(
+                record["unique_slip_fixture_count"], 1)
+            self.assertTrue(any("six fixture fault" in problem
+                                for problem in record["problems"]))
+            self.assertEqual(
+                completeness_coverage.main([tmp]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

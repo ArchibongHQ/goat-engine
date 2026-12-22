@@ -67,8 +67,15 @@ run history-secret-scan python3 scripts/history-secret-scan.py \
 
 case "$MODE" in
   pr)
+    # 22 Dec 2026: the board failed between stages while each
+    # stage unit test passed, so the seam regression suite runs
+    # on every pull request gate, not only in the nightly suite.
     run qa-gate-tests python3 -m unittest \
-      files.tests.test_local_ci_gate files.tests.test_qa_gates_slice_c
+      files.tests.test_local_ci_gate files.tests.test_qa_gates_slice_c \
+      files.tests.test_recurrence_20261222 \
+      files.tests.test_audit_stub_reaudit \
+      files.tests.test_board_resume_causes \
+      files.tests.test_withheld_completeness_page
     run app-test sh -c 'cd app && npm test'
     run app-liveproof sh -c 'cd app && npm run test:liveproof'
     run app-lint sh -c 'cd app && npm run lint'

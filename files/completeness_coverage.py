@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Completeness and coverage check for one board run folder.
+
+22 Dec 2026 this check lived only as inline code in a scratch run
+script, so no test could prove the coverage collapse simulation
+and no other runner shared it. It now lives in the repository:
+every acquired fixture needs a verdict row or a named exclusion,
+every slip leg must come from the verdicts, and a board whose
+slip legs cover six or fewer unique fixtures while more than
+twenty fixtures were acquired is withheld, never padded.
+"""
+import json
+import os
+import sys
+
+
+def _load(run_dir, name):
+    with open(os.path.join(run_dir, name), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def check_completeness(run_dir):
+    """Return the completeness record for one run folder."""
+    fixtures = _load(run_dir, "fixtures.json")
+    verdicts_doc = _load(run_dir, "verdicts.json")
+    verdicts = verdicts_doc.get("verdicts", []) \
+        if isinstance(verdicts_doc, dict) else verdicts_doc
+    slips_doc = _load(run_dir, "slips.json")
+    slips = slips_doc.get("slips", []) \
+        if isinstance(slips_doc, dict) else slips_doc
+    phantom = []
+    if os.path.exists(os.path.join(
+            run_dir, "phantom_exclusions.json")):
+        phantom = _load(run_dir, "phantom_exclusions.json").get(
+            "excluded_phantom_fixtures", [])
+    excluded_ids = {str(row.get("eventId")) for row in phantom
+                    if row.get("eventId")}
+    fixture_ids = [str(f.get("eventId")) for f in fixtures
+                   if f.get("eventId")
+                   and str(f.get("eventId")) not in excluded_ids]
+    verdict_by_id = {}
+    problems = []
+    for row in verdicts:
+        event_id = str(row.get("eventId")
+                       or row.get("event_id") or "")
+        if event_id:
+            verdict_by_id[event_id] = row
+        selection = row.get("selection") or row.get("pick") \
+            or row.get("market")
+        reason = row.get("reason") or row.get("no_bet_reason") \
+            or row.get("exclusion_reason") or row.get("rationale")
+        if not selection and not reason:
+            problems.append(
+                "one verdict row has neither a selection nor a "
+                "reason, so its exclusion is unexplained")
+    missing = [event_id for event_id in fixture_ids
+               if event_id not in verdict_by_id]
+    if missing:
+        problems.append(
+            "the count of fixtures with no verdict row and no "
+            "exclusion reason is %d, which is the count of "
+            "acquired fixtures the board would silently drop"
+            % len(missing))
+    leg_ids = []
+    thin_truth = []
+    for slip in slips:
+        legs = slip.get("legs") or slip.get("selections") or []
+        name = slip.get("name") or slip.get("category") \
+            or "one unnamed slip"
+        for leg in legs:
+            if isinstance(leg, dict) and (
+                    leg.get("eventId") or leg.get("event_id")):
+                leg_ids.append(str(leg.get("eventId")
+                                   or leg.get("event_id")))
+        if len(legs) == 0:
+            thin_truth.append(
+                "The slip named %s has zero legs, where zero "
+                "means no leg qualified, so it ships empty and "
+                "honestly named and is never padded." % name)
+    unique_leg_fixtures = sorted(set(leg_ids))
+    outside = [event_id for event_id in unique_leg_fixtures
+               if event_id not in verdict_by_id]
+    if outside:
+        problems.append(
+            "the count of slip leg fixtures outside the Arbiter "
+            "verdicts is %d, which means the final Arbiter pick "
+            "did not feed the slip builder for those legs"
+            % len(outside))
+    if len(fixture_ids) > 20 and leg_ids \
+            and len(unique_leg_fixtures) <= 6:
+        problems.append(
+            "the count of unique fixtures across all slip legs "
+            "is %d, which is six or fewer while the acquired "
+            "fixture count is %d, so the board repeats the six "
+            "fixture fault and is withheld"
+            % (len(unique_leg_fixtures), len(fixture_ids)))
+    return {
+        "acquired_fixture_count": len(fixture_ids),
+        "verdict_row_count": len(verdicts),
+        "missing_fixture_count": len(missing),
+        "missing_event_ids": missing,
+        "slip_category_count": len(slips),
+        "slip_leg_count": len(leg_ids),
+        "unique_slip_fixture_count": len(unique_leg_fixtures),
+        "thin_truth": thin_truth,
+        "problems": problems,
+    }
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) != 1:
+        print("usage: completeness_coverage.py <run_dir>",
+              file=sys.stderr)
+        return 2
+    record = check_completeness(argv[0])
+    path = os.path.join(argv[0],
+                        "completeness_coverage_record.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=1)
+        fh.write("\n")
+    for line in record["thin_truth"]:
+        print(line)
+    print("The completeness and coverage record was written. "
+          "The acquired fixture count is %d, which counts "
+          "fixtures after named phantom exclusions. The verdict "
+          "row count is %d, which counts one row per judged "
+          "fixture. The unique slip fixture count is %d, which "
+          "counts distinct fixtures across all slip legs."
+          % (record["acquired_fixture_count"],
+             record["verdict_row_count"],
+             record["unique_slip_fixture_count"]))
+    if record["problems"]:
+        print("The completeness and coverage check failed "
+              "because " + "; ".join(record["problems"]) + ".",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
