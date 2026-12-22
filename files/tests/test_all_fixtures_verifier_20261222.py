@@ -21,6 +21,13 @@ class AllFixturesVerifier20261222Test(unittest.TestCase):
         self.assertEqual(now.hour, 11)
         self.assertEqual(now.minute, 44)
 
+    def test_section_card_allows_style_attribute(self):
+        html = ("<section class='card' style='--i:1' "
+                "id='sr:match:1'>body</section>")
+        blocks = verify.section_blocks(html)
+        self.assertEqual([eid for eid, _ in blocks],
+                         ["sr:match:1"])
+
     def test_corners_label_accepts_hyphen(self):
         self.assertTrue(verify.corners_label_present(
             "<tr><td>Corners - Home (last 5)</td><td>x</td></tr>"))

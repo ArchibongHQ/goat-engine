@@ -66,7 +66,12 @@ def manifest_builder_path(run_dir, manifest, verifier_dir=None):
 
 def section_blocks(html_text):
     """Split the HTML into per-fixture blocks keyed by eventId, in file order."""
-    pat = re.compile(r"<section class='card' id='([^']+)'>")
+    # The builder stamps a style attribute before the id for the
+    # entrance stagger, so allow attributes between class and id.
+    # The old exact pattern matched no card at all after that
+    # design change, and this fix sat unmerged in the live
+    # checkout while the repository verifier stayed broken.
+    pat = re.compile(r"<section class='card'[^>]* id='([^']+)'>")
     starts = [(m.group(1), m.start()) for m in pat.finditer(html_text)]
     blocks = []
     for i, (eid, start) in enumerate(starts):
