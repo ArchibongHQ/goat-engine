@@ -64,6 +64,12 @@ export { auditHash, verifyAuditChain } from './audit-store.mjs';
 
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 
+// Paid carries three spellings in the records this server reads, the
+// same three the reconciliation queue counts as paid. Reconciliation
+// and credit recording read this one list, so the two routes can
+// never disagree about whether a payment has settled.
+const SETTLED_PAYMENT_STATUSES = ['paid', 'success', 'successful'];
+
 // First-run setup panel. Served only while no password hash exists
 // anywhere. Self-contained: inline style and script, no external
 // assets, so the strict CSP below holds. The password goes to the
@@ -2739,10 +2745,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           // already reconciled is already decided, and reconciling
           // it again would overwrite the first reconciliation time
           // and write a second audit entry over a settled record.
-          // Paid carries three spellings in the records this
-          // server reads, the same three the reconciliation queue
-          // counts as paid. All three settle the same way.
-          if (!['paid', 'success', 'successful'].includes(pay.status)) {
+          // All three settled spellings settle the same way.
+          if (!SETTLED_PAYMENT_STATUSES.includes(pay.status)) {
             audit(session, 'payment.reconcile_denied', pay.id, reason, { status: pay.status, why: 'payment_not_reconcilable' });
             return fail(res, 409, 'payment_not_reconcilable', {
               status: pay.status,
@@ -2762,7 +2766,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (seg[1] === 'payments' && seg[2] && seg[3] === 'refund') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
           const pay = find('payments', seg[2]); if (!pay) return fail(res, 404, 'payment_not_found');
-          if (pay.status !== 'paid') return fail(res, 409, 'payment_not_creditable', { status: pay.status });
+          // Credit follows the same settled spellings as
+          // reconciliation. A payment that has not settled, or
+          // whose credit is already recorded, cannot be credited.
+          if (!SETTLED_PAYMENT_STATUSES.includes(pay.status)) return fail(res, 409, 'payment_not_creditable', { status: pay.status });
           // No refunds, credit only, except where law requires a
           // refund. This records service credit; no money moves here.
           const snapshot = snapshotLocalAccounts();
