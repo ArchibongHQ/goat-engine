@@ -2469,6 +2469,34 @@ def reaudit_stale_verdicts(verdicts, enrichment):
     return repaired.get("verdicts") or verdicts, stats
 
 
+def persist_repaired_verdicts(verdicts_data, verdicts, stats,
+                              base=None):
+    """Write re-audit repairs back to verdicts.json, atomically.
+
+    22 Dec 2026: the repair ran in memory only, so slips read the
+    fresh audit while the self check and validator still read the
+    audit stub on disk. The gate then fallthrough-changed forty
+    six picks and validation failed on incoherent fields. One
+    label truth means the repaired board is the board on disk.
+    An unchanged board is never rewritten, so fingerprints and
+    gated renders stay byte stable.
+    """
+    changed = any((stats or {}).get(key) for key in (
+        "reaudited", "downgraded", "stale", "no_audit",
+        "reaudit_failed"))
+    if not changed:
+        return False
+    doc = dict(verdicts_data or {})
+    doc["verdicts"] = verdicts
+    path = os.path.join(base or BASE, "verdicts.json")
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+    os.replace(tmp, path)
+    return True
+
+
 def verifier_headline(result, swap_records=None,
                       correction_records=None, label_records=None):
     """One headline with proposed, shipped, reverted and labels.
@@ -4635,6 +4663,8 @@ def main(argv=None):
         verdicts, _reaudit_stats = reaudit_stale_verdicts(
             verdicts, enrichment)
         verdicts_data["verdicts"] = verdicts
+        persist_repaired_verdicts(
+            verdicts_data, verdicts, _reaudit_stats)
         if _reaudit_stats.get("reaudited") \
                 or _reaudit_stats.get("reaudit_failed") \
                 or _reaudit_stats.get("stale"):
