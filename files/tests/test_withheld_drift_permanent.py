@@ -58,7 +58,11 @@ class ManifestEntrypoints(unittest.TestCase):
         names = set(manifest["modules"]) | set(manifest["import_closure"])
         for name in ("preflight.py", "sync_run_folder.py",
                      "sync_live_from_repo.py", "merge_early.py",
-                     "emit_withheld.py", "gate_modules_manifest.json"):
+                     "emit_withheld.py", "gate_modules_manifest.json",
+                     "calibration_freeze.py",
+                     "generate_checklist_template.py",
+                     "hypothesis_registry.py",
+                     "early_integrity_shadow.py"):
             self.assertIn(name, names)
 
 
