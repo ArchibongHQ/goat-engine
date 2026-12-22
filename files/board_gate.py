@@ -538,7 +538,8 @@ def classify_bucket(v, rule=None):
     data = data_score(v)
     level = v.get("level") or "Senior"
     thin = bool(v.get("thin_data")) or (data is not None and data < 40)
-    if code.startswith("d42") or (level != "Senior" and thin):
+    if code.startswith("d42") or code == "nonsenior_thin" or (
+            level != "Senior" and thin):
         return "nonsenior_thin"
     hint = ((v.get("no_bet_reason") or "") + " "
             + (v.get("decision_reason") or "") + " "
@@ -996,7 +997,11 @@ def _no_market_or_data(v, cand_record=None):
     _code = str(v.get("no_bet_reason_code") or "")
     _data = data_score(v)
     _thin = bool(v.get("thin_data")) or (_data is not None and _data < 40)
-    if _code.startswith("d42") or (
+    # The merge records the D-42 exclusion as nonsenior_thin, not
+    # only as a d42-prefixed code. Recognising only the prefix let
+    # the odds re-gate resurrect two thin fixtures on 22 Dec 2026
+    # and validation then failed the D-42 hard gate.
+    if _code.startswith("d42") or _code == "nonsenior_thin" or (
             (v.get("level") or "Senior") != "Senior" and _thin):
         return "nonsenior_thin"
     if _kickoff_passed(v):

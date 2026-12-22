@@ -60,7 +60,9 @@ set would hide the break instead of fixing it.
 
 import argparse
 import hashlib
+import importlib.util
 import os
+import re
 import shutil
 import sys
 
@@ -244,6 +246,31 @@ def stage_chain(run_dir, files_dir=None):
     return result
 
 
+def freeze_calibration_for_run(run_dir, files_dir=None):
+    """Freeze the calibration map for this run date (D-19).
+
+    Staging runs before the sweep reads any price, so the freeze
+    belongs here. 22 Dec 2026 the chain never froze the map and
+    board validation failed on the missing file after every other
+    stage had run. An existing freeze is kept, never overwritten.
+    Returns (path, created), or None when the run date cannot be
+    read from the folder name or GOAT_RUN_DATE.
+    """
+    if files_dir is None:
+        files_dir = os.path.dirname(os.path.abspath(__file__))
+    date = os.environ.get("GOAT_RUN_DATE") or os.path.basename(
+        os.path.abspath(run_dir))
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
+        return None
+    source = os.path.join(files_dir, "calibration_freeze.py")
+    spec = importlib.util.spec_from_file_location(
+        "calibration_freeze_staged", source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _snapshot, created = module.freeze_calibration(run_dir, date)
+    return module.frozen_path(run_dir, date), created
+
+
 def check_chain(run_dir, files_dir=None):
     """Return (ok, problems): ok is True only when every support file
     is in run_dir and byte-identical to the live copy."""
@@ -313,6 +340,15 @@ def main(argv=None):
         print("replaced stale copy: %s" % name)
     for name in result["already"]:
         print("already staged: %s" % name)
+    frozen = freeze_calibration_for_run(args.run_dir, args.files_dir)
+    if frozen is None:
+        print("stage_run_chain FAILED: the run date cannot be read, "
+              "so the calibration cannot be frozen before the "
+              "price scrape", file=sys.stderr)
+        return 2
+    print("calibration %s: %s" % (
+        "frozen" if frozen[1] else "already frozen, kept",
+        os.path.basename(frozen[0])))
     return 0
 
 
