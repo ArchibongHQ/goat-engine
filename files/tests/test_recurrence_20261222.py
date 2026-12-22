@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import arbiter_producer  # noqa: E402
 import board_gate  # noqa: E402
 import build_fixtures_file  # noqa: E402
 import build_report  # noqa: E402
@@ -23,6 +24,7 @@ import leg_parity  # noqa: E402
 import refresh_selection_odds  # noqa: E402
 import release_gates  # noqa: E402
 import repair_evidence  # noqa: E402
+import run_checklist  # noqa: E402
 import stage_run_chain  # noqa: E402
 import validate_board  # noqa: E402
 
@@ -307,6 +309,82 @@ class Recurrence20261222Test(unittest.TestCase):
                                 for problem in record["problems"]))
             self.assertEqual(
                 completeness_coverage.main([tmp]), 1)
+
+    def test_checklist_counts_current_fixture_cards(self):
+        # 22 Dec shape: the report renders fixture cards as
+        # class fixture reveal, the design checker counted sixty
+        # five, and the checklist counted zero with a stale
+        # section card selector, withholding a sound board.
+        html = ("<article class='fixture reveal'></article>" * 65
+                + "<section class='card'></section>")
+        self.assertEqual(
+            run_checklist.report_fixture_card_count(html), 65)
+
+    def test_bindable_placeholder_is_not_phantom_excluded(self):
+        # 22 Dec shape: two placeholder identifier fixtures with
+        # priced bindable markets were phantom excluded by the
+        # completeness check while the checklist correctly
+        # failed them as real fixtures dropped with no verdict.
+        # Both seams must judge the same evidence.
+        with tempfile.TemporaryDirectory() as tmp:
+            placeholder = {
+                "eventId": "sr:match:111111114467035",
+                "home": "Abahani Limited Dhaka",
+                "away": "Rahmatganj MFS",
+                "listing_markets": [{
+                    "name": "1X2",
+                    "outcomes": {"Home": 1.84, "Draw": 3.4,
+                                 "Away": 3.8}}]}
+            fixtures = [placeholder,
+                        {"eventId": "sr:match:2"}]
+            verdicts = [{"eventId": "sr:match:2",
+                         "market": "1X2"}]
+            slips = [{"name": "Bold 20", "legs": [
+                {"eventId": "sr:match:2"}]}]
+            docs = (("fixtures.json", fixtures),
+                    ("verdicts.json", {"verdicts": verdicts}),
+                    ("slips.json", {"slips": slips}),
+                    ("phantom_exclusions.json", {
+                        "excluded_phantom_fixtures": [{
+                            "eventId":
+                                "sr:match:111111114467035"}]}))
+            for name, doc in docs:
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+            record = completeness_coverage.check_completeness(tmp)
+            self.assertEqual(record["acquired_fixture_count"], 2)
+            self.assertEqual(record["missing_fixture_count"], 1)
+            self.assertTrue(record["problems"])
+
+    def test_missing_kicked_off_fixture_restored_no_bet(self):
+        # A listed fixture dropped before analysis whose
+        # kickoff has passed is restored as a truthful No bet
+        # with the kicked off reason, never as an invented
+        # pick, and a future missing fixture is never restored
+        # because its analysis cannot be invented.
+        from datetime import datetime, timedelta, timezone
+        wat = timezone(timedelta(hours=1))
+        now = datetime(2026, 12, 22, 15, 41, tzinfo=wat)
+        listed = [
+            {"eventId": "sr:match:111111114467035",
+             "home": "Abahani Limited Dhaka",
+             "away": "Rahmatganj MFS",
+             "league": "Federation Cup",
+             "ko": "2026-12-22 09:30:00+01:00",
+             "listing_markets": [{
+                 "name": "1X2",
+                 "outcomes": {"Home": 1.84}}]},
+            {"eventId": "sr:match:99", "home": "Future Home",
+             "away": "Future Away", "league": "League",
+             "ko": "2026-12-22 20:00:00+01:00"}]
+        restored = arbiter_producer.restore_missing_kicked_off(
+            [], listed, now)
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0]["verdict"], "NO_BET")
+        self.assertEqual(
+            restored[0]["no_bet_reason_code"], "kicked_off")
+        self.assertTrue(restored[0]["placeholder_markets_bind"])
 
 
 if __name__ == "__main__":
