@@ -200,6 +200,14 @@ report files), GOAT_REPORT_DATE (report date, defaults to the
 run folder name).
 
 Admin, loopback only, never in the public compose file:
+HERDR_BIN, HERDR_SESSION and HERDR_WORKSPACE_CWD are optional and
+local to the admin machine only. HERDR_BIN names the Herdr command
+line program and defaults to herdr on the path. HERDR_SESSION names
+the Herdr session and defaults to the default session. The setting
+HERDR_WORKSPACE_CWD names the folder a dispatched repair workspace
+opens in and defaults to no folder override. None of the three is a
+secret, none installs anything, and with Herdr absent the agents
+section reads not installed or not running and invents no agent.
 ADMIN_UI_LOCAL_PASSWORD_HASH (scrypt) is the normal credential, so
 the running process never holds the plaintext. ADMIN_UI_LOCAL_PASSWORD
 is accepted for local tests only, and boot refuses both at once.

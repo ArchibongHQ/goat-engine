@@ -354,3 +354,13 @@ rollback writes a God Mode audit trail entry. A repair becomes merge
 ready only after targeted tests pass, it joins the serial queue in
 named order, it merges only on an exact head gate pass, and failed
 tests roll it back.
+
+## Agents and APIs section
+
+The dedicated Agents and APIs section is managed by Herdr. Herdr keeps real worker and reviewer agent terminals in its background server, reports whether each agent is working, blocked, done, idle, or unknown, and exposes a command line interface and a local socket application programming interface over the same control surface. The dashboard server calls the Herdr command line program with argument arrays and no shell, after role based access checks, and writes an audit entry for every view and action. The local Herdr socket is never exposed by the dashboard.
+
+The section shows tokens used today, one row per agent with plan and state, session and weekly allowance bars with reset times, Vercel Token Pass session and monthly allowance, automatic model routing by job class, the auto-repair dispatch board, and the worker and reviewer flow. Worker and reviewer kinds differ so review is independent. Prompts are short and child-like, instructions are slim, a simplicity follow-up is asked on everything, independent review is required on most things, and ambition is maximum on outcome with minimum complexity in method.
+
+Auto-repair dispatch goes through the standing repair router first. A repair touching Oracle code, Arbiter behaviour, bans, slip fences, Free Trial value, headline odds bands, money movement, credentials, or standing rules refuses before any Herdr pane opens and waits for Peter approval. A permitted repair opens a Herdr workspace, starts the worker agent in the root pane, splits a reviewer pane where review is required, starts the reviewer agent, and prompts both. Slack is the only push channel. Sound goes only to an individual user whose role based access assignment permits the agents section, never globally.
+
+Herdr must be installed and running on the machine for live sessions. Until then the section reads not installed or not running and invents no agent. Token Pass must be purchased by Peter decision and its scoped key captured through Secure Vault before allowance figures can be live. Until then the allowance view reads not purchased with planned budget shares shown. No credential value belongs in this repository, a prompt, a log, or chat.

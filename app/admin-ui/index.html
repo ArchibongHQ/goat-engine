@@ -57,7 +57,14 @@
   .ops-pulse { animation:ops-pulse 1.6s ease-in-out infinite; }
   @keyframes ops-in { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
   @keyframes ops-pulse { 0%,100% { outline:1px solid var(--line); } 50% { outline:2px solid var(--accent); } }
-  body.motion-paused .ops-tile, body.motion-paused .ops-pulse { animation:none !important; transition:none !important; }
+  .agent-row { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; animation:ops-in .5s ease both; }
+  .agent-head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; justify-content:space-between; }
+  .agent-head b { font-size:18px; text-transform:capitalize; }
+  .allowance { display:grid; grid-template-columns:90px 1fr 90px; gap:12px; align-items:center; margin-top:10px; color:var(--muted); }
+  .allowance-track { height:8px; background:var(--line); border-radius:999px; overflow:hidden; }
+  .allowance-fill { height:100%; background:var(--accent); border-radius:999px; transition:width .8s ease; }
+  .allowance-fill.tight { background:var(--warn); } .allowance-fill.exhausted { background:var(--bad); }
+  body.motion-paused .ops-tile, body.motion-paused .ops-pulse, body.motion-paused .agent-row { animation:none !important; transition:none !important; }
   @media (prefers-reduced-motion: reduce) { .ops-tile,.ops-pulse { animation:none !important; transition:none !important; } }
   @media (max-width:760px) { main { grid-template-columns:1fr; } nav { flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); } }
   /* Phone width: rows stack as cards with their column label above each
@@ -122,6 +129,7 @@
 const SCREENS = [
   ['overview', 'Overview', '/api/overview'],
   ['operations', 'Operations console', '/api/operations'],
+  ['agents', 'Agents and APIs', '/api/agents'],
   ['evaluations', 'Evaluations', '/api/evaluations'],
   ['notifications', 'Notifications', '/api/notifications'],
   ['access', 'Access control', '/api/access'],
@@ -149,6 +157,7 @@ const SUBS = {
   notifications: 'Slack is the only active push channel, wired through a Model Context Protocol tool. Sound goes only to individual users whose role based access assignment permits the alert section, never globally. Quiet hours hold non blocking alerts, and an unwired Slack channel dead letters by name rather than pretending delivery.',
   access: 'Role based access control for every section and action, with just in time elevation, automatic expiry, monthly recertification, separation of duties, and denied attempts recorded and alerted.',
   operations: 'Live internal and external monitoring. Subscriber identity is hidden by default, every view is audited, and missing records read as missing rather than green.',
+  agents: 'Herdr manages every worker and reviewer session here. Tokens today, plan, session and weekly allowance bars with reset times, Token Pass routing, auto-repair dispatch, and worker and reviewer pairing live in this one section. Slack is the only push channel, and sound is per user and per section.',
   users: 'Tier catalogue as decided, with real user records below when the public app store is joined. Real records are read only until write-through proof exists.',
   entitlements: 'What each account may access. Real entitlements come from the public app and billing stores and stay read only in admin.',
   payments: 'Real checkout records and reconciliation state from the joined stores. No money moves in this local UI, and real records stay read only.',
@@ -234,6 +243,44 @@ const RENDER = {
         ['Delivery channels', esc((d.external?.deliveryChannels || []).length + ' channels joined')],
         ['Payment webhooks', esc(d.external?.paymentWebhooks?.state || 'unknown')],
       ]);
+  },
+  agents(d) {
+    const bar = (label, value) => '<div class="allowance"><span>' + esc(label) + '</span>'
+      + '<span class="allowance-track"><span class="allowance-fill ' + esc(value?.state || 'unknown')
+      + '" style="display:block;width:' + esc(value?.percentUsed ?? 0) + '%"></span></span>'
+      + '<span>' + esc(value?.percentUsed ?? 'unknown') + '% used, resets ' + esc(value?.resetLabel || 'unknown') + '</span></div>';
+    const rows = (d.agents || []).map((agent, i) => '<article class="agent-row" style="animation-delay:' + (i * 60) + 'ms" tabindex="0">'
+      + '<div class="agent-head"><span><b>' + esc(agent.kind) + '</b> ' + esc(agent.name)
+      + (agent.plan ? ' · ' + esc(agent.plan) : '') + (agent.role ? ' · ' + esc(agent.role) : '') + '</span>'
+      + badge(agent.state, agent.state === 'blocked' ? 'bad' : agent.state === 'working' ? 'ok' : '') + '</div>'
+      + (agent.task ? '<p class="sub">' + esc(agent.task) + '</p>' : '')
+      + bar('Session', agent.session) + bar('Weekly', agent.weekly)
+      + '<p class="sub">Tokens today: ' + esc(agent.tokensToday ?? 'unknown')
+      + (agent.needsPeter ? '. This agent is blocked and needs Peter.' : '') + '</p></article>').join('');
+    const routes = Object.entries(d.modelRoutes || {}).map(([job, route]) => [
+      esc(job), esc(route.model), esc(route.checker || 'none'),
+      esc((route.fallback || []).join(', '))]);
+    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+      + badge('Herdr ' + (d.herdr?.state || 'unknown'), d.herdr?.state === 'running' ? 'ok' : '')
+      + ' ' + esc(d.herdr?.note || '') + '</p>'
+      + '<div class="cards"><div class="card"><b>' + esc(d.tokensToday ?? 'unknown')
+      + '</b><span>tokens today, source ' + esc(d.tokensSource || 'missing') + '</span></div>'
+      + '<div class="card"><b>' + esc(d.counts?.working ?? 0) + '</b><span>agents working</span></div>'
+      + '<div class="card"><b>' + esc(d.counts?.blocked ?? 0) + '</b><span>agents blocked</span></div>'
+      + '<div class="card"><b>' + esc(d.counts?.done ?? 0) + '</b><span>agents done</span></div></div>'
+      + '<h3>Agents</h3>' + (rows || '<div class="empty">No Herdr managed agents are running yet. Missing reads as missing, never as running.</div>')
+      + '<h3>Vercel Token Pass allowance</h3><article class="agent-row"><div class="agent-head"><span><b>Token Pass</b> '
+      + esc(d.tokenPass?.plan || '') + '</span>' + badge(d.tokenPass?.state || 'unknown',
+        d.tokenPass?.state === 'active' ? 'ok' : '') + '</div>'
+      + bar('Session', d.tokenPass?.sessionWindow) + bar('Monthly', d.tokenPass?.monthly)
+      + '<p class="sub">' + esc(d.tokenPass?.note || '') + ' ' + esc(d.tokenPass?.credentialRule || '') + '</p></article>'
+      + '<h3>Automatic model routing</h3>' + table(['Job', 'Default model', 'Checker', 'Fallback'], routes)
+      + '<h3>Auto-repair dispatch board</h3>' + table(['Trigger', 'Severity', 'Worker', 'Reviewer', 'State', 'Target'],
+        (d.dispatchBoard || []).map((item) => [esc(item.trigger), esc(item.severity),
+          esc(item.worker), esc(item.reviewer), esc(item.state), esc(item.target)]))
+      + '<h3>Worker and review flow</h3><p class="sub">Slim instructions, child-like prompts, simplicity follow-up on everything, independent review on most things, and maximum ambition on outcome with minimum complexity in method.</p>'
+      + table(['Template', 'Prompt'], Object.entries(d.flow?.templates || {})
+        .map(([name, text]) => [esc(name), esc(text)]));
   },
   evaluations(d) {
     const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + '</span></div>').join('');

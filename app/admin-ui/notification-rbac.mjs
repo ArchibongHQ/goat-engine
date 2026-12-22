@@ -301,7 +301,7 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
 // section plus action. Roles are composed by job task, so a
 // support role never inherits payment powers by rank alone.
 export const SECTIONS = Object.freeze(['overview', 'operations',
-  'evaluations', 'notifications', 'access', 'users', 'entitlements',
+  'agents', 'evaluations', 'notifications', 'access', 'users', 'entitlements',
   'payments', 'board', 'challenge', 'codehub', 'support', 'costs',
   'kill', 'audit', 'vendors', 'flags', 'abuse', 'harm',
   'announcements', 'milestones', 'stepup']);
@@ -316,7 +316,7 @@ export const ROLE_PERMISSIONS = Object.freeze({
   support: Object.freeze([...perms(['overview', 'support', 'users',
     'notifications'], ['view']), 'support:operate']),
   operator: Object.freeze([...perms(SECTIONS, ['view']),
-    ...perms(['operations', 'evaluations', 'notifications', 'board',
+    ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
       'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
     ['operate'])]),
   // Admin is assignable, never automatic. By default an admin
@@ -324,7 +324,7 @@ export const ROLE_PERMISSIONS = Object.freeze({
   // owner assigns every further section and action through a
   // grant with automatic expiry and recertification.
   admin: Object.freeze([...perms(SECTIONS, ['view']),
-    ...perms(['operations', 'evaluations', 'notifications', 'board',
+    ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
       'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
     ['operate']), 'access:view']),
   owner: Object.freeze([...PERMISSION_CATALOGUE]),
