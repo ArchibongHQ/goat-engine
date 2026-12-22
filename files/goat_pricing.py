@@ -784,6 +784,11 @@ def repair_verdict_pricing(verdict, dc_odds=None):
         reasons.append("no_c_hat")
     if _uniform_implied_in_verdict(v):
         reasons.append("uniform_implied_placeholder")
+    if v.get("push_split_known") is False:
+        # 22 Dec 2026: an unknown push split was priced as a zero
+        # push chance, inventing an expected value. Suppress the
+        # claim until the split is known.
+        reasons.append("push_split_unknown")
     fam = str(v.get("market_family") or "").strip().lower()
     is_dc = fam == "double_chance" or (
         not fam and "double chance" in str(v.get("market") or "").lower())

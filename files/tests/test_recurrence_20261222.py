@@ -128,6 +128,24 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertAlmostEqual(
             verdict["value_edge"], -1.8, places=4)
 
+    def test_unknown_push_split_suppresses_edge_claim(self):
+        # 22 Dec shape: a Draw No Bet pick whose push split is
+        # unknown was priced as if the push chance were zero,
+        # inventing an expected value the data cannot support.
+        verdict = {
+            "eventId": "sr:match:73601884", "verdict": "SELECTION",
+            "market": "Draw No Bet", "outcome": "Home",
+            "market_family": "draw_no_bet", "odds": 1.65,
+            "c_hat": 54.1, "p_win_pct": 54.1, "raw_prob": 54.1,
+            "implied_prob": 56.0, "p_push_pct": 0.0,
+            "push_split_known": False,
+            "claimed_raw_edge_pts": -1.9, "value_edge": -1.9,
+            "ev_value": -10.735, "slip_eligible": True}
+        refresh_selection_odds._repair_dc_selections([verdict])
+        self.assertTrue(verdict["edge_suppressed"])
+        self.assertIsNone(verdict["ev_value"])
+        self.assertFalse(verdict["slip_eligible"])
+
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only
         # when the validator reads the finished board.
