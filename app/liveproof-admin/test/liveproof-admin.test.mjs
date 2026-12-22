@@ -121,8 +121,8 @@ const CALLS = {
   'milestone.update': ['/api/milestones/ms1', { status: 'in-progress', notes: 'Started in live proof.' }],
   'costs.feed': ['/api/costs/feed', { lines: [{ vendor: 'Clerk', spent: 10, cap: 100, currency: 'USD' }] }],
   'operations.restriction': ['/api/operations/restrictions/export', { enabled: false }],
-  'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x' }],
-  'operations.export': ['/api/operations/export', {}],
+  'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x', purpose: 'support_case', caseReference: 'case-x' }],
+  'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver' }],
 };
 
 test('admin binds loopback only and health says never public', async () => {

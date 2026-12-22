@@ -77,6 +77,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       coolingOffHours: 24, endsAt: '2027-01-01T00:00:00.000Z',
       legalAccept: true, version: 'beta-consent-v1',
       tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
+      purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x',
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {
