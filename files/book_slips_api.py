@@ -2297,20 +2297,52 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
     return selection, None, audit
 
 
-def create_code(selections):
+def create_code(selections, attempts=3):
+    """Mint one share code, retrying transient mint failures.
+
+    Peter decision 21 December 2026: a leg must never be lost
+    because one mint request timed out. A share code is a load
+    only ticket reference, never a stake and never a login, so
+    retrying the identical selections while no code is known
+    cannot place money or deliver a duplicate code. Only the
+    first code actually returned is journaled, reload verified,
+    and delivered. An earlier attempt that reached the server
+    without its response arriving may leave an orphan code that
+    is never shared, which is harmless beside losing the slip.
+    A parsed rejection response, including the rate limit
+    response, is also retried, because the server answered and
+    named no code. After every attempt fails the caller records
+    a loud mint failure, never a silent empty slip.
+    """
     body = {"selections": [
         {k: v for k, v in s.items() if not k.startswith("_")}
         for s in selections]}
-    status, resp = post_json(SHARE, body)
-    if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
-        return None, resp
-    data = resp["data"]
-    return {
-        "code": data["shareCode"],
-        "loadUrl": data.get("shareURL") or
-        f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
-        "ticket_legs": len((data.get("ticket") or {}).get("selections") or []),
-    }, resp
+    last_error = None
+    last_resp = None
+    for attempt in range(1, attempts + 1):
+        try:
+            status, resp = post_json(SHARE, body, timeout=30)
+        except Exception as e:
+            last_error = e
+            if attempt < attempts:
+                time.sleep(5 * attempt)
+                continue
+            raise
+        last_resp = resp
+        if resp.get("bizCode") == 10000 and \
+                (resp.get("data") or {}).get("shareCode"):
+            data = resp["data"]
+            return {
+                "code": data["shareCode"],
+                "loadUrl": data.get("shareURL") or
+                f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
+                "ticket_legs": len(
+                    (data.get("ticket") or {}).get("selections") or []),
+                "mint_attempts": attempt,
+            }, resp
+        if attempt < attempts:
+            time.sleep(5 * attempt)
+    return None, last_resp
 
 
 def _share_read(code):
@@ -2472,8 +2504,8 @@ def ambiguous_journal_record(name, error, requested, category=None):
             "booked": 0, "totalOdds": None, "requested": requested,
             "category": category,
             "error": str(error),
-            "note": "ambiguous booking response; NOT retried; "
-                    "retry needs Peter's decision",
+            "note": "mint failed after 3 attempts; board "
+                    "must be withheld, never shipped empty",
             "booked_at_utc": datetime.now(timezone.utc).isoformat()}
 
 
@@ -4127,8 +4159,8 @@ def main():
                              "outcome": s["_outcome"],
                              "market_id": s["_market_id"],
                              "specifier": s.get("specifier"),
-                             "reason": "bind_error: E3 POST ambiguous — "
-                                       "NOT retried",
+                             "reason": "mint_failed: E3 POST ambiguous "
+                                       "after 3 attempts",
                              "stage": "mint", "slip": name,
                              "analysed_kickoff_wat":
                                  s.get("_analysed_kickoff_wat"),
@@ -4168,8 +4200,8 @@ def main():
                              "outcome": s["_outcome"],
                              "market_id": s["_market_id"],
                              "specifier": s.get("specifier"),
-                             "reason": "bind_error: E3 POST ambiguous — "
-                                       "NOT retried",
+                             "reason": "mint_failed: E3 POST ambiguous "
+                                       "after 3 attempts",
                              "stage": "mint", "slip": name,
                              "analysed_kickoff_wat":
                                  s.get("_analysed_kickoff_wat"),

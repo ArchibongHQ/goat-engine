@@ -357,7 +357,7 @@ class BookSlipsApiE3FailureCase(BookSlipsApiCase):
                 implied_prob=62.0)]}]
 
     def _assert_faithful_drop(self, entry):
-        self.assertEqual(self.post_calls["n"], 1)
+        self.assertEqual(self.post_calls["n"], 3)
         self.assertIsNone(entry["code"])
         self.assertEqual(entry["requested"], 2)
         self.assertEqual(entry["booked"], 0)
@@ -368,7 +368,7 @@ class BookSlipsApiE3FailureCase(BookSlipsApiCase):
             {"sr:match:1", "sr:match:2"})
         for u in entry["unmatched"]:
             self.assertEqual(
-                u["reason"], "bind_error: E3 POST ambiguous — NOT retried")
+                u["reason"], "mint_failed: E3 POST ambiguous after 3 attempts")
         self.assertEqual(entry["unmatched"][0]["market"], "Over/Under")
         self.assertEqual(entry["unmatched"][0]["market_id"], "18")
         self.assertEqual(entry["unmatched"][1]["market"], "1X2")
@@ -405,6 +405,45 @@ class BookSlipsApiE3FailureCase(BookSlipsApiCase):
         entry = booking["slips"]["Test slip"]
         self._assert_faithful_drop(entry)
         self.assertIn("19411", entry["error"])
+
+    def test_ambiguous_then_success_books_code(self):
+        self._stub_network()
+        calls = {"n": 0}
+        def post_json(url, payload, timeout=60):
+            calls["n"] += 1
+            self.post_calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError(
+                    "E3 POST ambiguous: curl rc=28 timeout")
+            return (200, {"bizCode": 10000, "data": {
+                "shareCode": "RETRY1",
+                "ticket": {"selections": [1, 2]}}})
+        BSA.post_json = post_json
+        self._write_slips(self._two_leg_slip())
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(entry["code"], "RETRY1")
+        self.assertEqual(entry["booked"], 2)
+
+    def test_rate_limit_then_success_books_code(self):
+        self._stub_network()
+        calls = {"n": 0}
+        def post_json(url, payload, timeout=60):
+            calls["n"] += 1
+            self.post_calls["n"] += 1
+            if calls["n"] == 1:
+                return (200, {"bizCode": 19411, "data": {}})
+            return (200, {"bizCode": 10000, "data": {
+                "shareCode": "RETRY2",
+                "ticket": {"selections": [1, 2]}}})
+        BSA.post_json = post_json
+        self._write_slips(self._two_leg_slip())
+        booking = self._book()
+        entry = booking["slips"]["Test slip"]
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(entry["code"], "RETRY2")
+        self.assertEqual(entry["booked"], 2)
 
 
 class TestMergeBookingSlips(unittest.TestCase):
@@ -613,8 +652,8 @@ class BookSlipsApiE3Case(BookSlipsApiCase):
                          {"sr:match:1", "sr:match:2"})
         for d in dropped:
             self.assertTrue(
-                d["reason"].startswith("bind_error:"),
-                f"drop reason must be bind_error:, got {d['reason']!r}")
+                d["reason"].startswith("mint_failed:"),
+                f"drop reason must be mint_failed:, got {d['reason']!r}")
         # The dropped legs name what was bound, so the shortfall is
         # accountable in slip-merge.
         self.assertEqual(dropped[0]["match"], "Home FC v Away FC")

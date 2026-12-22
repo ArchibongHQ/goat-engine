@@ -1043,19 +1043,52 @@ def kickoff_recheck(sel, now=None):
     return (ko - now).total_seconds() >= KICKOFF_BUFFER_MIN * 60
 
 
-def create_code(selections):
-    body = {"selections": [{k: v for k, v in s.items() if not k.startswith("_")}
-                           for s in selections]}
-    status, resp = post_json(E3, body)
-    if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
-        return None, resp
-    data = resp["data"]
-    return {
-        "code": data["shareCode"],
-        "loadUrl": data.get("shareURL") or
-        f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
-        "ticket_legs": len((data.get("ticket") or {}).get("selections") or []),
-    }, resp
+def create_code(selections, attempts=3):
+    """Mint one share code, retrying transient mint failures.
+
+    Peter decision 21 December 2026: a leg must never be lost
+    because one mint request timed out. A share code is a load
+    only ticket reference, never a stake and never a login, so
+    retrying the identical selections while no code is known
+    cannot place money or deliver a duplicate code. Only the
+    first code actually returned is journaled, reload verified,
+    and delivered. An earlier attempt that reached the server
+    without its response arriving may leave an orphan code that
+    is never shared, which is harmless beside losing the slip.
+    A parsed rejection response, including the rate limit
+    response, is also retried, because the server answered and
+    named no code. After every attempt fails the caller records
+    a loud mint failure, never a silent empty slip.
+    """
+    body = {"selections": [
+        {k: v for k, v in s.items() if not k.startswith("_")}
+        for s in selections]}
+    last_error = None
+    last_resp = None
+    for attempt in range(1, attempts + 1):
+        try:
+            status, resp = post_json(E3, body, timeout=30)
+        except Exception as e:
+            last_error = e
+            if attempt < attempts:
+                time.sleep(5 * attempt)
+                continue
+            raise
+        last_resp = resp
+        if resp.get("bizCode") == 10000 and \
+                (resp.get("data") or {}).get("shareCode"):
+            data = resp["data"]
+            return {
+                "code": data["shareCode"],
+                "loadUrl": data.get("shareURL") or
+                f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
+                "ticket_legs": len(
+                    (data.get("ticket") or {}).get("selections") or []),
+                "mint_attempts": attempt,
+            }, resp
+        if attempt < attempts:
+            time.sleep(5 * attempt)
+    return None, last_resp
 
 
 def load_journal(journal_path=None):

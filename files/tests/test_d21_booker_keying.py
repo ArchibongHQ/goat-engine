@@ -342,7 +342,7 @@ class BookKeyingCase(unittest.TestCase):
         self.assertEqual(entry["booked_legs"], [])
         self.assertEqual(len(entry["unmatched"]), 5)
         for d in entry["unmatched"]:
-            self.assertTrue(d["reason"].startswith("bind_error:"))
+            self.assertTrue(d["reason"].startswith("mint_failed:"))
         self.assertEqual(entry["display_name"], "32.00 odds")
         self.assertEqual(entry["category"], "hundred_odds")
         self.assertEqual(codes["codes"], {"32.00 odds": ""})
