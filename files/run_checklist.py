@@ -1032,6 +1032,31 @@ def drop_counts(unmatched):
     return len(tuples), len(unmatched or []), len(fixtures)
 
 
+def booking_accounting_problem(name, entry, original_n, cand_n):
+    """None when every attempted leg is booked or unmatched.
+
+    Attempted legs are the original slip legs presented to
+    the booker plus backfill legs added from the pool plus
+    backfill candidates dropped. The requested count is the
+    target leg count, not an attempted count. Adding
+    requested and backfill together double counts places
+    the pool filled for a slip whose record carried fewer
+    legs than the target, which failed the final checklist
+    on 22 Dec 2026 for a pool filled Double Pick.
+    """
+    booked = entry.get("booked") or 0
+    added_n = len(entry.get("backfill_added") or [])
+    unmatched_n = len(entry.get("unmatched") or [])
+    attempted = original_n + added_n + cand_n
+    if attempted - booked == unmatched_n:
+        return None
+    return (f"{name}: unaccounted shortfall: original "
+            f"{original_n} + backfilled {added_n} + backfill "
+            f"candidates dropped {cand_n} - booked {booked} "
+            f"= {attempted - booked} but {unmatched_n} "
+            f"unmatched legs recorded")
+
+
 def backfill_candidates_dropped(entry, counted_ids=()):
     """(recorded, derived) backfill-candidate drop counts (F-362).
 
@@ -3283,8 +3308,16 @@ def main():
                 backfill_candidates_dropped(b, _counted_ids)
             _cand_n = (_cand_recorded if _cand_recorded is not None
                        else _cand_derived)
+            if (b.get("category") or "") == "singles_basket":
+                _original_n = _f_req
+            else:
+                _original_n = max(
+                    len(slip_legs_for(slip_legs, name)),
+                    len(slip_legs_for(
+                        slip_legs, b.get("category") or "")))
             faithful_drop = (_f_bkd == 0
-                             and _f_req + len(b.get("backfill_added") or [])
+                             and _original_n
+                             + len(b.get("backfill_added") or [])
                              + _cand_n - _f_bkd == len(_f_unm)
                              and all(drop_reason_allowed((u or {}).get("reason"))
                                      for u in _f_unm)
@@ -3392,13 +3425,10 @@ def main():
                     f"{name}: backfill_candidates_dropped "
                     f"{_cand_recorded} != {_cand_derived} candidate "
                     f"drop(s) recorded in unmatched")
-            if requested + _added_n + _cand_n - booked != unmatched_n:
-                problems.append(f"{name}: unaccounted shortfall: requested {requested} "
-                                f"+ backfilled {_added_n} "
-                                f"+ backfill candidates dropped {_cand_n} "
-                                f"- booked {booked} "
-                                f"= {requested + _added_n + _cand_n - booked} but "
-                                f"{unmatched_n} unmatched legs recorded")
+            _acct = booking_accounting_problem(
+                name, b, _original_n, _cand_n)
+            if _acct:
+                problems.append(_acct)
             _cat = b.get("category") or slip_canonical(name)
             if _cat == "singles_basket":
                 _tail = str(name).rsplit(" ", 1)[-1]
