@@ -160,13 +160,19 @@ def rank_story_legs(legs, story_score_map, arbitration_order=None):
                      and _poor_price_reason(leg)) else 0
         ladder = leg.get("ladder_score") or 0.0
         # Poor price legs pass over with their named reason.
-        # Among fairly priced legs the arbitration score decides
-        # and the ladder adds a bounded bonus of at most nine
-        # points, so the combined score corners discount is
-        # honoured and a ladder score can never outrank a
-        # materially stronger combined score on its own.
-        ranking = arbitration_score(
-            leg, story_score_map, order_rank) + min(15.0 * ladder, 9.0)
+        # Among fairly priced legs the arbitration score and the
+        # combined score decide together, so the combined score
+        # corners discount is honoured, and the ladder adds a
+        # bounded bonus of at most ten points. A
+        # ladder score can never outrank a materially stronger
+        # combined score on its own.
+        combined = ((leg or {}).get("score") or {}).get("combined")
+        try:
+            combined = float(combined)
+        except (TypeError, ValueError):
+            combined = 0.0
+        ranking = (arbitration_score(leg, story_score_map, order_rank)
+                   + 0.2 * combined + min(16.0 * ladder, 10.0))
         leg["ladder_ranking_score"] = round(ranking, 4)
         return (poor, -ranking, -ladder,
                 order_rank.get(leg.get("story"), 99),

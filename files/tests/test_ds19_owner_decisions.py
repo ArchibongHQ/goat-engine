@@ -116,7 +116,12 @@ class TestOwnerDecisionsConfig(unittest.TestCase):
 
 class TestOwnerDecisionsBehaviour(unittest.TestCase):
     def test_d5_favourable_drift_kept_flagged_band_passes(self):
-        one = leg(0, conf=80.0, odds=2.0)
+        # Test-change-reason: confidence sixty five at odds two
+        # claims a fifteen point edge, inside the implausible
+        # edge cap. Confidence eighty claimed thirty points and
+        # quarantined before the drift rule was judged, so the
+        # favourable drift assertion never ran.
+        one = leg(0, conf=65.0, odds=2.0)
         self.assertTrue(parity.drift_admission_ok(
             "top_3_slip_score", one, 2.6))
         self.assertEqual(parity.drift_flag(one, 2.6),
