@@ -80,6 +80,81 @@ def _kickoff(row):
     return parsed
 
 
+def restore_missing_kicked_off(rows, listed, now):
+    """Truthful No bet rows for listed fixtures with no verdict.
+
+    A listed fixture dropped before analysis whose kickoff
+    has already passed can only be a No bet with the kicked
+    off reason. Restoring that row keeps the count
+    reconciliation honest without inventing a pick, a price,
+    or analysis that never ran. A future listed fixture with
+    no verdict is never restored here, because its analysis
+    cannot be invented and the completeness check must
+    withhold the board naming it. On 22 Dec 2026 two
+    placeholder identifier fixtures with bindable markets
+    were dropped before analysis and kicked off at half past
+    nine in the morning, so the final checklist failed the
+    count reconciliation with no verdict surface at all.
+    """
+    have = {str(row.get("eventId")) for row in rows or []
+            if isinstance(row, dict) and row.get("eventId")}
+    restored = []
+    try:
+        import board_presentation as _bp
+    except Exception:
+        _bp = None
+    for fixture in listed or []:
+        if not isinstance(fixture, dict):
+            continue
+        event_id = str(fixture.get("eventId") or "")
+        if not event_id or event_id in have:
+            continue
+        kickoff = _kickoff({
+            "kickoff_wat": fixture.get("kickoff_wat")
+            or fixture.get("ko") or fixture.get("kickoff")})
+        if kickoff is None or kickoff > now:
+            continue
+        reason = (
+            "No bet (kicked_off): this listed fixture was "
+            "dropped before analysis and kicked off at %s, "
+            "so no pick can be booked and no analysis is "
+            "invented for it." % kickoff.isoformat())
+        row = {
+            "eventId": event_id,
+            "home": fixture.get("home"),
+            "away": fixture.get("away"),
+            "league": fixture.get("league"),
+            "level": fixture.get("level") or "Senior",
+            "kickoff_wat": kickoff.isoformat(),
+            "verdict": "NO_BET",
+            "no_bet_reason_code": "kicked_off",
+            "no_bet_reason": reason,
+            "no_bet_bucket": "kicked_off",
+            "rationale": reason,
+            "market": None, "outcome": None, "odds": None,
+            "confidence": None, "specifier": "",
+            "thin_data": True, "data_tier": "thin",
+            "slip_eligible": False,
+            "slip_ineligible_reason": "kicked_off",
+            "evaluated_families": {},
+            "data_citations": [],
+            "preview_note": "Not publicly available",
+            "score_breakdown": {"data": 0.0},
+            "restored_missing_kicked_off": True,
+        }
+        if _bp is not None:
+            probe = dict(fixture)
+            _bp.stamp_placeholder(probe)
+            for key in ("placeholder_id",
+                        "placeholder_bindable_markets",
+                        "placeholder_markets_bind"):
+                if key in probe:
+                    row[key] = probe[key]
+        restored.append(row)
+        have.add(event_id)
+    return restored
+
+
 def _prob(value):
     try:
         number = float(value)
@@ -494,6 +569,14 @@ def build(run_dir, now=None, future_only=True, checker=None):
     with open(os.path.join(run_dir, "verdicts.json"), encoding="utf-8") as fh:
         verdicts = json.load(fh)
     rows = _rows(verdicts, "verdicts")
+    restored = []
+    fixtures_path = os.path.join(run_dir, "fixtures.json")
+    if os.path.exists(fixtures_path):
+        with open(fixtures_path, encoding="utf-8") as fh:
+            listed = _rows(json.load(fh), "fixtures")
+        restored = restore_missing_kicked_off(rows, listed, now)
+        if restored:
+            rows = list(rows) + restored
     events = {}
     events_path = os.path.join(run_dir, "events.json")
     if os.path.exists(events_path):
@@ -570,6 +653,8 @@ def build(run_dir, now=None, future_only=True, checker=None):
               "board_id": "arbiter-live-%s" % now.strftime("%Y-%m-%d")}
     result = arbiter_live.run_live(bundle, checker=checker)
     result["future_fixtures"] = len(fixtures)
+    result["restored_missing_kicked_off"] = [
+        row["eventId"] for row in restored]
     result["generated_at_wat"] = now.isoformat()
     applied = apply_to_verdicts(result, rows, now=now)
     result["repository_slips"] = repository_slips(

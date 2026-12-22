@@ -33,8 +33,29 @@ def check_completeness(run_dir):
             run_dir, "phantom_exclusions.json")):
         phantom = _load(run_dir, "phantom_exclusions.json").get(
             "excluded_phantom_fixtures", [])
-    excluded_ids = {str(row.get("eventId")) for row in phantom
-                    if row.get("eventId")}
+    # A placeholder fixture with priced bindable markets is a
+    # real fixture and must not be phantom excluded. The
+    # checklist judges the same evidence through
+    # board_presentation, so this check uses that probe too.
+    # On 22 Dec 2026 this check excluded two such fixtures
+    # while the checklist failed them as dropped, and the
+    # board withheld at the final checklist instead of at
+    # the completeness seam where the drop happened.
+    try:
+        import board_presentation as _bp
+    except Exception:
+        _bp = None
+    listed_by_id = {str(f.get("eventId")): f for f in fixtures
+                    if isinstance(f, dict) and f.get("eventId")}
+    excluded_ids = set()
+    for row in phantom:
+        if not row.get("eventId"):
+            continue
+        event_id = str(row.get("eventId"))
+        listed = listed_by_id.get(event_id) or {}
+        if _bp is not None and _bp.placeholder_markets_bind(listed):
+            continue
+        excluded_ids.add(event_id)
     fixture_ids = [str(f.get("eventId")) for f in fixtures
                    if f.get("eventId")
                    and str(f.get("eventId")) not in excluded_ids]

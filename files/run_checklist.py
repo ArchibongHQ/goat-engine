@@ -122,6 +122,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
 VALIDATOR = os.path.join(HERE, "validate_board.py")
 VERIFY_FIXTURES = os.path.join(HERE, "verify_fixtures_file.py")
+
+def report_fixture_card_count(html_text):
+    """Fixture cards printed in the report page.
+
+    The current report renders one article with class fixture
+    reveal per fixture. The older report rendered one section
+    with class card per fixture. Count the current markup
+    first and fall back to the older markup, never both, so a
+    page carrying both shapes is not double counted. On
+    22 Dec 2026 the checklist counted zero with only the older
+    selector while the design checker counted sixty five,
+    withholding a sound board at the final checklist.
+    """
+    current = html_text.count("class='fixture reveal'")
+    if current:
+        return current
+    return (html_text.count("<section class='card'")
+            or html_text.count("class='card'"))
+
 def _family_register():
     """The canonical family register, read from its single source:
     goat_merge.py's WHITELIST_FAMILIES + CUT_FAMILIES (Phase 1 register,
@@ -3479,7 +3498,7 @@ def main():
     rep = p(opt["report"])
     if rep and os.path.exists(rep):
         html_text = open(rep, encoding="utf-8", errors="ignore").read()
-        n_cards = html_text.count("<section class='card'") or html_text.count("class='card'")
+        n_cards = report_fixture_card_count(html_text)
         n_sel_badges = html_text.count("class='badge pick'")
         n_nobet_badges = html_text.count("class='badge nobet'")
         n_sel = sum(1 for x in vs if x.get("verdict") == "SELECTION")
