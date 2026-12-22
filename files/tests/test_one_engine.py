@@ -153,6 +153,13 @@ def test_board_record_no_legacy_verdict_field():
         "story_verdict": {"market": "Over/Under", "outcome": "Over 2.5",
                           "confidence": 62.0, "findings": [],
                           "disagrees": False, "ev_value": 0.1},
+        # Clean manifest, as analyse_fixture stamps it. The absent
+        # manifest case fails closed and is covered in
+        # test_market_manifest.
+        "market_manifest": {"eventId": "sr:match:3", "raw_markets": 1,
+                            "raw_outcomes": 2, "counts": {},
+                            "sha256": "0" * 64, "unmodeled": [],
+                            "problems": []},
     }
     rec = oe.board_record(verdict)
     assert "story_verdict" not in rec
