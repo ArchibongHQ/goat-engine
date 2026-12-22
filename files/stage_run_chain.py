@@ -167,6 +167,10 @@ STAGE_FILES = (
     # Selector extraction stage eight: story_selector.py loads the
     # extracted leg identity beside itself by explicit path.
     "selector_leg_identity.py",
+    # The staging command freezes the calibration map through this
+    # module and the report builder imports it in the run folder,
+    # so it stages with the chain like every other support file.
+    "calibration_freeze.py",
 )
 
 
@@ -229,6 +233,8 @@ def stage_chain(run_dir, files_dir=None):
     # exactly as imported, so every staged file must hash identical
     # to the imported copy or staging fails before any board runs.
     oracle_dst = os.path.join(run_dir, "oracle_imported")
+    oracle_copied = False
+    oracle_existed = os.path.isdir(oracle_dst)
     for dirpath, _dirnames, filenames in os.walk(oracle_src):
         for filename in filenames:
             src = os.path.join(dirpath, filename)
@@ -238,11 +244,18 @@ def stage_chain(run_dir, files_dir=None):
             if os.path.isfile(dst) and _sha256(dst) == _sha256(src):
                 continue
             shutil.copyfile(src, dst)
+            oracle_copied = True
             if _sha256(dst) != _sha256(src):
                 raise ValueError(
                     "staged imported Oracle copy failed verification "
                     "(sha256 mismatch): %s" % dst)
-    result["staged"].append("oracle_imported/")
+    # Idempotent like the flat files: a second run that copied
+    # nothing reports the tree as already staged, never staged.
+    if oracle_copied:
+        result["replaced" if oracle_existed else "staged"].append(
+            "oracle_imported/")
+    else:
+        result["already"].append("oracle_imported/")
     return result
 
 
@@ -340,7 +353,14 @@ def main(argv=None):
         print("replaced stale copy: %s" % name)
     for name in result["already"]:
         print("already staged: %s" % name)
-    frozen = freeze_calibration_for_run(args.run_dir, args.files_dir)
+    try:
+        frozen = freeze_calibration_for_run(args.run_dir,
+                                            args.files_dir)
+    except (FileNotFoundError, ValueError, OSError,
+            ImportError) as exc:
+        print("stage_run_chain FAILED: calibration freeze failed: %s"
+              % exc, file=sys.stderr)
+        return 2
     if frozen is None:
         print("stage_run_chain FAILED: the run date cannot be read, "
               "so the calibration cannot be frozen before the "

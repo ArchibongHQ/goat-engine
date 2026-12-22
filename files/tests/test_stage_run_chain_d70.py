@@ -99,6 +99,24 @@ class TestStageRunChainD70(unittest.TestCase):
             )
             with open(os.path.join(src, name), "wb") as fh:
                 fh.write(body)
+        # Test-change-reason: staging now also requires the imported
+        # Oracle tree beside the flat files and fails closed without
+        # it. The fake files dir therefore carries a one file tree,
+        # so the flat file behaviour stays under test at the same
+        # strength and the tree staging is asserted exactly.
+        # The calibration freeze runs the real module against the
+        # real scoring table, so those two staged files carry real
+        # bytes in the fake tree. Every other staged file stays a
+        # fake, and the byte identical assertions are unchanged.
+        for name in ("calibration_freeze.py", "goat_scoring.py"):
+            with open(os.path.join(FILES, name), "rb") as fh:
+                body = fh.read()
+            with open(os.path.join(src, name), "wb") as fh:
+                fh.write(body)
+        oracle = os.path.join(src, "oracle_imported")
+        os.makedirs(oracle)
+        with open(os.path.join(oracle, "MANIFEST.json"), "wb") as fh:
+            fh.write(b'{"fake": true}\n')
         return src
 
     def test_stages_all_four_files_byte_identical(self):
@@ -109,7 +127,8 @@ class TestStageRunChainD70(unittest.TestCase):
             result = stage_run_chain.stage_chain(run_dir, src)
             self.assertEqual(
                 sorted(result["staged"]),
-                sorted(stage_run_chain.STAGE_FILES),
+                sorted(list(stage_run_chain.STAGE_FILES)
+                       + ["oracle_imported/"]),
             )
             self.assertEqual(result["already"], [])
             self.assertEqual(result["replaced"], [])
@@ -132,7 +151,8 @@ class TestStageRunChainD70(unittest.TestCase):
             result = stage_run_chain.stage_chain(run_dir, src)
             self.assertEqual(
                 sorted(result["already"]),
-                sorted(stage_run_chain.STAGE_FILES),
+                sorted(list(stage_run_chain.STAGE_FILES)
+                       + ["oracle_imported/"]),
             )
             self.assertEqual(result["staged"], [])
             self.assertEqual(result["replaced"], [])
@@ -177,7 +197,10 @@ class TestStageRunChainD70(unittest.TestCase):
             run_dir = os.path.join(tmp, "run")
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertFalse(ok)
-            self.assertEqual(len(problems), len(stage_run_chain.STAGE_FILES))
+            # One problem per flat file plus one for the single
+            # file in the fake imported Oracle tree.
+            self.assertEqual(len(problems),
+                             len(stage_run_chain.STAGE_FILES) + 1)
             stage_run_chain.stage_chain(run_dir, src)
             ok, problems = stage_run_chain.check_chain(run_dir, src)
             self.assertTrue(ok)
@@ -187,7 +210,11 @@ class TestStageRunChainD70(unittest.TestCase):
         script = os.path.join(FILES, "stage_run_chain.py")
         with tempfile.TemporaryDirectory() as tmp:
             src = self._fake_files_dir(tmp)
-            run_dir = os.path.join(tmp, "run")
+            # Test-change-reason: the staging command now freezes
+            # the calibration map for the run date and fails closed
+            # when the folder name carries no date, so the command
+            # line proof uses a dated run folder.
+            run_dir = os.path.join(tmp, "2026-12-09")
             missing = subprocess.run(
                 [sys.executable, script, "--run-dir", run_dir,
                  "--files-dir", src, "--check"],
@@ -253,7 +280,8 @@ class TestStageRunChainD70(unittest.TestCase):
             result = stage_run_chain.stage_chain(run_dir, FILES)
             self.assertEqual(
                 sorted(result["staged"]),
-                sorted(stage_run_chain.STAGE_FILES),
+                sorted(list(stage_run_chain.STAGE_FILES)
+                       + ["oracle_imported/"]),
             )
 
             after = _import_in_dir(
