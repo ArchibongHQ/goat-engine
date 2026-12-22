@@ -1074,7 +1074,20 @@ def main():
                             _bd, dict) else None
                         if _data is None:
                             _data = _num(x.get("data_score_published"))
-                        if (x.get("level") or "Senior") == "Senior" \
+                        # One D-42 definition: the competition
+                        # class from goat_merge, the same class
+                        # the R32 hard gate judges, not the level
+                        # label alone. 22 Dec 2026 a development
+                        # fixture labelled Senior was failed here
+                        # and gated there by two definitions.
+                        try:
+                            import goat_merge as _gm21
+                            _cls21, _why21 = _gm21.d42_classify(x)
+                            _nonsenior21 = _cls21 != "senior"
+                        except Exception:
+                            _nonsenior21 = (
+                                x.get("level") or "Senior") != "Senior"
+                        if not _nonsenior21 \
                                 or _data is None or _data >= 40:
                             fail(f"R21 {tag}: no_bet_reason_code "
                                  f"'nonsenior_thin' but level is "

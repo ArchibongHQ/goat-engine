@@ -21,8 +21,11 @@ import stage_run_chain  # noqa: E402
 class BoardResumeCausesTest(unittest.TestCase):
     def test_nonsenior_thin_no_bet_stays_gated(self):
         v = {"verdict": "NO_BET", "no_bet_reason_code": "nonsenior_thin",
+             "home": "Barnet FC", "away": "Leicester",
+             "league": "EFL Trophy",
              "level": "Senior", "thin_data": True,
-             "data_score_published": 39.0, "market": None}
+             "data_score_published": 39.0,
+             "score_breakdown": {"data": 39.0}, "market": None}
         self.assertEqual(board_gate._no_market_or_data(v),
                          "nonsenior_thin")
 

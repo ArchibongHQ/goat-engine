@@ -138,6 +138,26 @@ def data_score(v):
     return _num(bd.get("data")) if isinstance(bd, dict) else None
 
 
+def _d42_true(v):
+    """One D-42 definition for the gate and the validator.
+
+    True only when the fixture class is non-senior and its data
+    score is thin, judged by goat_merge, the same definition the
+    validator hard gate uses. 22 Dec 2026 a stale thin code on a
+    data rich fixture kept it gated and failed validation, while
+    a development fixture labelled Senior was judged two ways.
+    """
+    try:
+        import goat_merge
+        cls, _why = goat_merge.d42_classify(v)
+        return cls != "senior" and goat_merge.d42_is_thin(v)
+    except Exception:
+        data = data_score(v)
+        thin = bool(v.get("thin_data")) or (
+            data is not None and data < 40)
+        return (v.get("level") or "Senior") != "Senior" and thin
+
+
 def markets_offered(v, event=None):
     for src in (v, event or {}):
         for key in ("markets_offered", "market_count", "markets_count",
@@ -538,8 +558,7 @@ def classify_bucket(v, rule=None):
     data = data_score(v)
     level = v.get("level") or "Senior"
     thin = bool(v.get("thin_data")) or (data is not None and data < 40)
-    if code.startswith("d42") or code == "nonsenior_thin" or (
-            level != "Senior" and thin):
+    if _d42_true(v):
         return "nonsenior_thin"
     hint = ((v.get("no_bet_reason") or "") + " "
             + (v.get("decision_reason") or "") + " "
@@ -999,10 +1018,11 @@ def _no_market_or_data(v, cand_record=None):
     _thin = bool(v.get("thin_data")) or (_data is not None and _data < 40)
     # The merge records the D-42 exclusion as nonsenior_thin, not
     # only as a d42-prefixed code. Recognising only the prefix let
-    # the odds re-gate resurrect two thin fixtures on 22 Dec 2026
-    # and validation then failed the D-42 hard gate.
-    if _code.startswith("d42") or _code == "nonsenior_thin" or (
-            (v.get("level") or "Senior") != "Senior" and _thin):
+    # the odds re-gate resurrect two thin fixtures on 22 Dec 2026.
+    # The code alone is not enough either: a stale code on a data
+    # rich fixture kept it gated and failed validation the same
+    # day. The fixture itself must still meet the D-42 definition.
+    if _d42_true(v):
         return "nonsenior_thin"
     if _kickoff_passed(v):
         # Kickoff already passed at gate time: kicked_off is the

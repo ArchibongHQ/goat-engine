@@ -134,11 +134,47 @@ class Recurrence20261222Test(unittest.TestCase):
         verdict = {
             "eventId": "sr:match:77192576", "verdict": "NO_BET",
             "no_bet_reason_code": "nonsenior_thin",
+            "home": "Barnet FC", "away": "Leicester",
+            "league": "EFL Trophy",
             "level": "Senior", "thin_data": True,
-            "data_score": 39.0}
+            "data_score": 39.0, "data_score_published": 39.0,
+            "score_breakdown": {"data": 39.0}}
         self.assertEqual(board_gate._no_market_or_data(verdict),
                          "nonsenior_thin")
         self.assertEqual(board_gate.classify_bucket(verdict),
+                         "nonsenior_thin")
+
+    def test_stale_thin_code_does_not_gate_a_rich_fixture(self):
+        # 22 Dec shape: a development fixture whose published
+        # data score rose to sixty five still carried the thin
+        # exclusion code. Keeping it gated failed validation,
+        # because the code was no longer true of the fixture.
+        verdict = {
+            "eventId": "sr:match:72962458", "verdict": "NO_BET",
+            "no_bet_reason_code": "nonsenior_thin",
+            "home": "Sporting Braga",
+            "away": "Estrela Amadora U23",
+            "league": "Liga Next Gen", "level": "U23",
+            "thin_data": False, "data_score": 65.0,
+            "data_score_published": 65.0,
+            "score_breakdown": {"data": 65.0}}
+        self.assertNotEqual(
+            board_gate._no_market_or_data(verdict),
+            "nonsenior_thin")
+
+    def test_development_class_gates_despite_senior_level(self):
+        # 22 Dec shape: the level field said Senior while the
+        # competition class was development and data was thin.
+        # One D-42 definition must judge the gate and validation.
+        verdict = {
+            "eventId": "sr:match:77192576", "verdict": "NO_BET",
+            "no_bet_reason_code": "nonsenior_thin",
+            "home": "Barnet FC", "away": "Leicester",
+            "league": "EFL Trophy", "level": "Senior",
+            "thin_data": True, "data_score": 39.0,
+            "data_score_published": 39.0,
+            "score_breakdown": {"data": 39.0}}
+        self.assertEqual(board_gate._no_market_or_data(verdict),
                          "nonsenior_thin")
 
     def test_calibration_freeze_before_price_scrape(self):
