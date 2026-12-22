@@ -58,7 +58,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     const operator = await app.token('operator');
     let admin = await app.steppedAdmin();
     const fill = (p) => p
-      .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : 'trial-farming'))
+      .replace(':name', (m, off, s) => (s.includes('kill') ? 'feature%3Apayments' : s.includes('flag') ? 'conversion' : s.includes('operations') ? 'export' : 'trial-farming'))
       .replace(':id', (m, off, s) => s.includes('entitlements') ? 'seed-ent'
         : s.includes('payments') ? 'seed-pay'
         : s.includes('support') ? 'seed-support'
