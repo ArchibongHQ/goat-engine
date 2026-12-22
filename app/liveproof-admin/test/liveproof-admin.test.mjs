@@ -124,6 +124,12 @@ const CALLS = {
   'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x', purpose: 'support_case', caseReference: 'case-x' }],
   'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver' }],
   'evaluations.regression-gate': ['/api/evaluations/regression-gate', {}],
+  'notifications.route': ['/api/notifications/route', { severity: 'cosmetic', source: 'probe', title: 'Probe alert' }],
+  'notifications.acknowledge': ['/api/notifications/alert-1/acknowledge', {}],
+  'notifications.channel': ['/api/notifications/channels/slack', { consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null }],
+  'access.elevation': ['/api/access/elevations', { permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1 }],
+  'access.assignment': ['/api/access/assignments', { subject: 'local-admin', permission: 'notifications:administer', days: 30 }],
+  'access.assignment-revoke': ['/api/access/assignments/revoke', { subject: 'local-admin', permission: 'notifications:administer' }],
 };
 
 test('admin binds loopback only and health says never public', async () => {
@@ -309,6 +315,7 @@ test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async 
 test('every ready mutation succeeds with step-up and reason, and writes its audit entry', async () => {
   const admin = await stepped('admin');
   const operator = await stepped('operator');
+  const owner = await stepped('owner');
   // Sign out everywhere runs last with a dedicated token, because it
   // really ends every session for that account, including the shared
   // operator token the other operator mutations use.
@@ -317,6 +324,7 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
   for (const m of ready) {
     const [path, body] = CALLS[m.id];
     const token = m.id === 'auth.logout-all' ? await stepped('operator')
+      : (m.minRole === 'owner' || m.id === 'notifications.channel' || m.id === 'access.elevation') ? owner
       : m.minRole === 'admin' ? admin : operator;
     const reason = `live proof ${m.id}`;
     const r = await call(path, { method: 'POST', token, body: { ...body, reason } });
@@ -328,7 +336,8 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
     // The audit entry names the actor role. That is the minimum role
     // for every mutation except sign out everywhere, whose minimum is
     // viewer but which only a stepped operator or admin can pass.
-    assert.equal(entry.role, m.id === 'auth.logout-all' ? 'operator' : m.minRole);
+    assert.equal(entry.role, m.id === 'auth.logout-all' ? 'operator'
+      : (m.id === 'notifications.channel' || m.id === 'access.elevation') ? 'owner' : m.minRole);
     if (m.id === 'auth.logout-all') {
       assert.equal((await call('/api/auth/me', { token })).status, 401,
         'sign out everywhere ended the dedicated session');
