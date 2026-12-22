@@ -4088,15 +4088,18 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "confidence": r.get("c_hat"),
         "confidence_basis": "calibrated_p_over15",
         "implied_prob": p_market,
-        # Probability truth (Q4/Q17): the printed confidence is
-        # c_hat, so value_edge agrees with c_hat and the booked
-        # price. The model edge (p_model - p_market) stays
-        # derivable from score_breakdown; printing it as
-        # value_edge beside c_hat quarantined every Tier 1 leg
-        # as edge-inconsistent.
-        "value_edge": (round(r["c_hat"] - 100.0 / r["ft_over15_odds"], 2)
+        # Probability truth (Q4/Q17): value_edge is confidence
+        # minus the de-vigged implied probability, the one
+        # definition the release gate judges. The printed
+        # confidence is c_hat and the implied probability is
+        # p_market, so the edge is c_hat minus p_market. The
+        # earlier c_hat minus raw 100 over odds disagreed with
+        # that definition by the book margin and quarantined
+        # every Tier 1 leg as edge inconsistent.
+        "value_edge": (round(r["c_hat"] - p_market, 2)
                        if r.get("c_hat") is not None
-                       and r.get("ft_over15_odds") else None),
+                       and isinstance(p_market, (int, float))
+                       else None),
         "score_breakdown": {
             "c_hat": r.get("c_hat"),
             "p_model_pct": p_model,
@@ -4115,7 +4118,7 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             "shape_pass": r.get("shape_pass"),
             "league_status": r.get("league_status"),
             "league_over15_prior": r.get("league_over15_prior"),
-            "value_edge_basis": "c_hat - 100/odds (percent points)",
+            "value_edge_basis": "c_hat - p_market (percent points)",
         },
         "c_hat": r.get("c_hat"),
         "p_model_pct": p_model,
@@ -4147,7 +4150,13 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "gate_labels": [],
         "board_slip_eligible": v.get("slip_eligible"),
     }
-    leg["raw_edge"] = leg["value_edge"]
+    # Raw edge is raw probability minus the same de-vigged
+    # implied probability, matching the release gate definition.
+    leg["raw_edge"] = (
+        round(p_model - p_market, 2)
+        if isinstance(p_model, (int, float))
+        and isinstance(p_market, (int, float))
+        else leg["value_edge"])
     # Claimed raw edge is the model claim, p_model minus p_market.
     # raw_edge/value_edge above stay on the c_hat basis, so without
     # this stamp coherence, haircut and quarantine judged the

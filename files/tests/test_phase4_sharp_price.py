@@ -94,7 +94,13 @@ def make_verdict(i, combined=60.0, edge=5.0):
         # edge parameter only feeds score_breakdown ranking.
         "raw_prob": 65.0, "combined_score": combined,
         "confidence": 65.0, "c_hat": 65.0, "lb_ev": 0.05,
-        "implied_prob": 57.0, "ev_value": 58.6,
+        # Test-change-reason: value edge is confidence minus the
+        # de-vigged implied probability. At confidence 65 and the
+        # recorded edge below, the implied probability is 40.98,
+        # not 57. The old pair disagreed by seventeen points and
+        # the release gate quarantined every synthetic leg, so no
+        # slip built at all.
+        "implied_prob": 40.98, "ev_value": 58.6,
         "odds_age_hours": 1.0,
         "story_pick": {"market": "1X2", "outcome": "Home"},
         "story_disagrees": False,
