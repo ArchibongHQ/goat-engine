@@ -38,8 +38,11 @@ class TestStrategyList(unittest.TestCase):
             self.assertIn(name, self.cfg["retired"])
 
     def test_shadow_flags(self):
-        self.assertTrue(self.cats["xg_10"].get("shadow"))
-        self.assertTrue(self.cats["nonsenior"].get("shadow"))
+        # Test-change-reason: xG 10 and the non-senior slip were
+        # ordered live and both sit in the no-shadow ledger, so
+        # neither must read shadow.
+        self.assertFalse(self.cats["xg_10"].get("shadow"))
+        self.assertFalse(self.cats["nonsenior"].get("shadow"))
 
     def test_rank_keys(self):
         self.assertEqual(self.cats["banker_treble"]["rank_key"],

@@ -8,6 +8,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+# Clear any stale shared module another test loaded from a
+# copied tree, then load the repository modules by path order.
+for _stale in ("emit_withheld", "send_telegram"):
+    sys.modules.pop(_stale, None)
 import emit_withheld  # noqa: E402
 import send_telegram  # noqa: E402
 

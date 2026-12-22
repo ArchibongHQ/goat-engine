@@ -1352,11 +1352,12 @@ def coverage_vector(v, now=None, enrich=None, event=None):
         tier = "full"
     elif present >= 3 and len(core_missing) < 2:
         tier = "partial"
-    elif score is not None and score >= 55 and (
-            rich_stats or (previews or 0) > 0):
-        # Rich form, head to head, venue and preview data is
+    elif score is not None and score >= 55 and rich_stats:
+        # Rich form, head to head, venue and corners data is
         # not thin merely because xG and Elo were not stamped
-        # on the verdict (20 Dec rich fixture read thin).
+        # on the verdict (20 Dec rich fixture read thin). A
+        # preview count alone never lifts a thin fixture: the
+        # statistics themselves must be rich.
         tier = "partial"
     else:
         tier = "thin"

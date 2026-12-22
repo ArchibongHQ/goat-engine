@@ -2666,6 +2666,18 @@ def classify_nonsenior(v):
         return ("development",
                 "development/reserve/youth marker in competition "
                 "or team name")
+    # An explicit non-senior level marker is honoured after the
+    # name checks and before the senior return, so a senior
+    # sounding competition name can never override it.
+    level = str(v.get("level") or "").strip().lower()
+    if level and level != "senior":
+        if any(k in level for k in ("women", "wom", "female", "ladies")):
+            intl = "international" in level or any(
+                k in low_league for k in _NONSENIOR_WOMEN_INTL_MARKERS)
+            return ("women_senior" if intl else "women_club",
+                    "explicit non-senior level marker: %s" % level)
+        return ("development",
+                "explicit non-senior level marker: %s" % level)
     return "senior", "senior competition"
 
 
@@ -2978,6 +2990,12 @@ def _restore_recorded_best_line_raw_prob(leg, line):
     recorded = _num(line.get("raw_prob"))
     if recorded is not None:
         leg["raw_prob"] = recorded
+        implied = _num(leg.get("implied_prob"))
+        if implied is not None:
+            # Frozen edge definition: raw edge is the raw
+            # probability minus the implied probability, on the
+            # restored recorded basis, never the shrunk basis.
+            leg["raw_edge"] = round(recorded - implied, 2)
     return leg
 
 
@@ -4057,9 +4075,9 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
     otherwise describes the selected pick, not the line). The leg's printed
     confidence is c_hat — the band-discounted calibrated P(Over 1.5) —
     never the raw model P (raw_prob carries the undiscounted p_model
-    for reference); confidence_basis says so. value_edge agrees with the
-    printed c_hat and booked price (Q4/Q17); the model edge
-    stays derivable from score_breakdown p_model and p_market. The Dixon-Coles
+    for reference); confidence_basis says so. value_edge is the
+    printed c_hat minus the implied probability and raw_edge is
+    p_model minus p_market, the frozen edge definition. The Dixon-Coles
     lambdas, combined-xG band, market band, disagreement flag and
     league status ride on the leg top-level for B8 scoring. The
     booking driver binds on bookAs (which describes the line)."""
@@ -4088,18 +4106,16 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "confidence": r.get("c_hat"),
         "confidence_basis": "calibrated_p_over15",
         "implied_prob": p_market,
-        # Probability truth (Q4/Q17): value_edge is confidence
-        # minus the de-vigged implied probability, the one
-        # definition the release gate judges. The printed
-        # confidence is c_hat and the implied probability is
-        # p_market, so the edge is c_hat minus p_market. The
-        # earlier c_hat minus raw 100 over odds disagreed with
-        # that definition by the book margin and quarantined
-        # every Tier 1 leg as edge inconsistent.
+        # Frozen edge definition: value edge is the calibrated
+        # confidence minus the implied probability, and raw
+        # edge is the raw probability minus the implied
+        # probability. The implied probability here is the
+        # de-vigged market figure, never one hundred divided
+        # by the odds.
         "value_edge": (round(r["c_hat"] - p_market, 2)
                        if r.get("c_hat") is not None
                        and isinstance(p_market, (int, float))
-                       else None),
+                       and not isinstance(p_market, bool) else None),
         "score_breakdown": {
             "c_hat": r.get("c_hat"),
             "p_model_pct": p_model,
@@ -4118,7 +4134,7 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             "shape_pass": r.get("shape_pass"),
             "league_status": r.get("league_status"),
             "league_over15_prior": r.get("league_over15_prior"),
-            "value_edge_basis": "c_hat - p_market (percent points)",
+            "value_edge_basis": "c_hat - implied_prob (percent points)",
         },
         "c_hat": r.get("c_hat"),
         "p_model_pct": p_model,
@@ -4150,17 +4166,14 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "gate_labels": [],
         "board_slip_eligible": v.get("slip_eligible"),
     }
-    # Raw edge is raw probability minus the same de-vigged
-    # implied probability, matching the release gate definition.
     leg["raw_edge"] = (
         round(p_model - p_market, 2)
         if isinstance(p_model, (int, float))
+        and not isinstance(p_model, bool)
         and isinstance(p_market, (int, float))
-        else leg["value_edge"])
-    # Claimed raw edge is the model claim, p_model minus p_market.
-    # raw_edge/value_edge above stay on the c_hat basis, so without
-    # this stamp coherence, haircut and quarantine judged the
-    # calibrated edge and a >10 point claim escaped its label.
+        and not isinstance(p_market, bool) else None)
+    # Claimed raw edge is the same model claim, p_model minus
+    # p_market, stamped for coherence, haircut and quarantine.
     leg["claimed_raw_edge_pts"] = (
         round(p_model - p_market, 1)
         if isinstance(p_model, (int, float))
@@ -6152,6 +6165,28 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         return _one_leg_per_fixture(
             RANKERS[_effective_rank_key(cat)](pool))
 
+    # Reserve the exact minimum legs of the small approved
+    # slips before large categories spend beyond their own
+    # minimums. Coverage first still governs every other leg,
+    # the cap stays three, and no slip is padded. A reserved
+    # leg is counted once here and kept when its slip is
+    # reached in priority order.
+    reserve_names = ("steady_2", "banker_treble", "three_odds",
+                     "three_odds_enhanced", "verified_three")
+    reserved = {}
+    for name in reserve_names:
+        if name not in built or name in OVERLAP_EXEMPT:
+            continue
+        cat = cats.get(name) or {}
+        build = cat.get("build") or {}
+        want = (build.get("exact_legs") or build.get("n")
+                or build.get("min_legs")
+                or (build.get("optimizer") or {}).get("min_legs")
+                or 0)
+        legs = (built[name].get("legs") or [])[:want] if want else []
+        reserved[name] = {id(leg) for leg in legs}
+        for leg in legs:
+            counts[key(leg)] = counts.get(key(leg), 0) + 1
     removals = {}
     for name in order:
         info = built[name]
@@ -6159,6 +6194,9 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         build = cat.get("build") or {}
         kept, removed = [], 0
         for leg in info.get("legs") or []:
+            if id(leg) in reserved.get(name, ()):
+                kept.append(leg)
+                continue
             if counts.get(key(leg), 0) >= cap:
                 removed += 1
                 continue
@@ -6268,6 +6306,33 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         else:
             info["legs"] = kept
     return removals
+
+def _restamp_shortfall_notes(built):
+    """Restamp shortfall counts from the final leg count.
+
+    A contract or fence change after the shortfall note was
+    written must never leave a stale leg count on the board.
+    The wording and the reason stay exactly as recorded; only
+    the shipped count is brought up to date."""
+    import re as _re
+    for info in (built or {}).values():
+        if not isinstance(info, dict):
+            continue
+        final = len(info.get("legs") or [])
+        for field in ("shortfall", "empty_reason"):
+            text = info.get(field)
+            if isinstance(text, str) and text:
+                info[field] = _re.sub(
+                    r"\b(books short|ships short): \d+ of",
+                    r"\1: %d of" % final, text)
+        notes = info.get("notes")
+        if isinstance(notes, list):
+            info["notes"] = [
+                _re.sub(r"\b(books short|ships short): \d+ of",
+                        r"\1: %d of" % final, note)
+                if isinstance(note, str) else note
+                for note in notes]
+
 
 def apply_slip_contract(built, cfg=None, eligible=None,
                         verdicts=None, regen_time=None):
@@ -7227,6 +7292,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     apply_overlap_cap(out, cfg, eligible=ranked_eligible,
                       verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
+    # A slip emptied as an exact duplicate refills from its own
+    # pool under the cap, with counts taken from shipped legs
+    # only, then the duplicate pass runs again so a refill can
+    # never recreate a duplicate code. Thin slips ship short
+    # and are never padded.
+    apply_overlap_cap(out, cfg, eligible=ranked_eligible,
+                      verdicts=verdicts)
+    apply_exact_duplicate_dedup(out)
     # Restamp after overlap refill/dedup so speculative labels and
     # concentration describe the final composition, and any refill
     # leg that slipped a fence is dropped here.
@@ -7273,6 +7346,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
+    _restamp_shortfall_notes(out)
     _finalize_empty_reasons(out)
     # Final empty stamp, after every fence: an empty category
     # always carries a named reason, and a qualified-but-empty
