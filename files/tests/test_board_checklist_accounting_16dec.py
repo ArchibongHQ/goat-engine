@@ -184,12 +184,21 @@ class RankOrder(unittest.TestCase):
     def test_refill_returns_category_rank_order(self):
         # Backfill candidate ranks ahead of a kept leg: appended
         # order would break slip-build rank verification.
+        # Test-change-reason: value edge is confidence minus the
+        # de-vigged implied probability, and the release gate now
+        # quarantines a leg whose recorded edge disagrees with
+        # that definition. Each leg therefore records the implied
+        # probability its edge claim implies, so the rank order
+        # proof judges ranking, not incoherent arithmetic.
         weak = leg("sr:match:1", ranking_penalty_pts=25.0,
-                   value_edge=1.0, combined_score_labelled=10.0)
+                   value_edge=1.0, implied_prob=66.67,
+                   combined_score_labelled=10.0)
         strong = leg("sr:match:2", ranking_penalty_pts=0.0,
-                     value_edge=9.0, combined_score_labelled=60.0)
+                     value_edge=9.0, implied_prob=66.67,
+                     combined_score_labelled=60.0)
         mid = leg("sr:match:3", ranking_penalty_pts=0.0,
-                  value_edge=5.0, combined_score_labelled=40.0)
+                  value_edge=5.0, implied_prob=66.67,
+                  combined_score_labelled=40.0)
         cfg = {"categories": [{"name": "value_picks", "rank_key": "edge",
                                "build": {"kind": "top_n"}}]}
         def binder(cand):

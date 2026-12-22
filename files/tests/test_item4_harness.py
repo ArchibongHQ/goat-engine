@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import load_json_file, requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ITEM4 = os.path.dirname(HERE)
@@ -223,8 +223,14 @@ class TestFootballDataLoader(unittest.TestCase):
                         os.path.join(fd, "coverage.json"))
             shutil.copy(os.path.join(FD_DIR, "derived.json"),
                         os.path.join(fd, "derived.json"))
-            shutil.copy(os.path.join(FD_DIR, "parsed.json"),
-                        os.path.join(fd, "parsed.json"))
+            # Test-change-reason: the archived 1 December run folder
+            # keeps parsed.json gzipped in place. The loader reads
+            # the plain file in its own folder, so the fixture
+            # writes the archived bytes out plainly in the scratch
+            # copy and the loader assertions are unchanged.
+            with open(os.path.join(fd, "parsed.json"), "w") as fh:
+                json.dump(load_json_file(
+                    os.path.join(FD_DIR, "parsed.json")), fh)
             result = load_football_data(
                 "2026-12-01", tmp, fd_dir=fd,
                 refresh_py=os.path.join(fd, "refresh.py"))
@@ -248,7 +254,7 @@ class TestPacketBlockFourUses(unittest.TestCase):
     def setUpClass(cls):
         dry = json.load(open(os.path.join(FD_DIR, "dryrun_2026-12-01.json")))
         cls.derived = json.load(open(os.path.join(FD_DIR, "derived.json")))
-        cls.parsed = json.load(open(os.path.join(FD_DIR, "parsed.json")))
+        cls.parsed = load_json_file(os.path.join(FD_DIR, "parsed.json"))
         cls.covered_raw = [b for b in dry["blocks"] if b.get("covered")][0]
         cls.uncovered_raw = [b for b in dry["blocks"]
                              if not b.get("covered")][0]

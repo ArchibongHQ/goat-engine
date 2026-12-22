@@ -307,7 +307,14 @@ class TestBookVerify(ChecklistCase):
         self.assertIn("ticket legs", items["book-verify"]["evidence"])
 
     def test_unaccounted_shortfall_fails(self):
-        # requested 2, booked 1, but 0 unmatched legs recorded.
+        # Test-change-reason: booking accounting now counts the
+        # legs actually attempted, not the requested target, so a
+        # short slip that presented one leg is accounted. The
+        # unaccounted shape is two legs presented, one booked and
+        # no unmatched leg recorded for the other.
+        leg = dict(self.vs[0])
+        self.slips = {"top_10": {"legs": [
+            leg, dict(leg, eventId="sr:match:200", home="Other FC")]}}
         self.booking = self.booking_for([dict(self.vs[0])], requested=2)
         code, items = self.check()
         self.assertEqual(items["book-verify"]["status"], "FAIL")
@@ -1136,6 +1143,13 @@ class TestRule21MissingCode(ChecklistCase):
 # (1X2, one outcome), one enrichment corners row, one priced MSport trio.
 GOOD_FIXTURES_HTML = (
     "<html><head><title>All fixtures 2026-12-02</title></head><body>"
+    # Test-change-reason: the fixtures file now opens with the
+    # future selections index before the first fixture card, and
+    # the verifier checks that order. The good file fixture
+    # carries the index the builder emits.
+    "<p>Generated 2026-12-02 06:00 WAT.</p>"
+    "<div class='card' id='future-selections'>"
+    "<a href='#sr:match:100'>Home FC v Away FC</a></div>"
     "<section class='card' id='sr:match:100'>"
     "<h2>Home FC v Away FC</h2><p>Premier League \u00b7 2026-12-02 18:00 WAT</p>"
     "<p><span class='badge pick'>Selection</span> "

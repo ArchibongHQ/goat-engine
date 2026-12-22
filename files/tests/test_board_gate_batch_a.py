@@ -159,7 +159,13 @@ class TestNoBetReasonsAndBuckets(unittest.TestCase):
             (self._nb(no_bet_reason_code="kicked_off",
                       no_bet_reason="Fixture already kicked off"),
              "kicked_off"),
-            (self._nb(level="Women's", thin_data=True, story_data_100=30,
+            # Test-change-reason: the non-senior class is now judged
+            # by the one shared definition, which reads the
+            # competition and team names. A level label alone on a
+            # generic league no longer makes the fixture
+            # non-senior, so the fixture names a women's league.
+            (self._nb(level="Women's", league="Women's League",
+                      thin_data=True, story_data_100=30,
                       score_breakdown={"data": 30}), "nonsenior_thin"),
         ]
         for v, bucket in cases:

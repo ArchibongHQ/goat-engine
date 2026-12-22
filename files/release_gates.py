@@ -399,8 +399,12 @@ def synthetic_leg_reconciliation(leg):
     if not _is_synthetic_leg(leg):
         return out
     # Internal probability truth for a Tier 1 leg: the printed
-    # confidence is c_hat, and value_edge agrees with that
-    # confidence and the booked odds. A leg whose numbers
+    # confidence is c_hat, and value_edge is that confidence
+    # minus the de-vigged implied probability, the one edge
+    # definition the quarantine check below also judges. The
+    # earlier raw 100 over odds basis disagreed with the
+    # quarantine basis by the book margin, so a coherent Tier 1
+    # leg failed one check or the other. A leg whose numbers
     # disagree with each other withholds, whatever the
     # fixture card says.
     odds = _num(leg.get("odds"))
@@ -410,10 +414,10 @@ def synthetic_leg_reconciliation(leg):
     c_hat = _num(leg.get("c_hat"))
     if conf is None or c_hat is None or abs(conf - c_hat) > 0.11:
         out.append("synthetic_leg_confidence_mismatch")
+    implied = _num(leg.get("implied_prob"))
     value_edge = _num(leg.get("value_edge"))
-    if value_edge is None or conf is None or not odds or \
-            odds <= 1.0 or abs(
-                value_edge - (conf - 100.0 / odds)) > 0.11:
+    if value_edge is None or conf is None or implied is None or \
+            abs(value_edge - (conf - implied)) > 0.11:
         out.append("synthetic_leg_value_edge_incoherent")
     return out
 

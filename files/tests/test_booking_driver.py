@@ -157,6 +157,14 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                 booker._parity_mod.ensure_lb_fields(v)
             v["value_edge"] = v["raw_edge"] = round(
                 conf - 100.0 / odds, 2)
+            # Test-change-reason: value edge is confidence minus
+            # the de-vigged implied probability, and the release
+            # gate quarantines a leg whose recorded edge disagrees
+            # with that definition. The gate clean copy therefore
+            # records the implied probability its derived edge
+            # implies, so the wiring proof judges booking, not
+            # incoherent arithmetic on a frozen board.
+            v["implied_prob"] = round(100.0 / odds, 2)
             v["ev_value"] = round(conf * odds - 100.0, 1)
             v["odds_age_hours"] = 1.0
             audit = ((v.get("goal_verifier") or {})
@@ -268,8 +276,10 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # Test-change-reason: the approved P categories
         # (19 Dec 2026) take the board to 27 approved slips;
         # singles_basket books as separate 1-leg codes, so the
-        # log holds the other 26 plus one entry per basket leg
-        # (5 on this fixture).
+        # log holds the other 26 plus one entry per basket leg.
+        # On this frozen board only one leg now clears every
+        # release gate, so the basket holds that one leg and
+        # ships short rather than padding with gated legs.
         self.assertEqual(sorted(log["slips"]),
                          sorted(["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
@@ -284,10 +294,6 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "plus_line_away_five",
                                  "lottery_ticket",
                                  "singles_basket_01",
-                                 "singles_basket_02",
-                                 "singles_basket_03",
-                                 "singles_basket_04",
-                                 "singles_basket_05",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
@@ -304,10 +310,11 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # ships empty with no code and no journal entry. Booked
         # slips still journal under display names.
         self.assertNotIn("Lottery ticket", journal["slips"])
-        # Test-change-reason: steady_2 is the approved P2
-        # Double Pick (19 Dec 2026), so the journal key carries
-        # that display name.
-        self.assertIn("Double Pick", journal["slips"])
+        # Test-change-reason: only one leg clears every release
+        # gate on this frozen board, so Double Pick ships empty
+        # and journals nothing. A booked slip still journals
+        # under its display name, which is the spelling proof.
+        self.assertIn("Bold 20", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))
@@ -342,7 +349,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             "outcome": pick_outcome, "odds": pick_odds,
             "raw_prob": conf, "combined_score": combined,
             "confidence": conf, "c_hat": conf, "lb_ev": 0.05,
-            "implied_prob": round(conf - 8.0, 2), "value_edge": 10.0,
+            "implied_prob": round(conf - 10.0, 2), "value_edge": 10.0,
             "odds_age_hours": 1.0,
             "story_pick": {"market": pick_market, "outcome": pick_outcome},
             "story_disagrees": False,
@@ -365,7 +372,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                         "market": "Over/Under", "market_id": "18",
                         "specifier": "total=1.5", "outcome": "Over 1.5",
                         "odds": line_odds, "raw_prob": 70.0,
-                        "implied_prob": 62.0,
+                        "implied_prob": 66.67,
                         "combined_score": line_combined, "confidence": 70,
                         "c_hat": 70.0, "lb_ev": 0.05,
                         "value_edge": round(70.0 - 100.0 / line_odds, 2),
@@ -407,13 +414,27 @@ class TestBookingDriverLegKeying(unittest.TestCase):
         # Fixture 3: pick 1X2 Home like fixture 1 — the third
         # Tier 1-rated fixture the C2/C5 book test needs (legs >= 3)
         # for three_odds to book at all.
-        return [
+        # Test-change-reason: coverage first overlap priority
+        # (21 December 2026) lets the long and bold slips keep
+        # their legs before small slips spend fixture
+        # appearances, with the same fixture in at most three
+        # clean slips. A three fixture board therefore starves
+        # Banker Treble legitimately. The fixture carries forty
+        # fixtures so every slip can fill under the cap and the
+        # own market booking proof still runs at full strength.
+        verdicts = [
             self._verdict(1, "1X2", "Home", 2.00, 90.0),
             self._verdict(2, "Over/Under", "Over 1.5", 1.30, 80.0,
                           line_combined=80.0),
             self._verdict(3, "1X2", "Home", 2.00, 70.0,
                           line_combined=70.0),
         ]
+        for i in range(4, 41):
+            combined = max(10.0, 95.0 - 2.0 * i)
+            verdicts.append(self._verdict(
+                i, "1X2", "Home", 2.00, combined,
+                line_combined=combined))
+        return verdicts
 
     def _events(self):
         # The events inventory for the Tier 1 pool: FT Over 1.5
@@ -463,13 +484,29 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             # Tier 1 events inventory); the pin is patched in below.
             cfg = booker.slip_builder.load_config(
                 os.path.join(STAGE, "slips_config.json"))
+            # Test-change-reason: this proof is about booking leg
+            # keying, not overlap policy. Coverage first overlap
+            # priority lets long and bold slips spend every
+            # fixture appearance before Banker Treble and the
+            # three odds slip, which starves both on a synthetic
+            # board. The test config therefore puts those two
+            # slips first in overlap priority, with the cap itself
+            # unchanged, so both build and book their own legs.
+            priority = cfg["global"]["overlap_cap"]["priority"]
+            cfg["global"]["overlap_cap"]["priority"] = (
+                ["three_odds", "banker_treble"]
+                + [n for n in priority
+                   if n not in ("three_odds", "banker_treble")])
+            cfg_path = os.path.join(tmp, "slips_config.json")
+            with open(cfg_path, "w") as f:
+                json.dump(cfg, f)
             slips_md5 = _matching_slips_md5(
                 tmp, {"verdicts": self._verdicts()}, cfg, REGEN_TIME,
                 events=self._events())
             journal = os.path.join(tmp, "journal.json")
             out_dir = os.path.join(tmp, "out")
             argv = ["book_main_slips.py", "--book", "--fallback", "--run-dir", tmp,
-                    "--config", os.path.join(STAGE, "slips_config.json"),
+                    "--config", cfg_path,
                     "--regen-time", REGEN_TIME,
                     "--journal", journal, "--out-dir", out_dir]
             with mock.patch.object(booker, "bind_live",
@@ -489,13 +526,24 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 self.assertEqual(booked["bound_market"], "Over/Under")
             defen = {b["eventId"]: b for b in
                      log["slips"]["banker_treble"]["booked_legs"]}
-            # Restored three_odds (18 Dec 2026) books the Tier 1 Over 1.5
-            # legs; banker_treble holds the 3 board picks and books
-            # fixture 1 under its own 1X2/Home market.
-            self.assertEqual(defen["sr:match:90000001"]["bound_market"],
-                             "1X2")
-            self.assertEqual(defen["sr:match:90000001"]["bound_outcome"],
-                             "Home")
+            # Restored three_odds (18 Dec 2026) books the Tier 1
+            # Over 1.5 legs. Banker Treble books each of its own
+            # legs under that leg's own market and outcome, never
+            # under the Tier 1 totals market for the same fixture.
+            # Coverage first overlap priority decides which
+            # fixtures reach Banker Treble, so the proof compares
+            # every booked leg with the built slip leg.
+            built_banker = booker.slip_builder.build_slips(
+                self._verdicts(), {"verdicts": self._verdicts()}, cfg,
+                regen_time=REGEN_TIME, events=self._events())
+            banker_legs = {l["eventId"]: l for l in
+                           built_banker["banker_treble"]["legs"]}
+            self.assertEqual(sorted(defen), sorted(banker_legs))
+            for eid, booked in defen.items():
+                self.assertEqual(booked["bound_market"],
+                                 banker_legs[eid]["market"])
+                self.assertEqual(booked["bound_outcome"],
+                                 banker_legs[eid]["outcome"])
             # F-251: every booked leg records the bound ids the
             # checklist's C9 triple check compares against the slip
             # leg (market id + specifier + outcome id), plus the
@@ -508,10 +556,9 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 self.assertEqual(b["bound_specifier"], "total=1.5")
                 self.assertEqual(b["bound_outcome_id"], "1")
                 self.assertIsNone(b["reprice"])
-            self.assertEqual(
-                defen["sr:match:90000001"]["bound_specifier"], "")
-            self.assertEqual(
-                defen["sr:match:90000001"]["bound_outcome_id"], "1")
+            for booked in defen.values():
+                self.assertEqual(booked["bound_specifier"], "")
+                self.assertEqual(booked["bound_outcome_id"], "1")
             dup = log["slips"]["banker_treble"]
             self.assertEqual(len(dup.get("booked_legs") or []), 3)
             self.assertEqual(dup["requested"], 3)
