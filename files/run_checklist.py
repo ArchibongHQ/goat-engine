@@ -3479,7 +3479,14 @@ def main():
     rep = p(opt["report"])
     if rep and os.path.exists(rep):
         html_text = open(rep, encoding="utf-8", errors="ignore").read()
-        n_cards = html_text.count("<section class='card'") or html_text.count("class='card'")
+        # The report builder emits fixture cards as
+        # <article class='fixture reveal'>. Count those first and
+        # keep the legacy card markup as a fallback for older
+        # reports. Counting only the legacy markup read zero cards
+        # against 65 verdicts on 22 Dec 2026 and withheld the board.
+        n_cards = (html_text.count("class='fixture reveal'")
+                   or html_text.count("<section class='card'")
+                   or html_text.count("class='card'"))
         n_sel_badges = html_text.count("class='badge pick'")
         n_nobet_badges = html_text.count("class='badge nobet'")
         n_sel = sum(1 for x in vs if x.get("verdict") == "SELECTION")

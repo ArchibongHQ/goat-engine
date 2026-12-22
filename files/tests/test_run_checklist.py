@@ -870,6 +870,32 @@ class TestReport(ChecklistCase):
         items = {i["id"]: i for i in out["items"]}
         self.assertEqual(items["rep-build"]["status"], "PASS")
 
+    def test_fixture_reveal_card_counts(self):
+        # The report builder emits fixture cards as
+        # <article class='fixture reveal'>, not the legacy card
+        # markup, so the checklist must count that class. On
+        # 22 Dec 2026 this counted zero cards against 65 verdicts
+        # and withheld the board.
+        self.write()
+        html = ("<article class='fixture reveal' style='--i:0' id='f1'>"
+                "<span class='badge pick'>Selection</span></article>"
+                "<h2>Board honesty, eligibility and coverage</h2>")
+        with open(os.path.join(self.dir, "report.html"), "w") as f:
+            f.write(html)
+        old = sys.argv
+        sys.argv = ["run_checklist.py", self.dir, "--verdicts", "verdicts.json",
+                    "--slips", "slips.json", "--report", "report.html"]
+        try:
+            rc.main()
+        finally:
+            sys.argv = old
+        with open(os.path.join(self.dir, "checklist.json")) as f:
+            out = json.load(f)
+        items = {i["id"]: i for i in out["items"]}
+        self.assertEqual(items["rep-build"]["status"], "PASS")
+        self.assertIn("1 fixture cards = 1 verdicts",
+                      items["rep-build"]["evidence"])
+
     def test_card_count_mismatch_fails(self):
         self.write()
         html = ("<section class='card' id='f1'><span class='badge pick'>Selection</span></section>"
