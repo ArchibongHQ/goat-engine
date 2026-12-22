@@ -61,6 +61,7 @@ run folder itself), and never modifies the verdicts/slips files it was
 given — swapped versions are written as separate files.
 """
 
+import gzip
 import hashlib
 import json
 import os
@@ -144,7 +145,18 @@ def _today_wat():
 
 
 def load_json_strict(path, what):
-    with open(path, encoding="utf-8") as handle:
+    # Archived run folders gzip delivered JSON in place, so a plain
+    # .json path may only exist as its .json.gz sibling. Read the
+    # archived sibling instead of degrading the agreement half to
+    # no story pick, which silently changed swap counts on the
+    # 2 December 2026 board.
+    if str(path).endswith(".gz"):
+        handle = gzip.open(path, "rt", encoding="utf-8")
+    elif not os.path.exists(path) and os.path.exists(str(path) + ".gz"):
+        handle = gzip.open(str(path) + ".gz", "rt", encoding="utf-8")
+    else:
+        handle = open(path, encoding="utf-8")
+    with handle:
         data = json.load(handle)
     if data is None:
         raise ValueError("%s file %s parsed to null" % (what, path))

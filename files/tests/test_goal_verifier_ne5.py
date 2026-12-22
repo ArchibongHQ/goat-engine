@@ -33,6 +33,7 @@ because edge no longer decides anything.
 
 import collections
 import copy
+import gzip
 import json
 import math
 import os
@@ -581,7 +582,12 @@ class TestSwapTargetAuditGate(unittest.TestCase):
                   encoding="utf-8") as fh:
             enrichment = json.load(fh)
         self.assertIn(self.EVENT_ID, enrichment)
-        with open(TestFullBoardDec2.LIVE_STORY, encoding="utf-8") as fh:
+        story_path = TestFullBoardDec2.LIVE_STORY
+        if not os.path.exists(story_path) and os.path.exists(
+                story_path + ".gz"):
+            story_path = story_path + ".gz"
+        opener = gzip.open if story_path.endswith(".gz") else open
+        with opener(story_path, "rt", encoding="utf-8") as fh:
             story_doc = json.load(fh)
         story = [v for v in story_doc.get("verdicts") or []
                  if v.get("eventId") == self.EVENT_ID]
