@@ -125,7 +125,7 @@ const CALLS = {
   'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver' }],
   'evaluations.regression-gate': ['/api/evaluations/regression-gate', {}],
   'notifications.route': ['/api/notifications/route', { severity: 'cosmetic', source: 'probe', title: 'Probe alert' }],
-  'notifications.acknowledge': ['/api/notifications/probe-alert/acknowledge', {}],
+  'notifications.acknowledge': ['/api/notifications/alert-1/acknowledge', {}],
   'notifications.channel': ['/api/notifications/channels/slack', { consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null }],
   'access.elevation': ['/api/access/elevations', { permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1 }],
   'access.assignment': ['/api/access/assignments', { subject: 'local-admin', permission: 'notifications:administer', days: 30 }],

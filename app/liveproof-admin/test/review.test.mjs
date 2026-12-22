@@ -147,7 +147,11 @@ test('RBAC bypass: role spoof headers, body and query grant nothing', async (t) 
   assert.equal(mutation.status, 403, mutation.text);
   assert.equal(mutation.body.error, 'forbidden');
   assert.deepEqual(stateSnapshot(app), beforeState);
-  assert.deepEqual(auditSnapshot(app), auditBefore);
+  const auditAfter = auditSnapshot(app);
+  assert.deepEqual(auditAfter.slice(0, auditBefore.length), auditBefore, 'prior audit entries changed');
+  assert.ok(auditAfter.length > auditBefore.length, 'denied attempt was not audited');
+  assert.ok(auditAfter.slice(auditBefore.length).every((entry) => entry.action === 'access.denied'),
+    'only denied attempt audit entries were added');
 });
 
 test('RBAC bypass: viewer cannot step up, then cannot mutate', async (t) => {
