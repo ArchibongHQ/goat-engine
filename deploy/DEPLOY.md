@@ -179,7 +179,9 @@ DEEPSEEK_MODEL, TELEGRAM_API_URL, RESEND_API_KEY, RESEND_FROM,
 UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, SENTRY_DSN,
 UMAMI_URL (set to https://gateway.umami.is for server events,
 never the cloud.umami.is script host), UMAMI_WEBSITE_ID,
-UMAMI_HOSTNAME (domain registered for the website), R2_ENDPOINT, R2_BUCKET,
+UMAMI_HOSTNAME (domain registered for the website), CLARITY_PROJECT_ID
+(short alphanumeric Microsoft Clarity project identifier, public tag
+loads only after analytics consent), R2_ENDPOINT, R2_BUCKET,
 R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_KEY_PREFIX.
 
 Gemini models: user chat defaults to gemini-helium at medium

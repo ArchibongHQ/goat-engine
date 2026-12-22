@@ -28,6 +28,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/support/threads/satisfaction', 'user', 'Close or reopen an own support thread (CP-18)'],
   ['GET', '/api/explainer/accumulator-variance', 'public', 'Accumulator variance explainer (Q117)'],
   ['GET', '/api/vendors', 'public', 'Vendor slot status, names only, never values'],
+  ['GET', '/api/analytics/clarity-config', 'public', 'Clarity public config: enabled flag and project identifier only when configured, tag loads only after analytics consent'],
   ['POST', '/api/auth/register', 'public', 'Register local beta account, 18+ declaration required'],
   ['POST', '/api/auth/login', 'public', 'Sign in'],
   ['GET', '/api/auth/clerk-config', 'public', 'Clerk page config: publishable key only when configured, social phone username strategies, missing env names only'],

@@ -32,6 +32,7 @@ import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
 import { clerkPageConfig } from './clerk-page.mjs';
+import { clarityPublicConfig } from './clarity-tag.mjs';
 import { normalizeShareCard, renderShareCardPng } from './share-card.mjs';
 import { mergeSlips, splitSlip, viewSlip, compareOdds, parseSlipPhotoText, tipsterFanOut, marginTransparency, popularCodes } from './slip-tools.mjs';
 import { bonusRealValue } from './bonus-tools.mjs';
@@ -146,7 +147,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // The CSP widens only in that configured state, to the exact
   // Clerk frontend API host.
   const clerkPage = clerkPageConfig(env);
-  const csp = cspWithClerkHost(clerkPage.frontendApi);
+  const clarityConfig = clarityPublicConfig(env);
+  // The content security policy widens to the Clarity tag host only
+  // in the configured state, exactly as it widens for Clerk. With no
+  // project identifier, no Clarity address is allowed anywhere.
+  const csp = clarityConfig.enabled
+    ? cspWithClerkHost(clerkPage.frontendApi)
+      .replace("script-src 'self'", "script-src 'self' https://www.clarity.ms")
+      .replace("connect-src 'self'", "connect-src 'self' https://www.clarity.ms")
+    : cspWithClerkHost(clerkPage.frontendApi);
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
@@ -381,6 +390,9 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
             retryAfterSec: verdict.retryAfterSec,
             note: 'Too many requests. Wait a moment, then try again.' });
         }
+      }
+      if (path === '/api/analytics/clarity-config' && req.method === 'GET') {
+        return json(res, 200, clarityConfig);
       }
       if (path === '/app.js' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }); return res.end(appJs); }
       if (path === '/app.css' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/css; charset=utf-8' }); return res.end(appCss); }
