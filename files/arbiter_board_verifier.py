@@ -23,7 +23,13 @@ final record and proves, before any code is minted:
 - identical leg sets are named as the same slip, never as
   different slips with different codes;
 - empty categories carry named reasons;
-- gate failures and producer faults are named;
+- gate failures and producer faults are named, and the record
+  proves one chosen engine pick for every Arbiter fixture,
+  zero producer faults, and every needed fact check ran with
+  zero failed fact checks;
+- every fixture carries one recorded exclusion reason, and
+  thin truth derives from the lowest published data score, so
+  nobody can pick the higher of two scores;
 - one board identity per date and channel, so a duplicate
   delivery is caught before it ships twice;
 - channel and card text passes the writing scan: no banned
@@ -53,6 +59,11 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT",
              "NO_BET", "SELECTION")
 COVERAGE_FLOOR_SHARE = 1.0 / 3.0
 REPETITION_RATIO_CEILING = 2.0
+DATA_FLOOR = 40.0
+CHOSEN_ENGINES = ("goat", "oracle")
+_SCORE_KEYS = ("data_score_published", "story_data_score",
+               "story_data_100", "data_100", "data_score",
+               "verdict_data_score")
 
 
 def _rows(data, key="verdicts"):
@@ -83,13 +94,52 @@ def _leg_key(leg):
 
 
 def _data_score(row):
-    for key in ("data_score_published", "story_data_100",
-                "data_score"):
-        value = row.get(key)
-        if isinstance(value, (int, float)) \
-                and not isinstance(value, bool):
-            return float(value)
-    return None
+    scores = [float(row[key]) for key in _SCORE_KEYS
+              if isinstance(row.get(key), (int, float))
+              and not isinstance(row.get(key), bool)]
+    return min(scores) if scores else None
+
+
+def reconcile_thin(row):
+    """One published data score and a thin label that agrees.
+
+    The published score is the lowest score present, so nobody
+    can pick the higher of two scores. Thin means the
+    published score is below the floor of forty, or named
+    statistics are missing. A score of sixty five with no
+    missing statistics is never thin. A score of zero is
+    always thin, whatever an older flag said.
+    """
+    published = _data_score(row)
+    reasons = row.get("thin_reasons") or \
+        row.get("thin_data_reasons") or []
+    missing = [str(reason) for reason in reasons if reason]
+    thin = bool(missing) or published is None \
+        or published < DATA_FLOOR
+    return {"data_score_published": published,
+            "thin_data": thin, "thin_reasons": missing}
+
+
+def exclusion_reason(row, in_slips):
+    """One plain reason for every fixture, before booking."""
+    if in_slips:
+        return "Booked on at least one slip."
+    if row.get("verdict") != "SELECTION":
+        return (row.get("no_bet_reason")
+                or "No bet, reason recorded on verdict.")
+    arbiter = row.get("arbiter") or {}
+    failures = arbiter.get("gate_failures") or \
+        row.get("gate_failures") or []
+    labels = row.get("gate_labels") or row.get("labels") or []
+    named = [str(item) for item in list(failures) + list(labels)
+             if item]
+    if reconcile_thin(row)["thin_data"]:
+        named.append("thin_data")
+    if named:
+        return ("Not on a slip: "
+                + ", ".join(sorted(set(named))) + ".")
+    return ("Not on a slip: no category admitted this leg "
+            "under approved fences.")
 
 
 def writing_scan(texts):
@@ -322,6 +372,17 @@ def verify_board(rows, arbiter_record=None, slips=None,
                      "%s written headline %s differs from the "
                      "final %s with no named divergence."
                      % (name, written, final_text))
+        if row.get("verdict") == "SELECTION" \
+                and arbiter_stamp.get("mode") == "live" and (
+                    arbiter_stamp.get("chosen_engine")
+                    not in CHOSEN_ENGINES
+                    or not isinstance(
+                        arbiter_stamp.get("final_pick"), dict)):
+            fail("arbiter_record_blank",
+                 "%s is a selection whose Arbiter stamp "
+                 "names no chosen engine pick. The Arbiter "
+                 "choice must feed the slips and the "
+                 "report." % name)
         trace = row.get("booking_trace")
         if not isinstance(trace, dict) or not trace.get("state"):
             fail("booking_trace_missing",
@@ -386,12 +447,67 @@ def verify_board(rows, arbiter_record=None, slips=None,
         else:
             seen_sets[key] = (name, code)
 
+    # One chosen engine pick for every Arbiter fixture. The
+    # Arbiter chooses the GOAT pick or the Oracle pick only,
+    # at the odds that engine chose. It never invents a
+    # market, never swaps a market and never rejects both.
+    seen_final_ids = set()
+    for final in finals:
+        if not isinstance(final, dict):
+            continue
+        final_id = str(final.get("event_id") or "")
+        if final_id in seen_final_ids:
+            fail("duplicate_arbiter_final",
+                 "Fixture %s carries more than one Arbiter "
+                 "final pick. Exactly one chosen engine pick "
+                 "stands for every fixture." % final_id)
+        seen_final_ids.add(final_id)
+        if final.get("chosen_engine") not in CHOSEN_ENGINES:
+            fail("chosen_engine_missing",
+                 "Fixture %s final pick names no chosen "
+                 "engine. The Arbiter must choose the GOAT "
+                 "pick or the Oracle pick." % final_id)
+    for fixture in record.get("fixtures") or []:
+        if not isinstance(fixture, dict):
+            continue
+        fixture_final = fixture.get("final_pick")
+        if not isinstance(fixture_final, dict) or \
+                fixture_final.get("chosen_engine") \
+                not in CHOSEN_ENGINES:
+            fail("fixture_without_chosen_pick",
+                 "Fixture %s has no chosen engine pick. The "
+                 "Arbiter must choose the GOAT pick or the "
+                 "Oracle pick for every fixture."
+                 % fixture.get("event_id"))
     summary = record.get("summary") or {}
-    if int(summary.get("producer_faults") or 0) > 0:
-        fail("producer_faults_present",
-             "The Arbiter record names %s producer faults. Fix "
-             "the producer before booking."
-             % summary.get("producer_faults"))
+    if arbiter_record is not None:
+        if summary.get("producer_faults") is None:
+            fail("producer_fault_proof_missing",
+                 "The Arbiter record carries no producer "
+                 "fault count, so zero producer faults is "
+                 "not proven. Record the count before "
+                 "booking.")
+        elif int(summary["producer_faults"]) > 0:
+            fail("producer_faults_present",
+                 "The Arbiter record names %s producer "
+                 "faults. Fix the producer before booking."
+                 % summary.get("producer_faults"))
+        needed = summary.get("factcheck_needed")
+        ran = summary.get("factcheck_ran")
+        failed = summary.get("factcheck_failed")
+        if needed is None or ran is None or failed is None:
+            fail("factcheck_proof_missing",
+                 "The Arbiter record does not prove the "
+                 "fact checks needed, the fact checks ran "
+                 "and zero failed fact checks. Record all "
+                 "three counts before booking.")
+        elif int(failed) > 0 or int(ran) < int(needed):
+            fail("factcheck_incomplete",
+                 "Fact checks needed %s, fact checks ran "
+                 "%s and failed fact checks %s. Every "
+                 "needed fact check must run with zero "
+                 "failed fact checks before booking."
+                 % (needed, ran, failed))
     for fixture in record.get("fixtures") or []:
         gate_failures = (fixture.get("record") or {}).get(
             "gate_failures")
@@ -428,7 +544,32 @@ def verify_board(rows, arbiter_record=None, slips=None,
         texts["slip name %s" % name] = name
     failures.extend(writing_scan(texts))
 
+    exclusion_reasons = {
+        str(row.get("eventId") or row.get("event_id") or ""):
+        exclusion_reason(
+            row,
+            str(row.get("eventId") or row.get("event_id") or "")
+            in booked_ids)
+        for row in rows}
+    identical_groups = []
+    seen_group_sets = {}
+    for group_name, group_info in categories.items():
+        group_legs = _legs(group_info)
+        if not group_legs:
+            continue
+        group_key = frozenset(
+            str(leg.get("event_id") or leg.get("eventId"))
+            for leg in group_legs)
+        seen_group_sets.setdefault(group_key, []).append(
+            group_name)
+    identical_groups = [names for names in
+                        seen_group_sets.values()
+                        if len(names) > 1]
     return {
+        "exclusion_reasons": exclusion_reasons,
+        "unique_fixture_count": unique_booked,
+        "eligible_selection_count": len(eligible),
+        "identical_leg_set_groups": identical_groups,
         "ok": not failures,
         "withheld": bool(failures),
         "booking_allowed": not failures,

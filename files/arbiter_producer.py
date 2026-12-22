@@ -598,6 +598,12 @@ def build(run_dir, now=None, future_only=True, checker=None):
                                    "rebuild and verify again."}
         board = None
     result["board_verification"] = verdict
+    result["exclusion_reasons"] = verdict.get(
+        "exclusion_reasons") or {}
+    for applied_row in applied:
+        applied_row["exclusion_reason"] = result[
+            "exclusion_reasons"].get(
+                str(applied_row.get("eventId")))
     result["board_data"] = board
     if not verdict["ok"]:
         result["booking_allowed"] = False
