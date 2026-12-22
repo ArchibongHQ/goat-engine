@@ -1173,6 +1173,14 @@ def story_weak_disagreement(v):
     return tier is not None and tier < STORY_WEAK_DATA_TIER
 
 
+def _arbiter_final(v):
+    """Arbiter final selection, one definition in leg_parity."""
+    if _parity is not None:
+        return _parity.arbiter_final(v)
+    arbiter = (v or {}).get("arbiter")
+    return isinstance(arbiter, dict) and arbiter.get("mode") == "live"
+
+
 def speculative_labels(v, cfg=None):
     """Labels that keep a leg off clean slips but allow a labelled
     speculative Lottery leg."""
@@ -1233,9 +1241,13 @@ def slip_admission(leg, cfg, category, verdict=None):
     if audit_verdict(v) == "NOT_SUPPORTED" or \
             audit_verdict(leg) == "NOT_SUPPORTED":
         reasons.append("audit_not_supported")
-    if v.get("thin_data") or leg.get("thin_data"):
+    final = _arbiter_final(v) or _arbiter_final(leg)
+    if (v.get("thin_data") or leg.get("thin_data")) and not (
+            final and category != LOTTERY_CATEGORY):
         reasons.append("thin_data")
-    if category != LOTTERY_CATEGORY:
+    if category != LOTTERY_CATEGORY and not final:
+        # Ranking labels on an Arbiter final rank it behind
+        # cleaner legs. They do not fence clean categories.
         reasons.extend(speculative_labels(v, cfg))
     if is_corners_leg(leg):
         if audit_verdict(v) != "SUPPORTED":
@@ -2416,7 +2428,7 @@ def eligibility(v, cfg):
         return False, f"not_selection:{v.get('verdict')}"
     if audit_verdict(v) == "NOT_SUPPORTED":
         return False, "audit_not_supported"
-    if v.get("thin_data"):
+    if v.get("thin_data") and not _arbiter_final(v):
         return False, "thin_data"
     if is_under_direction(v):
         return False, "under_direction"  # rule 17: Under never slips
@@ -2825,7 +2837,8 @@ def _filtered_pool(cat, eligible, cfg):
     # categories that name exclude_thin_data. Categories without the
     # flag keep the C-plus label-and-penalty rule.
     if build.get("exclude_thin_data"):
-        pool = [v for v in pool if not v.get("thin_data")]
+        pool = [v for v in pool if not v.get("thin_data")
+                or _arbiter_final(v)]
     if build.get("require_xg"):
         # xG slip (5 Dec 2026, Peter-ordered, issue #12): only legs
         # whose fixture carries xG data (any source — PREV_XG,
@@ -3096,7 +3109,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                     and not v.get("early_pass_done")
                     and not is_nonsenior_leg(v)
                     and not (build.get("exclude_thin_data")
-                             and v.get("thin_data"))}
+                             and v.get("thin_data")
+                             and not _arbiter_final(v))}
     by_id = {}
     for v in (verdicts if verdicts is not None else eligible):
         if isinstance(v, dict) and not _gate_false(v) \
@@ -3155,7 +3169,9 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             n_final += 1
         candidates.append(leg)
     if build.get("exclude_thin_data"):
-        candidates = [c for c in candidates if not c.get("thin_data")]
+        candidates = [c for c in candidates
+                      if not c.get("thin_data")
+                      or _arbiter_final(c)]
     if build.get("filters"):
         # A synthetic best-line leg carries no audit or story record
         # of its own, so an audit or story filter fails closed on it
@@ -6168,7 +6184,8 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if is_under_direction(cand):
                     continue
                 if build.get("exclude_thin_data") and \
-                        cand.get("thin_data"):
+                        cand.get("thin_data") and \
+                        not _arbiter_final(cand):
                     continue
                 if rollover_guard_build(name, cfg) is not None and (
                         cand.get("market") != "Over/Under"

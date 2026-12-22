@@ -23,14 +23,28 @@ and no run folder sorting.
 
 Output: arbiter_record.json plus verdicts_arbiter.json. The second
 file keeps the verdict shape slips and report already read, with an
-arbiter stamp naming both engine picks and the chosen engine. The
-Arbiter record chooses one engine pick for every fixture, but the
-board verdict keeps its own gates. A no bet verdict stays no bet
-with its reason, because a story pick behind a no bet gate is not a
-board selection. A selection keeps the board slip eligibility and
-gate labels the engine gates decided for that exact leg. The
-Arbiter record eligibility is its own audit gate and is stamped
-under its own name. It never overwrites board slip eligibility.
+arbiter stamp naming both engine picks, the chosen engine and the
+final pick at the odds that engine chose. The Arbiter record
+chooses one engine pick for every fixture and never rejects both
+picks, but the board verdict keeps its own gates. A no bet verdict
+stays no bet with its reason, because a story pick behind a no bet
+gate is not a board selection, and the Arbiter choice stands in
+the stamp for the record and for scoring. For a selection, the
+chosen leg is the final record that feeds the slips and the
+report, with the headline naming that same leg. A selection that
+the Arbiter chose as written keeps the board slip eligibility and
+gate labels the engine gates decided for that exact leg. A
+different chosen leg is re-gated in one place. The Arbiter record
+eligibility is its own audit gate and is stamped under its own
+name. It never overwrites board slip eligibility. The whole
+board is verified before booking, and any failure withholds
+loudly with the fix named.
+For a selection, the headline equals the Arbiter final and any
+written divergence is named. Eligibility is derived in one place
+only where the board left it undecided or the Arbiter chose a
+different leg, and every row carries a booking trace. The whole
+board verifier then withholds a collapsed or contradictory board
+before booking.
 """
 from __future__ import annotations
 
@@ -145,8 +159,14 @@ def goat_pick(row, cands, offered):
                       "reason": "GOAT story pick %s." % (story.get("story") or "")})
     picks.extend(sorted(cands, key=lambda c: -c["combined_score"]))
     for pick in picks:
+        if _banned(pick.get("market"), pick.get("outcome")):
+            # Banned direction never stands as a card. Pivot to
+            # the next exact candidate instead of crashing the
+            # whole board on one fixture.
+            continue
         exact = _exact(pick, offered)
-        if exact:
+        if exact and not _banned(exact["market"],
+                                 exact["outcome"]):
             return exact
     return None
 
@@ -274,8 +294,36 @@ def _numeric_coverage(value):
     return out
 
 
+def _data_score(row):
+    for key in ("data_score_published", "story_data_100",
+                "data_score"):
+        value = row.get(key)
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            return float(value)
+    return None
+
+
 def _thin(row, event, coverage):
-    if row.get("thin_data") or row.get("listing_only"):
+    """Thin truth from the verdict data score and tier first.
+
+    Replacement board audit, 21 December 2026: a coverage mean
+    that counted missing expected goals, weather and news as
+    zero dragged a fixture with a data score of ninety out of
+    one hundred and a full tier into thin. Twenty of thirty five
+    future finals were falsely thin. The verdict score and tier
+    are the truth. The coverage mean is only a fallback when no
+    score, tier or thin stamp was recorded.
+    """
+    score = _data_score(row)
+    tier = str(row.get("data_tier") or "").lower()
+    if score is not None:
+        return score < 40.0
+    if tier in ("thin", "full"):
+        return tier == "thin"
+    if isinstance(row.get("thin_data"), bool):
+        return row["thin_data"]
+    if row.get("listing_only"):
         return True
     if row.get("stats_enriched") is False:
         return True
@@ -435,6 +483,7 @@ def _card(engine, row, pick, packet, raw_markets, cands, now_ts, event=None):
                     + (["copied_producer_not_oracle_import"] if copied else []),
             "thin_data": thin,
             "data_tier": "thin" if thin else "full",
+            "market_family": pick.get("family"),
             "evidence_source": evidence.get("source") or (
                 "goat_verdict" if engine == "goat" else "missing"),
         },
@@ -522,66 +571,213 @@ def build(run_dir, now=None, future_only=True, checker=None):
     result = arbiter_live.run_live(bundle, checker=checker)
     result["future_fixtures"] = len(fixtures)
     result["generated_at_wat"] = now.isoformat()
-    applied = apply_to_verdicts(result, rows)
+    applied = apply_to_verdicts(result, rows, now=now)
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir)
     result["slips_source"] = "repository_slip_builder"
+    # Board level verification before booking (Peter order,
+    # 18:10 West Africa Time on 21 December 2026). Any failure
+    # withholds loudly and names the fix. A collapsed board
+    # never ships and no code is minted from it.
+    try:
+        import arbiter_board_verifier
+        import board_presentation
+        board = board_presentation.board_data(applied, now)
+        verdict = arbiter_board_verifier.verify_board(
+            applied, arbiter_record=result,
+            slips=result["repository_slips"], board_data=board,
+            now=now)
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        verdict = {"ok": False, "withheld": True,
+                   "booking_allowed": False,
+                   "failures": [{"code": "board_verifier_failed",
+                                 "detail": "%s: %s"
+                                 % (type(exc).__name__, exc)}],
+                   "counts": {},
+                   "fix_dispatch": "Fix the board verifier, then "
+                                   "rebuild and verify again."}
+        board = None
+    result["board_verification"] = verdict
+    result["board_data"] = board
+    if not verdict["ok"]:
+        result["booking_allowed"] = False
+        result["withheld"] = True
     return result, rows, selected
 
 
-def apply_to_verdicts(result, rows):
+def _headline_divergence(row, final, board_is_selection=True):
+    """Named divergence when the written headline differed."""
+    rationale = str(row.get("rationale") or "")
+    marker = "Analysis pick:"
+    if marker not in rationale:
+        return None
+    written = rationale.split(marker, 1)[1].strip()
+    written = written.split(". Confidence")[0].strip().rstrip(".")
+    final_text = "%s %s" % (final["market"], final["outcome"])
+    if written.lower().startswith(final_text.lower()):
+        return None
+    closing = ("The Arbiter final is the headline."
+               if board_is_selection else
+               "The board verdict stays No bet, so the Arbiter "
+               "final is recorded for scoring and is not the "
+               "board headline.")
+    return ("Written analysis headline differed from the Arbiter "
+            "final. Written headline: %s. Arbiter final: %s %s "
+            "at odds %.2f. %s"
+            % (written, final["market"], final["outcome"],
+               float(final["odds"]), closing))
+
+
+def _stamp_eligibility(row, now, preserve_board_stamp=False):
+    """Eligibility stamped in one place, board gates preserved.
+
+    A No bet row is never slip eligible. A stale eligible stamp
+    on a No bet row is cleared to false. A false or undecided
+    No bet stamp is preserved exactly as the board gates left
+    it, and the booking trace names the No bet reason, so an
+    undecided stamp can never be read as eligible.
+
+    A selection whose board stamp was decided for the exact
+    leg that stands keeps that stamp. A selection with no
+    decided stamp, or one where the Arbiter chose a different
+    leg, reads the same clean pool gate the board cards read,
+    judged at the same time, with the old stamp cleared first
+    so a stale stamp cannot judge itself or carry across legs.
+    The Arbiter record eligibility keeps its own name in the
+    arbiter stamp and never overwrites this board stamp.
+    """
+    if row.get("verdict") != "SELECTION":
+        if row.get("slip_eligible") is True:
+            row["slip_eligible"] = False
+        if isinstance(row.get("arbiter"), dict):
+            row["arbiter"]["slip_eligible"] = row.get(
+                "slip_eligible")
+        return False
+    if preserve_board_stamp and isinstance(
+            row.get("slip_eligible"), bool):
+        if isinstance(row.get("arbiter"), dict):
+            row["arbiter"]["slip_eligible"] = row["slip_eligible"]
+        return row["slip_eligible"]
+    probe = dict(row)
+    probe["slip_eligible"] = None
+    nested = probe.get("one_engine")
+    if isinstance(nested, dict):
+        nested = dict(nested)
+        nested["slip_eligible"] = None
+        probe["one_engine"] = nested
+    try:
+        import board_presentation
+        eligible = board_presentation.gate_pass(probe, now)
+    except Exception:  # noqa: BLE001 - fail closed, named by gate
+        eligible = False
+    row["slip_eligible"] = bool(eligible)
+    if isinstance(row.get("arbiter"), dict):
+        row["arbiter"]["slip_eligible"] = bool(eligible)
+    return bool(eligible)
+
+
+def apply_to_verdicts(result, rows, now=None):
+    """Apply Arbiter finals to verdict rows as one final record.
+
+    The Arbiter stamp always records the choice between the
+    GOAT pick and the Oracle pick, with the record eligibility
+    under its own name. The board verdict keeps its own gates.
+    A No bet verdict stays No bet with its reason, its gate
+    labels and its eligibility stamp exactly as written, and
+    the Arbiter final is kept in the stamp for the record and
+    for scoring. It never enters the slip pool.
+
+    A selection where the Arbiter chose the board leg itself
+    keeps every board field decided for that exact leg. A
+    selection where the Arbiter chose a different leg takes
+    the final market, outcome, family, thin truth and audit
+    stamp, carries the regate label, and has eligibility
+    derived again by the clean pool gate. Either way the
+    headline equals the Arbiter final, any written divergence
+    is named, and every row carries a booking trace, so the
+    report cards, the slip pool and the written headline
+    cannot read different boards. Rows with no final pick
+    lose any stale Arbiter stamp and still get a named trace.
+    """
+    now = now or datetime.now(WAT)
     by_id = {f["event_id"]: f for f in result["fixtures"]}
     out = []
     for row in rows:
         new = copy.deepcopy(row)
         fixture = by_id.get(str(row.get("eventId")))
-        if fixture and fixture.get("final_pick"):
+        has_final = bool(fixture and fixture.get("final_pick"))
+        preserve_stamp = False
+        if has_final:
             final = fixture["final_pick"]
             record = fixture["record"]
             chosen_card = (fixture["goat_card"]
                            if final["chosen_engine"] == "goat"
                            else fixture["oracle_card"])
-            # The Arbiter stamp always records the fact check and the
-            # choice between the GOAT pick and the Oracle pick. The
-            # record eligibility keeps its own name so it can never
-            # be read as board slip eligibility.
+            is_selection = row.get("verdict") == "SELECTION"
+            divergence = _headline_divergence(
+                new, final, board_is_selection=is_selection)
+            # The Arbiter stamp always records the fact check
+            # and the choice between the GOAT pick and the
+            # Oracle pick. The record eligibility keeps its
+            # own name so it can never be read as board slip
+            # eligibility.
             new["arbiter"] = {
-                "mode": "live", "chosen_engine": final["chosen_engine"],
-                "path": record.get("path"), "reason": record.get("reason"),
+                "mode": "live",
+                "chosen_engine": final["chosen_engine"],
+                "path": record.get("path"),
+                "reason": record.get("reason"),
                 "agreement": final.get("agreement"),
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
-                "final_pick": {
-                    "market": final["market"],
-                    "specifier": final["specifier"],
-                    "outcome": final["outcome"],
-                    "odds": final["odds"],
-                },
                 "presentation": fixture.get("presentation"),
-                "record_slip_eligible": bool(record.get("slip_eligible")),
+                "record_slip_eligible": bool(
+                    record.get("slip_eligible")),
                 "gate_failures": record.get("gate_failures"),
+                "final_pick": final,
             }
             new["arbiter_agreement"] = bool(final.get("agreement"))
-            if row.get("verdict") == "SELECTION":
-                if not new.get("data_tier"):
-                    new["data_tier"] = (
-                        "thin" if row.get("thin_data") else "full")
+            headline = ("Arbiter final: %s%s %s at odds %.2f. "
+                        "Chosen engine: %s."
+                        % (final["market"],
+                           " (%s)" % final["specifier"]
+                           if final["specifier"] else "",
+                           final["outcome"], float(final["odds"]),
+                           final["chosen_engine"]))
+            if is_selection:
                 same_leg = (
-                    str(row.get("market") or "") == str(final["market"])
+                    str(row.get("market") or "")
+                    == str(final["market"])
                     and str(row.get("specifier") or "")
                     == str(final["specifier"] or "")
                     and str(row.get("outcome") or "")
                     == str(final["outcome"]))
+                preserve_stamp = same_leg
+                if final.get("market_family"):
+                    new["market_family"] = final["market_family"]
                 if same_leg:
-                    # The Arbiter chose the board selection itself.
-                    # Every board field was decided for this exact
-                    # leg, so keep the row exactly as written. The
-                    # de-vigged implied chance, the push aware value,
-                    # the thin data flag, the gate labels, and the
-                    # slip eligibility must never be recomputed from
-                    # the Arbiter card, whose coverage and audit
-                    # fields answer a different question.
-                    pass
+                    # The Arbiter chose the board selection
+                    # itself. Every board field was decided
+                    # for this exact leg, so keep the row as
+                    # written. The de-vigged implied chance,
+                    # the push aware value, the thin data
+                    # flag, the gate labels, and the slip
+                    # eligibility must never be recomputed
+                    # from the Arbiter card, whose coverage
+                    # and audit fields answer a different
+                    # question. Only fields the board left
+                    # blank are filled from the final record.
+                    if not isinstance(new.get("thin_data"), bool):
+                        new["thin_data"] = bool(
+                            final.get("thin_data"))
+                    if not new.get("data_tier"):
+                        new["data_tier"] = (
+                            "thin" if new.get("thin_data")
+                            else "full")
+                    if not isinstance(new.get("lb_ev"),
+                                      (int, float)) and isinstance(
+                            final.get("lower_bound_ev"),
+                            (int, float)):
+                        new["lb_ev"] = final["lower_bound_ev"]
                 else:
                     new["market"] = final["market"]
                     new["specifier"] = final["specifier"]
@@ -589,42 +785,125 @@ def apply_to_verdicts(result, rows):
                     new["odds"] = final["odds"]
                     new["confidence"] = round(
                         final["probability"] * 100, 1)
-                    new["implied_prob"] = round(100 / final["odds"], 2)
+                    new["implied_prob"] = round(
+                        100 / final["odds"], 2)
                     new["ev_value"] = round(
-                        (final["probability"] * final["odds"] - 1) * 100, 2)
-                    # The Arbiter chose a different exact leg than
-                    # the board selection. That leg has not passed
-                    # the board gates, so eligibility is undecided
-                    # and the slip builder must gate it itself. A
-                    # stale true or false from the other leg must
-                    # never carry across.
+                        (final["probability"] * final["odds"] - 1)
+                        * 100, 2)
+                    if isinstance(final.get("lower_bound_ev"),
+                                  (int, float)):
+                        new["lb_ev"] = final["lower_bound_ev"]
+                    new["thin_data"] = bool(final.get("thin_data"))
+                    new["data_tier"] = final.get("data_tier") or (
+                        "thin" if final.get("thin_data") else "full")
+                    # The Arbiter chose a different exact leg
+                    # than the board selection. That leg has
+                    # not passed the board gates, so the old
+                    # stamp is cleared and eligibility is
+                    # derived again below by the clean pool
+                    # gate. A stale true or false from the
+                    # other leg must never carry across.
                     new["slip_eligible"] = None
                     new["slip_ineligible_reason"] = None
                     labels = list(new.get("gate_labels") or [])
                     if "arbiter_chosen_leg_regate" not in labels:
                         labels.append("arbiter_chosen_leg_regate")
                     new["gate_labels"] = labels
-                audit_status = ((chosen_card.get("core") or {}).get("audit")
-                                or {}).get("status")
-                if audit_status and not same_leg:
-                    verifier = dict(new.get("goal_verifier") or {})
-                    verifier["evidence_audit"] = {
-                        "verdict": audit_status,
-                        "audited_market": final["market"],
-                        "audited_specifier": final["specifier"],
-                        "audited_outcome": final["outcome"],
-                        "audited_odds": final["odds"],
-                    }
-                    new["goal_verifier"] = verifier
+                audit_status = ((chosen_card.get("core") or {})
+                                .get("audit") or {}).get("status")
+                if audit_status:
+                    existing = ((new.get("goal_verifier") or {})
+                                .get("evidence_audit") or {})
+                    if not same_leg or (
+                            str(existing.get("audited_market") or "")
+                            != str(final["market"])
+                            or str(existing.get(
+                                "audited_outcome") or "")
+                            != str(final["outcome"])):
+                        verifier = dict(
+                            new.get("goal_verifier") or {})
+                        verifier["evidence_audit"] = {
+                            "verdict": audit_status,
+                            "audited_market": final["market"],
+                            "audited_specifier": final["specifier"],
+                            "audited_outcome": final["outcome"],
+                            "audited_odds": final["odds"],
+                        }
+                        new["goal_verifier"] = verifier
+                    new["evidence_audit_stale"] = False
+                new["headline_market"] = final["market"]
+                new["headline_specifier"] = final["specifier"]
+                new["headline_outcome"] = final["outcome"]
+                new["headline_divergence"] = divergence
+                if divergence:
+                    headline += " " + divergence
+                old_rationale = str(
+                    new.get("rationale") or "").strip()
+                new["rationale"] = (
+                    headline + " " + old_rationale).strip()
                 new["no_bet_reason"] = None
                 new["no_bet_reason_code"] = None
-            # A no bet verdict keeps its verdict, its empty market
-            # fields, its reason, its gate labels, and its slip
-            # eligibility exactly as written. Only the Arbiter stamp
-            # above is added, for the record and for scoring.
+            else:
+                # A No bet verdict keeps its verdict, its
+                # empty market fields, its reason, its gate
+                # labels, and its slip eligibility exactly as
+                # written. Only the Arbiter stamp above, the
+                # recorded final headline fields naming the
+                # board row itself, and thin fields the board
+                # left blank are added, for the record and
+                # for scoring. A story pick behind a No bet
+                # gate is never promoted into a selection.
+                if not isinstance(new.get("thin_data"), bool):
+                    new["thin_data"] = bool(final.get("thin_data"))
+                if not new.get("data_tier"):
+                    new["data_tier"] = (
+                        "thin" if new.get("thin_data") else "full")
+                new["headline_market"] = row.get("market")
+                new["headline_specifier"] = row.get("specifier")
+                new["headline_outcome"] = row.get("outcome")
+                new["headline_divergence"] = divergence
+                recorded = (
+                    "Arbiter final recorded: %s%s %s at odds "
+                    "%.2f. Chosen engine: %s. The board verdict "
+                    "stays No bet, so this final is kept for "
+                    "the record and for scoring and it does "
+                    "not enter the slip pool."
+                    % (final["market"],
+                       " (%s)" % final["specifier"]
+                       if final["specifier"] else "",
+                       final["outcome"], float(final["odds"]),
+                       final["chosen_engine"]))
+                if divergence:
+                    recorded += " " + divergence
+                old_rationale = str(
+                    new.get("rationale") or "").strip()
+                new["rationale"] = (
+                    recorded + " " + old_rationale).strip()
+        else:
+            # A stale Arbiter stamp from an earlier board must
+            # not make a started or No bet row read as a final.
+            new.pop("arbiter", None)
+            new.pop("arbiter_agreement", None)
+            preserve_stamp = new.get("verdict") == "SELECTION"
+        eligible = _stamp_eligibility(
+            new, now, preserve_board_stamp=preserve_stamp)
+        kickoff = _kickoff(new)
+        if new.get("verdict") != "SELECTION":
+            trace = {"state": "no_bet",
+                     "reason": new.get("no_bet_reason_code")
+                     or "no_bet"}
+        elif kickoff is not None and kickoff <= now:
+            trace = {"state": "started_not_bookable",
+                     "reason": "kicked_off"}
+        elif eligible:
+            trace = {"state": "in_slip_pool",
+                     "reason": "clean pool consideration; booked "
+                               "state is named on the slip trace"}
+        else:
+            trace = {"state": "watchlist",
+                     "reason": "hard gate named on the board card"}
+        new["booking_trace"] = trace
         out.append(new)
-    # Future fixtures first, then started, each by kickoff.
-    now = datetime.now(WAT)
     out.sort(key=lambda r: (0 if (_kickoff(r) or now) > now else 1,
                             _kickoff(r) or now))
     return out

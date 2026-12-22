@@ -13,7 +13,12 @@ import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(seed = {}, now) {
-  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD }, ...(now ? { now } : {}) });
+  // Isolate the board history from the real local daily run
+  // folders, as the other admin test files already do. Without
+  // this, a real withheld incident on this machine stands in
+  // front of the seeded incident and the seeded assertion
+  // reads the wrong record.
+  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests' }, ...(now ? { now } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {

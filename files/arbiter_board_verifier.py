@@ -1,0 +1,442 @@
+"""Arbiter board level verifier, before booking.
+
+Peter order, 18:10 West Africa Time on 21 December 2026. The
+Arbiter was supposed to catch and solve board faults. Instead
+the joining layer created them, and a collapsed board shipped:
+six unique fixtures on the slips, most of them repeated, false
+thin stamps on twenty fixtures, a headline that named a
+different market from the final pick, and eligibility stamps
+that contradicted the cards.
+
+This verifier is the permanent root cause fix. It reads one
+final record and proves, before any code is minted:
+
+- counts reconcile across fixtures, selections, No bet rows,
+  the slip pool and booked slips;
+- unique fixture coverage and the repetition ratio do not
+  collapse while eligible selections exist;
+- eligible routing never contradicts watchlist or No bet;
+- thin truth agrees with the data score, the data tier and
+  the statistics record;
+- the headline equals the Arbiter final, Chelsea included;
+- every fixture has a selected to booked trace;
+- identical leg sets are named as the same slip, never as
+  different slips with different codes;
+- empty categories carry named reasons;
+- gate failures and producer faults are named;
+- one board identity per date and channel, so a duplicate
+  delivery is caught before it ships twice;
+- channel and card text passes the writing scan: no banned
+  dash, no shorthand labels, and counts, odds, times and names
+  that match the final record.
+
+Any failure withholds the board loudly and names the fix that
+must be dispatched. A collapsed board never ships. The Arbiter
+still chooses the GOAT pick or the Oracle pick only. It never
+invents a third pick, never swaps markets and never rejects
+both engines. A No bet board verdict keeps its reason and its
+eligibility state, with the Arbiter choice standing in the
+stamp for the record and for scoring. The board gate, not the
+Arbiter, keeps that fixture off the slips. For a No bet row
+the verifier therefore checks the final pick against the
+Arbiter stamp, and an explicit undecided eligibility value
+with a named No bet reason is a named gate state, not an
+unstamped row. Selection rows keep every strict check.
+"""
+from __future__ import annotations
+
+import math
+import re
+
+BANNED_DASHES = ("\u2014", "\u2013")
+SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT",
+             "NO_BET", "SELECTION")
+COVERAGE_FLOOR_SHARE = 1.0 / 3.0
+REPETITION_RATIO_CEILING = 2.0
+
+
+def _rows(data, key="verdicts"):
+    if isinstance(data, dict):
+        return data.get(key) or data.get("rows") or []
+    return data or []
+
+
+def _categories(slips):
+    if isinstance(slips, dict):
+        cats = slips.get("categories") or slips
+        if isinstance(cats, dict):
+            return cats
+    return {}
+
+
+def _legs(info):
+    if isinstance(info, dict):
+        return info.get("legs") or []
+    return []
+
+
+def _leg_key(leg):
+    return (str(leg.get("event_id") or leg.get("eventId") or ""),
+            str(leg.get("market") or ""),
+            str(leg.get("specifier") or ""),
+            str(leg.get("outcome") or ""))
+
+
+def _data_score(row):
+    for key in ("data_score_published", "story_data_100",
+                "data_score"):
+        value = row.get(key)
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            return float(value)
+    return None
+
+
+def writing_scan(texts):
+    """Writing scan over channel, card and slip name text.
+
+    Returns named failures. The banned dash characters and the
+    shorthand labels Peter banned in reader text fail the scan.
+    Full sentences in plain words pass.
+    """
+    failures = []
+    for name, text in (texts or {}).items():
+        text = str(text or "")
+        for dash in BANNED_DASHES:
+            if dash in text:
+                failures.append({
+                    "code": "writing_banned_dash",
+                    "detail": "%s carries a banned dash character. "
+                              "Rewrite with a comma, colon or full "
+                              "stop." % name})
+                break
+        for token in SHORTHAND:
+            if re.search(r"\b%s\b" % re.escape(token), text):
+                failures.append({
+                    "code": "writing_shorthand",
+                    "detail": "%s carries shorthand %s. Write the "
+                              "full words in a full sentence."
+                              % (name, token)})
+    return failures
+
+
+def verify_board(rows, arbiter_record=None, slips=None,
+                 board_data=None, codes=None, deliveries=None,
+                 channel_text=None, now=None):
+    """Verify one board from its final record. Pure, no I/O.
+
+    Returns a dict with ok, withheld, failures and counts.
+    Every failure names the fix that must be dispatched.
+    """
+    rows = [r for r in _rows(rows) if isinstance(r, dict)]
+    record = arbiter_record or {}
+    categories = _categories(slips)
+    failures = []
+
+    def fail(code, detail):
+        failures.append({"code": code, "detail": detail})
+
+    selections = [r for r in rows if r.get("verdict") == "SELECTION"]
+    no_bets = [r for r in rows if r.get("verdict") != "SELECTION"]
+    finals = record.get("final_picks") or []
+    final_by_id = {str(f.get("event_id")): f for f in finals
+                   if isinstance(f, dict)}
+    pool = [r for r in selections
+            if isinstance(r.get("arbiter"), dict)
+            and r["arbiter"].get("mode") == "live"]
+    eligible = [r for r in selections
+                if r.get("slip_eligible") is True]
+
+    booked_entries = []
+    for name, info in categories.items():
+        for leg in _legs(info):
+            booked_entries.append((name, leg))
+    booked_ids = {str(leg.get("event_id") or leg.get("eventId"))
+                  for _name, leg in booked_entries}
+    unique_booked = len(booked_ids)
+    entries = len(booked_entries)
+    ratio = (entries / unique_booked) if unique_booked else 0.0
+
+    counts = {
+        "fixtures": len(rows), "selections": len(selections),
+        "no_bets": len(no_bets), "arbiter_finals": len(finals),
+        "pool": len(pool), "eligible": len(eligible),
+        "booked_entries": entries, "unique_booked": unique_booked,
+        "repetition_ratio": round(ratio, 3),
+        "categories": len(categories),
+        "empty_categories": sum(
+            1 for info in categories.values() if not _legs(info)),
+    }
+
+    if len(selections) + len(no_bets) != len(rows):
+        fail("counts_do_not_reconcile",
+             "Selections plus No bet rows do not sum to fixtures. "
+             "Fix the final record before booking.")
+    if board_data:
+        header = (board_data.get("header") or {}).get("counts") or {}
+        card_sum = sum(int(header.get(k) or 0) for k in (
+            "slip_eligible", "watchlist", "no_bets", "started"))
+        if header and card_sum != len(rows):
+            fail("card_counts_do_not_reconcile",
+                 "Board card counts sum to %d beside %d fixtures. "
+                 "Rebuild the cards from the same final record."
+                 % (card_sum, len(rows)))
+        if header and int(header.get("fixtures") or 0) != len(rows):
+            fail("card_fixture_count_stale",
+                 "Board cards count %s fixtures beside %d final "
+                 "rows. The cards are stale. Rebuild them from "
+                 "the same final record."
+                 % (header.get("fixtures"), len(rows)))
+
+    coverage_base = max(len(eligible), len(pool))
+    if coverage_base >= 10 and unique_booked < math.ceil(
+            coverage_base * COVERAGE_FLOOR_SHARE):
+        fail("slip_coverage_collapsed",
+             "Only %d unique fixtures reached the slips from %d "
+             "eligible selections. Coverage collapsed. Fix slip "
+             "filling before booking, never pad."
+             % (unique_booked, coverage_base))
+    if unique_booked and ratio > REPETITION_RATIO_CEILING:
+        fail("slip_repetition_collapsed",
+             "Booked slips carry %d entries over %d unique "
+             "fixtures, a repetition ratio of %.2f. The same "
+             "fixtures repeat instead of covering the board."
+             % (entries, unique_booked, ratio))
+
+    for row in rows:
+        name = "%s against %s" % (row.get("home"), row.get("away"))
+        stamp = row.get("slip_eligible")
+        arbiter_stamp = row.get("arbiter") \
+            if isinstance(row.get("arbiter"), dict) else {}
+        no_bet_gate_state = (
+            row.get("verdict") != "SELECTION"
+            and stamp is None
+            and "slip_eligible" in row
+            and bool(row.get("no_bet_reason_code")
+                     or row.get("no_bet_reason"))
+            and isinstance(arbiter_stamp.get("final_pick"),
+                           dict))
+        if not isinstance(stamp, bool) \
+                and not no_bet_gate_state:
+            fail("eligibility_unstamped",
+                 "%s has no eligibility stamp. Derive the stamp "
+                 "in one place for selection and No bet rows."
+                 % name)
+        if row.get("verdict") != "SELECTION" and stamp is True:
+            fail("no_bet_stamped_eligible",
+                 "%s is No bet and stamped slip eligible. A No "
+                 "bet row is never slip eligible." % name)
+        score = _data_score(row)
+        tier = str(row.get("data_tier") or "").lower()
+        if score is not None and isinstance(
+                row.get("thin_data"), bool):
+            if bool(row["thin_data"]) != (score < 40.0):
+                fail("thin_truth_mismatch",
+                     "%s has data score %.0f out of one hundred "
+                     "and thin stamp %s. Thin truth comes from "
+                     "the data score and tier."
+                     % (name, score, row["thin_data"]))
+        if tier in ("thin", "full") and isinstance(
+                row.get("thin_data"), bool):
+            if bool(row["thin_data"]) != (tier == "thin"):
+                fail("thin_tier_mismatch",
+                     "%s has data tier %s and thin stamp %s."
+                     % (name, tier, row["thin_data"]))
+        final = final_by_id.get(str(row.get("eventId")))
+        if final is not None and \
+                row.get("verdict") == "SELECTION":
+            # Thin truth comes from the data score and tier
+            # first. A same leg board row keeps its own thin
+            # stamp, and the row stamp is checked against the
+            # score and tier above. The final pick is checked
+            # against that same truth, never against a stale
+            # stamp alone.
+            if score is not None:
+                expected_thin = score < 40.0
+            elif tier in ("thin", "full"):
+                expected_thin = tier == "thin"
+            else:
+                expected_thin = bool(row.get("thin_data"))
+            if bool(final.get("thin_data")) != expected_thin:
+                fail("final_thin_mismatch",
+                     "%s final pick thin stamp %s beside verdict "
+                     "thin truth %s. Preserve the verdict thin "
+                     "truth into the final."
+                     % (name, final.get("thin_data"),
+                        expected_thin))
+            if (str(final.get("market")) != str(row.get("market"))
+                    or str(final.get("outcome"))
+                    != str(row.get("outcome"))):
+                fail("final_record_mismatch",
+                     "%s final pick %s %s beside board row %s %s. "
+                     "One final record must feed every surface."
+                     % (name, final.get("market"),
+                        final.get("outcome"), row.get("market"),
+                        row.get("outcome")))
+        if final is not None and \
+                row.get("verdict") != "SELECTION":
+            # The board gate keeps this fixture off the slips,
+            # so the row market fields stay empty. The Arbiter
+            # choice must still stand in the stamp exactly as
+            # recorded, at the odds the chosen engine chose.
+            stamped = arbiter_stamp.get("final_pick")
+            if isinstance(stamped, dict) and (
+                    str(stamped.get("market"))
+                    != str(final.get("market"))
+                    or str(stamped.get("outcome"))
+                    != str(final.get("outcome"))
+                    or str(stamped.get("specifier") or "")
+                    != str(final.get("specifier") or "")):
+                fail("final_record_mismatch",
+                     "%s final pick %s %s beside Arbiter stamp "
+                     "%s %s. One final record must feed every "
+                     "surface."
+                     % (name, final.get("market"),
+                        final.get("outcome"),
+                        stamped.get("market"),
+                        stamped.get("outcome")))
+        headline_market = row.get("headline_market")
+        headline_outcome = row.get("headline_outcome")
+        if row.get("verdict") == "SELECTION" \
+                and headline_market and (
+                str(headline_market) != str(row.get("market"))
+                or str(headline_outcome) != str(row.get("outcome"))):
+            fail("headline_differs_from_final",
+                 "%s headline %s %s differs from the final %s %s. "
+                 "The headline equals the Arbiter final, or the "
+                 "divergence is named beside it."
+                 % (name, headline_market, headline_outcome,
+                    row.get("market"), row.get("outcome")))
+        rationale = str(row.get("rationale") or "")
+        if row.get("verdict") == "SELECTION" \
+                and "Analysis pick:" in rationale \
+                and final is not None:
+            written = rationale.split("Analysis pick:", 1)[1]
+            written = written.split(". Confidence")[0].strip()
+            final_text = "%s %s" % (row.get("market"),
+                                    row.get("outcome"))
+            if not written.lower().startswith(
+                    final_text.lower()) and \
+                    "headline differed" not in rationale:
+                fail("written_headline_differs_from_final",
+                     "%s written headline %s differs from the "
+                     "final %s with no named divergence."
+                     % (name, written, final_text))
+        trace = row.get("booking_trace")
+        if not isinstance(trace, dict) or not trace.get("state"):
+            fail("booking_trace_missing",
+                 "%s has no selected to booked trace. Every "
+                 "fixture names booked, pool, watchlist, started "
+                 "or No bet with a reason." % name)
+        elif trace.get("state") == "in_slip_pool" and stamp is False:
+            fail("eligible_routing_contradiction",
+                 "%s is traced into the slip pool and stamped "
+                 "not eligible. Routing and stamp must agree."
+                 % name)
+
+    by_id = {str(r.get("eventId")): r for r in rows}
+    for name, leg in booked_entries:
+        row = by_id.get(str(leg.get("event_id")
+                            or leg.get("eventId")))
+        if row is None:
+            fail("booked_leg_unknown_fixture",
+                 "Slip %s carries a fixture with no final row."
+                 % name)
+            continue
+        if row.get("verdict") != "SELECTION" \
+                or row.get("slip_eligible") is not True:
+            fail("booked_leg_not_eligible",
+                 "Slip %s books %s against %s, which is not a "
+                 "stamped eligible selection."
+                 % (name, row.get("home"), row.get("away")))
+        if leg.get("odds") is not None and row.get("odds") \
+                is not None and abs(float(leg["odds"])
+                                    - float(row["odds"])) > 1e-9:
+            fail("booked_leg_odds_mismatch",
+                 "Slip %s odds %s beside final odds %s for %s "
+                 "against %s."
+                 % (name, leg["odds"], row["odds"],
+                    row.get("home"), row.get("away")))
+
+    seen_sets = {}
+    for name, info in categories.items():
+        legs = _legs(info)
+        if not legs:
+            reason = (info or {}).get("empty_reason") \
+                if isinstance(info, dict) else None
+            if not reason:
+                fail("empty_category_no_reason",
+                     "Category %s ships empty with no named "
+                     "reason." % name)
+            continue
+        key = tuple(sorted(_leg_key(leg) for leg in legs))
+        code = (codes or {}).get(name) if isinstance(
+            codes, dict) else None
+        if key in seen_sets:
+            other_name, other_code = seen_sets[key]
+            if other_name != name:
+                fail("identical_leg_sets_named_differently",
+                     "Categories %s and %s carry identical leg "
+                     "sets under different names%s. Identical "
+                     "leg sets are the same slip and must be "
+                     "named as the same slip."
+                     % (other_name, name,
+                        " with codes %s and %s" % (other_code, code)
+                        if code or other_code else ""))
+        else:
+            seen_sets[key] = (name, code)
+
+    summary = record.get("summary") or {}
+    if int(summary.get("producer_faults") or 0) > 0:
+        fail("producer_faults_present",
+             "The Arbiter record names %s producer faults. Fix "
+             "the producer before booking."
+             % summary.get("producer_faults"))
+    for fixture in record.get("fixtures") or []:
+        gate_failures = (fixture.get("record") or {}).get(
+            "gate_failures")
+        if gate_failures and not fixture.get("final_pick"):
+            fail("gate_failure_no_final",
+                 "Fixture %s has gate failures %s and no final "
+                 "pick. The Arbiter must still choose the GOAT "
+                 "pick or the Oracle pick."
+                 % (fixture.get("event_id"), gate_failures))
+
+    seen_delivery = {}
+    for entry in deliveries or []:
+        if not isinstance(entry, dict):
+            continue
+        key = (str(entry.get("date")), str(entry.get("channel")))
+        board_id = str(entry.get("board_id") or "")
+        if key in seen_delivery and seen_delivery[key] != board_id \
+                and not entry.get("supersedes"):
+            fail("duplicate_delivery_identity",
+                 "Date %s channel %s already carries board %s "
+                 "beside board %s with no named supersession. "
+                 "One board identity per date and channel."
+                 % (key[0], key[1], seen_delivery[key], board_id))
+        seen_delivery[key] = board_id
+
+    texts = {}
+    if channel_text:
+        texts["channel text"] = channel_text
+    for card in (board_data or {}).get("cards") or []:
+        if card.get("card_text"):
+            texts["card %s" % card.get("fixture_id")] = \
+                card["card_text"]
+    for name in categories:
+        texts["slip name %s" % name] = name
+    failures.extend(writing_scan(texts))
+
+    return {
+        "ok": not failures,
+        "withheld": bool(failures),
+        "booking_allowed": not failures,
+        "failures": failures,
+        "counts": counts,
+        "fix_dispatch": ("Dispatch a fix for every named failure, "
+                         "then rebuild and verify again. Never "
+                         "ship a collapsed board."
+                         if failures else
+                         "No fix needed. The board verified."),
+    }

@@ -59,7 +59,8 @@ def _clean_core(raw):
         out["audit"] = {k: audit[k] for k in (
             "status", "ts", "leg", "odds", "evidence_ids", "method",
             "faults") if k in audit and not SECRET_KEY.search(k)}
-    for name in ("thin_data", "data_tier", "evidence_source"):
+    for name in ("thin_data", "data_tier", "evidence_source",
+                 "market_family"):
         if name in raw:
             out[name] = raw[name]
     return out
@@ -241,6 +242,7 @@ def _final_pick(clean, core, record, fixture):
         "data_tier": core.get("data_tier") or (
             "thin" if core.get("thin_data") else "full"),
         "evidence_source": core.get("evidence_source"),
+        "market_family": core.get("market_family"),
     }
 
 
