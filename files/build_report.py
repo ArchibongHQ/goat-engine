@@ -2233,6 +2233,22 @@ def _slip_code(codes, slip, display=None):
         return codes[display[cat]]
     if cat and codes.get(cat):
         return codes[cat]
+    # The booker may key the code by the achieved odds name
+    # while the slip carries the base name, for example
+    # Double Pick booked as Double Pick with achieved odds
+    # in brackets. Judge those as one slip, never print a
+    # booked heading without its code.
+    wanted = {name, (display or {}).get(cat) or ""} - {""}
+    for key, code in codes.items():
+        if not code:
+            continue
+        base = key
+        for marker in (" (achieved ", " ("):
+            if marker in base and base.endswith(" odds)"):
+                base = base.split(marker, 1)[0]
+                break
+        if base in wanted:
+            return code
     return ""
 
 
