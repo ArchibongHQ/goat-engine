@@ -20,6 +20,7 @@ import build_report  # noqa: E402
 import completeness_coverage  # noqa: E402
 import leg_parity  # noqa: E402
 import refresh_selection_odds  # noqa: E402
+import release_gates  # noqa: E402
 import repair_evidence  # noqa: E402
 import stage_run_chain  # noqa: E402
 import validate_board  # noqa: E402
@@ -152,6 +153,31 @@ class Recurrence20261222Test(unittest.TestCase):
                       leg_parity.audit_block_reasons(verdict))
         self.assertFalse(leg_parity.slip_admission_ok(
             "Lottery ticket", verdict))
+
+    def test_release_gate_reads_bound_audit_only(self):
+        # 22 Dec shape: the audit bound to the shipped leg was
+        # weakly supported, while a stamped audit of a different
+        # leg read unverifiable. The release gate counted both
+        # and withheld eight slip eligible picks as watchlist.
+        verdict = {
+            "eventId": "sr:match:77499726", "verdict": "SELECTION",
+            "market": "Home O/U", "outcome": "Over 0.5",
+            "specifier": "total=0.5", "odds": 1.10,
+            "goal_verifier": {
+                "evidence_audit": {
+                    "verdict": "WEAKLY_SUPPORTED",
+                    "audited_market": "Home O/U",
+                    "audited_outcome": "Over 0.5",
+                    "audited_specifier": "total=0.5",
+                    "audited_odds": 1.10, "evidence_stale": False},
+                "swap_target_audit": {
+                    "verdict": "UNVERIFIABLE",
+                    "audited_market": "Away O/U",
+                    "audited_outcome": "Over 1.5",
+                    "audited_specifier": "total=1.5",
+                    "audited_odds": 4.30, "evidence_stale": True}}}
+        disposition = release_gates.audit_disposition(verdict)
+        self.assertEqual(disposition["status"], "ok")
 
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only

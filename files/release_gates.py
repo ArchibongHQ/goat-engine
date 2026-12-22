@@ -296,19 +296,29 @@ def reconcile_leg(card, other):
 
 
 def _audit_labels(v):
-    labels = []
-    for src in (v,):
-        if not isinstance(src, dict):
-            continue
-        if src.get("evidence_verdict"):
-            labels.append(str(src["evidence_verdict"]))
-        for block in ("goal_verifier", "engine_selfcheck"):
-            audits = src.get(block) or {}
-            for name in ("evidence_audit", "swap_target_audit"):
-                audit = audits.get(name) or {}
-                if audit.get("verdict"):
-                    labels.append(str(audit["verdict"]))
-    return labels
+    """The one audit truth: the label bound to the shipped leg.
+
+    22 Dec 2026 this collected every recorded audit, so a stamped
+    audit of a different leg withheld eight slip eligible picks
+    whose bound audit was supported. board_presentation owns the
+    bound audit definition; every reader shares it.
+    """
+    try:
+        import board_presentation
+        label = board_presentation.accepted_audit_label(v)
+        return [str(label)] if label else []
+    except Exception:
+        labels = []
+        if isinstance(v, dict):
+            if v.get("evidence_verdict"):
+                labels.append(str(v["evidence_verdict"]))
+            for block in ("goal_verifier", "engine_selfcheck"):
+                audits = v.get(block) or {}
+                for name in ("evidence_audit", "swap_target_audit"):
+                    audit = audits.get(name) or {}
+                    if audit.get("verdict"):
+                        labels.append(str(audit["verdict"]))
+        return labels
 
 
 def _audit_stale(v):
@@ -417,6 +427,21 @@ def audit_disposition(v, cfg=None):
                 if t["audit_stale_ineligible"] and _audit_stale(v):
                     return {"status": "hard_block",
                             "reasons": ["audit_stale"]}
+                if _audit_stale(v) and not t["audit_stale_ineligible"]:
+                    # The bound label reads unverifiable only
+                    # because the audit is stale, and the config
+                    # allows a stale audit. The recorded verdict
+                    # itself must still be a known supported one.
+                    raw = []
+                    for block in ("goal_verifier",
+                                  "engine_selfcheck"):
+                        audit = ((v or {}).get(block) or {}).get(
+                            "evidence_audit") or {}
+                        if audit.get("verdict"):
+                            raw.append(str(audit["verdict"]).upper())
+                    if raw and all(x in _KNOWN_OK_VERDICTS
+                                   for x in raw):
+                        return {"status": "ok", "reasons": []}
                 return {"status": "watchlist",
                         "reasons": ["audit_unverifiable"]}
             reason = ("audit_not_supported"
