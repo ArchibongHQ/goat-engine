@@ -334,3 +334,23 @@ defaults and automatic expiry. Personal record opening needs a
 permitted purpose and a case reference. Export needs the export
 toggle, a purpose, a case reference, and a second approver.
 Demonstration mode uses invented data and is marked on screen.
+
+The instant auto-repair router assigns every detected break to a
+default repair route by break class. Deterministic code repairs known
+safe faults with no model. Joining plumbing code defects go to the
+maker model with a separate checker model on hard cases. Analysis
+failures go to the failure loop maker. Presentation faults go to flash
+models with numeric grounding checks. Subscriber facing faults
+escalate to the strongest chat model. Escalation moves one rung up on
+low confidence, checker disagreement, repeated failure, or board
+blocking severity, and it ends with Peter when authority runs out.
+Auto-repair may restart, retry, requeue, rebuild derived records, fix
+joining plumbing, and add regression tests. It may never change Oracle
+code, Arbiter behaviour, bans, slip fences, Free Trial value, headline
+odds bands, money movement, credentials, or standing rules. Those
+repairs refuse, name the exact blocker, and wait for Peter approval.
+Every detection, assignment, repair, test result, refusal, and
+rollback writes a God Mode audit trail entry. A repair becomes merge
+ready only after targeted tests pass, it joins the serial queue in
+named order, it merges only on an exact head gate pass, and failed
+tests roll it back.

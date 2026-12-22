@@ -40,6 +40,7 @@ import {
   requestExport, injectedFailureProof, PURPOSES, OWNER_ROLE,
   isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
+import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -1687,6 +1688,31 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         audit(session, 'operations.injected_failure_proof', 'operations-console',
           'Ran injected failure proof', { named: proof.named });
         return json(res, 200, { ok: proof.ok, ...proof });
+      }
+      if (path === '/api/operations/auto-repair-proof' && req.method === 'GET') {
+        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const proof = await injectedBreakProof();
+        audit(session, 'operations.auto_repair_proof', 'operations-console',
+          'Ran instant auto-repair injected break proof',
+          { ok: proof.ok, cases: proof.cases.length,
+            score: repairDailyScore(proof.auditEntries) });
+        return json(res, 200, { ok: proof.ok, cases: proof.cases,
+          score: repairDailyScore(proof.auditEntries) });
+      }
+      if (path === '/api/operations/auto-repair' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          reason: body.reason, mutation: true }); if (!session) return;
+        const assignment = assignRepair(body);
+        audit(session, assignment.ok ? 'auto_repair.assigned' : 'auto_repair.refused',
+          String(body.target || body.trigger || 'auto-repair'), body.reason,
+          { trigger: body.trigger || null, severity: assignment.severity || null,
+            breakClass: assignment.breakClass || null,
+            model: assignment.model || null, checker: assignment.checker || null,
+            needsPeterApproval: Boolean(assignment.needsPeterApproval),
+            refusedTouch: assignment.refusedTouch || null });
+        if (!assignment.ok) return json(res, 403, { ok: false, assignment });
+        return json(res, 200, { ok: true, assignment });
       }
       if (path === '/api/operations/personal-record' && req.method === 'POST') {
         const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
