@@ -160,7 +160,15 @@ class BoardVerifier(unittest.TestCase):
                 "odds": 1.28, "data_score_published": 90.0,
                 "data_tier": "full", "thin_data": False,
                 "slip_eligible": True,
-                "arbiter": {"mode": "live"},
+                "arbiter": {"mode": "live",
+                            "chosen_engine": "oracle",
+                            "final_pick": {
+                                "event_id": "sr:match:%d" % index,
+                                "market": "Double Chance",
+                                "specifier": "",
+                                "outcome": "Home or Away",
+                                "odds": 1.28,
+                                "chosen_engine": "oracle"}},
                 "headline_market": "Double Chance",
                 "headline_outcome": "Home or Away",
                 "booking_trace": {"state": "in_slip_pool"},
@@ -168,7 +176,8 @@ class BoardVerifier(unittest.TestCase):
         finals = [{"event_id": r["eventId"],
                    "market": "Double Chance", "specifier": "",
                    "outcome": "Home or Away", "odds": 1.28,
-                   "thin_data": False, "data_tier": "full"}
+                   "thin_data": False, "data_tier": "full",
+                   "chosen_engine": "oracle"}
                   for r in rows]
         slips = {"categories": {
             "Steady Five": {"legs": [
@@ -180,8 +189,15 @@ class BoardVerifier(unittest.TestCase):
                             "empty_reason": "no qualifying legs"},
         }}
         result = verifier.verify_board(
-            rows, arbiter_record={"final_picks": finals,
-                                  "summary": {}, "fixtures": []},
+            rows, arbiter_record={
+                "final_picks": finals,
+                "summary": {"producer_faults": 0,
+                            "factcheck_needed": 2,
+                            "factcheck_ran": 2,
+                            "factcheck_failed": 0},
+                "fixtures": [{"event_id": f["event_id"],
+                              "final_pick": f}
+                             for f in finals]},
             slips=slips,
             deliveries=[{"date": "2026-12-21",
                          "channel": "whatsapp",
@@ -189,6 +205,10 @@ class BoardVerifier(unittest.TestCase):
             channel_text="The corrected board is ready. "
                          "Twelve fixtures are listed.")
         self.assertTrue(result["ok"], result["failures"])
+        self.assertEqual(result["unique_fixture_count"], 5)
+        self.assertEqual(result["eligible_selection_count"], 12)
+        self.assertTrue(all(
+            result["exclusion_reasons"].values()))
 
     def test_writing_scan_and_duplicate_delivery(self):
         failures = verifier.writing_scan(
@@ -204,6 +224,140 @@ class BoardVerifier(unittest.TestCase):
                  "board_id": "board-two"}])
         self.assertIn("duplicate_delivery_identity",
                       {f["code"] for f in result["failures"]})
+
+
+class ChosenPickProof(unittest.TestCase):
+    """Pull request 978 checks kept beside pull request 977."""
+
+    def clean(self):
+        rows = [{
+            "eventId": "sr:match:%d" % index,
+            "home": "Home %d" % index, "away": "Away %d" % index,
+            "verdict": "SELECTION", "market": "Double Chance",
+            "specifier": "", "outcome": "Home or Away",
+            "odds": 1.28, "data_score_published": 65.0,
+            "data_tier": "full", "thin_data": False,
+            "slip_eligible": True,
+            "arbiter": {"mode": "live",
+                        "chosen_engine": "oracle",
+                        "final_pick": {
+                            "event_id": "sr:match:%d" % index,
+                            "market": "Double Chance",
+                            "specifier": "",
+                            "outcome": "Home or Away",
+                            "odds": 1.28,
+                            "chosen_engine": "oracle"}},
+            "booking_trace": {"state": "in_slip_pool"},
+        } for index in range(12)]
+        finals = [dict(r["arbiter"]["final_pick"],
+                       thin_data=False, data_tier="full")
+                  for r in rows]
+        record = {
+            "final_picks": finals,
+            "summary": {"producer_faults": 0,
+                        "factcheck_needed": 1,
+                        "factcheck_ran": 1,
+                        "factcheck_failed": 0},
+            "fixtures": [{"event_id": f["event_id"],
+                          "final_pick": f} for f in finals]}
+        slips = {"categories": {"Long": {"legs": [
+            {"event_id": r["eventId"], "market": "Double Chance",
+             "specifier": "", "outcome": "Home or Away",
+             "odds": 1.28} for r in rows]}}}
+        return rows, record, slips
+
+    def codes(self, result):
+        return {f["code"] for f in result["failures"]}
+
+    def test_healthy_board_passes_and_reasons_recorded(self):
+        rows, record, slips = self.clean()
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertFalse(result["withheld"], result["failures"])
+        self.assertTrue(all(result["exclusion_reasons"].values()))
+
+    def test_chelsea_mismatch_withholds(self):
+        rows, record, slips = self.clean()
+        rows[0].update(home="Chelsea", away="Aston Villa",
+                       market="Both Halves Under X.5",
+                       outcome="No")
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertTrue(result["withheld"])
+        self.assertIn("final_record_mismatch", self.codes(result))
+
+    def test_blank_arbiter_stamp_withholds(self):
+        rows, record, slips = self.clean()
+        rows[0]["arbiter"] = {"mode": "live"}
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("arbiter_record_blank", self.codes(result))
+        self.assertTrue(result["exclusion_reasons"]["sr:match:0"])
+
+    def test_thin_label_from_one_published_score(self):
+        self.assertTrue(verifier.reconcile_thin(
+            {"data_score_published": 0.0,
+             "thin_data": False})["thin_data"])
+        self.assertFalse(verifier.reconcile_thin(
+            {"data_score_published": 65.0, "thin_data": True,
+             "thin_reasons": []})["thin_data"])
+        youth = verifier.reconcile_thin(
+            {"data_score_published": 39.0,
+             "story_data_score": 15.0})
+        self.assertEqual(youth["data_score_published"], 15.0)
+        self.assertTrue(youth["thin_data"])
+
+    def test_collapsed_coverage_withholds(self):
+        rows, record, _slips = self.clean()
+        rows = rows * 3
+        slips = {"categories": {"Double Pick": {"legs": [
+            {"event_id": "sr:match:%d" % i, "odds": 1.28,
+             "market": "Double Chance", "specifier": "",
+             "outcome": "Home or Away"} for i in range(6)]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertTrue(result["withheld"])
+        self.assertEqual(result["unique_fixture_count"], 6)
+
+    def test_producer_and_factcheck_proof_required(self):
+        rows, record, slips = self.clean()
+        record["summary"] = {}
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("producer_fault_proof_missing",
+                      self.codes(result))
+        self.assertIn("factcheck_proof_missing",
+                      self.codes(result))
+        rows, record, slips = self.clean()
+        record["summary"]["factcheck_failed"] = 1
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("factcheck_incomplete", self.codes(result))
+        rows, record, slips = self.clean()
+        record["summary"]["producer_faults"] = 1
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("producer_faults_present", self.codes(result))
+
+    def test_every_fixture_needs_one_chosen_engine_pick(self):
+        rows, record, slips = self.clean()
+        record["fixtures"][0]["final_pick"] = None
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("fixture_without_chosen_pick",
+                      self.codes(result))
+        rows, record, slips = self.clean()
+        record["final_picks"].append(
+            dict(record["final_picks"][0]))
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("duplicate_arbiter_final",
+                      self.codes(result))
+        rows, record, slips = self.clean()
+        record["final_picks"][0]["chosen_engine"] = "neither"
+        result = verifier.verify_board(
+            rows, arbiter_record=record, slips=slips)
+        self.assertIn("chosen_engine_missing", self.codes(result))
 
 
 if __name__ == "__main__":
