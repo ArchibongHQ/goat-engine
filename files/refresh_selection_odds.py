@@ -1456,6 +1456,16 @@ def _repair_dc_selections(verdicts):
                       "ev_printed_pts"):
                 v[f] = None
             v["slip_eligible"] = False
+        # Labels must describe the repriced pick, not the price
+        # before the sweep. 22 Dec 2026 a negative expected value
+        # shipped unlabelled because the label predated pricing.
+        labels = v.get("gate_labels")
+        if isinstance(labels, list):
+            ev = v.get("ev_value")
+            labels = [x for x in labels if x != "negative_ev"]
+            if isinstance(ev, (int, float)) and ev < 0:
+                labels.append("negative_ev")
+            v["gate_labels"] = list(dict.fromkeys(labels))
         if v.get("edge_suppressed"):
             suppressed += 1
         else:
