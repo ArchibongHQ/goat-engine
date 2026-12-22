@@ -383,6 +383,8 @@ def run_live(bundle, checker=None, routes=None):
         })
         fixtures.append({
             "event_id": str(fixture["event_id"]),
+            "home": fixture.get("home"), "away": fixture.get("away"),
+            "kickoff": fixture.get("kickoff"),
             "record": record, "presentation": presentation,
             "goat_card": dict(goat_clean, core=goat_core),
             "oracle_card": dict(oracle_clean, core=oracle_core),
