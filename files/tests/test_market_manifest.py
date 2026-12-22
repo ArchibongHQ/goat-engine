@@ -125,6 +125,44 @@ class TestSilentVanish(unittest.TestCase):
         self.assertEqual(out["one_engine"]["slip_eligible_state"],
                          "manifest_gate_failed")
 
+    def test_board_record_without_manifest_fails_closed_named(self):
+        # Replay shape, 19 Dec 2026: the one early-merged verdict
+        # reached board_record with no one_engine stamp and no
+        # market manifest, because the early file predated the
+        # manifest and the merge has no raw markets to rebuild it
+        # from. The record must carry a named problem summary and
+        # fail closed, never a silent None that proof reads as an
+        # absent summary with no reason.
+        verdict = {"eventId": "sr:match:early", "no_bet": True,
+                   "no_bet_reason_code": "data_void", "fallback": True,
+                   "selection": None, "legs": [],
+                   "evaluated_not_selected": []}
+        rec = oe.board_record(dict(verdict))
+        summary = rec["one_engine"]["market_manifest"]
+        self.assertIsInstance(summary, dict)
+        self.assertEqual(rec["market_manifest"], summary)
+        self.assertTrue(summary["problems"])
+        self.assertIn("absent", summary["problems"][0])
+        self.assertIsNone(summary["raw_outcomes"])
+        self.assertFalse(rec["slip_eligible"])
+        self.assertEqual(rec["one_engine"]["slip_eligible_state"],
+                         "manifest_gate_failed")
+        # Idempotent: a second merge pass changes nothing.
+        self.assertEqual(oe.board_record(rec), rec)
+        # A record that already carries a clean summary keeps it,
+        # at both levels, and stays gate-unknown.
+        ev = _event([_mkt("1X2", {"Home": 2.0})])
+        clean = manifest_summary(build_manifest(ev))
+        kept = oe.board_record(
+            {"eventId": "sr:match:1", "no_bet": False,
+             "selection": {"market": "1X2", "outcome": "Home",
+                           "eligible": True, "final_p": 0.6,
+                           "ev": 0.1},
+             "one_engine": {"market_manifest": clean,
+                            "slip_eligible": None}})
+        self.assertEqual(kept["market_manifest"], clean)
+        self.assertEqual(kept["one_engine"]["market_manifest"], clean)
+
 
 class TestIsolatedAliasCollect(unittest.TestCase):
     def test_explicit_path_load_without_sys_modules_registration(self):

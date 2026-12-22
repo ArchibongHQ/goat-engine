@@ -335,11 +335,21 @@ def _market_manifest_summary(event, verdict):
             evaluated_legs=verdict.get("evaluated_not_selected"))
         return _MANIFEST.manifest_summary(manifest)
     except Exception as exc:
-        return {"eventId": (event or {}).get("eventId"),
-                "raw_markets": None, "raw_outcomes": None,
-                "counts": None, "sha256": None, "unmodeled": [],
-                "problems": ["market manifest failed: %s: %s"
-                             % (type(exc).__name__, exc)]}
+        return _manifest_problem_summary(
+            (event or {}).get("eventId"),
+            "market manifest failed: %s: %s"
+            % (type(exc).__name__, exc))
+
+
+def _manifest_problem_summary(event_id, problem):
+    """Manifest summary shape for a fixture that cannot reconcile.
+
+    Raw counts stay None, never zero: zero would claim the fixture
+    offered no markets. The problem is named, so proof and the
+    eligibility gate fail in the open with a reason."""
+    return {"eventId": event_id, "raw_markets": None,
+            "raw_outcomes": None, "counts": None, "sha256": None,
+            "unmodeled": [], "problems": [problem]}
 
 
 def stamp_one_engine(verdict, feats=None, slip_eligible=None,
@@ -499,7 +509,12 @@ def board_record(verdict):
     story_verdict field. Consumers that read the inner handoff fall
     back to the outer record, which now carries the same fields.
     Idempotent on records already in this shape, including early
-    records merged in from an older run folder.
+    records merged in from an older run folder. A record merged
+    without its raw markets has no manifest to reconcile, so it
+    carries a named problem summary at both levels and fails
+    closed. It never carries a silent None: proof would read that
+    as an absent summary with no reason, and an unreconciled
+    fixture must not enter a slip.
     """
     rec = dict(verdict or {})
     handoff = rec.pop("story_verdict", None)
@@ -509,16 +524,31 @@ def board_record(verdict):
                 rec[key] = handoff[key]
         if rec.get("runner_up") is None and handoff.get("runner_up"):
             rec["runner_up"] = handoff["runner_up"]
-    if not isinstance(rec.get("one_engine"), dict):
-        # No feats at merge time: coverage stamps missing, not thin,
-        # and eligibility stays unknown unless a gate already set it.
+    nested = rec.get("one_engine")
+    manifest = rec.get("market_manifest")
+    if not isinstance(manifest, dict) and isinstance(nested, dict):
+        manifest = nested.get("market_manifest")
+    if not isinstance(manifest, dict):
+        manifest = _manifest_problem_summary(
+            rec.get("eventId"),
+            "market manifest absent: record merged without raw "
+            "markets, raw outcomes cannot be reconciled")
+    if not isinstance(nested, dict):
+        # No feats at merge time: coverage stamps missing, not thin.
+        # Eligibility stays unknown unless a gate already set it,
+        # and a problem manifest fails closed inside the stamp.
         eligible = rec.get("slip_eligible")
         stamp_one_engine(
             rec, slip_eligible=eligible
-            if isinstance(eligible, bool) else None)
-    elif rec.get("market_manifest") is not None and (
-            rec["one_engine"].get("market_manifest") is None):
-        rec["one_engine"]["market_manifest"] = rec["market_manifest"]
+            if isinstance(eligible, bool) else None,
+            market_manifest=manifest)
+    else:
+        rec["market_manifest"] = manifest
+        nested["market_manifest"] = manifest
+        if manifest.get("problems"):
+            rec["slip_eligible"] = False
+            nested["slip_eligible"] = False
+            nested["slip_eligible_state"] = "manifest_gate_failed"
     if isinstance(rec.get("one_engine"), dict) and isinstance(
             rec.get("slip_eligible"), bool) and (
             rec["one_engine"].get("slip_eligible")
