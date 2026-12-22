@@ -12,6 +12,7 @@
 export const TRINITY_SECTION = 'trinity';
 export const CHAT_ROUTE_PERMISSION = 'trinity.chat-route.write';
 export const ALLOWANCE_READ_PERMISSION = 'trinity.allowance.read';
+export const TOKEN_PASS_TIER_PERMISSION = 'trinity.token-pass-tier.write';
 
 export const TRINITY_OPERATORS = Object.freeze([
   Object.freeze({
@@ -48,6 +49,47 @@ export const CHAT_ROUTES = Object.freeze([
     spendsTokenPass: true,
   }),
 ]);
+
+// Both purchase tiers stay selectable owner options until the purchase
+// returns to the owner at wiring time. Selecting a tier buys nothing and
+// captures no key. The five dollar tier caps each five hour window at
+// twenty percent of the monthly allowance. The twenty dollar Plus tier
+// has no five hour window cap. Both are one shared monthly allowance
+// across featured models, unused allowance expires, there is no
+// documented early renewal or top-up, and a scoped key stops with no
+// overage when the allowance is used up.
+const SHARED_TIER_RULES = 'One shared monthly allowance across featured models. '
+  + 'Unused allowance expires. There is no documented early renewal or top-up. '
+  + 'A scoped key stops with no overage when the allowance is used up, '
+  + 'so calls fall back instead of spending paid credits.';
+export const TOKEN_PASS_TIERS = Object.freeze([
+  Object.freeze({
+    id: 'five-dollar', label: 'Token Pass, five dollars a month',
+    monthlyPriceUsd: 5, listPriceUsageCapUsd: 100,
+    windowHours: 5, windowCapPercent: 20,
+    sharedMonthlyAllowance: true, unusedAllowanceExpires: true,
+    earlyRenewalOrTopUpDocumented: false, scopedKeyStopsWithNoOverage: true,
+    plainDescription: 'Five dollars a month for up to one hundred dollars of list price usage. '
+      + 'Each five hour window may use at most twenty percent of the monthly allowance. '
+      + SHARED_TIER_RULES,
+  }),
+  Object.freeze({
+    id: 'twenty-dollar-plus', label: 'Token Pass Plus, twenty dollars a month',
+    monthlyPriceUsd: 20, listPriceUsageCapUsd: 200,
+    windowHours: null, windowCapPercent: null,
+    sharedMonthlyAllowance: true, unusedAllowanceExpires: true,
+    earlyRenewalOrTopUpDocumented: false, scopedKeyStopsWithNoOverage: true,
+    plainDescription: 'Twenty dollars a month for up to two hundred dollars of list price usage. '
+      + 'There is no five hour window cap on this tier. ' + SHARED_TIER_RULES,
+  }),
+]);
+const TIER_IDS = TOKEN_PASS_TIERS.map((tier) => tier.id);
+export const DEFAULT_TOKEN_PASS_TIER = 'twenty-dollar-plus';
+// Budget shares match the router configuration. The board share is the
+// reserve, subscriber chat owns its own share, and coding is last.
+export const BUDGET_SHARES = Object.freeze({
+  board: 0.5, failure: 0.2, subscriber_chat: 0.2, report: 0.05, coding: 0.05,
+});
 
 const ROUTE_IDS = CHAT_ROUTES.map((route) => route.id);
 
@@ -110,13 +152,18 @@ export function createTrinityDashboard({
   now = () => new Date(),
   audit = null,
   initialRoute = 'gemini',
+  initialTier = DEFAULT_TOKEN_PASS_TIER,
   allowance = {},
   usage = [],
   sectionMembers = [],
   persistRoute = null,
+  persistTier = null,
 } = {}) {
   if (!ROUTE_IDS.includes(initialRoute)) {
     throw new Error(`unknown subscriber chat route: ${initialRoute}`);
+  }
+  if (!TIER_IDS.includes(initialTier)) {
+    throw new Error(`unknown Token Pass tier: ${initialTier}`);
   }
   const totalUnits = Number.isFinite(allowance.totalUnits) && allowance.totalUnits > 0
     ? allowance.totalUnits : null;
@@ -133,6 +180,11 @@ export function createTrinityDashboard({
     ? new Date(allowance.periodEnd) : null;
 
   let chatRoute = initialRoute;
+  let tokenPassTier = initialTier;
+  const budgetShares = { ...BUDGET_SHARES, ...(allowance.budgetShares ?? {}) };
+  const perSubscriberQuotaUnits = Number.isFinite(allowance.perSubscriberQuotaUnits)
+    && allowance.perSubscriberQuotaUnits >= 0
+    ? allowance.perSubscriberQuotaUnits : null;
   const events = [];
   const invalidUsageEvents = [];
   for (const event of Array.isArray(usage) ? usage : []) {
@@ -153,6 +205,49 @@ export function createTrinityDashboard({
   const chatHeadroomUnits = () => (totalUnits === null
     ? null
     : Math.max(0, round2(totalUnits - boardReserveUnits - usedUnits())));
+
+  const selectedTier = () => TOKEN_PASS_TIERS.find((tier) => tier.id === tokenPassTier);
+
+  // The window view applies the selected tier rule to the usage ledger.
+  // On the five dollar tier the window holds twenty percent of the
+  // monthly allowance, the board reserve inside the window is the board
+  // share of that window, and chat owns only its own window share. On
+  // the Plus tier there is no window cap, so the window fields are null
+  // rather than invented numbers.
+  function windowView() {
+    const tier = selectedTier();
+    if (tier.windowHours === null || totalUnits === null) {
+      return {
+        hours: tier.windowHours, capPercent: tier.windowCapPercent,
+        capUnits: null, usedUnits: null, remainingUnits: null,
+        boardReserveUnits: null, chatShareCapUnits: null,
+        chatUsedUnits: null, chatHeadroomUnits: null,
+        budgetShareCapUnits: null,
+      };
+    }
+    const capUnits = round2((tier.windowCapPercent / 100) * totalUnits);
+    const start = now().getTime() - tier.windowHours * 3600000;
+    const inWindow = events.filter((event) => {
+      const at = new Date(event.at).getTime();
+      return at > start && at <= now().getTime();
+    });
+    const used = round2(inWindow.reduce((sum, event) => sum + event.units, 0));
+    const chatUsed = round2(inWindow
+      .filter((event) => event.job === 'subscriber-chat')
+      .reduce((sum, event) => sum + event.units, 0));
+    const chatShareCapUnits = round2(budgetShares.subscriber_chat * capUnits);
+    return {
+      hours: tier.windowHours, capPercent: tier.windowCapPercent,
+      capUnits, usedUnits: used,
+      remainingUnits: round2(Math.max(0, capUnits - used)),
+      boardReserveUnits: round2(budgetShares.board * capUnits),
+      chatShareCapUnits, chatUsedUnits: chatUsed,
+      chatHeadroomUnits: round2(Math.max(0,
+        Math.min(chatShareCapUnits - chatUsed, capUnits - used))),
+      budgetShareCapUnits: Object.fromEntries(Object.entries(budgetShares)
+        .map(([name, share]) => [name, round2(share * capUnits)])),
+    };
+  }
 
   function allowanceView() {
     const used = round2(usedUnits());
@@ -188,7 +283,15 @@ export function createTrinityDashboard({
 
     return {
       transport: 'mocked',
-      note: 'Allowance figures come from the injected usage ledger behind mocked transport. Nothing is bought and no key is captured until the owner decides at wiring time.',
+      note: 'Allowance figures come from the injected usage ledger behind mocked transport. Nothing is bought and no key is captured until the owner decides at wiring time. Selecting a tier is an owner option only and buys nothing.',
+      tier: selectedTier(),
+      tiers: TOKEN_PASS_TIERS,
+      window: windowView(),
+      budgetShares,
+      perSubscriberQuotaUnits,
+      perSubscriberWindowQuotaUnits: perSubscriberQuotaUnits === null
+        || selectedTier().windowCapPercent === null ? null
+        : round2(perSubscriberQuotaUnits * selectedTier().windowCapPercent / 100),
       totalUnits,
       usedUnits: used,
       remainingUnits: remaining,
@@ -262,11 +365,13 @@ export function createTrinityDashboard({
       operators: TRINITY_OPERATORS,
       chatRoute,
       chatRoutes: CHAT_ROUTES,
+      tokenPassTier,
+      tokenPassTiers: TOKEN_PASS_TIERS,
       allowance: allowanceView(),
       alerts: collectAlerts(),
       permissions: {
         ownerUnfettered: true,
-        adminAssignable: [ALLOWANCE_READ_PERMISSION, CHAT_ROUTE_PERMISSION],
+        adminAssignable: [ALLOWANCE_READ_PERMISSION, CHAT_ROUTE_PERMISSION, TOKEN_PASS_TIER_PERMISSION],
       },
     };
   }
@@ -319,6 +424,51 @@ export function createTrinityDashboard({
     };
   }
 
+  // Selecting a tier records the owner option for wiring time. It buys
+  // nothing, captures no key, and the live transport still refuses
+  // plainly until the owner approves purchase and key capture then.
+  // The audit and persistence pattern matches the chat route switch.
+  function setTokenPassTier(actor, tier, reason) {
+    if (!TIER_IDS.includes(tier)) {
+      return { ok: false, error: 'unknown_token_pass_tier', tiers: [...TIER_IDS] };
+    }
+    const writtenReason = typeof reason === 'string' ? reason.trim() : '';
+    if (!writtenReason) return { ok: false, error: 'reason_required' };
+    if (!canUseTrinity(actor, TOKEN_PASS_TIER_PERMISSION)) {
+      const entry = audit ? audit({
+        actor, action: 'trinity.token_pass_tier_change_refused',
+        target: 'token-pass-tier', reason: writtenReason,
+        detail: { from: tokenPassTier, to: tier, why: 'permission_absent' },
+      }) : null;
+      return {
+        ok: false, error: 'forbidden', need: TOKEN_PASS_TIER_PERMISSION,
+        auditId: entry?.id ?? null,
+      };
+    }
+    const before = tokenPassTier;
+    if (persistTier) {
+      try { persistTier(tier); } catch {
+        return { ok: false, error: 'tier_store_unavailable' };
+      }
+    }
+    let entry = null;
+    try {
+      entry = audit ? audit({
+        actor, action: 'trinity.token_pass_tier_change',
+        target: 'token-pass-tier', reason: writtenReason,
+        detail: { from: before, to: tier, buysNothing: true },
+      }) : null;
+    } catch (error) {
+      if (persistTier) { try { persistTier(before); } catch { /* original error wins */ } }
+      throw error;
+    }
+    tokenPassTier = tier;
+    return {
+      ok: true, before, tokenPassTier, auditId: entry?.id ?? null,
+      buysNothing: true,
+    };
+  }
+
   function recordUsage(event) {
     if (!validUsageEvent(event)) {
       invalidUsageEvents.push({ why: 'units of zero or more and a readable time are required' });
@@ -347,6 +497,18 @@ export function createTrinityDashboard({
     }
     const wanted = Number.isFinite(units) && units >= 0 ? units : null;
     if (wanted === null) return { ok: false, error: 'units_must_be_zero_or_more' };
+    const window = windowView();
+    if (window.capUnits !== null && wanted > window.chatHeadroomUnits) {
+      return {
+        ok: false, route: chatRoute, spendsTokenPass: true,
+        error: 'window_cap',
+        hint: 'The selected five dollar tier caps each five hour window at twenty percent of the monthly allowance, and subscriber chat owns only its window share. The chat answer must fall back or wait for the next window.',
+        windowChatHeadroomUnits: window.chatHeadroomUnits,
+        windowCapUnits: window.capUnits,
+        tokenPassTier,
+        boardReserveProtected: true,
+      };
+    }
     const headroom = chatHeadroomUnits();
     if (headroom === null) {
       return {
@@ -368,6 +530,9 @@ export function createTrinityDashboard({
     return {
       ok: true, route: chatRoute, spendsTokenPass: true,
       chatHeadroomUnits: round2(headroom - wanted),
+      windowChatHeadroomUnits: window.capUnits === null ? null
+        : round2(window.chatHeadroomUnits - wanted),
+      tokenPassTier,
       boardReserveProtected: true,
     };
   }
@@ -375,6 +540,8 @@ export function createTrinityDashboard({
   return {
     view,
     setChatRoute,
+    setTokenPassTier,
+    tokenPassTier: () => tokenPassTier,
     recordUsage,
     checkChatSpend,
     allowanceView,

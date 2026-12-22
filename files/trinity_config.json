@@ -46,7 +46,7 @@
   }
  },
  "monthly_allowance_units": 1000000,
- "note": "Trinity record and Token Pass Plus router configuration. The allowance is counted in weighted allowance units, where one unit is the common counting unit after each model multiplier is applied, so jobs on dearer models burn more units for the same token count. Nothing is bought and no key is captured. The live transport stays disabled until the owner approves purchase and key capture at wiring time.",
+ "note": "Trinity record and Token Pass router configuration. The owner may select the five dollar tier or the twenty dollar Plus tier. Selecting a tier buys nothing and captures no key. The purchase returns to the owner at wiring time, and the live transport stays disabled until the owner approves purchase and key capture then. The allowance is counted in weighted allowance units, where one unit is the common counting unit after each model multiplier is applied, so jobs on dearer models burn more units for the same token count.",
  "operators": [
   {
    "holds_credential": false,
@@ -73,11 +73,40 @@
  "paid_fallback_enabled": false,
  "per_subscriber_quota_units": 2000,
  "report_shed_at_fraction": 0.8,
+ "selected_token_pass_tier": "twenty-dollar-plus",
  "subscriber_chat_route": "gemini",
  "subscriber_chat_route_options": [
   "gemini",
   "token_pass",
   "hybrid"
+ ],
+ "token_pass_tiers": [
+  {
+   "early_renewal_or_top_up_documented": false,
+   "id": "five-dollar",
+   "label": "Token Pass, five dollars a month",
+   "list_price_usage_cap_usd": 100,
+   "monthly_price_usd": 5,
+   "plain_description": "Five dollars a month for up to one hundred dollars of list price usage. Each five hour window may use at most twenty percent of the monthly allowance. One shared monthly allowance across featured models. Unused allowance expires. There is no documented early renewal or top-up. A scoped key stops with no overage when the allowance is used up, so calls fall back instead of spending paid credits.",
+   "scoped_key_stops_with_no_overage": true,
+   "shared_monthly_allowance": true,
+   "unused_allowance_expires": true,
+   "window_cap_fraction": 0.2,
+   "window_hours": 5
+  },
+  {
+   "early_renewal_or_top_up_documented": false,
+   "id": "twenty-dollar-plus",
+   "label": "Token Pass Plus, twenty dollars a month",
+   "list_price_usage_cap_usd": 200,
+   "monthly_price_usd": 20,
+   "plain_description": "Twenty dollars a month for up to two hundred dollars of list price usage. There is no five hour window cap on this tier. One shared monthly allowance across featured models. Unused allowance expires. There is no documented early renewal or top-up. A scoped key stops with no overage when the allowance is used up, so calls fall back instead of spending paid credits.",
+   "scoped_key_stops_with_no_overage": true,
+   "shared_monthly_allowance": true,
+   "unused_allowance_expires": true,
+   "window_cap_fraction": null,
+   "window_hours": null
+  }
  ],
  "version": "1.0.0"
 }

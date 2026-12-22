@@ -13,7 +13,7 @@ import { createApp } from '../server.mjs';
 
 const SCREENS = [
   'overview', 'operations', 'agents', 'evaluations', 'notifications', 'access', 'users', 'entitlements', 'payments', 'board', 'challenge',
-  'codehub', 'support', 'costs', 'kill', 'audit', 'vendors', 'flags',
+  'codehub', 'support', 'costs', 'trinity', 'kill', 'audit', 'vendors', 'flags',
   'abuse', 'harm', 'announcements', 'stepup',
 ];
 const LONG = 'seeded-record-with-a-deliberately-long-unbroken-identifier-0001';
@@ -21,7 +21,7 @@ const LONG = 'seeded-record-with-a-deliberately-long-unbroken-identifier-0001';
 // default rows, so an error or empty state cannot pass as proof.
 const MARKERS = {
   overview: 'Free Trial', operations: 'Pipeline stages', agents: 'Vercel Token Pass allowance', evaluations: 'Workflow evaluation tiles', notifications: 'Notification channels', access: 'permissions across', users: LONG, entitlements: LONG, payments: LONG,
-  board: LONG, challenge: 'Seeded challenge entry', codehub: 'Seeded Code Hub post',
+  board: LONG, challenge: 'Seeded challenge entry', codehub: 'Seeded Code Hub post', trinity: 'Token Pass tier, owner option for wiring time',
   support: 'draft_prepared', costs: 'Paystack', kill: 'bundle:publish',
   audit: LONG, vendors: 'placeholder_not_configured', flags: 'conversion',
   abuse: 'Trial farming', harm: LONG, announcements: 'Seeded announcement',
@@ -39,7 +39,7 @@ function findChrome() {
   return candidates.find((p) => p && existsSync(p)) || null;
 }
 
-test('all 22 admin screens plus login fit 390px and 360px with no horizontal scroll', async (t) => {
+test('all 23 admin screens plus login fit 390px and 360px with no horizontal scroll', async (t) => {
   const chromePath = findChrome();
   if (!chromePath) return t.skip('no Chromium found (set CHROME_PATH); overflow not measured');
 

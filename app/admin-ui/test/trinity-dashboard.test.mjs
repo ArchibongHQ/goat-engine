@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.mjs';
 import {
-  CHAT_ROUTE_PERMISSION, ALLOWANCE_READ_PERMISSION,
+  CHAT_ROUTE_PERMISSION, ALLOWANCE_READ_PERMISSION, TOKEN_PASS_TIER_PERMISSION,
   createTrinityDashboard,
 } from '../trinity-dashboard.mjs';
 
@@ -268,6 +268,121 @@ test('server wiring: owner switch is audited and under-role callers are refused'
     assert.equal(audit.body.entries.length, 1);
     assert.equal(audit.body.entries[0].detail.from, 'gemini');
     assert.equal(audit.body.entries[0].detail.to, 'hybrid');
+  } finally {
+    server.close();
+  }
+});
+
+test('both Token Pass tiers are owner options with plain window rules', () => {
+  const { dashboard } = harness();
+  const view = dashboard.view(OWNER);
+  assert.equal(view.tokenPassTier, 'twenty-dollar-plus');
+  assert.deepEqual(view.tokenPassTiers.map((tier) => tier.id),
+    ['five-dollar', 'twenty-dollar-plus']);
+  const five = view.tokenPassTiers[0];
+  assert.equal(five.monthlyPriceUsd, 5);
+  assert.equal(five.listPriceUsageCapUsd, 100);
+  assert.equal(five.windowHours, 5);
+  assert.equal(five.windowCapPercent, 20);
+  const plus = view.tokenPassTiers[1];
+  assert.equal(plus.monthlyPriceUsd, 20);
+  assert.equal(plus.listPriceUsageCapUsd, 200);
+  assert.equal(plus.windowHours, null);
+  for (const tier of view.tokenPassTiers) {
+    assert.match(tier.plainDescription, /shared monthly allowance/);
+    assert.match(tier.plainDescription, /featured models/);
+    assert.match(tier.plainDescription, /unused allowance expires/i);
+    assert.match(tier.plainDescription, /no documented early renewal or top-up/);
+    assert.match(tier.plainDescription, /stops with no overage/);
+  }
+  assert.equal(view.allowance.tier.id, 'twenty-dollar-plus');
+  assert.equal(view.allowance.window.capUnits, null);
+});
+
+test('the owner selects the five dollar tier and the window view follows', () => {
+  const { dashboard, auditEntries } = harness({
+    usage: [{
+      at: '2026-12-21T11:00:00.000Z', job: 'arbiter-judgement',
+      model: 'kimi-k3.1-pro', operator: 'arbiter', section: 'trinity', units: 10,
+    }],
+  });
+  const switched = dashboard.setTokenPassTier(
+    OWNER, 'five-dollar', 'Owner compares the cheaper tier before wiring.');
+  assert.equal(switched.ok, true);
+  assert.equal(dashboard.tokenPassTier(), 'five-dollar');
+  const view = dashboard.view(OWNER);
+  assert.equal(view.allowance.window.hours, 5);
+  assert.equal(view.allowance.window.capUnits, 20);
+  assert.equal(view.allowance.window.usedUnits, 10);
+  assert.equal(view.allowance.window.remainingUnits, 10);
+  assert.equal(view.allowance.window.boardReserveUnits, 10);
+  assert.equal(auditEntries.at(-1).action, 'trinity.token_pass_tier_change');
+  assert.equal(auditEntries.at(-1).detail.to, 'five-dollar');
+  const refused = dashboard.setTokenPassTier(
+    ADMIN_UNASSIGNED, 'twenty-dollar-plus', 'Trying without assignment.');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.need, TOKEN_PASS_TIER_PERMISSION);
+  assert.equal(dashboard.tokenPassTier(), 'five-dollar');
+});
+
+test('chat spend respects the five dollar window and the board reserve', () => {
+  const { dashboard } = harness({ initialTier: 'five-dollar' });
+  dashboard.setChatRoute(OWNER, 'token-pass', 'Launch route chosen by the owner.');
+  // The window holds twenty units and chat owns four of them, because
+  // the board reserve and the other shares stay protected in the window.
+  assert.equal(dashboard.checkChatSpend({ units: 4 }).ok, true);
+  const refused = dashboard.checkChatSpend({ units: 5 });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, 'window_cap');
+  assert.equal(refused.windowChatHeadroomUnits, 4);
+});
+
+test('the tier switch route needs step-up and writes an audit entry', async () => {
+  const server = createApp({
+    env: {
+      ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder',
+      GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests',
+    },
+    seed: {},
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, { method = 'GET', token, body } = {}) => {
+    const response = await fetch(base + path, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  try {
+    const login = await call('/api/auth/login', {
+      method: 'POST', body: { username: 'admin', password: PASSWORD },
+    });
+    const admin = login.body.token;
+    const before = await call('/api/trinity', { token: admin });
+    assert.equal(before.body.tokenPassTier, 'twenty-dollar-plus');
+    assert.equal(before.body.tokenPassTiers.length, 2);
+    const noStepUp = await call('/api/trinity/token-pass-tier', {
+      method: 'POST', token: admin,
+      body: { tier: 'five-dollar', reason: 'Trying without step-up.' },
+    });
+    assert.equal(noStepUp.status, 403);
+    await call('/api/auth/step-up', {
+      method: 'POST', token: admin, body: { password: PASSWORD },
+    });
+    const switched = await call('/api/trinity/token-pass-tier', {
+      method: 'POST', token: admin,
+      body: { tier: 'five-dollar', reason: 'Owner tier option chosen.' },
+    });
+    assert.equal(switched.status, 200, JSON.stringify(switched.body));
+    assert.equal(switched.body.tokenPassTier, 'five-dollar');
+    assert.ok(switched.body.auditId);
+    const audit = await call('/api/audit?action=trinity.token_pass_tier_change', { token: admin });
+    assert.equal(audit.body.entries.length, 1);
   } finally {
     server.close();
   }

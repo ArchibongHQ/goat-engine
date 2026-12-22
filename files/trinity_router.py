@@ -19,6 +19,17 @@ the allowance is gone, calls stop and the fallback answers, honestly
 recorded as no model run. No model holds a credential, and this module
 holds no credential either.
 
+The owner may select the five dollar tier or the twenty dollar Plus tier.
+The five dollar tier allows up to one hundred dollars of list price usage
+and caps each five hour window at twenty percent of the monthly
+allowance. The twenty dollar Plus tier allows up to two hundred dollars
+of list price usage and has no five hour window cap. Both tiers are one
+shared monthly allowance across featured models. Unused allowance
+expires. There is no documented early renewal or top-up. A scoped key
+stops with no overage when the allowance is used up. Budget shares, the
+board reserve, per subscriber quotas, and fallback behaviour all respect
+the selected tier window rule. Selecting a tier buys nothing.
+
 Nothing here is bought and no key is captured. The only working transport
 is the mocked transport. The live transport refuses plainly until the
 owner approves purchase and key capture at wiring time.
@@ -104,6 +115,39 @@ DEFAULT_OPERATORS = [
     },
 ]
 
+# The two purchase tiers the owner may select at wiring time. These values
+# are the settled tier rules. A configuration that drifts from them is
+# refused, so the dashboard and the router can never promise a window
+# rule or a usage cap that the selected tier does not carry.
+TOKEN_PASS_TIERS = (
+    {
+        "id": "five-dollar",
+        "label": "Token Pass, five dollars a month",
+        "monthly_price_usd": 5,
+        "list_price_usage_cap_usd": 100,
+        "window_hours": 5,
+        "window_cap_fraction": 0.2,
+        "shared_monthly_allowance": True,
+        "unused_allowance_expires": True,
+        "early_renewal_or_top_up_documented": False,
+        "scoped_key_stops_with_no_overage": True,
+    },
+    {
+        "id": "twenty-dollar-plus",
+        "label": "Token Pass Plus, twenty dollars a month",
+        "monthly_price_usd": 20,
+        "list_price_usage_cap_usd": 200,
+        "window_hours": None,
+        "window_cap_fraction": None,
+        "shared_monthly_allowance": True,
+        "unused_allowance_expires": True,
+        "early_renewal_or_top_up_documented": False,
+        "scoped_key_stops_with_no_overage": True,
+    },
+)
+
+DEFAULT_TOKEN_PASS_TIER = "twenty-dollar-plus"
+
 _DROP_KEY_PARTS = (
     "api_key", "apikey", "password", "passwd", "secret", "authorization",
     "cookie", "credential", "private_key", "access_token", "refresh_token",
@@ -155,7 +199,45 @@ def validate_config(config):
     route = config.get("subscriber_chat_route", "gemini")
     if route not in ("gemini", "token_pass", "hybrid"):
         raise ValueError("Unknown subscriber chat route: %s" % route)
+    selected = config.get("selected_token_pass_tier",
+                          DEFAULT_TOKEN_PASS_TIER)
+    known = {tier["id"]: tier for tier in TOKEN_PASS_TIERS}
+    if selected not in known:
+        raise ValueError("Unknown Token Pass tier: %s" % selected)
+    configured = config.get("token_pass_tiers")
+    if configured is not None:
+        if {tier.get("id") for tier in configured} != set(known):
+            raise ValueError(
+                "Both Token Pass tiers must stay selectable owner options.")
+        for tier in configured:
+            settled = known[tier["id"]]
+            for field, value in settled.items():
+                if field in ("id", "label"):
+                    continue
+                if tier.get(field) != value:
+                    raise ValueError(
+                        "Token Pass tier %s field %s drifted from the "
+                        "settled tier rule." % (tier["id"], field))
     return config
+
+
+def token_pass_tiers(config=None):
+    """Return both selectable tiers with their plain rules."""
+    configured = (config or {}).get("token_pass_tiers")
+    if configured:
+        return copy.deepcopy(configured)
+    return copy.deepcopy(list(TOKEN_PASS_TIERS))
+
+
+def selected_token_pass_tier(config=None):
+    """Return the tier the owner has selected, buying nothing."""
+    config = config or {}
+    selected = config.get("selected_token_pass_tier",
+                          DEFAULT_TOKEN_PASS_TIER)
+    for tier in token_pass_tiers(config):
+        if tier["id"] == selected:
+            return tier
+    raise ValueError("Unknown Token Pass tier: %s" % selected)
 
 
 def trinity_record(config=None):
@@ -230,9 +312,10 @@ class LiveTransport:
 
     def __call__(self, model, payload):
         raise LiveTransportRefused(
-            "Live transport is not approved. Token Pass Plus purchase and "
-            "key capture return to the owner at wiring time, so this "
-            "router runs behind mocked transport only.")
+            "Live transport is not approved. The Token Pass purchase, "
+            "whether the five dollar tier or the twenty dollar Plus "
+            "tier, and key capture return to the owner at wiring time, "
+            "so this router runs behind mocked transport only.")
 
 
 class TrinityRouter:
@@ -243,6 +326,7 @@ class TrinityRouter:
         self.transport = transport if transport is not None else MockTransport()
         self.records = []
         self._subscriber_units = {}
+        self._subscriber_window = {}
 
     # -- classification -------------------------------------------------
 
@@ -339,7 +423,39 @@ class TrinityRouter:
         share = float(self.config["budget_shares"].get(category, 0))
         return share * self._allowance()
 
-    def _budget_refusal(self, classification, units):
+    def tier(self):
+        """Return the selected tier. Selecting it bought nothing."""
+        return selected_token_pass_tier(self.config)
+
+    def _window_cap(self):
+        """Return the window cap in units, or None with no window cap."""
+        fraction = self.tier().get("window_cap_fraction")
+        if fraction is None:
+            return None
+        return float(fraction) * self._allowance()
+
+    def _window_records(self, now):
+        hours = self.tier().get("window_hours")
+        if hours is None:
+            return []
+        start = now - timedelta(hours=float(hours))
+        return [record for record in self.records
+                if start < record["at"] <= now]
+
+    def _window_spent(self, now, category=None):
+        return sum(record["units_charged"]
+                   for record in self._window_records(now)
+                   if category is None
+                   or record["budget_category"] == category)
+
+    def _window_category_cap(self, category):
+        cap = self._window_cap()
+        if cap is None:
+            return None
+        share = float(self.config["budget_shares"].get(category, 0))
+        return share * cap
+
+    def _budget_refusal(self, classification, units, now=None):
         """Return a refusal reason, or None when the call may proceed.
 
         The board reserve is protected first. Subscriber chat is capped
@@ -350,6 +466,22 @@ class TrinityRouter:
         """
         category = classification["budget_category"]
         total_spent = self._spent()
+        now = now or datetime.now(timezone.utc)
+        window_cap = self._window_cap()
+        if window_cap is not None:
+            # The selected tier window rule binds every category. The
+            # board keeps first claim inside the window through its
+            # window share, and no category may spend past its window
+            # share into the board window reserve. Board work may use
+            # window allowance other categories have not spent, up to
+            # the whole window cap, exactly as it may monthly.
+            if self._window_spent(now) + units > window_cap:
+                return "window_cap"
+            if category != "board":
+                window_share_cap = self._window_category_cap(category)
+                if (self._window_spent(now, category) + units
+                        > window_share_cap):
+                    return "window_cap"
         if category == "report":
             shed_at = float(self.config.get("report_shed_at_fraction", 0.8))
             if self._allowance() and total_spent / self._allowance() >= shed_at:
@@ -415,8 +547,22 @@ class TrinityRouter:
             used = self._subscriber_units.get(subscriber_key, 0.0)
             if quota and used + units > quota:
                 refusal = "subscriber_quota"
+            fraction = self.tier().get("window_cap_fraction")
+            if refusal is None and quota and fraction is not None \
+                    and charges_allowance:
+                # The per subscriber quota is a monthly quota, so its
+                # window slice is the same fraction of the quota that
+                # the window cap takes from the monthly allowance.
+                window_used = sum(
+                    charged for at, charged
+                    in self._subscriber_window.get(subscriber_key, [])
+                    if now - timedelta(
+                        hours=float(self.tier()["window_hours"]))
+                    < at <= now)
+                if window_used + units > quota * float(fraction):
+                    refusal = "subscriber_quota"
         if refusal is None and charges_allowance:
-            refusal = self._budget_refusal(classification, charged)
+            refusal = self._budget_refusal(classification, charged, now)
 
         if refusal is not None:
             return self._fallback(classification, refusal, now)
@@ -439,6 +585,9 @@ class TrinityRouter:
         if subscriber_key is not None:
             self._subscriber_units[subscriber_key] = (
                 self._subscriber_units.get(subscriber_key, 0.0) + units)
+            if charges_allowance:
+                self._subscriber_window.setdefault(
+                    subscriber_key, []).append((now, units))
         result = {
             "model_ran": True,
             "model": model,
@@ -450,6 +599,7 @@ class TrinityRouter:
             "fallback_kind": None,
             "fallback_reason": None,
             "paid_fallback_used": False,
+            "token_pass_tier": self.tier()["id"],
             "reply": reply,
         }
         self._record(result, now)
@@ -469,6 +619,7 @@ class TrinityRouter:
             "fallback_kind": kind,
             "fallback_reason": reason,
             "paid_fallback_used": False,
+            "token_pass_tier": self.tier()["id"],
             "reply": None,
         }
         self._record(result, now)
@@ -486,6 +637,7 @@ class TrinityRouter:
             "fallback_kind": result["fallback_kind"],
             "fallback_reason": result["fallback_reason"],
             "paid_fallback_used": False,
+            "token_pass_tier": result.get("token_pass_tier"),
         })
 
     @staticmethod
@@ -524,6 +676,9 @@ class TrinityRouter:
                                self.config.get("alert_thresholds", [])
                                if fraction >= threshold],
             "projected_exhaustion": None,
+            "token_pass_tier": self.tier(),
+            "token_pass_tiers": token_pass_tiers(self.config),
+            "window": self._window_summary(now),
         }
         if period_start is not None and total > 0 and now > period_start:
             elapsed = now - period_start
@@ -533,6 +688,24 @@ class TrinityRouter:
                 summary["projected_exhaustion"] = now + timedelta(
                     seconds=max(0.0, remaining_seconds))
         return summary
+
+    def _window_summary(self, now):
+        """Name the selected tier window rule and the window burn."""
+        tier = self.tier()
+        cap = self._window_cap()
+        used = self._window_spent(now) if cap is not None else 0.0
+        return {
+            "hours": tier.get("window_hours"),
+            "cap_fraction": tier.get("window_cap_fraction"),
+            "cap_units": cap,
+            "used_units": used if cap is not None else None,
+            "remaining_units": (cap - used) if cap is not None else None,
+            "budget_share_cap_units": {
+                category: self._window_category_cap(category)
+                for category in self.config.get("budget_shares", {})
+            },
+            "plain_rule": tier.get("plain_description"),
+        }
 
     def _group(self, field):
         grouped = {}
