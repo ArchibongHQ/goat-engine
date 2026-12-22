@@ -141,6 +141,7 @@ const SCREENS = [
   ['codehub', 'Code Hub moderation queue', '/api/code-hub'],
   ['support', 'Support queue and draft approval', '/api/support'],
   ['costs', 'Costs vs caps', '/api/costs'],
+  ['trinity', 'Trinity and Token Pass', '/api/trinity'],
   ['kill', 'Kill switches', '/api/kill-switches'],
   ['audit', 'Audit log viewer', '/api/audit'],
   ['vendors', 'Vendor status', '/api/vendors'],
@@ -166,6 +167,7 @@ const SUBS = {
   codehub: 'Moderate real shared codes from the public app, with report and decision history. Bookmaker is compulsory on every post.',
   support: 'Real user threads join this queue when admin shares the local store. Operator drafts, owner approves, send delivers into the user thread. Placeholder items stay queued-not-sent.',
   costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
+  trinity: 'Internal operator names live here only. Gemini stays the subscriber chat route for testing until launch. The board allowance reserve is protected under every route, and every switch needs step-up, a reason, and an audit entry.',
   kill: 'Engaged means the surface is stopped. Unbuilt surfaces default engaged. Toggling needs admin, step-up and a reason.',
   audit: 'Append-only record of privileged actions. Admin role only. There is no delete route.',
   vendors: 'Configured means the named setting is present and its value is never shown. Health comes from the labelled cost feed report time, with cap headroom beside it.',
@@ -414,6 +416,32 @@ const RENDER = {
         r.spent === null ? 'unknown' : r.spent, r.cap === null ? 'not set' : r.cap, esc(r.currency || 'unknown'),
         r.pctOfCap === undefined ? 'unknown' : r.pctOfCap + '%', badge(r.status, r.status === 'breach' ? 'bad' : r.status === 'warn' ? '' : 'ok')]));
   },
+  trinity(d) {
+    const a = d.allowance;
+    const burn = (title, rows) => '<h3>' + esc(title) + '</h3>' +
+      table(['Name', 'Allowance units used'], rows.map((r) => [esc(r.name), r.units]));
+    return '<h3>The three operators, internal names</h3>' +
+      table(['Internal name', 'Plain name', 'Role'], d.operators.map((o) => [esc(o.internalName), esc(o.plainName), esc(o.role)])) +
+      '<h3>Subscriber chat route</h3>' +
+      table(['Route', 'What it means', 'State', 'Action'], d.chatRoutes.map((r) => [esc(r.label), esc(r.plainDescription),
+        r.id === d.chatRoute ? badge('current route', 'ok') : badge('not current'),
+        '<button class="act ghost" data-trinity-route="' + esc(r.id) + '">Switch to ' + esc(r.label) + '</button>'])) +
+      '<h3>Token Pass allowance</h3>' +
+      '<p class="sub">' + esc(a.note) + ' Alerts go to Slack only, with sound only for users permitted for this section.</p>' +
+      table(['Measure', 'Value'], [
+        ['Allowance units used', a.usedUnits],
+        ['Allowance units in total', a.totalUnits === null ? 'not configured' : a.totalUnits],
+        ['Percent used', a.percentUsed === null ? 'unknown' : a.percentUsed + '%'],
+        ['Board reserve units, protected from chat', a.boardReserveUnits],
+        ['Chat headroom units outside the reserve', a.chatHeadroomUnits === null ? 'unknown' : a.chatHeadroomUnits],
+        ['Burn units per day', a.burnUnitsPerDay === null ? 'unknown' : a.burnUnitsPerDay],
+        ['Projected exhaustion', a.projectedExhaustionAt === null ? 'unknown, no honest projection yet' : esc(a.projectedExhaustionAt)],
+        ['Fallback count', a.fallbackCount],
+        ['Cost per verified judgement, in allowance units', a.costPerVerifiedJudgementUnits === null ? 'unknown' : a.costPerVerifiedJudgementUnits],
+      ]) +
+      burn('Burn by job', a.burnByJob) + burn('Burn by model', a.burnByModel) +
+      burn('Burn by operator', a.burnByOperator) + burn('Burn by section', a.burnBySection);
+  },
   kill(d) {
     return table(['Switch', 'State', 'Actions'], d.switches.map((s) => [esc(s.name), s.engaged ? badge('engaged', 'bad') : badge('open', 'ok'),
       '<button class="act ' + (s.engaged ? '' : 'danger') + '" data-kill="' + esc(s.name) + '" data-engaged="' + (!s.engaged) + '">' + (s.engaged ? 'Release' : 'Engage') + '</button>']));
@@ -502,6 +530,7 @@ document.addEventListener('click', (ev) => {
   if (b.dataset.screen) show(b.dataset.screen);
   else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
+  else if (b.dataset.trinityRoute) act(() => post('/api/trinity/chat-route', { route: b.dataset.trinityRoute }), 'Subscriber chat route switched. The board reserve stays protected.', 'trinity');
   else if (b.dataset.flag) act(() => post('/api/feature-flags/' + encodeURIComponent(b.dataset.flag), { enabled: b.dataset.enabled === 'true' }), 'Feature flag updated.', 'flags');
   else if (b.dataset.mod) act(() => post('/api/' + b.dataset.mod + '/moderation/' + encodeURIComponent(b.dataset.id), { decision: b.dataset.decision }), 'Moderation decision recorded.', current);
   else if (b.dataset.support) {
