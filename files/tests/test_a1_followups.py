@@ -23,6 +23,7 @@ Stdlib only (unittest). No network, no Telegram sends, no live files:
 every test uses a fresh temp dir. Run from the staging dir:
     python3 -m unittest test_a1_followups -v
 """
+import hashlib
 import json
 import os
 import sys
@@ -183,9 +184,24 @@ class TestMultiChunkClassification(unittest.TestCase):
                 f.write("A" * 2500 + "\n" + "B" * 2500 + "\n")
             # Hard gate: board delivery needs a passing checklist
             # beside the file (validator_exit 0 recorded).
+            # Test-change-reason: the send-boundary gate fails closed
+            # without a board fingerprint, so bind the checklist to
+            # verdicts.json and slips.json like run_checklist.py does.
+            for _name, _doc in (("verdicts.json", {"verdicts": []}),
+                                ("slips.json", {"slips": []})):
+                with open(os.path.join(tmp, _name), "w",
+                          encoding="utf-8") as f:
+                    json.dump(_doc, f)
+            def _sha(_name):
+                with open(os.path.join(tmp, _name), "rb") as fh:
+                    return hashlib.sha256(fh.read()).hexdigest()
+            _fp = {"verdicts": {"file": "verdicts.json",
+                                "sha256": _sha("verdicts.json")},
+                   "slips": {"file": "slips.json",
+                             "sha256": _sha("slips.json")}}
             with open(os.path.join(tmp, "checklist.json"), "w",
                       encoding="utf-8") as f:
-                json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
+                json.dump({"validator_exit": 0, "board_fingerprint": _fp, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
             calls = []
 
             def fake(method, payload, token_override=None):
@@ -288,13 +304,16 @@ class TestEmitWithheldFollowups(unittest.TestCase):
                     "WITHHELD page carries code-like token(s): Q0HCD3",
                     tokens=["Q0HCD3"])
 
-            real = emit_withheld.build_withheld_page
-            emit_withheld.build_withheld_page = boom
+            # Test-change-reason: emit_withheld now renders from the
+            # failing list it gathered through build_withheld_html,
+            # so the unsafe-page fault is injected at that seam.
+            real = emit_withheld.build_withheld_html
+            emit_withheld.build_withheld_html = boom
             try:
                 code = emit_withheld.main(
                     [run_dir, "--ledger", ledger, "--chat-id", "123"])
             finally:
-                emit_withheld.build_withheld_page = real
+                emit_withheld.build_withheld_html = real
             # Exit 3: the distinct WITHHELD_PAGE_UNSAFE code.
             self.assertEqual(code, 3)
             # The page was NOT written.

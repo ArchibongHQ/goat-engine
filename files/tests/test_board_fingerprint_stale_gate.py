@@ -64,11 +64,16 @@ class FingerprintGateTest(unittest.TestCase):
         os.remove(os.path.join(self.dir, "verdicts.json"))
         self.assertTrue(self.decide()["withhold"])
 
-    def test_missing_fingerprint_is_legacy_pass(self):
-        # run_checklist.py always writes a fingerprint; only a
-        # present-but-stale one withholds.
+    def test_missing_fingerprint_withholds(self):
+        # Test-change-reason: the send-boundary bypass fix made a
+        # missing fingerprint fail closed. A checklist that cannot
+        # prove it checked the files being delivered withholds,
+        # exactly like a stale one.
         del self.checklist["board_fingerprint"]
-        self.assertFalse(self.decide()["withhold"])
+        decision = self.decide()
+        self.assertTrue(decision["withhold"])
+        self.assertEqual([i["id"] for i in decision["blocking"]],
+                         ["board-fingerprint"])
 
     def test_path_traversal_name_withholds(self):
         self.checklist["board_fingerprint"]["slips"]["file"] = "../x.json"

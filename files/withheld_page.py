@@ -236,9 +236,9 @@ def fingerprint_failures(run_dir, checklist):
     fingerprint entry, a missing file, or a hash mismatch
     withholds until run_checklist.py is re-run. Names must be
     plain basenames inside the run folder. A checklist with no
-    fingerprint at all is a legacy shape and passes here;
-    run_checklist.py always writes one, so a real board is
-    always bound.
+    fingerprint at all withholds too: it cannot prove it checked
+    the files being delivered, and run_checklist.py always
+    writes one, so a real board is always bound.
     """
     fp = checklist.get("board_fingerprint") \
         if isinstance(checklist, dict) else None

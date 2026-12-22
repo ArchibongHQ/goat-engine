@@ -430,14 +430,17 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         # checklist also exists. Re-reading the checklist alone
         # would drop those checks from the page.
         page_path = os.path.join(run_dir, "withheld.html")
+        # Render before opening the file: an unsafe page must
+        # leave no withheld.html behind for a later send to pick up.
+        page_html = build_withheld_html(
+            run_date=run_date,
+            run_dir_name=os.path.basename(
+                os.path.abspath(run_dir)),
+            artifact=artifact, failing=failing,
+            summary=checklist_summary,
+            checklist_path=verdict_file, fix_note=fix_note)
         with open(page_path, "w", encoding="utf-8") as f:
-            f.write(build_withheld_html(
-                run_date=run_date,
-                run_dir_name=os.path.basename(
-                    os.path.abspath(run_dir)),
-                artifact=artifact, failing=failing,
-                summary=checklist_summary,
-                checklist_path=verdict_file, fix_note=fix_note))
+            f.write(page_html)
         n_named = len(failing)
     except WithheldPageUnsafeError as exc:
         # Plan §A1 / C1 §8.1: the page is NOT sent; the failure escalates

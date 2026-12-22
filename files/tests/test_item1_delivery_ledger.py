@@ -7,6 +7,7 @@ Runnable standalone from the staging dir with either:
 Stdlib only (unittest). No network, no Telegram sends, no live files:
 every test uses a fresh temp dir.
 """
+import hashlib
 import json
 import os
 import sys
@@ -551,9 +552,24 @@ class TestPicksTextFlag(unittest.TestCase):
         # Hard gate: board delivery needs a passing checklist beside
         # the file (validator_exit 0), so the picks-text flag is the
         # refusal under test, not the checklist gate.
+        # Test-change-reason: the send-boundary gate fails closed
+        # without a board fingerprint, so bind the checklist to
+        # verdicts.json and slips.json like run_checklist.py does.
+        for _name, _doc in (("verdicts.json", {"verdicts": []}),
+                            ("slips.json", {"slips": []})):
+            with open(os.path.join(tmp, _name), "w",
+                      encoding="utf-8") as f:
+                json.dump(_doc, f)
+        def _sha(_name):
+            with open(os.path.join(tmp, _name), "rb") as fh:
+                return hashlib.sha256(fh.read()).hexdigest()
+        _fp = {"verdicts": {"file": "verdicts.json",
+                            "sha256": _sha("verdicts.json")},
+               "slips": {"file": "slips.json",
+                         "sha256": _sha("slips.json")}}
         with open(os.path.join(tmp, "checklist.json"), "w",
                   encoding="utf-8") as f:
-            json.dump({"validator_exit": 0, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
+            json.dump({"validator_exit": 0, "board_fingerprint": _fp, "items": [{"id": "book-verify", "status": "PASS", "blocking": True}]}, f)
         path = os.path.join(tmp, "codes.txt")
         with open(path, "w", encoding="utf-8") as f:
             f.write("GOAT AI codes\nQV2EF0\n")
