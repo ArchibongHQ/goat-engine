@@ -360,12 +360,15 @@ class TestCornersPickWins(_FlagTest):
         """A fixture whose data clearly favours corners: both teams
         run high corner rates (home 7.0, away 6.5 a match over the
         last 5), so the corners central number (mu ~13.5) sits well
-        above the offered lines. Measured on the base: the best
-        corners leg trails the leader by 5.61 combined points with
-        the -4 discount in place (outside the 5-pt tie-break
-        window), and CORNERS outranks the leader's story in the
-        arbitration order — so removing the -4 puts the corners leg
-        inside the window and the story flips to corners."""
+        above the offered lines. The away corners distance line is
+        4.5 and the priced leg steps down to 3.5, so with the flag
+        off the V-L1 line rules exclude the corners leg and the
+        leader stands, while with the flag on the corners leg is
+        exempt from those rules, the -4 discount is removed, and
+        the story flips to corners. The market ladder approved on
+        21 December 2026 ranks by story percentile weighted by
+        edge, so the old combined-points tie-break window no
+        longer discriminates on its own."""
         last5 = {
             "home": {"n": 5, "goals_for": 1.6, "goals_against": 1.05,
                      "corners": 7.0, "cards": 2.2, "shots": 13.0,
@@ -381,6 +384,9 @@ class TestCornersPickWins(_FlagTest):
         for mk in event["odds"]["markets"]:
             if mk["name"] == "Away Corners":
                 mk["outcomes"]["Over 3.5"] = 2.10
+        event["odds"]["markets"].append(
+            {"id": "28", "name": "Away Corners", "status": 0,
+             "outcomes": {"Over 4.5": 2.20, "Under 4.5": 1.90}})
         return event, fd_row, last5d, enrichment
 
     def test_story_picks_corners_on(self):

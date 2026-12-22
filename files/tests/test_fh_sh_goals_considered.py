@@ -31,8 +31,12 @@ class TestFhOver05CutLifted(unittest.TestCase):
             "halves")
 
     def test_story_builds_h1_over_05_leg(self):
-        src = open(os.path.join(os.path.dirname(__file__), "..",
-                                "story_selector.py")).read()
+        # Selector extraction stage five moved the market mapping into
+        # selector_market_mapping.py beside story_selector.py.
+        base = os.path.join(os.path.dirname(__file__), "..")
+        src = (open(os.path.join(base, "story_selector.py")).read()
+               + open(os.path.join(
+                   base, "selector_market_mapping.py")).read())
         self.assertIn('("h1", "p_1h_over05")', src)
         self.assertIn('"H1 Over 0.5": "1st Half - Over/Under"', src)
 
