@@ -2,6 +2,7 @@
 WhatsApp jobs are created by the delivery step itself, not by hand in
 recovery). One test per failure mode; all fixtures are temp dirs — no
 live crons, no sends, no booking."""
+import hashlib
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 
 import create_whatsapp_jobs as cw  # noqa: E402
+import daily_bundle_ledger as ledger  # noqa: E402
 
 DATE = "2026-12-10"
 
@@ -51,16 +53,49 @@ class JobsCase(unittest.TestCase):
         with open(os.path.join(self.run, "booking_2026-12-10.json"), "w") as f:
             json.dump({"slips": {"xG 10": {"code": None,
                                            "error": "booking failed, not retried"}}}, f)
+        with open(os.path.join(self.run, "slips.json"), "w") as f:
+            json.dump({"slips": [
+                {"name": "3 odds", "category": "three_odds",
+                 "legs": [1, 2, 3, 4, 5], "combined_odds": 2.42},
+                {"name": "100 odds", "category": "hundred_odds",
+                 "legs": list(range(11)), "combined_odds": 56.99}]}, f)
         # Slice 3: delivery requires a checklist with no blocking
         # FAIL/PENDING (cosmetic disclosed, never withholding).
+        # Test-change-reason: the send-boundary gate now fails closed
+        # when the checklist carries no board fingerprint, so the
+        # fixture binds the checklist to verdicts.json and slips.json
+        # the way run_checklist.py does on a real board.
+        def sha(name):
+            with open(os.path.join(self.run, name), "rb") as fh:
+                return hashlib.sha256(fh.read()).hexdigest()
         with open(os.path.join(self.run, "checklist.json"), "w") as f:
-            json.dump({"validator_exit": 0, "items": [
+            json.dump({"validator_exit": 0,
+                       "board_fingerprint": {
+                           "verdicts": {"file": "verdicts.json",
+                                        "sha256": sha("verdicts.json")},
+                           "slips": {"file": "slips.json",
+                                     "sha256": sha("slips.json")}},
+                       "items": [
                 {"id": "book-verify", "blocking": True,
                  "status": "PASS"},
                 {"id": "rep-deliver", "blocking": True,
                  "status": "PENDING"},
                 {"id": "wa-deliver", "blocking": True,
                  "status": "PENDING"}]}, f)
+        # A full board also carries a bundle ledger commitment for
+        # its selections, or the rebook proof gate refreshes it and
+        # withholds when the checklist re-run cannot pass.
+        ledger.append_commitment(
+            os.path.join(self.run, "bundle_ledger.jsonl"),
+            {"date": DATE,
+             "selector": "p0_live_global_argmax_constrained_non_under",
+             "picks": [{"eventId": "sr:match:1", "market": None,
+                        "outcome": None, "odds": None},
+                       {"eventId": "sr:match:2", "market": None,
+                        "outcome": None, "odds": None}]},
+            committed_at="2026-12-10T04:00:00+00:00",
+            env={"GOAT_BUNDLE_LEDGER": "on"},
+            earliest_kickoff="2026-12-10 20:00:00+01:00")
         open(os.path.join(self.run, "report.html"), "w").write("<html/>\n")
         open(os.path.join(self.run, f"all_fixtures_{DATE}.html"), "w").write("<html/>\n")
 

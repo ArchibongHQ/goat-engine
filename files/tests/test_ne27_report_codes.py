@@ -169,10 +169,13 @@ class BuildSlipsStandingCodeCase(unittest.TestCase):
         self.assertIsNone(row["hit_rate"])
         self.assertIn("Standing code", row["note"])
         # The legged slips are untouched by the standing logic.
-        # (three_odds ships below its [3,4) band floor here and is
-        # renamed to achieved odds, so key by category.)
+        # Test-change-reason: the overlap cap now spends each
+        # fixture on the largest slips first, so on this
+        # six-identical-leg board steady_2 ships empty and the
+        # legged witness is bold_20. Key by category, because
+        # achieved-odds renaming changes display names.
         by_cat = {s["category"]: s for s in slips}
-        self.assertGreater(len(by_cat["steady_2"]["legs"]), 0)
+        self.assertGreater(len(by_cat["bold_20"]["legs"]), 0)
 
     def test_empty_pool_without_code_produces_no_row(self):
         # 11 Dec 2026: an empty category renders a row carrying its

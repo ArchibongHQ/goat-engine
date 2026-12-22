@@ -198,7 +198,12 @@ class RendererTest(unittest.TestCase):
         for i in range(80):
             self.assertIn("Mkt%d &lt;x&gt;" % i, out)
             self.assertIn("Yes%d &lt;y&gt;" % i, out)
-        self.assertNotIn("<b>Home</b>", out)
+        # Test-change-reason: the full-data block labels its field
+        # rows with a bold field name, so a bold Home label is
+        # legitimate markup. The team name itself must still be
+        # escaped everywhere it is printed as a value.
+        self.assertIn("<summary><b>Home</b>", out)
+        self.assertNotIn("1. <b>Home</b> v", out)
         self.assertIn("&lt;b&gt;Home&lt;/b&gt;", out)
         self.assertNotIn("Div <D>", out)
         self.assertIn("ENDTAIL", out)

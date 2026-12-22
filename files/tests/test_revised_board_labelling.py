@@ -131,7 +131,9 @@ class TelegramCase(unittest.TestCase):
 
     def test_revised_first_line(self):
         text = bcm.build(self.run, DATE, old_code_specs=OLD)
-        self.assertTrue(text.startswith("REVISED / FRESH BOARD — "
+        # Test-change-reason: generated board text carries a plain
+        # hyphen, never an em dash, at the output boundary.
+        self.assertTrue(text.startswith("REVISED / FRESH BOARD - "
                                         "Monday 14 Dec 2026"))
         self.assertIn("DO NOT PLACE: 3 odds SportyBet code OLD111", text)
         self.assertIn("NEW111", text)
@@ -139,7 +141,7 @@ class TelegramCase(unittest.TestCase):
 
     def test_normal_unchanged(self):
         text = bcm.build(self.run, DATE)
-        self.assertTrue(text.startswith("GOAT AI — Monday 14 Dec 2026"))
+        self.assertTrue(text.startswith("GOAT AI - Monday 14 Dec 2026"))
         self.assertNotIn("REVISED", text)
         self.assertIn("kicked off before 06:00", text)
 
@@ -220,7 +222,7 @@ class FeelingLuckyCase(unittest.TestCase):
 
     def test_revised_label_no_old_code(self):
         msg = sfl.build_message(self.SLIP, self.CODE, revised=True)
-        self.assertTrue(msg.startswith("REVISED Feeling Lucky — "
+        self.assertTrue(msg.startswith("REVISED Feeling Lucky - "
                                        "Mon 14 Dec 2026"))
         self.assertIn("supersedes this morning's Feeling Lucky", msg)
         self.assertIn("do not place this morning's Feeling Lucky code",
@@ -229,7 +231,7 @@ class FeelingLuckyCase(unittest.TestCase):
 
     def test_normal_unchanged(self):
         msg = sfl.build_message(self.SLIP, self.CODE)
-        self.assertTrue(msg.startswith("Feeling Lucky — "))
+        self.assertTrue(msg.startswith("Feeling Lucky - "))
         self.assertNotIn("REVISED", msg)
 
     def test_revised_zero_legs_labelled(self):
