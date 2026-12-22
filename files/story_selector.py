@@ -5137,13 +5137,18 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["legs"] = legs
     verdict["evaluated_not_selected"] = ens
     verdict["pivoted"] = bool(best.get("pivoted"))
-    if best.get("bh_rate") is not None:
+    _bh_leg = best if best.get("bh_rate") is not None else next(
+        (l for l in legs if l.get("bh_rate") is not None), None)
+    if _bh_leg is not None:
         # D-18: the measured rate rides on the story verdict so the board
-        # and the verifier can cite it with its sample size.
-        verdict["both_halves_rate"] = best["bh_rate"]
-        verdict["both_halves_n_home"] = best["bh_n_home"]
-        verdict["both_halves_n_away"] = best["bh_n_away"]
-        verdict["both_halves_source"] = best["bh_source"]
+        # and the verifier can cite it with its sample size. It rides
+        # even when another leg is selected, because the board raw-data
+        # row reports the measured rate whenever the market is offered
+        # and must not say Not publicly available when a rate exists.
+        verdict["both_halves_rate"] = _bh_leg["bh_rate"]
+        verdict["both_halves_n_home"] = _bh_leg["bh_n_home"]
+        verdict["both_halves_n_away"] = _bh_leg["bh_n_away"]
+        verdict["both_halves_source"] = _bh_leg["bh_source"]
     if best.get("pivoted"):
         verdict["pivot_record"] = best.get("pivot_record")
     # Routing (C5 / OD2) + Data for the routing decision.
