@@ -186,6 +186,7 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertIn("pre{white-space:pre-wrap", css)
         self.assertIn("overflow-wrap:anywhere", css)
         self.assertIn("min-width:0", css)
+        self.assertIn("minmax(0,1fr)", css)
 
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only
