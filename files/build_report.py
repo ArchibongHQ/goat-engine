@@ -2300,12 +2300,17 @@ def slip_table(slips, codes, display=None, booked_names=None,
             code_cell = (booking_links.codes_html(code, bold=True)
                          + " <i>Standing code — already booked; no legs "
                            "in this board's pool.</i>")
+        elif code:
+            # A booked code wins over the empty legs branch.
+            # The booking pool can book a category whose
+            # slips record carries zero legs, and printing
+            # No code beside a booked code fails the card
+            # honesty check and misleads the reader.
+            code_cell = booking_links.codes_html(code)
         elif len(s["legs"]) == 0:
             code_cell = ("<i>No code — %s</i>" % esc(s["empty_reason"])
                          if s.get("empty_reason") else
                          "<i>No code — no selections in this category</i>")
-        elif code:
-            code_cell = booking_links.codes_html(code)
         else:
             code_cell = ("<i>Code not yet booked — this table updates once "
                          "booking completes.</i>")
