@@ -144,7 +144,14 @@ class Recurrence20261222Test(unittest.TestCase):
         refresh_selection_odds._repair_dc_selections([verdict])
         self.assertTrue(verdict["edge_suppressed"])
         self.assertIsNone(verdict["ev_value"])
+        # The suppressed claim bars the leg from every slip,
+        # Lottery included, and the eligibility record names
+        # that suppression as its reason.
         self.assertFalse(verdict["slip_eligible"])
+        self.assertIn("edge_suppressed",
+                      leg_parity.audit_block_reasons(verdict))
+        self.assertFalse(leg_parity.slip_admission_ok(
+            "Lottery ticket", verdict))
 
     def test_thin_gate_holds_at_selection_time(self):
         # The thin exclusion holds in the gate itself, not only

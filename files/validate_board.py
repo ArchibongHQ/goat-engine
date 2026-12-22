@@ -982,7 +982,14 @@ def main():
             continue
         _tag = "%s v %s (%s)" % (_v.get("home"), _v.get("away"),
                                  _v.get("eventId"))
-        if _v.get("slip_eligible") is not True:
+        if _v.get("slip_eligible") is not True and not (
+                _v.get("edge_suppressed")
+                and _v.get("edge_suppressed_reason")):
+            # A suppressed edge claim is the one coherent reason
+            # a selection is not slip eligible: R33 requires it,
+            # and the suppressed claim bars every slip. 22 Dec
+            # 2026 R30 and R33 contradicted each other on this
+            # shape and withheld the board either way.
             fail("R30 %s: slip_eligible=%r — C-plus every assigned "
                  "selection may make slips (labels penalty only)"
                  % (_tag, _v.get("slip_eligible")))
