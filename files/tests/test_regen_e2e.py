@@ -26,8 +26,16 @@ empty slips, and the artifacts the completed steps produced.
 
 The verify step runs the real Goal Verifier over the 176 bookable
 fixtures (six kicked off and two inside the thirty minute buffer
-after the 08:47 regen time), so this test takes
-a few minutes.
+after the 08:47 regen time), and the Arbiter producer step then
+builds a card pair for every fixture, so this test takes many
+minutes. On 23 Dec 2026 the producer step alone ran past seven
+minutes at high CPU with no output in the suite lane, and past a
+300 second cap on this frozen board, because every card lookup
+re-verifies the whole bucket packet. Each real step now runs under
+the named run_step bound in regenerate_board.py, thirty minutes
+for one step by default, so a hung step fails by name instead of
+holding the suite and the regeneration without a word. The bound
+does not shorten or skip any step in this test.
 """
 import json
 import os
@@ -233,12 +241,13 @@ class TestRegenEndToEnd(unittest.TestCase):
              "slips (rebuild slips.json from the new builder)",
              # Test-change-reason: the release gate fails this
              # frozen board closed at the report step on board
-             # completeness, freshness and threshold-violating
-             # slip legs. Arbiter promotion now passes because
-             # the driver runs the producer before the final slip
-             # rebuild. Booking and the final checklist never
-             # run. That is the fail closed behaviour under test,
-             # asserted exactly below.
+             # completeness only. Freshness and threshold legs
+             # pass because no leg reaches a slip, as asserted
+             # below with the reason. Arbiter promotion passes
+             # because the driver runs the producer before the
+             # final slip rebuild. Booking and the final
+             # checklist never run. That is the fail closed
+             # behaviour under test, asserted exactly below.
              "report"])
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
@@ -320,9 +329,26 @@ class TestRegenEndToEnd(unittest.TestCase):
         self.assertEqual(len(verdicts), 176)
         # The Arbiter producer promoted the canonical board
         # before the final slip rebuild and report. The report
-        # still withholds on completeness, freshness and
-        # threshold legs for this frozen board, while Arbiter
-        # promotion passes, asserted from the gate record.
+        # withholds on board completeness only for this frozen
+        # board, while Arbiter promotion passes, asserted from
+        # the gate record. Test-change-reason, 23 Dec 2026
+        # Nigerian time: the earlier pin also expected freshness
+        # and zero threshold violating slip legs to fail. That
+        # pin does not reflect f49dab2c, landed with it, which
+        # stopped coverage completion re-adding contract
+        # excluded legs to the Lottery ticket past the audit,
+        # quarantine and odds age fences. Every frozen
+        # selection now carries odds about
+        # 522.5 hours old with no reprice, so the slip contract
+        # excludes all of them and every slip carries zero legs.
+        # Freshness and threshold checks judge slip legs only,
+        # so both pass with no leg to judge, and completeness
+        # still withholds the collapsed board. The gate itself
+        # is unchanged since the pin, and one injected frozen
+        # leg fails both checks in targeted proof, so this is a
+        # stale pin, not a weakened gate. The zero leg count is
+        # pinned with the slip names below, so any leg reaching
+        # a slip reopens this pin instead of passing silently.
         self.assertTrue(promoted.get("arbiter_promoted"))
         with open(os.path.join(run_dir, "release_gate.json"),
                   encoding="utf-8") as fh:
@@ -332,8 +358,10 @@ class TestRegenEndToEnd(unittest.TestCase):
         self.assertEqual(
             {name for name, check in gate["checks"].items()
              if not check["passed"]},
-            {"board_completeness", "freshness",
-             "zero_threshold_violating_slip_legs"})
+            {"board_completeness"})
+        self.assertTrue(gate["checks"]["freshness"]["passed"])
+        self.assertTrue(gate["checks"][
+            "zero_threshold_violating_slip_legs"]["passed"])
         gv_blocks = [v for v in verdicts
                      if isinstance(v.get("goal_verifier"), dict)]
         self.assertEqual(len(gv_blocks), 176)
@@ -361,9 +389,9 @@ class TestRegenEndToEnd(unittest.TestCase):
         for key in ("strongest_5", "top_3", "best_value_5",
                     "top_10_singles"):
             self.assertIn(key, promoted)
-        # The report step withheld the board at the release gate:
-        # audit completeness fails because no selection carries a
-        # bound exact leg audit on this frozen board.
+        # The report step withheld the board at the release gate
+        # on board completeness: no fixture reaches a slip from
+        # the slip eligible selections on this frozen board.
         self.assertTrue(os.path.exists(
             os.path.join(run_dir, "withheld_release_gate.txt")))
         with open(os.path.join(run_dir, "release_gate.json"),
@@ -432,36 +460,33 @@ class TestRegenEndToEnd(unittest.TestCase):
         # (3 @3.05, 100 @104, 1000 @1105, 20,000 @20297 on this board);
         # xG and Overnight ship empty with written reasons. Top 5 is
         # Phase-4-only and absent with flags unset.
-        # Test-change-reason: the 27 approved slips (19 Dec 2026,
-        # cc01b711) replace the 21-name board: steady_2 displays as
-        # Double Pick and Single Pick, the three slip-score slips,
-        # Non-Under Three and Singles Basket join. Pin all 27
-        # display names exactly. The enhanced slip builds short on this
-        # frozen board under the slip contract, so it carries its
-        # achieved odds name instead of the full label.
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026, leaving thirteen core and eight optional
+        # slips, and Corners 10 reads Corners Rush 10. The
+        # earlier twenty seven name pin predates that retirement
+        # reaching this test, so pin all twenty one active
+        # display names exactly, with the retired six absent by
+        # the same exact list. Every slip is empty on this
+        # frozen board under the slip contract, for the stale
+        # odds reason named at the gate pin above, and no slip
+        # is padded to fill it.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            # Test-change-reason: 23 Dec 2026 rollover reserve
-            # and halves refill fixes let both three odds slips
-            # reach their band on this frozen board, so they
-            # carry their full names again. No slip is padded.
             sorted(["3 odds",
                     "3.0 Odds Enhanced",
                     "Banker Treble",
-                    "Bold 10", "Bold 20", "Clean Sheet", "Corners 10",
+                    "Bold 10", "Bold 20", "Clean Sheet",
+                    "Corners Rush 10",
                     "Double Pick", "EV+ Six", "Goal Rush", "Halves 10",
                     "Long 100+", "Long 50", "Lottery ticket",
-                    "NONSENIOR", "Non-Under Three", "Overnight",
-                    "Plus-Line Away Five",
-                    "Short 5 by Slip Score (provisional)",
+                    "NONSENIOR", "Overnight",
                     "Single Pick", "Singles Basket (separate codes)",
-                    "Steady 5", "Top 3 by Slip Score (provisional)",
-                    "Top 8 by Slip Score (provisional, step-up only)",
-                    "Value Picks", "Verified Three", "xG 10"]))
+                    "Steady 5", "Value Picks", "xG 10"]))
+        self.assertEqual(
+            sum(len(s["legs"]) for s in slips), 0)
         # Booking and the final checklist never ran, because the
-        # report step withheld the board first. The enhanced slip
-        # ships short under its achieved odds name, never padded
-        # to the full label.
+        # report step withheld the board first. Every slip ships
+        # empty with its counted reason, never padded.
         self.assertFalse(os.path.isfile(
             os.path.join(run_dir, "checklist.json")))
 
