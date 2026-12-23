@@ -114,6 +114,11 @@ SUITE_TIMEOUT_S = 1500
 # The cap now starts at the runner's "suite started" marker. Queue
 # wait has its own cap and its own named cause. Both still fail closed.
 SUITE_QUEUE_TIMEOUT_S = 1800
+# Validator and checklist caps, measured under box contention
+# 23 Dec 2026: checklist counts all passed but the step timed out
+# at 300s with load over 12. Caps cover contended runs, fail closed.
+VALIDATOR_TIMEOUT_S = 600
+CHECKLIST_TIMEOUT_S = 900
 SUITE_STARTED_MARKERS = ("suite started:", "suite workers started:",
                          "suite lock acquired")
 # A3 ratification patch A3-4: temp-space pre-flight. The mutant step and
@@ -795,7 +800,8 @@ def build_r21_mutant(verdicts_path, slips_path, out_dir):
     return None, None
 
 
-def run_validator(validator, verdicts, slips=None, events=None, timeout=120):
+def run_validator(validator, verdicts, slips=None, events=None,
+                  timeout=VALIDATOR_TIMEOUT_S):
     """Run validate_board.py; return (exit_code, stdout)."""
     cmd = [sys.executable, validator, verdicts]
     if slips:
@@ -1043,7 +1049,7 @@ def main():
             cmd += ["--slips", slips_p]
         if os.path.exists(events_p):
             cmd += ["--events", events_p]
-        rc, out, err = run_cmd(cmd, timeout=120)
+        rc, out, err = run_cmd(cmd, timeout=VALIDATOR_TIMEOUT_S)
         summary = [ln for ln in out.splitlines()
                    if ln.startswith("validate_board:")]
         result_ln = [ln for ln in out.splitlines()
@@ -1082,7 +1088,7 @@ def main():
                        "--slips", m_slips]
                 if os.path.exists(events_p):
                     cmd += ["--events", events_p]
-                rc, out, err = run_cmd(cmd, timeout=120)
+                rc, out, err = run_cmd(cmd, timeout=VALIDATOR_TIMEOUT_S)
                 summary = [ln for ln in out.splitlines()
                            if ln.startswith("validate_board:")]
                 result_ln = [ln for ln in out.splitlines()
@@ -1189,7 +1195,7 @@ def main():
                 if os.path.exists(os.path.join(cdir, args.codes)):
                     cmd += ["--codes", args.codes]
                 cmd += checklist_extra_args(cdir, run_date)
-                rc, out, err = run_cmd(cmd, timeout=300)
+                rc, out, err = run_cmd(cmd, timeout=CHECKLIST_TIMEOUT_S)
                 counts = None
                 problems = []
                 cpath = os.path.join(cdir, "checklist.json")
