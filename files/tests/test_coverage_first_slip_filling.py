@@ -48,6 +48,47 @@ class CoverageFirstTest(unittest.TestCase):
         self.assertTrue(cov["collapse"])
         self.assertTrue(cov["identical_leg_sets"])
 
+    def test_large_slips_do_not_starve_small_categories(self):
+        # 23 Dec 2026 shape: one admitted pool of 17 legs, every
+        # category built from the same top legs. Largest-first
+        # overlap allocation spent cap three on Long/Bold and left
+        # Steady, Top 3 and Single empty although pool legs existed.
+        def cat(name, minimum):
+            return {"name": name,
+                    "build": {"kind": "top_n", "n": minimum,
+                              "min_legs": minimum, "pool": "eligible"}}
+        cfg = {"global": {"overlap_cap": {"cap": 3}},
+               "categories": [cat("long_100", 18), cat("long_50", 14),
+                              cat("bold_20", 10), cat("steady_5", 5),
+                              cat("top_3_slip_score", 3),
+                              cat("single_pick", 1)]}
+        built = {
+            "long_100": {"legs": [leg(i) for i in range(1, 17)]},
+            "long_50": {"legs": [leg(i) for i in range(1, 13)]},
+            "bold_20": {"legs": [leg(i) for i in range(1, 14)]},
+            "steady_5": {"legs": [leg(i) for i in range(1, 6)]},
+            "top_3_slip_score": {"legs": [leg(i) for i in range(1, 4)]},
+            "single_pick": {"legs": [leg(1)]},
+        }
+        slip_builder.apply_overlap_cap(built, cfg)
+        for name in ("steady_5", "top_3_slip_score", "single_pick"):
+            self.assertTrue(built[name]["legs"], name)
+        counts = {}
+        for info in built.values():
+            for item in info["legs"]:
+                counts[item["eventId"]] = counts.get(item["eventId"], 0) + 1
+        self.assertLessEqual(max(counts.values()), 3)
+        self.assertGreaterEqual(len(counts), 16)
+
+    def test_exempt_slips_do_not_mask_clean_collapse(self):
+        built = {"bold_20": {"legs": [leg(i) for i in range(1, 14)]},
+                 "long_100": {"legs": [leg(i) for i in range(1, 14)]},
+                 "lottery_ticket": {"legs": [leg(i) for i in range(20, 41)]},
+                 "singles_basket": {"legs": [leg(i) for i in range(1, 11)]}}
+        cov = slip_builder.board_coverage(built, eligible_count=53)
+        self.assertEqual(cov["clean_unique_fixtures"], 13)
+        self.assertTrue(cov["collapse"])
+
     def test_board_coverage_no_collapse_when_covered(self):
         built = {"bold_10": {"legs": [leg(i) for i in range(10)]}}
         cov = slip_builder.board_coverage(built, eligible_count=20)
