@@ -93,6 +93,8 @@ export const MUTATIONS = [
   { id: 'operations.restriction', method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', auditAction: 'operations.restriction_changed', status: 'ready' },
   { id: 'operations.personal-record', method: 'POST', path: '/api/operations/personal-record', minRole: 'support', auditAction: 'operations.personal_record_opened', status: 'ready' },
   { id: 'operations.export', method: 'POST', path: '/api/operations/export', minRole: 'admin', auditAction: 'operations.export_approved', status: 'ready' },
+  { id: 'operations.auto-repair', method: 'POST', path: '/api/operations/auto-repair', minRole: 'operator', auditAction: 'auto_repair.assigned', status: 'ready' },
+  { id: 'operations.incident-sweep', method: 'POST', path: '/api/operations/incident-sweep', minRole: 'operator', auditAction: 'operations.incident_sweep', status: 'ready' },
   { id: 'evaluations.regression-gate', method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', auditAction: 'evaluations.gate_recorded', status: 'ready' },
   { id: 'notifications.route', method: 'POST', path: '/api/notifications/route', minRole: 'operator', auditAction: 'notifications.routed', status: 'ready' },
   { id: 'notifications.acknowledge', method: 'POST', path: '/api/notifications/:id/acknowledge', minRole: 'operator', auditAction: 'notifications.acknowledged', status: 'ready' },
