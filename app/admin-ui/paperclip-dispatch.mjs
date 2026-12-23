@@ -1,5 +1,7 @@
-// Paperclip seam for God Mode dual-mode repair. Seam only until Peter
-// answers the fake-build timing question and provisioning proof passes.
+// Paperclip dispatch mapping for God Mode dual-mode repair. Peter
+// approved the Model Context Protocol server and fake Paperclip proof
+// on 23 December 2026. Real connection proof is owed at provisioning,
+// and standalone remains the default executor until it passes live.
 //
 // One server will host isolated Docker stacks with separate networks,
 // volumes, databases, environment, secrets, resource limits, and domains.

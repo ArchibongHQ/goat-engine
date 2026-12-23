@@ -70,6 +70,7 @@ import {
   buildPaperclipStatus, createPaperclipMappingStore,
   dispatchRepairViaPaperclip,
 } from './paperclip-dispatch.mjs';
+import { createGoatMcpServer } from './goat-mcp-server.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -1310,10 +1311,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     'agent_repair_store_corrupt', {
       hint: 'The saved agent repair state could not be read. Nothing was changed. Repair the state file, then retry.',
     });
-  // Paperclip seam only until provisioning and Peter fake-build timing
-  // answer. Client and driver config are injected server side only after
-  // provisioning and proof. No address or credential is read here, task
-  // creation defaults off, and standalone Herdr repair remains as built.
+  // Paperclip client and driver config are injected server side only
+  // after provisioning and proof. No address or credential is read
+  // here, task creation defaults off, and standalone Herdr repair
+  // remains as built and remains the default executor.
   const paperclipClient = env.paperclipClient || null;
   const paperclipDriverConfig = env.paperclipDriverConfig || {};
   const paperclipMappingStore = env.paperclipMappingStore
@@ -1326,11 +1327,24 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // no operator call. The dispatcher never stops: standalone it
   // passes tasks to the Herdr worker and reviewer build as built,
   // connected it passes formed tasks to the Paperclip Chief
-  // Executive Officer through the handover seam. Seam only until Peter answers the fake-build timing question
-  // and provisioning proof passes, so no handover function is
-  // injected by default and connected mode queues honestly by
-  // name. Slack is the only alert channel
-  // and sound stays section scoped through the router.
+  // Executive Officer through the handover seam. Peter approved
+  // building the Model Context Protocol server against a fake
+  // Paperclip on 23 December 2026. The fake is proof only, so no
+  // handover function and no MCP principal resolver are injected by
+  // default, standalone stays the default executor, and connected
+  // mode without a seam queues honestly by name. Slack is the only
+  // alert channel and sound stays section scoped through the router.
+  const incidentNotify = async (note) => {
+    if (!effectiveRestrictions(godModeRestrictions, now().getTime())
+      .alert_routing.enabled) {
+      return { ok: false, delivered: false, error: 'alert_routing_disabled' };
+    }
+    const routed = await notificationRouter.route({ severity: note.severity,
+      source: 'incident-auto-caller', section: 'agents',
+      soundUsers: soundAllowlist('agents') });
+    try { persistAccess(); } catch { /* named in health */ }
+    return routed;
+  };
   const incidentQueuePath = env.ADMIN_INCIDENT_QUEUE_PATH
     || (recordsPath ? join(dirname(recordsPath), 'incident-queue.json') : null);
   const incidentDispatcher = createIncidentDispatcher({
@@ -1343,14 +1357,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       ? 'paperclip_connected' : 'standalone',
     cwd: env.HERDR_WORKSPACE_CWD || null,
     now: () => now().getTime(),
-    notify: async (note) => {
-      if (!effectiveRestrictions(godModeRestrictions, now().getTime())
-        .alert_routing.enabled) return;
-      await notificationRouter.route({ severity: note.severity,
-        source: 'incident-auto-caller', section: 'agents',
-        soundUsers: soundAllowlist('agents') });
-      try { persistAccess(); } catch { /* named in health */ }
-    },
+    notify: incidentNotify,
+  });
+  // Real Model Context Protocol server surface over the same durable
+  // queue. Principal resolution is server side only and injected at
+  // provisioning after secure capture. By default no resolver exists,
+  // so POST /api/mcp refuses every caller and audits the refusal.
+  const goatMcpServer = createGoatMcpServer({
+    dispatcher: incidentDispatcher,
+    repairController,
+    auditStore: auditLog,
+    herdrClient,
+    evaluations: () => buildEvaluations({ now: now().getTime(),
+      records: loadEvaluationRecords(defaultDailyRunsDir(env)).records }),
+    runNamedTests: typeof env.paperclipRunNamedTests === 'function'
+      ? env.paperclipRunNamedTests : null,
+    shipDeploy: typeof env.paperclipShipDeploy === 'function'
+      ? env.paperclipShipDeploy : null,
+    shipDeployPolicy: env.paperclipShipDeployPolicy || 'off',
+    notify: incidentNotify,
+    cwd: env.HERDR_WORKSPACE_CWD || null,
+    now: () => now().getTime(),
   });
   const incidentSnapshot = async () => {
     if (env.incidentSnapshot) return env.incidentSnapshot;
@@ -2028,7 +2055,41 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
               .filter((i) => !['done', 'failed', 'refused']
                 .includes(i.state)).length },          agentRepairStore: agentRepairStore.status,
           repairControl: repairController.snapshot(),
+          mcp: {
+            state: typeof env.paperclipMcpAuthenticate === 'function'
+              ? 'principal_resolver_configured'
+              : 'standalone_default_no_paperclip_principal',
+            mode: incidentDispatcher.mode(),
+            fakePaperclip: false,
+            route: 'POST /api/mcp',
+            note: 'Fake Paperclip proof is test only. Real connection '
+              + 'proof is owed at provisioning.',
+          },
         });
+      }
+
+      if (path === '/api/mcp') {
+        if (req.method !== 'POST') {
+          return fail(res, 405, 'method_not_allowed', {
+            hint: 'Model Context Protocol calls are POST JSON-RPC messages.' });
+        }
+        const body = await readBody(req);
+        if (!body) return fail(res, 400, 'invalid_json');
+        // Server authentication builds the principal. A caller supplied
+        // role is never trusted, and no resolver is configured until
+        // provisioning, so anonymous and wrong identity calls refuse.
+        let principal = null;
+        if (typeof env.paperclipMcpAuthenticate === 'function') {
+          try { principal = await env.paperclipMcpAuthenticate(req); }
+          catch { principal = null; }
+        }
+        const response = await goatMcpServer.handle(body, principal);
+        if (response === null) {
+          res.writeHead(202, { 'cache-control': 'no-store' });
+          return res.end();
+        }
+        return json(res, response.error?.code === -32001 ? 401 : 200,
+          response);
       }
 
       if (path === '/api/auth/setup' && req.method === 'POST') {
@@ -4252,6 +4313,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   server.trinityDashboard = trinityDashboard;
   server.auditStore = auditLog;
   server.incidentDispatcher = incidentDispatcher;
+  server.goatMcpServer = goatMcpServer;
   return server;
 }
 

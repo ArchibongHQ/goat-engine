@@ -19,11 +19,12 @@
 // and standing rule matters for Peter. Runtime choice belongs to
 // Paperclip, so nothing here names an agent program as the answer.
 //
-// The Paperclip handover seam is prepared only. Until Peter
-// answers the interface scope question and Paperclip is
-// provisioned, connected mode without an injected seam queues
-// honestly with a named seam state. It never fakes a handover and
-// never presents a fake contract as approved.
+// Peter approved building the Model Context Protocol server and
+// dual-mode handover against a fake Paperclip on 23 December 2026.
+// The fake is proof only. Standalone stays the default until real
+// Paperclip is provisioned, connects, and handover proof passes
+// live. Connected mode without an injected seam still queues
+// honestly with a named seam state and never fakes a handover.
 //
 // Failback follows Peter's decision. On disconnect, new and
 // unacknowledged tasks fail back to standalone execution after
@@ -282,13 +283,35 @@ export function createIncidentDispatcher({
     detail: { queueId: item?.id || null, trigger: item?.trigger || null,
       severity: item?.severity || null, mode: currentMode, ...detail },
   });
+  // Slack truth from the router record. Delivered means a receipt
+  // exists. A dead letter, a quiet-hours hold, a disabled route, and
+  // an unwired channel each read by their own name, never delivered.
   const slack = async (kind, item, summary) => {
-    if (typeof notify !== 'function') return;
+    if (typeof notify !== 'function') {
+      return { delivered: false, state: 'dead_letter_or_unwired' };
+    }
     try {
-      await notify({ channel: 'slack', section: 'agents', kind,
+      const result = await notify({ channel: 'slack', section: 'agents', kind,
         severity: item?.severity || 'degraded_quality', summary,
         soundSection: 'agents' });
-    } catch { /* dead letters are the router record, never faked */ }
+      if (result?.quietHoursHeld) {
+        return { delivered: false, state: 'quiet_hours_held' };
+      }
+      const sent = result?.receipts || result?.sent || null;
+      if (Array.isArray(sent)) {
+        return sent.some((entry) => entry.state === 'delivered')
+          ? { delivered: true, state: 'delivered' }
+          : { delivered: false, state: 'dead_letter_or_unwired' };
+      }
+      if (result?.deduplicated) {
+        return { delivered: false, state: 'deduplicated_existing_alert' };
+      }
+      return result?.ok === false || result?.delivered === false
+        ? { delivered: false, state: 'dead_letter_or_unwired' }
+        : { delivered: true, state: 'handed_to_router' };
+    } catch {
+      return { delivered: false, state: 'dead_letter_or_unwired' };
+    }
   };
   const waiting = () => store.queue()
     .filter((item) => !TERMINAL.includes(item.state));
@@ -504,11 +527,13 @@ export function createIncidentDispatcher({
         if (item.severity === 'board_blocking' && !item.escalatedAt
           && item.state !== 'acknowledged') {
           const updated = store.update(item.id, { escalatedAt: iso() });
-          audit('incident.failback_escalated', updated,
-            { silentMs });
-          await slack('paperclip_failback_escalation', updated,
+          const slackResult = await slack(
+            'paperclip_failback_escalation', updated,
             'Paperclip heartbeat is silent and a board blocking '
             + 'task is waiting. Peter can force the flip now.');
+          audit('incident.failback_escalated', updated,
+            { silentMs, slackDelivered: slackResult.delivered,
+              slackState: slackResult.state });
           result.escalated.push(item.id);
         }
       }
@@ -531,18 +556,95 @@ export function createIncidentDispatcher({
             nextRetryAt: null });
         }
       }
-      await slack('paperclip_failed_back', null,
+      const slackResult = await slack('paperclip_failed_back', null,
         'Paperclip heartbeat stayed silent for five minutes. '
         + 'Standalone repair execution resumed.');
+      audit('incident.failed_back_mode', null,
+        { silentMs, slackDelivered: slackResult.delivered,
+          slackState: slackResult.state });
       result.dispatch = await dispatchQueued();
     }
     return result;
   }
 
+  // One audited transition path for Model Context Protocol repair
+  // tools. The queue store owns durability. This wrapper owns the
+  // audit entry, so a tool cannot move a task silently.
+  async function transition(id, patch = {}, { action, detail = {},
+    notifyKind = null, notifySummary = null } = {}) {
+    const before = store.queue().find((row) => row.id === id);
+    if (!before) return { ok: false, error: 'incident_not_found' };
+    const item = store.update(id, patch);
+    audit(action || 'incident.transition', item,
+      { fromState: before.state, toState: item.state, ...detail });
+    if (notifyKind) {
+      const slackResult = await slack(notifyKind, item,
+        notifySummary || 'A repair task changed state in God Mode.');
+      audit('incident.transition_notified', item,
+        { kind: notifyKind, slackDelivered: slackResult.delivered,
+          slackState: slackResult.state });
+    }
+    return { ok: true, item };
+  }
+
+  // Peter can force either mode. Forcing standalone follows the same
+  // failback law: acknowledged in-flight work reads unknown and is
+  // never yanked back, unacknowledged work requeues under standalone,
+  // and the dispatcher keeps queueing throughout.
+  async function forceMode(next, { actor = 'peter' } = {}) {
+    const target = next === 'connected' || next === 'paperclip_connected'
+      ? 'paperclip_connected' : next === 'standalone' ? 'standalone' : null;
+    if (!target) return { ok: false, error: 'unknown_repair_mode' };
+    const previous = currentMode;
+    if (target === 'paperclip_connected') {
+      currentMode = target;
+      lastHeartbeatAt = now();
+    } else {
+      currentMode = 'standalone';
+      for (const item of store.queue()) {
+        if (item.state === 'acknowledged') {
+          store.update(item.id, { state: 'unknown',
+            seamState: 'unknown_after_forced_failback' });
+          audit('incident.forced_failback_unknown', item, { actor });
+        } else if (item.state === 'dispatched'
+          && item.lease?.holder === 'paperclip-ceo') {
+          store.update(item.id, { state: 'queued', lease: null,
+            nextRetryAt: null, seamState: 'forced_back_unacknowledged' });
+          audit('incident.forced_back', item, { actor });
+        } else if (item.state === 'queued') {
+          store.update(item.id, { seamState: 'standalone',
+            nextRetryAt: null });
+        }
+      }
+    }
+    const slackResult = await slack('repair_mode_forced', null,
+      target === 'standalone'
+        ? 'Peter forced standalone repair execution. The dispatcher '
+          + 'keeps queueing and standalone repair executes itself.'
+        : 'Peter forced connected repair mode. The dispatcher keeps '
+          + 'passing tasks to the Paperclip Chief Executive Officer.');
+    audit('incident.mode_forced', null,
+      { actor, previous, mode: currentMode,
+        slackDelivered: slackResult.delivered,
+        slackState: slackResult.state });
+    const dispatch = target === 'standalone'
+      ? await dispatchQueued() : null;
+    return { ok: true, mode: currentMode, previous, dispatch };
+  }
+
   return {
     raise, sweep, dispatchQueued, recordOutcome, recover, tick,
+    transition, forceMode,
     queue: () => store.queue(),
     mode: () => currentMode,
+    heartbeatInfo: () => ({
+      mode: currentMode,
+      lastHeartbeatAt: lastHeartbeatAt
+        ? new Date(lastHeartbeatAt).toISOString() : null,
+      silentMs: lastHeartbeatAt ? Math.max(0, now() - lastHeartbeatAt) : null,
+      escalateAfterMs: FAILBACK_ESCALATE_MS,
+      failbackAfterMs: FAILBACK_MS,
+    }),
     setMode(next) {
       currentMode = next === 'paperclip_connected'
         ? 'paperclip_connected' : 'standalone';
