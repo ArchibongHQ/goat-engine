@@ -20,8 +20,7 @@ Standard dev practice, owner instruction 16 Dec 2026:
 ## Notes
 
 - Brand Guide link lives in the footer only, exactly once. The test guards it.
-- Final launch copy, recorded 23 Dec 2026: Defter brand, black, sky
-  #2E96FF and white. No beta labels, no testimonials and no example
+- Final launch copy, recorded 23 Dec 2026: Defter brand, black, sky blue and white. No beta labels, no testimonials and no example
   testimonial cards: real testimonials fill only from a permission log,
   and none is published today. Payment provider and rail mentions stay
   off the homepage; prices and the legal refund disclosure stay.

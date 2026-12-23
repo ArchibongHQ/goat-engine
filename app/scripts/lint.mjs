@@ -19,7 +19,7 @@ const bad = [
 const textExt = new Set([
   '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.json', '.md', '.yml',
   '.yaml', '.html', '.css', '.svg', '.sql', '.txt', '.toml', '.sh',
-  '.py', '.webmanifest', '.example',
+  '.py', '.webmanifest', '.example', '.xml',
 ]);
 const binaryExt = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf',
@@ -40,7 +40,7 @@ export function scanLint(root) {
       return;
     }
     for (const e of entries) {
-      if (e === 'node_modules') continue;
+      if (e === 'node_modules' || e === '__pycache__') continue;
       const p = join(dir, e);
       const rel = relative(root, p);
       let st;
