@@ -155,3 +155,78 @@ class ClosingReadbackTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoverageGateRecurrenceTest(unittest.TestCase):
+    """Agent 4, 23 Dec 2026: producer health existed but no gate
+    consumed it, shadow or proxy expected goals could count as real,
+    missing football-data blocks vanished from the denominator, and
+    eligible football-data was defined as covered, which is circular.
+    """
+
+    def test_only_lawful_real_xg_counts_and_missing_rows_are_dead(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write(td, "fixtures.json", [
+                {"eventId": "sr:match:1"}, {"eventId": "sr:match:2"},
+                {"eventId": "sr:match:3"}, {"eventId": "sr:match:4"}])
+            _write(td, "verdicts.json", {"verdicts": [
+                {"eventId": "sr:match:1", "xg_source": "fotmob",
+                 "xg_kind": "real"},
+                {"eventId": "sr:match:2", "xg_source": "apwin",
+                 "xg_kind": "real"},
+                {"eventId": "sr:match:3", "xg_source": "shots",
+                 "xg_kind": "proxy"}]})
+            _write(td, "events.json", [
+                {"eventId": "sr:match:%d" % n,
+                 "external": {"weather": {"value": {"temp_c": 20}}}}
+                for n in range(1, 4)])
+            _write(td, "football_data.json", {"blocks": {
+                "sr:match:1": {"covered": True},
+                "sr:match:2": {"covered": False,
+                               "reason": "league not in the 21 divisions (X)"},
+                "sr:match:3": {"covered": False,
+                               "reason": "download failed for division G1"}}})
+            report = producer_health.build_report(td, "2026-12-23")
+            by_name = {s["name"]: s for s in report["sources"]}
+            self.assertEqual(
+                by_name["Real expected goals"]["fixtures_covered"], 1)
+            self.assertEqual(by_name["Real expected goals"]["status"], "dead")
+            self.assertIn("missing verdict",
+                          by_name["Real expected goals"]["error"])
+            self.assertEqual(by_name["Weather"]["status"], "dead")
+            fd = by_name["Football data"]
+            self.assertEqual(fd["eligible_total"], 2)
+            self.assertEqual(fd["unavailable_named"], 1)
+            self.assertEqual(fd["status"], "dead")
+            self.assertIn("missing block", fd["error"])
+            status, evidence = producer_health.checklist_status(report)
+            self.assertEqual(status, "FAIL")
+            self.assertIn("Weather 3 of 4 dead", evidence)
+
+    def test_named_unavailable_is_warn_not_pass(self):
+        with tempfile.TemporaryDirectory() as td:
+            ProducerHealthTest()._run(td)
+            report = producer_health.build_report(td, "2026-12-23")
+            status, evidence = producer_health.checklist_status(report)
+            self.assertEqual(status, "WARN")
+            self.assertIn("Real expected goals 1 of 3 named_unavailable",
+                          evidence)
+            self.assertIn("Football data 1 of 3 named_unavailable",
+                          evidence)
+
+    def test_slim_gate_row_keeps_weather_proof(self):
+        import fixture_stream
+        row = fixture_stream._gate_row({
+            "eventId": "sr:match:1",
+            "external": {"weather": {
+                "value": {"temp_c": 21, "wind_ms": 3},
+                "error": None, "source": "met-norway"}}})
+        self.assertTrue(row["weather"]["value"])
+        self.assertEqual(row["weather"]["source"], "met-norway")
+
+    def test_checklist_consumes_producer_health(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(here, "run_checklist.py")) as fh:
+            src = fh.read()
+        self.assertIn("producer_health.checklist_status", src)
+        self.assertIn("producer_health.build_report", src)

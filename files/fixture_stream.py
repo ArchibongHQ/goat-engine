@@ -370,6 +370,18 @@ def _gate_row(item):
         {"name": m.get("name")} for m in markets if isinstance(m, dict)]}
     if isinstance(item.get("statscoverage"), dict):
         row["statscoverage"] = item["statscoverage"]
+    # Weather proof is small and the producer-health gate reads it
+    # from these slim rows. Dropping it made weather read zero in
+    # the checklist even when acquisition had fetched it.
+    weather = ((item.get("external") or {}).get("weather")
+               or item.get("weather") or {})
+    if isinstance(weather, dict) and weather:
+        row["weather"] = {
+            "value": bool(weather.get("value")),
+            "error": weather.get("error"),
+            "source": weather.get("source"),
+            "status": weather.get("status"),
+        }
     stats = item.get("stats") or {}
     if isinstance(stats, dict) and stats:
         slim_stats = {}
@@ -464,7 +476,7 @@ def write_slim_index(events_path, index_path=None):
         raise ValueError(
             "events file changed while indexing: %s" % events_path)
     manifest = {
-        "version": 1,
+        "version": 2,
         "source_sha256": sha256,
         "source_size": size,
         "rows": len(rows),
@@ -511,6 +523,8 @@ def load_slim_index(events_path, index_path=None):
         manifest = payload.get("manifest")
         rows = payload.get("rows")
         if not isinstance(manifest, dict) or not isinstance(rows, list):
+            return None
+        if manifest.get("version") != 2:
             return None
         if manifest.get("rows") != len(rows):
             return None

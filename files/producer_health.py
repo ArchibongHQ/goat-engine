@@ -59,27 +59,104 @@ def _closing_rows(run_dir, date):
     return total, price_rows
 
 
-def build_report(run_dir, date):
-    fixtures = _rows(_load(run_dir, "fixtures.json", []), "fixtures")
+REAL_XG_KINDS = ("real", "measured")
+PROXY_XG_KINDS = ("proxy", "proxy_shots", "shots-proxy",
+                  "mirrored", "copied")
+COVERAGE_SOURCES = ("Real expected goals", "Weather", "Football data")
+
+
+def _event_id(row):
+    return str((row or {}).get("eventId") or (row or {}).get("event_id")
+               or "")
+
+
+def checklist_status(report):
+    """Checklist status for the three coverage producers.
+
+    A dead producer is a checklist failure, never a warning that can
+    ship silently. A lawful ceiling with every missing fixture named
+    is a warning with the counts on the board face. Learning closing
+    prices are judged by morning scoring, not acquisition, so they
+    do not fail this item.
+    """
+    rows = [s for s in (report or {}).get("sources") or []
+            if s.get("name") in COVERAGE_SOURCES]
+    if len(rows) != len(COVERAGE_SOURCES):
+        return "FAIL", "producer health report is missing a coverage source"
+    evidence = "producer health: " + "; ".join(
+        "%s %d of %d %s" % (s["name"], s["fixtures_covered"],
+                             s["fixtures_total"], s["status"])
+        for s in rows)
+    if any(s["status"] == "dead" for s in rows):
+        dead = "; ".join(
+            "%s: %s" % (s["name"], s.get("error") or
+                        s.get("unavailable_reason") or "dead producer")
+            for s in rows if s["status"] == "dead")
+        return "FAIL", evidence + ". Dead producer: " + dead
+    if any(s["status"] == "named_unavailable" for s in rows):
+        named = "; ".join(
+            "%s: %s" % (s["name"], s.get("unavailable_reason") or
+                        "named unavailable")
+            for s in rows if s["status"] == "named_unavailable")
+        return "WARN", evidence + ". Not publicly available: " + named
+    return "PASS", evidence
+
+
+def build_report(run_dir, date, fixtures=None, verdicts=None,
+                 events=None):
+    if fixtures is None:
+        fixtures = _rows(_load(run_dir, "fixtures.json", []), "fixtures")
     total = len(fixtures)
-    verdicts = _rows(_load(run_dir, "verdicts.json", {}), "verdicts")
-    events = _rows(_load(run_dir, "events.json", []), "events")
+    if verdicts is None:
+        verdicts = _rows(_load(run_dir, "verdicts.json", {}), "verdicts")
+    if events is None:
+        events = _rows(_load(run_dir, "events.json", []), "events")
     fd_blocks = (_load(run_dir, "football_data.json", {}) or {}
                  ).get("blocks") or {}
     apwin = _load(run_dir, "apwin_xg_shadow.json", {}) or {}
     xg_prep = _load(run_dir, "xg_prep_%s.json" % date, {}) or {}
     scores = _load(run_dir, "scores.json", {}) or {}
 
+    fixture_ids = {_event_id(f) for f in fixtures if _event_id(f)}
     fd_covered = [b for b in fd_blocks.values() if b.get("covered")]
     fd_reasons = collections.Counter(
         str(b.get("reason")) for b in fd_blocks.values()
         if not b.get("covered") and b.get("reason"))
+    fd_ineligible = sum(
+        n for reason, n in fd_reasons.items()
+        if reason.startswith("league not in the"))
+    fd_eligible_failed = sum(fd_reasons.values()) - fd_ineligible
+    fd_missing = max(total - len(fd_blocks), 0)
+    fd_unnamed = sum(
+        1 for b in fd_blocks.values()
+        if not b.get("covered") and not b.get("reason"))
     fd_xg = sum(1 for b in fd_covered
                 if (b.get("xg") or {}).get("home_season_xg_for")
                 is not None)
     xg_source = collections.Counter(
         str(v.get("xg_source") or "none") for v in verdicts)
-    real_xg = sum(n for src, n in xg_source.items() if src != "none")
+    # Lawful real coverage only: kind real or measured, never the
+    # APWin shadow source, never proxy or mirrored values. Counting
+    # any non-none source overstated coverage on 23 Dec 2026.
+    real_xg = sum(
+        1 for v in verdicts
+        if str(v.get("xg_kind") or "none").strip().lower()
+        in REAL_XG_KINDS
+        and str(v.get("xg_source") or "").strip().lower() != "apwin")
+    proxy_xg = sum(
+        1 for v in verdicts
+        if str(v.get("xg_kind") or "none").strip().lower()
+        in PROXY_XG_KINDS
+        and str(v.get("xg_source") or "").strip().lower() != "apwin")
+    verdict_ids = {_event_id(v) for v in verdicts if _event_id(v)}
+    missing_verdicts = (len(fixture_ids - verdict_ids)
+                        if fixture_ids else max(total - len(verdicts), 0))
+    real_sources = sorted({
+        str(v.get("xg_source")) for v in verdicts
+        if str(v.get("xg_kind") or "none").strip().lower()
+        in REAL_XG_KINDS
+        and str(v.get("xg_source") or "").strip().lower()
+        not in ("", "none", "apwin")})
     apwin_both = int((apwin.get("coverage") or {}).get(
         "fixtures_both_teams") or 0)
     prep_note = ""
@@ -92,8 +169,12 @@ def build_report(run_dir, date):
         "fixtures. APWin shadow both teams %d, shadow only and not "
         "counted as live. The rest are named unavailable, no "
         "purchase and no closed licence item reopened.%s"
-        % (", ".join(sorted(s for s in xg_source if s != "none"))
-           or "no live source", real_xg, total, apwin_both, prep_note))
+        % (", ".join(real_sources) or "no live source",
+           real_xg, total, apwin_both, prep_note))
+    if proxy_xg:
+        xg_reason += (" Proxy or mirrored expected goals on %d "
+                      "fixtures are named separately and never count "
+                      "as lawful real coverage." % proxy_xg)
 
     weather_values = 0
     weather_errors = collections.Counter()
@@ -105,6 +186,11 @@ def build_report(run_dir, date):
         elif weather.get("error"):
             weather_errors[str(weather["error"])[:160]] += 1
     weather_named = sum(weather_errors.values())
+    event_ids = {_event_id(e) for e in events if _event_id(e)}
+    missing_events = (len(fixture_ids - event_ids)
+                      if fixture_ids else max(total - len(events), 0))
+    weather_unnamed = max(
+        total - weather_values - weather_named - missing_events, 0)
 
     clv = ((scores.get("summary") or {}).get("clv") or {})
     closing_jsonl, closing_prices = _closing_rows(run_dir, date)
@@ -132,9 +218,16 @@ def build_report(run_dir, date):
          "fixtures_covered": real_xg, "fixtures_total": total,
          "eligible_total": total,
          "unavailable_named": max(total - real_xg, 0),
-         "status": "ok" if real_xg == total and total
+         "status": "dead" if missing_verdicts or not total
+         else "ok" if real_xg == total
          else "named_unavailable",
-         "error": None, "unavailable_reason": xg_reason,
+         "error": ("missing verdict rows for %d of %d fixtures, so "
+                   "expected goals consumption cannot be proven"
+                   % (missing_verdicts, total))
+         if missing_verdicts else
+         "no fixtures recorded, so expected goals coverage is "
+         "not proven" if not total else None,
+         "unavailable_reason": xg_reason,
          "consumer": "story selector verdict xg_source and xg_kind"},
         {"name": "Weather", "rows": weather_values,
          "fixtures_covered": weather_values, "fixtures_total": total,
@@ -146,12 +239,17 @@ def build_report(run_dir, date):
          # per fixture gap, such as no stadium coordinates, is
          # named unavailable.
          "status": "ok" if weather_values == total and total
-         else "dead" if any(
+         else "dead" if missing_events or weather_unnamed or any(
              "blocked_by_terms" in reason or "module failed" in reason
              for reason in weather_errors)
          else "named_unavailable" if weather_named
          else "dead",
-         "error": None if weather_named or weather_values else
+         "error": ("missing event rows for %d of %d fixtures, so "
+                   "weather consumption cannot be proven"
+                   % (missing_events, total)) if missing_events else
+         ("weather producer wrote no value and no named error for "
+          "%d fixtures" % weather_unnamed) if weather_unnamed else
+         None if weather_named or weather_values else
          "weather producer wrote no value and no named error",
          "unavailable_reason": "; ".join(
              "%d x %s" % (n, reason)
@@ -160,10 +258,24 @@ def build_report(run_dir, date):
         {"name": "Football data", "rows": len(fd_covered),
          "fixtures_covered": len(fd_covered),
          "fixtures_total": total,
-         "eligible_total": len(fd_covered),
-         "unavailable_named": sum(fd_reasons.values()),
-         "status": "named_unavailable" if fd_reasons else "ok",
-         "error": None,
+         "eligible_total": len(fd_covered) + fd_eligible_failed,
+         "unavailable_named": fd_ineligible,
+         "status": "dead" if fd_missing or fd_unnamed
+         or fd_eligible_failed or not total
+         else "named_unavailable" if fd_ineligible else "ok",
+         "error": ("missing block rows for %d of %d fixtures, so "
+                   "football-data consumption cannot be proven"
+                   % (fd_missing, total)) if fd_missing else
+         ("football-data block has no covered flag reason for %d "
+          "fixtures" % fd_unnamed) if fd_unnamed else
+         ("football-data producer failed on %d eligible fixtures: %s"
+          % (fd_eligible_failed,
+             "; ".join("%d x %s" % (n, reason) for reason, n in
+                       fd_reasons.most_common(3)
+                       if not reason.startswith("league not in the"))))
+         if fd_eligible_failed else
+         "no fixtures recorded, so football-data coverage is not "
+         "proven" if not total else None,
          "unavailable_reason": "; ".join(
              "%d x %s" % (n, reason)
              for reason, n in fd_reasons.most_common(3)) or None,
@@ -188,6 +300,12 @@ def build_report(run_dir, date):
             "verdicts_apwin_shadow": sum(
                 1 for v in verdicts if v.get("apwin_xg")),
             "football_data_xg_blocks": fd_xg,
+            "verdicts_proxy_or_mirrored_xg": proxy_xg,
+            "missing_verdict_rows": missing_verdicts,
+            "missing_event_rows": missing_events,
+            "football_data_missing_blocks": fd_missing,
+            "football_data_eligible_failed": fd_eligible_failed,
+            "football_data_ineligible_named": fd_ineligible,
             "events_weather_value": weather_values,
             "events_weather_named_error": weather_named,
             "closing_jsonl_rows": closing_jsonl,
