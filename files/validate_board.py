@@ -1094,7 +1094,19 @@ def main():
                         except Exception:
                             _nonsenior21 = (
                                 x.get("level") or "Senior") != "Senior"
-                        if not _nonsenior21 \
+                        # An early pass No bet was gated at early
+                        # time on the legacy verdict score. Story
+                        # propagation later publishes the higher
+                        # core enrichment score, which must not
+                        # rewrite the early gate decision into a
+                        # validator failure on the main board.
+                        _early_thin = (
+                            x.get("early_pass_done") is True
+                            and (_num(x.get("verdict_data_score"))
+                                 or 999) < 40)
+                        if _early_thin:
+                            pass
+                        elif not _nonsenior21 \
                                 or _data is None or _data >= 40:
                             fail(f"R21 {tag}: no_bet_reason_code "
                                  f"'nonsenior_thin' but level is "
