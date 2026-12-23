@@ -343,6 +343,24 @@ class D77Case(unittest.TestCase):
         with open(os.path.join(self.run_dir, "release_gate.json"),
                   "w", encoding="utf-8") as fh:
             json.dump({"passed": True}, fh)
+        # Suite stop rule (23 Dec 2026): the pipeline booker
+        # also refuses --book without a fresh green suite
+        # record, so the fixture carries the record a real
+        # run folder holds after the recorded repo suite.
+        # The gate itself is pinned in
+        # test_pipeline_booker_suite_gate_20261223.py.
+        with open(os.path.join(self.run_dir,
+                               "suite_result.json"),
+                  "w", encoding="utf-8") as fh:
+            json.dump({
+                "status": "PASS", "exit_code": 0,
+                "run_date": "2026-12-09",
+                "suite_dir":
+                    "/home/hatch/workspace/goat-engine/files",
+                "log": "main_suite.log",
+                "result_line": "OK (skipped=35)",
+                "recorded_at_utc":
+                    datetime.now(timezone.utc).isoformat()}, fh)
         self._saved = (BSA.get_json, BSA.post_json, BSA.time.sleep)
         BSA.time.sleep = lambda s: None
         self._orig_argv = sys.argv
@@ -676,12 +694,24 @@ class D77Case(unittest.TestCase):
     def test_legacy_booker_runs_with_fallback(self):
         tmp = os.path.join(self.dir, "2026-12-09-empty")
         os.makedirs(tmp)
+        # Suite stop rule (23 Dec 2026): --book also needs a fresh
+        # green suite record, so the folder carries one, as a real
+        # run folder does after the recorded repo suite.
+        with open(os.path.join(tmp, "suite_result.json"), "w") as f:
+            json.dump({
+                "status": "PASS", "exit_code": 0,
+                "run_date": "2026-12-09",
+                "suite_dir": "/home/hatch/workspace/goat-engine/files",
+                "log": "main_suite.log",
+                "result_line": "OK (skipped=35)",
+                "recorded_at_utc":
+                    datetime.now(timezone.utc).isoformat()}, f)
         sys.argv = ["book_main_slips.py", "--book", "--fallback",
                     "--run-dir", tmp]
         buf = io.StringIO()
-        # The gate passes (WARNING logged); the run then fails on the
+        # Both gates pass (WARNING logged); the run then fails on the
         # missing board (no slips.json in the empty dir) — proving it
-        # got past the gate instead of refusing.
+        # got past the gates instead of refusing.
         # D-77/C1: BMS.main() forces slip_builder._HONESTY_AVAILABLE
         # False + swaps the edge_winsorized ranker (book_main_slips.py
         # pinned-context guard). That mutates the shared slip_builder

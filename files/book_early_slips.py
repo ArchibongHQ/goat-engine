@@ -4,6 +4,11 @@
 Usage:
     python3 book_early_slips.py --dry-run   # print categories + binding only
     python3 book_early_slips.py --book      # bind live, create codes
+    python3 book_early_slips.py --suite-gate
+        # exit 0 only on a fresh green suite record in the run folder
+    python3 book_early_slips.py --record-suite-log early_suite.log \
+        --suite-exit-code N --suite-dir ~/workspace/goat-engine/files
+        # record the suite result, then apply the same gate
 
 Rules (task body, early pass):
 - Codes only, no login, no stake. Book at whatever live odds for the
@@ -21,6 +26,13 @@ Rules (task body, early pass):
   On start, any slip that already has a journaled code is skipped unless
   --force is given. A corrupt booking journal ABORTS the run — it is
   never treated as empty, because it may already hold live codes.
+- Suite stop rule (23 Dec 2026): --book refuses, exit 2, before any
+  live binding or E3 call, unless the run folder holds a fresh green
+  suite_result.json recorded from the repo checkout suite. A red,
+  missing, corrupt, stale or stale-live-tree record stops booking;
+  --force never overrides it. On 23 Dec the suite ran in the stale
+  live tree (27 failures, 73 errors) and only the operator's
+  judgement stopped booking, because no code consumed the result.
 - Exact bind on bookAs (market name + specifier + outcome desc) against
   the LIVE event inventory, re-read per event at booking time.
 Outputs: early_codes.json (slip codes table) and early_booking.json
@@ -330,13 +342,61 @@ def bind_live(leg, event_cache):
     return None, "BOOK_AS_NOT_OFFERED"
 
 
+# ---------------------------------------------------------- suite stop gate
+# The check itself lives in suite_gate.py, shared with the main
+# booker so both passes apply exactly the same stop rule and the
+# two copies cannot drift. The names are re-exported here because
+# the cron briefs and tests call them on this module. suite_gate.py
+# is in gate_modules_manifest.json, so it syncs into every run
+# folder beside this booker; if it is absent the import fails and
+# nothing books, which is the safe direction.
+from suite_gate import (  # noqa: E402,F401
+    SUITE_LOG_NAMES,
+    SUITE_MAX_AGE,
+    SUITE_RECORD_NAME,
+    STALE_SUITE_MARKER,
+    evaluate_suite_gate,
+    record_suite_result,
+    suite_gate_or_stop,
+)
+
+SUITE_LOG_NAME = "early_suite.log"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--book", action="store_true")
     ap.add_argument("--force", action="store_true",
-                    help="re-book slips that already have a journaled code")
+                    help="re-book slips that already have a journaled "
+                         "code; never overrides the suite gate")
+    ap.add_argument("--suite-gate", action="store_true",
+                    help="check the recorded suite result only; "
+                         "exit 0 green, exit 2 stop")
+    ap.add_argument("--record-suite-log", default=None,
+                    help="suite log to record into the run folder, "
+                         "then apply the suite gate")
+    ap.add_argument("--suite-exit-code", type=int, default=None,
+                    help="exit code of the suite run being recorded")
+    ap.add_argument("--suite-dir", default=None,
+                    help="directory the suite ran in (repo checkout)")
     args = ap.parse_args()
+    if args.record_suite_log:
+        if args.suite_exit_code is None or not args.suite_dir:
+            ap.error("--record-suite-log needs --suite-exit-code "
+                     "and --suite-dir")
+        log_path = args.record_suite_log
+        if not os.path.isabs(log_path):
+            log_path = os.path.join(RUN, log_path)
+        rec = record_suite_result(RUN, log_path,
+                                  args.suite_exit_code,
+                                  args.suite_dir)
+        print(f"suite record: {rec['status']} "
+              f"({rec.get('result_line') or 'no result line'}) "
+              f"in {os.path.join(RUN, SUITE_RECORD_NAME)}")
+        return 0 if suite_gate_or_stop(RUN) else 2
+    if args.suite_gate:
+        return 0 if suite_gate_or_stop(RUN) else 2
     slips_doc = json.load(open(os.path.join(RUN, "early_slips.json")))
     cats = [(s["name"], s) for s in slips_doc["slips"]]
     journal = load_journal()
@@ -348,6 +408,10 @@ def main():
         for name, s in cats:
             print(f"  {name}: {len(s['legs'])} legs, combined odds {s['combined_odds']}")
         return 0
+
+    # Suite stop rule: refuse before any live binding or E3 call.
+    if not suite_gate_or_stop(RUN):
+        return 2
 
     event_cache = {}
     results = {}

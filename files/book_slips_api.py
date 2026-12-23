@@ -78,6 +78,17 @@ Rules (runbook + pipeline AGENTS.md):
 - E3 POST is NOT idempotent: retry ONLY on curl exit 6 (DNS) / 7
   (connect), max 3 attempts. A timeout, unparseable response or any
   other failure is an ambiguity error and is NEVER retried.
+- SUITE STOP GATE (23 Dec 2026): --book refuses with exit 2
+  before the output folder, the booking lock, the journal, any
+  live binding and any share-code request, unless the run folder
+  holds a fresh green suite record from the repo checkout. The
+  check is the one shared suite_gate.py check the early and main
+  bookers apply: red, missing, corrupt, non-object, stale over
+  twelve hours, future-dated, wrong run date, stale-tree and
+  unprovenanced records stop, a red early or main suite log
+  written after the green record stops, and --force never
+  overrides. Dry-run, verify-codes and the lock-hold test mode
+  mint nothing and stay ungated.
 - SINGLE-OWNER LOCK: a lock file (booking.lock in the run folder)
   held via flock for the whole booking run. If the lock is held, exit
   with "booking already in progress" and mint NOTHING. This prevents
@@ -116,6 +127,21 @@ from zoneinfo import ZoneInfo
 
 from market_register import is_gg_no  # noqa: E402
 import run_date as _run_date  # one calendar date from any run label
+
+# Suite stop gate (23 Dec 2026), shared with the early and main
+# bookers: the same suite_gate.py check, so the 01:00 pipeline
+# booker cannot mint on a red, missing, corrupt, non-object,
+# stale, future-dated, wrong-date, stale-tree or unprovenanced
+# suite record, or beside a newer red suite log. suite_gate.py
+# is in gate_modules_manifest.json and syncs into every run
+# folder beside this booker; if it is absent the import fails
+# and nothing books, which is the safe direction.
+from suite_gate import (  # noqa: E402,F401
+    SUITE_RECORD_NAME,
+    evaluate_suite_gate,
+    record_suite_result,
+    suite_gate_or_stop,
+)
 
 # F5c re-price + F13 lineup feed (guarded: the booker must keep
 # booking at live price if the modules are absent — fail open).
@@ -3303,7 +3329,18 @@ def main():
                     help="reload-verify every code in codes.json by "
                     "share-read (GET only, no POST)")
     ap.add_argument("--force", action="store_true",
-                    help="re-book slips that already have a journaled code")
+                    help="re-book slips that already have a journaled "
+                         "code; never overrides the suite gate")
+    ap.add_argument("--suite-gate", action="store_true",
+                    help="check the recorded suite result only; "
+                         "exit 0 green, exit 2 stop")
+    ap.add_argument("--record-suite-log", default=None,
+                    help="suite log to record into the run folder, "
+                         "then apply the suite gate")
+    ap.add_argument("--suite-exit-code", type=int, default=None,
+                    help="exit code of the suite run being recorded")
+    ap.add_argument("--suite-dir", default=None,
+                    help="directory the suite ran in (repo checkout)")
     ap.add_argument("--journal", default=None,
                     help="booking journal path (default: "
                     "booking_<date>_journal.json in the run folder)")
@@ -3317,11 +3354,6 @@ def main():
                     help="TEST ONLY: hold the booking lock this many "
                     "seconds after acquiring it, then exit")
     args = ap.parse_args()
-    if args.book or args.dry_run:
-        try:
-            require_slip_gate()
-        except RuntimeError as e:
-            ap.exit(2, f"book_slips_api: {e}\n")
     if args.run_dir:
         run_dir = args.run_dir
     else:
@@ -3332,6 +3364,47 @@ def main():
     # calendar date, or the checklist looks for names the booker
     # never wrote (23 Dec 2026 fresh board seam).
     date = _run_date.run_date(run_dir)
+    # Suite record and gate modes mint nothing; they mirror the
+    # early and main bookers exactly, so the pipeline can record
+    # and check the suite through this booker as well as through
+    # suite_gate.py itself.
+    if args.record_suite_log:
+        if args.suite_exit_code is None or not args.suite_dir:
+            ap.error("--record-suite-log needs --suite-exit-code "
+                     "and --suite-dir")
+        log_path = args.record_suite_log
+        if not os.path.isabs(log_path):
+            log_path = os.path.join(run_dir, log_path)
+        rec = record_suite_result(run_dir, log_path,
+                                  args.suite_exit_code,
+                                  args.suite_dir)
+        print(f"suite record: {rec['status']} "
+              f"({rec.get('result_line') or 'no result line'}) "
+              f"in {os.path.join(run_dir, SUITE_RECORD_NAME)}")
+        return 0 if suite_gate_or_stop(run_dir) else 2
+    if args.suite_gate:
+        return 0 if suite_gate_or_stop(run_dir) else 2
+    # Suite stop rule: the minting path refuses before the output
+    # folder is created, before the booking lock and journal,
+    # and before any fixture listing, live binding or share-code
+    # request, so a stopped run writes and mints nothing and the
+    # printed reason is the record of the refusal. --force never
+    # overrides it. The modes that mint nothing stay ungated,
+    # exactly as in the early and main bookers: dry-run previews,
+    # verify-codes only reads back minted codes, and the
+    # lock-hold test mode only holds the lock and exits. A
+    # --book run combined with one of those modes takes that
+    # mode's path below and never reaches minting, and --book
+    # with --dry-run is refused as mutually exclusive below.
+    _mints = (args.book and not args.dry_run
+              and not args.verify_codes and not args.lock_hold_secs)
+    if _mints and not suite_gate_or_stop(run_dir):
+        return 2
+    if args.book or args.dry_run:
+        try:
+            require_slip_gate()
+        except RuntimeError as e:
+            ap.exit(2, f"book_slips_api: {e}\n")
     out_dir = args.out_dir or run_dir
     os.makedirs(out_dir, exist_ok=True)
     journal_path = args.journal or _run_date.default_journal_path(run_dir)

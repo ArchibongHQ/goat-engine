@@ -158,6 +158,24 @@ class BookSlipsApiCase(unittest.TestCase):
         with open(os.path.join(self.run_dir, "release_gate.json"),
                   "w") as f:
             json.dump({"passed": True}, f)
+        # Suite stop rule (23 Dec 2026): the pipeline booker
+        # also refuses --book without a fresh green suite
+        # record, so the fixture carries the record a real
+        # run folder holds after the recorded repo suite.
+        # The gate itself is pinned in
+        # test_pipeline_booker_suite_gate_20261223.py.
+        with open(os.path.join(self.run_dir,
+                               "suite_result.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({
+                "status": "PASS", "exit_code": 0,
+                "run_date": "2026-12-07",
+                "suite_dir":
+                    "/home/hatch/workspace/goat-engine/files",
+                "log": "main_suite.log",
+                "result_line": "OK (skipped=35)",
+                "recorded_at_utc":
+                    datetime.now(timezone.utc).isoformat()}, f)
 
     def _book(self):
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir, "--book"]
