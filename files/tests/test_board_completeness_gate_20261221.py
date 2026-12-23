@@ -74,6 +74,22 @@ class TestBoardCompleteness(unittest.TestCase):
         self.assertEqual(
             result["checks"]["board_completeness"]["failures"], [])
 
+    def test_kicked_off_eligible_do_not_raise_floor(self):
+        # 23 Dec 2026 fresh board: slips rebuilt after early
+        # kickoffs correctly excluded those legs, but the floor
+        # still counted every morning eligible selection, so a
+        # bookable board withheld as a coverage collapse.
+        cards = [card(i) for i in range(40)]
+        for c in cards[:28]:
+            c["kickoff_wat"] = "2026-12-21 11:00:00+01:00"
+        for c in cards:
+            c["lb_ev"] = 0.02
+        slips = [{"category": "long_50",
+                  "legs": [dict(c) for c in cards[28:32]]}]
+        result = rg.release_gate(board(cards, slips))
+        self.assertEqual(
+            result["checks"]["board_completeness"]["failures"], [])
+
     def test_small_board_not_judged(self):
         cards = [card(i) for i in range(4)]
         slips = [{"category": "steady_5", "legs": [dict(cards[0])]}]
