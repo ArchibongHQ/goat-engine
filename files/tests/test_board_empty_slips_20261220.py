@@ -2,8 +2,10 @@
 """Empty Slip Score slips, 20 Dec 2026 (Slice C).
 
 Board coverage tiers are full/partial/thin; Slip Score tiers are
-full/standard/sparse. Partial and thin legs scored null, so Top 3,
-Short 5 and Top 8 shipped empty while qualified legs existed.
+full/standard/sparse. Partial and thin legs scored null, so short
+slips shipped empty while qualified legs existed. Peter retired
+Top 3, Short 5 and Top 8 on 23 Dec 2026. Active Single Pick and
+Singles Basket now carry this regression.
 Run from files/: python3 -m pytest
 tests/test_board_empty_slips_20261220.py -q
 """
@@ -87,25 +89,24 @@ class TestTierMapping(unittest.TestCase):
             sc.compute_slip_score(one, booking_time=BOOKING))
         self.assertEqual(
             sc.slip_score_null_reason(
-                "top_3_slip_score", one, BOOKING),
+                "single_pick", one, BOOKING),
             "slip_score_null:missing_data_tier")
 
 
 class TestNineLegSlipScoreSlips(unittest.TestCase):
-    def test_top3_short5_top8_fill_from_nine_legs(self):
+    def test_active_short_slips_fill_from_nine_legs(self):
         built = sc.build_short_slips(
             copy.deepcopy(nine_legs()), booking_time=BOOKING)
-        self.assertEqual(len(built["top_3_slip_score"]["legs"]), 3)
-        self.assertEqual(len(built["top_5_slip_score"]["legs"]), 5)
-        self.assertEqual(len(built["top_8_slip_score"]["legs"]), 8)
-        for name in ("top_3_slip_score", "top_5_slip_score",
-                     "top_8_slip_score"):
+        self.assertEqual(set(built), {"single_pick", "singles_basket"})
+        self.assertEqual(len(built["single_pick"]["legs"]), 1)
+        self.assertEqual(len(built["singles_basket"]["singles"]), 9)
+        for name in ("single_pick", "singles_basket"):
             self.assertEqual(built[name]["qualified"], 9, name)
             self.assertIsNone(built[name]["empty_reason"], name)
 
     def test_no_qualified_legs_empty_reason_not_silent(self):
         built = sc.build_short_slips([], booking_time=BOOKING)
-        top3 = built["top_3_slip_score"]
+        top3 = built["single_pick"]
         self.assertEqual(top3["legs"], [])
         self.assertEqual(top3["qualified"], 0)
         self.assertIn("0 legs shipped from 0 qualified",
@@ -115,7 +116,7 @@ class TestNineLegSlipScoreSlips(unittest.TestCase):
         legs = [leg(i, outcome="Under 2.5") for i in range(3)]
         built = sc.build_short_slips(
             copy.deepcopy(legs), booking_time=BOOKING)
-        top3 = built["top_3_slip_score"]
+        top3 = built["single_pick"]
         self.assertEqual(top3["legs"], [])
         self.assertIn("under_direction", top3["empty_reason"])
 

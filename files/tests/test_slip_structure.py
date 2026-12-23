@@ -100,7 +100,8 @@ class TestStructure(unittest.TestCase):
         self.assertEqual(disp, "Long 50 (achieved 4.73 odds)")
         disp, renamed, _ = sb.achieved_display_name(
             "corners_10", 9.0, self.cfg, n_legs=4)
-        self.assertEqual(disp, "Corners 10 (4 legs)")
+        # Display renamed Corners Rush 10 on 23 Dec 2026.
+        self.assertEqual(disp, "Corners Rush 10 (4 legs)")
 
     def test_overlap_cap_config(self):
         self.assertEqual(

@@ -15,8 +15,8 @@ import arbiter_slips as slips_mod
 import karpathy_audit as karpathy
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
-ALL_TAGS = ["verified", "singles", "over_1_5", "paired_scoring", "goals",
-            "corners", "halves", "clean_sheet_yes", "plus_line_away",
+ALL_TAGS = ["singles", "over_1_5", "paired_scoring", "goals",
+            "corners", "halves", "clean_sheet_yes",
             "value", "ev_plus", "lottery", "nonsenior", "overnight", "xg"]
 
 
@@ -62,16 +62,27 @@ def live_from(picks, odds_scale=1.0):
 def test_final_set_one_name_one_definition():
     defs = slips_mod.definitions()
     keys = [d["key"] for d in defs]
-    assert len(keys) == len(set(keys)) == 27
-    assert "double_pick" in keys and "steady_2" not in keys
-    assert "short_5" in keys and "top_5" not in keys
+    # Twenty-one active board categories plus Feeling Lucky
+    # as a separate WhatsApp-only special. Six categories
+    # retired on 23 Dec 2026 never build.
+    assert len(keys) == len(set(keys)) == 22
+    assert "steady_2" in keys and "double_pick" not in keys
+    assert "short_5" not in keys and "top_5" not in keys
+    assert not set(keys) & {
+        "top_3_slip_score", "top_5_slip_score",
+        "top_8_slip_score", "non_under_three",
+        "verified_three", "plus_line_away_five"}
+    board = [d for d in defs if d["gate_class"] != "special"]
+    assert len(board) == 21
+    assert sum(d["gate_class"] == "core" for d in board) == 13
+    assert sum(d["gate_class"] == "optional" for d in board) == 8
     assert all(d["slip_key"].startswith("arbiter-v2:") for d in defs)
     assert all(d["pool"] == "arbiter_final_only" for d in defs)
     assert not set(keys) & set(slips_mod.PRESENTATION)
 
 
 def test_retired_key_revival_refused():
-    bad = [{"key": "steady_2", "display": "Steady 2"}]
+    bad = [{"key": "verified_three", "display": "Verified Three"}]
     try:
         slips_mod.validate_definitions(bad)
         raise AssertionError("retired key accepted")
@@ -91,6 +102,11 @@ def test_exposure_cap_and_overlap_printed():
     built = slips_mod.build_slips(seeded_picks(60))
     counts = {}
     for slip in built:
+        # Optional, Lottery, Singles Basket and Feeling Lucky
+        # do not spend core appearances.
+        if slip["group"] != "core" or slip["key"] in (
+                "lottery_ticket", "singles_basket"):
+            continue
         for leg in slip["legs"]:
             ident = slips_mod.leg_identity(leg)
             counts[ident] = counts.get(ident, 0) + 1
@@ -100,14 +116,13 @@ def test_exposure_cap_and_overlap_printed():
 
 def test_metrics_and_thin_ships_short_never_padded():
     built = slips_mod.build_slips([pick(1), pick(2)])
-    double = next(s for s in built if s["key"] == "double_pick")
+    double = next(s for s in built if s["key"] == "steady_2")
     assert len(double["legs"]) == 2
     assert abs(double["metrics"]["joint_probability"] - 0.49) < 1e-9
     assert abs(double["metrics"]["one_in_n"] - 1 / 0.49) < 1e-6
     assert double["metrics"]["implied_probability"] is not None
     assert double["metrics"]["ev"] is not None
-    short = next(s for s in built if s["key"] == "short_5")
-    # Exposure cap 3: smallest slips keep the two legs first.
+    short = next(s for s in built if s["key"] == "steady_5")
     assert len(short["legs"]) <= 2 and short["ships_short"] is True
 
 
@@ -221,7 +236,7 @@ def test_kickoff_buffer_and_stake_refused():
 def test_singles_basket_one_code_per_leg():
     picks = [pick(i) for i in range(4)]
     built = slips_mod.build_slips(picks)
-    basket = [s for s in built if s["key"] == "singles_basket_10"]
+    basket = [s for s in built if s["key"] == "singles_basket"]
     result = booking.book_final_slips(basket, board(), live_from(picks),
                                       lambda legs: "C", now=NOW)
     assert len(result["codes"]) == len(basket[0]["legs"])

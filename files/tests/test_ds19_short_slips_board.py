@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""DS19 Slice C board integration: P1-P7 categories build through
-slip_builder, every slip carries Q11 metrics, P8 no-bet list rides
-build_board. Fixture verdicts only, no booking."""
+"""Short category board integration.
+
+Peter retired Top 3, Short 5, Top 8 and Non-Under Three on
+23 Dec 2026. Single Pick, Double Pick and Singles Basket remain
+core. Every active slip carries metrics and the no-bet list rides
+build_board. Fixture verdicts only, no booking.
+"""
 import copy
 import os
 import sys
@@ -15,8 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # noqa: E402
 from test_ds19_slip_contract import BOOKING, leg, pool  # noqa: E402
 
-SHORT = ["single_pick", "top_3_slip_score", "top_5_slip_score",
-         "top_8_slip_score", "non_under_three", "singles_basket"]
+SHORT = ["single_pick", "steady_2", "singles_basket"]
+RETIRED = ["top_3_slip_score", "top_5_slip_score",
+           "top_8_slip_score", "non_under_three",
+           "verified_three", "plus_line_away_five"]
 
 
 def build(vs):
@@ -33,19 +39,18 @@ class TestShortSlipsBoard(unittest.TestCase):
         cfg = slip_builder.load_config()
         for name in SHORT:
             self.assertIn(name, cfg["approved_slips"])
+        for name in RETIRED:
+            self.assertNotIn(name, cfg["approved_slips"])
+        retired = {c["name"]: c for c in cfg["retired_categories"]}
+        for name in RETIRED:
+            self.assertIn("23 Dec 2026", retired[name]["retired_reason"])
         cats = {c["name"]: c for c in cfg["categories"]}
-        self.assertTrue(cats["top_8_slip_score"]["step_up_only"])
-        self.assertFalse(cats["top_8_slip_score"]["default"])
+        self.assertEqual(len(cats), 21)
         self.assertTrue(cats["singles_basket"]["singles"])
-        # P2 Double Pick reuses steady_2, display name only.
         self.assertNotIn("double_pick", cfg["approved_slips"])
         self.assertEqual(cats["steady_2"]["display"], "Double Pick")
-        for name in ("top_3_slip_score", "top_5_slip_score",
-                     "top_8_slip_score"):
-            self.assertEqual(cats[name]["rank_key"], "slip_score")
-            self.assertNotIn(name, cfg["global"]
-                             ["combined_odds_cap"]["exempt"])
-            self.assertEqual(cats[name]["trial"]["scored_days"], 14)
+        self.assertEqual(cats["corners_10"]["display"],
+                         "Corners Rush 10")
         self.assertEqual(slip_builder.singles_categories(cfg),
                          ["singles_basket"])
         for cat in cfg["categories"]:
@@ -54,18 +59,17 @@ class TestShortSlipsBoard(unittest.TestCase):
             "UNVERIFIABLE",
             cats["ev_plus_six"]["build"]["filters"]["audit_in"])
 
-    def test_p_shapes_and_every_slip_metrics(self):
+    def test_active_short_shapes_and_every_slip_metrics(self):
         built = build(pool(60))
+        self.assertEqual(len(built), 21)
+        self.assertTrue(set(RETIRED).isdisjoint(built))
         shapes = {n: len(built[n]["legs"]) for n in SHORT}
         self.assertEqual(shapes, {
-            "single_pick": 1, "top_3_slip_score": 3,
-            "top_5_slip_score": 5, "top_8_slip_score": 8,
-            "non_under_three": 3, "singles_basket": 10})
+            "single_pick": 1, "steady_2": 2, "singles_basket": 10})
         self.assertEqual(len(built["singles_basket"]["singles"]), 10)
         self.assertTrue(all(
             len(s["legs"]) == 1
             for s in built["singles_basket"]["singles"]))
-        self.assertTrue(built["top_8_slip_score"]["step_up_only"])
         for name, info in built.items():
             self.assertIn("slip_metrics", info, name)
             self.assertIn("label_class", info, name)
@@ -75,20 +79,25 @@ class TestShortSlipsBoard(unittest.TestCase):
                         for l in info["legs"]]
             self.assertFalse(
                 any(o.startswith("under") for o in outcomes), name)
-        self.assertIn("1-in-", built["top_3_slip_score"]["metrics_line"])
+        self.assertIn("1-in-", built["single_pick"]["metrics_line"])
         self.assertEqual(built["lottery_ticket"]["label_class"],
                          "lottery")
+        self.assertEqual(built["single_pick"]["board_type"], "main")
+        self.assertEqual(
+            built["single_pick"]["empty_majority_gate"]
+            ["config_version"],
+            "empty-majority-core-2026-12-23-v1")
 
     def test_gate_failed_never_pads_and_no_bet_list(self):
         vs = pool(2) + [leg(9, conf=99.0, thin_data=True),
                         leg(10, verdict="NO_BET",
                             no_bet_reason="thin_data")]
         built = build(vs)
-        # Overlap cap: the two legs already sit on three earlier
-        # clean slips, so Top 5 ships short with the reason named
-        # and never pads with the thin or no-bet legs.
-        self.assertLessEqual(len(built["top_5_slip_score"]["legs"]), 2)
-        shipped = {l["eventId"] for l in built["top_5_slip_score"]["legs"]}
+        # Short active slips ship short with the reason named
+        # and never pad with the thin or no-bet legs.
+        self.assertLessEqual(len(built["singles_basket"]["legs"]), 2)
+        shipped = {l["eventId"]
+                   for l in built["singles_basket"]["legs"]}
         self.assertNotIn(vs[2]["eventId"], shipped)
         self.assertNotIn(vs[3]["eventId"], shipped)
         cfg = slip_builder.load_config()
@@ -106,9 +115,13 @@ class TestShortSlipsBoard(unittest.TestCase):
         doc = slip_builder.slips_document(built)
         by_cat = {s["category"]: s for s in doc["slips"]}
         self.assertIn("joint_hit_probability",
-                      by_cat["top_3_slip_score"]["slip_metrics"])
+                      by_cat["single_pick"]["slip_metrics"])
         self.assertEqual(len(by_cat["singles_basket"]["singles"]), 10)
-        self.assertTrue(by_cat["top_8_slip_score"]["step_up_only"])
+        self.assertTrue(set(RETIRED).isdisjoint(by_cat))
+        self.assertEqual(doc["board_type"], "main")
+        self.assertEqual(
+            doc["empty_majority_gate"]["config_version"],
+            "empty-majority-core-2026-12-23-v1")
 
 
 if __name__ == "__main__":

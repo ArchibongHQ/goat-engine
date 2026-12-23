@@ -92,14 +92,27 @@ class TestPostbookingQuality(unittest.TestCase):
         self.assertIn("long_50", joined)
         self.assertIn("stale achieved odds", joined)
         self.assertIn("visible report text", joined)
-        self.assertEqual(result["metrics"]["categories"], 27)
-        self.assertEqual(result["metrics"]["empty_categories"], 13)
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026. Metrics count twenty-one active
+        # categories. Seven feasible core and eight optional
+        # categories are empty after booking in this shape.
+        self.assertEqual(result["metrics"]["categories"], 21)
+        self.assertEqual(result["metrics"]["empty_categories"], 15)
+        self.assertEqual(
+            result["metrics"]["feasible_core_categories"], 13)
+        self.assertEqual(result["metrics"]["empty_core_categories"], 7)
+        self.assertEqual(
+            result["metrics"]["historical_retired_rows"],
+            ["non_under_three", "plus_line_away_five",
+             "top_3_slip_score", "top_5_slip_score",
+             "top_8_slip_score", "verified_three"])
         self.assertEqual(result["metrics"]["unique_booked"], 9)
 
     def test_empty_majority_counts_categories_not_singles_entries(self):
         slips, booking, verdicts, _report = _fresh_shape()
-        # Empty one more category: 14 of 27 is a majority even
-        # though booking carries 36 expanded entries.
+        # Empty one more core category: eight of thirteen
+        # feasible core categories is a majority even though
+        # booking carries expanded Singles Basket entries.
         booking["slips"]["goal_rush"] = {
             "category": "goal_rush", "code": None, "totalOdds": None,
             "booked_legs": []}
@@ -118,29 +131,50 @@ class TestPostbookingQuality(unittest.TestCase):
                          "\n".join(result["failures"]))
 
     def test_healthy_booked_board_passes(self):
-        slips = {"slips": [
-            {"category": "steady_5", "name": "Steady 5",
-             "legs": [_leg(i) for i in range(1, 6)]},
-            {"category": "bold_20", "name": "Bold 20",
-             "legs": [_leg(i) for i in range(6, 11)]},
-        ]}
-        booking = {"slips": {
-            "Steady 5": {"category": "steady_5", "code": "AAAAAA",
-                         "totalOdds": 3.0,
-                         "booked_legs": [_leg(i) for i in range(1, 6)]},
-            "Bold 20": {"category": "bold_20", "code": "BBBBBB",
-                        "totalOdds": 21.0,
-                        "booked_legs": [_leg(i) for i in range(6, 11)],
-                        "display_name": "Bold 20 (achieved 21.00 odds)"},
-        }}
+        # Full twenty-one category board. Every core category
+        # books a code at or above half its named target.
+        # Optional categories are empty with plain reasons and
+        # cannot withhold the board by count.
+        core = ["three_odds", "lottery_ticket", "steady_2",
+                "steady_5", "bold_10", "bold_20", "long_50",
+                "long_100", "banker_treble", "single_pick",
+                "singles_basket", "goal_rush", "corners_10"]
+        optional = ["three_odds_enhanced", "halves_10",
+                    "value_picks", "clean_sheet", "ev_plus_six",
+                    "xg_10", "nonsenior", "overnight"]
+        targets = {"three_odds": 3.0, "steady_2": 2.0,
+                   "steady_5": 5.0, "bold_10": 10.0,
+                   "bold_20": 20.0, "long_50": 50.0,
+                   "long_100": 100.0}
+        slips = {"slips": []}
+        booking = {"slips": {}}
+        for index, category in enumerate(core):
+            legs = [_leg(index + 1), _leg(index + 14)]
+            row = {"category": category, "name": category,
+                   "legs": legs,
+                   "combined_odds": targets.get(category, 2.0)}
+            if category == "singles_basket":
+                row["legs"] = []
+                row["singles"] = [{"legs": [legs[0]]}]
+            slips["slips"].append(row)
+            booking["slips"][category] = {
+                "category": category, "code": "CODE%02d" % index,
+                "totalOdds": targets.get(category, 2.0),
+                "booked_legs": legs}
+        for category in optional:
+            slips["slips"].append({
+                "category": category, "name": category,
+                "legs": [], "empty_reason": "no lawful leg today"})
+            booking["slips"][category] = {
+                "category": category, "code": None,
+                "totalOdds": None, "booked_legs": []}
         verdicts = [
             {"eventId": "sr:match:%d" % i, "verdict": "SELECTION",
-             "slip_eligible": True} for i in range(1, 21)]
+             "slip_eligible": True} for i in range(1, 27)]
         result = assess_postbooking(
             slips, booking, verdicts,
             "<html><body><p>Steady 5. Five legs.</p></body></html>")
         self.assertTrue(result["passed"], result["failures"])
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,7 +52,7 @@ class CoverageFirstTest(unittest.TestCase):
         # 23 Dec 2026 shape: one admitted pool of 17 legs, every
         # category built from the same top legs. Largest-first
         # overlap allocation spent cap three on Long/Bold and left
-        # Steady, Top 3 and Single empty although pool legs existed.
+        # Steady, Banker Treble and Single empty although pool legs existed.
         def cat(name, minimum):
             return {"name": name,
                     "build": {"kind": "top_n", "n": minimum,
@@ -60,18 +60,18 @@ class CoverageFirstTest(unittest.TestCase):
         cfg = {"global": {"overlap_cap": {"cap": 3}},
                "categories": [cat("long_100", 18), cat("long_50", 14),
                               cat("bold_20", 10), cat("steady_5", 5),
-                              cat("top_3_slip_score", 3),
+                              cat("banker_treble", 3),
                               cat("single_pick", 1)]}
         built = {
             "long_100": {"legs": [leg(i) for i in range(1, 17)]},
             "long_50": {"legs": [leg(i) for i in range(1, 13)]},
             "bold_20": {"legs": [leg(i) for i in range(1, 14)]},
             "steady_5": {"legs": [leg(i) for i in range(1, 6)]},
-            "top_3_slip_score": {"legs": [leg(i) for i in range(1, 4)]},
+            "banker_treble": {"legs": [leg(i) for i in range(1, 4)]},
             "single_pick": {"legs": [leg(1)]},
         }
         slip_builder.apply_overlap_cap(built, cfg)
-        for name in ("steady_5", "top_3_slip_score", "single_pick"):
+        for name in ("steady_5", "banker_treble", "single_pick"):
             self.assertTrue(built[name]["legs"], name)
         counts = {}
         for info in built.values():

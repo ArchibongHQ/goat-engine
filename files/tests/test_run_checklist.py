@@ -1644,17 +1644,19 @@ class TestEmptySlipGate(unittest.TestCase):
         self.assertEqual(len(proven), 3)
 
     def test_wiring_fault_empty_still_fails(self):
+        # Top 3 retired 23 Dec 2026. Active Single Pick carries
+        # the same wiring fault regression.
         rows = [self._row(
-            "top_3_slip_score", 9,
-            "Slip Score wiring fault: 9 qualified leg(s) but 0 "
+            "single_pick", 9,
+            "wiring fault: 9 qualified leg(s) but 0 "
             "scored legs shipped")]
         fails, warns, proven = rc.empty_slip_gate(rows)
         self.assertEqual(len(fails), 1)
-        self.assertIn("top_3_slip_score", fails[0])
+        self.assertIn("single_pick", fails[0])
         self.assertEqual(proven, [])
 
     def test_contradictory_empty_reason_still_fails(self):
-        rows = [self._row("top_3_slip_score", 9,
+        rows = [self._row("single_pick", 9,
                           "empty: no eligible leg in the pool")]
         fails, warns, proven = rc.empty_slip_gate(rows)
         self.assertEqual(len(fails), 1)

@@ -86,8 +86,12 @@ class CapCleanBuildLeavesReserve(unittest.TestCase):
         rec = slip_gate.validate_post_backfill(
             "lottery_ticket", out, len(out), CFG)
         self.assertTrue(rec["ok"], rec)
-        self.assertEqual(len(out), 12)
-        self.assertEqual(len(legs) - len(out), 9)
+        # Test-change-reason: Lottery is exempt from family,
+        # handicap, halves and direction concentration caps so
+        # it can fill toward forty fixtures. The cap reserve
+        # must not trim it to twelve legs.
+        self.assertEqual(len(out), 21)
+        self.assertEqual(len(legs) - len(out), 0)
 
     def test_trim_refills_from_pool_to_requested_count(self):
         legs = shape("fill", [("fam_a", 5), ("fam_b", 3),

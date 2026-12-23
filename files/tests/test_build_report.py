@@ -42,6 +42,7 @@ def _gate_clean(market, specifier, outcome, odds, conf=None):
             "raw_edge": round(conf - 100.0 / odds, 2),
             "ev_value": round(conf * odds - 100.0, 1),
             "lb_ev": 0.05, "odds_age_hours": 1.0,
+            "arbiter": {"mode": "live", "source": "arbiter_final"},
             "goal_verifier": {"action": "KEEP",
                 "evidence_audit": {"verdict": "SUPPORTED",
                     "audited_market": market,
@@ -225,11 +226,14 @@ class TestMainNoBetNone(unittest.TestCase):
                  "odds": None, "raw_prob": None, "raw_edge": None,
                  "confidence": None, "implied_prob": None, "value_edge": None,
                  "combined_score": None,
+                 "arbiter": {"mode": "live",
+                             "source": "arbiter_final"},
                  "rationale": "Data void: nothing here can be priced, so no bet.",
                  "no_bet_reason": "Data void."}
         verdicts = [sel] * selections + [nobet]
         with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
             json.dump({"date": "2026-12-01", "verdicts": verdicts,
+                       "arbiter_promoted": True,
                        "strongest_5": ["sr:match:100"], "notes": []}, f)
         with open(os.path.join(self.dir, "events.json"), "w") as f:
             json.dump([{"eventId": "sr:match:100", "home": "Home FC",
@@ -264,8 +268,7 @@ class TestMainNoBetNone(unittest.TestCase):
         report = open(os.path.join(self.dir, "report.html")).read()
         # Audit 18 Dec 2026: the dashboard honesty line replaced
         # the old best-value line; zero selections render this.
-        self.assertIn("Best value:</b> none (no EV recorded on "
-                      "the headline pool)", report)
+        self.assertIn("Best value pick:</b> none qualified.", report)
         self.assertNotIn("None%", report)
 
 
@@ -345,6 +348,7 @@ class TestUseExistingSlips(unittest.TestCase):
         with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
             json.dump({"date": "2026-12-01",
                        "verdicts": [self._selection(), self._no_bet()],
+                       "arbiter_promoted": True,
                        "strongest_5": ["sr:match:100"], "notes": []}, f)
         with open(os.path.join(self.dir, "events.json"), "w") as f:
             json.dump([{"eventId": "sr:match:100", "home": "Home FC",
@@ -439,7 +443,8 @@ class TestSrlBadge(unittest.TestCase):
                   "rationale": "Simulated fixture."})
         html = br.fixture_card(
             1, v, {"home": v["home"], "away": v["away"]}, None)
-        self.assertIn("Simulated fixture (SRL): no bet", html)
+        # Plain reader wording, colon separator, no em dash.
+        self.assertIn("Simulated fixture: no bet", html)
         self.assertNotIn("Simulated fixture (SRL) \u2014 no bet", html)
 
 
