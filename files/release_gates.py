@@ -519,8 +519,20 @@ def quarantine_check(v, cfg=None):
         # raw one hundred over odds basis quarantines until it
         # is rebuilt, never passes on a declared exception.
         if implied is not None:
-            checks.append(("value_edge",
-                           p * 100.0 + push_pct / 2.0 - implied))
+            # Draw No Bet value edge is priced on the conditional
+            # win probability, win over win plus lose, which
+            # coherence normalise stamps as c_hat_value_prob.
+            # Judging it on win plus half push quarantined a
+            # coherent Draw No Bet selection and withheld the
+            # 23 Dec 2026 board at the release gate.
+            value_prob = _num(v.get("c_hat_value_prob"))
+            if value_prob is None:
+                market = str(v.get("market") or "").lower()
+                if "draw no bet" in market and push_pct < 100.0:
+                    value_prob = p * 100.0 / (100.0 - push_pct) * 100.0
+                else:
+                    value_prob = p * 100.0 + push_pct / 2.0
+            checks.append(("value_edge", value_prob - implied))
             if raw_prob is not None:
                 checks.append(("raw_edge", raw_prob - implied))
         for key, expected in checks:
