@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
-const SECRET = 'vendor-status-test-secret-value';
+const SECRET = 'fake_fake_fake_not_a_real_secret';
 
 async function start() {
   const server = createApp({
