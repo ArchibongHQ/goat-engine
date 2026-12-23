@@ -1298,6 +1298,124 @@ def concentration_report(name, legs, cfg=None):
             "over_cap": bool(legs) and (hs > cap or fam_share > cap)}
 
 
+_BOOKING_HANDICAP_FAMILIES = frozenset({
+    "ah", "asian_handicap", "handicap", "handicap_3way",
+    "result_handicap", "asian_handicap_3way"})
+_BOOKING_FAMILY_CAP_EXEMPT = frozenset({
+    "three_odds", "goal_rush", "match_result_10", "halves_10",
+    "corners_10", "clean_sheet"})
+
+
+def _booking_family_name(leg):
+    return str((leg or {}).get("market_family")
+               or (leg or {}).get("family")
+               or "unknown").strip().lower()
+
+
+def _booking_is_handicap(leg):
+    if _booking_family_name(leg) in _BOOKING_HANDICAP_FAMILIES:
+        return True
+    return "handicap" in str(
+        (leg or {}).get("market") or "").lower()
+
+
+def _booking_max_capped(n_legs, cap):
+    if n_legs <= 0:
+        return 0
+    if n_legs < 5:
+        return n_legs
+    return max(1, int(math.floor(cap * n_legs + 1e-9)))
+
+
+def apply_booking_cap_reserve(name, legs, pool, cfg=None):
+    """Ship the cap-clean slip the booking gate will keep.
+
+    23 Dec 2026: Long 100+ built 16 legs (7 handicap, 5 of one
+    family) from a 17-leg admitted pool and Lottery built 21
+    legs (12 handicap) from a 21-leg pool. The booking gate
+    trimmed the cap excess and backfill had no reserve left, so
+    Long booked 13/16 and Lottery 12/21. Trimming to clean at a
+    shrinking denominator also overshoots: a 15-leg cap-clean
+    Long subset existed. So take the largest cap-clean subset
+    judged at its final size, built legs first and pool legs
+    after, and leave every excess pool leg outside the slip as
+    booking backfill reserve. Returns (legs, notes); the slip
+    ships short and cap-clean, never padded past a cap.
+    """
+    legs = _one_leg_per_fixture(list(legs or []))
+    if not legs:
+        return legs, []
+    cat = next((c for c in (cfg or {}).get("categories") or []
+                if c.get("name") == name), {})
+    build = cat.get("build") or {}
+    raw_family = build.get("family_cap")
+    if raw_family is False or name in _BOOKING_FAMILY_CAP_EXEMPT \
+            or build.get("best_line_families") \
+            or build.get("pool_source") == "tier1_calibrated_pool":
+        family_caps = {}
+    elif isinstance(raw_family, dict):
+        family_caps = {str(k): float(v)
+                       for k, v in raw_family.items()
+                       if isinstance(v, (int, float))
+                       and not isinstance(v, bool)}
+    elif isinstance(raw_family, (int, float)) \
+            and not isinstance(raw_family, bool):
+        family_caps = {"*": float(raw_family)}
+    else:
+        raw_global = ((cfg or {}).get("global") or {}).get(
+            "family_cap")
+        family_caps = {"*": float(raw_global)
+                       if isinstance(raw_global, (int, float))
+                       and not isinstance(raw_global, bool)
+                       else 0.35}
+    raw_handicap = ((cfg or {}).get("global") or {}).get(
+        "handicap_cap")
+    handicap_cap = float(raw_handicap) \
+        if isinstance(raw_handicap, (int, float)) \
+        and not isinstance(raw_handicap, bool) else 0.35
+    in_legs = {str(l.get("eventId") or "") for l in legs}
+    extras = [l for l in _one_leg_per_fixture(list(pool or []))
+              if str(l.get("eventId") or "") not in in_legs]
+    extras.sort(key=lambda v: cplus_rank_key(v, name))
+    candidates = legs + extras
+    target = len(legs)
+
+    def take(n):
+        kept, fam_n, handicap_n = [], {}, 0
+        for leg in candidates:
+            if len(kept) >= n:
+                break
+            fam = _booking_family_name(leg)
+            caps = [cap for key, cap in family_caps.items()
+                    if key in ("*", fam)]
+            if any(fam_n.get(fam, 0) + 1
+                   > _booking_max_capped(n, cap) for cap in caps):
+                continue
+            if _booking_is_handicap(leg) and handicap_n + 1 \
+                    > _booking_max_capped(n, handicap_cap):
+                continue
+            kept.append(leg)
+            fam_n[fam] = fam_n.get(fam, 0) + 1
+            handicap_n += 1 if _booking_is_handicap(leg) else 0
+        return kept
+
+    for n in range(min(target, len(candidates)), 0, -1):
+        kept = take(n)
+        if len(kept) == n:
+            break
+    else:
+        kept = legs
+    if [l.get("eventId") for l in kept] == \
+            [l.get("eventId") for l in legs]:
+        return legs, []
+    reserve = len(candidates) - len(kept)
+    return kept, [
+        "booking cap reserve: built %d cap-clean leg(s) from a "
+        "%d-leg take so the booking gate trims nothing; %d pool "
+        "leg(s) left outside as backfill reserve"
+        % (len(kept), target, reserve)]
+
+
 def apply_slip_blocking_fence(out, verdicts, cfg=None):
     """Final fence over every built slip, whatever path assembled
     it: drop legs failing slip_admission for their category (the
@@ -7095,6 +7213,25 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                             break
                     else:
                         break
+        # Booking cap reserve (23 Dec 2026): generic accumulate
+        # and top_n slips must ship the family/handicap cap-clean
+        # composition the booking gate keeps, with excess pool
+        # legs left outside as backfill reserve. Building cap
+        # excess consumed the whole admitted pool on Long 100+
+        # and Lottery, so gate trims at booking could not refill.
+        if legs and name != "overnight" and _build.get("kind") in (
+                "accumulate", "top_n") and not _build.get(
+                "pool_source") and not _build.get(
+                "definition_caps_exempt"):
+            try:
+                _reserve_pool = _filtered_pool(
+                    _cat, ranked_eligible, cfg)
+            except Exception:  # noqa: BLE001 - cap pass never crashes
+                _reserve_pool = []
+            legs, _reserve_notes = apply_booking_cap_reserve(
+                name, legs, _reserve_pool, cfg)
+            if _reserve_notes:
+                notes = list(notes or []) + _reserve_notes
         assert len({v["eventId"] for v in legs}) == len(legs), (
             f"{name}: a fixture appears twice in one slip")
         combined = combined_odds(legs) if legs else None

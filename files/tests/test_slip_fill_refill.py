@@ -23,6 +23,15 @@ def verdict(i, lb_ev, edge):
         "league": "Synthetic League", "level": "Senior",
         "kickoff_wat": "2026-12-16 12:00:00+01:00",
         "verdict": "SELECTION", "market": "Over/Under",
+        # Test-change-reason: 23 Dec 2026 booking cap reserve.
+        # Real verdict legs carry a market family and the booking
+        # gate caps any one family at 35 percent, counting a
+        # missing family as one shared unknown family. A fixture
+        # with no family on every leg built a 20-leg Lottery the
+        # gate would trim to 4 with no reserve. Families rotate
+        # so the fill assertion judges fill, not a missing field.
+        "market_family": ("totals", "team_totals",
+                          "second_half_goals", "both_halves")[i % 4],
         "market_id": "18", "specifier": "total=1.5",
         "outcome": "Over 1.5", "odds": 1.60,
         "raw_prob": 70.0, "combined_score": 60.0 + edge,
