@@ -120,6 +120,30 @@ class DeliveryFingerprintTest(unittest.TestCase):
         self.assertIsNone(wanted[("telegram", "codes")])
         self.assertIsNone(wanted[("main", "report")])
 
+    def test_withheld_notice_is_channel_fixtures_fingerprint(self):
+        # 23 Dec 2026: the all-fixtures file passed its checks but
+        # was over the WhatsApp and Telegram document limits, so
+        # the size withheld notice was the delivery on those
+        # channels while the full file stayed on disk. The sender
+        # auto-detects the notice when it exists, so the checker
+        # must expect the notice hash there, not the file hash.
+        # Main chat still binds the full file first, matching the
+        # presentation recorder.
+        with tempfile.TemporaryDirectory() as td:
+            hashes = {}
+            for name, data in (
+                    (f"all_fixtures_{DATE}.html", b"full file"),
+                    (f"all_fixtures_withheld_{DATE}.txt", b"notice")):
+                with open(os.path.join(td, name), "wb") as fh:
+                    fh.write(data)
+                hashes[name] = hashlib.sha256(data).hexdigest()
+            wanted = health._expected_fingerprints(td, DATE)
+        notice = hashes[f"all_fixtures_withheld_{DATE}.txt"]
+        full = hashes[f"all_fixtures_{DATE}.html"]
+        self.assertEqual(wanted[("whatsapp", "all_fixtures")], notice)
+        self.assertEqual(wanted[("telegram", "all_fixtures")], notice)
+        self.assertEqual(wanted[("main", "all_fixtures")], full)
+
     def test_latest_sent_uses_absolute_time_and_attempt(self):
         # A mismatched re-send later in absolute time but with a
         # smaller local-time string must not hide behind the older

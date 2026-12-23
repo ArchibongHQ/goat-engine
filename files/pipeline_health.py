@@ -250,21 +250,30 @@ def _expected_fingerprints(run_dir, date):
                     return hashlib.sha256(fh.read()).hexdigest()
         return None
     report = sha("report.html")
-    fixtures = sha("all_fixtures_%s.html" % date,
-                   "all_fixtures_withheld_%s.txt" % date)
+    # When the size withheld notice exists it is the delivery on
+    # Telegram and WhatsApp: the WhatsApp sender auto-detects it
+    # (create_whatsapp_jobs) and the full file stays dashboard
+    # only. Expecting the full file hash there read a correct
+    # notice send as FINGERPRINT_MISMATCH (23 Dec 2026). Main
+    # chat binds the full file first, matching the presentation
+    # recorder in delivery_ledger.
+    fixtures_channel = sha("all_fixtures_withheld_%s.txt" % date,
+                           "all_fixtures_%s.html" % date)
+    fixtures_main = sha("all_fixtures_%s.html" % date,
+                        "all_fixtures_withheld_%s.txt" % date)
     return {
         ("telegram", "codes"): _telegram_codes_fingerprint(
             run_dir, sha("telegram_codes_message.txt")),
         ("telegram", "report"): report,
-        ("telegram", "all_fixtures"): fixtures,
+        ("telegram", "all_fixtures"): fixtures_channel,
         ("whatsapp", "board"): report,
-        ("whatsapp", "all_fixtures"): fixtures,
+        ("whatsapp", "all_fixtures"): fixtures_channel,
         ("whatsapp", "feeling_lucky"): sha("feeling_lucky_message.txt"),
         ("main", "codes"): sha("main_chat_fresh_board_delivery.txt",
                                "main_chat_second_board_delivery.txt",
                                "main_chat_board_delivery.txt"),
         ("main", "report"): report,
-        ("main", "all_fixtures"): fixtures,
+        ("main", "all_fixtures"): fixtures_main,
     }
 
 
