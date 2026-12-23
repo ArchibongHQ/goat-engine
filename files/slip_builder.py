@@ -6666,7 +6666,12 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             if rnote:
                 info["notes"].append(rnote)
         else:
-            info["legs"] = kept
+            # Reserve allocation chose legs lowest-count first to
+            # spread fixtures. That count order is not category
+            # rank order, and it shipped on 23 Dec 2026 when
+            # nothing was removed or refilled, withholding the
+            # board on slip ranking. Sort on every exit.
+            info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
     return removals
 
 def _restamp_shortfall_notes(built):
