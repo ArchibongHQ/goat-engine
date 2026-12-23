@@ -72,8 +72,11 @@ class TestPushNotFolded(unittest.TestCase):
         self.assertEqual(v["p_win_pct"], 85.8)
         self.assertEqual(v["p_push_pct"], 9.8)
         self.assertEqual(v["p_lose_pct"], 4.4)
-        self.assertEqual(v["c_hat_value_prob"], 95.1)
-        self.assertEqual(v["value_edge"], 4.9)
+        # Canonical value basis: win plus half push, so the value
+        # probability is 85.8 plus 4.9 and the edge over the
+        # de-vigged implied 90.2 is half a point.
+        self.assertEqual(v["c_hat_value_prob"], 90.7)
+        self.assertEqual(v["value_edge"], 0.5)
 
     def test_unknown_split_never_fabricated(self):
         # Otelul Away (+1.0): no p_win, no p_push recorded.

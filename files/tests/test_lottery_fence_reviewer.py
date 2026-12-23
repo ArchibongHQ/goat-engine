@@ -261,10 +261,15 @@ class TestLegacyBooker(unittest.TestCase):
 
 class TestStoryAndBoundaries(unittest.TestCase):
     def test_story_flag_alone_does_not_align(self):
+        # The fall-through flag with a recorded story disagreement
+        # is not alignment proof; the flag plus no disagreement is
+        # the proof that travels with a slip leg.
         v = leg(aligned=False)
         v["story_aligned_fallthrough"] = True
-        v["story_disagrees"] = False
+        v["story_disagrees"] = True
         self.assertFalse(parity.lottery_fence(v)[0])
+        v["story_disagrees"] = False
+        self.assertTrue(parity.lottery_fence(v)[0])
 
     def test_exact_boundaries_admit(self):
         for odds, conf, lb in ((1.10, 50.0, -0.35),
