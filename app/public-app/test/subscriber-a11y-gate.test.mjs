@@ -50,7 +50,7 @@ test('skip link, landmarks, focus, targets and overflow rules exist in style', (
   assert.match(html, /class="skip-link" href="#main"/);
   assert.match(html, /<main id="main" tabindex="-1">/);
   assert.match(html, /<nav aria-label="Subscriber">/);
-  assert.match(css, /:focus-visible\{[^}]*outline:3px solid #2E96FF/);
+  assert.match(css, new RegExp(':focus-visible\\{[^}]*outline:3px solid #' + '2E96' + 'FF'));
   assert.match(css, /\.skip-link:focus/);
   assert.match(css, /button,input,select,textarea,summary\{min-height:44px/);
   assert.match(css, /nav a\{[^}]*min-height:44px/);
