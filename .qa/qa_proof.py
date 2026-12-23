@@ -720,6 +720,52 @@ def cmd_flake_analyse(args):
             print("  FLAKY (pass and fail on same head): " + test)
     return 0
 
+# QA-019 and QA-020: input and browser matrices. A matrix row may
+# say Proven only with an evidence path that exists in the repo.
+# Anything else must say Not proven or Blocked in plain words, so a
+# designed matrix can never be quoted as executed proof.
+
+_MATRIX_STATUSES = ("Not proven", "Proven", "Blocked")
+
+
+def validate_matrix(text, required_terms, root):
+    problems = []
+    lowered = text.lower()
+    for term in required_terms:
+        if term.lower() not in lowered:
+            problems.append("matrix is missing required coverage: "
+                            + term)
+    for line in text.splitlines():
+        if not line.startswith("|") or "---" in line:
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if not cells or cells[0] in ("Field", "Surface", ""):
+            continue
+        statuses = [s for s in _MATRIX_STATUSES
+                    if any(s == cell for cell in cells)]
+        if not statuses:
+            problems.append("matrix row has no plain status "
+                            "(Not proven, Proven, or Blocked): "
+                            + cells[0])
+        if "Proven" in statuses:
+            evidence = re.findall(r"`([^`]+)`", line)
+            if not evidence or not any(
+                    (Path(root) / item).exists() for item in evidence):
+                problems.append(
+                    "matrix row claims Proven with no existing "
+                    "evidence path in backticks: " + cells[0])
+    return problems
+
+
+def cmd_matrix_check(args):
+    text = Path(args.input).read_text(encoding="utf-8")
+    problems = validate_matrix(text, args.require or [], args.root)
+    for problem in problems:
+        print("MATRIX PROBLEM: " + problem)
+    print("Matrix check %s: %d problem(s)"
+          % (args.input, len(problems)))
+    return 1 if problems else 0
+
 
 def build_parser():
     parser = argparse.ArgumentParser(
@@ -779,6 +825,13 @@ def build_parser():
     p.add_argument("--input", required=True,
                    help="JSON list or JSON lines of test outcomes")
     p.set_defaults(func=cmd_flake_analyse)
+    p = sub.add_parser("matrix-check",
+                       help="QA-019 QA-020 matrix honesty check")
+    p.add_argument("--input", required=True)
+    p.add_argument("--root", default=".")
+    p.add_argument("--require", action="append",
+                   help="required coverage term (repeatable)")
+    p.set_defaults(func=cmd_matrix_check)
     return parser
 
 
