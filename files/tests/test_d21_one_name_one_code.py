@@ -633,13 +633,15 @@ class TestTelegramCodesMessage(unittest.TestCase):
         # because the fallback _norm_key("99.59 odds") would have
         # missed the booking file and printed the analysis odds.
         # Test-change-reason: Telegram text cleans dashes to hyphens.
-        self.assertIn("99.59 odds - SportyBet code: ABC123 - Load: https://www.sportybet.com/ng/?shareCode=ABC123 - 2 legs @56.99", text)
-        self.assertIn("Defensible 10 - SportyBet code: DEF456 - Load: https://www.sportybet.com/ng/?shareCode=DEF456 - 1 legs @1.90", text)
+        # Test-change-reason: booked slips are now scannable blocks,
+        # heading first and code with load link on the next line.
+        self.assertIn("99.59 odds - 2 legs - 56.99 odds\nSportyBet code: ABC123 - Load: https://www.sportybet.com/ng/?shareCode=ABC123", text)
+        self.assertIn("Defensible 10 - 1 leg - 1.90 odds\nSportyBet code: DEF456 - Load: https://www.sportybet.com/ng/?shareCode=DEF456", text)
         # The retired target name never appears as a product carrying
         # a code, and the strategy categories are named when empty.
         self.assertNotIn("100 odds - ABC123", text)
-        self.assertNotIn("100 odds - no qualifying selections", text)
-        self.assertIn("Long 100+ - no qualifying selections", text)
+        self.assertNotIn("100 odds", text.split("No code today", 1)[1])
+        self.assertIn("Long 100+", text.split("No code today", 1)[1])
 
 
 class TestChecklistSlipLegsByName(unittest.TestCase):

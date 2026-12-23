@@ -73,7 +73,7 @@ def test_card_text_is_exact_printed_line():
     m = re.search(r"<p class='market-line'>(.*?)</p>", card, re.S)
     printed = html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))
     assert printed == bp.card_text(v, NOW)
-    assert "lower-bound EV -5.0" in printed
+    assert "Cautious value margin -5.0" in printed
 
 
 def test_newest_frozen_calibration_selected(tmp_path, monkeypatch):

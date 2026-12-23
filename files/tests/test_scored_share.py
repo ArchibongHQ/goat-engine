@@ -101,8 +101,8 @@ class ScoredShareCase(unittest.TestCase):
         self.assertFalse(c["below_floor"])
         self.assertEqual(c["residue"], [])
         note = ss.header_note_html(c)
-        self.assertIn("At or above the 95% floor", note)
-        self.assertNotIn("BELOW", note)
+        self.assertIn("At or above the 95% target", note)
+        self.assertNotIn("Below the 95% target", note)
 
     def test_below_floor_flag_and_residue_in_header(self):
         events = [_event("sr:match:1", [
@@ -116,9 +116,9 @@ class ScoredShareCase(unittest.TestCase):
         stat = ss.header_stat_html(c)
         self.assertIn("50.0%", stat)
         note = ss.header_note_html(c)
-        self.assertIn("BELOW the 95% floor", note)
+        self.assertIn("Below the 95% target", note)
         self.assertIn("Over/Under", note)
-        self.assertIn("Logged only: 1 markets", note)
+        self.assertIn("Not checked: 1 markets", note)
 
     def test_missing_events_is_unavailable_not_zero(self):
         verdicts = [_verdict("sr:match:1")]
@@ -130,7 +130,7 @@ class ScoredShareCase(unittest.TestCase):
         self.assertIsNotNone(c["unavailable"])
         self.assertIsNone(c["scored_share"])
         self.assertEqual(c["markets_offered"], 0)
-        self.assertIn("census unavailable", ss.header_note_html(c))
+        self.assertIn("count unavailable", ss.header_note_html(c))
 
     def test_no_candidate_files_is_unavailable_not_zero(self):
         events = [_event("sr:match:1", [

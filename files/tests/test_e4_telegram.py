@@ -464,23 +464,25 @@ class TestCodesMessageBuilder(unittest.TestCase):
             self.assertLessEqual(rbcm.utf16_len(text), 4096)
             # The file's strongest_5 ranking put the Under 1.5 leg first
             # (combined_score 99) — it must NOT appear in the Strongest 5.
-            strongest = text.split("Strongest 5")[1].split(
-                "Slip codes")[0]
+            # Test-change-reason: heading count matches the four
+            # qualifying picks after the Under pick is filtered.
+            strongest = text.split("Strongest 4")[1].split(
+                "Booked slips")[0]
             self.assertNotIn("Under 1.5", strongest)
             self.assertIn("Gamma v Delta", strongest)
             # All codes survive; empty slips are named, not dropped.
             for code in ("AAAAAA", "BBBBBB", "CCCCCC", "DDDDDD", "EEEEEE",
                          "FFFFFF"):
                 self.assertIn(code, text)
-            self.assertIn("Value Picks - no qualifying selections", text)
-            self.assertNotIn("Defensible 10 - no qualifying selections", text)
+            self.assertIn("Value Picks", text.split("No code today", 1)[1])
+            self.assertNotIn("Defensible 10", text)
             # Lottery flag from hit_rate < 1%.
+            self.assertIn("Best value 5 - 5 legs - 20.75 odds", text)
             self.assertIn(
-                "Best value 5 - SportyBet code: FFFFFF - Load: "
-                "https://www.sportybet.com/ng/?shareCode=FFFFFF "
-                "- 5 legs @20.75 - lottery ticket", text)
-            self.assertIn("Lottery tickets (hit rate below 1%): "
-                          "Best value 5.", text)
+                "SportyBet code: FFFFFF - Load: "
+                "https://www.sportybet.com/ng/?shareCode=FFFFFF", text)
+            self.assertIn("High risk ticket: estimated chance below 1%.",
+                          text)
 
     def test_missing_code_with_legs_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -514,8 +516,8 @@ class TestCodesMessageBuilder(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 text = f.read()
             self.assertIn(
-                "Best value 5 - unbooked - no code (the booking request "
-                "failed and was not retried)", text)
+                "Best value 5: The booking request failed and was "
+                "not retried.", text.split("No code today", 1)[1])
             # The other codes still survive.
             for code in ("AAAAAA", "BBBBBB", "CCCCCC", "DDDDDD", "EEEEEE"):
                 self.assertIn(code, text)
@@ -538,8 +540,8 @@ class TestCodesMessageBuilder(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 text = f.read()
             self.assertIn(
-                "Best value 5 - unbooked - no code "
-                "(E3 POST ambiguous - NOT retried)", text)
+                "Best value 5: E3 POST ambiguous - NOT retried.",
+                text.split("No code today", 1)[1])
 
     def test_renamed_slip_code_emitted_once_not_duplicate_line(self):
         # 14 Dec 2026 duplicate-line defect: slips.json carries the
@@ -576,10 +578,8 @@ class TestCodesMessageBuilder(unittest.TestCase):
             # and its SportyBet load link (Peter, 15 Dec 2026).
             self.assertEqual(text.count("SportyBet code: GGGGGG"), 1)
             self.assertNotIn("0 legs @?", text)
-            self.assertIn(
-                "1000 odds - SportyBet code: GGGGGG - Load: "
-                "https://www.sportybet.com/ng/?shareCode=GGGGGG "
-                "- 2 legs @800.17", text)
+            self.assertIn("1000 odds - 2 legs - 800.17 odds", text)
+            self.assertIn("SportyBet code: GGGGGG", text)
 
     @requires_fixture("runs_2026_12_01")
     def test_builds_from_the_real_1_dec_run_folder(self):
@@ -598,7 +598,10 @@ class TestCodesMessageBuilder(unittest.TestCase):
                     for part in code.split(","):
                         self.assertIn(part.strip(), text)
             for name in bcm.CATEGORY_ORDER:
-                self.assertIn(name, text)
+                # Plain reader names replace shorthand slip names.
+                shown = {"xG 10": "Expected Goals 10",
+                         "NONSENIOR": "Lower Level Fixtures"}.get(name, name)
+                self.assertIn(shown, text)
 
 
 if __name__ == "__main__":

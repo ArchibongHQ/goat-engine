@@ -417,32 +417,30 @@ def build(run_dir, date, old_code_specs=None, now=None):
                      if isinstance(c, str) for part in c.split(",")]
                     + [s.get("code") for s in codes_slips
                        if isinstance(s, dict)])
-    lines = []
-    if note:
-        lines.append(note)
-        lines.append("")
-    lines.append("GOAT AI — %s" % header_date)
-    lines.append("%d selections / %d no-bets (%d fixtures)"
-                 % (len(selections), len(no_bets), len(verdicts)))
-    lines.append("")
-    lines.append("Strongest 5")
-    lines.append(headline_pool_line(verdicts, build_time))
     top5 = strongest_five(verdicts_data, verdicts, build_time)
+    strongest_lines = [
+        board_presentation.strongest_heading(len(top5)),
+        "Only %d of %d selections passed every headline check."
+        % (len(headline_pool(verdicts, build_time)), len(selections)),
+    ]
     if not top5:
-        lines.append("(none qualifying under the current rules)")
+        strongest_lines.append("No pick passed every headline check.")
     for i, v in enumerate(top5, 1):
         _split = ""
         if v.get("p_push_pct"):
             _split = ("; win %s%%, push %s%%, lose %s%%"
                       % (v.get("p_win_pct"), v.get("p_push_pct"),
                          v.get("p_lose_pct")))
-        lines.append("%d. %s v %s — %s %s @%s (conf %s%%%s)"
-                     % (i, v.get("home", "?"), v.get("away", "?"),
-                        v.get("market", "?"), v.get("outcome", ""),
-                        fmt_odds(v.get("odds")), v.get("confidence", "?"),
-                        _split))
-    lines.append("")
-    lines.append("Slip codes — SportyBet (load link beside each code)")
+        strongest_lines.append(
+            "%d. %s v %s - %s %s at %s odds "
+            "(estimated chance %s%%%s)"
+            % (i, v.get("home", "?"), v.get("away", "?"),
+               v.get("market", "?"), v.get("outcome", ""),
+               fmt_odds(v.get("odds")), v.get("confidence", "?"),
+               _split))
+    booked_entries = []
+    empty_entries = []
+    trial_names = []
 
     lottery_names = []
     seen_slip_score = False
@@ -618,86 +616,144 @@ def build(run_dir, date, old_code_specs=None, now=None):
         if code:
             _emitted_codes.update(_code_parts)
             _emitted_heading_codes.add((heading, code))
+        plain_heading = board_presentation.plain_slip_heading(
+            heading, legs=n_legs, odds=odds)
+        if board_presentation.slip_label_lines(slip_cat, heading):
+            if any(_l.startswith("Trial slip") for _l in
+                   board_presentation.slip_label_lines(slip_cat, heading)):
+                if plain_heading not in trial_names:
+                    trial_names.append(plain_heading)
         if not code:
             # F-267: an explicitly unbooked slip renders its reason
-            # instead of refusing — checked before the no-legs branch,
-            # because an unbooked slip HAD qualifying selections; it
-            # was deliberately not booked.
-            _labels = board_presentation.slip_label_lines(
-                slip_cat, heading)
-            _label_text = "".join(" — " + _l for _l in _labels
-                                  if _l.startswith("Trial slip"))
+            # instead of refusing. Empty slips are grouped at the
+            # end with one plain reason, never scattered between
+            # booked codes in builder language.
             if name in unbooked:
-                lines.append("%s — unbooked — no code (%s)%s"
-                             % (heading, unbooked[name], _label_text))
+                reason = board_presentation.plain_empty_reason(
+                    unbooked[name], slip_cat, heading)
+                if reason == ("No code. No pick passed the checks "
+                              "for this slip."):
+                    reason = "No code. This slip was not booked: %s." % (
+                        str(unbooked[name]).strip().rstrip("."))
             elif n_legs == 0:
-                reason = slip.get("empty_reason") or slip.get("note")
-                lines.append(("%s — %s%s" % (heading, reason, _label_text))
-                             if reason else
-                             "%s — no qualifying selections%s"
-                             % (heading, _label_text))
+                reason = board_presentation.plain_empty_reason(
+                    slip.get("empty_reason") or slip.get("note"),
+                    slip_cat, heading)
             else:
                 raise SystemExit(
                     "%s has %d legs but no code in codes.json; refusing "
                     "to write a message with a missing code"
                     % (name, n_legs))
+            empty_entries.append((
+                board_presentation.slip_order_key(
+                    slip_cat or BOOKING_KEYS.get(name) or _norm_key(name),
+                    plain_heading, has_code=False, is_empty=True),
+                plain_heading, reason))
             continue
-        # Booked legs are the truth; intended legs are context. A slip
-        # booked short prints "booked/intended" (the delivered 4 Dec
-        # corrected message's format), never the intended count alone.
-        # The denominator is the slips.json intended count: the booking
-        # file's "requested" equals it except Overnight (requested 4
-        # of 6 intended — 2 legs never attempted), where 4/6 is the
-        # honest figure and 4/4 would hide the 2 missing legs.
-        if n_intended and n_legs != n_intended:
-            legs_text = "%d/%d legs" % (n_legs, n_intended)
+        # Booked legs are the truth; intended legs are context.
+        if slip_cat == "singles_basket":
+            legs_text = "%d separate codes" % len(_code_parts)
+            odds_text = "one leg in each code"
         else:
-            legs_text = "%d legs" % n_legs
-        _odds_text = ("separate 1-leg codes"
-                      if slip_cat == "singles_basket"
-                      else "@%s" % (fmt_odds(odds)
-                                    if odds is not None else "?"))
-        line = "%s — %s — %s %s" % (
-            heading,
-            booking_links.codes_text(
-                code, (_entry or {}).get("loadUrl")
-                or (booked.get("loadUrl")
-                    if isinstance(booked, dict) else None)),
-            legs_text, _odds_text)
+            if n_intended and n_legs != n_intended:
+                legs_text = "%d of %d intended legs" % (n_legs, n_intended)
+            else:
+                legs_text = "%d leg%s" % (n_legs, "" if n_legs == 1 else "s")
+            odds_text = "%s odds" % (fmt_odds(odds)
+                                     if odds is not None else "odds not recorded")
+        block = ["%s - %s - %s" % (plain_heading, legs_text, odds_text)]
+        recorded_url = ((_entry or {}).get("loadUrl")
+                        or (booked.get("loadUrl")
+                            if isinstance(booked, dict) else None))
+        if len(_code_parts) == 1:
+            block.append(booking_links.code_text(_code_parts[0], recorded_url))
+        else:
+            for _index, _part in enumerate(_code_parts, 1):
+                block.append("%d. %s" % (
+                    _index, booking_links.code_text(_part)))
+        if slip_cat == "singles_basket" and n_intended and len(_code_parts) != n_intended:
+            block.append(
+                "Count check: %d codes are listed. The slip record "
+                "held %d intended singles, so use the %d codes above."
+                % (len(_code_parts), n_intended, len(_code_parts)))
         if is_lottery:
-            line += " — lottery ticket"
+            block.append("High risk ticket: estimated chance below 1%.")
         _short = _entry.get("shortfall") or (
             booked.get("shortfall") if isinstance(booked, dict)
             else None)
         if _short:
-            line += " — %s" % _short
-        # D2: trial label on the slip line itself.
-        for _label in board_presentation.slip_label_lines(
-                slip_cat, heading):
-            if _label.startswith("Trial slip"):
-                line += " — " + _label
-        lines.append(line)
+            block.append(board_presentation.plain_shortfall_line(_short))
         if slip and id(slip) in _bg02_fields:
             for _bg_line in tomorrow_close.bg02_lines(
                     slip, _bg02_fields[id(slip)],
                     longest_no_trim=(not _bg02_any_trim
                                      and slip is _bg02_longest)):
-                lines.append("  " + _bg_line)
+                block.append(_bg_line.replace(
+                    "Full slip win chance:",
+                    "Estimated chance all legs win:"))
+        booked_entries.append((
+            board_presentation.slip_order_key(
+                slip_cat or BOOKING_KEYS.get(name) or _norm_key(name),
+                plain_heading, has_code=True, is_empty=False),
+            block))
 
+    booked_entries.sort(key=lambda item: item[0])
+    empty_entries.sort(key=lambda item: item[0])
+    lines = []
+    if note:
+        lines.append(note)
+        lines.append("")
+    lines.append("GOAT AI - %s" % header_date)
+    lines.append("Summary")
+    lines.append(
+        "%d fixtures analysed. %d selections. %d no bet. "
+        "%d booked slips with %d codes. %d slips have no code."
+        % (len(verdicts), len(selections), len(no_bets),
+           len(booked_entries), len(_emitted_codes),
+           len(empty_entries)))
+    lines.append("Booked slips come first. Empty slips are grouped "
+                 "at the end with plain reasons.")
     lines.append("")
+    lines.extend(strongest_lines)
+    lines.append("")
+    lines.append("Booked slips (%d) - SportyBet load link beside each code"
+                 % len(booked_entries))
+    for _key, block in booked_entries:
+        lines.extend(block)
+        lines.append("")
+    if empty_entries:
+        lines.append("No code today (%d slips)" % len(empty_entries))
+        grouped = {}
+        group_order = []
+        for _key, heading_text, reason in empty_entries:
+            short_reason = reason
+            if short_reason.startswith("No code. "):
+                short_reason = short_reason[len("No code. "):]
+            if short_reason not in grouped:
+                grouped[short_reason] = []
+                group_order.append(short_reason)
+            grouped[short_reason].append(heading_text)
+        for reason in group_order:
+            lines.append("- %s: %s" % (", ".join(grouped[reason]), reason))
+        lines.append("")
     lines.append("Notes")
     if seen_slip_score:
-        # D1: provisional label explained wherever Slip Score shows.
-        lines.append("- " + board_presentation
-                     .SLIP_SCORE_PROVISIONAL_LINE)
+        lines.append("- Slip Score is still being measured. Its "
+                     "ranking is not proven yet.")
+    if trial_names:
+        lines.append("- Trial slips still being measured, not "
+                     "approved permanent: %s."
+                     % ", ".join(trial_names))
     if lottery_names:
-        lines.append("- Lottery tickets (hit rate below 1%%): %s."
-                     % ", ".join(lottery_names))
+        lines.append("- High risk tickets, estimated chance below "
+                     "1%%: %s." % ", ".join(
+                         board_presentation.plain_slip_heading(name)
+                         for name in lottery_names))
     if not note:
         lines.append("- Fixtures that kicked off before 06:00 are not in "
                      "this board.")
-    lines.append("- SRL (simulated) fixtures are never analysed or booked.")
-    lines.append("- Full board with every fixture, market and rationale: "
+    lines.append("- Simulated fixtures are never analysed or booked.")
+    lines.append("- Full board with every fixture and reason: "
                  "attached report.")
     text = "\n".join(lines) + "\n"
     if utf16_len(text) > MAX_TEXT_UTF16:
@@ -708,11 +764,10 @@ def build(run_dir, date, old_code_specs=None, now=None):
         text = _re.sub(r"SportyBet code: ([A-Z0-9]+) — Load: ",
                        r"\1 ", text)
         text = text.replace(
-            "Slip codes — SportyBet (load link beside each code)",
-            "Slip codes (SportyBet load link beside each code)")
+            "Booked slips", "Booked slips", 1)
         keep = []
         for _line in text.splitlines():
-            if _line.startswith("- SRL (simulated)") or \
+            if _line.startswith("- Simulated fixtures") or \
                     _line.startswith("- Full board with every") or \
                     _line.startswith("- Fixtures that kicked off"):
                 continue

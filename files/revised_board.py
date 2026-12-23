@@ -82,31 +82,48 @@ def assert_disjoint(pairs, new_codes):
 
 
 def revised_note(date_label, pairs):
-    """The one note every channel carries, verbatim (prep §5)."""
+    """Compact revised note: instruction first, old codes grouped.
+
+    The cancelled codes stay named for safety, with no load link,
+    but they no longer form one dense paragraph before the summary.
+    """
     require_old_codes(pairs)
-    # Superseded codes are labelled SportyBet so the reader knows
-    # which bookmaker they were for, but they get NO load link:
-    # a clickable link invites placing a DO NOT PLACE code.
-    old = " · ".join(f"{name} SportyBet code {code}"
-                     for name, code in pairs)
+    grouped = []
+    for index in range(0, len(pairs), 2):
+        grouped.append("; ".join(
+            f"{name} SportyBet code {code}"
+            for name, code in pairs[index:index + 2]))
+    old_lines = "\n".join(grouped)
     return (
-        f"REVISED / FRESH BOARD — {date_label}, re-analysed and "
-        "re-booked after this morning's board. Use ONLY the codes "
-        "below. This morning's codes are superseded — DO NOT PLACE: "
-        f"{old}. Fixtures that kicked off before this revised "
-        "booking could not be re-booked; affected slips booked "
-        "short or backfilled — drops are named in the report.")
+        f"REVISED / FRESH BOARD - {date_label}\n"
+        "Use only the codes below. This morning's codes are "
+        "cancelled. Do not place them.\n"
+        f"Cancelled morning codes ({len(pairs)}), do not place:\n"
+        f"{old_lines}\n"
+        "Fixtures that had already kicked off could not be booked "
+        "again. Any affected slip is labelled short in the board.")
 
 
 def revised_banner_html(date_label, pairs):
-    """Report banner: same note, escaped, impossible to miss."""
-    note = html.escape(revised_note(date_label, pairs))
+    """Report banner: short warning first, old codes collapsed."""
+    require_old_codes(pairs)
+    items = "".join(
+        "<li>%s SportyBet code <b>%s</b></li>"
+        % (html.escape(name), html.escape(code))
+        for name, code in pairs)
     return (
         '<div class="revised-banner" role="alert" '
         'style="border:3px solid #b00020;background:#fff3f3;'
         'color:#7a0016;padding:12px 16px;margin:16px 0;'
         'font-weight:600">'
-        f"{note}</div>")
+        f"<p><b>REVISED / FRESH BOARD - {html.escape(date_label)}</b></p>"
+        "<p>Use only the codes below. This morning's codes are "
+        "cancelled. Do not place them.</p>"
+        f"<details><summary>Cancelled morning codes ({len(pairs)})"
+        "</summary><ul>" + items + "</ul></details>"
+        "<p>Fixtures that had already kicked off could not be "
+        "booked again. Any affected slip is labelled short in "
+        "the board.</p></div>")
 
 
 def feeling_lucky_label(date_label):

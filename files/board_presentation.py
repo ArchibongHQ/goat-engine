@@ -112,6 +112,159 @@ def slip_label_lines(category=None, name=None, existing=""):
         lines.append(TRIAL_SLIP_LINE)
     return [line for line in lines if line not in str(existing or "")]
 
+
+# Reader presentation order and plain words (23 Dec 2026). Report and
+# Telegram both sort and label slips through these helpers so the two
+# surfaces cannot drift back into scattered internal order or jargon.
+SLIP_PRESENTATION_ORDER = (
+    "three_odds", "three_odds_enhanced", "steady_2", "banker_treble",
+    "steady_5", "single_pick", "top_3_slip_score", "non_under_three",
+    "goal_rush", "value_picks", "clean_sheet", "corners_10",
+    "halves_10", "verified_three", "plus_line_away_five", "ev_plus_six",
+    "top_5_slip_score", "top_8_slip_score", "bold_10", "bold_20",
+    "long_50", "long_100", "singles_basket", "xg_10", "nonsenior",
+    "overnight", "lottery_ticket",
+)
+_SLIP_ORDER_INDEX = {name: i for i, name in enumerate(SLIP_PRESENTATION_ORDER)}
+
+PRESENTATION_BANNED_TERMS = (
+    "headline pool", "NOT_SUPPORTED", "prod(p_model)", "overlap cap",
+    "guardrails", "pool exhausted", "band ceiling", "cap-blocked",
+    "joint prod", "book test failed", "(conf ", "Conf.", "de-vigged",
+    "slip-eligible clean pool", "positive gate proof",
+)
+
+
+def presentation_violations(text):
+    """Internal terms that must not reach the main reading path."""
+    haystack = str(text or "")
+    return [term for term in PRESENTATION_BANNED_TERMS if term in haystack]
+
+
+def strongest_heading(count):
+    """Heading count always matches the picks actually listed."""
+    try:
+        n = int(count)
+    except (TypeError, ValueError):
+        n = 0
+    if n <= 0:
+        return "Strongest picks: none qualified"
+    return "Strongest %d" % n
+
+
+def slip_order_key(category=None, name=None, has_code=False, is_empty=False):
+    """Booked slips first in a logical ladder, then pending, then empty.
+
+    Lottery stays last among booked slips because it is the highest
+    risk ticket, not because the builder happened to emit it there.
+    """
+    cat = str(category or "").split("_part")[0]
+    group = 0 if has_code else (2 if is_empty else 1)
+    return (group, _SLIP_ORDER_INDEX.get(cat, 999), str(name or "").lower())
+
+
+def plain_slip_heading(heading, legs=None, odds=None):
+    """Name a short target slip as short before naming the target.
+
+    A one leg Long 50 ticket at 1.31 odds must never read as if the
+    fifty odds target was reached. The target stays visible for the
+    record, after the plain short label.
+    """
+    text = clean_dashes(str(heading or "").strip())
+    text = {"xG 10": "Expected Goals 10",
+            "NONSENIOR": "Lower Level Fixtures"}.get(text, text)
+    achieved = re.search(r"\s*\(achieved\s+([0-9]+(?:\.[0-9]+)?)\s+odds\)\s*$", text)
+    short = bool(achieved)
+    if achieved:
+        text = text[:achieved.start()].strip()
+        odds = float(achieved.group(1))
+    count_match = re.search(r"\s*\((\d+)\s+legs?\)\s*$", text)
+    if count_match and not text.lower().startswith("goal rush"):
+        # Verified Three (1 legs) and similar renamed slips are short.
+        short = True
+        text = text[:count_match.start()].strip()
+        if legs is None:
+            legs = int(count_match.group(1))
+    if not short:
+        target = re.search(r"\b(?:Long|Bold|Steady)\s+(\d+)\+?\b", text)
+        if target and isinstance(odds, (int, float)) and odds < float(target.group(1)) * 0.8:
+            short = True
+    if not short:
+        return text
+    details = []
+    if isinstance(legs, int) and not isinstance(legs, bool):
+        details.append("%d leg%s" % (legs, "" if legs == 1 else "s"))
+    if isinstance(odds, (int, float)) and not isinstance(odds, bool):
+        details.append("%.2f odds" % float(odds))
+    suffix = " (%s)" % ", ".join(details) if details else ""
+    return "Short today: %s target%s" % (text, suffix)
+
+
+def plain_empty_reason(reason, category=None, name=None):
+    """Translate builder empty reasons into one plain reader sentence."""
+    text = str(reason or "").strip()
+    low = text.lower()
+    cat = str(category or "").lower()
+    label = str(name or "").lower()
+    if "xg" in low or cat == "xg_10" or label.startswith("xg"):
+        return ("No code. Expected goals data was not publicly "
+                "available for enough fixtures.")
+    if "corners" in low or cat == "corners_10":
+        return ("No code. No corners pick passed the value and "
+                "quality checks.")
+    if "non-senior" in low or "nonsenior" in low or cat == "nonsenior":
+        return "No code. No lower level fixture passed the checks."
+    if "overnight" in low or "early fixture" in low or cat == "overnight":
+        return "No code. No early fixture qualified."
+    if "plus-line" in low or "plus line" in low or cat == "plus_line_away_five":
+        return "No code. No away plus line pick passed the checks."
+    if "overlap cap" in low or "cannot refill" in low or "already used" in low:
+        return ("No code. The same fixtures were already used in "
+                "stronger slips, and no clean replacement was left.")
+    if ("band unreachable" in low or "book test failed" in low
+            or "no clean" in low or "target odds" in low):
+        return ("No code. No clean set of legs reached the target "
+                "odds without padding.")
+    if "unbooked" in low:
+        return "No code. This slip was not booked."
+    if not text or "no eligible" in low or "no qualifying" in low:
+        return "No code. No pick passed the checks for this slip."
+    # Unknown recorded reasons still get scrubbed of known internal
+    # phrases rather than leaking builder language to the reader.
+    plain = clean_dashes(text)
+    replacements = (
+        ("overlap cap", "fixture reuse limit"),
+        ("guardrails", "checks"),
+        ("pool exhausted", "no clean legs were left"),
+        ("band ceiling", "target odds limit"),
+        ("cap-blocked", "skipped by the fixture reuse limit"),
+        ("joint prod(p_model)", "combined estimated chance"),
+        ("book test failed", "booking check failed"),
+        ("qualified leg(s)", "qualifying legs"),
+        ("eligible leg(s)", "eligible legs"),
+        ("shipped", "used"),
+    )
+    for old, new in replacements:
+        plain = re.sub(re.escape(old), new, plain, flags=re.IGNORECASE)
+    plain = re.sub(r"^\d+\s+qualifying legs but 0 used:\s*", "", plain)
+    plain = plain.strip(" -")
+    if not plain:
+        return "No code. No pick passed the checks for this slip."
+    if not plain.lower().startswith("no code"):
+        plain = "No code. " + plain[0].upper() + plain[1:]
+    if not plain.endswith("."):
+        plain += "."
+    return plain
+
+
+def plain_shortfall_line(shortfall):
+    """One plain line for a booked slip that missed its target."""
+    if not shortfall:
+        return ""
+    return ("Short of target. The clean legs available could not "
+            "reach the full target without padding.")
+
+
 _REASON_TEXT = {
     "kicked_off": "fixture kicked off or inside the 30 minute "
                   "booking buffer, so it is not bookable",
@@ -500,7 +653,7 @@ def watchlist_reason(v, booking_time=None):
         v.get("one_engine"), dict) else {}
     if v.get("slip_eligible") is False \
             or nested.get("slip_eligible") is False:
-        parts.append("marked slip-ineligible by the gate")
+        parts.append("marked as not allowed in slips by the checks")
     if not arbiter_final(v) and (v.get("thin_data")
                                  or v.get("verdict_thin_data")
                                  or v.get("story_thin_data")):
@@ -509,11 +662,9 @@ def watchlist_reason(v, booking_time=None):
         parts.append("Under or GG-No direction never slips")
     label = (_audit_label(v) or "").upper()
     if label == "NOT_SUPPORTED":
-        parts.append("evidence audit NOT_SUPPORTED; hard block: "
-                     "no slip, Lottery included")
+        parts.append("the evidence check did not support it, so it cannot enter any slip")
     elif label == "UNVERIFIABLE":
-        parts.append("evidence audit UNVERIFIABLE; watchlist "
-                     "only: no slip")
+        parts.append("the evidence check could not verify it, so it is analysis only")
     if audit_stale(v):
         state = audit_state(v)
         key = _audit_key(state["audit"] or {}) or {}
@@ -542,20 +693,19 @@ def watchlist_reason(v, booking_time=None):
                      "watchlist only")
     reasons, shippable = _clean_pool_probe(v)
     named = {"negative_lb_ev":
-             "lower-bound EV below the clean floor of -21.8 percent",
+             "cautious value is below the clean slip limit",
              "coherence_quarantine":
-             "confidence and implied probability differ by more "
-             "than 25 points, or implied probability is missing",
+             "estimated chance and fair chance from the price differ by more than 25 points, or fair chance is missing",
              "thin_data": "thin data",
              "clean_pool_unavailable":
-             "clean-pool admission could not be proven"}
+             "clean slip admission could not be proven"}
     for reason in reasons:
         text = named.get(reason)
         if text and text not in parts:
             parts.append(text)
     if not shippable and "probability proof is missing" not in parts:
         parts.append("probability proof is missing")
-    return "; ".join(parts) or "did not pass the clean-pool gates"
+    return "; ".join(parts) or "did not pass the clean slip checks"
 
 
 def headline_pass(v, booking_time=None):
@@ -695,9 +845,9 @@ def raw_edge_diagnostic(v):
     raw = _num((v or {}).get("raw_edge"))
     if raw is None:
         return ""
-    return ("Diagnostics: raw edge %+.1f pts (raw probability minus "
-            "de-vigged fair implied probability, before the interim "
-            "confidence discount; it is not the headline EV)." % raw)
+    return ("Diagnostics: raw price margin %+.1f points before "
+            "the estimated chance discount. It is not the value "
+            "margin." % raw)
 
 
 def _age_minutes(v, now):
@@ -758,13 +908,15 @@ def odds_age_header(verdicts, now):
     """Q5 truthful header: median, p90, max, share over 4h."""
     s = odds_age_stats(verdicts, now)
     if not s["n"]:
-        return ("Odds age: retrieval time not recorded for this "
-                "board, so no age is claimed. Booking re-reads "
-                "live odds.")
-    return ("Odds age at build: median %s, p90 %s, max %s; %.1f%% "
-            "of priced fixtures over 4h (%d priced, %d without a "
-            "retrieval stamp). Legs over 4h need a live reprice "
-            "before slip use; booking re-reads live odds."
+        return ("Price age: the time prices were collected was not "
+                "recorded for this board, so no age is claimed. "
+                "Booking checks live odds again.")
+    return ("Price age when the board was built: half were %s old "
+            "or less, most were %s old or less, and the oldest was "
+            "%s. %.1f%% of priced fixtures were over 4 hours old "
+            "(%d priced, %d with no collection time recorded). "
+            "Prices over 4 hours old need a live check before slip "
+            "use. Booking checks live odds again."
             % (_fmt_minutes(s["median_minutes"]),
                _fmt_minutes(s["p90_minutes"]),
                _fmt_minutes(s["max_minutes"]),
@@ -1372,9 +1524,13 @@ def coverage_vector(v, now=None, enrich=None, event=None):
         65.0 if len(core_missing) == 1 or tier == "partial"
         else THIN_QUALITY_CAP)
     capped = min(score, cap) if score is not None else None
-    text = ("Coverage tier: %s (%s). Quality %s%s."
+    labels = {"xG": "expected goals data", "Elo": "team strength ratings",
+              "availability": "availability", "weather": "weather",
+              "news": "news", "odds age": "price age"}
+    text = ("Data coverage: %s (%s). Quality %s%s."
             % (tier,
-               ", ".join("%s %s" % kv for kv in vector.items()),
+               ", ".join("%s %s" % (labels.get(k, k), v)
+                         for k, v in vector.items()),
                ("%.0f" % capped) if capped is not None else "not recorded",
                " (capped: core input missing)" if capped is not None
                and score is not None and capped < score else ""))
@@ -1456,7 +1612,15 @@ def scrub_rationale(text):
                 or "every fixture" in low and "doctrine" in low:
             continue
         keep.append(sentence)
-    return ". ".join(keep).strip()
+    text = ". ".join(keep).strip()
+    for old, new in (
+            ("Bookie Nigeria", "the bookmaker"),
+            ("de-vigged", "fair price"),
+            ("gismo season data", "season data"),
+            ("sportradar gismo", "season data source"),
+            ("xG", "expected goals data")):
+        text = text.replace(old, new)
+    return text
 
 
 def _fmt_signed(value):
@@ -1494,26 +1658,44 @@ def card_text(v, booking_time=None):
                       "until a fresh exact audit passes.")
     elif accepted_audit_label(v) in (
             "NOT_SUPPORTED", "UNVERIFIABLE"):
-        audit_note = (" Evidence audit is %s, so this pick is "
-                      "watchlist and not in slips."
-                      % accepted_audit_label(v))
-    return ("%s: %s%s: %s @ %s \u00b7 Confidence %s%%%s \u00b7 "
-            "Implied (de-vigged fair) %s \u00b7 Value edge %s \u00b7 "
-            "Headline EV %s points per 100 staked (%s) \u00b7 "
-            "lower-bound EV %s (pessimistic chance; see Notes)"
+        audit_note = (" The evidence check did not support this "
+                      "pick, so it is analysis only and not in slips.")
+    return ("%s: %s%s: %s at %s odds. Estimated chance %s%%%s. "
+            "Fair chance from the price %s. Price margin %s. "
+            "Value margin %s points per 100 staked (%s). "
+            "Cautious value margin %s."
             % (label, v.get("market"),
                " (%s)" % v["specifier"] if v.get("specifier") else "",
                v.get("outcome") or "",
-               ("%.2f" % v["odds"]) if _num(v.get("odds")) else "n/a",
+               ("%.2f" % v["odds"]) if _num(v.get("odds"))
+               else "Not publicly available",
                v.get("confidence"), split,
-               ("%.1f%%" % implied) if implied is not None else "n/a",
+               ("%.1f%%" % implied) if implied is not None
+               else "Not publicly available",
                _fmt_signed(v.get("value_edge")), _fmt_signed(ev),
                value_wording(ev),
                _fmt_signed(lb * 100.0 if lb is not None else None))
             + audit_note
-            + (". Watchlist reason: %s."
+            + (" Why it is analysis only: %s."
                % watchlist_reason(v, booking_time)
                if label == "Analysis pick (watchlist)" else ""))
+
+
+def card_headline(v, booking_time=None):
+    """Short first-view pick line. Full numbers stay in card_text
+    for structured data and audit detail, not repeated in bold."""
+    v = v or {}
+    if v.get("verdict") != "SELECTION":
+        return card_text(v, booking_time)
+    odds = _num(v.get("odds"))
+    chance = _num(v.get("confidence"))
+    return ("%s%s: %s at %s odds. Estimated chance %s."
+            % (v.get("market") or "Pick",
+               " (%s)" % v["specifier"] if v.get("specifier") else "",
+               v.get("outcome") or "",
+               ("%.2f" % odds) if odds else "Not publicly available",
+               ("%.1f%%" % chance) if chance is not None
+               else "Not publicly available"))
 
 
 def board_data(verdicts, build_time, delivery_time=None,

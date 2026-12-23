@@ -122,12 +122,15 @@ def test_build_uses_build_time_for_started_and_stale(tmp_path):
                                                for v in rows]})):
         (tmp_path / name).write_text(json.dumps(data))
     text = bcm.build(str(tmp_path), "2026-12-19", now=NOW)
-    strongest = text.split("Strongest 5")[1].split("Slip codes")[0]
+    # Test-change-reason: Telegram heading count matches listed
+    # picks and the internal pool line no longer reaches readers.
+    strongest = text.split("Strongest 3")[1].split("Booked slips")[0]
     assert "Good v Away" in strongest
     assert "WatchNeg" not in strongest
     assert "Started" not in strongest
     assert "Stale" not in strongest
-    assert "headline pool: 3 of 8 selections" in strongest
+    assert "Only 3 of 8 selections passed every headline check." in strongest
+    assert "headline pool" not in text
 
 
 def test_board_presentation_syncs_with_gate_set():
