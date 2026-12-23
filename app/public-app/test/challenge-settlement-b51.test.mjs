@@ -55,6 +55,15 @@ test('leaderboard scores exact records and keeps the rest pending', async () => 
       ageDeclared18: true, legalVersion: '2026-12-draft' } });
   assert.equal(reg.status, 201, JSON.stringify(reg.body));
   token = reg.body.token;
+  // Test-change-reason: SEC-013 derives Challenge tier from server
+  // entitlement, so this entrant buys JJC for real instead of
+  // claiming it in the body.
+  const co = await call(pubBase, '/api/payments/checkout', { method: 'POST',
+    auth: token, body: { tier: 'jjc', days: 1, provider: 'paystack' } });
+  assert.equal(co.status, 201, JSON.stringify(co.body));
+  const sim = await call(pubBase, '/api/payments/simulate-success',
+    { method: 'POST', body: { reference: co.body.checkout.reference } });
+  assert.equal(sim.body.entitlementGranted, true, JSON.stringify(sim.body));
   const kickoffAt = new Date(Date.now() + 3 * 3600e3).toISOString();
   const leg = (eventId, odds) => ({ eventId,
     selection: 'Goals Over 1.5 Yes', market: 'Goals Over 1.5',
