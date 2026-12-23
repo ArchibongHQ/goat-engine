@@ -818,9 +818,23 @@ def release_gate(board, cfg=None):
     # ship short and are never padded; this gate only refuses to
     # call a collapsed board complete. A small board is not
     # judged, because a quiet day can honestly carry few picks.
+    def _bookable_at_booking(card):
+        # Kicked off and inside-buffer selections cannot reach a
+        # slip at rebuild time, so they must not raise the floor.
+        # An unparseable kickoff stays counted: fail closed.
+        if booking is None:
+            return True
+        kickoff = _parse_time(card.get("kickoff_wat")
+                              or card.get("kickoff_utc"))
+        if kickoff is None:
+            return True
+        return kickoff > booking + timedelta(
+            minutes=t["bookable_buffer_minutes"])
+
     eligible_cards = [
         c for c in cards if _is_selection_card(c)
-        and c.get("slip_eligible") is True]
+        and c.get("slip_eligible") is True
+        and _bookable_at_booking(c)]
     slip_fixture_ids = {
         str(leg.get("eventId") or leg.get("event_id"))
         for _name, legs in _slips(board) for leg in legs
