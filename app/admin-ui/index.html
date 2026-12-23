@@ -29,7 +29,7 @@
   .sub { color:var(--muted); margin:0 0 18px; }
   .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; margin-bottom:18px; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
-  .card b { font-size:26px; display:block; }
+  .card b { font-size:clamp(18px,4vw,26px); display:block; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
   .card span { color:var(--muted); font-size:13px; }
   table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:18px; }
   th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
@@ -69,7 +69,20 @@
   .allowance-fill { height:100%; background:var(--accent); border-radius:999px; transition:width .8s ease; }
   .allowance-fill.tight { background:var(--warn); } .allowance-fill.exhausted { background:var(--bad); }
   body.motion-paused .ops-tile, body.motion-paused .ops-pulse, body.motion-paused .agent-row, body.motion-paused .card { animation:none !important; transition:none !important; }
-  @media (prefers-reduced-motion: reduce) { .ops-tile,.ops-pulse { animation:none !important; transition:none !important; } }
+  .table-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 10px; }
+  .table-tools label { color:var(--muted); font-size:13px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; flex:1 1 140px; min-width:0; }
+  .table-tools select, .table-tools input { max-width:100%; min-width:0; }
+  .table-tools label select, .table-tools label input { flex:1 1 90px; width:100%; }
+  .table-tools input[type="search"] { flex:1 1 180px; }
+  .ops-wall > label { min-width:0; }
+  .ops-wall > label select, .ops-wall > label input { max-width:100%; min-width:0; }
+  .table-tools .page-state { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+  th button.sort-btn { background:none; border:0; color:inherit; font:inherit; cursor:pointer; padding:4px 2px; min-height:32px; text-transform:inherit; letter-spacing:inherit; }
+  tr.row-hidden { display:none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+  }
+  body.motion-paused *, body.motion-paused *::before, body.motion-paused *::after { animation:none !important; transition:none !important; }
   .subtabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
   .subtabs button { min-height:44px; }
   .analytics-panel { max-width:100%; overflow-wrap:anywhere; }
@@ -198,7 +211,7 @@ function msg(text) { $('#msg').textContent = text; }
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error + (body.hint ? ': ' + body.hint : '') + (body.need ? ' (needs ' + body.need + ', you are ' + body.have + ')' : ''));
+  if (!res.ok) throw new Error((body.error || (body.result ? 'Gate verdict: ' + body.result.verdict + '. ' + (body.result.note || '') : 'request failed')) + (body.hint ? ': ' + body.hint : '') + (body.need ? ' (needs ' + body.need + ', you are ' + body.have + ')' : ''));
   return body;
 }
 const post = (path, data) => api(path, { method: 'POST', body: JSON.stringify({ ...data, reason: reason() }) });
@@ -208,6 +221,133 @@ function table(headers, rows) {
   if (!rows.length) return '<div class="empty">No records. Local placeholder state is empty until real records exist.</div>';
   return '<div class="tablewrap"><table><thead><tr>' + headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
     rows.map((r) => '<tr>' + r.map((c, i) => '<td data-label="' + esc(headers[i] || '') + '">' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+}
+
+const fmtVal = (v) => v === null || v === undefined || v === '' ? 'unknown'
+  : typeof v === 'object' ? Object.entries(v).map(([k, x]) => k + ': ' + fmtVal(x)).join('; ') || 'unknown'
+  : String(v);
+const moneyMap = (map) => !map || !Object.keys(map).length ? 'unknown'
+  : Object.entries(map).map(([cur, amt]) => cur + ' ' + Number(amt).toLocaleString('en-NG')).join('; ');
+const pct = (v) => v === null || v === undefined ? 'unknown'
+  : (Math.abs(v) <= 1 ? (v * 100).toFixed(1) : Number(v).toFixed(1)) + '%';
+const staleNote = (st) => st.state === 'stale'
+  ? '<p class="sub">Stale evidence. Last success ' + esc(st.lastSuccessAtWAT || 'unknown')
+    + '. The evidence is older than the freshness window, so this stage does not read passed. '
+    + esc(st.nextAction || '') + '</p>'
+  : st.state === 'unknown'
+  ? '<p class="sub">Unknown. No fresh evidence is joined for this stage, so it does not read passed. '
+    + esc(st.nextAction || '') + '</p>' : '';
+
+// Every rendered table gets search, a value filter, date range,
+// column sort and pagination. Rows stay in the page, so phone card
+// layout and screen readers keep the same records.
+function enhanceTables(root) {
+  (root || document).querySelectorAll('.tablewrap:not([data-enhanced])').forEach((wrap) => {
+    const tbl = wrap.querySelector('table');
+    const tbody = tbl && tbl.querySelector('tbody');
+    if (!tbody || !tbody.rows.length) return;
+    wrap.dataset.enhanced = '1';
+    const rows = [...tbody.rows];
+    const headers = [...tbl.querySelectorAll('thead th')];
+    const state = { query: '', filter: '', from: '', to: '', page: 1,
+      size: 10, sortIndex: -1, sortDir: 1 };
+    const filterIndex = Math.max(0, headers.findIndex((h) =>
+      /state|status/i.test(h.textContent)));
+    const values = [...new Set(rows.map((r) =>
+      (r.cells[filterIndex]?.textContent || '').trim()).filter((v) => v && v.length <= 40))].slice(0, 24);
+    const tools = document.createElement('div');
+    tools.className = 'table-tools';
+    tools.innerHTML = '<input type="search" data-table-search placeholder="Search this table" aria-label="Search this table">'
+      + '<label>Filter <select data-table-filter aria-label="Filter by ' + esc(headers[filterIndex]?.textContent || 'value') + '"><option value="">All</option>'
+      + values.map((v) => '<option>' + esc(v) + '</option>').join('') + '</select></label>'
+      + '<label>From <input type="date" data-table-date-from aria-label="From date"></label>'
+      + '<label>To <input type="date" data-table-date-to aria-label="To date"></label>'
+      + '<label>Rows <select data-table-size aria-label="Rows per page"><option>10</option><option>25</option><option>50</option><option value="0">All</option></select></label>'
+      + '<button type="button" class="act ghost" data-table-page="prev">Previous</button>'
+      + '<span class="page-state" data-table-page-state role="status"></span>'
+      + '<button type="button" class="act ghost" data-table-page="next">Next</button>';
+    wrap.parentNode.insertBefore(tools, wrap);
+    headers.forEach((th, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'sort-btn';
+      btn.setAttribute('data-table-sort', String(index));
+      btn.textContent = th.textContent + ' \u2195';
+      btn.setAttribute('aria-label', 'Sort by ' + th.textContent);
+      th.textContent = ''; th.appendChild(btn);
+      btn.addEventListener('click', () => {
+        if (state.sortIndex === index) state.sortDir *= -1;
+        else { state.sortIndex = index; state.sortDir = 1; }
+        headers.forEach((h) => h.removeAttribute('aria-sort'));
+        th.setAttribute('aria-sort', state.sortDir > 0 ? 'ascending' : 'descending');
+        apply();
+      });
+    });
+    const cellDate = (row) => {
+      const match = row.textContent.match(/\d{4}-\d{2}-\d{2}/);
+      return match ? match[0] : null;
+    };
+    function apply() {
+      let visible = rows.filter((row) => {
+        const text = row.textContent.toLowerCase();
+        if (state.query && !text.includes(state.query)) return false;
+        if (state.filter
+          && (row.cells[filterIndex]?.textContent || '').trim() !== state.filter) return false;
+        if (state.from || state.to) {
+          const date = cellDate(row);
+          if (!date) return false;
+          if (state.from && date < state.from) return false;
+          if (state.to && date > state.to) return false;
+        }
+        return true;
+      });
+      if (state.sortIndex >= 0) {
+        const value = (row) => (row.cells[state.sortIndex]?.textContent || '').trim();
+        visible = [...visible].sort((a, b) => {
+          const av = value(a); const bv = value(b);
+          const an = Number(av.replace(/[^0-9.\-]/g, ''));
+          const bn = Number(bv.replace(/[^0-9.\-]/g, ''));
+          const cmp = av !== '' && bv !== '' && Number.isFinite(an) && Number.isFinite(bn)
+            && /[0-9]/.test(av) && /[0-9]/.test(bv)
+            ? an - bn : av.localeCompare(bv);
+          return cmp * state.sortDir;
+        });
+      }
+      const size = state.size || visible.length || 1;
+      const pages = Math.max(1, Math.ceil(visible.length / size));
+      state.page = Math.min(Math.max(1, state.page), pages);
+      const pageRows = new Set(visible.slice((state.page - 1) * size,
+        state.page * size));
+      rows.forEach((row) => row.classList.toggle('row-hidden', !pageRows.has(row)));
+      visible.forEach((row) => tbody.appendChild(row));
+      tools.querySelector('[data-table-page-state]').textContent =
+        'Page ' + state.page + ' of ' + pages + ', showing '
+        + (visible.length ? (state.page - 1) * size + 1 : 0) + '-'
+        + Math.min(state.page * size, visible.length) + ' of '
+        + visible.length + ' filtered, ' + rows.length + ' total';
+      tools.querySelector('[data-table-page="prev"]').disabled = state.page <= 1;
+      tools.querySelector('[data-table-page="next"]').disabled = state.page >= pages;
+    }
+    tools.querySelector('[data-table-search]').addEventListener('input', (e) => {
+      state.query = e.target.value.trim().toLowerCase(); state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-filter]').addEventListener('change', (e) => {
+      state.filter = e.target.value; state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-date-from]').addEventListener('change', (e) => {
+      state.from = e.target.value; state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-date-to]').addEventListener('change', (e) => {
+      state.to = e.target.value; state.page = 1; apply();
+    });
+    tools.querySelector('[data-table-size]').addEventListener('change', (e) => {
+      state.size = Number(e.target.value); state.page = 1; apply();
+    });
+    tools.querySelectorAll('[data-table-page]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        state.page += btn.dataset.tablePage === 'next' ? 1 : -1; apply();
+      }));
+    apply();
+  });
 }
 const badge = (t, cls) => '<span class="badge ' + (cls || '') + '">' + esc(t) + '</span>';
 const ph = (item) => item.placeholder ? ' ' + badge('local placeholder') : '';
@@ -234,7 +374,7 @@ const RENDER = {
   operations(d) {
     const run = (d.runs || [])[0] || { stages: [] };
     const demo = d.demonstration ? ' <span class="demo-mark">demonstration data</span>' : '';
-    const tiles = run.stages.map((st, i) => '<article class="ops-tile' + (st.state === 'failed' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 60) + 'ms" tabindex="0"><span>' + esc(st.name.replaceAll('_', ' ')) + demo + '</span><b class="state-' + esc(st.state) + '">' + esc(st.state) + '</b><span>Source ' + esc(st.source) + '. Freshness ' + esc(st.freshness?.state || 'unknown') + '. Last success ' + esc(st.lastSuccessAtWAT || 'unknown') + '. Errors ' + esc(st.errorCount ?? 'unknown') + '.</span><details><summary>Drill down</summary><p>' + esc(st.nextAction || '') + '</p><pre>' + esc(JSON.stringify(st.detail || {}, null, 2)) + '</pre></details></article>').join('');
+    const tiles = run.stages.map((st, i) => '<article class="ops-tile' + (st.state === 'failed' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 60) + 'ms" tabindex="0"><span>' + esc(st.name.replaceAll('_', ' ')) + demo + '</span><b class="state-' + esc(st.state) + '">' + esc(st.state) + '</b><span>Source ' + esc(st.source) + '. Freshness ' + esc(st.freshness?.state || 'unknown') + '. Last success ' + esc(st.lastSuccessAtWAT || 'unknown') + '. Errors ' + esc(st.errorCount ?? 'unknown') + '.</span>' + staleNote(st) + '<details><summary>Drill down</summary><p>' + esc(st.nextAction || '') + '</p><pre>' + esc(JSON.stringify(st.detail || {}, null, 2)) + '</pre></details></article>').join('');
     const restrictions = Object.values(d.restrictions || {}).map((r) => '<div class="ops-tile"><span>' + esc(r.name.replaceAll('_', ' ')) + demo + '</span><b>' + (r.enabled ? 'enabled' : 'restricted') + '</b><span>Changed by ' + esc(r.changedBy) + ', expires ' + esc(r.expiresAt || 'safe default') + '. Roles ' + esc((r.roles || []).join(', ')) + '.</span><button class="act ghost" data-restriction="' + esc(r.name) + '" data-enabled="' + String(!r.enabled) + '">' + (r.enabled ? 'Restrict' : 'Enable') + '</button></div>').join('');
     const counters = [
       ['Open incidents', d.wall?.openIncidents ?? 'unknown'],
@@ -244,7 +384,7 @@ const RENDER = {
       ['Token Pass', d.internal?.tokenPass?.state || 'unknown'],
       ['Token remaining', d.internal?.tokenPass?.remaining ?? 'unknown'],
     ].map(([label, value]) => '<div class="card"><b>' + esc(value) + '</b><span>' + esc(label) + demo + '</span></div>').join('');
-    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
       + '<button class="act ghost" data-ops-demo="1">Demonstration data</button> '
       + badge(d.demonstration ? 'demonstration data' : 'live records', d.demonstration ? '' : 'ok')
       + ' Subscriber identity is absent from this wall. Missing or stale evidence never reads passed.</p>'
@@ -262,6 +402,61 @@ const RENDER = {
       + '<label>Export expiry <input id="opsExpiry" type="datetime-local"></label>'
       + '<label>Retention or deletion <input id="opsRetention" autocomplete="off"></label></div>'
       + '<p><button class="act ghost" data-ops-personal="1">Open masked record</button> <button class="act ghost" data-ops-export="1">Request export</button></p>'
+      + '<h3>Accuracy trend</h3><p class="sub">Hit rate beside claimed confidence, with decided legs, separate boards and coverage. A narrow sample cannot read as proof.</p>'
+      + table(['Date', 'Hit rate', 'Claimed confidence', 'Closing line value', 'Flat return', 'Brier', 'Log loss', 'Decided legs', 'Boards', 'Coverage'],
+        (d.internal?.accuracyTrend || []).map((row) => [esc(row.date), esc(pct(row.hitRate)),
+          esc(pct(row.claimedConfidence)), esc(fmtVal(row.closingLineValue)),
+          esc(fmtVal(row.flatReturn)), esc(fmtVal(row.brier)), esc(fmtVal(row.logLoss)),
+          esc(fmtVal(row.decidedLegs)), esc(fmtVal(row.separateBoards)), esc(fmtVal(row.coverage))]))
+      + '<h3>Calibration splits</h3>'
+      + table(['Split', 'Detail'], [
+          ['Calibration', esc(fmtVal(d.internal?.calibrationSplits?.calibration))],
+          ['By market family', esc(fmtVal(d.internal?.calibrationSplits?.byMarketFamily))],
+          ['By odds band', esc(fmtVal(d.internal?.calibrationSplits?.byOddsBand))],
+          ['Uncertainty', esc(fmtVal(d.internal?.calibrationSplits?.uncertainty))],
+          ['Decided legs', esc(fmtVal(d.internal?.calibrationSplits?.decidedLegs))],
+          ['Separate boards', esc(fmtVal(d.internal?.calibrationSplits?.separateBoards))],
+        ])
+      + '<p class="sub">' + esc(d.internal?.calibrationSplits?.note || '') + '</p>'
+      + '<h3>Engine comparison</h3><p class="sub">' + esc(d.internal?.engineComparison?.note || 'Per-engine settled split joined.') + '</p>'
+      + table(['Engine', 'Settled detail'],
+        Object.entries(d.internal?.engineComparison?.byEngine || {})
+          .map(([engine, detail]) => [esc(engine), esc(fmtVal(detail))]))
+      + '<h3>Business</h3><p class="sub">' + esc(d.internal?.businessMetrics?.note || '') + '</p>'
+      + table(['Measure', 'Value'], [
+          ['State', esc(d.internal?.businessMetrics?.state || 'unknown')],
+          ['Revenue', esc(moneyMap(d.internal?.businessMetrics?.revenueByCurrency))],
+          ['Conversion', esc(d.internal?.businessMetrics?.conversionPercent === null || d.internal?.businessMetrics?.conversionPercent === undefined ? 'unknown' : d.internal.businessMetrics.conversionPercent + '% of ' + fmtVal(d.internal.businessMetrics.totalUsers) + ' users')],
+          ['Paid users', esc(fmtVal(d.internal?.businessMetrics?.paidUsers))],
+          ['Churn', esc(d.internal?.businessMetrics?.churnPercent === null || d.internal?.businessMetrics?.churnPercent === undefined ? 'unknown' : d.internal.businessMetrics.churnPercent + '% (' + fmtVal(d.internal.businessMetrics.churnedUsers) + ' churned)')],
+          ['Credits', esc(moneyMap(d.internal?.businessMetrics?.creditsByCurrency))],
+          ['Refunds', esc(moneyMap(d.internal?.businessMetrics?.refundsByCurrency))],
+          ['Cost per paid user', esc(moneyMap(d.internal?.businessMetrics?.costPerPaidUser))],
+        ])
+      + '<h3>Analytics joining</h3><p class="sub">' + esc(d.external?.analytics?.note || 'Umami and Clarity read unknown unless joined.') + '</p>'
+      + table(['Source', 'State'], [
+          ['Umami counting', esc(d.external?.analytics?.umami?.state || 'unknown')],
+          ['Clarity behaviour', esc(d.external?.analytics?.clarity?.state || 'unknown')],
+        ])
+      + '<h3>Model receipts</h3><p class="sub">Pin usage: '
+      + esc(d.internal?.modelRouting?.pinUsage
+          ? d.internal.modelRouting.pinUsage.pinnedCalls + ' pinned of '
+            + d.internal.modelRouting.pinUsage.totalCalls + ' calls. '
+            + d.internal.modelRouting.pinUsage.note
+          : 'unknown. No model receipts joined yet.') + '</p>'
+      + table(['At', 'Model', 'Feature', 'Tokens', 'Latency ms', 'Fallback', 'Pinned', 'Error'],
+        (d.internal?.modelRouting?.receiptRows || []).map((row) => [
+          esc(row.at || 'unknown'), esc(row.model), esc(row.feature),
+          esc(fmtVal(row.tokens)), esc(fmtVal(row.latencyMs)),
+          esc(row.fallback ? 'yes, ' + (row.fallbackReason || 'reason not recorded') : 'no'),
+          esc(row.pinned ? 'yes' + (row.pinModel ? ', ' + row.pinModel : '') : 'no'),
+          esc(row.error || 'none')]))
+      + '<h3>Auto-repair control</h3><p class="sub">Assign a repair inside the approved safe boundaries. Repairs touching rules, money, credentials, Oracle or Arbiter refuse and wait for Peter. Needs a reason and step-up.</p>'
+      + '<div class="ops-wall"><label>Trigger <select id="repairTrigger">'
+      + ['withheld_board', 'preflight_failure', 'health_port_failure', 'sequencer_death', 'gate_failure', 'booking_journal_mismatch', 'delivery_receipt_missing', 'acquisition_coverage_collapse', 'vendor_error_spike', 'model_cap_or_timeout', 'dashboard_injected_failure', 'scoring_anomaly']
+          .map((x) => '<option>' + x + '</option>').join('')
+      + '</select></label><label>Target <input id="repairTarget" autocomplete="off" placeholder="Example: delivery ledger join"></label></div>'
+      + '<p><button class="act ghost" data-auto-repair="1">Assign auto-repair</button></p>'
       + '<h3>Internal monitoring</h3>' + table(['Area', 'State and detail'], [
         ['Failure loop', esc(JSON.stringify(d.internal?.failureLoop || {}))],
         ['Model routing', esc(JSON.stringify(d.internal?.modelRouting || {}))],
@@ -300,7 +495,7 @@ const RENDER = {
     const routes = Object.entries(d.modelRoutes || {}).map(([job, route]) => [
       esc(job), esc(route.model), esc(route.checker || 'none'),
       esc((route.fallback || []).join(', '))]);
-    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
       + badge('Herdr ' + (d.herdr?.state || 'unknown'), d.herdr?.state === 'running' ? 'ok' : '')
       + ' ' + esc(d.herdr?.note || '') + '</p>'
       + '<div class="cards"><div class="card"><b>' + esc(d.tokensToday ?? 'unknown')
@@ -323,16 +518,83 @@ const RENDER = {
         .map(([name, text]) => [esc(name), esc(text)]));
   },
   evaluations(d) {
-    const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + (t.recordedEvidence ? ', recorded evidence ' + esc(t.recordedEvidence.source) : '') + '</span></div>').join('');
-    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
-      + badge('margins awaiting approval', '') + ' ' + esc(d.note || '') + '</p>'
+    const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + (t.recordedEvidence ? ', recorded evidence ' + esc(t.recordedEvidence.source) : '') + '</span>'
+      + (t.freshness === 'stale' ? '<p class="sub">Stale evidence. Last run ' + esc(t.lastRunAt || 'unknown') + '. This workflow does not read passed until a fresh run joins.</p>'
+        : t.freshness === 'missing' ? '<p class="sub">Unknown. No evaluation run is joined for this workflow yet.</p>' : '')
+      + '</div>').join('');
+    const margin = d.marginApproval || {};
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
+      + badge(margin.approved ? 'margins approved' : 'margins awaiting approval', margin.approved ? 'ok' : '') + ' ' + esc(d.note || '') + '</p>'
       + '<h3>Workflow evaluation tiles</h3><div class="ops-wall">' + tiles + '</div>'
-      + '<h3>Hill climbing governance</h3>' + table(['State', 'Candidates', 'Rejected', 'Comparisons', 'Note'], [[esc(d.hillClimbing?.state || 'missing'), esc(d.hillClimbing?.candidateCount ?? 'unknown'), esc(d.hillClimbing?.rejectedCount ?? 'unknown'), esc(d.hillClimbing?.totalComparisons ?? 'unknown'), esc(d.hillClimbing?.note || '')]])
-      + '<h3>Model task, safety, cost, and latency</h3>' + table(['Task', 'State', 'Calls', 'Quality', 'Harmful compliance', 'False refusal', 'Cost', 'Median latency'], (d.modelTasks || []).map((t) => [esc(t.task), esc(t.state), esc(t.calls), esc(t.quality ?? 'unknown'), esc(t.harmfulCompliance ?? 'unknown'), esc(t.falseRefusal ?? 'unknown'), esc(t.cost), esc(t.latencyMedianMs ?? 'unknown')]));
+      + '<h3>Margin record</h3><p class="sub">' + esc(margin.note || '') + '</p>'
+      + table(['Workflow', 'Approved margin', 'Gate mode'],
+        Object.entries(margin.margins || {}).map(([workflow, value]) => [
+          esc(workflow), esc(value === null ? 'not approved' : value),
+          esc(margin.approved && value !== null ? 'binding' : 'non-binding recording')]))
+      + '<p class="sub">Approved: ' + esc(margin.approved ? 'yes' : 'no')
+      + '. Approved by: ' + esc(margin.approvedBy || 'unknown')
+      + '. Approved at: ' + esc(margin.approvedAt || 'unknown')
+      + '. Hard invariants block now even while numeric margins record only.</p>'
+      + '<h3>Case collections</h3><p class="sub">Golden, failure, capability and held out confirmation cases stay apart, so one average cannot hide a changed failure.</p>'
+      + table(['Workflow', 'Suite version', 'State', 'Golden', 'Failure', 'Capability', 'Held out confirmation', 'Cases', 'Trials', 'Clusters', 'Last run'],
+        (d.suites || []).map((suite) => [esc(suite.workflow),
+          esc(suite.suiteVersion || 'unknown'), esc(suite.state),
+          esc((suite.collections?.golden || []).length),
+          esc((suite.collections?.failure || []).length),
+          esc((suite.collections?.capability || []).length),
+          esc((suite.collections?.held_out_confirmation || []).length),
+          esc(suite.caseCount), esc(fmtVal(suite.trialCount)),
+          esc(suite.clusterCount), esc(suite.lastRunAt || 'unknown')]))
+      + '<h3>Paired difference and uncertainty</h3><p class="sub">The same cases run on baseline and candidate. Uncertainty widens when cases cluster together.</p>'
+      + table(['Workflow', 'Cases', 'Mean difference', 'Standard error', 'Clusters', 'Improved', 'Worsened', 'Changed failures first', 'Baseline', 'Candidate'],
+        (d.tiles || []).map((t) => [esc(t.workflow), esc(t.paired?.cases ?? 0),
+          esc(fmtVal(t.paired?.meanDifference)), esc(fmtVal(t.paired?.standardError)),
+          esc(t.paired?.clusters ?? 0), esc(t.paired?.improved ?? 0),
+          esc(t.paired?.worsened ?? 0),
+          esc((t.paired?.changedFailures || []).join(', ') || 'none'),
+          esc(fmtVal(t.baseline)), esc(fmtVal(t.candidate))]))
+      + '<h3>Hard invariants</h3><p class="sub">Zero failures allowed. One hard invariant failure blocks promotion at once.</p>'
+      + table(['Invariant', 'Rule'], (d.hardInvariants || []).map((name) => [
+          esc(name), 'Zero failures. Any case breaking this blocks.']))
+      + table(['Workflow', 'Hard invariant result', 'Gate verdict'],
+        (d.tiles || []).map((t) => [esc(t.workflow),
+          esc(t.hardInvariantResult), esc(t.gateVerdict)]))
+      + '<h3>Cost, latency and safety by workflow</h3>'
+      + table(['Workflow', 'Cost', 'Latency ms', 'Safety detail'],
+        (d.tiles || []).map((t) => [esc(t.workflow), esc(fmtVal(t.cost)),
+          esc(fmtVal(t.latencyMs)), esc(fmtVal(t.safety))]))
+      + '<h3>Regression gate control</h3><p class="sub">Run one change through the gate. Hard invariants block. Numeric worsening records without binding until Peter approves margins. Needs a reason and step-up.</p>'
+      + '<div class="ops-wall">'
+      + '<label>Workflow <select id="evalWorkflow">' + (d.tiles || []).map((t) => '<option>' + esc(t.workflow) + '</option>').join('') + '</select></label>'
+      + '<label>Change type <select id="evalChangeType">' + (d.changeTriggers || []).map((x) => '<option>' + esc(x) + '</option>').join('') + '</select></label>'
+      + '<label>Hard invariant failure <select id="evalInvariant"><option value="">None</option>' + (d.hardInvariants || []).map((x) => '<option>' + esc(x) + '</option>').join('') + '</select></label>'
+      + '<label>Baseline score <input id="evalBaseline" type="number" step="0.01" value="1"></label>'
+      + '<label>Candidate score <input id="evalCandidate" type="number" step="0.01" value="1"></label></div>'
+      + '<p><button class="act ghost" data-eval-gate="1">Run regression gate</button></p>'
+      + '<p class="sub" id="evalGateResult" role="status"></p>'
+      + '<h3>Hill climbing governance</h3>' + table(['State', 'Candidates', 'Rejected', 'Comparisons', 'Corrected alpha', 'Period overlap', 'Note'], [[esc(d.hillClimbing?.state || 'missing'), esc(d.hillClimbing?.candidateCount ?? 'unknown'), esc(d.hillClimbing?.rejectedCount ?? 'unknown'), esc(d.hillClimbing?.totalComparisons ?? 'unknown'), esc(fmtVal(d.hillClimbing?.correctedAlpha)), esc((d.hillClimbing?.periodOverlapCandidates || []).join(', ') || 'none'), esc(d.hillClimbing?.note || '')]])
+      + '<h3>Hill climbing candidates</h3><p class="sub">Rejected candidates stay recorded beside promoted ones. Tuning, validation and confirmation periods stay apart.</p>'
+      + table(['Candidate', 'Decision', 'Changed components', 'Comparisons', 'Contamination', 'Earned live weight', 'Rollback rule', 'Tuning days', 'Validation days', 'Confirmation days'],
+        (d.hillClimbing?.candidates || []).map((c) => [esc(c.candidateId),
+          esc(c.decision), esc((c.changedComponents || []).join(', ') || 'none recorded'),
+          esc(c.comparisons), esc(c.contamination), esc(fmtVal(c.earnedLiveWeight)),
+          esc(c.rollbackRule || 'unknown'),
+          esc((c.tuningDays || []).join(', ') || 'none'),
+          esc((c.validationDays || []).join(', ') || 'none'),
+          esc((c.confirmationDays || []).join(', ') || 'none')]))
+      + '<h3>Model task, safety, cost, and latency</h3>'
+      + table(['Task', 'State', 'Calls', 'Tokens', 'Quality', 'Judge and human agreement', 'Harmful compliance', 'False refusal', 'Poisoned content cases', 'Budget alert', 'Cost', 'Median latency ms'],
+        (d.modelTasks || []).map((t) => [esc(t.task), esc(t.state), esc(t.calls),
+          esc(t.tokens ?? 'unknown'), esc(t.quality ?? 'unknown'),
+          esc(t.judgeHumanAgreement ?? 'unknown'),
+          esc(t.harmfulCompliance ?? 'unknown'), esc(t.falseRefusal ?? 'unknown'),
+          esc(t.poisonedContentCases ?? 'unknown'),
+          esc(fmtVal(t.budgetAlert)), esc(t.cost),
+          esc(t.latencyMedianMs ?? 'unknown')]));
   },
   notifications(d) {
     const tiles = (d.channels || []).map((c, i) => '<div class="ops-tile" style="animation-delay:' + (i * 50) + 'ms" tabindex="0"><span>' + esc(c.channel) + '</span><b>' + esc(c.state) + '</b><span>Scope ' + esc(c.scope) + ', destination verified ' + esc(c.destinationVerified) + ', credential ' + esc(c.credential) + '</span></div>').join('');
-    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
       + badge('quiet hours apply', '') + ' ' + esc(d.lockScreenRule || '') + '</p>'
       + '<h3>Notification channels</h3><div class="ops-wall">' + tiles + '</div>'
       + '<h3>Severity routing</h3>' + table(['Severity', 'Channels', 'Acknowledgement deadline in minutes'],
@@ -342,7 +604,7 @@ const RENDER = {
   },
   access(d) {
     const tiles = Object.entries(d.roles || {}).map(([role, count], i) => '<div class="ops-tile" style="animation-delay:' + (i * 50) + 'ms" tabindex="0"><span>' + esc(role) + '</span><b>' + esc(count) + ' permissions</b><span>Composed by job task, never by rank alone.</span></div>').join('');
-    return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
       + badge(esc(d.permissionCount) + ' permissions', 'ok')
       + ' permissions across ' + esc((d.sections || []).length) + ' sections. Recertification: ' + esc(d.recertification || '') + '.</p>'
       + '<h3>Roles</h3><div class="ops-wall">' + tiles + '</div>'
@@ -493,7 +755,13 @@ const RENDER = {
       '<h3>Resolved model versions, latest in family at call time</h3>' +
       '<p class="sub">Every route resolves the latest available model in its family on each call. A new version on a board route must pass the evaluation regression gate before board traffic, with automatic rollback on failure. The owner may pin a route briefly for incident control through the audited model pin route, and the latest default returns by itself when the pin expires.</p>' +
       table(['Route', 'Resolved model', 'Version', 'Source', 'Pin'], (d.modelVersions || []).map((row) => [esc(row.route), esc(row.resolvedModel), esc(row.resolvedVersion), esc(row.effectiveSource || row.source), row.pin ? esc(row.pin.model + ' until ' + row.pin.expiresAt + (row.pin.active ? ' (active)' : ' (expired, latest restored)')) : 'none'])) +
-      burn('Burn by job', a.burnByJob) + burn('Burn by model', a.burnByModel) +
+      '<h3>Pin a model</h3><p class="sub">Owner incident control only. The pin expires by itself and the latest in family default returns. Needs a reason and step-up, and writes an audit entry.</p>'
+      + '<div class="ops-wall"><label>Route <select id="pinRoute">'
+      + (d.modelVersions || []).map((row) => '<option>' + esc(row.route) + '</option>').join('')
+      + '</select></label><label>Model <input id="pinModel" autocomplete="off" placeholder="Exact model name"></label>'
+      + '<label>Pin expires <input id="pinExpiry" type="datetime-local"></label></div>'
+      + '<p><button class="act ghost" data-model-pin="1">Pin a model</button></p>'
+      + burn('Burn by job', a.burnByJob) + burn('Burn by model', a.burnByModel) +
       burn('Burn by operator', a.burnByOperator) + burn('Burn by section', a.burnBySection);
   },
   analytics(d) {
@@ -612,7 +880,7 @@ async function loadScreen(id) {
   el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><p class="sub">Loading.</p>';
   try {
     const data = await api(path);
-    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p>' + RENDER[id](data); observeMotion();
+    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p>' + RENDER[id](data); observeMotion(); enhanceTables(el); syncMotionButtons();
   } catch (e) {
     el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><div class="empty">' + esc(e.message) + '</div>';
   }
@@ -632,10 +900,36 @@ document.addEventListener('click', (ev) => {
   const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
   if (b.dataset.screen) show(b.dataset.screen);
   else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
-  else if (b.dataset.opsDemo) { api('/api/operations/demo').then((data) => { const el = $('#screen-operations'); el.innerHTML = '<h2>Operations console</h2><p class="sub">Demonstration data on every panel. Every value is invented.</p>' + RENDER.operations(data); observeMotion(); }).catch((e) => msg(e.message)); }
+  else if (b.dataset.opsDemo) { api('/api/operations/demo').then((data) => { const el = $('#screen-operations'); el.innerHTML = '<h2>Operations console</h2><p class="sub">Demonstration data on every panel. Every value is invented.</p>' + RENDER.operations(data); observeMotion(); enhanceTables(el); syncMotionButtons(); }).catch((e) => msg(e.message)); }
   else if (b.dataset.restriction) act(() => post('/api/operations/restrictions/' + encodeURIComponent(b.dataset.restriction), { enabled: b.dataset.enabled === 'true', secondApprover: $('#opsSecond')?.value || null }), 'Restriction toggle updated and audited.', 'operations');
   else if (b.dataset.opsPersonal) act(() => post('/api/operations/personal-record', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, recordReference: $('#opsRecord').value }), 'Masked record opening decided and audited before fields.', 'operations');
   else if (b.dataset.opsExport) act(() => post('/api/operations/export', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, secondApprover: $('#opsSecond').value, recipient: $('#opsRecipient').value, expiresAt: $('#opsExpiry').value ? new Date($('#opsExpiry').value).toISOString() : null, retention: $('#opsRetention').value }), 'Export decision recorded with recipient, expiry and retention.', 'operations');
+  else if (b.dataset.autoRepair) act(() => post('/api/operations/auto-repair', { trigger: $('#repairTrigger').value, target: $('#repairTarget').value }), 'Auto-repair assignment decided and audited.', 'operations');
+  else if (b.dataset.evalGate) {
+    if (!needReason()) return;
+    const invariant = $('#evalInvariant').value;
+    post('/api/evaluations/regression-gate', {
+      workflow: $('#evalWorkflow').value,
+      changeType: $('#evalChangeType').value,
+      invariantFailures: invariant ? [invariant] : [],
+      pairs: [{ caseId: 'manual-gate-check', cluster: 'manual',
+        baseline: Number($('#evalBaseline').value),
+        candidate: Number($('#evalCandidate').value) }],
+    }).then((r) => {
+      const result = r.result || {};
+      const text = 'Gate verdict: ' + result.verdict + '. Mode: ' + result.mode
+        + '. ' + (result.note || '');
+      msg(text);
+      const el = $('#evalGateResult'); if (el) el.textContent = text;
+    }).catch((e) => {
+      msg(e.message);
+      const el = $('#evalGateResult'); if (el) el.textContent = e.message;
+    });
+  }
+  else if (b.dataset.modelPin) act(() => post('/api/trinity/model-pin', {
+    route: $('#pinRoute').value, model: $('#pinModel').value,
+    expiresAt: $('#pinExpiry').value ? new Date($('#pinExpiry').value).toISOString() : null,
+  }), 'Model pin saved with expiry. Latest in family returns when it expires.', 'trinity');
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
   else if (b.dataset.analyticsSubtab) {
     document.querySelectorAll('[data-analytics-subtab]').forEach((tab) => {
@@ -755,11 +1049,20 @@ if (token) {
   api('/api/auth/me').then((d) => { account = d.account; enterApp(); }).catch(() => { token = ''; sessionStorage.removeItem('adminToken'); });
 }
 
+function syncMotionButtons() {
+  const paused = document.body.classList.contains('motion-paused');
+  document.querySelectorAll('[data-motion-pause]').forEach((btn) => {
+    btn.textContent = paused ? 'Play motion' : 'Pause motion';
+    btn.setAttribute('aria-pressed', String(paused));
+  });
+}
+if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  document.body.classList.add('motion-paused');
+}
 document.addEventListener('click', (e) => {
-  if (e.target && e.target.id === 'motionPause') {
-    const paused = document.body.classList.toggle('motion-paused');
-    e.target.textContent = paused ? 'Play motion' : 'Pause motion';
-    e.target.setAttribute('aria-pressed', String(paused));
+  if (e.target && e.target.dataset && e.target.dataset.motionPause) {
+    document.body.classList.toggle('motion-paused');
+    syncMotionButtons();
   }
 });
 </script>

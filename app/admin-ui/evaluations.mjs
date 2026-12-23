@@ -307,6 +307,9 @@ export function buildEvaluations({ records = {}, candidates = [],
   });
   return {
     tiles, suites, gates: arr(gates),
+    caseCollections: CASE_COLLECTIONS,
+    hardInvariants: HARD_INVARIANTS,
+    changeTriggers: CHANGE_TRIGGERS,
     hillClimbing: hillClimbingRecord(candidates),
     modelTasks: modelTaskEvaluation(modelTasks),
     marginApproval: MARGIN_APPROVAL,
