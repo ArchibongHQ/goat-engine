@@ -192,6 +192,61 @@ class ManifestEntrypoints(unittest.TestCase):
         self.assertEqual(sorted(required - names), [])
 
 
+    def test_entrypoint_import_closures_are_in_manifest(self):
+        # run_manifest, run_checklist, send_telegram and
+        # morning_scoring are manifest entrypoints, but an entrypoint
+        # alone does not travel safely. Every local module it can
+        # import, directly or through a sibling, must be in the
+        # manifest or live sync can leave that module stale or
+        # missing while the entrypoint itself moves. Derive the set
+        # from the code so a new import cannot reopen the omission.
+        modules = {}
+        for base, dirs, filenames in os.walk(FILES):
+            dirs[:] = [d for d in dirs
+                       if d not in ("tests", "tmp", "__pycache__",
+                                    "oracle_imported", "golden_master")]
+            for filename in filenames:
+                if not filename.endswith(".py"):
+                    continue
+                rel = os.path.relpath(os.path.join(base, filename), FILES)
+                name = rel[:-3].replace(os.sep, ".")
+                if name.endswith(".__init__"):
+                    name = name[:-9]
+                modules[name] = rel
+        seen = set()
+        queue = ["run_manifest", "run_checklist", "send_telegram",
+                 "morning_scoring"]
+        while queue:
+            current = queue.pop(0)
+            if current in seen:
+                continue
+            seen.add(current)
+            with open(os.path.join(FILES, modules[current]),
+                      encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            imported = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.extend(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.append(node.module)
+            for name in imported:
+                parts = name.split(".")
+                for end in range(len(parts), 0, -1):
+                    candidate = ".".join(parts[:end])
+                    if candidate in modules:
+                        if candidate not in seen:
+                            queue.append(candidate)
+                        break
+        required = {modules[name] for name in seen}
+        required.update(("run_checklist.json", "slips_config.json"))
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        names = set(manifest["modules"]) | set(manifest["import_closure"])
+        self.assertEqual(sorted(required - names), [])
+
+
 class SyncLiveFromRepo(unittest.TestCase):
     def test_sync_backs_up_drift_then_records_release(self):
         import sync_live_from_repo as sync_live
