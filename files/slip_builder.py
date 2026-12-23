@@ -5893,6 +5893,7 @@ HALVES_MAX_SHARE = 0.35
 # Every non-lottery slip except the family-specific Halves slip
 # itself (100% halves by definition, named as such).
 HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10", "overnight",
+                       "singles_basket",
                        "xg_10", "corners_10", "match_result_10",
                        "goal_rush", "clean_sheet")
 RAW_EDGE_QUARANTINE_PTS = 10.0
@@ -6676,7 +6677,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
     return removals
 
-def restamp_final_honesty(built, cfg=None):
+def restamp_final_honesty(built, cfg=None, consensus=None):
     """Honesty describes the final shipped composition.
 
     Honesty was stamped at build time, then overlap refill,
@@ -6688,10 +6689,17 @@ def restamp_final_honesty(built, cfg=None):
         if not isinstance(info, dict):
             continue
         legs = info.get("legs") or []
+        if name == "singles_basket":
+            # Ten separate codes: no accumulator honesty figure
+            # over the set may ever be quoted.
+            info["honesty"] = {"slip": name, "status": "singles",
+                               "n_legs": len(legs), "flags": []}
+            continue
         if _HONESTY_AVAILABLE:
             honesty = slip_honesty.honesty_for_slip(
                 name, legs,
-                combined_odds=info.get("combined_odds"))
+                combined_odds=info.get("combined_odds"),
+                consensus=consensus)
         else:
             honesty = {"slip": name, "status": "unavailable"}
         honesty["n_legs"] = len(legs)
@@ -7759,7 +7767,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
-    restamp_final_honesty(out, cfg)
+    restamp_final_honesty(out, cfg, consensus=consensus)
     _restamp_shortfall_notes(out)
     _finalize_empty_reasons(out)
     # Final empty stamp, after every fence: an empty category

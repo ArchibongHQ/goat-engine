@@ -127,12 +127,21 @@ def build_report(run_dir, date, fixtures=None, verdicts=None,
     _excl_doc = _load(run_dir, "excluded_fixtures.json", {}) or {}
     _excl_rows = (_excl_doc.get("excluded_fixtures")
                   if isinstance(_excl_doc, dict) else _excl_doc) or []
+    # Only a named, lawful exclusion shrinks the denominator: a
+    # reasonless row, a reported fixture, or an unlisted fixture
+    # never does, or a bad acquire step could hide a dead
+    # producer behind its own exclusion list.
     excluded_ids = {_event_id(r) for r in _excl_rows
-                    if isinstance(r, dict) and _event_id(r)}
+                    if isinstance(r, dict) and _event_id(r)
+                    and (r.get("reason_code") or r.get("reason"))
+                    and _event_id(r) in fixture_ids
+                    and _event_id(r) not in _verdict_ids_all}
     analysed_ids = ((fixture_ids - excluded_ids)
                     if fixture_ids else _verdict_ids_all)
     analysed = len(analysed_ids) if analysed_ids else total
-    fd_covered = [b for b in fd_blocks.values() if b.get("covered")]
+    fd_covered = [b for k, b in fd_blocks.items()
+                  if b.get("covered")
+                  and (not analysed_ids or k in analysed_ids)]
     fd_reasons = collections.Counter(
         str(b.get("reason")) for b in fd_blocks.values()
         if not b.get("covered") and b.get("reason"))
@@ -153,11 +162,12 @@ def build_report(run_dir, date, fixtures=None, verdicts=None,
     # Lawful real coverage only: kind real or measured, never the
     # APWin shadow source, never proxy or mirrored values. Counting
     # any non-none source overstated coverage on 23 Dec 2026.
-    real_xg = sum(
-        1 for v in verdicts
+    real_xg = len({
+        _event_id(v) for v in verdicts
+        if (not analysed_ids or _event_id(v) in analysed_ids)
         if str(v.get("xg_kind") or "none").strip().lower()
         in REAL_XG_KINDS
-        and str(v.get("xg_source") or "").strip().lower() != "apwin")
+        and str(v.get("xg_source") or "").strip().lower() != "apwin"})
     proxy_xg = sum(
         1 for v in verdicts
         if str(v.get("xg_kind") or "none").strip().lower()
@@ -193,7 +203,13 @@ def build_report(run_dir, date, fixtures=None, verdicts=None,
 
     weather_values = 0
     weather_errors = collections.Counter()
+    _weather_seen = set()
     for event in events:
+        if analysed_ids and _event_id(event) not in analysed_ids:
+            continue
+        if _event_id(event) in _weather_seen:
+            continue
+        _weather_seen.add(_event_id(event))
         weather = ((event.get("external") or {}).get("weather")
                    or event.get("weather") or {})
         if weather.get("value"):

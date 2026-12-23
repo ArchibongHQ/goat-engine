@@ -89,8 +89,8 @@ class ProducerDenominator(unittest.TestCase):
                               ("events.json", events),
                               ("excluded_fixtures.json",
                                {"excluded_fixtures": [
-                                   {"eventId": "sr:match:2"},
-                                   {"eventId": "sr:match:3"}]}),
+                                   {"eventId": "sr:match:2", "reason_code": "kicked_off"},
+                                   {"eventId": "sr:match:3", "reason_code": "kicked_off"}]}),
                               ("football_data.json", {"blocks": {
                                   "sr:match:0": {"covered": True},
                                   "sr:match:1": {
@@ -126,7 +126,9 @@ class FreshFolderNames(unittest.TestCase):
                 verdicts=[{"eventId": "sr:match:1"}],
                 events=[{"eventId": "sr:match:1", "markets": []}])
             self.assertNotIn("missing or corrupt", evidence)
-            self.assertTrue(os.path.exists(
+            # An unavailable census is never written, or it would
+            # poison every later run.
+            self.assertFalse(os.path.exists(
                 os.path.join(td, "scored_share.json")))
 
 

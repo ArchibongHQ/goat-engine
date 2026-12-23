@@ -724,11 +724,15 @@ def run_date_for(run):
     """
     run = os.path.normpath(run or "")
     base = os.path.basename(run)
-    if _XG_DATE_RE.match(base):
-        return base
-    parent = os.path.basename(os.path.dirname(run))
-    if _XG_DATE_RE.match(parent):
-        return parent
+    cur = run
+    for _ in range(6):
+        name = os.path.basename(cur)
+        if _XG_DATE_RE.match(name):
+            return name
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
     return base
 
 
@@ -746,12 +750,16 @@ def scored_share_for_run(run, board_fixtures=None, verdicts=None,
     if err:
         return ("FAIL", "scored_share.json corrupt (%s): the board "
                 "header carries no scored-share figure" % err)
-    if not isinstance(census, dict):
+    if not isinstance(census, dict) or census.get("unavailable"):
+        # Rederive an unavailable census and never write one: an
+        # early derivation before candidate files exist must not
+        # poison every later checklist run.
         try:
             import scored_share as _ss
             census = _ss.compute_scored_share(
                 run, events=events, verdicts=verdicts)
-            _ss.write_scored_share(run, census)
+            if not census.get("unavailable"):
+                _ss.write_scored_share(run, census)
         except Exception as exc:  # noqa: BLE001
             return ("FAIL", "scored-share census could not be "
                     "derived: %s" % exc)
@@ -2361,10 +2369,8 @@ def main():
             _fixture_rows = fixtures if isinstance(fixtures, list) else (
                 fixtures.get("fixtures") or fixtures.get("events") or []
                 if isinstance(fixtures, dict) else [])
-            _date_match = re.search(r"(\d{4}-\d{2}-\d{2})",
-                                    os.path.basename(run))
             _producer_report = producer_health.build_report(
-                run, _date_match.group(1) if _date_match else "",
+                run, run_date_for(run),
                 fixtures=_fixture_rows, verdicts=vs, events=events)
             _producer_status, _producer_evidence = (
                 producer_health.checklist_status(_producer_report))
@@ -3773,7 +3779,10 @@ def main():
     try:
         y, m, d = map(int, run_date.split("-"))
         yday = (date(y, m, d) - timedelta(days=1)).isoformat()
-        yres = os.path.join(os.path.dirname(run.rstrip("/")), yday, "results.json")
+        _day_dir = run.rstrip("/")
+        while os.path.basename(_day_dir) != run_date and os.path.dirname(_day_dir) != _day_dir:
+            _day_dir = os.path.dirname(_day_dir)
+        yres = os.path.join(os.path.dirname(_day_dir), yday, "results.json")
         set_("rep-calib", "PASS" if os.path.exists(yres) else "N/A",
              f"results.json for {yday} present" if os.path.exists(yres)
              else f"no results.json for {yday} yet (day 1, or results not fetched)")
