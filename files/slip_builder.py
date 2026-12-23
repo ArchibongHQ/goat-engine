@@ -7595,8 +7595,11 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
     that pool guard only: clean admitted selected legs of any
     market, same band [3.00, 4.00), same joint floor, same
     per leg odds cap, thin and audit fences unchanged, never
-    padded. Enhanced copies the fallback legs when its own pool
-    also failed, keeping its identical leg set exception."""
+    padded. Enhanced takes the best distinct combination when
+    its own pool also failed. Exact duplicate dedup still binds
+    optional slips (Peter, 23 Dec 2026), so Enhanced never copies
+    the Three Odds leg set; with no distinct combination it
+    ships empty named duplicate, never a second code."""
     import itertools
     info = built.get("three_odds") or {}
     if info.get("legs"):
@@ -7610,6 +7613,7 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
     pool = _three_odds_fallback_pool(ranked_eligible, cfg)
     search = pool[:24]
     best = None
+    runner = None
     for size in range(2, 6):
         for combo in itertools.combinations(search, size):
             if size == 5 and min(
@@ -7627,24 +7631,44 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
             if joint < joint_floor:
                 continue
             key = (joint, -size, -abs(prod - target))
+            cand = (key, list(combo), prod, joint)
+            cand_ids = {str(l.get("eventId")) for l in combo}
             if best is None or key > best[0]:
-                best = (key, list(combo), prod, joint)
+                if best is not None and (
+                        runner is None or best[0] > runner[0]) and {
+                        str(l.get("eventId"))
+                        for l in best[1]} != cand_ids:
+                    runner = best
+                best = cand
+            elif {str(l.get("eventId")) for l in best[1]} != cand_ids \
+                    and (runner is None or key > runner[0]):
+                runner = cand
     if best is None:
         info.setdefault("notes", []).append(
             "Oracle odds3 bridge: no clean selected leg "
             "combination reaches the band either; ships empty "
             "with the Tier 1 reason, never padded")
         return
-    _key, legs, prod, joint = best
-    note = ("Oracle odds3 bridge: Tier 1 Over 1.5 pool could "
-            "not fill the band, so %d clean selected leg(s) of "
-            "any market fill %.2f odds at %.1f%% joint "
-            "confidence, same band and joint floor, never "
-            "padded" % (len(legs), prod, joint * 100.0))
+    picks = {"three_odds": best,
+             "three_odds_enhanced": runner}
     for name in ("three_odds", "three_odds_enhanced"):
         target_info = built.get(name)
         if target_info is None or target_info.get("legs"):
             continue
+        pick = picks[name]
+        if pick is None:
+            target_info["empty_reason"] = (
+                "duplicate: the only lawful band combination is "
+                "the Three Odds leg set, and exact duplicate "
+                "dedup binds optional slips, so no second code "
+                "is minted")
+            continue
+        _key, legs, prod, joint = pick
+        note = ("Oracle odds3 bridge: Tier 1 Over 1.5 pool could "
+                "not fill the band, so %d clean selected leg(s) of "
+                "any market fill %.2f odds at %.1f%% joint "
+                "confidence, same band and joint floor, never "
+                "padded" % (len(legs), prod, joint * 100.0))
         target_info["legs"] = list(legs)
         target_info["oracle_bridge"] = True
         target_info["combined_odds"] = prod

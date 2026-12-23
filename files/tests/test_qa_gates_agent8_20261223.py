@@ -4,7 +4,10 @@
 Today board: 86 fixtures, 82 selections, 80 slip eligible, slips
 repeated about 22 unique booked fixtures and most categories
 shipped empty, yet checklist passed with warnings. A board in
-that shape must fail the gate, never ship as a warning.
+that shape must fail the gate, never ship as a warning. Peter
+23 Dec 2026: the denominator is feasible core categories, so
+seven empty core of thirteen is the collapse shape and eight
+honestly empty optional slips never change the verdict.
 """
 import json
 import os
@@ -19,7 +22,21 @@ import completeness_coverage  # noqa: E402
 import run_checklist  # noqa: E402
 
 
-def write_run(tmp, eligible=80, unique=22, empty=20, full=7):
+CORE = ["three_odds", "lottery_ticket", "steady_2", "steady_5",
+        "bold_10", "bold_20", "long_50", "long_100",
+        "banker_treble", "single_pick", "singles_basket",
+        "goal_rush", "corners_10"]
+OPTIONAL = ["three_odds_enhanced", "halves_10", "value_picks",
+            "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
+            "overnight"]
+
+
+def write_run(tmp, eligible=80, unique=22, empty_core=7):
+    # Peter 23 Dec 2026: twenty-one active categories, thirteen
+    # core and eight optional. Empty majority judges feasible
+    # core only, so the fixture uses real category names. Seven
+    # empty core of thirteen is the collapse shape. Optional
+    # slips ship honestly empty and never change the verdict.
     fixtures = [{"eventId": "sr:match:%d" % i}
                 for i in range(eligible + 6)]
     verdicts = [{
@@ -30,18 +47,23 @@ def write_run(tmp, eligible=80, unique=22, empty=20, full=7):
         "eventId": "sr:match:%d" % (eligible + i),
         "verdict": "NO_BET", "no_bet_reason": "thin",
     } for i in range(6)]
+    filled = CORE[:len(CORE) - empty_core]
+    empty = CORE[len(CORE) - empty_core:]
     slips = []
-    for i in range(full):
-        slips.append({"name": "Full %d" % i, "legs": [
-            {"eventId": "sr:match:%d" % (i * 3 + j)}
-            for j in range(3)]})
-    # Trim or pad unique coverage to the requested count.
-    legs = [leg for s in slips for leg in s["legs"]]
-    slips[0]["legs"] = legs[:unique]
-    for s in slips[1:]:
-        s["legs"] = [legs[0]]
-    for i in range(empty):
-        slips.append({"name": "Empty %d" % i, "legs": [],
+    for index, name in enumerate(filled):
+        if index == 0:
+            legs = [{"eventId": "sr:match:%d" % i, "odds": 1.10}
+                    for i in range(unique)]
+        else:
+            legs = [{"eventId": "sr:match:%d" % i, "odds": 3.00}
+                    for i in range(4)]
+        row = {"name": name, "category": name, "legs": legs,
+               "combined_odds": 81.0}
+        if name == "singles_basket":
+            row["singles"] = [{"legs": [legs[0]]}]
+        slips.append(row)
+    for name in empty + OPTIONAL:
+        slips.append({"name": name, "category": name, "legs": [],
                       "empty_reason": "0 qualified leg(s)"})
     for name, doc in (("fixtures.json", fixtures),
                       ("verdicts.json", {"verdicts": verdicts}),
@@ -59,7 +81,7 @@ class TestQaGatesAgent8(unittest.TestCase):
             status, evidence = run_checklist.empty_slip_check(
                 {"slips": slips})
             self.assertEqual(status, "FAIL", evidence)
-            self.assertIn("20 of 27", evidence)
+            self.assertIn("7 of 13 feasible core", evidence)
 
     def test_today_shape_fails_completeness(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,7 +95,7 @@ class TestQaGatesAgent8(unittest.TestCase):
         # Pre-booking slips cover the floor, booking drops leave
         # booked unique fixtures below one quarter of eligible.
         with tempfile.TemporaryDirectory() as tmp:
-            write_run(tmp, eligible=80, unique=28, empty=2, full=10)
+            write_run(tmp, eligible=80, unique=28, empty_core=2)
             codes = {"booking_manifest": {"slips": [{
                 "display_name": "Bold 20", "code": "ABC123",
                 "legs": [{"eventId": "sr:match:%d" % i}
@@ -89,7 +111,7 @@ class TestQaGatesAgent8(unittest.TestCase):
     def test_healthy_board_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             slips = write_run(tmp, eligible=40, unique=30,
-                              empty=2, full=10)
+                              empty_core=2)
             status, evidence = run_checklist.empty_slip_check(
                 {"slips": slips})
             self.assertEqual(status, "PASS", evidence)
@@ -98,7 +120,7 @@ class TestQaGatesAgent8(unittest.TestCase):
 
     def test_thin_day_not_judged(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_run(tmp, eligible=6, unique=3, empty=20, full=2)
+            write_run(tmp, eligible=6, unique=3, empty_core=11)
             record = completeness_coverage.check_completeness(tmp)
             self.assertEqual(record["problems"], [], record)
 
