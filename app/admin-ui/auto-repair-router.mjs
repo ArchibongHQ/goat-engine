@@ -93,7 +93,8 @@ export function detectRepairTriggers(signals = {}) {
 
 export const FORBIDDEN_TOUCHES = Object.freeze(['oracle_code',
   'arbiter_behaviour', 'under_gg_no_ban', 'slip_fences', 'free_trial_value',
-  'headline_odds_bands', 'money_movement', 'credentials', 'standing_rule']);
+  'headline_odds_bands', 'money_movement', 'credentials', 'standing_rule',
+  'subscriber_identity', 'legal_commitment']);
 
 const BREAK_CLASSES = Object.freeze(['deterministic',
   'joining_plumbing_code', 'analysis_failure', 'presentation',

@@ -120,7 +120,12 @@ export const GOAT_MCP_TOOLS = Object.freeze([
   tool('repair.handover.acknowledge', 'action',
     'goat:action:repair_handover', ['ceo'], ['incidentId'], true),
   tool('repair.assign', 'action', 'goat:action:repair_assign',
-    ['ceo'], ['incidentId', 'touches'], true),
+    ['ceo'], ['incidentId', 'touches', 'assigneeAgentId'], true),
+  // Peter alone forces either mode. This tool is deliberately not a
+  // subsystem tool, so the Chief Executive Officer scope bypass inside
+  // Herdr and repair can never reach it.
+  tool('repair.mode.force', 'action', 'goat:action:repair_mode_force',
+    ['peter'], ['mode']),
   tool('repair.dispatch_worker_reviewer', 'action',
     'goat:action:repair_dispatch', ['ceo'],
     ['incidentId', 'touches'], true),
@@ -142,7 +147,8 @@ export const GOAT_MCP_TOOLS = Object.freeze([
     ['ceo', 'worker', 'reviewer', 'quality'],
     ['incidentId', 'suiteName'], true),
   tool('repair.outcome.record', 'action', 'goat:action:repair_outcome',
-    ['ceo', 'worker', 'reviewer'], ['incidentId', 'planSummary'], true),
+    ['ceo', 'worker', 'reviewer'], ['incidentId', 'planSummary', 'outcome'],
+    true),
 ]);
 
 export const GOAT_MCP_RESOURCES = Object.freeze([
@@ -217,7 +223,7 @@ function validateArgs(definition, args) {
   for (const key of Object.keys(args)) {
     if (!definition.args.includes(key)) return 'goat_mcp_argument_not_allowed';
   }
-  for (const key of ['incidentId', 'runId', 'changeRef']) {
+  for (const key of ['incidentId', 'runId', 'changeRef', 'assigneeAgentId']) {
     if (args[key] !== undefined && !safeId(args[key])) {
       return 'goat_mcp_identifier_invalid';
     }
@@ -232,6 +238,14 @@ function validateArgs(definition, args) {
   }
   if (args.area !== undefined && !GOAT_MCP_CHANGE_AREAS.includes(args.area)) {
     return 'goat_mcp_named_area_required';
+  }
+  if (args.mode !== undefined
+    && !['standalone', 'connected'].includes(args.mode)) {
+    return 'goat_mcp_mode_invalid';
+  }
+  if (args.outcome !== undefined
+    && !['done', 'failed'].includes(args.outcome)) {
+    return 'goat_mcp_outcome_invalid';
   }
   if (args.planSummary !== undefined
     && (typeof args.planSummary !== 'string'
