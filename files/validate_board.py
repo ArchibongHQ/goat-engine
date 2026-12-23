@@ -1099,11 +1099,19 @@ def main():
                         # propagation later publishes the higher
                         # core enrichment score, which must not
                         # rewrite the early gate decision into a
-                        # validator failure on the main board.
+                        # validator failure on the main board. The
+                        # exemption still needs a non-senior class
+                        # and a recorded legacy score under 40. A
+                        # legacy score of zero is thin data, not a
+                        # missing score, and a senior fixture never
+                        # earns this code at any gate time.
+                        _legacy21 = _num(
+                            x.get("verdict_data_score"))
                         _early_thin = (
-                            x.get("early_pass_done") is True
-                            and (_num(x.get("verdict_data_score"))
-                                 or 999) < 40)
+                            _nonsenior21
+                            and x.get("early_pass_done") is True
+                            and _legacy21 is not None
+                            and _legacy21 < 40)
                         if _early_thin:
                             pass
                         elif not _nonsenior21 \

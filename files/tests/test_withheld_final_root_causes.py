@@ -184,6 +184,54 @@ class TestR21NonSeniorThin(unittest.TestCase):
         code, out = self.run_validator([v])
         self.assertIn("FAIL R21", out)
 
+    def _early_womens(self, **kw):
+        # 23 Dec 2026 shape: the early gate saw Data 25 and held
+        # the fixture as nonsenior_thin. Story propagation later
+        # published Data 65 on the main board, so the validator
+        # judged the early decision on the later score and failed
+        # the board. The early decision is judged at early time.
+        v = verdict(home="Club America", away="CF Monterrey",
+                    league="Liga MX, Women", level="Women's",
+                    score_breakdown={"data": 65.0},
+                    data_score_published=65.0,
+                    verdict_data_score=25.0,
+                    early_pass_done=True, thin_data=False,
+                    no_bet_reason_code="nonsenior_thin",
+                    no_bet_reason="No bet (nonsenior_thin): Data "
+                                  "score 25, markets offered 22.")
+        v.update(kw)
+        return v
+
+    def test_early_thin_judged_at_early_gate_time(self):
+        code, out = self.run_validator([self._early_womens()])
+        self.assertNotIn("FAIL R21", out)
+
+    def test_early_thin_with_zero_legacy_score_is_allowed(self):
+        # A legacy score of zero is thin data, not a missing
+        # score. Reading it as missing failed the board again.
+        v = self._early_womens(verdict_data_score=0.0)
+        code, out = self.run_validator([v])
+        self.assertNotIn("FAIL R21", out)
+
+    def test_main_board_data_rich_nonsenior_thin_still_fails(self):
+        # The early exemption must not cover a main board fixture
+        # whose published data is rich. That code is false there.
+        v = self._early_womens(early_pass_done=False)
+        code, out = self.run_validator([v])
+        self.assertIn("FAIL R21", out)
+
+    def test_early_exemption_never_covers_senior_fixture(self):
+        v = self._early_womens(home="Club America",
+                               away="CF Monterrey",
+                               league="Liga MX", level="Senior")
+        code, out = self.run_validator([v])
+        self.assertIn("FAIL R21", out)
+
+    def test_early_data_rich_legacy_score_still_fails(self):
+        v = self._early_womens(verdict_data_score=65.0)
+        code, out = self.run_validator([v])
+        self.assertIn("FAIL R21", out)
+
 
 class TestDnbStructuredSplit(unittest.TestCase):
     def test_normalise_stamps_p_draw_for_dnb(self):
