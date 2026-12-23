@@ -30,7 +30,7 @@ Exact printed sequence (each step prints PASS / FAIL / SKIP with its evidence):
                        verdict); otherwise the suite runs once and its
                        result is recorded under that hash. A timeout is
                        a real FAIL with a named cause, never a neutral
-                       record. The 900s cap covers execution only;
+                       record. The 1500s cap covers execution only;
                        time queued behind the suite lock has its own
                        cap and cause (17 Dec 2026). --force-suite
                        re-runs.
@@ -102,15 +102,16 @@ DEFAULT_GATE_DIR = os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files")
 
 # A3 ratification patch A3-1: the suite timeout. It was 300s when the suite
-# was 152 tests (~10s). Measured 1 Dec 2026: 513 tests take ~563s, so a
-# 300s timeout kills the suite step on every run (exit 124). 900s leaves
-# headroom for suite growth; if the suite passes 900s, the timeout itself
-# is the finding, not the suite.
-SUITE_TIMEOUT_S = 900
+# was 152 tests (~10s), then 900s. Measured 23 Dec 2026: 7772 tests took
+# 764s in one run and 1017s contended, and live acceptance timed out at
+# 900s, so the cap no longer covered the suite it guards. 1500s covers
+# the measured suite with headroom and stays fail-closed; queueing for
+# a quiet box and for the suite lock is charged to the queue cap.
+SUITE_TIMEOUT_S = 1500
 # Queue wait is not execution (17 Dec 2026): since the suite lock landed,
-# a suite step could burn its whole 900s queued behind another suite and
+# a suite step could burn its whole cap queued behind another suite and
 # fail before it started, with the cause recorded as a plain timeout.
-# The 900s cap now starts at the runner's "suite started" marker. Queue
+# The cap now starts at the runner's "suite started" marker. Queue
 # wait has its own cap and its own named cause. Both still fail closed.
 SUITE_QUEUE_TIMEOUT_S = 1800
 SUITE_STARTED_MARKERS = ("suite started:", "suite workers started:",
@@ -247,6 +248,38 @@ def copy_run_folder(src, dst):
     return skipped
 
 
+def checklist_extra_args(run_dir, run_date):
+    """Extra run_checklist flags mirroring the real final invocation.
+
+    Live proof 23 Dec 2026: the temp checklist failed an-verifier
+    because acceptance never passed --verifier, while the real folder
+    checklist passed with it, and rep-deliver sat PENDING without the
+    delivered evidence the real checklist already carried. Pass the
+    verifier result file when the run folder has one, and the
+    recorded delivery evidence when rep-deliver already passed.
+    """
+    args = []
+    for name in (f"engine_selfcheck_result_{run_date}.json",
+                 f"verifier_result_{run_date}.json"):
+        if os.path.exists(os.path.join(run_dir, name)):
+            args += ["--verifier", name]
+            break
+    try:
+        with open(os.path.join(run_dir, "checklist.json"),
+                  encoding="utf-8") as f:
+            data = json.load(f)
+        items = data if isinstance(data, list) else data.get("items", [])
+        for item in items:
+            if isinstance(item, dict) and item.get("id") == "rep-deliver" \
+                    and item.get("status") == "PASS" \
+                    and item.get("evidence"):
+                args += ["--delivered", str(item["evidence"])[:500]]
+                break
+    except Exception:
+        pass
+    return args
+
+
 def checklist_problem_lines(items):
     """Name every FAIL and PENDING checklist item with its evidence.
 
@@ -375,7 +408,7 @@ def run_suite_cmd(cmd, exec_timeout=SUITE_TIMEOUT_S,
 
     kind is None, "queue" or "execution". The execution clock starts
     when the runner prints its started marker, so time queued behind
-    the suite lock is charged to queue_timeout, never to the 900s
+    the suite lock is charged to queue_timeout, never to the execution
     execution cap. A timeout of either kind is exit 124 and kills the
     whole process group, workers included.
     """
@@ -447,9 +480,9 @@ def wait_for_load(max_load=8.0, timeout_s=SUITE_QUEUE_TIMEOUT_S,
                   read_load=None, sleep=None, now=None):
     """Wait until the box load is at or under max_load. Returns (ok, load).
 
-    The suite execution cap is 900s. Starting the suite while other
+    The suite execution cap is 1500s. Starting the suite while other
     lanes saturate the box burns that cap on contention, not on tests
-    (23 Dec 2026: recorded 900s timeout, then a contended full suite
+    (23 Dec 2026: recorded timeout at the old cap, then a contended full suite
     took 1017s). Queueing for a quiet box is queue time, with its own
     cap, never execution time. Fail closed if the box stays busy.
     """
@@ -939,7 +972,7 @@ def main():
                 "2/7 suite", "FAIL",
                 [f"box load {load_now:.1f} stayed over 8 for "
                  f"{SUITE_QUEUE_TIMEOUT_S}s; the suite was not started, "
-                 "so its 900s execution cap was not burned on "
+                 "so its execution cap was not burned on "
                  "contention (re-run once the box is free)"])
         else:
             rc, out, err, timeout_kind = run_suite_cmd(
@@ -1133,6 +1166,7 @@ def main():
                     cmd += ["--booking", args.booking]
                 if os.path.exists(os.path.join(cdir, args.codes)):
                     cmd += ["--codes", args.codes]
+                cmd += checklist_extra_args(cdir, run_date)
                 rc, out, err = run_cmd(cmd, timeout=300)
                 counts = None
                 problems = []

@@ -98,8 +98,8 @@ class RunSuiteCmdTest(unittest.TestCase):
             self.assertEqual(os.path.getsize(heartbeat), size_at_kill,
                              "worker child survived the timeout kill")
 
-    def test_execution_cap_stays_900_and_queue_cap_is_separate(self):
-        self.assertEqual(acceptance.SUITE_TIMEOUT_S, 900)
+    def test_execution_cap_covers_measured_suite_and_queue_is_separate(self):
+        self.assertEqual(acceptance.SUITE_TIMEOUT_S, 1500)
         self.assertGreater(acceptance.SUITE_QUEUE_TIMEOUT_S, 0)
 
 

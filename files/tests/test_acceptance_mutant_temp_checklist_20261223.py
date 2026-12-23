@@ -215,6 +215,45 @@ class CopyRunFolderTest(unittest.TestCase):
             self.assertTrue(any("early_slips" in s for s in skipped))
 
 
+class ChecklistWiringTest(unittest.TestCase):
+    def test_verifier_and_delivered_evidence_are_passed(self):
+        # Live proof 23 Dec 2026: the temp checklist failed
+        # an-verifier because acceptance never passed --verifier,
+        # while the real folder checklist passed with it. Acceptance
+        # must mirror the real final invocation.
+        with tempfile.TemporaryDirectory() as td:
+            run = os.path.join(td, "2026-12-23")
+            os.makedirs(run)
+            with open(os.path.join(
+                    run, "verifier_result_2026-12-23.json"), "w") as f:
+                f.write("{}")
+            with open(os.path.join(run, "checklist.json"), "w") as f:
+                json.dump({"items": [
+                    {"id": "rep-deliver", "status": "PASS",
+                     "evidence": "Telegram messages 189 190 191"}]}, f)
+            args = acceptance.checklist_extra_args(run, "2026-12-23")
+            self.assertIn("--verifier", args)
+            self.assertIn("verifier_result_2026-12-23.json", args)
+            self.assertIn("--delivered", args)
+            self.assertIn("Telegram messages 189 190 191", args)
+
+    def test_no_verifier_file_no_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            run = os.path.join(td, "2026-12-23")
+            os.makedirs(run)
+            self.assertEqual(
+                acceptance.checklist_extra_args(run, "2026-12-23"), [])
+
+
+class SuiteCapTest(unittest.TestCase):
+    def test_cap_covers_measured_suite(self):
+        # Measured 23 Dec 2026: 7772 tests, 764s in one run, 1017s
+        # contended, and a live acceptance timeout at the old 900s
+        # cap. The cap must cover the measured suite with headroom,
+        # while staying fail-closed.
+        self.assertGreaterEqual(acceptance.SUITE_TIMEOUT_S, 1500)
+
+
 class ManifestSyncTest(unittest.TestCase):
     def test_acceptance_is_in_gate_manifest(self):
         # acceptance.py is executed, not imported, so it sat outside
