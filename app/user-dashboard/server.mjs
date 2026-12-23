@@ -26,7 +26,7 @@ export function createApp({ now = () => Date.now(), env = process.env, liveScore
   // the reveal record on this local account store.
   const loadTierBoard = (tier) => {
     try {
-      const board = boardLoader ? boardLoader() : loadBoard(env.GOAT_BOARD_DIR ? { dir: env.GOAT_BOARD_DIR } : {});
+      const board = boardLoader ? boardLoader() : loadBoard({ ...(env.GOAT_BOARD_DIR ? { dir: env.GOAT_BOARD_DIR } : {}), env });
       if (tier !== 'free-trial') return boardForTier(board, tier);
       const reveal = store.revealFreeTrialCode(board);
       return boardForTier(board, tier,

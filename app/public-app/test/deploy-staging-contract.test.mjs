@@ -63,24 +63,28 @@ test('staging boot: simulate and placeholder webhooks grant nothing', async () =
       method: 'POST',
       body: { email: 'staging@example.com', password: 'staging-password-1', ageDeclared18: true, legalVersion: '2026-12-draft' },
     });
-    assert.equal(reg.status, 201);
-    const auth = { authorization: `Bearer ${reg.json.token}` };
-    const co = await call('/api/payments/checkout', {
-      method: 'POST', headers: auth, body: { tier: 'jjc', days: 1, provider: 'paystack' },
+    assert.equal(reg.status, 403, 'placeholder register is unreachable in staging, W0-05');
+    const login = await call('/api/auth/login', {
+      body: { password: 'fake-staging-password', email: 'staging@example.com' }, method: 'POST',
     });
-    assert.equal(co.status, 201);
-    const reference = co.json.checkout.reference;
+    assert.equal(login.status, 403, 'placeholder login is unreachable in staging, W0-05');
+    const co = await call('/api/payments/checkout', {
+      method: 'POST', body: { tier: 'jjc', days: 1, provider: 'paystack' },
+    });
+    assert.equal(co.status, 401, 'no placeholder session can check out in staging');
+    const reference = 'forged-reference';
+    const amountMinor = 100000;
 
     const sim = await call('/api/payments/simulate-success', { method: 'POST', body: { reference } });
     assert.equal(sim.status, 404, 'simulate must not exist in staging');
 
-    const raw = JSON.stringify({ id: 'evt_forged', type: 'charge.success', status: 'success', reference, amountMinor: co.json.checkout.amountMinor, currency: 'NGN' });
+    const raw = JSON.stringify({ id: 'evt_forged', type: 'charge.success', status: 'success', reference, amountMinor, currency: 'NGN' });
     const sig = createHmac('sha512', PLACEHOLDER).update(raw).digest('hex');
     const forged = await call('/api/payments/webhook', { method: 'POST', body: raw, headers: { 'x-local-signature': sig } });
     assert.equal(forged.status, 422);
     assert.equal(forged.json.entitlementGranted, false);
 
-    const billingRaw = JSON.stringify({ id: 'evt_forged2', event: 'charge.success', data: { reference, amount: co.json.checkout.amountMinor, currency: 'NGN', status: 'success' } });
+    const billingRaw = JSON.stringify({ id: 'evt_forged2', event: 'charge.success', data: { reference, amount: amountMinor, currency: 'NGN', status: 'success' } });
     const billingSig = createHmac('sha512', PLACEHOLDER).update(billingRaw).digest('hex');
     const billing = await call('/api/billing/webhook/paystack', {
       method: 'POST', body: billingRaw, headers: { 'x-paystack-signature': billingSig },
@@ -97,8 +101,8 @@ test('staging boot: simulate and placeholder webhooks grant nothing', async () =
     });
     assert.equal(parity.status, 401);
 
-    const ent = await call('/api/payments/entitlement', { headers: auth });
-    assert.equal(ent.json.entitlement, null, 'no forged path granted a pass');
+    const ent = await call('/api/payments/entitlement');
+    assert.equal(ent.status, 401, 'no forged path granted a pass or a session');
   } finally {
     server.close();
   }

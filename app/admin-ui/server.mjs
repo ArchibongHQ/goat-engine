@@ -481,6 +481,14 @@ const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
 export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
   const state = createState(seed);
+  // Deployed mode (W0-05): staging or production in any mode slot.
+  // Placeholder accounts, the shared local password and the first
+  // run setup panel are local rehearsal only and stay unreachable
+  // deployed. Every deployed sign in needs its own credential and
+  // an enrolled second factor, owner included.
+  const deployed = ['NODE_ENV', 'GOAT_ENV', 'APP_ENV', 'ENVIRONMENT']
+    .some((slot) => ['production', 'prod', 'staging', 'stage', 'preview']
+      .includes(String(env[slot] ?? '').trim().toLowerCase()));
   // Durable admin controls. When ADMIN_CONTROLS_PATH is set, the saved
   // kill switches, feature flags, cost feed, abuse rules, and harm
   // controls load at boot and every change is written back atomically
@@ -1089,6 +1097,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     .map(([username, secret]) => [username.trim().toLowerCase(), String(secret)]));
   let setupRequired = !password && !passwordHash
     && !Object.keys(accountPasswordHashes).length;
+  if (deployed && password) {
+    throw new Error('deployed admin refuses the shared placeholder password: '
+      + 'use per account credential hashes and second factor enrolment');
+  }
+  if (deployed && setupRequired) {
+    throw new Error('deployed admin has no credential configured: '
+      + 'the placeholder first run setup panel is unreachable deployed');
+  }
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {
@@ -1187,6 +1203,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
     if (!passwordOk) return false;
     const secret = accountTotpSecrets[account.username];
+    // Deployed, an unenrolled account cannot sign in at all. The
+    // owner password hash alone never opens a deployed admin.
+    if (deployed && !secret) return false;
     return !secret || verifyTotp(secret, totp);
   };
   // Append-only and hash chained. There is no update or delete path, and
@@ -2750,11 +2769,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           caseReference: body.caseReference, restrictions: godModeRestrictions,
           actorRole: session.account.role, audience: body.audience || null,
           now: now().getTime() });
-        audit(session, result.ok ? 'operations.personal_record_opened'
-          : 'operations.personal_record_refused', String(body.recordReference || 'masked'),
-          body.reason || 'Personal record opening request',
-          { purpose: body.purpose || null, caseReference: body.caseReference || null,
-            result: result.ok ? (result.masked ? 'allowed_masked' : 'allowed_owner_unfettered') : result.error });
+        try {
+          audit(session, result.ok ? 'operations.personal_record_opened'
+            : 'operations.personal_record_refused', String(body.recordReference || 'masked'),
+            body.reason || 'Personal record opening request',
+            { purpose: body.purpose || null, caseReference: body.caseReference || null,
+              result: result.ok ? (result.masked ? 'allowed_masked' : 'allowed_owner_unfettered') : result.error });
+        } catch {
+          return fail(res, 503, 'audit_store_corrupt',
+            { hint: 'Audit write failed. No personal fields are shown unaudited.' });
+        }
         if (!result.ok) return fail(res, 422, result.error);
         return json(res, 200, { ok: true, ...result,
           record: { reference: String(body.recordReference || 'masked'),
@@ -2796,7 +2820,29 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           exportRecords.pop();
           return fail(res, 503, 'access_store_unavailable');
         }
-        return json(res, 200, { ok: true, ...result, exportRecord });
+        let exportAlert = { source: 'operations-export', state: 'recorded' };
+        try {
+          if (effectiveRestrictions(godModeRestrictions, now().getTime())
+            .alert_routing.enabled) {
+            const routed = await notificationRouter.route({
+              severity: 'money_or_account', source: 'operations-export',
+              section: 'operations', soundUsers: soundAllowlist('operations') });
+            exportAlert = { source: 'operations-export',
+              state: routed.ok ? 'routed_or_dead_lettered' : 'refused',
+              deduplicated: routed.deduplicated === true,
+              receipts: (routed.receipts || []).map((r) => r.channel + ':' + r.state),
+              note: 'Slack delivery waits on Peter capture. Until then this alert is recorded locally with its dead letter, never claimed delivered.' };
+            try { persistAccess(); } catch { /* health names corrupt store */ }
+          } else {
+            exportAlert = { source: 'operations-export',
+              state: 'alert_routing_disabled_by_restriction' };
+          }
+        } catch {
+          exportAlert = { source: 'operations-export', state: 'alert_failed' };
+        }
+        audit(session, 'operations.export_alert', exportRecord.id, body.reason,
+          { alertState: exportAlert.state });
+        return json(res, 200, { ok: true, ...result, exportRecord, exportAlert });
       }
       const restrictionMatch = path.match(/^\/api\/operations\/restrictions\/([a-z_-]+)$/);
       if (restrictionMatch && req.method === 'POST') {
