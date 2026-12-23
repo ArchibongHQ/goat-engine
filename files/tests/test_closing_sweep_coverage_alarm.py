@@ -113,17 +113,88 @@ class TestCoverageAlarmDueOnly(unittest.TestCase):
         self.assertEqual(cov["captured"], 1)
         self.assertNotIn("a", cov["missed"])
 
-    def test_no_price_after_window_closes_is_named_missed(self):
+    def test_no_price_after_kickoff_is_named_missed(self):
         fixtures = [fixture("a", 35)]
         with tempfile.TemporaryDirectory() as root:
             sweep = ClosingSweep(os.path.join(root, "state.json"))
             sweep.tick(fixtures, NOW, lambda f: None)
-            later = NOW + timedelta(minutes=11)
+            later = NOW + timedelta(minutes=36)
             sweep.tick(fixtures, later, lambda f: None)
             cov = sweep.coverage(fixtures, now=later)
         self.assertEqual(cov["missed"]["a"],
                          "no price returned in window")
 
+    def test_no_price_before_kickoff_stays_pending_retry(self):
+        # 23 Dec 2026 13:37 WAT alarm: twelve 14:00 WAT fixtures
+        # were named missed at 23 minutes to kickoff, although the
+        # T-20 sweep and the T-10 retry had not run yet. Ten of
+        # them already had prices in the closing artifacts.
+        fixtures = [fixture("a", 35)]
+        with tempfile.TemporaryDirectory() as root:
+            sweep = ClosingSweep(os.path.join(root, "state.json"))
+            sweep.tick(fixtures, NOW, lambda f: None)
+            for minutes in (12, 16, 26, 31, 34):
+                later = NOW + timedelta(minutes=minutes)
+                sweep.tick(fixtures, later, lambda f: None)
+                cov = sweep.coverage(fixtures, now=later)
+                self.assertNotIn("a", cov["missed"])
+                self.assertEqual(cov["total"], 0)
+                self.assertFalse(cov["alarm"])
+
+    def test_cli_run_dir_absorbs_cumulative_captured(self):
+        # The caller passed only one tick of captured ids, so ten
+        # fixtures with prices on disk were named missed. With
+        # --run-dir the state program reads the cumulative
+        # captured set from the closing artifacts itself, and it
+        # accepts the real fixtures.json shape (eventId and ko).
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "fixtures.json"), "w") as fh:
+                json.dump([
+                    {"eventId": "a",
+                     "ko": "2026-12-23 14:00:00+01:00"},
+                    {"eventId": "b",
+                     "ko": "2026-12-23 14:00:00+01:00"}], fh)
+            with open(os.path.join(root, "closing_prices.json"),
+                      "w") as fh:
+                json.dump({"prices": {"a": [{"odds": 1.90}]}}, fh)
+            with open(os.path.join(
+                    root, "closing_sweep_ticks.jsonl"), "w") as fh:
+                fh.write(json.dumps(
+                    {"captured_event_ids": ["b"]}) + "\n")
+            out = subprocess.run(
+                [sys.executable,
+                 os.path.join(FILES_DIR, "closing_sweep_state.py"),
+                 "--fixtures", os.path.join(root, "fixtures.json"),
+                 "--run-dir", root,
+                 "--state", os.path.join(root, "state.json"),
+                 "--now", "2026-12-23T13:37:00+01:00"],
+                capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        doc = json.loads(out.stdout)
+        self.assertEqual(doc["coverage"]["captured"], 2)
+        self.assertEqual(doc["coverage"]["missed"], {})
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestClosingCoverageGuardWiring(unittest.TestCase):
+    def test_gate_and_cron_cannot_silently_drop_the_fix(self):
+        # Derived guard: this suite must stay in the pull request
+        # gate, and the live cron body must keep the exact
+        # --run-dir command, or the 23 Dec 2026 alarm can return
+        # through wiring drift alone.
+        root = os.path.dirname(FILES_DIR)
+        with open(os.path.join(root, "scripts",
+                               "local-ci-gate.sh")) as fh:
+            gate = fh.read()
+        self.assertIn(
+            "files.tests.test_closing_sweep_coverage_alarm", gate)
+        cron_path = os.path.join(
+            root, "crons", "minutely",
+            "goat-closing-sweep-t20__interval@5m.md")
+        with open(cron_path) as fh:
+            cron = fh.read()
+        self.assertIn("--run-dir <run-dir>", cron)
+        self.assertIn("--fixtures <run-dir>/fixtures.json", cron)

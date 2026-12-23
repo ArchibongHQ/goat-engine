@@ -5,8 +5,15 @@ Restart safe: the due set is re-derived from saved state, never an
 in memory timer. Sweep window is 25 to 35 minutes before kickoff,
 dedupe by fixture, one capture per fixture per duplicate tick.
 Coverage under the bar raises an alarm, measured only over
-fixtures whose capture window has closed, never over fixtures
-still ahead. Missed reasons are named per fixture. A price the
+fixtures whose kickoff has passed, never over fixtures still
+ahead: the T-20 sweep and the T-10 retry can still capture a
+fixture after the 25 to 35 minute window, so a miss named at
+25 minutes is premature (23 Dec 2026, twelve 14:00 fixtures
+named missed at 13:37). Missed reasons are named per fixture.
+With --run-dir the cumulative captured set is read from the
+closing artifacts on disk, never from one tick alone, so a
+price already captured cannot be named missed because a
+caller passed only the latest tick. A price the
 sweep already captured outside this window is absorbed as
 captured, never named missed. No price is ever invented: a
 fixture with no captured price stays missed and counts.
@@ -87,15 +94,17 @@ class ClosingSweep:
                     "price": price, "captured_wat": now.isoformat()}
                 state["missed"].pop(fixture["fixture_id"], None)
                 results.append((fixture["fixture_id"], "captured"))
-        # Fixtures whose window has passed uncaptured get a named reason.
+        # Fixtures whose kickoff has passed uncaptured get a
+        # named reason. Before kickoff the T-20 sweep and the
+        # T-10 retry still own the fixture, so it stays pending.
         for fixture in fixtures:
             fid = fixture["fixture_id"]
             minutes = (fixture["kickoff"] - now).total_seconds() / 60.0
-            if minutes >= WINDOW_LATE_MINUTES and fid not in captured:
-                # Repair a premature miss recorded inside the
-                # window by an older version; retry still owns it.
+            if minutes > 0 and fid not in captured:
+                # Repair a premature miss recorded before kickoff
+                # by an older version; retry still owns it.
                 state["missed"].pop(fid, None)
-            if minutes < WINDOW_LATE_MINUTES and fid not in captured \
+            if minutes <= 0 and fid not in captured \
                     and fid not in state["missed"]:
                 if fid in state.get("attempted", {}):
                     state["missed"][fid] = \
@@ -115,28 +124,32 @@ class ClosingSweep:
         return results
 
     def coverage(self, fixtures, now=None):
-        """Coverage over fixtures whose window has closed.
+        """Coverage over fixtures whose kickoff has passed.
 
-        A fixture still ahead is not yet coverable, so counting it
-        would fire the alarm all day at near zero. With no now,
-        every fixture counts, as before. A captured fixture always
-        counts, even if captured before its window closed.
+        A fixture still ahead can still be captured by the T-20
+        sweep or the T-10 retry, so counting it would name a
+        miss before the retry windows run. With no now, every
+        fixture counts, as before. A captured fixture always
+        counts, even if captured before kickoff.
         """
         state = self._load()
         due = []
         for fixture in fixtures:
             fid = fixture["fixture_id"]
             if fid in state["captured"] or now is None or \
-                    (fixture["kickoff"] - now).total_seconds() / 60.0 \
-                    < WINDOW_LATE_MINUTES:
+                    (fixture["kickoff"] - now).total_seconds() <= 0:
                 due.append(fixture)
         total = len(due)
         got = sum(1 for f in due
                   if f["fixture_id"] in state["captured"])
         ratio = (got / total) if total else 1.0
+        due_ids = {f["fixture_id"] for f in due}
+        missed = {fid: reason for fid, reason
+                  in state["missed"].items()
+                  if now is None or fid in due_ids}
         return {"captured": got, "total": total, "ratio": ratio,
                 "alarm": ratio < self.coverage_bar,
-                "missed": dict(state["missed"])}
+                "missed": missed}
 
     def due_after_restart(self, fixtures, now):
         """A fresh instance over the same file sees the same due set."""
@@ -144,6 +157,58 @@ class ClosingSweep:
         return [f["fixture_id"] for f in
                 due_fixtures(fixtures, state["captured"], now)]
 
+
+
+def cumulative_captured(run_dir):
+    """Every fixture id with a price in the closing artifacts.
+
+    Reads closing_prices.json, the tick ledger, and the closing
+    odds rows. A missing artifact contributes nothing; a price
+    is never invented, only absorbed where one was recorded.
+    """
+    captured = {}
+    prices_path = os.path.join(run_dir, "closing_prices.json")
+    try:
+        with open(prices_path, encoding="utf-8") as fh:
+            prices = (json.load(fh) or {}).get("prices") or {}
+        for fid, rows in prices.items():
+            if rows:
+                captured[fid] = True
+    except (OSError, ValueError, AttributeError):
+        pass
+    ticks_path = os.path.join(run_dir, "closing_sweep_ticks.jsonl")
+    try:
+        with open(ticks_path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                for fid in row.get("captured_event_ids") or []:
+                    captured[fid] = True
+    except OSError:
+        pass
+    odds_dir = os.path.join(run_dir, "closing_odds")
+    try:
+        names = sorted(os.listdir(odds_dir))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.endswith(".jsonl"):
+            continue
+        try:
+            with open(os.path.join(odds_dir, name),
+                      encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        fid = json.loads(line).get("eventId")
+                    except (ValueError, AttributeError):
+                        continue
+                    if fid:
+                        captured[fid] = True
+        except OSError:
+            continue
+    return captured
 
 def main(argv=None):
     """Live CLI run after each closing sweep tick.
@@ -156,7 +221,10 @@ def main(argv=None):
     """
     ap = argparse.ArgumentParser(description="Closing sweep state, live")
     ap.add_argument("--fixtures", required=True)
-    ap.add_argument("--captured", required=True)
+    ap.add_argument("--captured")
+    ap.add_argument("--run-dir",
+                    help="read cumulative captured ids from the "
+                         "closing artifacts in this folder")
     ap.add_argument("--state", required=True)
     ap.add_argument("--now", help="ISO time, default now WAT")
     args = ap.parse_args(argv)
@@ -168,22 +236,30 @@ def main(argv=None):
             raw = raw.get("fixtures") or []
         fixtures = []
         for row in raw:
-            kickoff = row["kickoff"]
+            kickoff = row.get("kickoff") or row.get("ko")
             if isinstance(kickoff, str):
                 kickoff = datetime.fromisoformat(
                     kickoff.replace("Z", "+00:00"))
             if kickoff.tzinfo is None:
                 kickoff = kickoff.replace(tzinfo=wat)
-            fixtures.append({"fixture_id": row["fixture_id"],
-                             "kickoff": kickoff})
-        with open(args.captured, encoding="utf-8") as fh:
-            captured_doc = json.load(fh)
-        if isinstance(captured_doc, dict):
-            captured_doc = captured_doc.get("captured") or captured_doc
-        if isinstance(captured_doc, list):
-            captured = {fid: True for fid in captured_doc}
-        else:
-            captured = dict(captured_doc)
+            fixtures.append({
+                "fixture_id": row.get("fixture_id")
+                or row.get("eventId"),
+                "kickoff": kickoff})
+        captured = {}
+        if args.run_dir:
+            captured.update(cumulative_captured(args.run_dir))
+        if args.captured:
+            with open(args.captured, encoding="utf-8") as fh:
+                captured_doc = json.load(fh)
+            if isinstance(captured_doc, dict):
+                captured_doc = (captured_doc.get("captured")
+                                or captured_doc)
+            if isinstance(captured_doc, list):
+                captured.update({fid: True
+                                 for fid in captured_doc})
+            else:
+                captured.update(captured_doc)
         now = (datetime.fromisoformat(args.now.replace("Z", "+00:00"))
                if args.now else datetime.now(wat))
         if now.tzinfo is None:
@@ -202,8 +278,7 @@ def main(argv=None):
                       sweep.due_after_restart(fixtures, now)},
                      sort_keys=True))
     missed = [f for f in fixtures
-              if (f["kickoff"] - now).total_seconds() / 60.0
-              < WINDOW_LATE_MINUTES]
+              if (f["kickoff"] - now).total_seconds() <= 0]
     return 2 if coverage["alarm"] and missed else 0
 
 
