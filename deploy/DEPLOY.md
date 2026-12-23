@@ -300,9 +300,18 @@ ADMIN_PAPERCLIP_MAPPINGS_PATH is optional: set it to a private file
 path and God Mode incident to Paperclip task to run mappings survive
 restart, so a retry cannot create a second task. Leave it unset for
 in-memory only. A corrupt mappings file blocks Paperclip task
-creation instead of risking a duplicate. Paperclip itself is a
-separate Docker deployment, task creation defaults off, and no
-Paperclip address or credential is read by this setting.
+creation instead of risking a duplicate. Paperclip itself is an
+isolated Docker stack on the shared server, with separate network,
+volumes, database, environment, secrets, limits, and domain. One
+shared private network joins only the God Mode server and Paperclip
+server; no client stack joins it and no stack reaches another
+database. The Paperclip interface stays private and the GOAT Model
+Context Protocol endpoint is reachable only from the Paperclip
+stack, never publicly. Directives go to the Paperclip Chief
+Executive Officer only. Write tools start Ask first, destructive
+tools start Off, and ship and deploy stays Off until Peter decides
+that authority. Task creation defaults off, and no Paperclip
+address or credential is read by this setting.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.

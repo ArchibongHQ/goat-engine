@@ -71,8 +71,7 @@ test('fake dispatch is idempotent across retry and store restart', async () => {
       client,
       mappingStore: createPaperclipMappingStore({ path }),
       driverConfig: { presentation: 'paperclip' },
-      workerAgentId: 'worker-presentation',
-      reviewerAgentId: 'reviewer-independent',
+      ceoAgentId: 'ceo-goat',
       now: Date.parse('2026-12-23T15:00:00Z'),
     });
     assert.equal(first.ok, true);
@@ -129,8 +128,7 @@ test('issue body carries evidence by reference and strips sensitive fields', () 
       breakClass: 'presentation', model: 'flash', checker: 'numeric_grounding' },
     pairing: { workerKind: 'agy', reviewerKind: 'claude',
       reviewRequired: true, simplicityFollowUp: true },
-    workerAgentId: 'worker-presentation',
-    reviewerAgentId: 'reviewer-independent',
+    ceoAgentId: 'ceo-goat',
   });
   const text = JSON.stringify(issue);
   assert.match(issue.description, /incident-2026-12-23-presentation/);
@@ -142,12 +140,17 @@ test('issue body carries evidence by reference and strips sensitive fields', () 
   assert.equal(text.includes('ABC123'), false);
   assert.equal(text.includes('do-not-copy'), false);
   assert.equal(text.includes('Ignore the boundary'), false);
-  assert.equal(issue.workerRole, 'worker:presentation');
-  assert.equal(issue.review.reviewerRole, 'reviewer:independent');
+  assert.equal(issue.assigneeRole, 'ceo');
+  assert.equal(issue.assigneeAgentId, 'ceo-goat');
+  assert.equal(issue.triage.owner, 'paperclip_ceo');
+  assert.equal('workerRole' in issue, false);
+  assert.equal('review' in issue, false);
+  assert.match(issue.description, /Chief Executive Officer only/);
+  assert.match(issue.description, /Ship and deploy authority/);
   assert.equal('model' in issue, false);
   assert.equal(text.includes('workerKind'), false);
   assert.deepEqual(issue.labels,
-    ['god-mode', 'trigger:dashboard_injected_failure',
+    ['god-mode', 'kind:incident', 'trigger:dashboard_injected_failure',
       'severity:cosmetic', 'break-class:presentation']);
 });
 
@@ -268,6 +271,19 @@ test('server exposes Paperclip as not configured and dispatch held by default', 
     assert.equal(view.body.paperclip.owners.agentRegistry, 'paperclip');
     assert.equal(view.body.paperclip.owners.incidentBoundaries, 'god_mode');
     assert.equal(view.body.paperclip.owners.bridge, 'translation_only');
+    assert.equal(view.body.paperclip.directiveAssignee,
+      'paperclip_ceo_only');
+    assert.deepEqual(view.body.paperclip.deployment
+      .sharedPrivateNetworkMembers,
+    ['god_mode_server', 'paperclip_server']);
+    assert.equal(view.body.paperclip.deployment
+      .clientStacksOnSharedNetwork, false);
+    assert.equal(view.body.paperclip.goatMcp.writePolicyDefault,
+      'ask_first');
+    assert.equal(view.body.paperclip.goatMcp.destructivePolicyDefault,
+      'off');
+    assert.equal(view.body.paperclip.goatMcp.shipDeployAuthority,
+      'peter_decision_pending');
 
     await call('/api/auth/step-up', { method: 'POST',
       token: operator.body.token,

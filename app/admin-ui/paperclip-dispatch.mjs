@@ -1,9 +1,14 @@
 // Paperclip dispatch adapter for God Mode, built before the server exists.
 //
-// Paperclip is not set up yet. It will live in its own separate Docker
-// deployment, not inside GOAT's server or stack, with its own database and
-// backups. Hosting and purchase stay Peter's decision. The agent runtime
-// decision also stays held, and Codex and OpenCode stay uninstalled.
+// Paperclip is not set up yet. One virtual private server will host
+// isolated Docker stacks with separate networks, volumes, databases,
+// environment, secrets, resource limits, and domains. One shared private
+// network joins only the God Mode server and the Paperclip server. No
+// client stack joins it, no stack reaches another database, the Paperclip
+// interface stays private, and the GOAT Model Context Protocol endpoint is
+// reachable only from the Paperclip stack, never publicly. Hosting,
+// purchase, and agent runtime stay Peter's decisions, and Codex and
+// OpenCode stay uninstalled.
 //
 // This module therefore ships inert. The driver defaults to none for every
 // task class. No public address is accepted. No credential is read from the
@@ -11,13 +16,18 @@
 // client can only be injected server side after provisioning, secure capture,
 // read-only sync proof, and then single-class dispatch proof, in that order.
 //
-// God Mode stays the safety gate and incident truth. Paperclip would own the
-// agent task only after the repair router allows the work. Herdr remains the
-// terminal layer. One incident gets one execution driver and one Paperclip
-// issue, even across retries and restarts.
+// God Mode and the backend maintain status as built. No repair or fix on
+// the GOAT backend is driven by GOAT's own agents. Every notification,
+// task, and directive goes idempotently to the Paperclip Chief Executive
+// Officer only. The Chief Executive Officer triages and delegates inside
+// Paperclip and may direct backend changes through the narrow Model
+// Context Protocol contract. Ship and deploy authority is Peter's
+// unanswered decision and is never assumed here. One incident gets one
+// Paperclip issue, even across retries and restarts.
 import { classifyRepair, FORBIDDEN_TOUCHES } from './auto-repair-router.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { SLIM_AGENT_INSTRUCTIONS } from './herdr-agents.mjs';
+import { PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT } from './goat-mcp-policy.mjs';
 
 export const DISPATCH_DRIVERS = Object.freeze(['none', 'herdr', 'paperclip']);
 export const PAPERCLIP_DEFAULT_DRIVER = 'none';
@@ -426,8 +436,7 @@ export function createPaperclipMappingStore({ path = null } = {}) {
 // no path into Paperclip task text.
 export function buildPaperclipIssue(event = {}, {
   assignment,
-  workerAgentId = null,
-  reviewerAgentId = null,
+  ceoAgentId = null,
 } = {}) {
   const incidentId = cleanId(event.incidentId);
   if (!incidentId) throw new Error('Paperclip incident identifier is required.');
@@ -438,8 +447,12 @@ export function buildPaperclipIssue(event = {}, {
   const stage = cleanLabel(event.stage, 'unknown');
   const gateResult = cleanLabel(event.gateResult, 'unknown');
   const affected = cleanCount(event.affectedFixtureCount);
+  const directiveKind = ['notification', 'task', 'directive', 'incident']
+    .includes(event.directiveKind) ? event.directiveKind : 'incident';
   const lines = [
-    'God Mode incident reference: ' + incidentId,
+    'God Mode ' + directiveKind + ' reference: ' + incidentId,
+    'Assignee: Paperclip Chief Executive Officer only. Triage and delegate '
+      + 'inside Paperclip. God Mode assigns no worker directly.',
     'God Mode evidence path: /operations/incidents/' + incidentId,
     'Trigger: ' + trigger,
     'Severity: ' + severity,
@@ -454,8 +467,13 @@ export function buildPaperclipIssue(event = {}, {
     'Required proof: add a regression test that fails before the fix, '
       + 'fix at cause, pass the exact head gate, merge, deploy merged code, '
       + 'and prove health before God Mode closes the incident.',
-    'Review: independent reviewer required. Ask whether this is as simple '
-      + 'as it can be, then simplify once more if it can.',
+    'Review: the Chief Executive Officer assigns an independent reviewer. '
+      + 'Ask whether this is as simple as it can be, then simplify once '
+      + 'more if it can.',
+    'Backend access: named GOAT Model Context Protocol tools only. No raw '
+      + 'shell, database, Docker, arbitrary command, credential, money '
+      + 'movement, or standing rule change. Ship and deploy authority '
+      + 'waits on Peter and is not assumed.',
     'Data rule: evidence by reference only. Do not request or record '
       + 'subscriber identity, picks, codes, credentials, or secrets.',
     '',
@@ -463,17 +481,17 @@ export function buildPaperclipIssue(event = {}, {
     ...SLIM_AGENT_INSTRUCTIONS.map((line) => '- ' + line),
   ];
   return {
-    title: `God Mode repair ${incidentId}`,
+    title: `God Mode ${directiveKind} ${incidentId}`,
     description: lines.join('\n'),
     externalRef: incidentId,
-    labels: ['god-mode', `trigger:${trigger}`, `severity:${severity}`,
-      `break-class:${breakClass}`],
-    assigneeAgentId: cleanId(workerAgentId),
-    workerRole: `worker:${breakClass}`,
-    review: {
-      required: true,
-      reviewerAgentId: cleanId(reviewerAgentId),
-      reviewerRole: 'reviewer:independent',
+    labels: ['god-mode', `kind:${directiveKind}`, `trigger:${trigger}`,
+      `severity:${severity}`, `break-class:${breakClass}`],
+    assigneeAgentId: cleanId(ceoAgentId),
+    assigneeRole: 'ceo',
+    triage: {
+      owner: 'paperclip_ceo',
+      delegateInsidePaperclip: true,
+      independentReviewRequired: true,
       simplicityFollowUp: true,
     },
   };
@@ -503,6 +521,14 @@ export function buildPaperclipStatus({
     readOnly: true,
     source: 'paperclip',
     notifications: 'off',
+    directiveAssignee: 'paperclip_ceo_only',
+    deployment: PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT,
+    goatMcp: {
+      reachability: 'paperclip_stack_only_never_public',
+      writePolicyDefault: 'ask_first',
+      destructivePolicyDefault: 'off',
+      shipDeployAuthority: 'peter_decision_pending',
+    },
     owners: PAPERCLIP_FUNCTION_OWNERS,
     deepLinks: {
       company: `/companies/${company}`,
@@ -532,8 +558,7 @@ export async function dispatchRepairViaPaperclip(event = {}, {
   client = null,
   mappingStore = createPaperclipMappingStore(),
   driverConfig = {},
-  workerAgentId = null,
-  reviewerAgentId = null,
+  ceoAgentId = null,
   auditStore = null,
   notify = null,
   now = Date.now(),
@@ -597,9 +622,7 @@ export async function dispatchRepairViaPaperclip(event = {}, {
       mapping: claim.mapping, stage: 'duplicate_refused' };
   }
 
-  const issue = buildPaperclipIssue(event, {
-    assignment, workerAgentId, reviewerAgentId,
-  });
+  const issue = buildPaperclipIssue(event, { assignment, ceoAgentId });
   const created = await client.createIssue(issue);
   if (!created?.ok) {
     const error = cleanLabel(created?.error, 'paperclip_unavailable');
@@ -618,13 +641,12 @@ export async function dispatchRepairViaPaperclip(event = {}, {
     issueId: created.issueId,
     runId: created.runId || null,
     status: created.status || 'queued',
-    workerRole: issue.workerRole,
-    reviewerRole: issue.review.reviewerRole,
+    assigneeRole: issue.assigneeRole,
   });
   if (typeof notify === 'function') {
     await notify({
       section: 'agents', channel: 'slack', severity: assignment.severity,
-      summary: 'Repair dispatched to Paperclip with independent review.',
+      summary: 'Directive sent to the Paperclip Chief Executive Officer for triage.',
       soundSection: 'agents',
     });
   }

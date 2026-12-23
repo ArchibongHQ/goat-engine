@@ -2709,8 +2709,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           client: paperclipClient,
           mappingStore: paperclipMappingStore,
           driverConfig: paperclipDriverConfig,
-          workerAgentId: env.paperclipWorkerAgentId || null,
-          reviewerAgentId: env.paperclipReviewerAgentId || null,
+          ceoAgentId: env.paperclipCeoAgentId || null,
           auditStore: auditLog,
           now: now().getTime(),
           notify: async (note) => notificationRouter.route({
