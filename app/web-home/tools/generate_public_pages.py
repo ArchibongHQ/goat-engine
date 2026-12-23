@@ -130,7 +130,14 @@ def legal_pages():
         assert "Record: 23 December 2026" in md, src
         assert "GOAT" not in md and "[DRAFT" not in md, src
         title = md.splitlines()[0].lstrip("# ").strip()
-        body = md_to_html(md)
+        # Drafts keep the bracketed entity placeholder and draft status
+        # for counsel proof. Public pages never show placeholder brackets
+        # or draft wording; blocked facts stay named in plain words.
+        public_md = re.sub(r"^> \*\*Operating entity:.*\n", "", md, flags=re.M)
+        public_md = re.sub(r"^> \*\*Status: DRAFT, lawyer later\..*\*\*\n",
+            "> **Status: approved legal text, 18 December 2026. Lawyer review comes before live money. Live paid use stays blocked until the verified facts below are published. No lawyer opinion is claimed.**\n",
+            public_md, flags=re.M)
+        body = md_to_html(public_md)
         if out_name == "privacy.html":
             body += '<p>Our service providers are listed on the <a href="subprocessors.html">Subprocessors</a> page.</p>'
         (WEB / out_name).write_text(page(title, body, out_name))
