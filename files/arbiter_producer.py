@@ -29,10 +29,17 @@ Slips fill through the repository slip builder from the Arbiter
 final picks only, under the approved slip rules, with no padding
 and no run folder sorting.
 
-Output: arbiter_record.json plus verdicts_arbiter.json. The second
-file keeps the verdict shape slips and report already read, with an
-arbiter stamp naming both engine picks, the chosen engine and the
-final pick at the odds that engine chose. The Arbiter record
+Output: arbiter_record.json, verdicts_arbiter.json and
+slips_arbiter.json for audit, plus the applied finals promoted
+into the canonical verdicts.json and slips.json every consumer
+reads. The pre-Arbiter source is kept as verdicts_pre_arbiter.json
+so a rerun rebuilds from the GOAT board, never from its own
+finals. Sidecars alone shipped a pre-Arbiter board on 23 Dec 2026:
+76 selections, headline pool 2, 9 games booked, most slips empty,
+while the sidecar held 21 bookable clean legs. Each promoted row
+carries an arbiter stamp naming both engine picks, the chosen
+engine and the final pick at the odds that engine chose. The
+Arbiter record
 chooses one engine pick for every fixture and never rejects both
 picks, but the board verdict keeps its own gates. A no bet verdict
 stays no bet with its reason, because a story pick behind a no bet
@@ -465,6 +472,43 @@ def _enrich_card(card, row, event, pick, now_ts):
     return card
 
 
+def _write_json(path, document):
+    """Atomic JSON write: readers never see a half written board."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(document, fh, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _source_envelope(run_dir):
+    """The pre-Arbiter verdict envelope, and whether it was kept.
+
+    After promotion the canonical verdicts.json holds Arbiter
+    finals. A rerun must rebuild from the kept pre-Arbiter source,
+    or the GOAT card would be built from the Arbiter final and the
+    two engine cards would collapse into one. A promoted board
+    with no kept source fails closed by name.
+    """
+    with open(os.path.join(run_dir, "verdicts.json"),
+              encoding="utf-8") as fh:
+        canonical = json.load(fh)
+    rows = _rows(canonical, "verdicts")
+    promoted = bool(
+        isinstance(canonical, dict)
+        and canonical.get("arbiter_promoted")) or any(
+            isinstance(row.get("arbiter"), dict) for row in rows)
+    if not promoted:
+        return canonical, False
+    pre_path = os.path.join(run_dir, "verdicts_pre_arbiter.json")
+    if not os.path.exists(pre_path):
+        raise ValueError(
+            "verdicts.json already holds Arbiter finals and "
+            "verdicts_pre_arbiter.json is missing, so the GOAT "
+            "source board cannot be rebuilt honestly")
+    with open(pre_path, encoding="utf-8") as fh:
+        return json.load(fh), True
+
+
 def build(run_dir, now=None, future_only=True, checker=None):
     """Build the live Arbiter record for one run folder.
 
@@ -476,8 +520,7 @@ def build(run_dir, now=None, future_only=True, checker=None):
     the summary and the board stamp name that plainly.
     """
     now = now or datetime.now(WAT)
-    with open(os.path.join(run_dir, "verdicts.json"), encoding="utf-8") as fh:
-        verdicts = json.load(fh)
+    verdicts, _kept_source = _source_envelope(run_dir)
     rows = _rows(verdicts, "verdicts")
     restored = []
     fixtures_path = os.path.join(run_dir, "fixtures.json")
@@ -561,8 +604,11 @@ def build(run_dir, now=None, future_only=True, checker=None):
             result["summary"]["judge_fallback_causes"],
     }
     applied = apply_to_verdicts(result, rows, now=now)
+    slips_document = {}
     result["repository_slips"] = repository_slips(
-        result, applied, now, run_dir=run_dir)
+        result, applied, now, run_dir=run_dir,
+        document=slips_document)
+    result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
     # Board level verification before booking (Peter order,
     # 18:10 West Africa Time on 21 December 2026). Any failure
@@ -867,10 +913,17 @@ def apply_to_verdicts(result, rows, now=None):
                     # other leg must never carry across.
                     new["slip_eligible"] = None
                     new["slip_ineligible_reason"] = None
-                    labels = list(new.get("gate_labels") or [])
-                    if "arbiter_chosen_leg_regate" not in labels:
-                        labels.append("arbiter_chosen_leg_regate")
-                    new["gate_labels"] = labels
+                    # Gate labels judged the board leg: story
+                    # alignment, value, audit and thin labels for
+                    # that leg must not judge a different chosen
+                    # leg. Carrying them held the 23 Dec 2026
+                    # headline pool at 2 while 19 finals passed
+                    # every fence that judged their own leg. The
+                    # chosen leg is re-gated below and by the
+                    # clean pool gate, audit stamp and coherence
+                    # check, so no fence is weakened.
+                    new["gate_labels"] = [
+                        "arbiter_chosen_leg_regate"]
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
                 audit_status = audit_card.get("status")
@@ -978,7 +1031,8 @@ def apply_to_verdicts(result, rows, now=None):
     return out
 
 
-def repository_slips(result, applied, now, run_dir=None):
+def repository_slips(result, applied, now, run_dir=None,
+                     document=None):
     """Fill slips through the repository slip builder only.
 
     The pool is the Arbiter final picks and nothing else. Each final
@@ -1010,6 +1064,15 @@ def repository_slips(result, applied, now, run_dir=None):
         built = slip_builder.build_slips(
             finals, cfg=cfg, regen_time=now, events=events,
             enrichment=enrichment, run_dir=run_dir)
+        if document is not None:
+            # The canonical slips.json document, in the shape the
+            # report writer ships, so promotion and report rebuild
+            # can never disagree about which pool filled the slips.
+            import tomorrow_close
+            doc = slip_builder.slips_document(
+                built, slip_builder.display_map(cfg))
+            tomorrow_close.stamp_slips(doc["slips"])
+            document.update(doc)
     except Exception as exc:
         return {"source": "repository_slip_builder",
                 "pool": "arbiter_final_picks_only",
@@ -1045,20 +1108,52 @@ def main(argv=None):
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--all-fixtures", action="store_true")
     args = parser.parse_args(argv)
+    source_envelope, kept_source = _source_envelope(args.run_dir)
     result, rows, selected = build(
         args.run_dir, future_only=not args.all_fixtures,
         checker=arbiter_judge.default_judge_checker())
+    slips_document = result.pop("_canonical_slips_document", {})
     record_path = os.path.join(args.run_dir, "arbiter_record.json")
     verdicts_path = os.path.join(args.run_dir, "verdicts_arbiter.json")
-    with open(record_path, "w", encoding="utf-8") as fh:
-        json.dump(result, fh, ensure_ascii=False)
+    _write_json(record_path, result)
     applied = apply_to_verdicts(result, rows)
-    with open(verdicts_path, "w", encoding="utf-8") as fh:
-        json.dump({"verdicts": applied}, fh, ensure_ascii=False)
+    for applied_row in applied:
+        applied_row["exclusion_reason"] = (
+            result.get("exclusion_reasons") or {}).get(
+                str(applied_row.get("eventId")))
+    _write_json(verdicts_path, {"verdicts": applied})
     slips_path = os.path.join(args.run_dir, "slips_arbiter.json")
-    with open(slips_path, "w", encoding="utf-8") as fh:
-        json.dump(result.get("repository_slips") or {}, fh,
-                  ensure_ascii=False)
+    _write_json(slips_path, result.get("repository_slips") or {})
+    # Promote the finals into the canonical files every consumer
+    # reads: report, checklist, release gate, booker and telegram.
+    # Sidecars alone shipped the pre-Arbiter board on 23 Dec 2026.
+    # Producer faults or a failed slip build fail closed: sidecars
+    # stand for audit and the canonical board is left untouched.
+    promoted = False
+    slips_built = (result.get("repository_slips") or {}).get(
+        "status") == "built" and bool(slips_document.get("slips"))
+    if result["summary"]["producer_faults"] == 0 and slips_built:
+        if not kept_source:
+            _write_json(
+                os.path.join(args.run_dir,
+                             "verdicts_pre_arbiter.json"),
+                source_envelope)
+        canonical = dict(source_envelope) if isinstance(
+            source_envelope, dict) else {}
+        canonical["verdicts"] = applied
+        canonical["arbiter_promoted"] = True
+        canonical["arbiter_promoted_at_wat"] = (
+            result.get("generated_at_wat"))
+        canonical["arbiter_source"] = "verdicts_pre_arbiter.json"
+        _write_json(os.path.join(args.run_dir, "verdicts.json"),
+                    canonical)
+        slips_document["date"] = canonical.get("date")
+        slips_document["generated_at"] = (
+            result.get("generated_at_wat"))
+        slips_document["pool"] = "arbiter_final_picks_only"
+        _write_json(os.path.join(args.run_dir, "slips.json"),
+                    slips_document)
+        promoted = True
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],
                       "chosen": result["summary"]["chosen"],
                       "chosen_goat": result["summary"]["chosen_goat"],
@@ -1081,8 +1176,9 @@ def main(argv=None):
                       "producer_faults": result["summary"]["producer_faults"],
                       "agreements": result["summary"]["agreements"],
                       "booking_allowed": result["booking_allowed"],
+                      "canonical_promoted": promoted,
                       "record": record_path, "verdicts": verdicts_path}, indent=1))
-    return 0 if result["summary"]["producer_faults"] == 0 else 2
+    return 0 if promoted else 2
 
 
 if __name__ == "__main__":
