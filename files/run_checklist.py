@@ -1460,9 +1460,12 @@ def empty_slip_check(sdata):
     fix. Silent is the defect: an empty category with no named
     reason FAILs at any rate, a qualified-but-empty category
     whose reason does not name the qualified count FAILs, and
-    over half the categories empty is a loud WARN naming the
-    rate and categories, never a quiet PASS (20 Dec 2026:
-    17 of 27 empty, 63 percent, found by Peter)."""
+    over half the categories empty FAILs naming the rate and
+    categories (20 Dec 2026: 17 of 27 empty, 63 percent, found
+    by Peter; 23 Dec 2026 the same shape shipped as a warning
+    on an eighty eligible selection board, so warning was not
+    a gate). Thin days are judged by the completeness gate
+    eligible count; this check judges category shape only."""
     slips = []
     if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
         slips = [s for s in sdata["slips"] if isinstance(s, dict)]
@@ -1503,10 +1506,13 @@ def empty_slip_check(sdata):
         return "FAIL", (base + "; qualified legs shipped none "
                         "without naming the qualified count: "
                         + ", ".join(silent_qualified))
+    if rate > 0.5 and total >= 10:
+        return "FAIL", (base + "; over half empty on a main "
+                        "board, board withheld, no padding added")
     if rate > 0.5:
-        return "WARN", (base + "; over half empty, every empty "
-                        "category carries its named reason, no "
-                        "padding added")
+        return "WARN", (base + "; over half empty on a thin "
+                        "early board, every empty category "
+                        "carries its named reason")
     return "PASS", base + "; every empty category named"
 
 
