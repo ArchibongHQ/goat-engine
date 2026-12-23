@@ -567,7 +567,7 @@ def _source_envelope(run_dir, early=False):
 
 
 def build(run_dir, now=None, future_only=True, checker=None,
-          early=False):
+          early=False, board_type=None):
     """Build the live Arbiter record for one run folder.
 
     GOAT and Oracle cards come from the card producers in
@@ -666,7 +666,8 @@ def build(run_dir, now=None, future_only=True, checker=None,
     slips_document = {}
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir,
-        document=slips_document, early=early)
+        document=slips_document, early=early,
+        board_type=board_type)
     result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
     # Board level verification before booking (Peter order,
@@ -1091,7 +1092,7 @@ def apply_to_verdicts(result, rows, now=None):
 
 
 def repository_slips(result, applied, now, run_dir=None,
-                     document=None, early=False):
+                     document=None, early=False, board_type=None):
     """Fill slips through the repository slip builder only.
 
     The pool is the Arbiter final picks and nothing else. Each final
@@ -1122,9 +1123,12 @@ def repository_slips(result, applied, now, run_dir=None,
                         events = loaded
                     else:
                         enrichment = loaded
+        declared_board_type = board_type or (
+            "early" if early else "main")
         built = slip_builder.build_slips(
             finals, cfg=cfg, regen_time=now, events=events,
-            enrichment=enrichment, run_dir=run_dir)
+            enrichment=enrichment, run_dir=run_dir,
+            board_type=declared_board_type)
         if document is not None:
             # The canonical slips.json document, in the shape the
             # report writer ships, so promotion and report rebuild
@@ -1169,6 +1173,11 @@ def main(argv=None):
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--all-fixtures", action="store_true")
     parser.add_argument(
+        "--board-type", choices=("main", "remaining-fixtures",
+                                  "early"), default=None,
+        help="declare the board type before slips are built; "
+             "remaining-fixtures is never inferred after empties")
+    parser.add_argument(
         "--early", action="store_true",
         help="promote the early pass files (early_verdicts.json "
              "and early_slips.json) instead of the main pair")
@@ -1179,7 +1188,7 @@ def main(argv=None):
     result, rows, selected = build(
         args.run_dir, future_only=not args.all_fixtures,
         checker=arbiter_judge.default_judge_checker(),
-        early=args.early)
+        early=args.early, board_type=args.board_type)
     slips_document = result.pop("_canonical_slips_document", {})
     record_path = os.path.join(args.run_dir, names["record"])
     verdicts_path = os.path.join(

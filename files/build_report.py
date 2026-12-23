@@ -41,6 +41,7 @@ try:
 except ImportError:
     board_honesty = None
 import board_presentation  # DS19: labels/EV/age/reasons/coverage
+import empty_majority_gate  # shared feasible-core gate record
 # No silent fallback: a missing presentation module withholds the
 # board by failing the build, never renders pre-DS19 Selection
 # labels. Slice D merged first in the D, A, B, C sequence, so the
@@ -69,6 +70,42 @@ except ImportError:
 # Batch B eligibility summary_lines from the last build_slips() call,
 # rendered by main(); empty when the v2 path did not run.
 LAST_ELIGIBILITY_LINES = []
+LAST_EMPTY_MAJORITY_GATE = None
+
+
+def remaining_fixtures_banner_html(slips, gate_record):
+    """Reader label for a declared remaining-fixtures board.
+
+    The board type was declared before building. Impossible core
+    categories are recomputed from the frozen lawful pool and
+    named with their proof. An empty 3 odds slip makes no Free
+    Trial claim and does not use the one-time reveal.
+    """
+    if not isinstance(gate_record, dict) or \
+            gate_record.get("board_type") != "remaining-fixtures":
+        return ""
+    result = empty_majority_gate.assess({
+        "board_type": "remaining-fixtures",
+        "empty_majority_gate": gate_record,
+        "slips": slips or [],
+    }, stage="prebooking")
+    impossible = result.get("impossible_core") or {}
+    impossible_text = "; ".join(
+        "%s, %s" % (name, proof)
+        for name, proof in impossible.items()) or "none"
+    three_odds_empty = (
+        "three_odds" in impossible
+        or "three_odds" in (result.get("empty_core") or []))
+    trial_text = (
+        " The 3 odds slip is empty, so this board makes no "
+        "Free Trial claim and the one-time Free Trial reveal "
+        "is not used." if three_odds_empty else "")
+    return (
+        "<section class=\"panel\"><h2>Remaining fixtures board</h2>"
+        "<p>This board was declared as remaining fixtures before "
+        "the slips were built. It is not judged as a full main "
+        "board. The impossible core categories are %s.%s</p>"
+        "</section>" % (html.escape(impossible_text), trial_text))
 try:
     import p2_joint_xg as _p2  # P2 joint honesty + xG-fallback labels
 except Exception:
@@ -815,7 +852,7 @@ def _sharp_flag_suffix(v):
 
 def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 run_dir=None, sharp_closes=None, story_verdicts=None,
-                regen_time=None):
+                regen_time=None, board_type="main"):
     """Build the report's slip table from the slips config (NE11).
 
     Leg lists come from slip_builder.build_slips() — the config is the
@@ -885,8 +922,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         stakes_as_of=stakes_as_of,
         team_mapping=team_mapping,
         sharp_closes=sharp_closes,
-        story_verdicts=story_verdicts)
-    global LAST_ELIGIBILITY_LINES
+        story_verdicts=story_verdicts, board_type=board_type)
+    global LAST_ELIGIBILITY_LINES, LAST_EMPTY_MAJORITY_GATE
     if slip_eligibility is not None:
         # Batch B: scoped verifier flags + data-rich route; the
         # eligibility summary_lines render in ad_wiring_section().
@@ -898,6 +935,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         LAST_ELIGIBILITY_LINES = []
         built = slip_builder.build_slips(verdicts, data, cfg,
                                          **_build_kwargs)
+    LAST_EMPTY_MAJORITY_GATE = next(
+        (info.get("empty_majority_gate") for info in built.values()
+         if isinstance(info, dict)
+         and info.get("empty_majority_gate")), None)
     display = slip_builder.display_map(cfg)
     byid = {v["eventId"]: v for v in verdicts}
     slips = []
@@ -4719,6 +4760,12 @@ def main(argv=None):
                          "delivery evidence so rep-build / "
                          "rep-deliver / wa-deliver PENDINGs close "
                          "on the rebuilt report, never stale")
+    ap.add_argument("--board-type",
+                    choices=("main", "remaining-fixtures", "early"),
+                    default="main",
+                    help="declare the board type before slips are "
+                         "built; remaining-fixtures is never "
+                         "inferred after empty slips are known")
     ap.add_argument("--revised", action="store_true",
                     help="REVISED / FRESH board superseding this "
                          "morning's board: banner + title label "
@@ -4844,7 +4891,8 @@ def main(argv=None):
         else build_slips(verdicts_sorted, verdicts_data, codes=codes,
                          events=events, sharp_closes=sharp_closes,
                          story_verdicts=story_by_id,
-                         regen_time=datetime.now(timezone.utc))
+                         regen_time=datetime.now(timezone.utc),
+                         board_type=args.board_type)
     # Overnight code comes from the early pass's early_codes.json, never
     # hardcoded: a stale literal here once named a superseded code
     # (KWTDBC) instead of the real early-pass code. Fall back to the
@@ -4946,6 +4994,10 @@ def main(argv=None):
                        # against the stamp, not its own env
                        # (16 Dec 2026 slip-build FAIL).
                        "ranking_flags": slip_builder.ranking_flags(),
+                       "board_type": (LAST_EMPTY_MAJORITY_GATE or {}
+                                      ).get("board_type"),
+                       "empty_majority_gate":
+                           LAST_EMPTY_MAJORITY_GATE,
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
@@ -5120,6 +5172,10 @@ def main(argv=None):
         revised_banner = _rb.revised_banner_html(
             report_date_long, _revised_pairs)
         revised_title = "REVISED / FRESH — "
+    remaining_banner = remaining_fixtures_banner_html(
+        slips, LAST_EMPTY_MAJORITY_GATE)
+    if remaining_banner and not revised_title:
+        revised_title = "Remaining fixtures, "
     # D-20 (10 Dec 2026): scored-share census in the board header.
     # Fail-open: a census that cannot be computed is printed as
     # unavailable, never a guessed zero, and never blocks the board.
@@ -5268,6 +5324,7 @@ def main(argv=None):
 <a href="#checks">Checks</a><a href="#notes">Notes</a></div></nav>
 <main>
 {revised_banner}
+{remaining_banner}
 <section id="summary"><h2>Summary</h2>
 <p class="lede">Start here. Booked slips come next. Empty slips are
 grouped after them with plain reasons. Fixture cards and audit detail

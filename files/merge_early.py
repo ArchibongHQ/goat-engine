@@ -44,6 +44,13 @@ except ImportError as _parity_err:  # fail closed, like board_gate
 else:
     _PARITY_ERR = None
 try:
+    import empty_majority_gate as _empty_gate
+except ImportError as _empty_gate_err:
+    _empty_gate = None
+    _EMPTY_GATE_ERR = _empty_gate_err
+else:
+    _EMPTY_GATE_ERR = None
+try:
     from board_gate import gate_early_verdicts
 except ImportError as _bg_err:  # pragma: no cover - staged layout
     gate_early_verdicts = None
@@ -446,6 +453,15 @@ def eligible(v):
         return False, f"swap_target_{tv}"
     return False, f"unknown_action:{action}"
 
+def _early_gate_record(eligible_count):
+    if _empty_gate is None:
+        raise SystemExit(
+            "empty_majority_gate unavailable (%s) -- early board "
+            "type cannot be frozen, do not book" % _EMPTY_GATE_ERR)
+    return _empty_gate.frozen_record(
+        "early", eligible_count, {})
+
+
 def main():
     global VERDICTS_BY_ID
     mode = sys.argv[1] if len(sys.argv) > 1 else "merge"
@@ -503,6 +519,9 @@ def main():
                                     "supported legs only. Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                      "board_type": "early",
+                      "empty_majority_gate": _early_gate_record(
+                          len(selections)),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         _run_early_artifacts_or_report(RUN, DATE)
@@ -556,6 +575,9 @@ def main():
                                     "Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                      "board_type": "early",
+                      "empty_majority_gate": _early_gate_record(
+                          len(elig)),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         report = {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),

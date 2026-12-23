@@ -12,7 +12,8 @@ twenty fixtures were acquired is withheld, never padded.
 booked fixtures and most categories empty passed with warnings,
 so the gate now also withholds when eligible selections reach
 ten and either unique slip or booked fixtures fall below one
-quarter of eligible, or over half the categories ship empty.
+quarter of eligible, or over half the feasible core categories ship empty under the
+shared empty-majority gate approved 23 Dec 2026.
 """
 import json
 import os
@@ -20,6 +21,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 import board_presentation
+import empty_majority_gate
 
 
 def _parse_time(value):
@@ -114,7 +116,11 @@ def check_completeness(run_dir):
                     leg.get("eventId") or leg.get("event_id")):
                 leg_ids.append(str(leg.get("eventId")
                                    or leg.get("event_id")))
-        if len(legs) == 0:
+        if len(legs) == 0 and not (
+                (slip.get("category") or slip.get("name"))
+                == "singles_basket" and any(
+                    (single or {}).get("legs")
+                    for single in slip.get("singles") or [])):
             thin_truth.append(
                 "The slip named %s has zero legs, where zero "
                 "means no leg qualified, so it ships empty and "
@@ -173,9 +179,17 @@ def check_completeness(run_dir):
                 == "SELECTION"
                 and row.get("slip_eligible") is True
                 and _bookable(row)]
-    empty_count = sum(
-        1 for slip in slips
-        if not (slip.get("legs") or slip.get("selections") or []))
+    try:
+        with open(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "slips_config.json"), encoding="utf-8") as fh:
+            gate_config = json.load(fh)
+    except (OSError, ValueError):
+        gate_config = None
+    gate_result = empty_majority_gate.assess(
+        slips_doc, stage="completeness",
+        eligible_count=len(eligible), config=gate_config)
+    empty_count = gate_result["empty_active_category_count"]
     booked_ids = []
     codes_path = os.path.join(run_dir, "codes.json")
     if os.path.exists(codes_path):
@@ -214,20 +228,32 @@ def check_completeness(run_dir):
                 "drops collapsed coverage after the pre "
                 "booking gate and the board is withheld"
                 % (len(set(booked_ids)), len(eligible), floor))
-        if slips and empty_count * 2 > len(slips):
-            problems.append(
-                "the count of empty slip categories is %d of "
-                "%d, which is over half while %d selections "
-                "were slip eligible, so the board is withheld "
-                "instead of shipping empty categories as a "
-                "warning" % (empty_count, len(slips),
-                             len(eligible)))
+        problems.extend(gate_result["failures"])
+    if len(eligible) < 10 and isinstance(slips_doc, dict) \
+            and slips_doc.get("empty_majority_gate"):
+        problems.extend(gate_result["failures"])
     return {
         "acquired_fixture_count": len(fixture_ids),
         "verdict_row_count": len(verdicts),
         "missing_fixture_count": len(missing),
         "missing_event_ids": missing,
-        "slip_category_count": len(slips),
+        "slip_category_count": gate_result[
+            "active_category_count"],
+        "feasible_core_category_count": len(
+            gate_result["feasible_core"]),
+        "empty_core_category_count": len(
+            gate_result["empty_core"]),
+        "empty_optional_category_count": len(
+            gate_result["optional_empty"]),
+        "historical_retired_rows": gate_result[
+            "historical_retired_rows"],
+        "empty_majority_gate": {
+            "passed": gate_result["passed"],
+            "failures": gate_result["failures"],
+            "evidence": gate_result["evidence"],
+            "board_type": gate_result["board_type"],
+            "config_version": gate_result["config_version"],
+        },
         "slip_leg_count": len(leg_ids),
         "unique_slip_fixture_count": len(unique_leg_fixtures),
         "eligible_selection_count": len(eligible),

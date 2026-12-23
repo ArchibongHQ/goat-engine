@@ -1,7 +1,9 @@
 """Final Arbiter slip set, live build.
 
-Owner decision 19 Dec 2026 23:30 WAT: the recommended full set
-with trials (slip batch 1A to 10A, Arbiter batch 1A to 5A).
+Owner decision 23 Dec 2026 18:22 WAT: twenty-one active
+categories, thirteen core and eight optional. Six categories
+are retired and must not build on a new board. Feeling Lucky
+remains a separate WhatsApp-only special, not a board category.
 Arbiter final picks are the only booked pool. Engine picks print
 unbooked. One name, one definition, one pool. Layout version is
 part of every slip key. Live by owner order 20 Dec 2026.
@@ -16,40 +18,40 @@ CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # key, display, group, max legs, target legs or odds target, status, pool tag
 _DEFS = [
     ("single_pick", "Single Pick", "core", 1, 1, "trial", None),
-    ("double_pick", "Double Pick", "core", 2, 2, "trial", None),
+    ("steady_2", "Double Pick", "core", 2, 2, "trial", None),
     ("banker_treble", "Banker Treble", "core", 3, 3, "booked", None),
-    ("verified_three", "Verified Three", "core", 3, 3, "booked", "verified"),
-    ("short_5", "Short 5", "core", 5, 5, "trial", None),
-    ("singles_basket_10", "Singles Basket 10", "core", 10, 10, "trial", "singles"),
-    ("three_odds", "3 odds", "odds_band", 5, 3.0, "booked", "over_1_5"),
-    ("three_odds_enhanced", "3.0 Odds Enhanced", "odds_band", 5, 3.0, "trial", "paired_scoring"),
-    ("steady_5", "Steady 5", "odds_band", 8, 5.0, "booked", None),
-    ("bold_10", "Bold 10", "odds_band", 12, 10.0, "booked", None),
-    ("bold_20", "Bold 20", "odds_band", 16, 20.0, "booked", None),
-    ("long_50", "Long 50", "odds_band", 20, 50.0, "booked", None),
-    ("long_100", "Long 100+", "odds_band", 30, 100.0, "booked", None),
-    ("goal_rush", "Goal Rush", "strategy", 8, 8, "booked", "goals"),
-    ("corners_10", "Corners 10", "strategy", 10, 10, "booked", "corners"),
-    ("halves_10", "Halves 10", "strategy", 10, 10, "booked", "halves"),
-    ("clean_sheet", "Clean Sheet", "strategy", 5, 5, "booked", "clean_sheet_yes"),
-    ("plus_line_away_five", "Plus-Line Away Five", "strategy", 5, 5, "booked", "plus_line_away"),
-    ("value_picks", "Value Picks", "strategy", 6, 6, "booked", "value"),
-    ("ev_plus_six", "EV+ Six", "strategy", 6, 6, "booked", "ev_plus"),
-    ("top_3_slip_score", "Top 3 by Slip Score", "step_up", 3, 3, "trial", None),
-    ("top_8_slip_score", "Top 8 by Slip Score", "step_up", 8, 8, "trial", None),
-    ("lottery_ticket", "Lottery ticket", "step_up", 40, 40, "booked", "lottery"),
+    ("singles_basket", "Singles Basket", "core", 10, 10, "trial", "singles"),
+    ("three_odds", "3 odds", "core", 5, 3.0, "booked", "over_1_5"),
+    ("steady_5", "Steady 5", "core", 8, 5.0, "booked", None),
+    ("bold_10", "Bold 10", "core", 12, 10.0, "booked", None),
+    ("bold_20", "Bold 20", "core", 16, 20.0, "booked", None),
+    ("long_50", "Long 50", "core", 20, 50.0, "booked", None),
+    ("long_100", "Long 100+", "core", 30, 100.0, "booked", None),
+    ("goal_rush", "Goal Rush", "core", 8, 8, "booked", "goals"),
+    ("corners_10", "Corners Rush 10", "core", 10, 10, "booked", "corners"),
+    ("lottery_ticket", "Lottery ticket", "core", 40, 40, "booked", "lottery"),
+    ("three_odds_enhanced", "3.0 Odds Enhanced", "optional", 5, 3.0, "trial", "paired_scoring"),
+    ("halves_10", "Halves 10", "optional", 10, 10, "booked", "halves"),
+    ("clean_sheet", "Clean Sheet", "optional", 5, 5, "booked", "clean_sheet_yes"),
+    ("value_picks", "Value Picks", "optional", 6, 6, "booked", "value"),
+    ("ev_plus_six", "EV+ Six", "optional", 6, 6, "booked", "ev_plus"),
+    ("nonsenior", "NONSENIOR", "optional", 40, 40, "booked", "nonsenior"),
+    ("overnight", "Overnight", "optional", 40, 40, "early", "overnight"),
+    ("xg_10", "xG 10", "optional", 10, 10, "booked", "xg"),
     ("feeling_lucky", "Feeling Lucky", "special", 10, 10, "whatsapp_only", None),
-    ("nonsenior", "NONSENIOR", "special", 40, 40, "booked", "nonsenior"),
-    ("overnight", "Overnight", "special", 40, 40, "early", "overnight"),
-    ("xg_10", "xG 10", "special", 10, 10, "booked", "xg"),
 ]
 
 RETIRED_KEYS = frozenset([
-    "steady_2", "strongest_5", "top_3_treble", "three_odds_slip",
+    "strongest_5", "top_3_treble", "three_odds_slip",
     "top_10_singles", "best_value_5", "value_acca_10", "top_best_20",
     "forty_best", "goals", "match_result", "handicap_dnb", "btts",
     "halves", "team_goals", "corners", "cards_stats", "morning",
-    "afternoon", "night", "high_odds_acca", "top_5", "non_under_three",
+    "afternoon", "night", "high_odds_acca", "top_5",
+    # Retired by Peter on 23 Dec 2026. Historical records remain
+    # readable elsewhere; this builder must never revive them.
+    "top_3_slip_score", "top_5_slip_score", "top_8_slip_score",
+    "non_under_three", "verified_three", "plus_line_away_five",
+    "double_pick", "short_5", "singles_basket_10",
 ])
 
 # Presentation only. Never booked, never counted as slips.
@@ -82,6 +84,7 @@ def definitions(cfg=None):
             "slip_key": "%s:%s" % (cfg["layout_version"], key),
             "display": display,
             "group": group,
+            "gate_class": group,
             "max_legs": max_legs,
             "target": target,
             "status": status,
@@ -158,8 +161,11 @@ def slip_metrics(legs, exposure):
 def build_slips(final_picks, cfg=None):
     """Build the final set from Arbiter final picks only.
 
-    Smallest slips keep legs first under the exposure cap. Thin
-    slips ship short and say so. Nothing is padded.
+    Three Odds allocates first, Lottery second, other core next
+    and optional after core. Optional categories, Lottery and
+    Singles Basket do not spend or obey the three-appearance
+    overlap cap. Thin slips ship short and say so. Nothing is
+    padded.
     """
     cfg = cfg or load_config()
     cap = int(cfg["exposure_cap_codes_per_leg"])
@@ -167,8 +173,21 @@ def build_slips(final_picks, cfg=None):
                       if p.get("source") == "arbiter_final"])
     exposure = {}
     slips = []
-    for definition in sorted(definitions(cfg),
-                             key=lambda d: (d["max_legs"], d["key"])):
+    def allocation_rank(definition):
+        if definition["key"] == "three_odds":
+            return (0, definition["max_legs"], definition["key"])
+        if definition["key"] == "lottery_ticket":
+            return (1, definition["max_legs"], definition["key"])
+        group_rank = {"core": 2, "optional": 3, "special": 4}
+        return (group_rank.get(definition["group"], 5),
+                definition["max_legs"], definition["key"])
+
+    overlap_exempt = {
+        "three_odds_enhanced", "halves_10", "value_picks",
+        "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
+        "overnight", "lottery_ticket", "singles_basket",
+        "feeling_lucky"}
+    for definition in sorted(definitions(cfg), key=allocation_rank):
         legs, seen_events = [], set()
         for pick in ranked:
             if len(legs) >= definition["max_legs"]:
@@ -177,17 +196,25 @@ def build_slips(final_picks, cfg=None):
                 continue
             if not _eligible(pick, definition, cfg):
                 continue
-            if exposure.get(leg_identity(pick), 0) >= cap:
+            if definition["key"] not in overlap_exempt and \
+                    exposure.get(leg_identity(pick), 0) >= cap:
                 continue
-            if definition["group"] == "odds_band" and legs:
+            if definition["key"] in (
+                    "three_odds", "three_odds_enhanced", "steady_5",
+                    "bold_10", "bold_20", "long_50", "long_100") \
+                    and legs:
                 product = math.prod(float(l["odds"]) for l in legs)
                 if product >= float(definition["target"]):
                     break
             legs.append(pick)
             seen_events.add(str(pick["event_id"]))
-        for leg in legs:
-            exposure[leg_identity(leg)] = exposure.get(leg_identity(leg), 0) + 1
-        if definition["group"] == "odds_band":
+        if definition["key"] not in overlap_exempt:
+            for leg in legs:
+                exposure[leg_identity(leg)] = exposure.get(
+                    leg_identity(leg), 0) + 1
+        if definition["key"] in (
+                "three_odds", "three_odds_enhanced", "steady_5",
+                "bold_10", "bold_20", "long_50", "long_100"):
             product = math.prod(float(l["odds"]) for l in legs) if legs else 0.0
             ships_short = product < float(definition["target"])
         else:

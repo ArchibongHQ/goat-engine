@@ -42,16 +42,18 @@ NO_BET_CODES = ("kicked_off", "no_odds", "gate_blocked", "audit_blocked",
 # score is shown or explained. The weights are confirmed (D9); the
 # label stays because the trial record does not yet prove the
 # ranking. D4: P4 is Short 5; the existing Top 5 keeps its name.
-# D2: P1 to P7 print as trial slips, never approved permanent.
+# Historical Slip Score names only. Peter retired these
+# categories on 23 Dec 2026; old boards remain readable.
 SLIP_SCORE_NAMES = {
     "top_3_slip_score": "Top 3 by Slip Score (provisional)",
     "top_5_slip_score": "Short 5 by Slip Score (provisional)",
     "top_8_slip_score": "Top 8 by Slip Score (provisional, step-up only)",
 }
+# Retired 23 Dec 2026 categories keep historical display names
+# above so old boards stay readable. They are not trial slips
+# and never appear in the active presentation order below.
 TRIAL_SLIP_CATEGORIES = frozenset({
-    "single_pick", "steady_2", "top_3_slip_score",
-    "top_5_slip_score", "top_8_slip_score", "non_under_three",
-    "singles_basket"})
+    "single_pick", "steady_2", "singles_basket"})
 SLIP_SCORE_PROVISIONAL_LINE = (
     "Slip Score (provisional): the weights are confirmed, but the "
     "trial record does not yet prove the ranking.")
@@ -90,6 +92,8 @@ def slip_display_name(category=None, name=None):
         head, _, tail = text.rpartition(" (")
         if tail[:-6].isdigit():
             text, achieved = head, " (" + tail
+    if cat == "corners_10":
+        return "Corners Rush 10" + achieved + part
     if cat in SLIP_SCORE_NAMES:
         return SLIP_SCORE_NAMES[cat] + achieved + part
     if text.startswith("Top 5 by Slip Score"):
@@ -118,12 +122,10 @@ def slip_label_lines(category=None, name=None, existing=""):
 # surfaces cannot drift back into scattered internal order or jargon.
 SLIP_PRESENTATION_ORDER = (
     "three_odds", "three_odds_enhanced", "steady_2", "banker_treble",
-    "steady_5", "single_pick", "top_3_slip_score", "non_under_three",
-    "goal_rush", "value_picks", "clean_sheet", "corners_10",
-    "halves_10", "verified_three", "plus_line_away_five", "ev_plus_six",
-    "top_5_slip_score", "top_8_slip_score", "bold_10", "bold_20",
-    "long_50", "long_100", "singles_basket", "xg_10", "nonsenior",
-    "overnight", "lottery_ticket",
+    "steady_5", "single_pick", "goal_rush", "value_picks",
+    "clean_sheet", "corners_10", "halves_10", "ev_plus_six",
+    "bold_10", "bold_20", "long_50", "long_100", "singles_basket",
+    "xg_10", "nonsenior", "overnight", "lottery_ticket",
 )
 _SLIP_ORDER_INDEX = {name: i for i, name in enumerate(SLIP_PRESENTATION_ORDER)}
 
@@ -172,6 +174,7 @@ def plain_slip_heading(heading, legs=None, odds=None):
     """
     text = clean_dashes(str(heading or "").strip())
     text = {"xG 10": "Expected Goals 10",
+            "Corners 10": "Corners Rush 10",
             "NONSENIOR": "Lower Level Fixtures"}.get(text, text)
     achieved = re.search(r"\s*\(achieved\s+([0-9]+(?:\.[0-9]+)?)\s+odds\)\s*$", text)
     short = bool(achieved)
@@ -207,8 +210,11 @@ def plain_empty_reason(reason, category=None, name=None):
     cat = str(category or "").lower()
     label = str(name or "").lower()
     if "xg" in low or cat == "xg_10" or label.startswith("xg"):
+        count = re.search(r"(\d+\s*/\s*\d+)\s+fixtures with xg", low)
+        detail = (": %s fixtures with expected goals values"
+                  % count.group(1).replace(" ", "") if count else "")
         return ("No code. Expected goals data was not publicly "
-                "available for enough fixtures.")
+                "available for enough fixtures%s." % detail)
     if "corners" in low or cat == "corners_10":
         return ("No code. No corners pick passed the value and "
                 "quality checks.")
