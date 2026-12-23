@@ -110,7 +110,14 @@ class TestRegenDriverWiring(unittest.TestCase):
             # Test-change-reason: slip_builder also imports one_engine
             # unconditionally (Slice A published-score ranking, fail
             # loud by design), so the fake live dir stages it too.
-            for mod in ("market_register.py", "one_engine.py"):
+            # Test-change-reason: slip_builder hard-imports
+            # empty_majority_gate since the feasible-core gate
+            # landed on 23 Dec 2026, and the staged chain carries
+            # run_date beside it. The fake live dir must stage
+            # both or the run-folder import dies before the
+            # driver can prove its fallback path.
+            for mod in ("market_register.py", "one_engine.py",
+                        "empty_majority_gate.py", "run_date.py"):
                 shutil.copy(os.path.join(STAGE, mod),
                             os.path.join(live, mod))
             # NE25: slip_builder imports goal_verifier_story, which

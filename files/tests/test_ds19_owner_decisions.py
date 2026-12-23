@@ -35,36 +35,64 @@ def cats(c):
     return {x["name"]: x for x in c["categories"]}
 
 
+def retired_cats(c):
+    return {x["name"]: x
+            for x in c.get("retired_categories") or []}
+
+
+def any_cat(c, name):
+    """Active definition, or the preserved historical one.
+
+    Test-change-reason: Peter retired the P3 to P6 categories
+    on 23 Dec 2026 at 18:22 WAT. Their trial and display
+    records stay readable in retired config, while the active
+    board must not contain or build them.
+    """
+    return cats(c).get(name) or retired_cats(c)[name]
+
+
 class TestOwnerDecisionsConfig(unittest.TestCase):
     def test_d1_provisional_label_everywhere_slip_score_shown(self):
         c = cfg()
         for name in ("top_3_slip_score", "top_5_slip_score",
                      "top_8_slip_score"):
-            self.assertIn("Slip Score", cats(c)[name]["display"])
-            self.assertIn("provisional", cats(c)[name]["display"])
+            # Historical display and metrics stay provisional;
+            # the category itself is retired and unbuildable.
+            self.assertNotIn(name, cats(c))
+            self.assertNotIn(name, c["approved_slips"])
+            self.assertNotIn(name, c["global"]["build_order"])
+            display = retired_cats(c)[name]["display"]
+            self.assertIn("Slip Score", display)
+            self.assertIn("provisional", display)
             line = sc.metrics_line(name, pool(2))
             self.assertIn("provisional", line)
+            self.assertIn("trial", line)
         specs = {s[0]: s[1] for s in sc.SHORT_SLIP_SPECS}
-        for name in ("top_3_slip_score", "top_5_slip_score",
-                     "top_8_slip_score"):
-            self.assertEqual(specs[name], cats(c)[name]["display"])
+        self.assertEqual(set(specs), {"single_pick"})
 
     def test_d4_p4_renamed_short_5_existing_top_5_keeps_name(self):
         c = cfg()
-        self.assertTrue(
-            cats(c)["top_5_slip_score"]["display"].startswith(
-                "Short 5"))
-        self.assertNotIn("Top 5", cats(c)["top_5_slip_score"]
-                         ["display"])
+        # Historical name preserved in retired config only.
+        self.assertNotIn("top_5_slip_score", cats(c))
+        display = retired_cats(c)["top_5_slip_score"]["display"]
+        self.assertTrue(display.startswith("Short 5"))
+        self.assertNotIn("Top 5", display)
 
     def test_d2_trial_after_existing_and_labelled_trial(self):
         c = cfg()
         order = c["global"]["build_order"]
-        for existing in ("banker_treble", "verified_three",
-                         "steady_2"):
-            for trial in ("single_pick", "top_3_slip_score",
-                          "top_5_slip_score", "top_8_slip_score",
-                          "non_under_three", "singles_basket"):
+        # Test-change-reason: Verified Three and the P3 to P6
+        # trial slips were retired on 23 Dec 2026 at 18:22
+        # WAT, so they have no build-order position. The active
+        # P1 and P7 trial slips still build after the existing
+        # core slips, and every P label, active or historical,
+        # still prints its trial line when read back.
+        for retired in ("verified_three", "top_3_slip_score",
+                        "top_5_slip_score", "top_8_slip_score",
+                        "non_under_three"):
+            self.assertNotIn(retired, order)
+        for existing in ("banker_treble", "steady_2"):
+            for trial in ("single_pick", "singles_basket"):
                 self.assertLess(order.index(existing),
                                 order.index(trial))
         for name in P_CATS:
@@ -85,7 +113,7 @@ class TestOwnerDecisionsConfig(unittest.TestCase):
     def test_d10_trial_14_scored_days_kill_below_minus_7(self):
         c = cfg()
         for name in P_CATS:
-            trial = cats(c)[name]["trial"]
+            trial = any_cat(c, name)["trial"]
             self.assertEqual(trial["scored_days"], 14, name)
             self.assertEqual(trial["kill_profit_units"], -7.0, name)
             self.assertEqual(trial["status"], "approved-trial", name)
@@ -93,7 +121,7 @@ class TestOwnerDecisionsConfig(unittest.TestCase):
     def test_d13b_availability_extension_case_by_case_only(self):
         c = cfg()
         for name in P_CATS:
-            trial = cats(c)[name]["trial"]
+            trial = any_cat(c, name)["trial"]
             self.assertEqual(
                 trial["availability_extension"],
                 "case-by-case owner approval only; no standing "
@@ -138,22 +166,32 @@ class TestOwnerDecisionsBehaviour(unittest.TestCase):
         self.assertEqual(len(out["dropped"]), 1)
 
     def test_d12_cap_drops_lowest_ranked_p3_to_p6(self):
-        # Rank order falls with i; 11^3 busts the 1000 cap, so
-        # every P3 to P6 slip drops its lowest-ranked legs to 2.
+        # Test-change-reason: Peter retired P3 to P6 on
+        # 23 Dec 2026 at 18:22 WAT, so build_short_slips must
+        # never build them again. The 1000 combined-odds cap
+        # itself still binds the active top-number categories
+        # named in config. Rank order falls with i and 11^3
+        # busts the cap, so each active capped category drops
+        # its lowest-ranked legs down to the first two.
         vs = [leg(i, conf=12.0 - i * 0.1, odds=11.0, lb_ev=0.05)
               for i in range(10)]
         built = sc.build_short_slips(
             copy.deepcopy(vs), booking_time=BOOKING, cfg=cfg())
         for name in CAP_CATS:
-            legs = built[name]["legs"]
+            self.assertNotIn(name, built)
+        self.assertEqual(set(built),
+                         {"single_pick", "singles_basket"})
+        for name in sorted(sc.COMBINED_CAP_CATEGORIES):
+            kept, dropped = sc.apply_combined_odds_cap(
+                name, copy.deepcopy(vs[:5]), cfg())
             combined = 1.0
-            for one in legs:
+            for one in kept:
                 combined *= one["odds"]
             self.assertLessEqual(combined, 1000.0, name)
-            kept = [one["eventId"] for one in legs]
-            self.assertEqual(kept, [vs[i]["eventId"]
-                                    for i in range(len(legs))],
-                             name)
+            self.assertEqual(
+                [one["eventId"] for one in kept],
+                [vs[i]["eventId"] for i in range(2)], name)
+            self.assertEqual(len(dropped), 3, name)
 
     def test_d3_board_envelope_carries_config_hash(self):
         with mock.patch.object(slip_builder,

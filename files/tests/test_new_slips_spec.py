@@ -45,14 +45,23 @@ def leg(**kw):
 
 def test_config_valid_and_categories_present():
     cfg = sb.load_config(CFG_PATH)
-    for name in ("ev_plus_six", "verified_three", "plus_line_away_five"):
-        assert name in cfg["approved_slips"], name
+    # Test-change-reason: Peter retired Verified Three and
+    # Plus-Line Away Five on 23 Dec 2026 at 18:22 WAT. They
+    # must be absent from the active board, while their
+    # historical definitions stay readable in retired config.
+    assert "ev_plus_six" in cfg["approved_slips"]
     cats = {c["name"]: c for c in cfg["categories"]}
+    retired = {c["name"]: c
+               for c in cfg.get("retired_categories") or []}
+    for name in ("verified_three", "plus_line_away_five"):
+        assert name not in cfg["approved_slips"], name
+        assert name not in cats, name
+        assert name in retired, name
     assert cats["value_picks"]["build"]["filters"] == {
         "min_ev_exclusive": 0}
     assert cats["ev_plus_six"]["build"]["n"] == 6
-    assert cats["verified_three"]["build"]["n"] == 3
-    assert cats["plus_line_away_five"]["build"]["n"] == 5
+    assert retired["verified_three"]["build"]["n"] == 3
+    assert retired["plus_line_away_five"]["build"]["n"] == 5
 
 
 def test_unknown_filter_key_fails_closed(tmp_path=None):
@@ -105,8 +114,11 @@ def test_today_board_recompute():
     verdicts = load_json_file(VERDICTS)["verdicts"]
     by_name = sb.build_slips(copy.deepcopy(verdicts), cfg=cfg)
     out = {}
-    for name in ("ev_plus_six", "verified_three", "plus_line_away_five",
-                 "value_picks"):
+    # Test-change-reason: retired categories must not build
+    # on a new board (Peter, 23 Dec 2026 18:22 WAT).
+    for name in ("verified_three", "plus_line_away_five"):
+        assert name not in by_name, (name, sorted(by_name))
+    for name in ("ev_plus_six", "value_picks"):
         slip = by_name.get(name)
         assert slip is not None, (name, sorted(by_name))
         legs = slip.get("legs") or []

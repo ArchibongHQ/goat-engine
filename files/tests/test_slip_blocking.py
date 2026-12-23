@@ -99,11 +99,15 @@ def test_overlap_counts_alt_and_appearances():
     built = {name: {"legs": [{"eventId": 7, "market": m, "outcome": "Yes", "specifier": "",
                               "odds": 1.8, "sourced_from": "family_best_line:x"}]}
              for name, m in [("banker_treble", "A"), ("steady_2", "B"),
-                             ("value_picks", "C"), ("steady_5", "D")]}
+                             ("bold_10", "C"), ("steady_5", "D")]}
+    # Test-change-reason: Value Picks is optional and exempt
+    # only from the overlap cap (Peter, 23 Dec 2026 18:22 WAT),
+    # so the fourth-appearance witness must be a core slip.
+    # Alternative markets on one fixture still count together.
     removals = sb.apply_overlap_cap(copy.deepcopy(built), CFG)
-    assert sum(removals.values()) == 1  # 4th fixture appearance over cap 3, alt markets count
+    assert sum(removals.values()) == 1  # 4th core appearance over cap 3
     apps = ec.fixture_appearances(built)
-    assert apps["7"] == ["banker_treble", "steady_2", "value_picks", "steady_5"]
+    assert apps["7"] == ["banker_treble", "steady_2", "bold_10", "steady_5"]
 
 def test_eligibility_table_same_function_and_disagreement_fails():
     vs = [verdict(eid=i) for i in range(1, 8)] + [verdict(eid=99, audit="NOT_SUPPORTED"),

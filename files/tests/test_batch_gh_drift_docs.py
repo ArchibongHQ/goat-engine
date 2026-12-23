@@ -97,11 +97,10 @@ class TestGeneratedTables(unittest.TestCase):
         whitelist, cut = gdt.family_register()
         self.assertEqual(len(whitelist) + len(cut), 22)
         config = gdt.slip_categories()
-        # Audit 18 Dec 2026: 3 new slips take the board to 19
-        # approved categories. PR #719 enhanced took it to 21.
-        # Test-change-reason: approved P categories (19 Dec 2026)
-        # take the board from 21 to 27 approved slips.
-        self.assertEqual(len(config["approved_slips"]), 27)
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active
+        # categories, thirteen core and eight optional.
+        self.assertEqual(len(config["approved_slips"]), 21)
         text = gdt.render(today="2026-12-11")
         self.assertIn("22 keys", text)
         self.assertIn("[20000, 30000)", text)

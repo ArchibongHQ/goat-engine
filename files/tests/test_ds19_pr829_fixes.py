@@ -197,8 +197,18 @@ class TestContractHoles(unittest.TestCase):
         # P2 is steady_2 reuse, never built as a second product.
         self.assertNotIn("steady_2", built)
         self.assertNotIn("double_pick", built)
+        # Test-change-reason: Top 3 by Slip Score was retired
+        # on 23 Dec 2026 at 18:22 WAT and must not build. The
+        # active Single Pick carries the trial line instead,
+        # and the historical retired line stays provisional
+        # when read back through metrics_line.
+        self.assertNotIn("top_3_slip_score", built)
+        self.assertEqual(set(built),
+                         {"single_pick", "singles_basket"})
+        self.assertIn("trial",
+                      built["single_pick"]["metrics_line"])
         self.assertIn("provisional",
-                      built["top_3_slip_score"]["metrics_line"])
+                      sc.metrics_line("top_3_slip_score", pool(2)))
 
     def test_time_and_probability_conventions_pinned(self):
         # Naive kickoff_wat is WAT (UTC+1): 07:05 WAT is 06:05 UTC,
@@ -275,34 +285,46 @@ class TestWiring(unittest.TestCase):
         # check on the whole sentence asserts the wrong thing.
         # Parse the applies list itself and check exact tokens:
         # same strength, correct target.
+        # The capped categories are the parenthetical list.
+        # Parsing the whole clause also catches the kind word
+        # top_n, which is not a category.
         applies = {t for t in re.findall(
-            r"[a-z][a-z0-9_]*", cap["applies_to"].split(";")[0])
+            r"[a-z][a-z0-9_]*",
+            re.search(r"\(([^)]*)\)",
+                      cap["applies_to"].split(";")[0]).group(1))
             if "_" in t}
-        # D12 (Peter approved 19 Dec 2026): cap 1000 now applies
-        # to P3 to P6, so non_under_three (P6) is capped, not
-        # exempt. Test-change-reason: owner decision D12 moved
-        # P6 into the capped set; assertion strength unchanged.
+        # Test-change-reason: Peter retired P3 to P6 on
+        # 23 Dec 2026 at 18:22 WAT. The D12 cap sentence is
+        # historical for them. The active cap set is the seven
+        # top-number categories in config, each capped and
+        # none exempt, while Single Pick and Singles Basket
+        # stay exempt. Retired names appear in neither list,
+        # build order, nor overlap priority.
         for name in ("single_pick", "singles_basket"):
             self.assertIn(name, cap["exempt"])
             self.assertNotIn(name, applies)
+        active_capped = {"goal_rush", "corners_10", "halves_10",
+                         "value_picks", "banker_treble",
+                         "clean_sheet", "xg_10"}
+        self.assertEqual(applies, active_capped)
+        for name in active_capped:
+            self.assertNotIn(name, cap["exempt"])
+        order = cfg["global"]["build_order"]
         for name in ("top_3_slip_score", "top_5_slip_score",
                      "top_8_slip_score", "non_under_three"):
             self.assertNotIn(name, cap["exempt"])
-            self.assertIn(name, applies)
-        order = cfg["global"]["build_order"]
-        for name in ("single_pick", "top_3_slip_score",
-                     "non_under_three"):
-            self.assertGreater(order.index(name),
-                               order.index("steady_2"))
-            # Test-change-reason: Peter order 17:10 WAT
-            # 21 December 2026 made overlap priority coverage
-            # first, largest categories before small slips, so
-            # the short family now sits before steady_2 in
-            # overlap priority. Build order assertion above is
-            # unchanged. Assertion strength unchanged.
-            self.assertLess(
-                slip_builder.OVERLAP_PRIORITY.index(name),
-                slip_builder.OVERLAP_PRIORITY.index("steady_2"))
+            self.assertNotIn(name, applies)
+            self.assertNotIn(name, order)
+            self.assertNotIn(name, slip_builder.OVERLAP_PRIORITY)
+        self.assertGreater(order.index("single_pick"),
+                           order.index("steady_2"))
+        # Overlap priority is coverage first, largest core
+        # categories before small slips (Peter, 21 Dec 2026),
+        # so Single Pick sits before Double Pick there while
+        # building after it. One ruling, two named orders.
+        self.assertLess(
+            slip_builder.OVERLAP_PRIORITY.index("single_pick"),
+            slip_builder.OVERLAP_PRIORITY.index("steady_2"))
 
     def test_stamp_preserves_text_and_fails_closed(self):
         entry = {"category": "top_3_slip_score", "code": "ABC",

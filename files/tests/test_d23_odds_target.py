@@ -367,13 +367,15 @@ class TestConfigAndCoverage(unittest.TestCase):
         self.assertEqual(cats["banker_treble"]["rank_key"],
                          "confidence")
         self.assertEqual(cats["long_100"]["rank_key"], "edge")
-        # Audit 18 Dec 2026: config 3.1 adds the section 5 slips.
-        # Test-change-reason: Peter 20 Dec 2026 rollover guard
-        # moves the config to 3.4 (3 odds and Enhanced accept no
-        # thin or padded leg, no code below the 3.00 band floor).
+        # Test-change-reason: Peter final classification on
+        # 23 Dec 2026 at 18:22 WAT moves the config to 4.0:
+        # twenty-one active, thirteen core, eight optional,
+        # six retired.
         self.assertEqual(
             cfg["version"],
-            "slips_config 3.4 (3 odds rollover guard, 20 Dec 2026)")
+            "slips_config 4.0 (twenty-one active categories, "
+            "thirteen core and eight optional, six retired, "
+            "Peter 23 Dec 2026 18:22 WAT)")
 
 
 @unittest.skipUnless(

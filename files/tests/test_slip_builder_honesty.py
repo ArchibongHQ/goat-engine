@@ -40,10 +40,12 @@ APPROVED = ["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_1
             "bold_20", "long_50",
             "long_100", "goal_rush", "corners_10", "halves_10",
             "value_picks", "banker_treble", "clean_sheet",
-            "single_pick", "top_3_slip_score", "top_5_slip_score",
-            "top_8_slip_score", "non_under_three", "singles_basket",
-            "ev_plus_six", "verified_three", "plus_line_away_five",
+            "single_pick", "singles_basket", "ev_plus_six",
             "lottery_ticket", "xg_10", "nonsenior", "overnight"]
+# Test-change-reason: Peter retired six categories on
+# 23 Dec 2026 at 18:22 WAT. The board is the twenty-one
+# active categories above, thirteen core and eight optional.
+# Retired categories must not build on a new board.
 
 FAKE_CONSENSUS = {
     "fixtures": {

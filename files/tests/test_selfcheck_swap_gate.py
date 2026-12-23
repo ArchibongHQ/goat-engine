@@ -226,15 +226,36 @@ class TestRegenPostVerifyGate(GateBoardFileCase):
 
         def fake_run_step(name, cmd, run_dir, env_extra=None):
             calls.append(name)
+            if name == "arbiter (promote finals)":
+                # Test-change-reason: regeneration now runs the
+                # Arbiter producer after the board gate and
+                # refuses an unpromoted envelope (23 Dec 2026).
+                # This wiring test simulates the producer
+                # promotion stamp; real promotion is proven by
+                # the producer and regeneration end-to-end tests.
+                # The command must still name the producer and
+                # the board type, so the step cannot silently
+                # become a no-op.
+                assert any("arbiter_producer.py" in str(part)
+                           for part in cmd), cmd
+                assert "--board-type" in cmd, cmd
+                with open(self.path, encoding="utf-8") as f:
+                    doc = json.load(f)
+                doc["arbiter_promoted"] = True
+                with open(self.path, "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+                return None
             return real_run_step(name, cmd, run_dir, env_extra)
 
         with mock.patch.object(regen, "run_step",
                                side_effect=fake_run_step), \
                 mock.patch.object(
                     regen, "build_slips_file",
-                    side_effect=lambda d, e=None: calls.append("slips")):
+                    side_effect=lambda d, e=None, board_type="main":
+                        calls.append("slips")):
             regen.apply_post_verify_gate(self.dir)
         self.assertEqual(calls, ["board gate (post-self-check swaps)",
+                                 "arbiter (promote finals)",
                                  "slips"])
         board = self.load()
         # F-351 C-plus: regen re-gate labels the longshot and
