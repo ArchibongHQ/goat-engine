@@ -179,6 +179,10 @@ STAGE_FILES = (
     # itself, so the gate stages with it or the import above
     # still dies in the run folder.
     "coherence_gate.py",
+    # 23 Dec 2026: producer health derives coverage and consumption
+    # proof from run artifacts, so it stages with the chain and a run
+    # folder never hand builds coverage rows again.
+    "producer_health.py",
 )
 
 

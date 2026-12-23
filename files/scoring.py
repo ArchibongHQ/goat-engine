@@ -389,10 +389,15 @@ def build_scorecard_splits(rows):
 
 def load_closing_rows(run_dir, date):
     """Closing-capture jsonl rows (<run-dir>/closing_odds/<date>.jsonl)."""
-    path = os.path.join(run_dir, "closing_odds", f"{date}.jsonl")
     rows = []
-    if os.path.exists(path):
-        with open(path) as f:
+    # 23 Dec 2026: daily compression leaves .jsonl.gz behind, and a
+    # scorer that reads only the plain name loses every closing row
+    # it captured. Read both spellings, plain first.
+    for suffix, opener in ((".jsonl", open), (".jsonl.gz", gzip.open)):
+        path = os.path.join(run_dir, "closing_odds", date + suffix)
+        if not os.path.exists(path):
+            continue
+        with opener(path, "rt", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line:
@@ -486,7 +491,17 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             if fd_entry is not None:
                 clv_row = clv_mod.clv_for_pick(v, fd_entry)
             else:
-                clv_row = {"clv": clv_mod.NOT_AVAILABLE, "reason": fd_reason}
+                # 23 Dec 2026: the reason named only football-data, so
+                # a missing bookmaker closing capture read as a
+                # football-data gap and learning health failed with
+                # the root producer hidden. Name the primary producer
+                # first, then the secondary consensus reason.
+                clv_row = {"clv": clv_mod.NOT_AVAILABLE, "reason": (
+                    "bookmaker closing capture produced no closing "
+                    "price for this pick (closing_prices.json and "
+                    "closing_odds rows missing or unmatched); "
+                    "football-data consensus also unavailable: %s"
+                    % (fd_reason or "no reason recorded"))}
         else:
             clv_row = clv_mod.clv_for_pick(v, None)
         # Sharp CLV (separate field, Pinnacle only, 1X2 only). Inert

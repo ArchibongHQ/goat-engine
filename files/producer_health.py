@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Producer health and consumption proof for one run folder.
+
+23 Dec 2026 the coverage rows were hand built in the run script, so
+real expected goals read zero while football-data expected goals
+were consumed on one fixture and the APWin shadow covered both
+teams on twenty seven, weather read zero with a stale reason, and
+football-data read plain ok at seven of eighty six. This module
+derives every count from the artifacts on disk. A lawful ceiling
+is named unavailable with its reason and eligible denominator. A
+producer that should have produced and did not stays dead. Shadow
+data is reported beside live data and never counted as live.
+
+Usage: python3 producer_health.py <run-dir> --date YYYY-MM-DD
+Writes producer_health.json in the run folder and prints one line
+per source. Exit 2 when any source is dead, else 0.
+"""
+import argparse
+import collections
+import gzip
+import json
+import os
+import sys
+
+
+def _load(run_dir, name, default=None):
+    path = os.path.join(run_dir, name)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _rows(doc, *keys):
+    if isinstance(doc, list):
+        return doc
+    if isinstance(doc, dict):
+        for key in keys:
+            if isinstance(doc.get(key), list):
+                return doc[key]
+    return []
+
+
+def _closing_rows(run_dir, date):
+    total = 0
+    for suffix, opener in ((".jsonl", open), (".jsonl.gz", gzip.open)):
+        path = os.path.join(run_dir, "closing_odds", date + suffix)
+        if not os.path.exists(path):
+            continue
+        try:
+            with opener(path, "rt", encoding="utf-8") as fh:
+                total += sum(1 for line in fh if line.strip())
+        except OSError:
+            continue
+    prices = _load(run_dir, "closing_prices.json", {}) or {}
+    price_rows = sum(len(v) for v in prices.get("prices", {}).values()
+                     if isinstance(v, list))
+    return total, price_rows
+
+
+def build_report(run_dir, date):
+    fixtures = _rows(_load(run_dir, "fixtures.json", []), "fixtures")
+    total = len(fixtures)
+    verdicts = _rows(_load(run_dir, "verdicts.json", {}), "verdicts")
+    events = _rows(_load(run_dir, "events.json", []), "events")
+    fd_blocks = (_load(run_dir, "football_data.json", {}) or {}
+                 ).get("blocks") or {}
+    apwin = _load(run_dir, "apwin_xg_shadow.json", {}) or {}
+    xg_prep = _load(run_dir, "xg_prep_%s.json" % date, {}) or {}
+    scores = _load(run_dir, "scores.json", {}) or {}
+
+    fd_covered = [b for b in fd_blocks.values() if b.get("covered")]
+    fd_reasons = collections.Counter(
+        str(b.get("reason")) for b in fd_blocks.values()
+        if not b.get("covered") and b.get("reason"))
+    fd_xg = sum(1 for b in fd_covered
+                if (b.get("xg") or {}).get("home_season_xg_for")
+                is not None)
+    xg_source = collections.Counter(
+        str(v.get("xg_source") or "none") for v in verdicts)
+    real_xg = sum(n for src, n in xg_source.items() if src != "none")
+    apwin_both = int((apwin.get("coverage") or {}).get(
+        "fixtures_both_teams") or 0)
+    prep_note = ""
+    if xg_prep.get("status") not in (None, "ok"):
+        prep_note = (" FootyStats and FotMob prep status %s: %s."
+                     % (xg_prep.get("status"),
+                        xg_prep.get("failure") or "no reason recorded"))
+    xg_reason = (
+        "lawful real expected goals consumed from %s on %d of %d "
+        "fixtures. APWin shadow both teams %d, shadow only and not "
+        "counted as live. The rest are named unavailable, no "
+        "purchase and no closed licence item reopened.%s"
+        % (", ".join(sorted(s for s in xg_source if s != "none"))
+           or "no live source", real_xg, total, apwin_both, prep_note))
+
+    weather_values = 0
+    weather_errors = collections.Counter()
+    for event in events:
+        weather = ((event.get("external") or {}).get("weather")
+                   or event.get("weather") or {})
+        if weather.get("value"):
+            weather_values += 1
+        elif weather.get("error"):
+            weather_errors[str(weather["error"])[:160]] += 1
+    weather_named = sum(weather_errors.values())
+
+    clv = ((scores.get("summary") or {}).get("clv") or {})
+    closing_jsonl, closing_prices = _closing_rows(run_dir, date)
+    closing_covered = int(clv.get("n_with_closing_price") or 0)
+    closing_total = int(clv.get("n_picks") or 0)
+    if closing_total and closing_covered == 0:
+        learn_status = "dead"
+        learn_error = (
+            "learning health failed: bookmaker closing capture "
+            "produced %d closing rows and %d closing prices, so "
+            "closing price coverage is zero of %d picks. The "
+            "football-data consensus reason beside it is secondary "
+            "and never hides the missing closing capture."
+            % (closing_jsonl, closing_prices, closing_total))
+    elif closing_total:
+        learn_status = "ok"
+        learn_error = None
+    else:
+        learn_status = "named_unavailable"
+        learn_error = ("no scored picks in this run folder yet, so "
+                       "learning closing coverage is not available")
+
+    sources = [
+        {"name": "Real expected goals", "rows": real_xg,
+         "fixtures_covered": real_xg, "fixtures_total": total,
+         "eligible_total": total,
+         "unavailable_named": max(total - real_xg, 0),
+         "status": "ok" if real_xg == total and total
+         else "named_unavailable",
+         "error": None, "unavailable_reason": xg_reason,
+         "consumer": "story selector verdict xg_source and xg_kind"},
+        {"name": "Weather", "rows": weather_values,
+         "fixtures_covered": weather_values, "fixtures_total": total,
+         "eligible_total": total,
+         "unavailable_named": weather_named,
+         # A terms or module error is a dead producer, never a
+         # lawful ceiling: the accepted config exists, so zero with
+         # that error means the producer did not run. Only a named
+         # per fixture gap, such as no stadium coordinates, is
+         # named unavailable.
+         "status": "ok" if weather_values == total and total
+         else "dead" if any(
+             "blocked_by_terms" in reason or "module failed" in reason
+             for reason in weather_errors)
+         else "named_unavailable" if weather_named
+         else "dead",
+         "error": None if weather_named or weather_values else
+         "weather producer wrote no value and no named error",
+         "unavailable_reason": "; ".join(
+             "%d x %s" % (n, reason)
+             for reason, n in weather_errors.most_common(3)) or None,
+         "consumer": "enrichment match context and story weather"},
+        {"name": "Football data", "rows": len(fd_covered),
+         "fixtures_covered": len(fd_covered),
+         "fixtures_total": total,
+         "eligible_total": len(fd_covered),
+         "unavailable_named": sum(fd_reasons.values()),
+         "status": "named_unavailable" if fd_reasons else "ok",
+         "error": None,
+         "unavailable_reason": "; ".join(
+             "%d x %s" % (n, reason)
+             for reason, n in fd_reasons.most_common(3)) or None,
+         "consumer": "story selector football-data block and "
+                     "football-data expected goals"},
+        {"name": "Learning closing prices", "rows": closing_covered,
+         "fixtures_covered": closing_covered,
+         "fixtures_total": closing_total,
+         "eligible_total": closing_total,
+         "unavailable_named": max(closing_total - closing_covered, 0),
+         "status": learn_status, "error": learn_error,
+         "unavailable_reason": learn_error,
+         "consumer": "scoring closing value and learning health"},
+    ]
+    return {
+        "kind": "producer_health", "date": date,
+        "fixtures_total": total, "sources": sources,
+        "dead_sources": [s["name"] for s in sources
+                         if s["status"] == "dead"],
+        "consumption_proof": {
+            "verdicts_xg_source": dict(xg_source),
+            "verdicts_apwin_shadow": sum(
+                1 for v in verdicts if v.get("apwin_xg")),
+            "football_data_xg_blocks": fd_xg,
+            "events_weather_value": weather_values,
+            "events_weather_named_error": weather_named,
+            "closing_jsonl_rows": closing_jsonl,
+            "closing_price_rows": closing_prices,
+        },
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("run_dir")
+    ap.add_argument("--date", required=True)
+    args = ap.parse_args(argv)
+    report = build_report(args.run_dir, args.date)
+    out = os.path.join(args.run_dir, "producer_health.json")
+    tmp = out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, out)
+    for source in report["sources"]:
+        print("%s: %d of %d %s" % (
+            source["name"], source["fixtures_covered"],
+            source["fixtures_total"], source["status"]))
+    return 2 if report["dead_sources"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
