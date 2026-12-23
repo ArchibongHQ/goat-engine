@@ -1,268 +1,269 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#060a07">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>GOAT AI</title>
-<link rel="stylesheet" href="/app.css"></head><body><a href="#main">Skip to main content</a>
+<link rel="stylesheet" href="/app.css"></head><body><a class="skip-link" href="#main">Skip to main content</a>
 <header><h1>GOAT AI</h1>
 <p>Your AI-powered football analysis butler. Analyze, Edit, convert, and book evidence-driven, data-backed games intelligently with AI, hassle-free!</p>
 <p><small>Local build. No hosting, no money, no subscriber data yet. T &amp; C apply. 18+</small></p>
-<nav><a href="#home">Home</a><a href="#dashboard">Dashboard</a><a href="#board">Daily Board</a><a href="#challenge">Challenge</a><a href="#code-hub">Code Hub</a><a href="#rewards">Rewards</a><a href="#chat">Chat</a><a href="#help">Help</a><a href="#account">Account</a><a href="/community">Announcements</a><a href="/never">Never list</a><a href="/record">Record</a><a href="/trust">Trust</a><a href="/responsible-play">Responsible play</a></nav>
-<label>Your tier <select id="tier"><option value="free-trial">Free Trial</option><option value="jjc" selected>JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select></label>
-<label>Your name <input id="user" value="local-user"></label></header>
-<main id="main">
-<section id="home"><h2>Start here: your first ten minutes</h2>
+<nav aria-label="Subscriber"><a href="#home">Home</a><a href="#dashboard">Dashboard</a><a href="#board">Daily Board</a><a href="#challenge">Challenge</a><a href="#code-hub">Code Hub</a><a href="#rewards">Rewards</a><a href="#chat">Chat</a><a href="#help">Help</a><a href="#account">Account</a><a href="/community">Announcements</a><a href="/never">Never list</a><a href="/record">Record</a><a href="/trust">Trust</a><a href="/responsible-play">Responsible play</a></nav>
+<div class="account-menu-wrap"><button type="button" id="accountMenuBtn" aria-expanded="false" aria-controls="accountMenu">Account menu</button><div id="accountMenu" hidden><a href="#account">Sign in and payment</a><a href="#dashboard">My dashboard</a><a href="#board">Daily board</a><a href="#help">Help and support</a></div><button type="button" id="motionPause" aria-pressed="false">Pause motion</button><p class="visually-hidden" id="copyStatus" role="status" aria-live="polite"></p></div>
+<label class="field-label" for="tier">Your tier</label><small class="field-help" id="tierHelp">Your plan decides which codes and tools you can use.</small><select id="tier" aria-describedby="tierHelp tierError"><option value="free-trial">Free Trial</option><option value="jjc" selected>JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select><p class="field-error" id="tierError" role="alert" hidden></p>
+<label class="field-label" for="user">Your name</label><input id="user" value="local-user" aria-describedby="userHelp userError"><small class="field-help" id="userHelp">The name tools use for your local records.</small><p class="field-error" id="userError" role="alert" hidden></p></header>
+<main id="main" tabindex="-1">
+<section id="home"><h2 tabindex="-1">Start here: your first ten minutes</h2>
 <div class="card"><p><small id="onboardNote">Subscribe in under 3 minutes on mobile. First value in under 10 minutes.</small></p>
 <ol id="onboardSteps"><li>Loading your steps.</li></ol>
 <pre id="onboardTrust"></pre>
 <button data-action="loadOnboarding">Refresh my steps</button>
 <button data-action="enablePush">Turn on board notifications</button>
-<pre id="pushOut"></pre></div>
+<pre id="pushOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Free guest conversion, no sign up</h3>
 <p><small id="guestCap">1 free guest conversion a day. Convert one SportyBet slip to one bookmaker. No account needed. Betway is refused, no link route.</small></p>
-<label>Convert to <select id="guestTarget"><option>Bet9ja</option><option>1xBet</option><option>BetKing</option><option>MSport</option><option>Betano</option><option>Premier Bet</option></select></label>
-<textarea id="guestLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"1x2","selection":"home"}]'></textarea>
+<label class="field-label" for="guestTarget">Convert to</label><small class="field-help" id="guestTargetHelp">The bookmaker you want the slip converted to.</small><select id="guestTarget" aria-describedby="guestTargetHelp guestTargetError"><option>Bet9ja</option><option>1xBet</option><option>BetKing</option><option>MSport</option><option>Betano</option><option>Premier Bet</option></select><p class="field-error" id="guestTargetError" role="alert" hidden></p>
+<label class="field-label" for="guestLegs">Your slip legs (advanced paste)</label><small class="field-help" id="guestLegsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="guestLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"1x2","selection":"home"}]' aria-describedby="guestLegsHelp guestLegsError"></textarea><p class="field-error" id="guestLegsError" role="alert" hidden></p>
 <button data-action="guestConvert">Convert as guest</button>
-<pre id="guestOut"></pre><p><small><a href="/bookmakers">Supported bookmakers and markets that carry over</a></small></p></div>
+<pre id="guestOut" role="status" aria-live="polite"></pre><p><small><a href="/bookmakers">Supported bookmakers and markets that carry over</a></small></p></div>
 <div class="card"><h3>Share card</h3>
 <p><small>One tap makes a clean PNG for WhatsApp with your code, games and odds. The code and odds are as supplied by you and are not verified here. No account data goes on the card. 18+</small></p>
-<input id="shareTitle" placeholder="Slip title, for example Weekend slip">
-<input id="shareBookmaker" placeholder="Bookmaker, for example SportyBet">
-<input id="shareCode" placeholder="Booking code (optional, never invented here)">
-<textarea id="shareLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"Over/Under","selection":"Over 2.5","odds":1.85}]'></textarea>
+<label class="field-label" for="shareTitle">Slip title</label><small class="field-help" id="shareTitleHelp">A short name for the card, for example Weekend slip.</small><input id="shareTitle" placeholder="Slip title, for example Weekend slip" aria-describedby="shareTitleHelp shareTitleError"><p class="field-error" id="shareTitleError" role="alert" hidden></p>
+<label class="field-label" for="shareBookmaker">Bookmaker</label><small class="field-help" id="shareBookmakerHelp">The bookmaker the code belongs to, for example SportyBet.</small><input id="shareBookmaker" placeholder="Bookmaker, for example SportyBet" aria-describedby="shareBookmakerHelp shareBookmakerError"><p class="field-error" id="shareBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="shareCode">Booking code (optional)</label><small class="field-help" id="shareCodeHelp">Leave blank if you have no code. A code is never invented here.</small><input id="shareCode" placeholder="Booking code (optional, never invented here)" aria-describedby="shareCodeHelp shareCodeError"><p class="field-error" id="shareCodeError" role="alert" hidden></p>
+<label class="field-label" for="shareLegs">Your slip legs (advanced paste)</label><small class="field-help" id="shareLegsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="shareLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"Over/Under","selection":"Over 2.5","odds":1.85}]' aria-describedby="shareLegsHelp shareLegsError"></textarea><p class="field-error" id="shareLegsError" role="alert" hidden></p>
 <button data-action="makeShareCard">Make share card</button>
-<pre id="shareOut"></pre><img id="shareImg" alt="Your share card preview" class="share-img"></div>
+<pre id="shareOut" role="status" aria-live="polite"></pre><img id="shareImg" alt="Your share card preview" class="share-img"></div>
 <div class="card"><h3>Merge or split a slip</h3>
 <p><small>Merge 2 to 5 slips and duplicates come out, with conflicts named. Or split one slip into balanced parts, or parts that each reach a target odds. Legs and odds are as supplied by you and are not verified here. No booking code is minted here. 18+</small></p>
-<textarea id="mergeSlips" rows="3" placeholder='Slips as JSON: [{"code":"ABC123","legs":[{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]}]'></textarea>
+<label class="field-label" for="mergeSlips">Slips to merge (advanced paste)</label><small class="field-help" id="mergeSlipsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="mergeSlips" rows="3" placeholder='Slips as JSON: [{"code":"ABC123","legs":[{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]}]' aria-describedby="mergeSlipsHelp mergeSlipsError"></textarea><p class="field-error" id="mergeSlipsError" role="alert" hidden></p>
 <button data-action="mergeSlipTool">Merge slips</button>
-<textarea id="splitLegs" rows="3" placeholder='One slip legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]'></textarea>
-<label>Split by <select id="splitMode"><option value="count">Equal count</option><option value="target-odds">Target odds</option></select></label>
-<input id="splitParts" type="number" min="2" max="20" value="2" placeholder="Parts, for equal count">
-<input id="splitTarget" type="number" min="1.01" step="0.1" placeholder="Target odds, for target odds split">
+<label class="field-label" for="splitLegs">One slip to split (advanced paste)</label><small class="field-help" id="splitLegsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="splitLegs" rows="3" placeholder='One slip legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]' aria-describedby="splitLegsHelp splitLegsError"></textarea><p class="field-error" id="splitLegsError" role="alert" hidden></p>
+<label class="field-label" for="splitMode">Split by</label><small class="field-help" id="splitModeHelp">Equal count shares legs evenly. Target odds builds parts near your target.</small><select id="splitMode" aria-describedby="splitModeHelp splitModeError"><option value="count">Equal count</option><option value="target-odds">Target odds</option></select><p class="field-error" id="splitModeError" role="alert" hidden></p>
+<label class="field-label" for="splitParts">Number of parts</label><small class="field-help" id="splitPartsHelp">Used for equal count. Between 2 and 20 parts.</small><input id="splitParts" type="number" min="2" max="20" value="2" placeholder="Parts, for equal count" aria-describedby="splitPartsHelp splitPartsError"><p class="field-error" id="splitPartsError" role="alert" hidden></p>
+<label class="field-label" for="splitTarget">Target odds for each part</label><small class="field-help" id="splitTargetHelp">Used for target odds split, for example 5.</small><input id="splitTarget" type="number" min="1.01" step="0.1" placeholder="Target odds, for target odds split" aria-describedby="splitTargetHelp splitTargetError"><p class="field-error" id="splitTargetError" role="alert" hidden></p>
 <button data-action="splitSlipTool">Split slip</button>
-<pre id="slipToolOut"></pre></div>
+<pre id="slipToolOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>View a slip or compare odds</h3>
 <p><small>Read a slip back in plain text with kick off times in Nigerian time and each game status. When every leg carries a confidencePct value, the view shows the full slip win chance for the whole slip, interim until calibration is fitted, and warns on a long fragile slip with a shorter trimmed version beside the original. No confidence on a leg means no chance number. Or put a source slip and a target slip side by side and see which price is better, leg by leg and in total. Legs and odds are as supplied by you and are not verified here. No booking code is minted here. 18+</small></p>
-<input id="viewCode" placeholder="Booking code (optional, never invented here)">
-<input id="viewBookmaker" placeholder="Bookmaker, for example SportyBet">
-<textarea id="viewLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1,"confidencePct":55,"kickoff":"2026-12-18T18:00:00Z","status":"scheduled"}]'></textarea>
+<label class="field-label" for="viewCode">Booking code (optional)</label><small class="field-help" id="viewCodeHelp">Leave blank if you have no code. A code is never invented here.</small><input id="viewCode" placeholder="Booking code (optional, never invented here)" aria-describedby="viewCodeHelp viewCodeError"><p class="field-error" id="viewCodeError" role="alert" hidden></p>
+<label class="field-label" for="viewBookmaker">Bookmaker</label><small class="field-help" id="viewBookmakerHelp">The bookmaker the code belongs to, for example SportyBet.</small><input id="viewBookmaker" placeholder="Bookmaker, for example SportyBet" aria-describedby="viewBookmakerHelp viewBookmakerError"><p class="field-error" id="viewBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="viewLegs">Your slip legs (advanced paste)</label><small class="field-help" id="viewLegsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="viewLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1,"confidencePct":55,"kickoff":"2026-12-18T18:00:00Z","status":"scheduled"}]' aria-describedby="viewLegsHelp viewLegsError"></textarea><p class="field-error" id="viewLegsError" role="alert" hidden></p>
 <button data-action="viewSlipTool">View slip</button>
-<textarea id="compareTargetLegs" rows="3" placeholder='Target slip legs as JSON, same games at the other bookmaker prices'></textarea>
+<label class="field-label" for="compareTargetLegs">Target slip legs (advanced paste)</label><small class="field-help" id="compareTargetLegsHelp">The same games at the other bookmaker prices. Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="compareTargetLegs" rows="3" placeholder='Target slip legs as JSON, same games at the other bookmaker prices' aria-describedby="compareTargetLegsHelp compareTargetLegsError"></textarea><p class="field-error" id="compareTargetLegsError" role="alert" hidden></p>
 <button data-action="compareOddsTool">Compare odds</button>
-<pre id="viewCompareOut"></pre></div>
+<pre id="viewCompareOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Read a slip photo</h3>
 <p><small>Paste the text your phone read from a slip screenshot. Every selection comes back for you to confirm, and any line that could not be read whole is named, never guessed. No image is sent here, nothing is stored and no booking code is minted. 18+</small></p>
-<input id="photoBookmaker" placeholder="Bookmaker, for example SportyBet">
-<textarea id="photoText" rows="4" placeholder="One leg per line, for example: Arsenal v Chelsea - 1x2: Home @ 2.10"></textarea>
+<label class="field-label" for="photoBookmaker">Bookmaker</label><small class="field-help" id="photoBookmakerHelp">The bookmaker on the screenshot, for example SportyBet.</small><input id="photoBookmaker" placeholder="Bookmaker, for example SportyBet" aria-describedby="photoBookmakerHelp photoBookmakerError"><p class="field-error" id="photoBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="photoText">Text read from your slip photo</label><small class="field-help" id="photoTextHelp">One leg per line, with the price after the at sign, for example Arsenal v Chelsea - 1x2: Home @ 2.10.</small><textarea id="photoText" rows="4" placeholder="One leg per line, for example: Arsenal v Chelsea - 1x2: Home @ 2.10" aria-describedby="photoTextHelp photoTextError"></textarea><p class="field-error" id="photoTextError" role="alert" hidden></p>
 <button data-action="photoTextTool">Read my slip</button>
-<pre id="photoOut"></pre></div>
+<pre id="photoOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Tipster fan out pack</h3>
 <p><small>One slip in, a pack out: a share card for every listed bookmaker, plus ready to paste Telegram, WhatsApp and X text. No booking code is minted here. Your source code rides on its own bookmaker only, and Betway stays refused, no link route. Legs and odds are as supplied by you and are not verified here. 18+</small></p>
-<input id="fanTitle" placeholder="Slip title, for example Saturday slip">
-<input id="fanBookmaker" placeholder="Source bookmaker, for example SportyBet">
-<input id="fanCode" placeholder="Source booking code (optional, never invented here)">
-<textarea id="fanLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]'></textarea>
+<label class="field-label" for="fanTitle">Slip title</label><small class="field-help" id="fanTitleHelp">A short name for the pack, for example Saturday slip.</small><input id="fanTitle" placeholder="Slip title, for example Saturday slip" aria-describedby="fanTitleHelp fanTitleError"><p class="field-error" id="fanTitleError" role="alert" hidden></p>
+<label class="field-label" for="fanBookmaker">Source bookmaker</label><small class="field-help" id="fanBookmakerHelp">The bookmaker your code came from, for example SportyBet.</small><input id="fanBookmaker" placeholder="Source bookmaker, for example SportyBet" aria-describedby="fanBookmakerHelp fanBookmakerError"><p class="field-error" id="fanBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="fanCode">Source booking code (optional)</label><small class="field-help" id="fanCodeHelp">Leave blank if you have no code. A code is never invented here.</small><input id="fanCode" placeholder="Source booking code (optional, never invented here)" aria-describedby="fanCodeHelp fanCodeError"><p class="field-error" id="fanCodeError" role="alert" hidden></p>
+<label class="field-label" for="fanLegs">Your slip legs (advanced paste)</label><small class="field-help" id="fanLegsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="fanLegs" rows="3" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]' aria-describedby="fanLegsHelp fanLegsError"></textarea><p class="field-error" id="fanLegsError" role="alert" hidden></p>
 <button data-action="fanOutTool">Build my pack</button>
-<pre id="fanOut"></pre></div>
+<pre id="fanOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>What the margin costs</h3>
 <p><small>Give one market priced at listed bookmakers and see what each margin costs per 1,000 naira, cheapest first, with the method shown. Prices are as supplied by you. Nothing is fetched from a bookmaker and nothing is stored. 18+</small></p>
-<input id="marginGame" placeholder="Game, for example Arsenal v Chelsea">
-<input id="marginMarket" placeholder="Market, for example 1x2">
-<textarea id="marginQuotes" rows="3" placeholder='Quotes as JSON: [{"bookmaker":"SportyBet","outcomes":[{"selection":"Home","odds":2.1},{"selection":"Draw","odds":3.3},{"selection":"Away","odds":3.4}]}]'></textarea>
+<label class="field-label" for="marginGame">Game</label><small class="field-help" id="marginGameHelp">For example Arsenal v Chelsea.</small><input id="marginGame" placeholder="Game, for example Arsenal v Chelsea" aria-describedby="marginGameHelp marginGameError"><p class="field-error" id="marginGameError" role="alert" hidden></p>
+<label class="field-label" for="marginMarket">Market</label><small class="field-help" id="marginMarketHelp">For example 1x2.</small><input id="marginMarket" placeholder="Market, for example 1x2" aria-describedby="marginMarketHelp marginMarketError"><p class="field-error" id="marginMarketError" role="alert" hidden></p>
+<label class="field-label" for="marginQuotes">Prices from each bookmaker (advanced paste)</label><small class="field-help" id="marginQuotesHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="marginQuotes" rows="3" placeholder='Quotes as JSON: [{"bookmaker":"SportyBet","outcomes":[{"selection":"Home","odds":2.1},{"selection":"Draw","odds":3.3},{"selection":"Away","odds":3.4}]}]' aria-describedby="marginQuotesHelp marginQuotesError"></textarea><p class="field-error" id="marginQuotesError" role="alert" hidden></p>
 <button data-action="marginTool">Show the margin</button>
-<pre id="marginOut"></pre></div>
+<pre id="marginOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Bonus real value</h3>
 <p><small>Give the bonus terms as the bookie states them and see what the bonus is really worth after wagering, minimum odds and stake limits, with the method shown. Terms are as supplied by you. Nothing is fetched from a bookmaker and nothing is stored. 18+</small></p>
-<input id="bonusAmount" placeholder="Bonus in naira, for example 10000">
-<input id="bonusDeposit" placeholder="Deposit in naira (only if wagering counts it)">
-<input id="bonusMultiple" placeholder="Wagering multiple, for example 5">
-<input id="bonusBase" placeholder="Wagering base: bonus or deposit-plus-bonus">
-<input id="bonusMinOdds" placeholder="Minimum odds, for example 1.8">
-<input id="bonusMaxStake" placeholder="Stake cap in naira (optional)">
-<input id="bonusExpiry" placeholder="Expiry in days (optional)">
-<input id="bonusMargin" placeholder="Margin percent (optional, assumed 5 if blank)">
+<label class="field-label" for="bonusAmount">Bonus amount in naira</label><small class="field-help" id="bonusAmountHelp">For example 10000.</small><input id="bonusAmount" placeholder="Bonus in naira, for example 10000" aria-describedby="bonusAmountHelp bonusAmountError"><p class="field-error" id="bonusAmountError" role="alert" hidden></p>
+<label class="field-label" for="bonusDeposit">Deposit in naira</label><small class="field-help" id="bonusDepositHelp">Only if the wagering counts your deposit too.</small><input id="bonusDeposit" placeholder="Deposit in naira (only if wagering counts it)" aria-describedby="bonusDepositHelp bonusDepositError"><p class="field-error" id="bonusDepositError" role="alert" hidden></p>
+<label class="field-label" for="bonusMultiple">Wagering multiple</label><small class="field-help" id="bonusMultipleHelp">How many times you must wager, for example 5.</small><input id="bonusMultiple" placeholder="Wagering multiple, for example 5" aria-describedby="bonusMultipleHelp bonusMultipleError"><p class="field-error" id="bonusMultipleError" role="alert" hidden></p>
+<label class="field-label" for="bonusBase">Wagering base</label><small class="field-help" id="bonusBaseHelp">Type bonus, or deposit-plus-bonus, exactly as the terms say.</small><input id="bonusBase" placeholder="Wagering base: bonus or deposit-plus-bonus" aria-describedby="bonusBaseHelp bonusBaseError"><p class="field-error" id="bonusBaseError" role="alert" hidden></p>
+<label class="field-label" for="bonusMinOdds">Minimum odds</label><small class="field-help" id="bonusMinOddsHelp">For example 1.8.</small><input id="bonusMinOdds" placeholder="Minimum odds, for example 1.8" aria-describedby="bonusMinOddsHelp bonusMinOddsError"><p class="field-error" id="bonusMinOddsError" role="alert" hidden></p>
+<label class="field-label" for="bonusMaxStake">Stake cap in naira (optional)</label><small class="field-help" id="bonusMaxStakeHelp">Leave blank if the terms set no cap.</small><input id="bonusMaxStake" placeholder="Stake cap in naira (optional)" aria-describedby="bonusMaxStakeHelp bonusMaxStakeError"><p class="field-error" id="bonusMaxStakeError" role="alert" hidden></p>
+<label class="field-label" for="bonusExpiry">Expiry in days (optional)</label><small class="field-help" id="bonusExpiryHelp">Leave blank if the terms set no expiry.</small><input id="bonusExpiry" placeholder="Expiry in days (optional)" aria-describedby="bonusExpiryHelp bonusExpiryError"><p class="field-error" id="bonusExpiryError" role="alert" hidden></p>
+<label class="field-label" for="bonusMargin">Margin percent (optional)</label><small class="field-help" id="bonusMarginHelp">Leave blank and 5 percent is assumed. The result says so.</small><input id="bonusMargin" placeholder="Margin percent (optional, assumed 5 if blank)" aria-describedby="bonusMarginHelp bonusMarginError"><p class="field-error" id="bonusMarginError" role="alert" hidden></p>
 <button data-action="bonusTool">Show the real value</button>
-<pre id="bonusOut"></pre></div>
+<pre id="bonusOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Tilt warning</h3>
 <p><small>Give your usual unit, the stake you plan next and your recent stakes and results, oldest first. If the planned stake jumps sharply after a loss, you get a plain warning and a pause prompt. Numbers are as supplied by you. Nothing is stored and no bookmaker is called. 18+</small></p>
-<input id="tiltUnit" placeholder="Usual unit in naira, for example 1000">
-<input id="tiltPlanned" placeholder="Planned next stake in naira, for example 5000">
-<textarea id="tiltRecent" rows="3" placeholder='Recent bets as JSON, oldest first: [{"stakeNaira":1000,"result":"lost"}]'></textarea>
+<label class="field-label" for="tiltUnit">Your usual unit in naira</label><small class="field-help" id="tiltUnitHelp">Your normal stake, for example 1000.</small><input id="tiltUnit" placeholder="Usual unit in naira, for example 1000" aria-describedby="tiltUnitHelp tiltUnitError"><p class="field-error" id="tiltUnitError" role="alert" hidden></p>
+<label class="field-label" for="tiltPlanned">Planned next stake in naira</label><small class="field-help" id="tiltPlannedHelp">For example 5000.</small><input id="tiltPlanned" placeholder="Planned next stake in naira, for example 5000" aria-describedby="tiltPlannedHelp tiltPlannedError"><p class="field-error" id="tiltPlannedError" role="alert" hidden></p>
+<label class="field-label" for="tiltRecent">Recent bets, oldest first (advanced paste)</label><small class="field-help" id="tiltRecentHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="tiltRecent" rows="3" placeholder='Recent bets as JSON, oldest first: [{"stakeNaira":1000,"result":"lost"}]' aria-describedby="tiltRecentHelp tiltRecentError"></textarea><p class="field-error" id="tiltRecentError" role="alert" hidden></p>
 <button data-action="tiltTool">Check for tilt</button>
-<pre id="tiltOut"></pre></div>
+<pre id="tiltOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Bankroll guardrail</h3>
 <p><small>Give your bankroll and see your unit size, daily loss limit and whether a cool off is due after losses today or a losing run. Numbers are as supplied by you. Nothing is stored, no money is held and no bet is placed. 18+</small></p>
-<input id="guardBankroll" placeholder="Bankroll in naira, for example 100000">
-<input id="guardUnitPct" placeholder="Unit percent of bankroll (optional, assumed 1 if blank)">
-<input id="guardLimitPct" placeholder="Daily loss limit percent (optional, assumed 5 if blank)">
-<input id="guardTodayLoss" placeholder="Loss today in naira (optional)">
-<input id="guardLosingRun" placeholder="Losing run in a row (optional)">
-<input id="guardPlanned" placeholder="Planned stake in naira (optional)">
+<label class="field-label" for="guardBankroll">Bankroll in naira</label><small class="field-help" id="guardBankrollHelp">The full amount you set aside, for example 100000.</small><input id="guardBankroll" placeholder="Bankroll in naira, for example 100000" aria-describedby="guardBankrollHelp guardBankrollError"><p class="field-error" id="guardBankrollError" role="alert" hidden></p>
+<label class="field-label" for="guardUnitPct">Unit percent of bankroll (optional)</label><small class="field-help" id="guardUnitPctHelp">Leave blank and 1 percent is assumed.</small><input id="guardUnitPct" placeholder="Unit percent of bankroll (optional, assumed 1 if blank)" aria-describedby="guardUnitPctHelp guardUnitPctError"><p class="field-error" id="guardUnitPctError" role="alert" hidden></p>
+<label class="field-label" for="guardLimitPct">Daily loss limit percent (optional)</label><small class="field-help" id="guardLimitPctHelp">Leave blank and 5 percent is assumed.</small><input id="guardLimitPct" placeholder="Daily loss limit percent (optional, assumed 5 if blank)" aria-describedby="guardLimitPctHelp guardLimitPctError"><p class="field-error" id="guardLimitPctError" role="alert" hidden></p>
+<label class="field-label" for="guardTodayLoss">Loss today in naira (optional)</label><small class="field-help" id="guardTodayLossHelp">Leave blank if you have not lost today.</small><input id="guardTodayLoss" placeholder="Loss today in naira (optional)" aria-describedby="guardTodayLossHelp guardTodayLossError"><p class="field-error" id="guardTodayLossError" role="alert" hidden></p>
+<label class="field-label" for="guardLosingRun">Losing run in a row (optional)</label><small class="field-help" id="guardLosingRunHelp">How many bets lost back to back.</small><input id="guardLosingRun" placeholder="Losing run in a row (optional)" aria-describedby="guardLosingRunHelp guardLosingRunError"><p class="field-error" id="guardLosingRunError" role="alert" hidden></p>
+<label class="field-label" for="guardPlanned">Planned stake in naira (optional)</label><small class="field-help" id="guardPlannedHelp">The stake you are thinking about next.</small><input id="guardPlanned" placeholder="Planned stake in naira (optional)" aria-describedby="guardPlannedHelp guardPlannedError"><p class="field-error" id="guardPlannedError" role="alert" hidden></p>
 <button data-action="guardrailTool">Show my guardrail</button>
-<pre id="guardOut"></pre></div>
+<pre id="guardOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Most loaded codes today</h3>
 <p><small>Give the popular slips you found, with their load counts, and get them ranked most loaded first with a conversion pack for each. These are other players slips, not our picks. Load counts are as supplied by you, not verified, and nothing is fetched from a bookmaker list or stored. Popularity is not a sign a slip will win. 18+</small></p>
-<input id="popularDate" placeholder="Date, for example 2026-12-18 (optional)">
-<textarea id="popularSlips" rows="3" placeholder='Slips as JSON: [{"bookmaker":"SportyBet","code":"SB-222","loads":9800,"legs":[{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]}]'></textarea>
+<label class="field-label" for="popularDate">Date (optional)</label><small class="field-help" id="popularDateHelp">For example 2026-12-18. Leave blank for today.</small><input id="popularDate" placeholder="Date, for example 2026-12-18 (optional)" aria-describedby="popularDateHelp popularDateError"><p class="field-error" id="popularDateError" role="alert" hidden></p>
+<label class="field-label" for="popularSlips">Popular slips you found (advanced paste)</label><small class="field-help" id="popularSlipsHelp">Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="popularSlips" rows="3" placeholder='Slips as JSON: [{"bookmaker":"SportyBet","code":"SB-222","loads":9800,"legs":[{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","odds":2.1}]}]' aria-describedby="popularSlipsHelp popularSlipsError"></textarea><p class="field-error" id="popularSlipsError" role="alert" hidden></p>
 <button data-action="popularTool">Rank the codes</button>
-<pre id="popularOut"></pre></div>
+<pre id="popularOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Free Trial: one conversion preview</h3>
 <p><small>See how a slip would convert, leg by leg. One preview in your trial. No code is minted and no quota is charged. Sign in under Account first.</small></p>
-<textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]'></textarea>
+<label class="field-label" for="trialLegs">Your slip legs for the trial preview (advanced paste)</label><small class="field-help" id="trialLegsHelp">One preview in your trial. No code is minted and no quota is charged. Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="trialLegs" rows="3" placeholder='Legs as JSON: [{"fixtureId":"1","market":"Over/Under","selection":"Over 2.5"}]' aria-describedby="trialLegsHelp trialLegsError"></textarea><p class="field-error" id="trialLegsError" role="alert" hidden></p>
 <button data-action="trialPreview">Run my one preview</button>
-<pre id="trialOut"></pre></div>
+<p class="status-line" id="trialStatus" role="status" aria-live="polite">Trial status: not run yet. Your one preview mints no code and charges no quota.</p><pre id="trialOut" role="status" aria-live="polite"></pre></div>
 <h2>Plans</h2><div class="grid" id="tiers"></div>
 <div class="card"><h3>Daily board</h3><p>Subscribers receive a daily full list of up to 600+ scheduled fixtures, our AI-selected picks, and respective stats summaries, for you to build your accumulators.</p>
 <p><small>Daily board is wired locally from the delivered run. Empty slips stay empty, never padded.</small></p></div></section>
 
-<section id="dashboard"><h2>My Dashboard</h2>
+<section id="dashboard"><h2 tabindex="-1">My Dashboard</h2>
 <p><small>Your reports, slip codes, subscription meters, history, settings and help in one place. Sign in under Account first.</small></p>
-<div class="card"><button data-action="loadDashboard">Load my dashboard</button><pre id="dashOut">Not loaded yet.</pre><div id="dashSlips"></div></div>
+<div class="card"><button data-action="loadDashboard">Load my dashboard</button><pre id="dashOut" role="status" aria-live="polite">Not loaded yet.</pre><div id="dashSlips"></div></div>
 <div class="card"><h3>Strategy builder</h3>
 <p><small>Pick a strategy, risk, leg count and target total odds. The slip is built from today board picks and charged to your research balance, one unit per leg at low or balanced risk, two at high risk. If your balance cannot cover it, nothing is built and nothing is charged. Your tier sets your daily balance, leg cap and unlocked strategies.</small></p>
-<label>Strategy <select id="sbStrategy">
+<label class="field-label" for="sbStrategy">Strategy</label><small class="field-help" id="sbStrategyHelp">The way the slip is built from today board picks.</small><select id="sbStrategy" aria-describedby="sbStrategyHelp sbStrategyError">
 <option value="story-first">Story-first market</option>
 <option value="short-clean">Short clean slip</option>
 <option value="goals-rich">Goals-rich priority</option>
 <option value="asian-handicap-pivot">Asian Handicap pivot</option>
-<option value="lottery-labelled">Lottery ticket (top tier)</option></select></label>
-<label>Risk <select id="sbRisk"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select></label>
-<label>Legs <input id="sbLegs" type="number" min="1" max="20" value="3"></label>
-<label>Target total odds (optional) <input id="sbTarget" type="number" min="1.01" step="0.1" placeholder="For example 5"></label>
+<option value="lottery-labelled">Lottery ticket (top tier)</option></select><p class="field-error" id="sbStrategyError" role="alert" hidden></p>
+<label class="field-label" for="sbRisk">Risk</label><small class="field-help" id="sbRiskHelp">Higher risk charges more research units per leg.</small><select id="sbRisk" aria-describedby="sbRiskHelp sbRiskError"><option value="low">Low</option><option value="balanced">Balanced</option><option value="high">High</option></select><p class="field-error" id="sbRiskError" role="alert" hidden></p>
+<label class="field-label" for="sbLegs">Legs</label><input id="sbLegs" type="number" min="1" max="20" value="3" aria-describedby="sbLegsHelp sbLegsError"><small class="field-help" id="sbLegsHelp">How many legs the slip should carry.</small><p class="field-error" id="sbLegsError" role="alert" hidden></p>
+<label class="field-label" for="sbTarget">Target total odds (optional)</label><small class="field-help" id="sbTargetHelp">Leave blank for no target. The result says plainly if the target was not met.</small><input id="sbTarget" type="number" min="1.01" step="0.1" placeholder="For example 5" aria-describedby="sbTargetHelp sbTargetError"><p class="field-error" id="sbTargetError" role="alert" hidden></p>
 <button data-action="buildStrategy">Build my slip</button>
-<div id="sbExplainer"></div><pre id="sbOut">Sign in, load your dashboard to see your research balance, then build.</pre></div>
+<div id="sbExplainer"></div><pre id="sbOut" role="status" aria-live="polite">Sign in, load your dashboard to see your research balance, then build.</pre></div>
 <div class="card" id="bankroll"><h3>Bankroll ledger</h3>
 <p><small>Log a code you placed, then record how it settled. You get profit, loss, ROI and win rate from your own entries. This ledger never holds money and never places a bet. 18+ only.</small></p>
-<input id="bankCode" placeholder="Booking code you placed">
-<input id="bankBookmaker" placeholder="Bookmaker, for example SportyBet">
-<input id="bankStake" type="number" min="1" placeholder="Stake in naira">
-<input id="bankOdds" type="number" min="1.01" step="0.01" placeholder="Combined odds">
+<label class="field-label" for="bankCode">Booking code you placed</label><small class="field-help" id="bankCodeHelp">The code on the slip you already booked.</small><input id="bankCode" placeholder="Booking code you placed" aria-describedby="bankCodeHelp bankCodeError"><p class="field-error" id="bankCodeError" role="alert" hidden></p>
+<label class="field-label" for="bankBookmaker">Bookmaker</label><small class="field-help" id="bankBookmakerHelp">For example SportyBet.</small><input id="bankBookmaker" placeholder="Bookmaker, for example SportyBet" aria-describedby="bankBookmakerHelp bankBookmakerError"><p class="field-error" id="bankBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="bankStake">Stake in naira</label><small class="field-help" id="bankStakeHelp">What you staked on this code.</small><input id="bankStake" type="number" min="1" placeholder="Stake in naira" aria-describedby="bankStakeHelp bankStakeError"><p class="field-error" id="bankStakeError" role="alert" hidden></p>
+<label class="field-label" for="bankOdds">Combined odds</label><small class="field-help" id="bankOddsHelp">The total odds on the slip, for example 3.50.</small><input id="bankOdds" type="number" min="1.01" step="0.01" placeholder="Combined odds" aria-describedby="bankOddsHelp bankOddsError"><p class="field-error" id="bankOddsError" role="alert" hidden></p>
 <button data-action="addBankroll">Log placed code</button>
 <button data-action="loadBankroll">Load my ledger</button>
-<pre id="bankOut">Sign in, then load your ledger.</pre></div>
+<pre id="bankOut" role="status" aria-live="polite">Sign in, then load your ledger.</pre></div>
 <div class="card"><h3>Best price before booking</h3>
 <p><small>Sign in first. Paste the legs with per book prices from your bundle or conversion result. Every price must carry its source (bundle or conversion) and the time it was captured, or it is refused. Prices captured over 15 minutes ago are labelled stale. Nothing is fetched from a bookmaker, no price is invented, and a leg with no price says so. Check the price at the book before you book. 18+</small></p>
-<input id="bestSourceBook" placeholder="Source bookmaker (optional), for example SportyBet">
-<textarea id="bestLegs" rows="4" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","prices":[{"bookmaker":"SportyBet","odds":2.1,"source":"bundle","capturedAt":"2026-12-19T04:30:00.000Z"}]}]'></textarea>
+<label class="field-label" for="bestSourceBook">Source bookmaker (optional)</label><small class="field-help" id="bestSourceBookHelp">Where the prices came from, for example SportyBet.</small><input id="bestSourceBook" placeholder="Source bookmaker (optional), for example SportyBet" aria-describedby="bestSourceBookHelp bestSourceBookError"><p class="field-error" id="bestSourceBookError" role="alert" hidden></p>
+<label class="field-label" for="bestLegs">Legs with prices (advanced paste)</label><small class="field-help" id="bestLegsHelp">Every price needs its source and the time it was captured, or it is refused. Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="bestLegs" rows="4" placeholder='Legs as JSON: [{"game":"Arsenal v Chelsea","market":"1x2","selection":"Home","prices":[{"bookmaker":"SportyBet","odds":2.1,"source":"bundle","capturedAt":"2026-12-19T04:30:00.000Z"}]}]' aria-describedby="bestLegsHelp bestLegsError"></textarea><p class="field-error" id="bestLegsError" role="alert" hidden></p>
 <button data-action="bestPriceTool">Show best price</button>
-<pre id="bestPriceOut">Sign in, then paste bundle or conversion prices with source and capture time.</pre></div>
+<pre id="bestPriceOut" role="status" aria-live="polite">Sign in, then paste bundle or conversion prices with source and capture time.</pre></div>
 <div class="card"><h3>My personal records</h3>
 <p><small>Sign in first. Your records come from codes, stakes and results you reported yourself in the bankroll ledger above. They are self-reported, not verified results, and no other account can see them. An empty period says so plainly. 18+</small></p>
-<label>From <input id="recordsFrom" type="date"></label>
-<label>To <input id="recordsTo" type="date"></label>
+<label class="field-label" for="recordsFrom">From</label><small class="field-help" id="recordsFromHelp">Start of the period. Leave blank for all your records.</small><input id="recordsFrom" type="date" aria-describedby="recordsFromHelp recordsFromError"><p class="field-error" id="recordsFromError" role="alert" hidden></p>
+<label class="field-label" for="recordsTo">To</label><small class="field-help" id="recordsToHelp">End of the period. Leave blank for up to today.</small><input id="recordsTo" type="date" aria-describedby="recordsToHelp recordsToError"><p class="field-error" id="recordsToError" role="alert" hidden></p>
 <button data-action="personalRecordsTool">Show my records</button>
-<pre id="recordsOut">Sign in, then show your self-reported records.</pre></div>
+<pre id="recordsOut" role="status" aria-live="polite">Sign in, then show your self-reported records.</pre></div>
 <div class="card"><h3>Profile and settings</h3>
-<input id="dashName" placeholder="Display name">
-<label>Default bookmaker <input id="dashBookmaker" placeholder="For example SportyBet" maxlength="40"></label>
-<label>Country code <input id="dashCountry" placeholder="NG" maxlength="2" class="w-5em"></label>
-<label>Language <select id="dashLanguage"><option value="en">English</option><option value="pidgin">Pidgin</option></select></label>
-<label><input id="dashNotify" type="checkbox" checked class="w-auto"> Notifications on</label>
-<input id="dashLimit" type="number" min="0" placeholder="Daily spend limit in naira (optional)">
-<pre id="settingsOut"></pre>
+<label class="field-label" for="dashName">Display name</label><small class="field-help" id="dashNameHelp">The name shown on your dashboard.</small><input id="dashName" placeholder="Display name" aria-describedby="dashNameHelp dashNameError" autocomplete="name"><p class="field-error" id="dashNameError" role="alert" hidden></p>
+<label class="field-label" for="dashBookmaker">Default bookmaker</label><small class="field-help" id="dashBookmakerHelp">Fills the Code Hub bookmaker box for you.</small><input id="dashBookmaker" placeholder="For example SportyBet" maxlength="40" aria-describedby="dashBookmakerHelp dashBookmakerError"><p class="field-error" id="dashBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="dashCountry">Country code</label><small class="field-help" id="dashCountryHelp">Two letter code, for example NG.</small><input id="dashCountry" placeholder="NG" maxlength="2" class="w-5em" aria-describedby="dashCountryHelp dashCountryError"><p class="field-error" id="dashCountryError" role="alert" hidden></p>
+<label class="field-label" for="dashLanguage">Language</label><small class="field-help" id="dashLanguageHelp">The language for your dashboard words.</small><select id="dashLanguage" aria-describedby="dashLanguageHelp dashLanguageError"><option value="en">English</option><option value="pidgin">Pidgin</option></select><p class="field-error" id="dashLanguageError" role="alert" hidden></p>
+<label class="check-label" for="dashNotify"><input id="dashNotify" type="checkbox" checked class="w-auto" aria-describedby="dashNotifyHelp dashNotifyError"> Notifications on</label><small class="field-help" id="dashNotifyHelp">Board and account messages on this device.</small><p class="field-error" id="dashNotifyError" role="alert" hidden></p>
+<label class="field-label" for="dashLimit">Daily spend limit in naira (optional)</label><small class="field-help" id="dashLimitHelp">Leave blank for no limit set here.</small><input id="dashLimit" type="number" min="0" placeholder="Daily spend limit in naira (optional)" aria-describedby="dashLimitHelp dashLimitError"><p class="field-error" id="dashLimitError" role="alert" hidden></p>
+<pre id="settingsOut" role="status" aria-live="polite"></pre>
 <button data-action="saveSettings">Save settings</button></div>
 <div class="card"><h3>Responsible betting</h3>
-<p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p>
-<button data-hold="900" data-action="dashAction" data-arg="/api/dashboard/pause">Pause my account</button>
-<button data-hold="900" data-action="dashAction" data-arg="/api/dashboard/self-exclude">Self-exclude</button>
+<p><small>Pause or self-exclude at any time. Both sign you out everywhere at once. 18+ only.</small></p><p><small id="holdHelp">Buttons marked hold: press and hold until the fill completes, or focus the button and press Enter or Space, then confirm. Letting go early cancels. Nothing happens until you confirm.</small></p>
+<button data-hold="900" aria-describedby="holdHelp" data-action="dashAction" data-arg="/api/dashboard/pause">Pause my account</button>
+<button data-hold="900" aria-describedby="holdHelp" data-action="dashAction" data-arg="/api/dashboard/self-exclude">Self-exclude</button>
 <button data-action="exportConversations">Export my conversations</button>
-<button data-hold="900" data-action="deleteConversations">Delete my conversations</button>
+<button data-hold="900" aria-describedby="holdHelp" data-action="deleteConversations">Delete my conversations</button>
 <button data-action="exportData">Export my data</button>
-<button data-hold="900" data-action="deleteAccount">Delete my account</button>
-<pre id="dashActionOut"></pre></div>
+<button data-hold="900" aria-describedby="holdHelp" data-action="deleteAccount">Delete my account</button>
+<pre id="dashActionOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Telegram link</h3>
 <p><small>Same account, plan, quota and chat history on web and Telegram. Start here, then send the code to the GOAT AI bot as /link CODE within 10 minutes. Local beta: the bot is simulated locally until deploy.</small></p>
-<pre id="tgOut">Not checked yet.</pre>
+<pre id="tgOut" role="status" aria-live="polite">Not checked yet.</pre>
 <button data-action="tgStart">Start Telegram linking</button>
 <button data-action="tgUnlink">Unlink Telegram</button></div>
 <div class="card"><h3>Help</h3><p><small>Support window follows your tier: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, Free Trial no chat support. Ask in Chat, or check Daily Board, Challenge, Code Hub and Rewards above.</small></p></div></section>
 
-<section id="board"><h2>Daily Board</h2>
-<div class="card"><button data-action="loadDailyBoard">Load today board</button>
-<div id="boardExplainer"></div><div id="boardSlips"></div><div id="boardPick"></div><pre id="dailyBoardOut">Not loaded yet. Free Trial sees the 3 odds slip code one time only. Paid tiers see codes and all fixtures.</pre></div></section>
-<section id="challenge"><h2>Weekly Challenge</h2>
+<section id="board"><h2 tabindex="-1">Daily Board</h2>
+<div class="card"><p class="status-line" id="boardStatus" role="status" aria-live="polite">Board status: not loaded yet. Tap Load today board. Free Trial sees the 3 odds slip code one time only.</p><button data-action="loadDailyBoard">Load today board</button>
+<div id="boardExplainer"></div><div id="boardSlips"></div><div id="boardPick"></div><pre id="dailyBoardOut" role="status" aria-live="polite">Not loaded yet. Free Trial sees the 3 odds slip code one time only. Paid tiers see codes and all fixtures.</pre></div></section>
+<section id="challenge"><h2 tabindex="-1">Weekly Challenge</h2>
 <p>Make your own picks from the Daily All Fixtures Report, submit them from your personal dashboard, and climb the daily, weekly and monthly leaderboards for amazing gifts. Open to JJC, Ọbọñg Owo and Òdógwú subscribers.</p>
 <div class="card"><h3>Submit a slip</h3>
 <p><small>One entry per category, all five categories daily. Every leg must kick off at least 30 minutes from now. Slip must reach 5+ total odds.</small></p>
-<textarea id="legs" rows="4" placeholder="Paste your legs as JSON: eventId, selection, odds, kickoffAt per leg"></textarea>
-<button data-action="submitChallenge">Submit entry</button><pre id="challengeOut"></pre></div>
+<label class="field-label" for="legs">Your challenge legs (advanced paste)</label><small class="field-help" id="legsHelp">Each leg needs its event, selection, odds and kickoff time. Advanced paste. Keep the shape in the example inside the box. One wrong bracket stops the tool, and the error will name this box.</small><textarea id="legs" rows="4" placeholder="Paste your legs as JSON: eventId, selection, odds, kickoffAt per leg" aria-describedby="legsHelp legsError"></textarea><p class="field-error" id="legsError" role="alert" hidden></p>
+<button data-action="submitChallenge">Submit entry</button><pre id="challengeOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Leaderboard</h3>
-<select id="period"><option>day</option><option>week</option><option>month</option></select>
-<button data-action="loadBoard">Load</button><pre id="boardOut">No entries yet. Empty is honest: no invented winners.</pre></div></section>
+<label class="field-label" for="period">Leaderboard period</label><small class="field-help" id="periodHelp">Day, week or month.</small><select id="period" aria-describedby="periodHelp periodError"><option>day</option><option>week</option><option>month</option></select><p class="field-error" id="periodError" role="alert" hidden></p>
+<button data-action="loadBoard">Load</button><pre id="boardOut" role="status" aria-live="polite">No entries yet. Empty is honest: no invented winners.</pre></div></section>
 
-<section id="code-hub"><h2>Code Hub</h2>
+<section id="code-hub"><h2 tabindex="-1">Code Hub</h2>
 <p><small>Today only, Africa/Lagos. Yesterday codes are removed at rollover. Bookmaker is compulsory on every submission.</small></p>
 <div class="card"><h3>Share a code</h3>
-<input id="chBookmaker" placeholder="Bookmaker (compulsory)">
-<select id="chCategory"></select>
-<input id="chCode" placeholder="Booking code">
-<input id="chLegs" type="number" placeholder="Legs">
-<input id="chOdds" type="number" step="0.01" placeholder="Total odds">
-<button data-action="submitCode">Share code</button><pre id="codeOut"></pre></div>
+<label class="field-label" for="chBookmaker">Bookmaker (compulsory)</label><small class="field-help" id="chBookmakerHelp">Every shared code must name its bookmaker.</small><input id="chBookmaker" placeholder="Bookmaker (compulsory)" aria-describedby="chBookmakerHelp chBookmakerError"><p class="field-error" id="chBookmakerError" role="alert" hidden></p>
+<label class="field-label" for="chCategory">Code category</label><small class="field-help" id="chCategoryHelp">The slip family this code belongs to.</small><select id="chCategory" aria-describedby="chCategoryHelp chCategoryError"></select><p class="field-error" id="chCategoryError" role="alert" hidden></p>
+<label class="field-label" for="chCode">Booking code</label><small class="field-help" id="chCodeHelp">The code other subscribers can load today.</small><input id="chCode" placeholder="Booking code" aria-describedby="chCodeHelp chCodeError"><p class="field-error" id="chCodeError" role="alert" hidden></p>
+<label class="field-label" for="chLegs">Number of legs</label><small class="field-help" id="chLegsHelp">How many games are on the slip.</small><input id="chLegs" type="number" placeholder="Legs" aria-describedby="chLegsHelp chLegsError"><p class="field-error" id="chLegsError" role="alert" hidden></p>
+<label class="field-label" for="chOdds">Total odds</label><small class="field-help" id="chOddsHelp">The combined odds on the slip.</small><input id="chOdds" type="number" step="0.01" placeholder="Total odds" aria-describedby="chOddsHelp chOddsError"><p class="field-error" id="chOddsError" role="alert" hidden></p>
+<button data-action="submitCode">Share code</button><pre id="codeOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Today codes, newest first</h3>
-<input id="chSearch" placeholder="Search"><button data-action="loadCodes">Refresh</button>
+<label class="field-label" for="chSearch">Search today codes</label><small class="field-help" id="chSearchHelp">Type a bookmaker, category or part of a code.</small><input id="chSearch" placeholder="Search" aria-describedby="chSearchHelp chSearchError"><p class="field-error" id="chSearchError" role="alert" hidden></p><button data-action="loadCodes">Refresh</button>
 <div id="codes"></div></div></section>
 
-<section id="rewards"><h2>Rewards</h2>
+<section id="rewards"><h2 tabindex="-1">Rewards</h2>
 <p><small>Points for participation only, never betting, stake size, odds size or losses.</small></p>
-<div class="card"><button data-action="earn">Daily check-in</button> <button data-action="loadRewards">My balance</button><pre id="earnOut">Sign in under Account first. Points are participation only, and no item redeems for cash, betting credit or an odds boost.</pre></div>
+<div class="card"><button data-action="earn">Daily check-in</button> <button data-action="loadRewards">My balance</button><pre id="earnOut" role="status" aria-live="polite">Sign in under Account first. Points are participation only, and no item redeems for cash, betting credit or an odds boost.</pre></div>
 <div class="grid" id="redeem"></div><div class="card"><h3>Streak ladder</h3><pre id="ladder"></pre></div></section>
 
-<section id="account"><h2>Account</h2>
+<section id="account"><h2 tabindex="-1">Account</h2>
 <p><small>Local beta account. Register, sign in, checkout in Paystack test mode, entitlement by signed webhook only. No real money moves in test mode. Remaining local placeholders are named in the vendor inventory with their removal gates.</small></p>
 <div class="card"><h3>Sign in with Clerk</h3>
 <p><small>Google, Apple, Facebook, X, phone or username. Password and email codes are off. No KYC at all. First sign-in starts your 1 day Free Trial: the 3 odds slip code one time only, no chat.</small></p>
-<label><input id="clerkLegal" type="checkbox" class="w-auto"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention.</label><br>
+<label class="check-label" for="clerkLegal"><input id="clerkLegal" type="checkbox" class="w-auto" aria-describedby="clerkLegalHelp clerkLegalError"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention.</label><small class="field-help" id="clerkLegalHelp">You must tick this box before sign-in can start.</small><p class="field-error" id="clerkLegalError" role="alert" hidden></p><br>
 <button data-action="clerkOAuth" data-arg="oauth_google" disabled>Continue with Google</button>
 <button data-action="clerkOAuth" data-arg="oauth_apple" disabled>Continue with Apple</button>
 <button data-action="clerkOAuth" data-arg="oauth_facebook" disabled>Continue with Facebook</button>
 <button data-action="clerkOAuth" data-arg="oauth_x" disabled>Continue with X</button>
-<input id="clerkPhone" type="tel" placeholder="Phone number with country code, for example +234...">
-<input id="clerkUsername" placeholder="Username (sign in, or pick one with phone sign up)">
+<label class="field-label" for="clerkPhone">Phone number</label><small class="field-help" id="clerkPhoneHelp">With country code, for example +234 followed by your number. We text a code to this number.</small><input id="clerkPhone" type="tel" placeholder="Phone number with country code, for example +234..." aria-describedby="clerkPhoneHelp clerkPhoneError" autocomplete="tel"><p class="field-error" id="clerkPhoneError" role="alert" hidden></p>
+<label class="field-label" for="clerkUsername">Username</label><small class="field-help" id="clerkUsernameHelp">Sign in with it, or pick one when you sign up with your phone.</small><input id="clerkUsername" placeholder="Username (sign in, or pick one with phone sign up)" aria-describedby="clerkUsernameHelp clerkUsernameError" autocomplete="username"><p class="field-error" id="clerkUsernameError" role="alert" hidden></p>
 <button data-action="clerkPhoneStart" disabled>Text me a code</button>
-<input id="clerkCode" inputmode="numeric" placeholder="Code from the text message">
+<label class="field-label" for="clerkCode">Code from the text message</label><small class="field-help" id="clerkCodeHelp">Type the code we texted you. Support will never ask for this code.</small><input id="clerkCode" inputmode="numeric" placeholder="Code from the text message" aria-describedby="clerkCodeHelp clerkCodeError" autocomplete="one-time-code"><p class="field-error" id="clerkCodeError" role="alert" hidden></p>
 <button data-action="clerkCodeVerify" disabled>Verify code</button>
 <button data-action="clerkComplete" disabled>Complete sign-in</button>
 <button data-action="clerkSignOut" disabled>Sign out</button>
-<pre id="clerkOut">Checking Clerk sign-in setup.</pre></div>
+<pre id="clerkOut" role="status" aria-live="polite">Checking Clerk sign-in setup.</pre></div>
 <div class="card"><h3>Local beta test account (localhost only)</h3>
-<input id="email" type="email" placeholder="Email">
-<input id="password" type="password" placeholder="Password, 8+ characters">
-<label><input id="legalAccept" type="checkbox" class="w-auto"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention. Sign-in in production is through Clerk with Google, Apple, Facebook, X, phone or username; password and email codes are off; no KYC at all.</label><br>
+<label class="field-label" for="email">Email</label><small class="field-help" id="emailHelp">For the local test account on this computer only.</small><input id="email" type="email" placeholder="Email" aria-describedby="emailHelp emailError" autocomplete="email"><p class="field-error" id="emailError" role="alert" hidden></p>
+<label class="field-label" for="password">Password</label><small class="field-help" id="passwordHelp">At least 8 characters. Support will never ask for your password.</small><input id="password" type="password" placeholder="Password, 8+ characters" aria-describedby="passwordHelp passwordError" autocomplete="current-password"><p class="field-error" id="passwordError" role="alert" hidden></p>
+<label class="check-label" for="legalAccept"><input id="legalAccept" type="checkbox" class="w-auto" aria-describedby="legalAcceptHelp legalAcceptError"> I am 18 or older and I accept the draft Terms and Privacy Notice, including beta chat logging, no refunds credit only, worldwide except blocked list, 2 year retention. Sign-in in production is through Clerk with Google, Apple, Facebook, X, phone or username; password and email codes are off; no KYC at all.</label><small class="field-help" id="legalAcceptHelp">You must tick this box before the local test account can register.</small><p class="field-error" id="legalAcceptError" role="alert" hidden></p><br>
 <button data-action="register">Register</button> <button data-action="login">Sign in</button> <button data-action="me">My entitlement</button>
-<pre id="accountOut"></pre></div>
+<pre id="accountOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Subscribe (Paystack test mode when keys are wired)</h3>
-<select id="payTier"><option value="jjc">JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select>
-<select id="payDays"><option>1</option><option>7</option><option>30</option></select>
-<select id="payProvider"><option value="paystack">Paystack</option><option value="bachs">Bachs</option></select>
-<label>Country (worldwide except blocked list, empty today) <input id="payCountry" value="NG" maxlength="2" class="w-4em"></label>
-<button data-action="checkout">Start checkout</button><pre id="payOut"></pre></div></section>
+<label class="field-label" for="payTier">Plan to buy</label><small class="field-help" id="payTierHelp">The plan your payment turns on. Check the price in Plans before you pay.</small><select id="payTier" aria-describedby="payTierHelp payTierError"><option value="jjc">JJC</option><option value="obong-owo">Ọbọñg Owo</option><option value="odogwu">Òdógwú</option></select><p class="field-error" id="payTierError" role="alert" hidden></p>
+<label class="field-label" for="payDays">How many days</label><small class="field-help" id="payDaysHelp">How long the pass lasts, in days.</small><select id="payDays" aria-describedby="payDaysHelp payDaysError"><option>1</option><option>7</option><option>30</option></select><p class="field-error" id="payDaysError" role="alert" hidden></p>
+<label class="field-label" for="payProvider">Payment provider</label><small class="field-help" id="payProviderHelp">Who takes the payment. Your plan turns on only after the provider confirms.</small><select id="payProvider" aria-describedby="payProviderHelp payProviderError"><option value="paystack">Paystack</option><option value="bachs">Bachs</option></select><p class="field-error" id="payProviderError" role="alert" hidden></p>
+<label class="field-label" for="payCountry">Country (worldwide except blocked list, empty today)</label><input id="payCountry" value="NG" maxlength="2" class="w-4em" aria-describedby="payCountryHelp payCountryError"><small class="field-help" id="payCountryHelp">Two letter code, for example NG. Blocked countries are refused before payment.</small><p class="field-error" id="payCountryError" role="alert" hidden></p>
+<button data-action="checkout">Start checkout</button><p class="status-line" id="payStatus" role="status" aria-live="polite">Payment status: not started. Nothing is charged until the provider confirms, and your plan turns on only after that confirmation.</p><pre id="payOut" role="status" aria-live="polite"></pre></div></section>
 
-<section id="help"><h2>Help</h2>
+<section id="help"><h2 tabindex="-1">Help</h2>
 <p><small>Plain answers first. If you still need us, report the problem and quote your payment reference for payment issues. Support will never ask for your password or a one-time code.</small></p>
 <div id="helpArticles"><div class="card">Loading help articles.</div></div>
 <div class="card"><h3>Report a problem</h3>
-<label>Topic <select id="helpTag"></select></label>
-<textarea id="helpSummary" rows="3" placeholder="What happened? Quote your payment reference for payment issues."></textarea>
+<label class="field-label" for="helpTag">Topic</label><small class="field-help" id="helpTagHelp">Pick the closest topic so support can route your report.</small><select id="helpTag" aria-describedby="helpTagHelp helpTagError"></select><p class="field-error" id="helpTagError" role="alert" hidden></p>
+<label class="field-label" for="helpSummary">What happened?</label><small class="field-help" id="helpSummaryHelp">Say what you did and what you saw. For payment issues, quote your payment reference. Never send your password or a one-time code.</small><textarea id="helpSummary" rows="3" placeholder="What happened? Quote your payment reference for payment issues." aria-describedby="helpSummaryHelp helpSummaryError"></textarea><p class="field-error" id="helpSummaryError" role="alert" hidden></p>
 <button data-action="reportProblem">Send report</button>
-<pre id="helpOut">Sign in under Account first, then send.</pre>
+<pre id="helpOut" role="status" aria-live="polite">Sign in under Account first, then send.</pre>
 <button data-action="loadSupportThreads">Load my support threads</button>
-<pre id="supportOut">Your reports stay here under one reference each. Support replies land in the same thread.</pre></div></section>
+<pre id="supportOut" role="status" aria-live="polite">Your reports stay here under one reference each. Support replies land in the same thread.</pre></div></section>
 
-<section id="chat"><h2>Chat</h2>
+<section id="chat"><h2 tabindex="-1">Chat</h2>
 <p><small>Free Trial no chat. JJC 60 second delay. Ọbọñg Owo 10 seconds. Òdógwú instant. Billing is checked before any AI call.</small></p>
-<div class="card"><textarea id="msg" rows="3" placeholder="Ask about a fixture, convert a code, book a code"></textarea>
-<button data-action="sendChat">Send</button><pre id="chatOut"></pre></div>
+<div class="card"><label class="field-label" for="msg">Your message</label><small class="field-help" id="msgHelp">Ask about a fixture, a code conversion, or booking a code.</small><textarea id="msg" rows="3" placeholder="Ask about a fixture, convert a code, book a code" aria-describedby="msgHelp msgError"></textarea><p class="field-error" id="msgError" role="alert" hidden></p>
+<button data-action="sendChat">Send</button><pre id="chatOut" role="status" aria-live="polite"></pre></div>
 <div class="card"><h3>Ticket tools</h3>
 <p><small>Build, split and reshape tickets from today board picks only. Nothing is invented and no booking code is minted here. Import from X by screenshot or paste. No direct X integration at launch. Screenshot OCR is not wired on this page yet, so paste the slip text and confirm every leg.</small></p>
-<input id="ticketReq" placeholder="For example: give me a 2 leg goals ticket">
+<label class="field-label" for="ticketReq">Ticket request</label><small class="field-help" id="ticketReqHelp">For example: give me a 2 leg goals ticket. Built from today board picks only.</small><input id="ticketReq" placeholder="For example: give me a 2 leg goals ticket" aria-describedby="ticketReqHelp ticketReqError"><p class="field-error" id="ticketReqError" role="alert" hidden></p>
 <button data-action="buildTicket">Build ticket</button>
-<textarea id="ticketPaste" rows="3" placeholder="Paste a slip, one leg per line, odds like @1.90"></textarea>
+<label class="field-label" for="ticketPaste">Pasted slip text</label><small class="field-help" id="ticketPasteHelp">One leg per line, with odds like @1.90. Confirm every leg after reading.</small><textarea id="ticketPaste" rows="3" placeholder="Paste a slip, one leg per line, odds like @1.90" aria-describedby="ticketPasteHelp ticketPasteError"></textarea><p class="field-error" id="ticketPasteError" role="alert" hidden></p>
 <button data-action="importPaste">Read pasted slip</button>
-<input id="ticketFixture" placeholder="Find a fixture, for example man utd">
+<label class="field-label" for="ticketFixture">Find a fixture</label><small class="field-help" id="ticketFixtureHelp">Type part of a team name, for example man utd.</small><input id="ticketFixture" placeholder="Find a fixture, for example man utd" aria-describedby="ticketFixtureHelp ticketFixtureError"><p class="field-error" id="ticketFixtureError" role="alert" hidden></p>
 <button data-action="findFixture">Find fixture</button>
-<pre id="ticketOut">Sign in with a paid plan first. Each ticket tool asks you to confirm before it runs.</pre></div></section>
+<pre id="ticketOut" role="status" aria-live="polite">Sign in with a paid plan first. Each ticket tool asks you to confirm before it runs.</pre></div></section>
 </main>
 <script src="/app.js" defer></script></body></html>

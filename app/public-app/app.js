@@ -1,15 +1,40 @@
 // Extracted from index.html so script-src needs no unsafe-inline (Q56).
 const $=id=>document.getElementById(id);
+// Field error association: the error words sit under the field, the field
+// points at them with aria-describedby, and typing clears the error.
+function setFieldError(id,msg){const f=$(id),e=$(id+'Error');if(!f||!e)return;e.textContent=msg;e.hidden=false;f.setAttribute('aria-invalid','true');f.focus()}
+function clearFieldError(id){const f=$(id),e=$(id+'Error');if(e){e.textContent='';e.hidden=true}if(f)f.removeAttribute('aria-invalid')}
+document.addEventListener('input',e=>{if(e.target.id)clearFieldError(e.target.id)});
+function parseField(id,outId,what){try{const v=JSON.parse($(id).value);clearFieldError(id);return v}catch(err){const msg=what+' could not be read. Check the brackets and commas against the example in the box, then try again. Nothing was sent.';setFieldError(id,msg);if(outId)$(outId).textContent=msg;return undefined}}
+const announceCopy=ok=>{const el=$('copyStatus');if(el)el.textContent=ok?'Code copied. Paste it at the bookmaker to load the slip.':'Copy failed. Select the code and copy it by hand.'};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/service-worker.js').catch(()=>{});
-document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c)navigator.clipboard.writeText(c.dataset.copy);const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report);const d=e.target.closest('[data-redeem]');if(d)redeemPoints(d.dataset.redeem)});
+document.addEventListener('click',e=>{const c=e.target.closest('[data-copy]');if(c&&!c.onclick)navigator.clipboard.writeText(c.dataset.copy).then(()=>announceCopy(true),()=>announceCopy(false));const r=e.target.closest('[data-report]');if(r)reportCode(r.dataset.report);const d=e.target.closest('[data-redeem]');if(d)redeemPoints(d.dataset.redeem)});
 const api=async(p,o)=>{const r=await fetch(p,o);return{status:r.status,body:await r.json()}};
-function route(){const h=(location.hash||'#home').slice(1);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h))}
-addEventListener('hashchange',route);route();
+function route(focus){const h=(location.hash||'#home').slice(1);document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===h));
+document.querySelectorAll('nav a[href^="#"]').forEach(a=>{if(a.getAttribute('href')==='#'+h)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+if(focus){const head=document.querySelector('#'+CSS.escape(h)+' h2');if(head)head.focus()}}
+addEventListener('hashchange',()=>route(true));route(false);
+// Account menu: expanded state in words for assistive tools, Escape closes
+// and returns focus to the button, choosing a link closes it too.
+const menuBtn=$('accountMenuBtn'),menuPanel=$('accountMenu');
+function setMenu(open){menuBtn.setAttribute('aria-expanded',String(open));menuPanel.hidden=!open}
+menuBtn.addEventListener('click',()=>setMenu(menuPanel.hidden));
+menuPanel.addEventListener('click',e=>{if(e.target.closest('a'))setMenu(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menuPanel.hidden){setMenu(false);menuBtn.focus()}});
+document.addEventListener('click',e=>{if(!menuPanel.hidden&&!e.target.closest('.account-menu-wrap'))setMenu(false)});
+// Motion pause starts playing. The button itself never moves. Animation
+// pauses when its element leaves the screen, and content stays visible.
+const motionBtn=$('motionPause');
+motionBtn.addEventListener('click',()=>{const paused=document.body.classList.toggle('motion-paused');
+motionBtn.setAttribute('aria-pressed',String(paused));motionBtn.textContent=paused?'Play motion':'Pause motion'});
+const offscreenWatch=new IntersectionObserver(es=>es.forEach(en=>en.target.classList.toggle('offscreen',!en.isIntersecting)),{threshold:0});
+const watchMotion=root=>(root.querySelectorAll?root.querySelectorAll('.skeleton,button.busy'):[]).forEach(el=>offscreenWatch.observe(el));
+watchMotion(document);new MutationObserver(()=>watchMotion(document)).observe(document.body,{childList:true,subtree:true});
 (async()=>{const{body}=await api('/api/tiers');$('tiers').innerHTML=body.tiers.map(t=>`<div class="card"><h3>${esc(t.displayName)}</h3><p>${t.prices.map(p=>p.naira?'₦'+p.naira.toLocaleString()+' / '+p.days+' day'+(p.days>1?'s':''):'Free / 1 day').join('<br>')}</p><p><small>Chat: ${t.chat.enabled?(t.chat.delayMs?t.chat.delayMs/1000+'s delay':'instant'):'none'} · ${t.quotas.queriesPerDay} queries/day · ${t.quotas.conversionsPerDay} conversions/day</small></p><button data-action="go-account">Subscribe</button></div>`).join('');
 const c=await api('/api/code-hub/categories');$('chCategory').innerHTML=c.body.categories.map(x=>`<option>${esc(x)}</option>`).join('');
 const r=await api('/api/rewards');$('redeem').innerHTML=r.body.redeem.map(x=>`<div class="card"><h3>${esc(x.name)}</h3><p>${esc(x.points)} points</p><button data-redeem="${esc(x.id)}">Redeem</button></div>`).join('');
 $('ladder').textContent=r.body.streakLadder.map(x=>x.days+' days: x'+x.multiplier).join('\n');loadCodes();})();
-async function submitChallenge(){let legs;try{legs=JSON.parse($('legs').value)}catch(e){$('challengeOut').textContent='Legs must be valid JSON';return}
+async function submitChallenge(){let legs=parseField('legs','challengeOut','Legs');if(legs===undefined)return
 const r=await api('/api/challenge/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:$('user').value,tier:$('tier').value,legs})});
 $('challengeOut').textContent=JSON.stringify(r.body,null,2);loadBoard()}
 async function loadBoard(){const r=await api('/api/challenge/leaderboard?period='+$('period').value);
@@ -28,19 +53,20 @@ $('earnOut').textContent=r.body.ok?('Redeemed '+r.body.item.name+'. Balance: '+r
 const explainerLink=s=>(s&&(s.combinedOdds>=10||s.lottery))?' <a href="/explainer/accumulator-variance">Why long accumulators rarely land</a>':'';
 let token=localStorage.getItem('goatToken')||'';
 const authHeaders=()=>({'content-type':'application/json',authorization:'Bearer '+token});
-async function register(){const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('legalAccept').checked,legalVersion:$('legalAccept').checked?'2026-12-draft':undefined})});
+async function register(){if(!$('email').value.includes('@')){setFieldError('email','Enter your email address, for example you@example.com.');return}if($('password').value.length<8){setFieldError('password','Password needs at least 8 characters.');return}if(!$('legalAccept').checked){setFieldError('legalAccept','Tick the 18 or older box first. Nothing was sent.');return}const r=await api('/api/auth/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value,ageDeclared18:$('legalAccept').checked,legalVersion:$('legalAccept').checked?'2026-12-draft':undefined})});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
-async function login(){const r=await api('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})});
+async function login(){if(!$('email').value.includes('@')){setFieldError('email','Enter your email address, for example you@example.com.');return}if(!$('password').value){setFieldError('password','Enter your password.');return}const r=await api('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token)}$('accountOut').textContent=JSON.stringify({status:r.status,user:r.body.user,reason:r.body.reason},null,2)}
 async function me(){const r=await api('/api/auth/me',{headers:authHeaders()});$('accountOut').textContent=JSON.stringify(r.body,null,2)}
-async function checkout(){const r=await api('/api/payments/checkout',{method:'POST',headers:authHeaders(),body:JSON.stringify({tier:$('payTier').value,days:Number($('payDays').value),provider:$('payProvider').value,country:$('payCountry').value})});
+async function checkout(){if($('payCountry').value.trim().length!==2){setFieldError('payCountry','Country must be a two letter code, for example NG. Nothing was charged.');return}$('payStatus').textContent='Payment status: starting checkout. Your plan turns on only after the provider confirms.';const r=await api('/api/payments/checkout',{method:'POST',headers:authHeaders(),body:JSON.stringify({tier:$('payTier').value,days:Number($('payDays').value),provider:$('payProvider').value,country:$('payCountry').value})});
 $('payOut').textContent=JSON.stringify(r.body,null,2);
+$('payStatus').textContent=r.body.ok?'Payment status: checkout started. Finish at the provider. Your plan turns on only after the provider confirms, never on this tap alone.':'Payment status: not started. '+(r.body.reason||'The provider refused the start.')+' Nothing was charged here.';
 if(r.body.ok){const s=await api('/api/payments/simulate-success',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reference:r.body.checkout.reference})});
 $('payOut').textContent+='\nProvider webhook (local placeholder): '+JSON.stringify(s.body,null,2);me()}}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function slipCards(slips){if(!slips||!slips.length)return '<p><small>No slip categories for your tier yet. Empty slips stay empty, never padded.</small></p>';
 return slips.map(s=>{const meta='<small>'+esc(s.legs||0)+' legs'+(s.combinedOdds?', '+esc(s.combinedOdds)+' odds':'')+'</small>';const coded=s.lottery&&s.code?'<button data-lottery-ack="'+esc(s.code)+'">I understand this is a lottery ticket. Show the code</button> <span data-lottery-code hidden></span> '+meta:s.code?'<span class="badge">'+esc(s.code)+'</span> <button data-copy="'+esc(s.code)+'">Copy code</button> '+meta:'<small>No code. Empty today, never padded.</small>';const savedKey='savedSlip:'+(s.name||s.category||'Slip')+':'+(s.code||'');const isSaved=localStorage.getItem(savedKey)==='1';return '<div class="card"><b>'+esc(s.name||s.category||'Slip')+'</b> <button type="button" class="save-slip" data-save-slip="'+esc(savedKey)+'" aria-pressed="'+isSaved+'">'+(isSaved?'Saved':'Save slip')+'</button> '+coded+(s.lottery?' <small>[Lottery, labelled. Long slip, honest hit rate is low.]</small>':'')+explainerLink(s)+'</div>'}).join('')}
-function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{b.textContent='Copy failed'}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>';slot.hidden=false;b.remove();bindCopy(scope)})}
+function bindCopy(root){const scope=root||document;scope.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied';announceCopy(true)}catch{b.textContent='Copy failed';announceCopy(false)}setTimeout(()=>b.textContent='Copy code',1600)});scope.querySelectorAll('[data-save-slip]').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Saved':'Save slip';on?localStorage.setItem(b.dataset.saveSlip,'1'):localStorage.removeItem(b.dataset.saveSlip)});scope.querySelectorAll('[data-lottery-ack]').forEach(b=>b.onclick=()=>{const slot=b.parentElement.querySelector('[data-lottery-code]');slot.innerHTML='<span class="badge">'+esc(b.dataset.lotteryAck)+'</span> <button data-copy="'+esc(b.dataset.lotteryAck)+'">Copy code</button>';slot.hidden=false;b.remove();bindCopy(scope)})}
 function pickCard(f,label){if(!f)return '';const e=f.explanation||{};
 return '<div class="card"><b>'+esc(label)+'</b><p>'+esc(f.home)+' v '+esc(f.away)+' - '+esc(f.pick||'No bet')+(f.odds?' @ '+esc(f.odds):'')+'</p><small>'
 +(e.probabilityPct!=null?'Chance '+esc(e.probabilityPct)+'% (bundle confidence). ':'Chance: not publicly available. ')
@@ -78,7 +104,7 @@ b.slip.note].filter(Boolean).join('\n');$('sbExplainer').innerHTML=explainerLink
 async function saveSettings(){const limit=$('dashLimit').value;
 const country=$('dashCountry').value.trim().toUpperCase();const bookmaker=$('dashBookmaker').value.trim();
 const r=await api('/api/dashboard/settings',{method:'POST',headers:authHeaders(),body:JSON.stringify({displayName:$('dashName').value,notifications:$('dashNotify').checked,dailySpendLimitNaira:limit===''?null:Number(limit),defaultBookmaker:bookmaker||null,country:country||null,language:$('dashLanguage').value})});
-$('settingsOut').textContent=r.body.ok?'Saved. Your default bookmaker now fills the Code Hub form.':'Not saved: '+(r.body.reason||r.status)+'. Country must be a 2 letter code like NG.';
+if(!r.body.ok&&country.length!==2)setFieldError('dashCountry','Country must be a two letter code, for example NG. Settings were not saved.');$('settingsOut').textContent=r.body.ok?'Saved. Your default bookmaker now fills the Code Hub form.':'Not saved: '+(r.body.reason||r.status)+'. Country must be a 2 letter code like NG.';
 if(r.body.ok&&bookmaker)$('chBookmaker').value=bookmaker}
 async function dashAction(p){const r=await api(p,{method:'POST',headers:authHeaders()});
 $('dashActionOut').textContent=JSON.stringify(r.body,null,2);token='';localStorage.removeItem('goatToken')}
@@ -96,7 +122,7 @@ async function tgStart(){const r=await api('/api/telegram/link-start',{method:'P
 $('tgOut').textContent=r.body.ok?('Send this to the GOAT AI bot within 10 minutes:\n/link '+r.body.linkCode+'\nThe bot will confirm your account, plan and quotas.'):JSON.stringify(r.body,null,2)}
 async function tgUnlink(){const r=await api('/api/telegram/unlink',{method:'POST',headers:authHeaders(),body:'{}'});
 $('tgOut').textContent=r.body.ok?'Telegram unlinked. You can relink any time.':JSON.stringify(r.body,null,2)}
-async function sendChat(){const r=await api('/api/chat',{method:'POST',headers:authHeaders(),body:JSON.stringify({message:$('msg').value})});
+async function sendChat(){if(!$('msg').value.trim()){setFieldError('msg','Type your question first, then tap Send.');return}const r=await api('/api/chat',{method:'POST',headers:authHeaders(),body:JSON.stringify({message:$('msg').value})});
 const b=r.body;
 if(!b.ok){$('chatOut').textContent=b.reason==='tier_no_chat'?'Free Trial has no chat. Subscribe under Account to chat.':b.reason==='quota_exceeded'?'Daily quota reached. It resets at Lagos midnight.':JSON.stringify(b,null,2);return}
 if(b.status==='answered'){$('chatOut').textContent=b.reply;return}
@@ -113,15 +139,18 @@ async function buildTicket(){ticketRun('buildTicket',{request:$('ticketReq').val
 async function importPaste(){ticketRun('importSlip',{text:$('ticketPaste').value,source:'x-paste'})}
 async function findFixture(){const r=await api('/api/ticket/fixtures?q='+encodeURIComponent($('ticketFixture').value),{headers:authHeaders()});
 $('ticketOut').textContent=r.body.results&&r.body.results.length?r.body.results.map(f=>f.home+' v '+f.away+' ('+(f.league||'league not listed')+')').join('\n'):(r.body.label||'No match in today board.')}
-async function loadDailyBoard(){const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;$('boardSlips').innerHTML=slipCards(b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
+async function loadDailyBoard(){$('boardStatus').textContent='Board status: loading today board.';const t=localStorage.getItem('goatToken');const r=await api('/api/board',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;let txt='Status: '+b.status+'  Date: '+(b.date||'none')+'  Access: '+b.access+'\n';if(b.counts)txt+='Fixtures '+b.counts.fixtures+', selections '+b.counts.selections+', no-bets '+b.counts.noBets+', booked slips '+b.counts.bookedSlips+'\n\n';(b.slips||[]).forEach(s=>{txt+=s.name+': '+(s.code?('SportyBet code '+s.code+', Load: '+s.loadUrl):'no code, empty or gated')+' ('+s.legs+' legs'+(s.combinedOdds?', '+s.combinedOdds+' odds':'')+')'+(s.lottery?' [Lottery, labelled]':'')+'\n'});if(b.freeTrialNote)txt+='\n'+b.freeTrialNote;if(b.note)txt+='\n\n'+b.note;document.getElementById('dailyBoardOut').textContent=txt;
+const emptySlips=(b.slips||[]).filter(x=>!x.code).length;
+$('boardStatus').textContent='Board status: '+(b.status||'unknown')+'. Date '+(b.date||'not named')+'. Access: '+b.access+'. '
++((b.slips||[]).length?((b.slips.length-emptySlips)+' slip code(s) ready to copy below. '+(emptySlips?emptySlips+' slip(s) empty or gated, named below, never padded.':'No empty slips.')):'No slips for your tier yet. Empty stays empty, never padded.');$('boardSlips').innerHTML=slipCards(b.slips);bindCopy($('boardSlips'));$('boardPick').innerHTML=((b.fixtures||[]).filter(f=>f.decision==='selection').slice(0,5).map(f=>pickCard(f,'Pick explanation')).join(''));document.getElementById('boardExplainer').innerHTML=(b.slips||[]).some(s=>s.combinedOdds>=10||s.lottery)?explainerLink({lottery:true}):''}
 async function loadOnboarding(){const t=localStorage.getItem('goatToken');const r=await api('/api/onboarding',{headers:t?{authorization:'Bearer '+t}:{}});const b=r.body;
 $('onboardNote').textContent=b.budgetNote+' You are on '+(b.tier==='free-trial'?'Free Trial':b.tier)+'. '+b.progress.done+' of '+b.progress.total+' steps done.';
 $('onboardSteps').innerHTML=b.steps.map(s=>`<li>${s.done?'Done: ':''}<a href="${s.href}">${s.label}</a>${s.id===b.current&&!s.done?' (you are here)':''}</li>`).join('');
 $('onboardTrust').textContent=b.billingTrust.join('\n')}
 async function loadHelp(){const r=await api('/api/help');const b=r.body;
-$('helpArticles').innerHTML=b.articles.map(a=>`<div class="card"><h3>${a.title}</h3><p>${a.body}</p></div>`).join('');
+$('helpArticles').innerHTML=b.articles.map(a=>`<details class="card"><summary>${esc(a.title)}</summary><p>${esc(a.body)}</p></details>`).join('');
 $('helpTag').innerHTML=b.tags.map(t=>`<option>${t}</option>`).join('')}
-async function reportProblem(){const r=await api('/api/support/report-problem',{method:'POST',headers:authHeaders(),body:JSON.stringify({tag:$('helpTag').value,summary:$('helpSummary').value})});
+async function reportProblem(){if(!$('helpSummary').value.trim()){setFieldError('helpSummary','Say what happened first. For payment issues, quote your payment reference.');return}const r=await api('/api/support/report-problem',{method:'POST',headers:authHeaders(),body:JSON.stringify({tag:$('helpTag').value,summary:$('helpSummary').value})});
 $('helpOut').textContent=r.status===201?('Sent. Reference '+r.body.item.reference+'. Keep it. Support replies in this thread.'):JSON.stringify(r.body,null,2);if(r.status===201)loadSupportThreads()}
 
 async function loadBankroll(){const r=await api('/api/dashboard/bankroll',{headers:authHeaders()});
@@ -137,12 +166,12 @@ $('bankOut').textContent=r.status===201?('Logged '+r.body.entry.code+'. Potentia
 async function loadSupportThreads(){const r=await api('/api/support/threads',{headers:authHeaders()});
 if(r.status!==200){$('supportOut').textContent='Sign in under Account first.';return}
 $('supportOut').textContent=r.body.threads.length?r.body.threads.map(t=>t.reference+' ['+t.tag+', '+t.status+'] '+t.summary+' ('+t.messages.length+' message(s))').join('\n'):'No support threads yet. Send a report above and it will stay here under its reference.'}
-async function guestConvert(){let legs;try{legs=JSON.parse($('guestLegs').value)}catch(e){$('guestOut').textContent='Legs must be valid JSON';return}
+async function guestConvert(){let legs=parseField('guestLegs','guestOut','Legs');if(legs===undefined)return
 const r=await api('/api/convert/guest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({legs,targetBookmaker:$('guestTarget').value,idempotencyKey:'ui-guest-'+Date.now()})});
 const b=r.body;
 if(b.cap)$('guestCap').textContent=b.cap.used+' of '+b.cap.dailyCap+' free guest conversions used today, '+b.cap.remaining+' left. No sign up needed.';
 $('guestOut').textContent=b.ok?b.direction.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'does not carry over')+' ['+l.flags.join(', ')+']').join('\n')+'\n'+b.label:(b.label||b.reason||JSON.stringify(b,null,2))}
-async function makeShareCard(){let legs;try{legs=JSON.parse($('shareLegs').value)}catch(e){$('shareOut').textContent='Legs must be valid JSON';return}
+async function makeShareCard(){let legs=parseField('shareLegs','shareOut','Legs');if(legs===undefined)return
 const r=await fetch('/api/share-card',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:$('shareTitle').value,bookmaker:$('shareBookmaker').value,code:$('shareCode').value,legs})});
 if(!r.ok){const b=await r.json().catch(()=>({}));$('shareOut').textContent='Refused: '+(b.reason||b.error||r.status)+'. Check the code, games and odds.';return}
 const blob=await r.blob();const file=new File([blob],'defter-share-card.png',{type:'image/png'});
@@ -150,46 +179,46 @@ const img=$('shareImg');img.src=URL.createObjectURL(blob);img.style.display='blo
 if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Shared slip'});$('shareOut').textContent='Share card sent. Code and odds as supplied, not verified here.';return}catch(e){if(e.name==='AbortError'){$('shareOut').textContent='Sharing cancelled. Your card is below.';return}}}
 const a=document.createElement('a');a.href=img.src;a.download='defter-share-card.png';a.click();
 $('shareOut').textContent='Share card downloaded. Send it on WhatsApp. Code and odds as supplied, not verified here.'}
-async function mergeSlipTool(){let slips;try{slips=JSON.parse($('mergeSlips').value)}catch(e){$('slipToolOut').textContent='Slips must be valid JSON';return}
+async function mergeSlipTool(){let slips=parseField('mergeSlips','slipToolOut','Slips');if(slips===undefined)return
 const r=await api('/api/slip/merge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({slips})});
 const b=r.body;
 $('slipToolOut').textContent=b.ok?['Merged '+b.legCount+' legs at '+b.totalOdds+' total odds. Duplicates removed: '+b.duplicatesRemoved+'.',
 ...b.legs.map((l,i)=>(i+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds),
 ...b.skipped.map(s=>'Skipped from slip '+(s.fromSlip+1)+': '+s.leg.game+' '+s.leg.selection+' ('+s.reason+'). '+s.note),
 b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the slips, games and odds.')}
-async function splitSlipTool(){let legs;try{legs=JSON.parse($('splitLegs').value)}catch(e){$('slipToolOut').textContent='Legs must be valid JSON';return}
+async function splitSlipTool(){let legs=parseField('splitLegs','slipToolOut','Legs');if(legs===undefined)return
 const mode=$('splitMode').value;
 const payload=mode==='count'?{legs,mode,parts:Number($('splitParts').value)}:{legs,mode,targetOdds:Number($('splitTarget').value)};
 const r=await api('/api/slip/split',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
 const b=r.body;
 $('slipToolOut').textContent=b.ok?[...b.parts.flatMap((p,i)=>['Part '+(i+1)+': '+p.legCount+' legs at '+p.totalOdds+' total odds'+(p.targetOdds?' (target '+p.targetOdds+': '+(p.targetMet?'met':'not met')+')':''),
 ...p.legs.map((l,j)=>(j+1)+'. '+l.game+' - '+l.market+': '+l.selection+' @ '+l.odds)]),b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, parts and target odds.')}
-async function viewSlipTool(){let legs;try{legs=JSON.parse($('viewLegs').value)}catch(e){$('viewCompareOut').textContent='Legs must be valid JSON';return}
+async function viewSlipTool(){let legs=parseField('viewLegs','viewCompareOut','Legs');if(legs===undefined)return
 const r=await api('/api/slip/view',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs})});
 const b=r.body;
 $('viewCompareOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs, kick off times and status words.')}
-async function compareOddsTool(){let sourceLegs,targetLegs;try{sourceLegs=JSON.parse($('viewLegs').value);targetLegs=JSON.parse($('compareTargetLegs').value)}catch(e){$('viewCompareOut').textContent='Both slips must be valid JSON';return}
+async function compareOddsTool(){let sourceLegs=parseField('viewLegs','viewCompareOut','Source slip legs');if(sourceLegs===undefined)return;let targetLegs=parseField('compareTargetLegs','viewCompareOut','Target slip legs');if(targetLegs===undefined)return
 const r=await api('/api/slip/compare-odds',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:{code:$('viewCode').value,bookmaker:$('viewBookmaker').value,legs:sourceLegs},target:{legs:targetLegs}})});
 const b=r.body;
 $('viewCompareOut').textContent=b.ok?[...b.lines,'Return on 1,000 naira at these prices: source '+b.returnPer1000.source+', target '+b.returnPer1000.target+'.',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. The two slips need at least one game, market and selection in common.')}
 async function photoTextTool(){const r=await api('/api/slip/photo-text',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:$('photoText').value,bookmaker:$('photoBookmaker').value})});
 const b=r.body;
 $('photoOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Paste one leg per line with the price after @, for example Arsenal v Chelsea - 1x2: Home @ 2.10.')}
-async function fanOutTool(){let legs;try{legs=JSON.parse($('fanLegs').value)}catch(e){$('fanOut').textContent='Legs must be valid JSON';return}
+async function fanOutTool(){let legs=parseField('fanLegs','fanOut','Legs');if(legs===undefined)return
 const r=await api('/api/slip/fan-out',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:$('fanTitle').value,bookmaker:$('fanBookmaker').value,code:$('fanCode').value,legs})});
 const b=r.body;
 $('fanOut').textContent=b.ok?['Pack for '+b.entryCount+' bookmakers, '+b.legCount+' legs at '+b.totalOdds+' total odds.',...b.entries.map(e=>e.bookmaker+': '+e.status+(e.code?' '+e.code:'')),'','Telegram text:',b.texts.telegram,'','WhatsApp text:',b.texts.whatsapp,'','X text:',b.texts.x,'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the legs and the source bookmaker name.')}
-async function marginTool(){let quotes;try{quotes=JSON.parse($('marginQuotes').value)}catch(e){$('marginOut').textContent='Quotes must be valid JSON';return}
+async function marginTool(){let quotes=parseField('marginQuotes','marginOut','Quotes');if(quotes===undefined)return
 const r=await api('/api/research/margin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:$('marginGame').value,market:$('marginMarket').value,quotes})});
 const b=r.body;
 $('marginOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Every bookmaker must price the same selections, at a listed bookmaker name.')}
 async function bonusTool(){const payload={bonusNaira:Number($('bonusAmount').value),wageringMultiple:Number($('bonusMultiple').value),wageringBase:$('bonusBase').value.trim(),minOdds:Number($('bonusMinOdds').value)};if($('bonusDeposit').value)payload.depositNaira=Number($('bonusDeposit').value);if($('bonusMaxStake').value)payload.maxStakeNaira=Number($('bonusMaxStake').value);if($('bonusExpiry').value)payload.expiryDays=Number($('bonusExpiry').value);if($('bonusMargin').value)payload.marginPct=Number($('bonusMargin').value);const r=await api('/api/bonus/real-value',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('bonusOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the bonus, wagering multiple and base, and minimum odds.')}
-async function tiltTool(){let recent=[];try{recent=$('tiltRecent').value?JSON.parse($('tiltRecent').value):[]}catch(e){$('tiltOut').textContent='Recent bets must be valid JSON';return}
+async function tiltTool(){let recent=$('tiltRecent').value?parseField('tiltRecent','tiltOut','Recent bets'):[];if(recent===undefined)return
 const payload={plannedStakeNaira:Number($('tiltPlanned').value),recent};if($('tiltUnit').value)payload.usualUnitNaira=Number($('tiltUnit').value);
 const r=await api('/api/guardrail/tilt-check',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('tiltOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the planned stake, usual unit and recent bets.')}
 async function guardrailTool(){const payload={bankrollNaira:Number($('guardBankroll').value)};if($('guardUnitPct').value)payload.unitPct=Number($('guardUnitPct').value);if($('guardLimitPct').value)payload.dailyLossLimitPct=Number($('guardLimitPct').value);if($('guardTodayLoss').value)payload.todayLossNaira=Number($('guardTodayLoss').value);if($('guardLosingRun').value)payload.losingRun=Number($('guardLosingRun').value);if($('guardPlanned').value)payload.plannedStakeNaira=Number($('guardPlanned').value);
 const r=await api('/api/guardrail/bankroll',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const b=r.body;$('guardOut').textContent=b.ok?[...b.lines,b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the bankroll and percents.')}
-async function bestPriceTool(){let legs;try{legs=JSON.parse($('bestLegs').value)}catch(e){$('bestPriceOut').textContent='Legs must be valid JSON, with a source and capturedAt time on every price.';return}
+async function bestPriceTool(){let legs=parseField('bestLegs','bestPriceOut','Legs, with a source and capturedAt time on every price.');if(legs===undefined)return
 const payload={legs};if($('bestSourceBook').value.trim())payload.sourceBookmaker=$('bestSourceBook').value.trim();
 const r=await api('/api/slip/best-price',{method:'POST',headers:authHeaders(),body:JSON.stringify(payload)});
 if(r.status===401){$('bestPriceOut').textContent='Sign in under Account first.';return}
@@ -202,18 +231,19 @@ const r=await api('/api/dashboard/personal-records'+(q.toString()?'?'+q.toString
 if(r.status===401){$('recordsOut').textContent='Sign in under Account first.';return}
 const b=r.body;
 $('recordsOut').textContent=b.ok?['Self-reported records, from your own ledger entries only. Not verified results.',...b.lines,b.note].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Check the dates.')}
-async function popularTool(){let slips;try{slips=JSON.parse($('popularSlips').value)}catch(e){$('popularOut').textContent='Slips must be valid JSON';return}
+async function popularTool(){let slips=parseField('popularSlips','popularOut','Slips');if(slips===undefined)return
 const payload={slips};if($('popularDate').value)payload.date=$('popularDate').value;
 const r=await api('/api/slip/popular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
 const b=r.body;
 $('popularOut').textContent=b.ok?[...b.lines,'',...b.slips.flatMap(s=>[s.rank+'. '+s.sourceBookmaker+' '+s.sourceCode+' conversions:',...s.conversions.map(e=>'  '+e.bookmaker+': '+e.status+(e.code?' '+e.code:''))]),'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Each slip needs a listed bookmaker, a code, a load count and legs.')}
-async function trialPreview(){let legs;try{legs=JSON.parse($('trialLegs').value)}catch(e){$('trialOut').textContent='Legs must be valid JSON';return}
+async function trialPreview(){let legs=parseField('trialLegs','trialOut','Legs');if(legs===undefined)return
 const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
-if(opt.status!==200){$('trialOut').textContent='Sign in under Account first.';return}
+if(opt.status!==200){$('trialStatus').textContent='Trial status: sign in under Account first. Your one preview is still unused.';$('trialOut').textContent='Sign in under Account first.';return}
 const conf=await api('/api/trial/preview/confirm',{method:'POST',headers:authHeaders(),body:JSON.stringify({token:opt.body.token})});
 if(conf.status!==200){$('trialOut').textContent=JSON.stringify(conf.body,null,2);return}
 const r=await api('/api/trial/conversion-preview',{method:'POST',headers:authHeaders(),body:JSON.stringify({legs,idempotencyKey:'ui-'+Date.now()})});
 const b=r.body;
+$('trialStatus').textContent=b.status==='preview'?'Trial status: preview ready below. No code minted. No quota charged.':'Trial status: preview refused. Read the reason below. No code minted and no quota charged.';
 $('trialOut').textContent=b.status==='preview'
 ?b.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'needs a fix')+' ['+l.flags.join(', ')+']').join('\n')+'\nNo code minted. No quota charged. '+b.upgrade
 :JSON.stringify(b,null,2)}
@@ -242,7 +272,7 @@ const clerkOut=m=>{$('clerkOut').textContent=m};
 const clerkButtons=on=>document.querySelectorAll('[data-action^="clerk"]').forEach(b=>{b.disabled=!on});
 function clerkDeclared(){return $('clerkLegal').checked||sessionStorage.getItem('goatClerkAge18')===(clerkCfg&&clerkCfg.legalVersion)}
 function clerkRequireDeclaration(){if(clerkDeclared()){sessionStorage.setItem('goatClerkAge18',clerkCfg.legalVersion);return true}
-clerkOut('Tick the 18 or older box first. Nothing was sent.');return false}
+setFieldError('clerkLegal','Tick the 18 or older box first. Nothing was sent.');clerkOut('Tick the 18 or older box first. Nothing was sent.');return false}
 const clerkErr=e=>{const m=e&&e.errors&&e.errors[0]&&(e.errors[0].longMessage||e.errors[0].message);clerkOut(m||'Clerk sign-in did not complete. Nothing was charged and no account was changed. Try again.')};
 async function clerkExchange(){if(!window.Clerk||!Clerk.session)return false;
 const sessionToken=await Clerk.session.getToken();
@@ -276,7 +306,7 @@ catch(e){clerkErr(e)}}
 async function clerkPhoneStart(){if(!clerkReady||!clerkRequireDeclaration())return;
 const phone=$('clerkPhone').value.trim(),username=$('clerkUsername').value.trim();
 const identifier=phone||username;
-if(!identifier){clerkOut('Enter your phone number, or your username.');return}
+if(!identifier){setFieldError('clerkPhone','Enter your phone number with country code, or your username in the box below.');clerkOut('Enter your phone number, or your username.');return}
 try{const signIn=await Clerk.client.signIn.create({identifier});
 const factor=(signIn.supportedFirstFactors||[]).find(f=>f.strategy==='phone_code');
 if(!factor){clerkOut('That account has no phone code sign-in. Password and email codes are off here. Use Google, Apple, Facebook, X, or the phone number on the account.');return}
@@ -289,7 +319,7 @@ await signUp.preparePhoneNumberVerification({strategy:'phone_code'});
 clerkFlow='sign-up';clerkOut('New account. Code texted to your phone. Enter it and tap Verify code.')}
 catch(e2){clerkErr(e2)}}}
 async function clerkCodeVerify(){if(!clerkReady||!clerkFlow){clerkOut('Tap Text me a code first.');return}
-const code=$('clerkCode').value.trim();if(!code){clerkOut('Enter the code from the text message.');return}
+const code=$('clerkCode').value.trim();if(!code){setFieldError('clerkCode','Enter the code from the text message.');clerkOut('Enter the code from the text message.');return}
 try{let attempt;
 if(clerkFlow==='sign-in')attempt=await Clerk.client.signIn.attemptFirstFactor({strategy:'phone_code',code});
 else attempt=await Clerk.client.signUp.attemptPhoneNumberVerification({code});
@@ -314,7 +344,7 @@ f(b.dataset.arg)});
 document.querySelectorAll('[data-hold]').forEach(b=>{let t0=0,raf=0;const reset=()=>{cancelAnimationFrame(raf);b.style.setProperty('--hold',0);delete b.dataset.holdDone};
 b.addEventListener('pointerdown',e=>{t0=performance.now();const step=t=>{const k=Math.min(1,(t-t0)/Number(b.dataset.hold));b.style.setProperty('--hold',k);if(k<1)raf=requestAnimationFrame(step);else{b.dataset.holdDone='1';b.click();setTimeout(reset,300)}};raf=requestAnimationFrame(step)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>{if(!b.dataset.holdDone)reset()}));
-b.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(confirm('Confirm this action?')){b.dataset.holdDone='1';b.click();setTimeout(reset,300)}}})});
+b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(confirm('Confirm: '+b.textContent.trim()+'? This cannot be undone from this screen. Cancel keeps your account as it is.')){b.dataset.holdDone='1';b.click();setTimeout(reset,300)}}})});
 initClerk();
 // Microsoft Clarity injection point. Consent is checked first, masking
 // is stamped second, and the tag loads last, only when configured.
